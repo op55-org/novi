@@ -38,7 +38,7 @@ export const implementation: VisualizationImplementation<ProgressSettings> = {
   },
 
   resolve(columns, stats, stored) {
-    const reader = new SettingsReader(columns, stored);
+    const reader = new SettingsReader(columns, stored, implementation.panel);
     const single = readSingle(reader, columns);
     const max = single.value === null ? null : statsOf(stats, single.value).max;
     const storedGoal = reader.number("goal", null);

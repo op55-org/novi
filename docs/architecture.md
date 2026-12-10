@@ -1718,8 +1718,10 @@ says how.
   that name (its title, its series' title, or the title written for it
   on the part that chose it alone), and by its name in the database
   ("sum_total") only where they do not.
-  A column in a table's lists (its order, hidden columns, bars) is
-  dropped and the rest kept. What is written for a column a picker chose
+  Where two pickers that may not share a column were both saved with one
+  (`ColumnControl.apartFrom`), the one read later is not drawn either:
+  "Split by and X axis cannot both be Team.". A column in a table's
+  lists (its order, hidden columns, bars) is dropped and the rest kept. What is written for a column a picker chose
   (a title, the settings of each series its values name) goes with that
   column and is read only for it (`ColumnControl.owns`,
   [How settings are stored](extending.md#how-settings-are-stored)). Any
@@ -1740,32 +1742,76 @@ says how.
   control for a stored key, "A saved setting could not be used.". Several
   settings of the wrong kind are one line with their count ("3 saved
   settings could not be used.") that opens to each. The settings panel
-  lists them in the same words (`resolveSettings`).
+  lists them in the same words (`resolveSettings`). No stored value is set
+  aside in silence: a number outside its control's range is brought into
+  it and said ("Most slices could not be used as saved; it is 50."), and
+  a gauge's bands are put in order of their ends (which changes nothing a
+  band covers), those that cover no part of the dial and colors that
+  cannot be used said. `test/silence.test.ts` stores every setting of
+  every panel as a wrong value of its kind and holds that it is drawn or
+  said.
+- **A picker offers only what its chart takes there.** What a picker
+  needs of a column is its filter (`ColumnFilter`); which pickers may not
+  share a column is declared once, on either of a pair
+  (`ColumnControl.apartFrom`: a chart's X axis and Split by, a pivot's
+  Rows and Columns, a Sankey's From and To, a scatter's bubble size and
+  coordinates). The panel (`offeredColumns`) and `resolve`
+  (`SettingsReader`) read the same declaration: a picker does not offer a
+  column a picker apart from it stores, and an automatic choice moves off
+  a column a person chose. A map takes any number a person chooses for its
+  latitude and longitude; only its automatic choice looks for coordinates.
 - **The browser never combines rows of a measure that does not add up:
   no sum, share of a whole, stack, "Other", or total.** Comparing two
   values of one measure combines nothing and is allowed for any measure:
   the change between two periods, a value against a goal. Measures that
   add up are sums and counts (`isAdditive`). Stacks, shares (pie, funnel,
   treemap, sunburst, Sankey), a pie's "Other", a histogram's bins, a
-  pivot's totals and its cells of several rows, a table's totals, and a
-  sort by total take only those. A measure that does not add up (an
+  pivot's totals and its cells of several rows, a heatmap's cell and a
+  radar's vertex of several rows (`reduce: "sum"`), a table's totals, and
+  a sort by total take only those. A measure that does not add up (an
   average, a distinct count) is drawn side by side instead of stacked,
   sorted by its largest value, and a part of a whole does not fit it
-  ("Needs a number that adds up"). Under such a measure a table's totals
-  cell is empty; its accessible name says the measure is not totalled
-  ("Average is not totalled"). "Total" stands under the first shown column
-  that is not a measure, wherever columns are moved or hidden, and under
-  no measure; with none shown, the row alone is named "Total".
+  ("Needs a number that adds up"). A funnel compares its steps and adds
+  nothing up: it takes any measure, with one row for each step where the
+  measure does not add up. Under such a measure a table's totals cell is
+  empty; its accessible name says the measure is not totalled ("Average
+  is not totalled"). "Total" stands under the first shown column that is
+  not a measure, wherever columns are moved or hidden, and under no
+  measure; with none shown, the row alone is named "Total".
 - **No mark covers another.** A chart along an axis fits where each row
   has a place of its own along it, or one place and one more grouping (not
-  a time) that splits one number into series; otherwise it does not fit,
-  says why, and the automatic choice draws a pivot or a table. Lines and
+  a time) that splits its numbers into series; otherwise it does not fit,
+  says why, and the automatic choice draws a pivot or a table. Several
+  numbers split by a grouping draw a series for each pair of number and
+  value ("Revenue, North"); stacked, each number stacks apart. Lines and
   areas are drawn in the axis's order whatever the rows' order. Bars along
   times need times grouped by a unit: Herceg makes bars as wide as the two
-  closest times allow. A combo's bars on its right axis would cover those
-  on its left: they are drawn as a line, and the settings say so. Bars and
-  areas start at zero, which a logarithmic axis does not have: an axis
-  with either on it stays linear, and the settings say so.
+  closest times allow. A combo's bars on both axes stand side by side
+  along names; along times or numbers Herceg would draw them over each
+  other, so its right axis' bars are drawn as a line, and the settings say
+  so. Bars and areas start at zero, which a logarithmic axis does not
+  have: an axis with either on it stays linear, and the settings say so.
+- **A pair of a number and a value** is a series of its own: its key is
+  `pairKey(measure, value)` (`["sum_cost","North"]`), and it takes a color
+  and no name (Herceg names it by its parts). Up to the palette's eight
+  pairs each has its own color, the first number's pairs those of their
+  values; past it, each value's color, the numbers told apart by the
+  legend and their stacks (a color saved for a pair or a number, which
+  is not shown then, is said). A color saved for a value or for a number
+  still applies to its pairs, a pair's own first.
+  Past twenty series the picker ranks such a chart low.
+- **Every series is named, at every size.** On a phone and in the
+  smallest card the legend stays, above or below the plot, its names
+  wrapped or shortened (`isSmall`); axis titles, a pie's names in place,
+  and a scatter's key of sizes give way first. Charts that name their
+  parts where they draw them (funnel, treemap, sunburst, Sankey) need no
+  legend. `test/small.test.ts` holds it for every visualization.
+- **A time axis names each bucket so it can be read alone** ("Jan 2026",
+  not "2026" under a lone January): its ticks take the field's format.
+- **Lines and a combo's lines and areas** draw a dot at each value ("Dots
+  at each value") by default where a series has at most 24 values; an area
+  only where it has one series, or series of one value each (an area of one
+  value is its dot). The edges of several areas show their values.
 - **Tables and field displays are made once per result**, outside the
   definitions: `toHercegTable(result)` and `fieldRules(columns, settings)`.
   Formats are Herceg's field displays, stored as they are, so one setting
@@ -1780,7 +1826,9 @@ says how.
   free one, so the series present always differ (up to the palette's
   eight). A series keeps its color when a filter changes which series are
   present, unless it had stepped aside for a series the filter removed. A
-  color chosen in a chart's settings never moves.
+  color chosen in a chart's settings never moves. A Sankey's nodes take
+  colors so too, and a funnel's steps one color; each node and step takes
+  a color and a name of its own, as a series does.
 - Charts take Herceg's `auto` theme with tokens bound to Novi's CSS
   variables, so they follow light and dark mode.
 - **Words a drawing writes itself** ("(empty)", "Other", what it says of
@@ -1803,8 +1851,9 @@ worse than no chart.
 | A row with no place: no time on a time axis, no number on a number axis, no coordinates, no size | Not drawn. The drawing's `issues` count it ("3 rows have no Created at and are not shown"), the page shows them under the drawing, and the drawing's text alternative says them in the same words: a chart's description, and for every other drawing the notice itself. |
 | A missing measure | Never zero (below). |
 | A number that cannot be drawn: infinite; negative where only zero or more can be (a slice, a rectangle, a size); a flow of zero or less | Counted as missing places are. |
-| Rows sharing one place where a mark keeps one (a radar's spoke, a heatmap's cell); a flow closing a cycle | Counted, saying which is shown ("2 rows have the same Month and Team as a later row; the later one is shown"). |
+| Rows sharing one place where a mark keeps one (a radar's spoke, a heatmap's cell); a flow closing a cycle | Summed where the measure adds up (the cell's color and the key read the sum, a click stands for the cell's groupings). Otherwise counted, saying which is shown ("2 rows have the same Month and Team as a later row; the later one is shown"). |
 | Rows sharing a pivot's cell, of a measure that does not add up | The cell says "Several values" and is counted ("2 rows share a cell, and values of Average cannot be combined"). |
+| A latitude or a longitude that no place has (beyond 90° or 180°) | Not drawn, and counted ("1 row has a Latitude that no place has and is not shown"). |
 | Rows past an end a person set for a value axis (a chart's, a scatter's), or for a dial | Drawn to the edge and cut off, or not drawn where a mark has no length (a point), and counted in the same words everywhere ("go past the ends set for the axis"; a dial's ends are its own: "set for the dial"). An end left open comes from what is drawn: the stacks' extents for a stack, the values above zero on a logarithmic axis. An end the scale cannot have (zero or below on a logarithmic axis, ends that do not rise) is not used, and the chart says so beside it. |
 
 How each visualization draws a missing measure:
@@ -1819,17 +1868,22 @@ How each visualization draws a missing measure:
 | Scatter, map | No point (a missing size too), counted |
 | Heatmap | An empty cell |
 | Radar | No vertex: the outline breaks |
-| Histogram | A row with no number is in no bin, counted; a bin of the query with no height has no bar, counted. Bins start at the smallest bin's edge, aligned to the binning's origin |
+| Histogram | A row with no number is in no bin, counted; a bin of the query with no height has no bar, counted; a row's height, where a measure is chosen for rows binned here, of none or below zero is counted. Bins start at the smallest bin's edge, aligned to the binning's origin |
 | Box plot | Not in its box's spread, counted |
 | Candlestick | No candle without all four prices, or with an open or close outside its low and high, counted |
 | Number, progress, gauge | "–"; rows after the first, which is the one shown, are counted |
 | Trend | A gap in its line; a row with no period is counted. With its line off, the periods before the two it compares are counted |
 | Table | The column's missing text ("–") |
-| Pivot | An empty cell, where totals are shown (cells are sums) as where they are not; a total of no values is empty too. A cell of several rows of a measure that does not add up says "Several values", cell by cell: a cell of one row with no value beside it is blank. Herceg writes a measure's empty cells alike unless a cell has no rows, so such a row is left out of the pivot where its row and column keep other rows and it holds no other value; where it cannot be, the measure's empty cells say "Several values or none" |
+| Pivot | An empty cell, where totals are shown (cells are sums) as where they are not; a total of no values is empty too. A measure that does not add up, a text, or a time is written as its one value (Herceg's `only`): a cell of several values says "Several values", one of none the empty text |
 
 `chartTable(result)` is the result's table for charts, where a text or
 boolean column's missing value is the empty group's key (`EMPTY`); grids
 and pivots read `toHercegTable(result)`, which keeps it missing.
+What a chart leaves out it leaves out itself, before Herceg sees its
+rows: Herceg's own report of what a mark left out (`report: true`) is
+empty for every drawing, but for what Novi draws on purpose, a missing
+measure as a gap or an empty place and an infinite one beside the row's
+other measures (`test/report.test.ts`).
 `packages/viz/test/accounting.ts` reads what each mark hands Herceg by
 Herceg's own rules, `prepared.ts` that it holds the result's values
 exactly, and `read.ts` and `placed.ts` the SVG Herceg draws of it against

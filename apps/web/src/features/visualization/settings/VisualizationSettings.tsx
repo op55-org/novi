@@ -12,6 +12,7 @@ import {
   type SettingIssue,
   type StoredSettings,
   sectionPurpose,
+  shownWhen,
   storedVersionOf,
   upgradeSettings,
   type VisualizationImplementation,
@@ -148,6 +149,7 @@ export function VisualizationSettings({
 
   const context: PanelContext = {
     result,
+    panel: ready.panel,
     stored: settings,
     resolved: resolved.settings,
     series,
@@ -229,9 +231,7 @@ function Sections({
 function visible(control: PanelControl, context: PanelContext): boolean {
   if (!("visibleWhen" in control) || control.visibleWhen === undefined) return true;
   const when = control.visibleWhen;
-  const value = resolvedAt(context.resolved, [when.key]);
-  if ("set" in when && when.set) return value !== undefined && value !== null && value !== "";
-  return (when.in ?? []).some((allowed) => allowed === value);
+  return shownWhen(when, resolvedAt(context.resolved, [when.key]));
 }
 
 /** Whether a control has anything to show for this result. */
@@ -475,16 +475,18 @@ function PerSeries({
               swatch={series.color}
               changed={isChanged(context.stored, base)}
             >
-              {control.controls.map((sub) => (
-                <Control
-                  key={sub.key}
-                  control={sub}
-                  path={[...base, sub.key]}
-                  context={context}
-                  placeholder={sub.key === "title" ? series.label : undefined}
-                  current={sub.kind === "color" ? series.color : undefined}
-                />
-              ))}
+              {control.controls
+                .filter((sub) => series.controls === undefined || series.controls.includes(sub.key))
+                .map((sub) => (
+                  <Control
+                    key={sub.key}
+                    control={sub}
+                    path={[...base, sub.key]}
+                    context={context}
+                    placeholder={sub.key === "title" ? series.label : undefined}
+                    current={sub.kind === "color" ? series.color : undefined}
+                  />
+                ))}
             </Entry>
           );
         })}

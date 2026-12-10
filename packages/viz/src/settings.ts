@@ -3,7 +3,13 @@ import { isColor } from "./colors.ts";
 import { columnNamed, type VizColumn } from "./columns.ts";
 import type { SettingIssue, StoredSettings } from "./contracts.ts";
 import type { ColumnSettings } from "./fields.ts";
-import type { PanelControl, PanelSection } from "./panel.ts";
+import {
+  apartKeys,
+  type PanelControl,
+  type PanelSection,
+  type SettingsPanel,
+  storedColumns,
+} from "./panel.ts";
 
 /**
  * Reading stored settings. Settings are stored sparse: only what a person
@@ -11,15 +17,60 @@ import type { PanelControl, PanelSection } from "./panel.ts";
  * the result and falls back to one chosen from the result otherwise; a
  * stored column that the result no longer has is dropped and reported,
  * never thrown.
+ *
+ * Given the panel, it keeps its pickers apart (`ColumnControl.apartFrom`):
+ * pickers are read in the order `resolve` reads them, and a column one of
+ * them holds is not taken by another apart from it. A stored choice of
+ * such a column is refused and said; an automatic one is offered `free`,
+ * which also passes over a column a picker read later stores, so that a
+ * person's choice outranks an automatic one.
  */
 export class SettingsReader {
   readonly issues: SettingIssue[] = [];
   readonly columns: readonly VizColumn[];
   readonly stored: StoredSettings;
+  private readonly panel: SettingsPanel | undefined;
+  /** The columns each picker read so far holds, by its key. */
+  private readonly held = new Map<string, readonly string[]>();
 
-  constructor(columns: readonly VizColumn[], stored: StoredSettings) {
+  constructor(columns: readonly VizColumn[], stored: StoredSettings, panel?: SettingsPanel) {
     this.columns = columns;
     this.stored = stored;
+    this.panel = panel;
+  }
+
+  /**
+   * What the pickers apart from `key` hold: each column a picker read
+   * before it holds, by that picker's key, and the columns those not yet
+   * read store.
+   */
+  private apart(key: string): { taken: Map<string, string>; claimed: Set<string> } {
+    const taken = new Map<string, string>();
+    const claimed = new Set<string>();
+    if (this.panel === undefined) return { taken, claimed };
+    for (const other of apartKeys(this.panel, key)) {
+      const held = this.held.get(other);
+      if (held !== undefined) for (const name of held) taken.set(name, other);
+      else for (const name of storedColumns(this.stored[other])) claimed.add(name);
+    }
+    return { taken, claimed };
+  }
+
+  /** A stored column another picker apart from this one holds, which this one gives up. */
+  private shared(key: string, name: string, heldBy: string): void {
+    this.issues.push({
+      key,
+      column: name,
+      reason: "unfit",
+      heldBy,
+      message: "{setting} and {other} cannot both be {column}.",
+    });
+  }
+
+  /** Records what a picker holds and returns it. */
+  private holding<T extends string | null | string[]>(key: string, chosen: T): T {
+    this.held.set(key, chosen === null ? [] : typeof chosen === "string" ? [chosen] : chosen);
+    return chosen;
   }
 
   /** Whether a person set this setting. */
@@ -63,11 +114,21 @@ export class SettingsReader {
     return this.wrong(key, fallback);
   }
 
+  /**
+   * A number. Given the panel, one its control would not take (below its
+   * least, above its greatest, or not whole where it takes whole numbers)
+   * is brought to the nearest it takes, and said.
+   */
   number(key: string, fallback: number | null): number | null {
     const value = this.stored[key];
     if (value === undefined || value === null) return fallback;
-    if (typeof value === "number" && Number.isFinite(value)) return value;
-    return this.wrong(key, fallback);
+    if (typeof value !== "number" || !Number.isFinite(value)) return this.wrong(key, fallback);
+    const control = this.panel === undefined ? undefined : numberControl(this.panel, key);
+    if (control === undefined) return value;
+    let kept = control.integer === true ? Math.round(value) : value;
+    if (control.min !== undefined) kept = Math.max(control.min, kept);
+    if (control.max !== undefined) kept = Math.min(control.max, kept);
+    return kept === value ? value : this.wrong(key, kept);
   }
 
   boolean(key: string, fallback: boolean): boolean {
@@ -117,27 +178,36 @@ export class SettingsReader {
   }
 
   /**
-   * One column: the stored one when the result has it and `accept` takes
-   * it, else `fallback()`. A stored null means "none" and is kept when
-   * `optional`.
+   * One column: the stored one when the result has it, `accept` takes it,
+   * and no picker apart from it holds it; else `fallback(free)`, where
+   * `free` passes the columns no picker apart from it holds or stores. A
+   * stored null means "none" and is kept when `optional`.
    */
   column(
     key: string,
     accept: (column: VizColumn) => boolean,
-    fallback: () => string | null,
+    fallback: (free: (column: VizColumn) => boolean) => string | null,
     optional = false,
   ): string | null {
     const value = this.stored[key];
-    if (value === null && optional) return null;
+    const { taken, claimed } = this.apart(key);
+    const free = (column: VizColumn) => !taken.has(column.name) && !claimed.has(column.name);
+    const automatic = () => {
+      const chosen = fallback(free);
+      return chosen !== null && taken.has(chosen) ? null : chosen;
+    };
+    if (value === null && optional) return this.holding(key, null);
     if (typeof value === "string") {
       const column = columnNamed(this.columns, value);
+      const heldBy = taken.get(value);
       if (column === undefined) this.gone(key, value);
+      else if (heldBy !== undefined) this.shared(key, value, heldBy);
       else if (!accept(column)) this.unfit(key, value);
-      else return value;
+      else return this.holding(key, value);
     } else if (value !== undefined && value !== null) {
-      return this.wrong(key, fallback());
+      return this.holding(key, this.wrong(key, automatic()));
     }
-    return fallback();
+    return this.holding(key, automatic());
   }
 
   /**
@@ -149,23 +219,40 @@ export class SettingsReader {
   columnList(
     key: string,
     accept: (column: VizColumn) => boolean,
-    fallback: () => string[],
+    fallback: (free: (column: VizColumn) => boolean) => string[],
     min = 1,
     max = Number.POSITIVE_INFINITY,
   ): string[] {
     const value = this.stored[key];
-    if (value === undefined || value === null) return fallback().slice(0, max);
-    if (!Array.isArray(value)) return this.wrong(key, fallback().slice(0, max));
+    const { taken, claimed } = this.apart(key);
+    const free = (column: VizColumn) => !taken.has(column.name) && !claimed.has(column.name);
+    const automatic = () =>
+      this.holding(
+        key,
+        fallback(free)
+          .filter((name) => !taken.has(name))
+          .slice(0, max),
+      );
+    if (value === undefined || value === null) return automatic();
+    if (!Array.isArray(value)) return this.wrong(key, automatic());
     const kept: string[] = [];
+    let unnamed = false;
     for (const entry of value) {
-      if (typeof entry !== "string") continue;
+      if (typeof entry !== "string") {
+        unnamed = true;
+        continue;
+      }
       const column = columnNamed(this.columns, entry);
+      const heldBy = taken.get(entry);
       if (column === undefined) this.gone(key, entry, min === 0 ? "dropped" : "gone");
+      else if (heldBy !== undefined) this.shared(key, entry, heldBy);
       else if (!accept(column)) this.unfit(key, entry);
       else if (!kept.includes(entry)) kept.push(entry);
     }
-    if (kept.length < min) return fallback().slice(0, max);
-    return kept.slice(0, max);
+    const chosen = kept.length < min ? automatic() : this.holding(key, kept.slice(0, max));
+    // An entry that names no column is left out, and said with what is shown.
+    if (unnamed) this.wrong(key, chosen);
+    return chosen;
   }
 
   /** An object of entries by key (per series, per column), each read by `read`. */
@@ -433,3 +520,16 @@ export const columnsSection = (): PanelSection => ({
     },
   ],
 });
+
+/** The number control of a panel that stores a key, at the top of a section. */
+function numberControl(
+  panel: SettingsPanel,
+  key: string,
+): Extract<PanelControl, { kind: "number" }> | undefined {
+  for (const section of panel.sections) {
+    for (const control of section.controls) {
+      if (control.kind === "number" && control.key === key) return control;
+    }
+  }
+  return undefined;
+}

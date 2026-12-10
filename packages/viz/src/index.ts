@@ -37,6 +37,7 @@ export {
   colorScale,
   emptyColor,
   isColor,
+  pairColors,
   seriesColors,
   seriesSlots,
 } from "./colors.ts";
@@ -136,6 +137,7 @@ export {
   rowsMeeting,
 } from "./issues.ts";
 export { noticesOf, noticeTexts } from "./notices.ts";
+export { pairKey, pairLookup, pairOf } from "./pairs.ts";
 export type {
   BandsControl,
   ColorControl,
@@ -150,7 +152,17 @@ export type {
   SectionPurpose,
   SettingsPanel,
 } from "./panel.ts";
-export { accepts, orderedSections, SECTION_ORDER, sectionPurpose } from "./panel.ts";
+export {
+  accepts,
+  apartKeys,
+  columnPickers,
+  offeredColumns,
+  orderedSections,
+  SECTION_ORDER,
+  sectionPurpose,
+  shownWhen,
+  storedColumns,
+} from "./panel.ts";
 export {
   drawPicture,
   drawsAsPicture,
