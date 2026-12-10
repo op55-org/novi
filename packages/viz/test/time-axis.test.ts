@@ -46,8 +46,8 @@ describe("a time axis of one bucket", () => {
   }
 });
 
-/** Labels of a bar chart of one count at each of `at`, by `unit`. */
-async function labelsOf(unit: TimeUnit, at: readonly number[]): Promise<string[]> {
+/** Labels of a chart (bars unless given) of one count at each of `at`, by `unit`. */
+async function labelsOf(unit: TimeUnit, at: readonly number[], type = "bar"): Promise<string[]> {
   const result = fixtures.makeResult(
     [
       { name: "at", displayName: "At", baseType: "datetime", unit },
@@ -61,7 +61,7 @@ async function labelsOf(unit: TimeUnit, at: readonly number[]): Promise<string[]
     ],
     at.map((value, index) => [value, index + 1]),
   );
-  const drawn = await draw("bar", result);
+  const drawn = await draw(type, result);
   return readDrawing(render(drawn.drawing, result)).labels.map((label) => label.text);
 }
 
@@ -74,6 +74,21 @@ describe("a time axis of several buckets", () => {
     expect(labels).toContain("Feb 2024");
     expect(labels).toContain("Mar");
     expect(labels.filter((label) => label.includes("2024"))).toEqual(["Feb 2024"]);
+  });
+
+  it("ticks a line of a few months at its months, not at weeks between them", async () => {
+    const labels = await labelsOf(
+      "month",
+      [1, 2, 3, 4].map((month) => Date.UTC(2025, month, 1)),
+      "line",
+    );
+    expect(labels.filter((label) => /^(Feb 2025|Mar|Apr|May)$/.test(label))).toEqual([
+      "Feb 2025",
+      "Mar",
+      "Apr",
+      "May",
+    ]);
+    expect(labels.filter((label) => /^[A-Z][a-z]{2} \d{1,2}$/.test(label))).toEqual([]);
   });
 
   it("says the day of hours inside one day once", async () => {

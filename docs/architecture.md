@@ -2306,7 +2306,8 @@ says how.
   calendar labels: the first written whole, the others to the unit, a
   boundary as the larger unit ("Feb 2024 · Mar · Apr", "Mar 10, 2024,
   09:00 · 10:00"), and a lone bucket as finely as it needs ("Jan 2026",
-  not "2026" under a lone January). Years ("2026"), quarters ("Q1 2024"),
+  not "2026" under a lone January), ticked by the buckets' count so no
+  tick is finer than the unit. Years ("2026"), quarters ("Q1 2024"),
   weeks (by their first day), and a format a person chose are written as
   the column writes them, whole at each tick.
 - **A combined chart writes no values** and offers no "Show values": a

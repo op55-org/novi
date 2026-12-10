@@ -175,7 +175,7 @@ export const implementation: VisualizationImplementation<CandlestickSettings> = 
           ...(settings.style === "bars" ? { variant: "ohlc" as const } : {}),
         }),
       ],
-      x: timeAxisFormat(input.fields, x),
+      x: timeAxisFormat(input.fields, x, stats),
       y: { zero: false, ...formats.axis },
     };
     return {
