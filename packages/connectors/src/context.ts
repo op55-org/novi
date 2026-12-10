@@ -6,6 +6,7 @@ import {
   type AddressBlock,
   formatAddress,
   inBlock,
+  isPrivate,
   parseAddress,
   parseBlock,
   refusedReason,
@@ -118,6 +119,7 @@ export function createConnectContext(options: ConnectContextOptions = {}): Conne
   async function resolveHost(
     host: string,
     port: number,
+    options: { privateAllowed?: boolean } = {},
   ): Promise<{ address: string; family: 4 | 6 }> {
     if (!Number.isInteger(port) || port < 1 || port > 65_535) {
       throw new NoviError(
@@ -167,6 +169,12 @@ export function createConnectContext(options: ConnectContextOptions = {}): Conne
       }
       if (!allowedByName && !addressAllowed(plain, rules)) {
         firstRefusal ??= `The host "${host}" is not one this server's operator allows data sources to reach. They can add it to NOVI_ALLOWED_HOSTS.`;
+        continue;
+      }
+      // A service is reached on a private network only where the operator names it.
+      const named = (literal === null && nameAllowed(name, rules)) || addressAllowed(plain, rules);
+      if (options.privateAllowed === false && isPrivate(plain) && !named) {
+        firstRefusal ??= `"${host}" is on a private network (${formatAddress(plain)}), which Novi reaches for a service only where this server's operator allows it. They can add it to NOVI_ALLOWED_HOSTS.`;
         continue;
       }
       return { address: formatAddress(plain), family: plain.length === 4 ? 4 : 6 };
