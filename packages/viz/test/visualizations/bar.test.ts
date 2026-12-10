@@ -111,3 +111,40 @@ describe("a stack of values of both signs", () => {
     ]);
   });
 });
+
+describe("a time axis", () => {
+  const MONTH = {
+    name: "month",
+    displayName: "Month",
+    baseType: "datetime",
+    unit: "month",
+  } as const;
+  const COUNT = { name: "count", baseType: "integer", kind: "aggregation", additive: true } as const;
+  const names = async (months: number, settings: StoredSettings = {}) => {
+    const times = fixtures.periods({ year: 2026, month: 1 }, months, "month");
+    const result = fixtures.makeResult(
+      [MONTH, COUNT],
+      times.map((at, index) => [at, index + 3]),
+    );
+    const drawn = await draw("bar", result, settings);
+    const read = readDrawing(render(drawn.drawing, result));
+    const plot = read.plots[0];
+    return read.labels
+      .filter((label) => plot !== undefined && label.y > plot.y1)
+      .map((label) => label.text);
+  };
+
+  it("names a lone period so that it reads by itself", async () => {
+    expect(await names(1)).toEqual(["Jan 2026"]);
+  });
+
+  it("names each period it labels as its column writes it", async () => {
+    expect(await names(3)).toEqual(["Jan 2026", "Feb 2026", "Mar 2026"]);
+  });
+
+  it("names periods in the format a person chose for the column", async () => {
+    expect(
+      await names(1, { columns: { month: { display: { format: { time: "%B %Y" } } } } }),
+    ).toEqual(["January 2026"]);
+  });
+});

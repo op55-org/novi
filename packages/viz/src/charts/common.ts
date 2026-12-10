@@ -163,6 +163,22 @@ export function withMeasureTitles(
 export const isTimeAxis = (column: VizColumn): boolean => family(column) === "temporal";
 
 /**
+ * How a time axis writes its ticks: as its column's values are written
+ * (its unit's own format, "Jan 2026", or the one a person chose), so each
+ * label reads by itself, a lone month as "Jan 2026" and not "2026". Herceg
+ * thins the ticks to fit such labels. Nothing for a column whose display
+ * gives no time format (instants of no unit): the axis writes its own.
+ */
+export function timeAxisFormat(
+  rules: readonly FieldRule[],
+  column: VizColumn,
+): { format?: Format } {
+  if (!isTimeAxis(column)) return {};
+  const format = formatOf(rules, column.name);
+  return format === undefined ? {} : { format };
+}
+
+/**
  * Whether a drawing is for a small card. Below 360 by 220 pixels charts
  * keep their room for the data: no legend (tooltips and the description
  * still name the series), no axis titles, no names beside pie slices, and

@@ -78,6 +78,7 @@ import {
   isSmall,
   legendOption,
   requireColumn,
+  timeAxisFormat,
   valueAxisFormat,
   valueNames,
   withMeasureTitles,
@@ -1118,6 +1119,7 @@ export function buildCartesian(
   const groupAxis: AxisOptions = {
     show: kind === "row" ? settings.showYAxis : settings.showXAxis,
     ...axisTitle(kind === "row" ? settings.yTitle : settings.xTitle, context),
+    ...timeAxisFormat(input.fields, x),
   };
   if (categoryX && settings.sort !== "data" && (kind === "bar" || kind === "row") && measures[0]) {
     groupAxis.domain = sortedCategories(data, x.name, measures[0], settings.sort);

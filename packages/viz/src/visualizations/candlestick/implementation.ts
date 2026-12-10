@@ -1,5 +1,5 @@
 import { type ChartConfig, candlestick } from "herceg";
-import { baseOptions, requireColumn, valueAxisFormat } from "../../charts/common.ts";
+import { baseOptions, requireColumn, timeAxisFormat, valueAxisFormat } from "../../charts/common.ts";
 import { isDimension, isNumber, isTemporal } from "../../columns.ts";
 import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
 import { IssueList, keptRows, rowsMeeting } from "../../issues.ts";
@@ -163,6 +163,7 @@ export const implementation: VisualizationImplementation<CandlestickSettings> = 
           ...(settings.style === "bars" ? { variant: "ohlc" as const } : {}),
         }),
       ],
+      x: timeAxisFormat(input.fields, x),
       y: { zero: false, ...(format ? { format } : {}) },
     };
     return {
