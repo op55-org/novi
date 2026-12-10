@@ -10,7 +10,7 @@ import type {
   StructuredQuery,
   TableMetadata,
 } from "@novi/core";
-import { hasErrors, requiredMetadata, resolve } from "@novi/query";
+import { hasErrors, outputColumns, requiredMetadata, resolve } from "@novi/query";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { render } from "@testing-library/react";
 import { onTestFinished, vi } from "vitest";
@@ -541,8 +541,11 @@ export class FakeQuestionApi {
     const query = body.query as StructuredQuery;
     const refused = this.refusal({ questionId: null, query, fresh: false });
     if (refused) return refused;
+    // As the server: the columns it returns are stored with it, for questions built on it.
+    const known = questionMetadata(this.datasource, this.tables, {});
     const question: Question = {
       ...savedQuestion(newQuestionId(), String(body.name), query),
+      resultColumns: outputColumns(resolve(query, known.provider)),
       description: typeof body.description === "string" ? body.description : null,
       collectionId: typeof body.collectionId === "string" ? body.collectionId : null,
       dashboardId: typeof body.dashboardId === "string" ? body.dashboardId : null,

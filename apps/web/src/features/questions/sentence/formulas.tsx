@@ -132,6 +132,18 @@ export function FormulaField({
   const shown = offering && completions.length > 0;
   useEffect(() => setActive(0), [completions]);
 
+  // While the list is open, Escape puts it away and leaves the editor open. The popover hears
+  // Escape on the document as it goes down to the field, so the window, which hears it first,
+  // marks it as handled.
+  useEffect(() => {
+    if (!shown) return;
+    const keep = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape" && event.target === area.current) event.preventDefault();
+    };
+    window.addEventListener("keydown", keep, { capture: true });
+    return () => window.removeEventListener("keydown", keep, { capture: true });
+  }, [shown]);
+
   // After a completion is written, the cursor goes after it.
   useLayoutEffect(() => {
     const at = placeCursor.current;
@@ -171,7 +183,6 @@ export function FormulaField({
       }
       if (event.key === "Escape") {
         // The list goes; the editor stays open.
-        event.preventDefault();
         event.stopPropagation();
         setOffering(false);
         return;

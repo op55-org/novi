@@ -64,10 +64,11 @@ export interface QuestionSentenceProps {
 
 /**
  * Where the sentence is set smaller, its prompts fold into Add, and a long
- * one shows its first lines: a phone, and a laptop's window at 200% zoom
- * (640 by 400 CSS pixels).
+ * one shows its first lines: a window this narrow (a phone) or this short
+ * (a laptop's at 200% zoom, 640 by 400 CSS pixels). Two queries rather
+ * than one list, which not every place the app is tested reads.
  */
-export const COMPACT_SENTENCE = "(max-width: 719px), (max-height: 479px)";
+export const COMPACT_SENTENCE = ["(max-width: 719px)", "(max-height: 479px)"] as const;
 
 type Kind = Exclude<SentencePart["kind"], "text">;
 
@@ -144,7 +145,9 @@ export function QuestionSentence({
     [query, metadata],
   );
   const root = useRef<HTMLDivElement>(null);
-  const compact = useMediaQuery(COMPACT_SENTENCE);
+  const narrow = useMediaQuery(COMPACT_SENTENCE[0]);
+  const short = useMediaQuery(COMPACT_SENTENCE[1]);
+  const compact = narrow || short;
   // The kind of phrase to focus once an edit has been drawn, when the one that had focus is gone.
   const focusAfter = useRef<string | null>(null);
 
