@@ -4,7 +4,6 @@ import {
   type ChartDrawing,
   columnNamed,
   EMPTY,
-  type HercegTable,
   isAdditive,
   type StoredSettings,
 } from "../src/index.ts";
