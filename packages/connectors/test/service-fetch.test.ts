@@ -40,12 +40,20 @@ const loopback = createConnectContext({ allowedHosts: ["127.0.0.1"] });
 const signal = () => new AbortController().signal;
 
 describe("requests to a service", () => {
-  it("reach a private or loopback address only where the operator names it, and http only to loopback when allowed", async () => {
+  it("reach a private or loopback address only where the operator names it or allows a service on this machine, and http only to loopback when allowed", async () => {
     handlers.set("/ok", (_request, response) => response.end("fine"));
-    const anyHost = createServiceFetch(createConnectContext(), { loopbackHttp: true });
+    const anyHost = createServiceFetch(createConnectContext());
     await expect(anyHost(`${base}/ok`, { signal: signal() })).rejects.toMatchObject({
       code: "forbidden",
       message: expect.stringContaining("private network"),
+    });
+    // Allowing a service on this machine allows loopback, and no other private address.
+    const onThisMachine = createServiceFetch(createConnectContext(), { loopbackHttp: true });
+    await expect(onThisMachine(`${base}/ok`, { signal: signal() })).resolves.toMatchObject({
+      text: "fine",
+    });
+    await expect(onThisMachine("https://10.1.2.3/ok", { signal: signal() })).rejects.toMatchObject({
+      code: "forbidden",
     });
     const noHttp = createServiceFetch(loopback);
     await expect(noHttp(`${base}/ok`, { signal: signal() })).rejects.toThrow(/https only/);

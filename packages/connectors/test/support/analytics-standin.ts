@@ -1076,6 +1076,7 @@ export class AnalyticsStandIn {
   /** Rewrite the next `@odata.nextLink` (to test where links may lead). */
   nextLinkTo: string | null = null;
   readonly #issued = new Map<string, number>();
+  readonly #paging = new Map<string, Record<string, unknown>[]>();
   #server: Server | null = null;
   origin = "";
 
@@ -1097,7 +1098,14 @@ export class AnalyticsStandIn {
         response.end(JSON.stringify({ error: { message: String(error) } }));
       });
     });
-    await new Promise<void>((resolve) => this.#server?.listen(port, "127.0.0.1", resolve));
+    const server = this.#server;
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(port, "127.0.0.1", () => {
+        server.off("error", reject);
+        resolve();
+      });
+    });
     this.origin = `http://127.0.0.1:${(this.#server.address() as AddressInfo).port}`;
     return this;
   }
@@ -1321,8 +1329,13 @@ export class AnalyticsStandIn {
         ? readable.includes(String(entity.ProjectName))
         : true;
 
-    let rows: Record<string, unknown>[] = [];
-    if (apply) {
+    // A query's rows are kept while its pages are read, rather than made again for each page.
+    const pagingKey = JSON.stringify([set, project, { ...query, $skiptoken: null }]);
+    const kept = query.$skiptoken ? this.#paging.get(pagingKey) : undefined;
+    let rows: Record<string, unknown>[] = kept ?? [];
+    if (kept) {
+      // The pages of a query already made.
+    } else if (apply) {
       const groups = new Map<string, Record<string, unknown>>();
       for (const entity of this.organization.entities(set, project, offset)) {
         if (apply.filter && !test(apply.filter, entity, known)) continue;
@@ -1368,6 +1381,8 @@ export class AnalyticsStandIn {
     const skip = query.$skiptoken ? Number(query.$skiptoken) : 0;
     const limit = Math.min(top, rows.length);
     const end = Math.min(limit, skip + this.options.pageSize);
+    if (end < limit) this.#paging.set(pagingKey, rows);
+    else this.#paging.delete(pagingKey);
     const body: Record<string, unknown> = {
       "@odata.context": `${this.origin}${url.pathname.replace(/[^/]+$/, "")}$metadata#${set}`,
       value: rows.slice(skip, end),

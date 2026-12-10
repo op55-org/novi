@@ -30,7 +30,11 @@ import type { ServiceRequest, ServiceResponse, SyncedContext } from "./types.ts"
  */
 
 export interface ServiceFetchOptions {
-  /** Plain `http` to a loopback address is allowed (the operator's choice). */
+  /**
+   * A service at a loopback address may be reached, over plain `http` too
+   * (the operator's choice, for a stand-in on the same machine). Other
+   * private addresses still need the operator's host rules.
+   */
   loopbackHttp?: boolean | undefined;
   /** The longest one request may take, in milliseconds; 2 minutes when absent. */
   timeoutMs?: number | undefined;
@@ -124,7 +128,15 @@ export function createServiceFetch(
       throw new NoviError("datasource-unavailable", "Novi reaches services over https only.");
     }
     const port = url.port === "" ? (url.protocol === "https:" ? 443 : 80) : Number(url.port);
-    const checked = await context.resolveHost(host, port, { privateAllowed: false });
+    // A loopback name, where the operator allows a service on this machine.
+    const loopback = options.loopbackHttp === true && (host === "localhost" || isLoopback(host));
+    const checked = await context.resolveHost(host, port, { privateAllowed: loopback });
+    if (loopback && !isLoopback(checked.address)) {
+      throw new NoviError(
+        "forbidden",
+        `${host} does not lead to this machine, so Novi does not reach it as a service on a private network.`,
+      );
+    }
     if (url.protocol === "http:" && !(options.loopbackHttp && isLoopback(checked.address))) {
       throw new NoviError(
         "datasource-unavailable",
