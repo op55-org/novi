@@ -318,6 +318,11 @@ A question is shown, and edited, as a sentence of parts:
   cards are dragged by their header and resized from a corner or edge,
   with a guide where they land. Nothing changes for other people until
   Save.
+- **Adding saved questions** takes several at once: each is checked in
+  the list (a click, or Enter on the one the keyboard is on), what is
+  checked stays checked across searches, and one "Add 3" places them in
+  the order they were checked, as one step of Undo. Replacing a card's
+  question takes the one clicked.
 - **On a phone** a dashboard is edited in the layout a phone shows: cards
   in one column, each moved a step up or down from its menu, what is added
   going last. There is no dragging or resizing there; each card keeps its

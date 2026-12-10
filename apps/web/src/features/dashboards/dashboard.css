@@ -507,6 +507,16 @@
   height: 18px;
 }
 
+/* The drawn box of a question checked to add, as a checkbox draws one. */
+.dash-picker__row[data-checked] > .dash-picker__check {
+  background: var(--bay);
+  border-color: var(--bay);
+}
+
+.dash-picker__row[data-checked] > .dash-picker__check svg {
+  opacity: 1;
+}
+
 .dash-picker__none {
   margin: 0;
   padding: var(--space-3);

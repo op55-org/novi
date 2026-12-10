@@ -627,6 +627,36 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     await place(added, shownOf(added.question), replacing === undefined ? {} : { replacing });
   };
 
+  /**
+   * Places saved questions on new cards in the order given, as one step of
+   * undo. They are read with their metadata all at once; one that cannot be
+   * read is said by name and left out, and the rest are placed.
+   */
+  const addQuestions = async (items: readonly Pick<Item, "id" | "name">[]) => {
+    const read = await Promise.allSettled(
+      items.map((item) => fetchCardQuestion(queryClient, item.id)),
+    );
+    const merge = `add-${newId()}`;
+    let first: string | undefined;
+    for (const [index, result] of read.entries()) {
+      if (result.status === "rejected") {
+        toast({
+          title: t("Novi could not add {name}", { name: items[index]?.name ?? "" }),
+          description: messageOf(result.reason),
+          tone: "error",
+        });
+        continue;
+      }
+      const id = await place(result.value, shownOf(result.value.question), {
+        merge,
+        focus: false,
+      });
+      first ??= id;
+    }
+    // The first of them takes the focus: the rest follow it in reading order.
+    if (first !== undefined) setFocusCard(first);
+  };
+
   /** A saved question as a card shows it. The dashboard's own may be changed by its editors. */
   const shownOf = (question: Question): ShownQuestion => ({
     available: true,
@@ -665,13 +695,15 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   /**
    * Places a question on a new card, or on a card in place of its question,
    * wired to the filters as the cards already wired to them are. `owned` is
-   * a question the dashboard makes with the card.
+   * a question the dashboard makes with the card; cards placed with one
+   * `merge` are one step of undo. The card takes the focus unless `focus`
+   * is false. Says the card's id.
    */
   const place = async (
     added: CardQuestion & { failed?: unknown },
     shownQuestion: ShownQuestion,
-    options: { replacing?: string; owned?: OwnedQuestion },
-  ) => {
+    options: { replacing?: string; owned?: OwnedQuestion; merge?: string; focus?: boolean },
+  ): Promise<string> => {
     const { question } = added;
     const replacing = options.replacing;
     // The dashboard as it is now: the person may have gone on editing while the question came.
@@ -706,7 +738,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         wiring,
       });
       setFocusCard(replacing);
-      return;
+      return replacing;
     }
     const id = newId();
     const probe: DraftCard = {
@@ -736,8 +768,10 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       size: DEFAULT_SIZES[cardShape(registry, probe)],
       // A phone adds it last, where a phone shows what was added.
       ...(phone ? { at: "end" as const } : {}),
+      ...(options.merge === undefined ? {} : { merge: options.merge }),
     });
-    setFocusCard(id);
+    if (options.focus !== false) setFocusCard(id);
+    return id;
   };
 
   /**
@@ -1720,11 +1754,21 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
               )?.questionId
             : undefined
         }
-        onChoose={(item) => {
-          const replacing = picker?.mode === "replace" ? picker.cardId : undefined;
-          setPicker(null);
-          void addQuestion(item, replacing);
-        }}
+        choice={
+          picker?.mode === "replace"
+            ? {
+                one: (item) => {
+                  setPicker(null);
+                  void addQuestion(item, picker.cardId);
+                },
+              }
+            : {
+                several: (items) => {
+                  setPicker(null);
+                  void addQuestions(items);
+                },
+              }
+        }
       />
       {linking ? (
         <LinkDialog

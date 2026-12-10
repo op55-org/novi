@@ -119,6 +119,20 @@ const WALKTHROUGHS = [
     prepare: { script: "colleague-prepare.mjs" },
   },
   {
+    name: "several",
+    script: "several.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+    prepare: { script: "several-prepare.mjs" },
+  },
+  {
+    name: "several-phone",
+    script: "several.steps",
+    sizes: "phone",
+    viewportOnly: true,
+    prepare: { script: "several-prepare.mjs" },
+  },
+  {
     name: "sharing",
     script: "sharing.steps",
     sizes: "desktop",
