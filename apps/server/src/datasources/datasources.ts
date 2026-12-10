@@ -5,23 +5,27 @@ import {
   type Engine,
   type FormValue,
   isNoviError,
+  JOIN_STRATEGIES,
   NoviError,
   newId,
   type SyncRequest,
   type SyncState,
 } from "@novi/core";
+import { SQL_LANGUAGE } from "@novi/sql";
 import { and, asc, count, eq, sql } from "drizzle-orm";
 import type { AccessChecker } from "../access/checker.ts";
 import { writeInitialGrant } from "../access/grants.ts";
 import { inIds } from "../db/arrays.ts";
 import { isUniqueViolation } from "../db/errors.ts";
 import { dataSources, storedResults, tables } from "../db/schema.ts";
+import type { EngineDefinition } from "../engines.ts";
 import { DEFAULT_STATEMENT_LIMIT } from "../pipeline/shares.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import { datasourceSecret } from "./connections.ts";
 import { checkFormValue, secretControlKeys, splitSecrets } from "./forms.ts";
 import { queueSync, syncKey } from "./sync.ts";
+import { copyState, stopCopySync } from "./synced.ts";
 
 /**
  * Data sources: adding, changing, and removing them (administrators), and
@@ -37,17 +41,33 @@ const NOT_FOUND = "There is no such data source.";
 /** How long a connection test may take before it is reported as unreachable. */
 const TEST_TIMEOUT_MS = 30_000;
 
-export function describeEngine(driver: Driver): Engine {
+export function describeEngine(engine: EngineDefinition): Engine {
+  const { driver, synced } = engine;
   return {
     id: driver.id,
     displayName: driver.displayName,
     form: driver.form,
     capabilities: driver.capabilities,
+    ...(synced ? { synced: { ...synced.limits } } : {}),
   };
 }
 
 export function listEngines(services: Pick<Services, "engines">): Engine[] {
-  return services.engines.list().map((engine) => describeEngine(engine.driver));
+  return services.engines.list().map(describeEngine);
+}
+
+/**
+ * Refuses a sync interval shorter than a synced source's service allows;
+ * databases take any the route allows.
+ */
+function checkInterval(engine: EngineDefinition | undefined, minutes: number | undefined): void {
+  const least = engine?.synced?.limits.minIntervalMinutes;
+  if (minutes === undefined || least === undefined || minutes >= least) return;
+  throw new NoviError(
+    "invalid-request",
+    `${engine?.driver.displayName ?? "This data source"} syncs at most every ${least} minutes, so that its sync does not use up the account's allowance of requests.`,
+    { details: { field: "syncIntervalMinutes" } },
+  );
 }
 
 function requireDriver(services: Pick<Services, "engines">, engine: string): Driver {
@@ -115,7 +135,23 @@ async function summarize(
     sync: syncState(row),
     capabilities: driver?.capabilities ?? null,
     ...(engine?.dialect
-      ? { functions: [...services.pipeline.supported(engine.dialect)].sort() }
+      ? {
+          functions: [...services.pipeline.supported(engine.dialect)].sort(),
+          // An engine with a dialect takes its SQL, the one language here, when it runs SQL.
+          languages: driver?.capabilities.native
+            ? [
+                {
+                  id: SQL_LANGUAGE,
+                  displayName: "SQL",
+                  syntax: engine.dialect.syntax,
+                  sql: true,
+                },
+              ]
+            : [],
+          joinStrategies: JOIN_STRATEGIES.filter((strategy) =>
+            engine.dialect?.joinStrategies.has(strategy),
+          ),
+        }
       : {}),
     ...(checker.isAdmin ? { tableCount: counts.get(row.id) ?? 0 } : {}),
   };
@@ -125,6 +161,7 @@ function detail(
   services: Pick<Services, "engines">,
   summary: DatasourceSummary,
   row: SourceRow,
+  copy: DatasourceDetail["copy"],
 ): DatasourceDetail {
   const driver = services.engines.get(row.engine)?.driver;
   const secretKeys = new Set([
@@ -145,19 +182,21 @@ function detail(
     statementLimit: row.statementLimit,
     defaultStatementLimit: driver?.defaultStatementLimit ?? DEFAULT_STATEMENT_LIMIT,
     cacheTtlSeconds: row.cacheTtlSeconds,
+    copy,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
 }
 
 export async function describeDatasource(
-  services: Pick<Services, "engines" | "db" | "pipeline">,
+  services: Services,
   checker: AccessChecker,
   id: string,
 ): Promise<DatasourceDetail> {
   const row = await loadSource(services, id);
   const counts = checker.isAdmin ? await tableCounts(services, [id]) : new Map<string, number>();
-  return detail(services, await summarize(services, checker, row, counts), row);
+  const copy = await copyState(services, id, services.syncedKinds.get(row.engine));
+  return detail(services, await summarize(services, checker, row, counts), row, copy);
 }
 
 /** The sources the subject may use: any grant above `none` (administrators: all). */
@@ -230,8 +269,10 @@ export async function createDatasource(
   },
 ): Promise<DatasourceDetail> {
   const driver = requireDriver(services, input.engine);
+  const engine = services.engines.get(input.engine);
   checkFormValue(driver.form, input.settings);
   checkSchemas(driver, input.schemas);
+  checkInterval(engine, input.syncIntervalMinutes);
   const { settings, secrets } = splitSecrets(driver.form, input.settings);
   const now = services.clock.now();
   const id = newId(now.getTime());
@@ -245,7 +286,8 @@ export async function createDatasource(
         settings,
         secrets: sealSecrets(services, id, {}, secrets),
         timeZone: input.timeZone ?? null,
-        syncIntervalMinutes: input.syncIntervalMinutes ?? 60,
+        syncIntervalMinutes:
+          input.syncIntervalMinutes ?? engine?.synced?.limits.defaultIntervalMinutes ?? 60,
         // Profiling reads every table; where the engine bills by data read, it is asked for.
         profiling: input.profiling ?? !driver.capabilities.billsByRead,
         schemas: input.schemas ?? null,
@@ -312,6 +354,7 @@ export async function updateDatasource(
     const schemasChanged =
       fields.schemas !== undefined &&
       JSON.stringify(fields.schemas) !== JSON.stringify(current.schemas);
+    checkInterval(services.engines.get(current.engine), fields.syncIntervalMinutes);
     if (schemasChanged) checkSchemas(requireDriver(services, current.engine), fields.schemas);
     if (changesConnection) {
       if (basedOn === undefined) {
@@ -534,6 +577,20 @@ export async function testSaved(
       () => {},
     );
   }
+}
+
+/**
+ * Stops the sync under way of a source Novi copies: within a batch, keeping
+ * what it wrote, so the next sync goes on from there. Nothing to stop is
+ * not an error.
+ */
+export async function stopSync(services: Services, actor: Actor, id: string): Promise<void> {
+  await stopCopySync(services, id, syncKey(id));
+  await audit(services, services.db, actor, {
+    action: "datasource.sync.stop",
+    entityType: "datasource",
+    entityId: id,
+  });
 }
 
 /**

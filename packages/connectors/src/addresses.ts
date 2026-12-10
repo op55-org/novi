@@ -168,6 +168,28 @@ const NEVER: { block: AddressBlock; reason: string }[] = [
   { block: block("ff00::/8"), reason: NOT_A_DESTINATION },
 ];
 
+/**
+ * Addresses of private networks and of this machine: loopback, the private
+ * ranges of RFC 1918 and RFC 4193, and shared address space (RFC 6598).
+ * Requests to a service (`resolveHost` with `privateAllowed: false`) reach
+ * them only where the operator lists them.
+ */
+const PRIVATE: AddressBlock[] = [
+  block("127.0.0.0/8"),
+  block("10.0.0.0/8"),
+  block("172.16.0.0/12"),
+  block("192.168.0.0/16"),
+  block("100.64.0.0/10"),
+  block("::1/128"),
+  block("fc00::/7"),
+];
+
+/** Whether an address is on a private network or this machine (see `PRIVATE`). */
+export function isPrivate(address: AddressBytes): boolean {
+  const plain = unwrapAddress(address);
+  return PRIVATE.some((range) => inBlock(plain, range));
+}
+
 /** An address as text, IPv4 dotted or IPv6 in full groups. */
 export function formatAddress(address: AddressBytes): string {
   if (address.length === 4) return Array.from(address).join(".");

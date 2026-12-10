@@ -1,0 +1,119 @@
+# The rest of the question builder on the sample data, from the sentence's
+# Add: Reviews joined to Orders by customer, with no key between them; a
+# column of one's own, written with completion and checked as it is typed,
+# then filtered on and summarized; a summary by formula; a filter on the
+# result; the question kept, and a new question built on it; and the
+# columns to show.
+#
+#   node scripts/screenshot.mjs --base <url> --viewport-only \
+#     --sizes desktop --script scripts/walkthroughs/builder.steps
+
+/question/new
+  click=role=option[name="Orders"]
+  expect=css=.viz-grid
+  # Add, at the end of the sentence: every kind of part.
+  click=role=button[name="Add to the question"]
+  expect=role=option[name="Data from another table"]
+  shot=01-add
+  # Reviews: no key from Orders, so a column of each, and a line on rows that repeat.
+  click=role=option[name="Data from another table"]
+  click=role=option[name="Reviews"]
+  click=role=button[name="Column of Orders"]
+  click=role=option[name="Customer ID"]
+  click=role=button[name="Column of Reviews"]
+  click=role=option[name="Customer ID"]
+  expect=text=A row of Orders can match several rows of Reviews
+  wait=300
+  shot=02-join-paired
+  click=role=button[name="Add Reviews"]
+  expect=role=button[name="Data from another table: Reviews"]
+  expect=css=.viz-grid
+  wait=400
+  shot=03-joined
+  # A column of one's own: completion as it is typed, a problem where it is.
+  click=role=button[name="Add to the question"]
+  click=role=option[name="Column of your own"]
+  fill=role=textbox[name="Name"]::Net
+  click=role=combobox[name="Formula"]
+  type=[Tot
+  expect=role=listbox[name="Columns and functions"] >> role=option[name=/^Total/]
+  shot=04-formula-completion
+  press=Enter
+  type= - "x"
+  expect=text=Error:
+  shot=05-formula-problem
+  fill=role=combobox[name="Formula"]::[Total] - coalesce([Discount], 0)
+  expect=text=Gives a number
+  shot=06-formula
+  click=role=button[name="Add column"]
+  expect=role=button[name="Column of your own: Net"]
+  # Filtered on.
+  click=role=button[name="Add to the question"]
+  click=role=option[name="Filter"]
+  click=role=option[name="Net"]
+  click=role=textbox[name="From"]
+  type=20
+  click=role=textbox[name="To"]
+  type=500
+  press=Enter
+  expect=role=button[name="Filter: Net is between 20 and 500"]
+  expect=css=.viz-grid
+  wait=400
+  shot=07-custom-filtered
+  # A summary by formula, over the column of one's own.
+  click=role=button[name="Add a measure"]
+  click=role=option[name="Formula"]
+  type=sum([Net]) / count()
+  expect=text=Gives a number
+  shot=08-summary-formula
+  click=role=button[name="Add summary"]
+  expect=role=button[name=/^Measure: Sum of Net ÷ Count/]
+  click=role=button[name="Add a grouping"]
+  click=role=option[name=/^Created at/]
+  click=role=option[name=/^Month/]
+  expect=css=.viz-chart
+  # A filter on the result: months whose figure passes 140.
+  click=role=button[name="Add to the question"]
+  click=role=option[name="Filter on the result"]
+  click=role=option[name=/^Sum of Net/]
+  click=role=combobox >> text=is between
+  click=role=option[name="is more than"]
+  fill=role=dialog >> role=textbox::140
+  press=Enter
+  expect=text=keeping months where
+  expect=css=.viz-chart
+  wait=600
+  shot=09-result-filter
+  # Kept, to build on.
+  click=role=button[name="Save"]
+  expect=role=dialog[name="Save question"]
+  fill=role=dialog >> role=textbox[name="Name"]::Net per order by month
+  click=role=dialog >> role=button[name="Save"]
+  expect=role=textbox[name="Question name"]
+  wait=400
+
+# A new question on the saved one, offered beside the tables.
+/question/new
+  expect=role=group[name="Saved questions"]
+  shot=10-data-with-saved
+  click=role=group[name="Saved questions"] >> role=option[name="Net per order by month"]
+  expect=role=button[name="Data: Net per order by month"]
+  expect=css=.viz-chart, .viz-grid
+  wait=600
+  shot=11-on-saved
+
+# The columns to show: chosen and ordered.
+/question/new
+  click=role=option[name="Orders"]
+  expect=css=.viz-grid
+  click=role=button[name="Add to the question"]
+  click=role=option[name="Which columns to show"]
+  click=role=checkbox[name="Customer ID"]
+  click=role=checkbox[name="Channel"]
+  click=role=button[name="Move Total up"]
+  shot=12-fields
+  click=role=button[name="Show these columns"]
+  expect=role=button[name=/^Columns: /]
+  expect=css=.viz-grid
+  wait=400
+  shot=13-fields-shown

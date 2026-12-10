@@ -1,3 +1,4 @@
+import "./filterbar.css";
 import {
   dateRangeSchema,
   type Parameter,

@@ -1,0 +1,144 @@
+# Writing SQL on a new installation, as an administrator: a query with a
+# value tag in an optional clause and a field filter, written with
+# completion; left and entered by keyboard; run; a clause left open, which
+# Novi names; a mistake in the database's own words, and its fix; a chart;
+# saved where everyone can open it; put on a new dashboard, whose date
+# filter wires itself to the field filter and is set; and the data a new
+# question starts from. Then
+# Sam, who may not write SQL, opens the question: its answer and its
+# controls, and its SQL only to read.
+# Prepared by sql-prepare.mjs (Sam).
+#
+#   node scripts/screenshot.mjs --base <url> --viewport-only --strict \
+#     --sizes desktop --script scripts/walkthroughs/sql.steps
+
+/question/new?mode=sql
+  expect=css=.cm-content
+  wait=300
+  shot=01-new
+  click=css=.cm-content
+  type=SELECT status, count(*) AS orders FROM ord
+  expect=css=.cm-tooltip-autocomplete >> text=orders
+  wait=300
+  shot=02-completing
+  press=Escape
+  type=ers WHERE {{created}} [[AND status = {{status}}]] GROUP BY status ORDER BY orders DESC
+  expect=role=list[name="Variables"] >> role=button[name=/^Created/]
+  # By keyboard: Tab indents in the editor; Escape and then Tab leaves it.
+  press=Tab
+  press=Escape
+  press=Tab
+  expect=css=.sql-tags__head:focus
+  wait=300
+  shot=03-left-by-keyboard
+  # The date: a field filter on orders.created_at, with a label.
+  press=Enter
+  fill=role=textbox[name="Label" s]::Created at
+  click=role=radio[name="Field filter"]
+  click=role=button[name="Choose a field"]
+  click=role=dialog[name="Field"] >> role=button[name="Fields of orders"]
+  click=role=dialog[name="Field"] >> role=button[name=/^created_at/]
+  expect=text=Date range filter on orders.created_at
+  wait=300
+  shot=04-field-filter
+  click=role=button[name="Run" s]
+  expect=role=grid
+  expect=text=Ran now
+  scroll=role=grid
+  wait=300
+  shot=05-answer
+  # A clause left open: Novi says so under the editor before anything runs.
+  fill=css=.cm-content::SELECT status, count(*) AS orders FROM orders WHERE {{created}} [[AND status = {{status}} GROUP BY status ORDER BY orders DESC
+  expect=role=list[name="Problems"] >> text=Error:
+  press=Escape
+  expect-none=css=.cm-tooltip-autocomplete
+  scroll=css=.cm-content
+  wait=300
+  shot=05b-problem
+  # A mistake: the database's own words, for someone who may write SQL.
+  fill=css=.cm-content::SELECT status, cont(*) AS orders FROM orders WHERE {{created}} [[AND status = {{status}}]] GROUP BY status ORDER BY orders DESC
+  expect-none=role=list[name="Problems"]
+  click=role=button[name="Run" s]
+  expect=role=alert >> text=no such function: cont
+  scroll=role=alert
+  wait=300
+  shot=06-error
+  fill=css=.cm-content::SELECT status, count(*) AS orders FROM orders WHERE {{created}} [[AND status = {{status}}]] GROUP BY status ORDER BY orders DESC
+  click=role=button[name="Run" s]
+  expect=role=grid
+  expect-none=role=alert
+  # A chart of it, and a status to see alone.
+  click=role=radio[name="Chart"]
+  click=role=button[name=/^Chart type:/]
+  click=role=complementary[name="Visualizations"] >> role=button[name="Bar" s]
+  click=role=button[name="Close Visualization"]
+  expect=css=.viz-chart
+  click=role=group[name="Filters"] >> role=button[name=/^Status/]
+  fill=role=dialog[name="Status"] >> role=combobox::Cancelled
+  press=Enter
+  click=role=dialog[name="Status"] >> role=button[name="Apply"]
+  expect=role=group[name="Filters"] >> role=button[name=/^Status.*Cancelled/]
+  wait=600
+  shot=07-chart
+  click=role=group[name="Filters"] >> role=button[name=/^Status/]
+  click=role=dialog[name="Status"] >> role=button[name="Clear"]
+  # Saved where everyone can open it.
+  click=role=button[name="Save" s]
+  expect=role=dialog[name="Save question"]
+  fill=role=dialog[name="Save question"] >> role=textbox[name="Name" s]::Orders by status in SQL
+  click=role=dialog[name="Save question"] >> role=button[name="Where it goes"]
+  click=role=dialog[name="Collections"] >> role=button[name="Our analytics"]
+  wait=300
+  shot=08-save
+  click=role=dialog[name="Save question"] >> role=button[name="Save" s]
+  expect=role=textbox[name="Question name"]
+  expect=css=.viz-chart
+  wait=300
+  shot=09-saved
+  # On a new dashboard, with a date filter that wires itself to the field filter.
+  click=role=button[name="More"]
+  click=role=menuitem[name="Add to dashboard"]
+  expect=role=dialog[name="Add to dashboard"]
+  click=role=dialog >> role=button[name="New dashboard"]
+  fill=role=dialog[name="New dashboard"] >> role=textbox[name="Name" s]::Orders in SQL
+  click=role=dialog[name="New dashboard"] >> role=button[name="Create dashboard"]
+  expect=role=region[name="Orders by status in SQL"]
+  click=role=button[name="Add a filter"]
+  click=role=menuitem[name="Date range"]
+  expect=role=dialog[name="Created at"] >> role=combobox[name="Orders by status in SQL"]
+  wait=300
+  shot=10-date-filter-wired
+  click=role=dialog[name="Created at"] >> role=button[name="Close"]
+  click=role=button[name="Save" s]
+  expect=role=button[name="Edit"]
+  click=role=group[name="Filters"] >> role=button[name=/^Created at/]
+  click=role=button[name="Previous 30 days"]
+  expect=role=group[name="Filters"] >> role=button[name=/^Created at.*30/]
+  expect=role=region[name="Orders by status in SQL"] >> css=.viz-chart
+  wait=1000
+  shot=11-dashboard-filtered
+  # Run as saved when it was saved, its columns are known: a new question may start from it.
+  goto=/question/new
+  expect=role=group[name="Saved questions"] >> role=option[name=/^Orders by status in SQL/]
+  expect-none=role=option[name=/^Orders by status in SQL/] >> text=Run it first.
+  click=role=group[name="Saved questions"] >> role=option[name=/^Orders by status in SQL/]
+  expect=role=button[name="Data: Orders by status in SQL"]
+  expect=css=.viz-grid
+  wait=600
+  shot=11b-built-on
+
+# Sam may not write SQL: the question's answer and controls, and its SQL to read.
+/
+  sign-in=${VIEWER_EMAIL}::${VIEWER_PASSWORD}
+  eval=(async () => { const found = await (await fetch("/api/v1/search?q=Orders%20by%20status%20in%20SQL&type=question&limit=50")).json(); location.assign(`/question/${found.items[0].id}`); })()
+  expect=css=.viz-chart
+  expect=role=group[name="Filters"] >> role=button[name=/^Created at/]
+  expect-none=css=.cm-content
+  expect-none=role=button[name="Run" s]
+  wait=600
+  shot=12-viewer
+  click=role=button[name="More"]
+  click=role=menuitem[name="View the SQL"]
+  expect=role=dialog[name="SQL"] >> text=GROUP BY status
+  wait=300
+  shot=13-viewer-sql

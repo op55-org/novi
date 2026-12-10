@@ -47,7 +47,9 @@ export function sameTarget(a: ParameterTarget, b: ParameterTarget): boolean {
 /**
  * The targets a filter of `type` can be wired to on a card's question: the
  * columns `filterTargets` offers for a structured question (by step), or
- * the SQL variables of that type for one written in SQL.
+ * the SQL variables of that type for one written in SQL. A field filter
+ * names its field, so a filter on that field wires to it as it does to
+ * the field's column on a built question.
  */
 export function targetsFor(
   question: Question,
@@ -58,11 +60,17 @@ export function targetsFor(
   if (query.type === "native") {
     return query.tags
       .filter((tag) => tag.type === type)
-      .map((tag) => ({
-        target: { type: "tag", name: tag.name },
-        label: tag.displayName ?? `{{${tag.name}}}`,
-        rank: 1,
-      }));
+      .map((tag): TargetChoice => {
+        const field = tag.kind === "field-filter" ? tag.field : undefined;
+        return {
+          target: { type: "tag", name: tag.name },
+          label: tag.displayName ?? `{{${tag.name}}}`,
+          ...(field
+            ? { field: { schema: field.schema, table: field.table, column: field.column } }
+            : {}),
+          rank: 1,
+        };
+      });
   }
   if (!metadata) return [];
   const steps = query.stages.length;

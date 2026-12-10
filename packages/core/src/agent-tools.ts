@@ -8,12 +8,7 @@ import {
   visualizationSchema,
 } from "./api/index.ts";
 import { idSchema } from "./ids.ts";
-import {
-  parameterSchema,
-  parameterValuesSchema,
-  querySchema,
-  structuredQuerySchema,
-} from "./query.ts";
+import { parameterSchema, parameterValuesSchema, querySchema } from "./query.ts";
 import { baseTypeSchema, jsonSchema, semanticTypeSchema } from "./types.ts";
 
 /**
@@ -370,6 +365,12 @@ export const runQueryOutput = z.strictObject({
     .describe(DATA_FIELD),
   rowCount: z.number().int().min(0).describe("Rows in `data.rows`."),
   truncated: z.boolean().describe("Whether rows were left out."),
+  asOf: z
+    .string()
+    .nullable()
+    .describe(
+      "For a data source Novi copies: when its copy was taken (ISO 8601); the rows are as they were then. Null for a source read as it is now.",
+    ),
   note: toolNoteSchema,
 });
 
@@ -388,7 +389,7 @@ const draftOutput = z.strictObject({
 export const draftQuestionInput = z.strictObject({
   name: entityNameSchema,
   description: descriptionSchema.optional(),
-  query: structuredQuerySchema,
+  query: querySchema,
   visualization: visualizationSchema.optional(),
   replaces: z
     .strictObject({ questionId: idSchema, revision: z.number().int().min(1) })

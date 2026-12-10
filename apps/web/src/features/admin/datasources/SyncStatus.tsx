@@ -17,6 +17,8 @@ export interface SyncWords {
 function progressWords(sync: SyncState): string | null {
   const progress = sync.progress;
   if (!progress) return null;
+  // A source Novi copies counts the rows it has written.
+  if (progress.rows !== undefined) return t("{count} rows read so far", { count: progress.rows });
   return progress.schemas > 0
     ? t("{tables} tables and {schemas} schemas read so far", {
         tables: progress.tables,
@@ -70,6 +72,10 @@ export function syncWords(
       // Its time ran out or it was stopped: the server's next pass goes on with it.
       if (syncContinues(sync)) {
         return { tone: "neutral", running: true, title: t("Syncing"), detail: progressWords(sync) };
+      }
+      // An administrator stopped it: the next sync goes on from where it stopped.
+      if (sync.progress?.stoppedBy === "requested") {
+        return { tone: "neutral", running: false, title: t("Sync stopped"), detail: null };
       }
       return {
         tone: "danger",

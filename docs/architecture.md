@@ -58,7 +58,7 @@ exploration are outside its scope. One installation serves one organization.
 | Web app | React 19, Vite, TanStack Router and Query, Radix primitives | Herceg's React adapter; typed routes; cached server state; accessible controls. |
 | Charts and tables | `herceg`, `@herceg/react` | See [Visualizations](#visualizations). |
 | Dashboard layout | `react-grid-layout`, behind Novi's own layout schema | Drag and resize on a grid. |
-| SQL editor (planned) | CodeMirror 6, loaded on demand | Light, with schema-aware completion. |
+| SQL editor | CodeMirror 6 (`@codemirror/*`), loaded on demand | Light, accessible, works under the content security policy, and completes from the catalog a part at a time. See [The SQL editor](#the-sql-editor). |
 | Sign-in | Sessions in the application database; OpenID Connect through `openid-client` | See [Sign-in](#sign-in). |
 
 Herceg is consumed as packed tarballs in `vendor/` until it is published to
@@ -301,10 +301,15 @@ unique; a query whose output would repeat one is invalid.
 
 **Stages** make "filter on an aggregate", "average of daily sums", and
 "question built on a question" one mechanism. The compiler handles any
-number. The builder makes one stage (summaries, groupings, filters,
-sorting, a limit) and shows the parts of any query it is given; adding a
-second stage, a join, a custom column, or a saved question as the data is
-planned in the builder and exists in the query library.
+number. The builder makes a stage's summaries, groupings, filters,
+sorting, limit, joins, custom columns, and listed columns, and a second
+stage that only filters what a summary returns (a filter on the result);
+it shows and removes the parts of any query it is given. A saved question
+is offered as the data, or to join, beside the tables: `GET
+/api/v1/datasources/:id/questions` lists, a part at a time and by name,
+the source's questions the person may build on (`query` on every table
+each reads; for one in SQL, SQL on the source), and says of one in SQL
+whose columns are not known until it runs again (`columnsKnown: false`).
 
 **Defaults the compiler applies.** A stage that groups and has no sort is
 sorted by its groupings. A stage that neither groups nor sorts keeps the
@@ -614,9 +619,21 @@ Text in the data source's own language with template tags:
   case.
 - `[[ ... ]]` is a clause kept only when every tag inside it has a value.
 
-Templates are read by a lexer that knows the dialect's strings and
-comments. Values are never written into the text. A number tag given
-digits a double would change binds them exactly.
+Templates are read by one lexer (`lex` and `templateTags` in
+`@novi/query`), given the language's rules as data (`NativeSyntax`: its
+strings, quoted names, comments, regular expressions, and the engine's own
+placeholders, which the text may not hold). Each dialect declares them,
+and a data source's summary carries them for each of its languages, so
+the server's renderer and the browser's editor find the same tags. Values
+are never written into the text. A number tag given digits a double would
+change binds them exactly.
+
+An engine may take questions written by hand in more than one language
+(InfluxDB: SQL and InfluxQL). A native query names its language
+(`language`), absent for the engine's first, as every query saved
+without one reads. Only the engine's SQL takes field filters and may be
+built on; another language takes value tags only. A language the engine
+does not take is refused.
 
 A tag whose name is absent from the values takes its default; one given as
 missing (null, empty text, an empty list) has no value, so its clause or
@@ -691,6 +708,8 @@ every edit on generated queries broken in each of these ways.
 | Edits (`newQuery`, `addFilter`, `addJoin`, `replacePart`, `removePart`, `addField`, `useDefaultFields`, `sortByColumns`, ...) | An `EditResult`: the new query, with names assigned to the parts added and the parts the edit broke dropped and listed (the base of undo); or the query unchanged with `refused`, the reason in words. A stage or part index out of range, a value its clause cannot hold, and removing a stage's last column are refused, never thrown; with `buildableOnly`, so is an edit that would make the query read a table the person may not build on that it did not read before. Edits never change the query given, and their result always parses. |
 | `resultSort(query, metadata)` | The last stage's sorts as columns of the result, as a table's headers show them; `sortByColumns` sets them from a header click. |
 | `joinCondition(query, stage, source, context)` | The condition linking a stage's input to a table or question through the one foreign key between them, in either direction; nothing when there is no single key. `addJoin` uses it when given no condition, and passes the alias it allocates to a condition given as a function. |
+| `joinSides(query, stage, join, context)`, `joinPairs(on, alias)`, `pairsCondition(pairs)`, `joinRepeatsRows(query, stage, index, context)` | For a join added by pairing a column of each side: the columns each side may pair (the stage's input and its joins; the joined table's or question's), the pairs a condition is made of and back, and whether a row of the input can match several joined rows (`matchesAtMostOne`: the condition equates the joined table's single-column primary key, or a saved question's one grouping, or the question returns one row). |
+| `parseFormula(text, columns)`, `printFormula(expr, columns)`, `readFormula(query, target, text, context)`, `formulaOf(query, target, expr, context)`, `formulaCompletions(query, target, text, cursor, context)` | Formulas for a custom column or a summary: `[Column]`, numbers, `"text"`, operators, and functions by name (`coalesce([Discount], 0)`). The reader and the printer round-trip every expression the schema accepts, checked on generated ones. `readFormula` reads a formula in its place in the query and gives its type and each problem as a span of the text, from `resolve`'s diagnostics; completions are the columns at that point and the functions the engine has. |
 | `filterTargets(query, metadata)` | The columns a dashboard parameter can be wired to, with the field each comes from (custom columns that are a field included). |
 | `applyParameters(query, wiring, values)`, `parameterFilter(parameter, column, value)` | The query with parameter filters added, each made by `buildFilter`, and the values for a native question's tags. A value that does not fit, a required parameter without one, and a wiring to a target the query does not have are diagnostics, never dropped silently (see [Parameters](#parameters)). |
 | `resolveRelativeTimes(query, now, timeZone, weekStart)` | The query with relative periods turned into half-open ranges of instants, and an end a change of the clock crosses back into a comparison of the bucket (R3). It never turns an invalid constant into a valid one; comparisons of buckets and days with constants are left to the compiler (R3, R4). |
@@ -742,7 +761,9 @@ parameter casts (an `exact` number is bound as text and cast to an exact
 type); each registry function it supports (and a `supports` list the
 builder reads: a data source's description carries it as `functions`, and
 the builder offers and accepts only those, while a question that uses
-another says which function the data source cannot run); how it reads each way of storing time (R1), which of them
+another says which function the data source cannot run); the joins it
+can make (`joinStrategies`, carried the same way: MySQL and MariaDB have
+no full join, so the builder does not offer "Every row of both"); how it reads each way of storing time (R1), which of them
 sort as their times do (`time.ordered`), and time truncation and
 arithmetic in a zone (R2, R3); null ordering; true division; boolean
 results, and how a condition is made true or false for every row where
@@ -1155,6 +1176,80 @@ Field visibility tidies what people see. It does not protect data: anyone
 who may query a table may read all of its fields. To keep columns from a
 group, give Novi a view without them.
 
+### Synced sources
+
+Some services hold data people want to chart but cannot answer Novi's
+questions: no joins, few functions, and an allowance of requests that
+every dashboard view would spend (Azure DevOps Boards; later DynamoDB).
+Novi copies such a service into a DuckDB file of the source's own and
+asks its questions there.
+
+- **A kind** (`packages/connectors/src/synced/types.ts`) declares its id,
+  connection form, how often it may sync, what its copy depends on
+  (`scope`: the account and what it reads, never the credentials), and
+  connects. A connection says which tables the service has now (columns,
+  types, key, relations, or `openColumns` for items of several shapes)
+  and pulls each one: batches of rows, keys that are gone, keys still
+  there (a sweep, for a service that does not say what it deleted), and a
+  mark to continue from. Each pull says what its rows replace: the whole
+  table, the rows of the keys it names, or every row from a value of one
+  column on. [Adding a synced source](extending.md#adding-a-synced-source)
+  walks through it.
+- **An engine like any other.** A kind is registered as an engine
+  (`syncedEngine` in `apps/server/src/engines.ts`): its driver is the
+  DuckDB driver over the copy, its dialect DuckDB's. Questions on it go
+  through the [pipeline](#running-a-query) unchanged: access rules, row
+  policies, limits, the cache, downloads. Its tables have no schema.
+- **The copy.** A sync writes a working copy (`work-*.duckdb`), never a
+  file a question reads. When it has read every table it publishes the
+  working copy under a new name (`copy-<generation>-*.duckdb`, with its
+  tables' declaration beside it) and, in one transaction, makes it the
+  copy questions read and raises the source's metadata generation, so no
+  result kept from the copy before is served as this one's. Pools open on
+  the new copy at their next lease; runs in flight finish on the one they
+  began on, which is kept until no run, download, or sync can still be
+  reading it (`tidy-copies`, every five minutes).
+- **Questions read only their copy.** The copy is opened read-only with
+  external access off and the configuration locked: another source's
+  file, a local file, an extension, or an attached database are refused
+  (`packages/connectors/test/synced.test.ts`). The folder is not served,
+  and is removed with the source.
+- **The sync.** The source's `sync` job reads the service into the
+  working copy, then, only when it published a copy, reads the copy's
+  tables as any sync does. A pass reads for at most 10 minutes and the
+  next goes on from the last batch written: each batch is written with
+  where its pull goes on from, in one transaction. Rows reach the file a
+  batch at a time, so a sync holds one batch whatever the size of the
+  service, and the working copy's writer uses at most 64 MB
+  (`WRITER_MEMORY_MB`), spilling to the copy's folder beyond it. A
+  failure keeps the copy before. A change of scope starts the copy over;
+  a new token does not.
+- **Columns change as the service's do.** A column a table newly declares
+  (a custom field) or declares with another type makes that table read in
+  full again; one it no longer declares is dropped. The metadata sync
+  then marks the field inactive, as for a database.
+- **Waiting.** Requests go through `SyncedContext.fetch`: the operator's
+  host rules on the address each name resolves to (no private address
+  unless allowed), `https` only, no redirects, bounded bodies. A
+  `Retry-After` delays the next request; a `429` or `503` is sent again
+  after the wait; a wait longer than a minute stops the pass, and the
+  next sync is not queued before the wait is over (`synced_copies.wait_until`).
+- **State** is in `synced_copies`: the published copy, its generation,
+  when its data was taken (`as_of`, the start of the sync that made it),
+  its size, the marks, the working copy, the last run (when, how long,
+  rows, requests, how it ended), and a stop asked for. An administrator's
+  stop names the sync job it stops, so it cannot stop a later one; the
+  pass stops within a batch, keeps what it wrote, and the next sync goes
+  on from there.
+- **How old an answer is.** A pool's lease carries its copy's `as_of`;
+  a result keeps it (`ResultSet.asOf`), the result's footer says "Data as
+  of 14:05", a dashboard card says it in its menu and when expanded, a
+  download's file name ends with it (`Orders (as of 2026-12-10 14.05).csv`,
+  on the report zone's clock), and `run_query` answers agents with it
+  (`asOf`). To agents' tools a synced source is a data source like any
+  other: they list it, describe its tables, and run queries on its copy;
+  nothing of its connection is in their answers.
+
 ## Running a query
 
 There are three ways to run a query, and they are separate operations with
@@ -1416,7 +1511,12 @@ it is.
 **Errors.** A failed run returns one of Novi's error codes and a message a
 person can act on, with the paths of any resolve problems. The database's
 own error text is shown only to people who may write native queries on
-that source. Why a source could not be reached (its host, port, database,
+that source, and with it, where the engine names one, the place in the
+question's text it failed at (`details.position`, an index into the text
+as written, found from the engine's place in the statement it ran:
+PostgreSQL's and Redshift's character, ClickHouse's byte; SQLite, DuckDB,
+and MySQL name none). A problem Novi finds in a template is placed the
+same way (`text[N]`). Why a source could not be reached (its host, port, database,
 or file) is shown only to administrators; everyone else reads that Novi
 could not reach the data source and to ask an administrator. Diagnostics
 are given only after every table that was found is authorized.
@@ -1434,6 +1534,7 @@ query work is rows in that database.
 | The statements it runs for everyone | `shared_executions`, one claim per statement | Its row is, and the claim's lease lasts (renewed after each heartbeat, never past the run's deadline and a lease; the deadline moves with the run's as it waits for a place) |
 | Its runs waiting on another server's statement | `execution_waiters` | Its row is |
 | Results for every server | `stored_results` and their chunks ([Cache](#running-a-query)) | Until they expire or are evicted |
+| Synced sources' copies | Files in `NOVI_SYNC_DIR`, which every server must share ([Synced sources](#synced-sources)) | The source is; a server that cannot find a copy refuses its questions and syncs, saying so |
 
 A server learns that something changed by `LISTEN`, on a connection of its
 own, and also looks on its own: every second while it waits, five times a
@@ -1576,6 +1677,9 @@ charts should group by it or measure it, the unit or bins it was put in,
 whether its values add up (sums and counts do, averages do not; only such
 columns get totals), the field it came from, and how its values are
 written.
+
+A result from a [synced source](#synced-sources) says when its copy was
+taken (`asOf`).
 
 Downloads do not go through this: they stream the database's own text for
 exact values.
@@ -2408,7 +2512,7 @@ checker decides as for the person, then narrows:
 | `list_tables` | `content:read` | metadata | Tables of a source, a part at a time. |
 | `describe_table` | `content:read` | metadata | Fields, keys, and what the engine supports. Profiles and value lists only where results may hold rows. |
 | `check_query` | `content:read` | metadata | Resolves and compiles a query document for its engine as running it would, and says what the query library or the compiler refuses, where, in their words. Runs nothing. |
-| `run_query` | `data:read` | rows | A query document, or a saved question, through the pipeline: at most the rows per answer and 64 KB, saying what was left out. |
+| `run_query` | `data:read` | rows | A query document, or a saved question, through the pipeline: at most the rows per answer and 64 KB, saying what was left out, and, from a [synced source](#synced-sources), when its copy was taken (`asOf`). |
 | `draft_question`, `draft_dashboard` | `drafts:write` | metadata | Saves a draft and answers with its link. |
 | `publish_draft` | `content:publish` | metadata | Saves one of the token's own drafts, into the person's own collection or the collections the token is limited to. |
 
@@ -2427,7 +2531,10 @@ may hold rows and the person may write SQL) under `data`.
 - A draft is the person's alone, made by one token, and listed nowhere. Its
   link (`/drafts/:id`) opens the page the person knows holding it as
   unsaved changes: a question's on the question page (a new one suggests
-  the agent's name when saved), a dashboard's in its editor (a new
+  the agent's name when saved; one written in SQL, which needs a token
+  with `data:sql` and a person who may write SQL there, opens in the SQL
+  editor; a saved SQL question is not replaced by a draft yet), a
+  dashboard's in its editor (a new
   dashboard is made first, named as the draft says). The person saves it
   as they save anything. A draft of a dashboard that changed since it was
   made does not open over the change.
@@ -2586,6 +2693,7 @@ Every response carries one (`apps/server/src/http/security.ts`).
   | `react-remove-scroll-bar` (the scroll lock of Radix dialogs, menus, popovers, and selects) | Keeps the page from scrolling under them | `get-nonce` (`setNonce`) |
   | `@radix-ui/react-select` | Hides the list's scroll bar | `nonce` on `Select.Viewport` (`ui/Select.tsx`) |
   | `react-draggable` (under `react-grid-layout` and `react-resizable` in the dashboard editor) | Keeps text from being selected while a card is dragged or resized | The global `__webpack_nonce__`, which it reads by webpack's convention; `react-grid-layout` passes no nonce of its own |
+  | CodeMirror (`@codemirror/view`, in the SQL editor) | The editor's base theme and layout | `EditorView.cspNonce` ([The SQL editor](#the-sql-editor)) |
 
   A `<style>` element that arrives as markup, or that a script makes
   without the nonce, is refused. Herceg adds none: its shared rules are
@@ -2606,7 +2714,7 @@ Every response carries one (`apps/server/src/http/security.ts`).
 | Home | `/` | Recent items; onboarding when empty. Pinning is planned. |
 | Browse data | `/browse` | Data sources and their tables; a table opens as a new question. |
 | Collections | `/collection/:id` | Folders of questions and dashboards. |
-| Question | `/question/new`, `/question/:id` | The question sentence, the result as a chart or a table with its settings, drills, and saving. Planned: a SQL question's editor and its own page (one made through the API runs on a dashboard; its page shows a placeholder). |
+| Question | `/question/new`, `/question/:id` | The question sentence, the result as a chart or a table with its settings, drills, and saving. A question written in SQL opens in the SQL editor for whoever may write SQL on its source (`/question/new?mode=sql` starts one); others see its answer and its variables' controls, and its text under More. |
 | Dashboard | `/dashboard/:id` | Viewing, filtering, and editing on one page. |
 | Admin | `/admin/*` | Data sources, data model, people, groups, permissions, sign-in, settings. A data source whose tables are read offers "Ask a question" about it first (its tables on Browse data), then describing its tables. |
 | Sign-in | `/auth/*`, `/setup` | |
@@ -2842,6 +2950,74 @@ Every response carries one (`apps/server/src/http/security.ts`).
 - Every string goes through one translation function, and every control is
   a native element or an accessible primitive.
 
+### The SQL editor
+
+A question written by hand opens on the question page in an editor of its
+own (`features/questions/sql/`), offered to whoever may write SQL on a
+data source: "New" offers it only then, and a source is chosen among
+those.
+
+- **On demand.** CodeMirror 6 and what it needs are one chunk
+  (`CodeEditor.tsx`), loaded when such a question first opens; nobody
+  else downloads it.
+- **Under the policy.** CodeMirror's one `<style>` element takes the
+  page's nonce (`EditorView.cspNonce`, from `ui/styleNonce.ts`). Its
+  colours are this app's stylesheet, by `classHighlighter`'s class names,
+  so no text of anyone's reaches a style sheet; it sizes and places
+  through the CSSOM. Typing over a selection is put in by the editor
+  itself, since a browser replacing a selection in editable text writes a
+  `style` attribute to keep its look.
+- **One place reads the engine.** `sql/syntax.ts` reads what a source's
+  summary declares of its languages (their names, their lexical rules,
+  which is SQL): highlighting, quoting names, and finding tags go through
+  it, and tags are found by the server's own lexer (`@novi/query`). No
+  engine or language is named in the web app. Where a source takes more
+  than one language, a control beside the source offers them by name; a
+  language other than SQL takes value tags only.
+- **Completion** reads the catalog a part at a time: tables whose name
+  holds the word typed (one search), and the fields of a table named
+  before a dot or read by the statement. Names are inserted as the
+  engine quotes them. The tables are listed beside the editor, closed
+  until asked for (on a phone, in a sheet).
+- **Keys.** Run, or Ctrl or Cmd and Enter, runs the text, or the text
+  selected. Tab takes the completion offered, and otherwise indents;
+  Escape puts a completion list away, and Escape and then Tab leaves the
+  editor, which its description tells a screen reader. The editor is the
+  question's text, not an edit to drop: Undo takes changes back.
+- **Problems** Novi finds in the template (an unclosed clause, a malformed
+  tag) are marked in the text once typing rests and listed under the
+  editor, as the formula field marks and lists its own; the place a run's
+  error names is marked the same way. The list of completions and the
+  mark look as the formula field's do, though the two are separate code:
+  the formula field is the builder's own text field, and the editor is
+  CodeMirror.
+- **Tags** are found in the text as it is typed; each keeps its settings
+  (label, kind, type, field, condition, several values, required,
+  default) while its name stays in the text. Their controls are the
+  dashboard filter bar's, above the answer. A value is sent exactly: a
+  tag left alone takes its default on the server, and one cleared is sent
+  as cleared. A run refused for a tag's value opens its control.
+- **The draft** takes the text when typing rests (300 ms; the first
+  change after a rest at once, so the page shows it has changes before
+  anything is clicked), when it runs, and when focus leaves the editor;
+  Undo, the address, and saving follow it as they do for a built
+  question.
+- **Saving** opens the question as saved, which runs it with no values:
+  the run the server keeps a SQL question's columns from, so it is
+  offered as data and to join at once.
+- **The answer** is the question page's result area, a table first.
+  Nothing on it needs a column's field: no drills or sorting by header.
+  A failure shows Novi's words and, to someone who may write SQL, the
+  database's own, with a link to the place in the text it names.
+- **Someone who may see a SQL question and not write SQL** sees its
+  answer and its variables' controls; its text, which the server gives
+  anyone who may see the question, is under More.
+- **Edit as SQL**, beside a built question's SQL, opens a new SQL
+  question of it, whose values are tags, and which is its own from then
+  on: a change to the built question does not reach it.
+- **On a dashboard** a filter wires to a SQL question's variable of its
+  type, and to a field filter as to the column of its field.
+
 ## Deployment
 
 Novi runs in one of two modes, chosen by configuration and stated at
@@ -2875,6 +3051,8 @@ startup.
 | `NOVI_TRUSTED_PROXIES` | | Comma-separated addresses or networks whose `X-Forwarded-For` is believed. |
 | `NOVI_SESSION_IDLE_DAYS`, `NOVI_SESSION_MAX_DAYS` | `7`, `30` | Session lifetimes. |
 | `NOVI_SIGN_IN_LOOPBACK_HTTP` | `false` | `true` lets a sign-in provider be reached over plain `http` at a loopback address (a provider on the same machine, for trying and testing). |
+| `NOVI_SYNC_DIR` | `<NOVI_DATA_DIR>/synced` | Where synced sources keep their copies. Several servers must share it. |
+| `NOVI_SYNC_LOOPBACK_HTTP` | `false` | `true` lets a synced source's service be reached at a loopback address, over plain `http` too (a stand-in, for trying and testing). Other private addresses still need `NOVI_ALLOWED_HOSTS`. |
 | `NOVI_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. Logs are JSON lines. |
 | `NOVI_QUERY_TIMEOUT_SECONDS` | `300` | The time limit of one run. |
 | `NOVI_QUERY_MAX_RESULT_MB` | `64` | The size limit of one result. |

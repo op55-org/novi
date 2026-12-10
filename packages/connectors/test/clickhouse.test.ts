@@ -251,6 +251,17 @@ if (server.url === null) {
       await drop?.();
     });
 
+    it("says where a statement it cannot read fails, in bytes from 1", async () => {
+      // "é" takes two bytes: the place is counted in the statement's UTF-8.
+      const error = await run(connection, "SELECT 'é' AS e FORM t").catch(
+        (caught: unknown) => caught as { code?: string; details?: Record<string, unknown> },
+      );
+      expect(error).toMatchObject({
+        code: "query-failed",
+        details: { databasePosition: 18, databasePositionUnit: "byte" },
+      });
+    });
+
     it("runs every statement read-only, with the session's settings and the administrator's", async () => {
       expect(await value("SELECT getSetting('readonly')")).toBe(2);
       expect(await value("SELECT getSetting('join_use_nulls')")).toBe(true);

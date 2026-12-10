@@ -315,7 +315,7 @@ describe("removing parts", () => {
     await waitFor(() => expect(words(view.query())).toBe("Orders where Status is Completed"));
   });
 
-  it("parts without editors read correctly and can be removed", async () => {
+  it("opens a column of one's own as its name and formula, and removes it", async () => {
     const user = userEvent.setup();
     const query = {
       ...ordersQuery(),
@@ -332,9 +332,13 @@ describe("removing parts", () => {
       ],
     };
     const view = renderSentence(query);
-    await user.click(screen.getByRole("button", { name: "Custom column: Net" }));
-    const popover = await editor("Custom column");
-    expect(popover.textContent).toContain("cannot be changed here yet");
+    await user.click(screen.getByRole("button", { name: "Column of your own: Net" }));
+    const popover = await editor("Column of your own");
+    expect(within(popover).getByRole("textbox", { name: "Name" })).toHaveProperty("value", "Net");
+    expect(within(popover).getByRole("combobox", { name: "Formula" })).toHaveProperty(
+      "value",
+      "[Total] - 1",
+    );
     await user.click(within(popover).getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(words(view.query())).toBe("Orders"));
   });

@@ -246,6 +246,14 @@ export const templateTagSchema = z.strictObject({
 export type TemplateTag = z.infer<typeof templateTagSchema>;
 
 /**
+ * The id of a language a data source's engine takes questions written by
+ * hand in (`sql`, `influxql`): lowercase letters, digits, and `-`.
+ */
+export const languageIdSchema = z
+  .string()
+  .regex(/^[a-z][a-z0-9-]{0,31}$/, "A language's id is lowercase letters, digits, and -.");
+
+/**
  * A query in the data source's own language. `{{name}}` is a template tag;
  * `[[ ... ]]` is a clause kept only when every tag inside it has a value
  * (`0` and `false` are values; null and an empty list are not).
@@ -254,10 +262,65 @@ export const nativeQuerySchema = z.strictObject({
   type: z.literal("native"),
   version: z.literal(QUERY_VERSION),
   datasourceId: idSchema,
+  /**
+   * Which of the engine's languages the text is in, by its id; absent for
+   * the engine's first (its SQL, for an engine that writes SQL), which every
+   * query saved without it keeps. A release that does not know the member
+   * refuses a query that has it, as one saved by a newer version.
+   */
+  language: languageIdSchema.optional(),
   text: z.string().max(200_000),
   tags: z.array(templateTagSchema).max(100),
 });
 export type NativeQuery = z.infer<typeof nativeQuerySchema>;
+
+/**
+ * How a language an engine takes writes the parts that can hide a
+ * template tag: strings, quoted names, comments, and regular expressions;
+ * and what the engine itself reads as a placeholder, which native text may
+ * not hold. It is data, declared by each language, so the server's
+ * renderer and the app's editor read a template with the same rules
+ * (`templateTags` in `@novi/query`).
+ */
+export const nativeSyntaxSchema = z.strictObject({
+  /** String quotes; `backslash` when a backslash escapes the next character. */
+  strings: z.array(z.strictObject({ quote: z.enum(["'", '"']), backslash: z.boolean() })).max(2),
+  /** `E'…'` strings, where a backslash escapes. */
+  escapeStrings: z.boolean(),
+  /** `$tag$ … $tag$` strings. */
+  dollarQuotes: z.boolean(),
+  /** Identifier quotes, the one names are written with first: `"…"`, `` `…` ``, `[…]`. */
+  identifiers: z
+    .array(z.enum(['"', "`", "["]))
+    .min(1)
+    .max(3),
+  /** A backslash escapes the next character inside `"…"` and `` `…` `` names. */
+  identifierBackslash: z.boolean().optional(),
+  /** `--` starts a comment only before a space. */
+  dashCommentNeedsSpace: z.boolean(),
+  /** `#` starts a comment. */
+  hashComments: z.boolean(),
+  /** `/* … *\/` comments nest. */
+  nestedBlockComments: z.boolean(),
+  /**
+   * `/…/` is a regular expression, with a backslash escaping the next
+   * character, where a list of names or a pattern may begin: after
+   * `SELECT`, `FROM`, `BY`, `,`, `=~`, and `!~` (InfluxQL). Anywhere else
+   * `/` divides.
+   */
+  regexes: z.boolean().optional(),
+  /** What the engine reads as a placeholder. */
+  placeholders: z.strictObject({
+    question: z.boolean(),
+    /** `$1` */
+    dollarNumber: z.boolean(),
+    /** `:name`, `@name`, `$name` */
+    named: z.array(z.enum([":", "@", "$"])).max(3),
+    /** `{name:Type}` */
+    braces: z.boolean().optional(),
+  }),
+});
+export type NativeSyntax = z.infer<typeof nativeSyntaxSchema>;
 
 export const querySchema = z.discriminatedUnion("type", [structuredQuerySchema, nativeQuerySchema]);
 export type Query = z.infer<typeof querySchema>;

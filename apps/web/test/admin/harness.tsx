@@ -180,6 +180,38 @@ export class FakeNovi {
     if (route === "POST /api/v1/datasources/test") return this.test(body);
     if (route === "POST /api/v1/datasources") return this.create(body);
 
+    // Stopping a sync: only a source Novi copies has one to stop, as the server says.
+    const stopping = /^\/api\/v1\/datasources\/([^/]+)\/sync\/stop$/.exec(path);
+    if (method === "POST" && stopping?.[1]) {
+      const detail = this.sources.get(stopping[1]);
+      if (!detail) return refuse(404, "not-found", "There is no such data source.");
+      if (!this.isAdmin) return adminOnly();
+      if (detail.copy === null) {
+        return refuse(
+          400,
+          "unsupported",
+          "Only the sync of a data source Novi copies can be stopped.",
+        );
+      }
+      if (detail.sync.status === "pending" || detail.sync.status === "running") {
+        this.syncSteps = [
+          {
+            ...detail.sync,
+            status: "incomplete",
+            progress: {
+              tables: 0,
+              schemas: 0,
+              through: null,
+              stoppedBy: "requested",
+              rows: detail.sync.progress?.rows ?? 0,
+            },
+            lastError: "Stopped. Questions read the copy before until it finishes.",
+          },
+        ];
+        this.sources.set(detail.id, { ...detail, copy: { ...detail.copy, stopping: true } });
+      }
+      return ok({ ok: true });
+    }
     const source = /^\/api\/v1\/datasources\/([^/]+)(\/[a-z]+)?$/.exec(path);
     if (source?.[1]) {
       const id = source[1];
@@ -215,6 +247,16 @@ export class FakeNovi {
   private create(body: Record<string, unknown>): Answer {
     const engine = this.engines.find((candidate) => candidate.id === body.engine);
     if (!engine) return refuse(400, "invalid-request", "No such engine.", { field: "engine" });
+    const least = engine.synced?.minIntervalMinutes;
+    if (
+      least !== undefined &&
+      typeof body.syncIntervalMinutes === "number" &&
+      body.syncIntervalMinutes < least
+    ) {
+      return refuse(400, "invalid-request", `Syncs at most every ${least} minutes.`, {
+        field: "syncIntervalMinutes",
+      });
+    }
     const settings = { ...(body.settings as FormValue) };
     const secrets: Record<string, { set: boolean }> = {};
     for (const key of secretKeys(engine.form)) {
@@ -243,12 +285,17 @@ export class FakeNovi {
       secrets,
       timeZone: typeof body.timeZone === "string" ? body.timeZone : null,
       syncIntervalMinutes:
-        typeof body.syncIntervalMinutes === "number" ? body.syncIntervalMinutes : 60,
+        typeof body.syncIntervalMinutes === "number"
+          ? body.syncIntervalMinutes
+          : (engine.synced?.defaultIntervalMinutes ?? 60),
       profiling: body.profiling !== false,
       schemas: Array.isArray(body.schemas) ? (body.schemas as string[]) : null,
       statementLimit: typeof body.statementLimit === "number" ? body.statementLimit : null,
       defaultStatementLimit: 16,
       cacheTtlSeconds: typeof body.cacheTtlSeconds === "number" ? body.cacheTtlSeconds : null,
+      copy: engine.synced
+        ? { asOf: null, bytes: null, lastRun: null, stopping: false, waitUntil: null }
+        : null,
       capabilities: engine.capabilities,
       createdAt: NOW,
       updatedAt: NOW,
@@ -279,10 +326,19 @@ export class FakeNovi {
             progress: step === "ok" || step === "failed" ? null : detail.sync.progress,
           }
         : step;
+    const ended = sync.status !== "pending" && sync.status !== "running";
     const next: DatasourceDetail = {
       ...detail,
       sync,
       tableCount: sync.status === "ok" ? Math.max(2, detail.tableCount ?? 0) : detail.tableCount,
+      copy:
+        detail.copy === null || !ended
+          ? detail.copy
+          : {
+              ...detail.copy,
+              stopping: false,
+              ...(sync.status === "ok" ? { asOf: NOW } : {}),
+            },
     };
     this.sources.set(detail.id, next);
     return { ...detail, sync: detail.sync };
@@ -496,6 +552,7 @@ export function savedSource(
     statementLimit: null,
     defaultStatementLimit: 16,
     cacheTtlSeconds: null,
+    copy: null,
     capabilities: engine.capabilities,
     createdAt: NOW,
     updatedAt: NOW,
