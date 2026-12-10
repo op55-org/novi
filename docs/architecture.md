@@ -1348,7 +1348,12 @@ separate rules:
 Whatever the operation, the run goes through one pipeline of fixed phases:
 
 1. **Load** the query and bind parameter values, so a filter a parameter
-   adds is authorized with the rest of the query.
+   adds is authorized with the rest of the query. Whether the person may
+   use the data source at all is decided before the source is looked for:
+   a source they may not use answers as one that is not there (`not-found`,
+   one message), so its existence, its engine, and the languages it takes
+   are told to nobody else; a saved question they may see is refused with
+   `forbidden`, as it names its source already.
 2. **Resolve sources**: load and expand questions used as sources, each
    once per request, refusing cycles, other data sources, expansions
    deeper than 8, more than 32 distinct questions, and statements that
@@ -2943,6 +2948,7 @@ logged by its kind alone.
 | --- | --- |
 | SQL injection | The compiler quotes every identifier and binds every value; names people type never become identifiers; native tags bind as parameters. |
 | Seeing data without a grant | One access module; separate operations for saved and ad-hoc runs; every table of the resolved query authorized; row policies applied where tables are read; field values, drills, and downloads through the same pipeline; authorization before every cache read. |
+| Learning of a data source or table from its id | Access is decided before either is looked for: one that is not there and one the person (or the token) may not use answer alike, in the pipeline, the tables' metadata, and the tools. |
 | Learning of what one may not see from a list | Lists hold only what the person may see, judged on bounded batches of candidates; a part gives a cursor only when something visible follows or after a thousand candidates the person may not see; a cursor, which holds the place of the last candidate judged, is sealed with the installation's key, padded to one length, and bound to its list and its person. |
 | Writes to a data source | Read-only credentials asked for; read-only transactions rolled back; one prepared statement per run. |
 | Taking over an account through SSO | Identities keyed by provider and subject, and the provider's issuer and client fixed while it has any; no joining by address unless an administrator turns it on for named domains, and only by a verified address compared without Unicode case folding; an unverified address matched to no account; single-use sign-in transactions with state, nonce, and PKCE, bound to the browser by a `__Host-` cookie, marked used before the provider is contacted; ID tokens checked for signature against published key pairs, issuer, audience, expiry, and nonce. |

@@ -19,6 +19,7 @@ import {
   contentAllows,
   refusal,
   unseen,
+  unseenSource,
 } from "../access/checker.ts";
 import { authorizeQuery, canChangeQuery, canSeeData, queryAccess } from "../access/query-access.ts";
 import { inIds } from "../db/arrays.ts";
@@ -277,11 +278,13 @@ export async function authorizeQueryChange(
   query: Query,
   questionId?: string,
 ): Promise<{ resultColumns: QueryColumn[] | null }> {
+  // A source the subject may not use answers as one that does not exist.
+  if (!(await checker.hasAnyDataAccess(query.datasourceId))) throw unseenSource();
   const [source] = await services.db
     .select({ id: dataSources.id })
     .from(dataSources)
     .where(eq(dataSources.id, query.datasourceId));
-  if (!source) throw new NoviError("invalid-request", "The question's data source does not exist.");
+  if (!source) throw unseenSource();
   return authorizeQuery(services, checker, query, questionId);
 }
 

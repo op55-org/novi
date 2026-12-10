@@ -588,6 +588,18 @@ export function unseen(what: ContentKind): NoviError {
   return new NoviError("not-found", `There is no such ${what}, or you do not have access to it.`);
 }
 
+/**
+ * The one answer for a data source that does not exist and for one the
+ * subject may not use (`hasAnyDataAccess`): access is decided first, so an
+ * id tells nobody whether it names a source, or of what engine.
+ */
+export function unseenSource(): NoviError {
+  return new NoviError(
+    "not-found",
+    "There is no such data source, or you do not have access to it.",
+  );
+}
+
 /** The error for a subject whose level falls short. */
 export function refusal(have: ContentLevel, need: ContentLevel, what: string): NoviError {
   if (have === "none") {

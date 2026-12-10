@@ -15,7 +15,7 @@ import {
   temporalStorageSchema,
 } from "@novi/core";
 import { and, asc, eq, getTableColumns, ilike, or, sql } from "drizzle-orm";
-import { type AccessChecker, dataAllows } from "../access/checker.ts";
+import { type AccessChecker, dataAllows, unseenSource } from "../access/checker.ts";
 import { inIds, inTexts } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { cursorSeal, judgedPart, type KeyPart, likeLiteral, readKeyed } from "../db/pages.ts";
@@ -111,20 +111,16 @@ async function fieldsOf(executor: Executor, tableIds: string[]): Promise<Map<str
   return byTable;
 }
 
+/** The one answer for a table that does not exist and for one the subject may not see. */
+const unseenTable = () => new NoviError("not-found", "There is no such table.");
+
 /** The tables of a source the subject may see, with their fields and the subject's access. */
 export async function sourceMetadata(
   services: Pick<Services, "db">,
   checker: AccessChecker,
   datasourceId: string,
 ): Promise<TableMetadata[]> {
-  const [source] = await services.db
-    .select({ id: dataSources.id })
-    .from(dataSources)
-    .where(eq(dataSources.id, datasourceId));
-  if (!source) throw new NoviError("not-found", "There is no such data source.");
-  if (!(await checker.hasAnyDataAccess(datasourceId))) {
-    throw new NoviError("forbidden", "You do not have access to this data source.");
-  }
+  await requireSource(services, checker, datasourceId);
   const tableRows = await services.db
     .select()
     .from(tables)
@@ -146,20 +142,22 @@ export async function sourceMetadata(
   );
 }
 
-/** Refuses a source that does not exist, or one the subject has no data access to. */
+/**
+ * Refuses a source that does not exist, or one the subject has no data
+ * access to, alike (`unseenSource`): access is decided before the source is
+ * looked for.
+ */
 async function requireSource(
   services: Pick<Services, "db">,
   checker: AccessChecker,
   datasourceId: string,
 ): Promise<void> {
+  if (!(await checker.hasAnyDataAccess(datasourceId))) throw unseenSource();
   const [source] = await services.db
     .select({ id: dataSources.id })
     .from(dataSources)
     .where(eq(dataSources.id, datasourceId));
-  if (!source) throw new NoviError("not-found", "There is no such data source.");
-  if (!(await checker.hasAnyDataAccess(datasourceId))) {
-    throw new NoviError("forbidden", "You do not have access to this data source.");
-  }
+  if (!source) throw unseenSource();
 }
 
 /** The subject's access to a table, when they may see it. */
@@ -309,10 +307,11 @@ export async function tableWithFields(
     .select({ datasourceId: tables.datasourceId })
     .from(tables)
     .where(and(eq(tables.id, tableId), eq(tables.active, true)));
-  if (!row) throw new NoviError("not-found", "There is no such table.");
+  // A table of a source the person may not use, or one they may not see, is refused as one that
+  // does not exist.
+  if (!row || !(await checker.hasAnyDataAccess(row.datasourceId))) throw unseenTable();
   const [table] = await tablesWithFields(services, checker, row.datasourceId, [tableId]);
-  // A table the person may not see is refused as one that does not exist.
-  if (!table) throw new NoviError("not-found", "There is no such table.");
+  if (!table) throw unseenTable();
   return table;
 }
 
@@ -422,10 +421,10 @@ export async function updateTable(
       .from(tables)
       .where(eq(tables.id, id));
     if (!owner || !(await holdSource(tx, owner.datasourceId))) {
-      throw new NoviError("not-found", "There is no such table.");
+      throw unseenTable();
     }
     const [current] = await tx.select().from(tables).where(eq(tables.id, id));
-    if (!current) throw new NoviError("not-found", "There is no such table.");
+    if (!current) throw unseenTable();
     const edited = nextEdits(current.edited, changed, reset);
     const [updated] = await tx
       .update(tables)

@@ -117,33 +117,18 @@ describe("the access table", () => {
     ["builder", ["ok", "ok", "ok", "forbidden", "ok", "ok", "ok"]],
     // `view` only: what is saved, never what the client composed.
     ["viewer", ["ok", "forbidden", "forbidden", "forbidden", "ok", "ok", "ok"]],
-    // Content but no data: every run refused, though the question and dashboard open.
+    // Content but no data: every run refused, though the question and dashboard open. What the
+    // client composed on a source they may not use answers as one on a source that is not there.
     [
       "contentOnly",
-      [
-        "forbidden",
-        "invalid-query",
-        "invalid-query",
-        "forbidden",
-        "forbidden",
-        "forbidden",
-        "forbidden",
-      ],
+      ["forbidden", "not-found", "not-found", "not-found", "forbidden", "forbidden", "forbidden"],
     ],
     // Data but no content: their own queries, nothing saved, which answers as nothing at all.
     ["dataOnly", ["not-found", "ok", "ok", "forbidden", "not-found", "not-found", "not-found"]],
     // Neither.
     [
       "nobody",
-      [
-        "not-found",
-        "invalid-query",
-        "invalid-query",
-        "forbidden",
-        "not-found",
-        "not-found",
-        "not-found",
-      ],
+      ["not-found", "not-found", "not-found", "not-found", "not-found", "not-found", "not-found"],
     ],
   ];
   for (const [who, expected] of table) {
@@ -157,12 +142,20 @@ describe("the access table", () => {
   }
 
   it("refuses a table the person may not see as one that does not exist, naming nothing else", async () => {
-    const error = await runError(world.clients.nobody, runRoutes.adHoc, {
-      body: { query: world.table("orders") },
+    const error = await runError(world.clients.ordersOnly, runRoutes.adHoc, {
+      body: { query: world.table("customers") },
     });
     expect(error).toMatchObject({
       code: "invalid-query",
-      message: "The table orders does not exist or you cannot see it.",
+      message: "The table customers does not exist or you cannot see it.",
+    });
+    // And a source the person may not use at all as one that is not there.
+    const unused = await runError(world.clients.nobody, runRoutes.adHoc, {
+      body: { query: world.table("orders") },
+    });
+    expect(unused).toMatchObject({
+      code: "not-found",
+      message: "There is no such data source, or you do not have access to it.",
     });
     const missing = await runError(world.clients.builder, runRoutes.adHoc, {
       body: { query: world.table("no_such_table") },
