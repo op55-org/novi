@@ -65,6 +65,7 @@ function stall(
 
 describe("a body that never finishes", () => {
   it("is answered 408 at the bound, on the endpoint with a live token and on the API", async () => {
+    const logged = server.logs.lines.length;
     const [mcp, api] = await Promise.all([
       stall("/mcp", `Authorization: Bearer ${secret}\r\nMCP-Protocol-Version: 2025-11-25\r\n`),
       stall("/api/v1/auth/sign-in", `Origin: ${ORIGIN}\r\nX-Novi-Request: 1\r\n`),
@@ -75,6 +76,17 @@ describe("a body that never finishes", () => {
       // The bound, and a check's interval or two: never the five minutes of Node's own default.
       expect(each.ms).toBeLessThan(TIMING.requestTimeout + 2_000);
     }
+    // A request its client never finished is refused, never logged as the server's fault.
+    const lines = server.logs.lines.slice(logged);
+    expect(lines.filter((line) => line.level === "error")).toEqual([]);
+    expect(
+      lines.filter((line) => line.msg === "request").map((line) => [line.path, line.status]),
+    ).toEqual(
+      expect.arrayContaining([
+        ["/mcp", 400],
+        ["/api/v1/auth/sign-in", 400],
+      ]),
+    );
   });
 
   it("is held a few at a time for a token; the rest are refused at once", async () => {

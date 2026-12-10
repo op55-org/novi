@@ -18,6 +18,7 @@ import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { RELEASE } from "../db/database.ts";
+import { BODY_CUT_SHORT, bodyText } from "../http/body.ts";
 import type { AppEnv } from "../http/router.ts";
 import {
   actingThrough,
@@ -414,14 +415,15 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
         });
       }
       reading.set(live.id, held + 1);
-      let text: string;
+      let text: string | null;
       try {
-        text = await c.req.text();
+        text = await bodyText(c);
       } finally {
         const left = (reading.get(live.id) ?? 1) - 1;
         if (left > 0) reading.set(live.id, left);
         else reading.delete(live.id);
       }
+      if (text === null) return c.text(BODY_CUT_SHORT, 400);
       try {
         body = JSON.parse(text);
       } catch {
