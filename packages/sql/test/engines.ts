@@ -14,6 +14,7 @@ import {
   clickhouse,
   type Dialect,
   duckdb,
+  influxdb,
   mariadb,
   mysql,
   type ParamKind,
@@ -33,7 +34,9 @@ import { onPostgres, POSTGRES_SETTINGS, STAND_INS } from "./redshift-stand-ins.t
  * else PGlite with stand-ins for Redshift's functions
  * (`redshift-stand-ins.ts`), MariaDB, a real server started for the run
  * (`scripts/mariadb-test-server.mjs`) when an installation is here, and
- * MySQL when `NOVI_TEST_MYSQL_URL` names a server. Each holds the fixture tables. Results are decoded the way a driver and
+ * MySQL when `NOVI_TEST_MYSQL_URL` names a server, and InfluxDB 3, a real
+ * server started for the run (`scripts/influxdb-test-server.mjs`) when its
+ * binary is here. Each holds the fixture tables. Results are decoded the way a driver and
  * the result normalizer would, from the decoding the compiler returns, so
  * engines can be compared value by value.
  *
@@ -610,6 +613,197 @@ async function openRedshift(): Promise<Engine> {
   };
 }
 
+let influxdbNoted = false;
+/** How many times this process opened InfluxDB: each opening's tables have a prefix of their own. */
+let influxdbOpened = 0;
+
+/** InfluxDB's types of a table's columns, as the table API names them; a tag is the dictionary type. */
+const INFLUX_FIELDS: Record<string, string> = {
+  Utf8: "utf8",
+  Int64: "int64",
+  UInt64: "uint64",
+  Float64: "float64",
+  Boolean: "bool",
+};
+const INFLUX_TAG = "Dictionary(Int32, Utf8)";
+
+/** A name, tag value, or text as line protocol escapes it. */
+const lineName = (text: string) => text.replace(/[\\, =]/g, (char) => `\\${char}`);
+const lineText = (text: string) => `"${text.replace(/[\\"]/g, (char) => `\\${char}`)}"`;
+
+/** A field's value as line protocol writes it, by the column's type. */
+function lineValue(value: SqlParam, type: string): string {
+  switch (type) {
+    case "Int64":
+      return `${typeof value === "boolean" ? Number(value) : String(value)}i`;
+    case "UInt64":
+      return `${String(value)}u`;
+    case "Float64": {
+      const number = Number(value);
+      return Object.is(number, -0) ? "-0.0" : String(number);
+    }
+    case "Boolean":
+      return value === true || value === 1 ? "true" : "false";
+    default:
+      return lineText(String(value));
+  }
+}
+
+/** A JSON line's values with numbers kept as written, so exact digits reach the decoder. */
+function exactRow(line: string): Record<string, unknown> {
+  const reviver = (_key: string, value: unknown, context?: { source?: string }): unknown =>
+    typeof value === "number" && context?.source !== undefined ? context.source : value;
+  return JSON.parse(line, reviver as never) as Record<string, unknown>;
+}
+
+/**
+ * InfluxDB 3, on the server started for the run. InfluxDB 3 Core holds at
+ * most five databases, so every test process shares one, and each names
+ * its tables with a prefix of its own: the engine's dialect quotes a
+ * table's name with the prefix (`quoteIdentifier`), so statements compiled
+ * for `orders` read this process's `p1234_orders`. Tables are made with the
+ * table API (a column of `Dictionary(Int32, Utf8)` is a tag, the rest are
+ * fields), each row written as a line at its own nanosecond, or at the
+ * nanoseconds since 1970 given as the value of a column `time` of type
+ * `Timestamp(ns)`, with a field `novi_row` so a row of missing values is
+ * still a line. Statements run as
+ * the driver runs them: the query API's JSON lines, read in the order
+ * `DESCRIBE` gives, numbers kept as written, a timestamp without a zone
+ * read on UTC.
+ */
+export async function openInfluxdb(): Promise<Engine | null> {
+  const started = inject("influxdb");
+  if (started.url === null || started.token === null) {
+    if (!influxdbNoted) console.warn(started.reason);
+    influxdbNoted = true;
+    return null;
+  }
+  const { url, token } = started;
+  const database = "novi_test";
+  influxdbOpened += 1;
+  const prefix = `p${process.pid}_${influxdbOpened}_`;
+  const tables = new Set<string>();
+  const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+  const post = async (path: string, body: unknown) => {
+    const response = await fetch(`${url}${path}`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+    });
+    const text = await response.text();
+    if (!response.ok) throw new Error(text);
+    return text;
+  };
+  const query = async (text: string, params: readonly SqlParam[]) => {
+    const named = Object.fromEntries(params.map((value, index) => [String(index + 1), value]));
+    const output = await post("/api/v3/query_sql", {
+      db: database,
+      q: text,
+      params: named,
+      format: "jsonl",
+    }).catch((error: unknown) => {
+      if (process.env.NOVI_TEST_SHOW_SQL) console.error(text, JSON.stringify(named));
+      throw error;
+    });
+    return output
+      .split("\n")
+      .filter((line) => line !== "")
+      .map(exactRow);
+  };
+  // Every process makes the database if it is not there; one of them does.
+  await post("/api/v3/configure/database", { db: database }).catch(() => undefined);
+  const drop = async (table: string) => {
+    const at = new URLSearchParams({
+      db: database,
+      table: `${prefix}${table}`,
+      hard_delete_at: "now",
+    });
+    await fetch(`${url}/api/v3/configure/table?${at}`, { method: "DELETE", headers });
+  };
+  const create = async (
+    table: string,
+    columns: [string, string][],
+    rows: readonly SqlParam[][],
+  ) => {
+    const stored = `${prefix}${table}`;
+    if (tables.has(table)) await drop(table);
+    tables.add(table);
+    const isTime = ([name, type]: [string, string]) => name === "time" && type === "Timestamp(ns)";
+    const timeAt = columns.findIndex(isTime);
+    await post("/api/v3/configure/table", {
+      db: database,
+      table: stored,
+      tags: columns.filter(([, type]) => type === INFLUX_TAG).map(([name]) => name),
+      fields: [
+        ...columns
+          .filter((column) => column[1] !== INFLUX_TAG && !isTime(column))
+          .map(([name, type]) => ({ name, type: INFLUX_FIELDS[type] ?? "utf8" })),
+        { name: "novi_row", type: "int64" },
+      ],
+    });
+    if (rows.length === 0) return;
+    const lines = rows.map((row, index) => {
+      const tags = columns
+        .map(([name, type], column) => [name, type, row[column]] as const)
+        .filter(([, type, value]) => type === INFLUX_TAG && value !== null && value !== "")
+        .map(([name, , value]) => `,${lineName(name)}=${lineName(String(value))}`);
+      const fields = columns
+        .map(([name, type], column) => [name, type, row[column], column] as const)
+        .filter(
+          ([, type, value, column]) => type !== INFLUX_TAG && value !== null && column !== timeAt,
+        )
+        .map(([name, type, value]) => `${lineName(name)}=${lineValue(value as SqlParam, type)}`);
+      fields.push(`novi_row=${index}i`);
+      const at = timeAt < 0 ? String(index) : String(row[timeAt]);
+      return `${lineName(stored)}${tags.join("")} ${fields.join(",")} ${at}`;
+    });
+    const response = await fetch(`${url}/api/v3/write_lp?db=${database}&precision=nanosecond`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+      body: lines.join("\n"),
+    });
+    if (!response.ok) throw new Error(await response.text());
+  };
+  for (const table of TABLES) {
+    await create(
+      table.name,
+      table.columns.map((column) => [column.name, column.sql.influxdb]),
+      table.rows as SqlParam[][],
+    );
+  }
+  return {
+    id: "influxdb",
+    dialect: {
+      ...influxdb,
+      quoteIdentifier: (name) =>
+        influxdb.quoteIdentifier(tables.has(name) ? `${prefix}${name}` : name),
+    },
+    standIn: false,
+    create,
+    async raw(text, params) {
+      const described = await query(`DESCRIBE ${text}`, params);
+      const columns = described.map((row) => ({
+        name: String(row.column_name),
+        type: String(row.data_type),
+      }));
+      const rows = await query(text, params);
+      // A timestamp without a zone is an instant on UTC, as the driver reads it.
+      return rows.map((row) =>
+        columns.map(({ name, type }) => {
+          const value = row[name];
+          if (value === undefined) return null;
+          return /^Timestamp\([^,]*\)$/.test(type) && typeof value === "string"
+            ? `${value}Z`
+            : value;
+        }),
+      );
+    },
+    async close() {
+      for (const table of tables) await drop(table);
+    },
+  };
+}
+
 /**
  * Engines whose dialect does not keep doubles in range (R6): a sum, a
  * difference, a product, or an aggregate of doubles past a double's range
@@ -624,8 +818,9 @@ export function keepingRange(engines: readonly Engine[]): Engine[] {
 }
 
 /**
- * Opens every engine with the fixture data: the embedded ones, ClickHouse
- * and MariaDB when they are here, Redshift, and MySQL when a server is named.
+ * Opens every engine with the fixture data: the embedded ones, ClickHouse,
+ * MariaDB, and InfluxDB when they are here, Redshift, and MySQL when a
+ * server is named.
  */
 export async function openEngines(): Promise<Engine[]> {
   const engines = await Promise.all([
@@ -636,6 +831,7 @@ export async function openEngines(): Promise<Engine[]> {
     openRedshift(),
     openMariadb(),
     openMysql(),
+    openInfluxdb(),
   ]);
   return engines.filter((engine): engine is Engine => engine !== null);
 }
@@ -710,5 +906,7 @@ declare module "vitest" {
       server: { host: string; port: number; user: string; password: string } | null;
       reason: string | null;
     };
+    /** The InfluxDB server of the run (`scripts/influxdb-test-server.mjs`) and its admin token, or why there is none. */
+    influxdb: { url: string | null; token: string | null; reason: string | null };
   }
 }

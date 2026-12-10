@@ -4,6 +4,7 @@
  */
 export { clickhouse } from "./clickhouse.ts";
 export { duckdb } from "./duckdb.ts";
+export { influxdb } from "./influxdb.ts";
 export { mariadb } from "./mariadb.ts";
 export { mysql } from "./mysql.ts";
 export { postgres } from "./postgres.ts";

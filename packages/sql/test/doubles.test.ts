@@ -239,6 +239,7 @@ const TYPES: Record<EngineId, { id: string; x: string }> = {
   redshift: { id: "integer", x: "double precision" },
   mariadb: { id: "int", x: "double" },
   mysql: { id: "int", x: "double" },
+  influxdb: { id: "Int64", x: "Float64" },
 };
 
 function relation(engine: EngineId, name: string, columns: string[]): RelationInfo {

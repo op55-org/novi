@@ -47,6 +47,7 @@ const TYPES: Record<EngineId, { id: string; x: string }> = {
   redshift: { id: "integer", x: "double precision" },
   mariadb: { id: "int", x: "double" },
   mysql: { id: "int", x: "double" },
+  influxdb: { id: "Int64", x: "Float64" },
 };
 
 function relation(engine: EngineId): RelationInfo {
@@ -82,8 +83,12 @@ const described = (engine: EngineId): QueryColumn[] =>
     databaseType: TYPES[engine][name],
   }));
 
-/** MySQL and MariaDB hold neither an infinity nor not a number in a `DOUBLE`: nothing stored there reads as missing. */
-const FINITE_ONLY: ReadonlySet<EngineId> = new Set(["mariadb", "mysql"]);
+/**
+ * MySQL and MariaDB hold neither an infinity nor not a number in a
+ * `DOUBLE`, and InfluxDB's line protocol writes neither into a field:
+ * nothing stored there reads as missing.
+ */
+const FINITE_ONLY: ReadonlySet<EngineId> = new Set(["mariadb", "mysql", "influxdb"]);
 
 let engines: Engine[] = [];
 beforeAll(async () => {
