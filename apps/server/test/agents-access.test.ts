@@ -110,7 +110,18 @@ interface Case {
   /** `ok`, or the refusal's code; `no-such-tool` for a tool the token is not offered. */
   expect: string;
   why: string;
+  /** What the answer must not hold, as its JSON. */
+  never?: RegExp;
 }
+
+/**
+ * Who can open a collection, question, or dashboard (the groups' names, or
+ * everyone) is told to people in the app, and never to an agent: it is how
+ * the organization is arranged, not content or data, and an agent can do
+ * nothing with it.
+ */
+const ORGANIZATION =
+  /audience|Analysts|Builders|Viewers|Readers|Querying|Regional|OrdersOnly|Everyone/;
 
 const CASES: Case[] = [
   {
@@ -252,6 +263,39 @@ const CASES: Case[] = [
     args: () => ({ dashboardId: world.ids.dashboard }),
     expect: "ok",
     why: "an administrator's agent reads what they may",
+    never: ORGANIZATION,
+  },
+  {
+    who: "builder",
+    tool: "read_dashboard",
+    args: () => ({ dashboardId: world.ids.dashboard }),
+    expect: "ok",
+    why: "who can open the dashboard and each card is not told",
+    never: ORGANIZATION,
+  },
+  {
+    who: "viewer",
+    tool: "read_question",
+    args: () => ({ questionId: world.ids.questions.byStatus }),
+    expect: "ok",
+    why: "who can open the question is not told",
+    never: ORGANIZATION,
+  },
+  {
+    who: "analyst",
+    tool: "find_content",
+    args: () => ({ words: "o" }),
+    expect: "ok",
+    why: "who can open what is found is not told",
+    never: ORGANIZATION,
+  },
+  {
+    who: "regional",
+    tool: "list_data_sources",
+    args: () => ({}),
+    expect: "ok",
+    why: "nor who may use a data source",
+    never: ORGANIZATION,
   },
 ];
 
@@ -265,6 +309,7 @@ describe("what an agent may do, by person and token", () => {
       const client = await agentOf(row.who, row.scopes ?? ALL, limits ?? {});
       const answer = await outcome(client, row.tool, row.args());
       expect(answer.ok ? "ok" : answer.code, `case ${index}`).toBe(row.expect);
+      if (row.never && answer.ok) expect(JSON.stringify(answer.value)).not.toMatch(row.never);
     });
   }
 });

@@ -2288,6 +2288,10 @@ checker decides as for the person, then narrows:
 | `drafts:write` | Save drafts. | Drafts are judged by `draftingChecker`, as the person would save them, within the token's limits. |
 | `content:publish` | Publish its own drafts. | Content up to `edit`. |
 
+- Who can open a collection, question, or dashboard (the groups' names,
+  or everyone), which people see in the app, is told to no agent, whatever
+  results may hold: it is how the organization is arranged, not content
+  or data, and no tool acts on it.
 - A limit to data sources hides every other source; a limit to
   collections hides every other collection and what it holds. The
   person's own collection is not implied: a token limited to Finance does
