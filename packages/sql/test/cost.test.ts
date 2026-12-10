@@ -39,9 +39,10 @@ import { type PlanShape, planShape } from "./plans.ts";
  * checks; for a moved time, against the same moves with no zone. They run
  * in `PAIRS` interleaved pairs, each first every other pair, timed by this
  * process's processor time where the engine runs in it (SQLite, DuckDB,
- * PGlite) and by the clock where it is a server (ClickHouse, MariaDB); the
- * ratio is the median of the pairs' ratios, and its spread their
- * quartiles. Each question aims at a ratio, `BUDGET` unless it names its
+ * PGlite, the Redshift stand-in) and by the clock where it is a server
+ * (PostgreSQL, ClickHouse, MariaDB, InfluxDB); the ratio is the median of
+ * the pairs' ratios, and its spread their quartiles. Each question aims
+ * at a ratio, `BUDGET` unless it names its
  * own (`MOVES`). A time fails the suite only past its aim times `NOISE`,
  * far outside the noise measured here: with a dozen other processes on the
  * machine (load average 20 to 100), the median ratio of a statement
