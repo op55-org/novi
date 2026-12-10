@@ -120,6 +120,7 @@ export {
   valueWriter,
 } from "./fields.ts";
 export {
+  columnWidth,
   type GridCellAt,
   type GridColumnDescription,
   gridCellClick,

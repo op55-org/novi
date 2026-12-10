@@ -354,8 +354,10 @@ export interface PivotDrawing {
   rows: string;
   /** The grouping whose values become columns. */
   pivot: string;
-  /** The measures in each cell, with their titles. */
-  measures: { column: string; title: string }[];
+  /** The measures in each cell, with their titles and their columns' CSS pixels. */
+  measures: { column: string; title: string; width?: number | undefined }[];
+  /** CSS pixels of the column of the rows' values. */
+  rowsWidth?: number | undefined;
   /**
    * The measures that do not add up, whose cells are never added: a cell
    * shows the one value its rows hold, the measure's missing text where
