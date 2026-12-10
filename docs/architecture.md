@@ -2576,6 +2576,13 @@ and by the admin screens to explain):
   dashboard's card is the exception: the person may see the dashboard,
   so a card whose question they may not see answers `forbidden` and
   shows as unavailable.
+- What a person can learn of what they may not see, known and accepted:
+  the name of every group that can open a collection they can open (its
+  `audience`); when something was made, from its id (a UUIDv7 holds its
+  creation time); the ids, never the names, of the collections above one
+  they can open (its path); and, from `actions.move` being false on a
+  collection they may otherwise move, that something inside it is not
+  theirs to edit.
 - Seeing content never gives data: both grants are always needed.
 - Queries run as the person asking, never as their author.
 - Personal collections are their owner's (and administrators').
