@@ -2086,6 +2086,9 @@ Every response carries one (`apps/server/src/http/security.ts`).
   forbids it, so the app tells zod not to try (`noEval.ts`, imported
   before anything else) and zod parses without compiling, as it would
   anyway.
+- **Checked as it is served.** `pnpm walkthroughs` fails on any violation
+  of the policy, reported from before the page's own scripts run, with the
+  directive and what was refused.
 
 ## Web app
 
@@ -2287,8 +2290,9 @@ Every response carries one (`apps/server/src/http/security.ts`).
   size, awkward results, every state, and timings of large results).
   `apps/web/scripts/screenshot.mjs` shoots them, a section at a time, in
   light and dark, at desktop and phone widths and in a window zoomed to
-  200% (`--sizes zoomed`), and `--strict` fails on console errors and
-  warnings. With `--script` it
+  200% (`--sizes zoomed`). It fails on page errors and on any violation
+  of the content security policy, and with `--strict` on console errors and
+  warnings too. With `--script` it
   walks through a flow against a running server: steps that click, fill
   in, fail or hold requests, and shoot each state on the way.
   `apps/web/scripts/walkthroughs/` holds the walkthroughs, with a script
