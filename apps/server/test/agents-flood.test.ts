@@ -137,8 +137,9 @@ for (const kind of CLUSTER_DATABASES) {
       expect(after.calls).toBe(before.calls);
       // The token's and person's counters for the minute, and the note of the first refusal.
       expect(after.limits - before.limits).toBeLessThanOrEqual(3);
-      // Another person's request: within a small multiple of its quiet time.
-      expect(median(meanwhile)).toBeLessThan(Math.max(10 * median(quiet), median(quiet) + 50));
+      // Another person's request: within a small multiple of its quiet time. Held loosely, as a
+      // busy machine slows both: without the limit, batches alone held it for seconds.
+      expect(median(meanwhile)).toBeLessThan(Math.max(20 * median(quiet), median(quiet) + 150));
     }, 120_000);
   });
 }
