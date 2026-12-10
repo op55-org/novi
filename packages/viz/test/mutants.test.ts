@@ -1175,11 +1175,14 @@ describe("a tooltip made to be wrong", () => {
     expect(faultsOf(await registry.load("bar"), "bar", result, {})).toEqual([]);
     const mutant = await changed("bar", (input, build) => {
       const drawing = chart(build(input));
-      // The measure's own format left out: its tooltips take the axis' "48.2K".
-      const fields = ((drawing.options.fields ?? []) as FieldRule[]).filter(
-        (rule) => !(rule.format !== undefined && "roundingPriority" in Object(rule.format)),
-      );
-      return { ...drawing, options: { ...drawing.options, fields } };
+      // Values inspected as the axis writes its ticks: "48.2K" for 48,210.
+      const y = drawing.options.y;
+      const format = typeof y === "object" && y !== null && "format" in y ? y.format : undefined;
+      if (format === undefined) throw new Error("The bar's value axis writes ticks in full.");
+      return {
+        ...drawing,
+        options: { ...drawing.options, y: { ...drawing.options.y, tooltipFormat: format } },
+      };
     });
     expect(faultsOf(mutant, "bar", result, {})).toContainEqual(
       expect.stringMatching(/^\d+ tooltips say what no row is \(“.*: -?[\d.,]+[KMBT]”\)$/),

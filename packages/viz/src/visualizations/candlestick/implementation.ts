@@ -1,6 +1,5 @@
 import { type ChartConfig, candlestick } from "herceg";
 import {
-  axisFormats,
   baseOptions,
   requireColumn,
   timeAxisFormat,
@@ -130,11 +129,7 @@ export const implementation: VisualizationImplementation<CandlestickSettings> = 
     const low = requireColumn(result.columns, settings.low, "a low value");
     const close = requireColumn(result.columns, settings.close, "a closing value");
     const prices = [open, high, low, close];
-    const formats = axisFormats(
-      valueAxisFormat(prices, settings.columns, stats),
-      prices,
-      input.fields,
-    );
+    const format = valueAxisFormat(prices, settings.columns, stats);
     // A candle needs its period and all four prices; Herceg draws none
     // missing one. Its open and close lie between its low and its high: a
     // row whose do not cannot be drawn as a candle (Herceg would draw a
@@ -162,7 +157,7 @@ export const implementation: VisualizationImplementation<CandlestickSettings> = 
     const table = keptRows(input.table, kept, [x.name, open.name, high.name, low.name, close.name]);
     const options: ChartConfig = {
       ...baseOptions(input, settings),
-      fields: [...input.fields, ...formats.fields],
+      fields: input.fields,
       legend: false,
       marks: [
         candlestick(table, {
@@ -176,7 +171,7 @@ export const implementation: VisualizationImplementation<CandlestickSettings> = 
         }),
       ],
       x: timeAxisFormat(input.fields, x, stats),
-      y: { zero: false, ...formats.axis },
+      y: { zero: false, ...(format ? { format } : {}) },
     };
     return {
       kind: "chart",

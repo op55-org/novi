@@ -2459,7 +2459,9 @@ says how.
 - **An axis may shorten; nothing that names one value does.** A value
   axis of large numbers writes its ticks short ("20K", "1.5M"); a
   tooltip, the keyboard, a value label a person turned on, a table, and a
-  download write each value as its column does, in full (`axisFormats`).
+  download write each value as its column does, in full: Herceg's axis
+  `format` writes its ticks alone (`valueAxisFormat`), and Novi gives no
+  `tooltipFormat`.
 - **A time axis says its year once, and each bucket reads with it**
   (`timeAxisFormat`). Minutes, hours, days, and months take Herceg's
   calendar labels: the first written whole, the others to the unit, a

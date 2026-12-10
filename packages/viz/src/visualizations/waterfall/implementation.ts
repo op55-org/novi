@@ -9,7 +9,6 @@ import {
 } from "herceg";
 import type { FieldRule } from "herceg/fields";
 import {
-  axisFormats,
   axisTitle,
   baseOptions,
   legendOption,
@@ -281,7 +280,7 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
       kept.map((row) => ({ amount: amounts[row] ?? 0, role: roleOf(row) })),
     );
     const extent = [Math.min(0, ...balances), Math.max(0, ...balances)] as const;
-    const formats = axisFormats(valueAxisFormat([y], settings.columns, stats, extent), [y], fields);
+    const format = valueAxisFormat([y], settings.columns, stats, extent);
     const colors = {
       ...(settings.increase ? { rise: chosenColor(settings.increase, context.theme) } : {}),
       ...(settings.decrease ? { fall: chosenColor(settings.decrease, context.theme) } : {}),
@@ -293,7 +292,7 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
         : { labels: settings.labels === "step" ? true : { value: settings.labels } };
     const options: ChartConfig = {
       ...baseOptions(input, settings),
-      fields: [...fields, ...formats.fields],
+      fields,
       legend: legendOption(
         settings.legend,
         // Herceg's names for the colors it draws.
@@ -312,7 +311,7 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
       y: {
         show: settings.showYAxis,
         ...axisTitle(settings.yTitle, context),
-        ...formats.axis,
+        ...(format ? { format } : {}),
       },
       // Every step is named, its name turned where the names would meet.
       ...(settings.showXAxis
