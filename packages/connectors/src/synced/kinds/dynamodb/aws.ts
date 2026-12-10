@@ -157,7 +157,8 @@ export function serviceHandler(
       let text: string | undefined;
       if (body === undefined || body === null) text = undefined;
       else if (typeof body === "string") text = body;
-      else if (body instanceof Uint8Array) text = Buffer.from(body).toString("utf8");
+      // Its bytes as they are: the SDK's body may answer `valueOf` with text of its own.
+      else if (body instanceof Uint8Array) text = new TextDecoder().decode(body);
       else throw new NoviError("internal", "The AWS SDK gave a request body Novi does not send.");
       const signal = given?.abortSignal instanceof AbortSignal ? given.abortSignal : fallback;
       const answer = await context.fetch(url, {
