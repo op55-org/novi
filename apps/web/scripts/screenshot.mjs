@@ -48,7 +48,13 @@
 //            whose URL matches are expected until the route ends: a failure
 //            the walkthrough stages, such as a save someone else got ahead
 //            of; errors about requests api-fail= fails are expected too),
-//          sign-in=<email>::<password> (signs in as someone else from here on)
+//          sign-in=<email>::<password> (signs in as someone else from here on),
+//          download=<selector> (clicks it, saves the file the page hands the
+//            browser in the output directory under its own name, and checks
+//            it: an .svg is one SVG document that runs and loads nothing, a
+//            .png a PNG image, anything else not empty),
+//          download-has=<text> (the last file downloaded holds the text: an
+//            SVG's text, as a reader sees it)
 //
 // A script file holds routes and steps for long walkthroughs. A line that is
 // not indented starts a route (and may carry steps after `|`); the indented
@@ -75,7 +81,7 @@
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
@@ -236,13 +242,65 @@ function pair(value, step) {
 }
 
 /**
+ * What is wrong with a file the page handed the browser, or null: an SVG
+ * must be one well-formed SVG document with nothing that runs or loads
+ * (read by the page's own parser), a PNG must be a PNG with a size.
+ */
+async function downloadFault(page, path) {
+  if (statSync(path).size === 0) return "it is empty";
+  if (path.endsWith(".png")) {
+    const bytes = readFileSync(path);
+    const signature = "89504e470d0a1a0a";
+    if (bytes.subarray(0, 8).toString("hex") !== signature) return "it is not a PNG";
+    const width = bytes.readUInt32BE(16);
+    const height = bytes.readUInt32BE(20);
+    console.log(`  ${path}: ${width} by ${height} pixels`);
+    return width > 0 && height > 0 ? null : "it has no size";
+  }
+  if (!path.endsWith(".svg")) return null;
+  return page.evaluate(
+    (text) => {
+      const document = new DOMParser().parseFromString(text, "image/svg+xml");
+      if (document.querySelector("parsererror")) return "it is not well-formed";
+      if (document.documentElement.localName !== "svg") return "it is not an SVG document";
+      if (document.querySelector("script, foreignObject, style")) return "it holds what runs";
+      for (const element of document.querySelectorAll("*")) {
+        for (const attribute of element.attributes) {
+          if (/^on/i.test(attribute.name)) return `it holds an event attribute (${attribute.name})`;
+          if (/href$/i.test(attribute.name) && !/^(#|data:image\/)/.test(attribute.value)) {
+            return `it links elsewhere (${attribute.value})`;
+          }
+        }
+      }
+      return null;
+    },
+    readFileSync(path, "utf8"),
+  );
+}
+
+/** The text of a file downloaded: an SVG's as a reader sees it, else the file as text. */
+async function downloadedText(page, path) {
+  const text = readFileSync(path, "utf8");
+  if (!path.endsWith(".svg")) return text;
+  return page.evaluate(
+    (svg) =>
+      [...new DOMParser().parseFromString(svg, "image/svg+xml").querySelectorAll("text")]
+        .map((element) => element.textContent)
+        .join(" "),
+    text,
+  );
+}
+
+/**
  * Runs a route's steps; returns the selector of the element to shoot, if a
  * step names one. `shoot(label)` takes a picture of the page as it is.
  */
-async function runSteps(page, steps, { base, shoot, expected }) {
+async function runSteps(page, steps, { base, shoot, expected, out }) {
   let element = null;
   /** Where the mouse is held, during a drag. */
   let pointer = null;
+  /** The last file downloaded. */
+  let downloaded = null;
   for (const step of steps) {
     const at = step.indexOf("=");
     const name = at === -1 ? step : step.slice(0, at);
@@ -301,7 +359,21 @@ async function runSteps(page, steps, { base, shoot, expected }) {
         await route.continue().catch(() => {});
       });
     } else if (name === "online") await page.unroute(value);
-    else if (name === "name") continue;
+    else if (name === "download") {
+      const [download] = await Promise.all([
+        page.waitForEvent("download", { timeout: EXPECT_TIMEOUT }),
+        page.locator(value).first().click(),
+      ]);
+      downloaded = join(out, download.suggestedFilename());
+      await download.saveAs(downloaded);
+      console.log(downloaded);
+      const fault = await downloadFault(page, downloaded);
+      if (fault) throw new Error(`The file downloaded, ${downloaded}: ${fault}.`);
+    } else if (name === "download-has") {
+      if (!downloaded) throw new Error("download-has needs a download before it.");
+      const text = await downloadedText(page, downloaded);
+      if (!text.includes(value)) throw new Error(`${downloaded} does not say "${value}".`);
+    } else if (name === "name") continue;
     else throw new Error(`Unknown step ${name}.`);
   }
   return element;
@@ -419,7 +491,12 @@ async function main() {
             await page.screenshot({ path, fullPage: options.fullPage });
             console.log(path);
           };
-          const element = await runSteps(page, steps, { base, shoot, expected });
+          const element = await runSteps(page, steps, {
+            base,
+            shoot,
+            expected,
+            out: options.out,
+          });
           await page.unrouteAll({ behavior: "ignoreErrors" });
           expected.length = 0;
           if (steps.some((step) => step.startsWith("shot=")) && !element) continue;
