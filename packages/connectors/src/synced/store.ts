@@ -127,6 +127,7 @@ const CHUNK_ROWS = 2048;
 const quote = (name: string): string => `"${name.replaceAll('"', '""')}"`;
 const mainTable = (name: string) => `main.${quote(name)}`;
 const stageTable = (name: string) => `${PROGRESS}.${quote(`stage ${name}`)}`;
+const keysTable = (name: string) => `${PROGRESS}.${quote(`keys ${name}`)}`;
 
 /** The DuckDB type a column is kept as. */
 export function storedType(column: Pick<SyncedColumn, "type" | "scale">): string {
@@ -496,7 +497,10 @@ export class WorkingCopy {
     };
     await this.#transaction(name, async () => {
       // A pull that was under way when the shape changed starts over in full.
-      if (readAgain) await this.#run(`DROP TABLE IF EXISTS ${stageTable(name)}`);
+      if (readAgain) {
+        await this.#run(`DROP TABLE IF EXISTS ${stageTable(name)}`);
+        await this.#run(`DROP TABLE IF EXISTS ${keysTable(name)}`);
+      }
       for (const statement of statements) await this.#run(statement);
       if (state.pull?.staged && !readAgain) {
         await this.#alignStage(name, next.table);
@@ -562,8 +566,20 @@ export class WorkingCopy {
       );
     }
     const staged = replaces.kind !== "rows";
+    const sweeps = replaces.kind === "rows" && replaces.sweep === true;
     const next: TableState = { ...state, pull: { replaces, resume: null, staged }, seq: 0 };
     await this.#transaction(name, async () => {
+      if (sweeps) {
+        await this.#run(`DROP TABLE IF EXISTS ${keysTable(name)}`);
+        await this.#run(
+          `CREATE TABLE ${keysTable(name)} (${state.table.key
+            .map((key) => {
+              const column = state.table.columns.find((each) => each.name === key) as SyncedColumn;
+              return `${quote(key)} ${storedType(column)}`;
+            })
+            .join(", ")})`,
+        );
+      }
       if (staged) {
         await this.#run(`DROP TABLE IF EXISTS ${stageTable(name)}`);
         await this.#run(
@@ -727,6 +743,30 @@ export class WorkingCopy {
           await this.#run("DROP TABLE IF EXISTS novi_gone");
         }
       }
+      const keys = batch.keys ?? [];
+      if (keys.length > 0) {
+        if (!(pull.replaces.kind === "rows" && pull.replaces.sweep === true)) {
+          throw new NoviError(
+            "internal",
+            `A pull of ${name} that does not sweep listed the keys the service has.`,
+          );
+        }
+        const text = keys.map((key) =>
+          keyColumns.map((column) => textOf(name, column, key[column.name])),
+        );
+        await this.#stageText(
+          "novi_keys",
+          keyColumns.map((column) => column.name),
+          text,
+        );
+        try {
+          await this.#run(
+            `INSERT INTO ${keysTable(name)} SELECT ${casts(keyColumns, "k").join(", ")} FROM novi_keys k`,
+          );
+        } finally {
+          await this.#run("DROP TABLE IF EXISTS novi_keys");
+        }
+      }
       state.rows += batch.rows.length;
       state.seq += batch.rows.length;
       pull.resume = batch.resume;
@@ -765,6 +805,15 @@ export class WorkingCopy {
         }
         await this.#run(`DROP TABLE ${stageTable(name)}`);
       }
+      if (pull?.replaces.kind === "rows" && pull.replaces.sweep === true) {
+        // Rows whose key the service no longer listed are gone.
+        await this.#run(
+          `DELETE FROM ${mainTable(name)} t WHERE NOT EXISTS (SELECT 1 FROM ${keysTable(name)} k WHERE ${state.table.key
+            .map((key) => `k.${quote(key)} = t.${quote(key)}`)
+            .join(" AND ")})`,
+        );
+        await this.#run(`DROP TABLE ${keysTable(name)}`);
+      }
       state.pull = null;
       state.done = true;
       state.mark = end.mark;
@@ -782,6 +831,15 @@ export class WorkingCopy {
   async finish(): Promise<CopyDeclaration> {
     const tables = [...this.#states.values()].map((state) => state.table);
     const byName = new Map(tables.map((table) => [table.name, table]));
+    // Rows whose owner is gone go with it; a row that names no owner stays.
+    for (const table of tables) {
+      for (const relation of table.relations ?? []) {
+        if (!relation.owner || !byName.has(relation.table)) continue;
+        await this.#run(
+          `DELETE FROM ${mainTable(table.name)} t WHERE t.${quote(relation.column)} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ${mainTable(relation.table)} r WHERE r.${quote(relation.references)} = t.${quote(relation.column)})`,
+        );
+      }
+    }
     for (const table of tables) {
       for (const column of table.columns) {
         if (!column.lookup) continue;

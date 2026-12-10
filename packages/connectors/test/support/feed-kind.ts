@@ -19,6 +19,7 @@ import {
  * | `mode` | A pull |
  * | --- | --- |
  * | `changes` | In full without a mark; then the rows changed and deleted since the mark's version. |
+ * | `sweep` | As `changes`, but it never says what was deleted: it lists every key it has instead. |
  * | `full` | Always in full, finding columns as rows bring them (an open table, as DynamoDB's items). |
  * | `from` | The rows whose `fromColumn` is at or after the last value read, replacing that slice. |
  *
@@ -28,7 +29,7 @@ import {
 
 export interface FeedTable {
   declaration: SyncedTable;
-  mode: "changes" | "full" | "from";
+  mode: "changes" | "sweep" | "full" | "from";
   fromColumn?: string;
   /** Rows by key. */
   rows: Map<string, SyncedRow>;
@@ -241,11 +242,19 @@ export function feedKind(feed: Feed, id = "feed"): SyncedKind {
             };
           }
           const from = (since as { version: number }).version;
+          const sweep = held.mode === "sweep";
           const changes = [...held.changed.entries()]
-            .filter(([, change]) => change.version > from)
+            .filter(([, change]) => change.version > from && !(sweep && change.deleted))
             .sort(([a], [b]) => (a < b ? -1 : 1));
+          const keys = sweep ? sorted.map(([key]) => key) : [];
+          const keyOf = (key: string) => {
+            const values = JSON.parse(key) as string[];
+            return Object.fromEntries(
+              table.key.map((column, position) => [column, values[position] ?? null]),
+            );
+          };
           return {
-            replaces: { kind: "rows" },
+            replaces: sweep ? { kind: "rows", sweep: true } : { kind: "rows" },
             batches: (async function* (): AsyncGenerator<PullBatch, PullEnd> {
               const end = {
                 version: (resume?.mark as { version: number } | undefined)?.version ?? at,
@@ -258,15 +267,22 @@ export function feedKind(feed: Feed, id = "feed"): SyncedKind {
                   rows: slice
                     .filter(([, change]) => !change.deleted)
                     .map(([key]) => held.rows.get(key) as SyncedRow),
-                  deletes: slice
-                    .filter(([, change]) => change.deleted)
-                    .map(([key]) => {
-                      const values = JSON.parse(key) as string[];
-                      return Object.fromEntries(
-                        table.key.map((column, position) => [column, values[position] ?? null]),
-                      );
-                    }),
+                  deletes: slice.filter(([, change]) => change.deleted).map(([key]) => keyOf(key)),
                   resume: { index: index + slice.length, mark: end },
+                };
+              }
+              // The keys it has, after the changes, a page at a time.
+              for (
+                let index = Math.max(0, start - changes.length);
+                index < keys.length;
+                index += feed.pageSize
+              ) {
+                if (request.signal.aborted) throw request.signal.reason;
+                feed.page();
+                yield {
+                  rows: [],
+                  keys: keys.slice(index, index + feed.pageSize).map(keyOf),
+                  resume: { index: changes.length + index + feed.pageSize, mark: end },
                 };
               }
               return { mark: end };

@@ -311,6 +311,33 @@ describe("a sync after the first", () => {
     ]);
   });
 
+  it("removes rows whose keys a sweep no longer lists, and rows whose owner is gone", async () => {
+    feed.declare({ ...TEAMS, name: "items" }, "sweep");
+    feed.declare({
+      name: "notes",
+      key: ["item_id", "n"],
+      columns: [
+        { name: "item_id", type: "integer" },
+        { name: "n", type: "integer" },
+        { name: "text", type: "text" },
+      ],
+      relations: [{ column: "item_id", table: "items", references: "id", owner: true }],
+    });
+    feed.put("items", { id: 1, name: "a" }, { id: 2, name: "b" }, { id: 3, name: "c" });
+    feed.put("notes", { item_id: 1, n: 1, text: "x" }, { item_id: 2, n: 1, text: "y" });
+    await pass();
+    // The service drops item 2 without saying so, and changes item 3.
+    feed.remove("items", { id: 2 });
+    feed.put("items", { id: 3, name: "c2" });
+    await pass();
+    expect(await query("SELECT id, name FROM items ORDER BY id")).toEqual([
+      [1n, "a"],
+      [3n, "c2"],
+    ]);
+    // Item 2's note went with it, though the notes were not read again.
+    expect(await query("SELECT item_id, text FROM notes ORDER BY item_id")).toEqual([[1n, "x"]]);
+  });
+
   it("keeps the last row of a key a full read gives twice", async () => {
     feed.declare(TEAMS, "full");
     feed.put("teams", { id: 1, name: "One" }, { id: 2, name: "Two" });

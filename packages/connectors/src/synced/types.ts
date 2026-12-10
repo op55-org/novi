@@ -122,6 +122,13 @@ export interface SyncedRelation {
   /** The table it refers to, and that table's key column (of a key of one column). */
   table: string;
   references: string;
+  /**
+   * The row it refers to owns this one: when that row is gone, so is this
+   * one (the revisions of a deleted work item). The store removes such rows
+   * when it finishes a copy; a row whose column is null names no owner and
+   * stays. A row with several owners goes with any of them.
+   */
+  owner?: boolean | undefined;
 }
 
 export interface SyncedTable {
@@ -174,11 +181,12 @@ export interface PullRequest {
  * | --- | --- |
  * | `{ kind: "table" }` | A full read: the table becomes exactly its rows. |
  * | `{ kind: "rows" }` | Changes: its rows replace those of the same key, and the keys it deletes are gone; the rest stays. |
+ * | `{ kind: "rows", sweep: true }` | Changes, and every key the service still has (`PullBatch.keys`): a row whose key it did not list is gone. For a service that says what changed but not what was deleted. |
  * | `{ kind: "from", column, value }` | Every row whose `column` is at or after `value` is replaced by its rows (the days since a date); the rows before stay. |
  */
 export type Replaces =
   | { kind: "table" }
-  | { kind: "rows" }
+  | { kind: "rows"; sweep?: boolean | undefined }
   | { kind: "from"; column: string; value: SyncedValue };
 
 export interface PullBatch {
@@ -186,6 +194,11 @@ export interface PullBatch {
   rows: SyncedRow[];
   /** Keys of rows that are gone. Only a pull that replaces `rows` deletes. */
   deletes?: SyncedKey[] | undefined;
+  /**
+   * For a pull that sweeps: keys the service still has, in any number of
+   * batches. Rows whose key no batch listed are gone when the pull ends.
+   */
+  keys?: SyncedKey[] | undefined;
   /**
    * Columns these rows hold that the table does not have yet (an open
    * table), or one it has with a type that holds more (`integer` becoming
