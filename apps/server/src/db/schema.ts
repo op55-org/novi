@@ -878,11 +878,17 @@ export const revisions = pgTable(
     note: text("note"),
     /** The token of the agent that published it; null for a person's own save. */
     agentTokenId: uuid("agent_token_id"),
+    /**
+     * A newer snapshot of the same thing follows it, so the history's age
+     * bound may remove it; a thing's last snapshot never is. Set when the
+     * next one is written.
+     */
+    superseded: boolean("superseded").notNull().default(false),
   },
   (t) => [
     unique("revisions_entity_revision_key").on(t.entityType, t.entityId, t.revision),
-    // The history's age bound reads the oldest first (`content/history.ts`).
-    index("revisions_created_idx").on(t.createdAt),
+    // The history's age bound reads what it may remove, the oldest first (`content/history.ts`).
+    index("revisions_superseded_idx").on(t.createdAt, t.id).where(sql`${t.superseded}`),
   ],
 );
 

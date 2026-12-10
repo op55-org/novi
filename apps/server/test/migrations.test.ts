@@ -320,3 +320,141 @@ describe("addresses and providers saved before sign-in's security fixes", () => 
     await upgradesKeepingAddresses(query, () => database.migrate());
   });
 });
+
+describe("collections, questions, and history saved before lists decided access in SQL", () => {
+  const ann = "0193a000-0000-7000-8000-0000000000f1";
+  const own = "0193a000-0000-7000-8000-0000000000f2";
+  const inOwn = "0193a000-0000-7000-8000-0000000000f3";
+  const shared = "0193a000-0000-7000-8000-0000000000f4";
+  const deep = "0193a000-0000-7000-8000-0000000000f5";
+  const base = "0193a000-0000-7000-8000-0000000000f6";
+  const built = "0193a000-0000-7000-8000-0000000000f7";
+  const native = "0193a000-0000-7000-8000-0000000000f8";
+  const newer = "0193a000-0000-7000-8000-0000000000f9";
+  const source = "0193a000-0000-7000-8000-0000000000fa";
+
+  /**
+   * Gives the database a tree, questions of each kind, and history as the
+   * release before saved them, upgrades it, and checks each collection's
+   * path, what each question's query names, and which snapshots a newer
+   * one follows.
+   */
+  async function upgradesTreeAndHistory(query: Query, upgrade: () => Promise<void>) {
+    await query(
+      `INSERT INTO users (id, email, name, sort_key, attributes, created_at, updated_at)
+       VALUES ($1, 'ann@example.com', 'Ann', 'ann', '{}', now(), now())`,
+      [ann],
+    );
+    await query(
+      `INSERT INTO collections (id, parent_id, owner_id, personal_owner_id, name, sort_key, created_at, updated_at) VALUES
+       ($1, null, $2, $2, 'Ann''s personal collection', 'ann', now(), now()),
+       ($3, $1, null, $2, 'Mine', 'mine', now(), now()),
+       ($4, $5, null, null, 'Shared', 'shared', now(), now()),
+       ($6, $4, null, null, 'Deep', 'deep', now(), now())`,
+      [own, ann, inOwn, shared, ROOT_COLLECTION_ID, deep],
+    );
+    const table = (name: string) =>
+      JSON.stringify({
+        type: "structured",
+        version: 1,
+        datasourceId: source,
+        source: { type: "table", schema: "public", table: name },
+        stages: [{}],
+      });
+    const questionRow = (id: string, collection: string, type: string, queryJson: string) =>
+      query(
+        `INSERT INTO questions (id, collection_id, name, sort_key, datasource_id, query_type, query, visualization, result_columns, revision, created_at, updated_at)
+         VALUES ($1, $2, 'Q', 'q', null, $3, $4::jsonb, '{"type":"table"}', '[]', 1, now(), now())`,
+        [id, collection, type, queryJson],
+      );
+    await questionRow(base, deep, "structured", table("orders"));
+    await questionRow(
+      built,
+      deep,
+      "structured",
+      JSON.stringify({
+        type: "structured",
+        version: 1,
+        datasourceId: source,
+        source: { type: "question", questionId: base },
+        stages: [{}],
+      }),
+    );
+    await questionRow(
+      native,
+      inOwn,
+      "native",
+      JSON.stringify({
+        type: "native",
+        version: 1,
+        datasourceId: source,
+        text: "select 1",
+        tags: [],
+      }),
+    );
+    await questionRow(
+      newer,
+      deep,
+      "structured",
+      JSON.stringify({ type: "structured", version: 99 }),
+    );
+    for (const [entity, revision] of [
+      [base, 1],
+      [base, 2],
+      [base, 3],
+      [built, 1],
+    ] as const) {
+      await query(
+        `INSERT INTO revisions (id, entity_type, entity_id, revision, snapshot, created_at)
+         VALUES (gen_random_uuid(), 'question', $1, $2, '{}', now())`,
+        [entity, revision],
+      );
+    }
+    await upgrade();
+    const paths = await query("SELECT id, path::text[] AS path FROM collections ORDER BY id");
+    expect(Object.fromEntries(paths.rows.map((row) => [row.id, row.path]))).toEqual({
+      [ROOT_COLLECTION_ID]: [ROOT_COLLECTION_ID],
+      [own]: [own],
+      [inOwn]: [own, inOwn],
+      [shared]: [ROOT_COLLECTION_ID, shared],
+      [deep]: [ROOT_COLLECTION_ID, shared, deep],
+    });
+    const reads = await query(
+      "SELECT id, named_tables, built_on::text[] AS built_on FROM questions ORDER BY id",
+    );
+    expect(
+      Object.fromEntries(reads.rows.map((row) => [row.id, [row.named_tables, row.built_on]])),
+    ).toEqual({
+      [base]: [[{ schema: "public", table: "orders" }], []],
+      [built]: [[], [base]],
+      [native]: [[], []],
+      // A query this release cannot read is left for lists to decide after reading.
+      [newer]: [null, null],
+    });
+    const history = await query(
+      "SELECT entity_id, revision, superseded FROM revisions ORDER BY entity_id, revision",
+    );
+    expect(history.rows.map((row) => [row.entity_id, row.revision, row.superseded])).toEqual([
+      [base, 1, true],
+      [base, 2, true],
+      [base, 3, false],
+      [built, 1, false],
+    ]);
+  }
+
+  it("upgrades an embedded database", async () => {
+    const { client } = await databaseBefore("0023_list_access");
+    const database = embeddedDatabase(client);
+    await upgradesTreeAndHistory(
+      (text, params) => client.query(text, params),
+      () => database.migrate(),
+    );
+  });
+
+  it.skipIf(POSTGRES_URL === null)("upgrades a PostgreSQL database", async () => {
+    const { url, query } = await postgresBefore(POSTGRES_URL as string, "0023_list_access");
+    const database = await openPostgresDatabase(url, { poolSize: 2, name: "novi-upgrade-test" });
+    cleanup.unshift(() => database.close());
+    await upgradesTreeAndHistory(query, () => database.migrate());
+  });
+});
