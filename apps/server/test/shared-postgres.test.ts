@@ -4,7 +4,7 @@ import { healthRoutes, runRoutes } from "@novi/core";
 import { eq, sql } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 import type { NoviApp } from "../src/app.ts";
-import { rowsOf } from "../src/db/database.ts";
+import { type Database, rowsOf } from "../src/db/database.ts";
 import { DATABASE_LIMITS } from "../src/db/limits.ts";
 import { executionWaiters, servers, sourceShares } from "../src/db/schema.ts";
 import { SHARES_LOCK_SPACE, SHARES_LOCK_TIMEOUT_MS } from "../src/pipeline/shares.ts";
@@ -99,6 +99,54 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
       run(on, 1, "analyst", on.native("select 'shared' as n")),
     ]);
     for (const answer of shared) expect(answer.error).toBeNull();
+  });
+
+  it("outlives the database ending a connection in the middle of a transaction", {
+    timeout: 60_000,
+  }, async () => {
+    cluster = await startCluster({
+      database: "postgres",
+      servers: 1,
+      statementLimit: 2,
+      delayMs: 10,
+      timing: { heartbeatMs: 200, leaseMs: 5_000, pollMs: 100, fastPollMs: 50 },
+    });
+    const on = cluster;
+    const server = on.servers[0];
+    // A transaction of the server's pool waits between two statements, as one of a suspended
+    // server does, and the database ends its session meanwhile.
+    const ended = opening();
+    const transaction = (server?.database.db as Database).transaction(async (tx) => {
+      await tx.execute(sql`select 1`);
+      await ended.promise;
+      await tx.execute(sql`select 2`);
+    });
+    const outcome = transaction.then(
+      () => "committed",
+      () => "failed",
+    );
+    await waitFor(async () => {
+      const killed = rowsOf(
+        await on.db.execute(
+          sql`select pg_terminate_backend(pid) as done from pg_stat_activity
+              where datname = current_database() and application_name = ${server?.name as string}
+                and state = 'idle in transaction'`,
+        ),
+      );
+      return killed.length === 1;
+    });
+    await sleep(300);
+    ended.open();
+    // The transaction fails; the process goes on, and serves.
+    expect(await outcome).toBe("failed");
+    expect((await run(on, 0, "analyst", on.native("select 'after' as n"))).error).toBeNull();
+    expect(
+      server?.logs.lines.some(
+        (line) =>
+          line.msg ===
+          "A connection to the application database was ended while in use; what used it fails.",
+      ),
+    ).toBe(true);
   });
 
   it("waits out a server frozen inside a rebalance until the database ends its session", {

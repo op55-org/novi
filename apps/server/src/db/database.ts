@@ -246,6 +246,17 @@ function limitedPool(url: string, options: PoolOptions): pg.Pool {
     // Set by a statement rather than as connection parameters, which a connection pooler in
     // front of PostgreSQL may refuse.
     onConnect: async (client) => {
+      // A connection the database ends while it is in use, between a transaction's statements
+      // (one left idle too long by a server that was suspended, a restart, an administrator):
+      // what used it fails on its next statement. Unheard, the event would end the process.
+      // While the connection is idle the pool's own listener hears it too, and reports it.
+      client.on("error", (error) => {
+        if (client.listenerCount("error") > 1) return;
+        options.logger?.warn(
+          "A connection to the application database was ended while in use; what used it fails.",
+          { error },
+        );
+      });
       await client.query(
         "select set_config('statement_timeout', $1, false), set_config('idle_in_transaction_session_timeout', $2, false), set_config('default_transaction_isolation', 'read committed', false)",
         [String(options.statementMs), String(DATABASE_LIMITS.idleInTransactionMs)],
