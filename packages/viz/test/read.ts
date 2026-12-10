@@ -43,6 +43,7 @@ import {
   withHiddenAxesRead,
 } from "./placed.ts";
 import { preparedFaults } from "./prepared.ts";
+import { categoryFaults, markTextFaults, tileTextFaults, tooltipFaults } from "./texts.ts";
 
 /**
  * What a drawing shows, read from what Herceg draws (a chart's SVG, a
@@ -221,10 +222,11 @@ export function drawingFaults(
   drawing: Drawing,
   result: ResultSet,
   stored: StoredSettings = {},
+  resolved?: unknown,
 ): string[] {
   switch (drawing.kind) {
     case "chart":
-      return chartFaults(drawing, result, stored);
+      return chartFaults(drawing, result, stored, orderOf(resolved));
     case "tile":
       return tileFaults(drawing, result);
     case "grid":
@@ -261,10 +263,22 @@ function declaredMarks(drawing: Extract<Drawing, { kind: "chart" }>): {
   return { marks, faults };
 }
 
+/**
+ * The order the settings ask a category axis for: the value of their
+ * `sort`, the result's order where they have none, and any of the three
+ * where the settings are not known.
+ */
+function orderOf(resolved: unknown): "data" | "descending" | "ascending" | undefined {
+  if (resolved === null || typeof resolved !== "object") return undefined;
+  const sort = "sort" in resolved ? resolved.sort : undefined;
+  return sort === "descending" || sort === "ascending" ? sort : "data";
+}
+
 function chartFaults(
   drawing: Extract<Drawing, { kind: "chart" }>,
   result: ResultSet,
   stored: StoredSettings,
+  order: "data" | "descending" | "ascending" | undefined,
 ): string[] {
   const { marks, faults } = declaredMarks(drawing);
   faults.push(...preparedFaults(drawing, result));
@@ -272,6 +286,9 @@ function chartFaults(
   const read = withHiddenAxesRead(drawing, readDrawing(chartToSVG(drawing, SIZE)), SIZE);
   const naming = namingOf(result, stored);
   faults.push(...legendFaults(read, drawing, marks, result, naming));
+  faults.push(...categoryFaults(read, marks, result, naming, order));
+  faults.push(...markTextFaults(read, marks, result, naming, stored));
+  faults.push(...tooltipFaults(drawing, marks, result, naming, SIZE));
   for (const issue of drawing.issues ?? []) {
     if (!read.description.includes(issue.message)) {
       faults.push(`its text alternative does not say "${issue.message}"`);
@@ -1422,8 +1439,12 @@ function tileFaults(drawing: Extract<Drawing, { kind: "tile" }>, result: ResultS
       return Number.isNaN(value) ? null : value;
     };
     if (tile.value !== at(last)) faults.push(`the trend shows ${tile.value} for ${at(last)}`);
+    faults.push(...tileTextFaults(tile.text, at(last), "the trend"));
     if (before !== undefined && tile.previous !== at(before)) {
       faults.push(`the trend compares with ${tile.previous} for ${at(before)}`);
+    }
+    if (before !== undefined && tile.previousText !== null) {
+      faults.push(...tileTextFaults(tile.previousText, at(before), "the trend's period before"));
     }
     if (tile.sparkline !== null) {
       const sparkline = tile.sparkline;
@@ -1455,6 +1476,10 @@ function tileFaults(drawing: Extract<Drawing, { kind: "tile" }>, result: ResultS
   const first = values[0] ?? Number.NaN;
   const expected = Number.isNaN(first) ? null : first;
   if (tile.value !== expected) faults.push(`the tile shows ${tile.value} for ${expected}`);
+  faults.push(...tileTextFaults(tile.text, expected, "the tile"));
+  if (tile.type === "progress") {
+    faults.push(...tileTextFaults(tile.goalText, tile.goal, "the tile's goal"));
+  }
   return faults;
 }
 

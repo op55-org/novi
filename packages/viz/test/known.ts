@@ -36,6 +36,14 @@ export const KNOWN: readonly KnownFault[] = [
     },
   },
   {
+    name: "a tooltip writes its value in full where the value axis writes it short",
+    reason:
+      "Herceg writes a tooltip's value as its axis' format does unless the axis has a tooltipFormat; a value axis of compact numbers (from 10,000) makes tooltips say 48.2K for 48,210, where Novi means tooltips to give values in full. The value axis is the charts'.",
+    visualizations: ["line", "bar", "row"],
+    fault: /^\d+ tooltips say what no row is \(“.*: -?[\d.,]+[KMBT]”\)$/,
+    example: { type: "bar", result: () => fixtures.checkoutFunnel(), settings: {} },
+  },
+  {
     name: "a histogram of values it bins itself says it does not use a saved height",
     reason:
       "Height is read only for bins the query made; over raw values a saved one is set aside without an issue. The pickers that offer only what a chart takes are being built in the charts.",

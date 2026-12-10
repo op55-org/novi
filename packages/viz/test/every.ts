@@ -383,7 +383,7 @@ export function faultsOf(
       }
     }),
   );
-  failures.push(...drawingFaults(drawing, result, settings));
+  failures.push(...drawingFaults(drawing, result, settings, drawn.settings));
   return failures;
 }
 

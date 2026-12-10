@@ -95,7 +95,13 @@ function seriesTitle(stored: StoredSettings, key: string): string | undefined {
  */
 export interface Naming {
   value(field: string, key: string, series?: boolean): string;
-  measure(name: string): string;
+  /**
+   * A measure's name: its series' title where the series are measures
+   * (`series`, the default), its column's title, else its display name.
+   */
+  measure(name: string, series?: boolean): string;
+  /** A number of a field, as its display writes it in full (a tooltip's, a cell's). */
+  written(field: string, value: number): string;
 }
 
 export function namingOf(result: ResultSet, stored: StoredSettings): Naming {
@@ -116,13 +122,20 @@ export function namingOf(result: ResultSet, stored: StoredSettings): Naming {
       if (key === EMPTY) return missingText(rules, field) ?? "(empty)";
       return displayOf(rules, { field, kind }, where).text(Number(key));
     },
-    measure(name) {
+    measure(name, series = true) {
       const title = columns[name]?.title?.trim();
       return (
-        seriesTitle(stored, name) ??
+        (series ? seriesTitle(stored, name) : undefined) ??
         (title === undefined || title === "" ? undefined : title) ??
         columnNamed(result.columns, name)?.displayName ??
         name
+      );
+    },
+    written(field, value) {
+      const column = columnNamed(result.columns, field);
+      const kind = column === undefined ? "number" : fieldKind(column);
+      return displayOf(rules, { field, kind: kind === "time" ? "time" : "number" }, where).text(
+        value,
       );
     },
   };

@@ -87,9 +87,14 @@ describe("charts made to be wrong", () => {
         ),
       ),
     );
-    // Read both ways: by the bars' lengths, and by what it hands Herceg.
+    // Read every way: by what it hands Herceg, the values written on its
+    // bars, its tooltips, and the bars' lengths.
     expect(faultsOf(mutant, "bar", result, {})).toEqual([
       expect.stringContaining("bar hands Herceg 3 rows the result does not hold"),
+      "it writes 4.5 on its marks, which is no value of its rows",
+      "it writes 15 on its marks, which is no value of its rows",
+      "it writes 9 on its marks, which is no value of its rows",
+      "3 tooltips say what no row is (“A / Count: 4.5”)",
       expect.stringContaining("have no bar of their length"),
     ]);
   });
@@ -244,9 +249,12 @@ describe("the reviewer's charts made to be wrong", () => {
       ];
       return { ...drawing, options: { ...drawing.options, fields } };
     });
-    expect(faultsOf(mutant, "bar", result, {})).toEqual([
-      expect.stringContaining("bars stand where the axis names another row"),
-    ]);
+    expect(faultsOf(mutant, "bar", result, {})).toEqual(
+      expect.arrayContaining([
+        "its axis runs B, C, A; the results run A, B, C",
+        expect.stringContaining("bars stand where the axis names another row"),
+      ]),
+    );
   });
 
   it("one that swaps the names of two series in its legend fails: a name is not its color's", async () => {
@@ -265,10 +273,12 @@ describe("the reviewer's charts made to be wrong", () => {
       ];
       return { ...drawing, options: { ...drawing.options, fields } };
     });
-    expect(faultsOf(mutant, "bar", result, { x: "team", series: "region" })).toEqual([
-      expect.stringMatching(/^its legend names #\w+ “West”; that color's series is “East”$/),
-      expect.stringMatching(/^its legend names #\w+ “East”; that color's series is “West”$/),
-    ]);
+    expect(faultsOf(mutant, "bar", result, { x: "team", series: "region" })).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/^its legend names #\w+ “West”; that color's series is “East”$/),
+        expect.stringMatching(/^its legend names #\w+ “East”; that color's series is “West”$/),
+      ]),
+    );
   });
 
   it("one that draws 100, 200, and 300 for 100.4, 200.4, and 300.4 fails: it hands Herceg other values", async () => {
@@ -291,6 +301,7 @@ describe("the reviewer's charts made to be wrong", () => {
     );
     expect(faultsOf(mutant, "bar", result, {})).toEqual([
       expect.stringContaining("bar hands Herceg 3 rows the result does not hold"),
+      "3 tooltips say what no row is (“A / Count: 100”)",
     ]);
   });
 
@@ -405,6 +416,75 @@ describe("the third re-check's charts made to be wrong", () => {
     expect(faultsOf(mutant, "bar", result, { x: "team", y: ["revenue"], labels: false })).toEqual([
       "bar reads “COST”, which no setting chose",
       "Y axis chose “REVENUE”, which nothing drawn reads",
+    ]);
+  });
+
+  /** The reviewer's bars of Revenue, changed by `change`. */
+  const revenueBars = (change: (spec: Parameters<typeof bar>[1]) => Parameters<typeof bar>[1]) =>
+    changed("bar", (input, build) => {
+      const drawing = chart(build(input));
+      const spec = specOf(drawing.options.marks[0]);
+      const info = drawing.marks.bar;
+      if (spec === undefined || info === undefined) throw new Error("no bar mark");
+      const own = change(spec as unknown as Parameters<typeof bar>[1]);
+      return { ...drawing, options: { ...drawing.options, marks: [bar(info.table, own)] } };
+    });
+
+  it("bars whose every value label says 999 fail: a number written on a mark is no row's value", async () => {
+    const mutant = await revenueBars((spec) => ({ ...spec, labels: { content: ["999"] } }));
+    expect(
+      faultsOf(mutant, "bar", revenueAndCost(), { x: "team", y: ["revenue"], labels: true }),
+    ).toEqual([
+      "it writes 999 on its marks, which is no value of its rows",
+      "it writes 999 on its marks, which is no value of its rows",
+      "it writes 999 on its marks, which is no value of its rows",
+    ]);
+  });
+
+  it("bars whose every tooltip says 999 fail: a tooltip is no row's", async () => {
+    const mutant = await revenueBars((spec) => ({ ...spec, tooltip: { content: ["999"] } }));
+    expect(
+      faultsOf(mutant, "bar", revenueAndCost(), { x: "team", y: ["revenue"], labels: false }),
+    ).toEqual(["3 tooltips say what no row is (“A / 999”)"]);
+  });
+
+  it("bars whose axis names A, B, and C as X, Y, and Z fail: a name on the axis is no row's", async () => {
+    const mutant = await changed("bar", (input, build) => {
+      const drawing = chart(build(input));
+      const fields = [
+        ...((drawing.options.fields ?? []) as FieldRule[]),
+        {
+          match: "team",
+          mappings: [
+            { value: "A", text: "X" },
+            { value: "B", text: "Y" },
+            { value: "C", text: "Z" },
+          ],
+        },
+      ];
+      return { ...drawing, options: { ...drawing.options, fields } };
+    });
+    expect(
+      faultsOf(mutant, "bar", revenueAndCost(), { x: "team", y: ["revenue"], labels: false }),
+    ).toEqual(
+      expect.arrayContaining([
+        "its axis writes “X”, which names no TEAM of its rows",
+        "its axis writes “Y”, which names no TEAM of its rows",
+        "its axis writes “Z”, which names no TEAM of its rows",
+      ]),
+    );
+  });
+
+  it("a line whose categories run A, C, B where the results run A, B, C fails: the axis runs in another order", async () => {
+    const mutant = await changed("line", (input, build) => {
+      const drawing = chart(build(input));
+      return {
+        ...drawing,
+        options: { ...drawing.options, x: { ...drawing.options.x, domain: ["A", "C", "B"] } },
+      };
+    });
+    expect(faultsOf(mutant, "line", revenueAndCost(), { x: "team", y: ["revenue"] })).toEqual([
+      "its axis runs A, C, B; the results run A, B, C",
     ]);
   });
 

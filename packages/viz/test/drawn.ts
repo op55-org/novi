@@ -62,6 +62,39 @@ export interface Dot {
   plot: Rect;
 }
 
+/**
+ * A text a chart writes, with where and how: Herceg writes the words on
+ * its marks (values on bars, a slice's or a stage's name, a dial's
+ * reading) inside a plot's group or with a halo (`paint-order="stroke"`)
+ * over the marks; an axis' ticks and title in a group of tabular figures,
+ * its title with a fill of its own; the chart's title larger and bolder.
+ */
+export interface Writing {
+  text: string;
+  x: number;
+  y: number;
+  anchor: string;
+  /** The plot it is drawn in, or undefined outside every plot. */
+  plot: Rect | undefined;
+  /** Written over the marks with a halo. */
+  halo: boolean;
+  /** Part of an axis: a tick, or (with `own`) a title. */
+  axis: boolean;
+  /** Whether it has a fill of its own, as an axis' title does. */
+  own: boolean;
+  /** Its font size and weight. */
+  size: number;
+  weight: number;
+  /** Turned, as a title beside an axis is. */
+  turned: boolean;
+  /**
+   * In the chart's own quiet color (the document's fill), as axes write
+   * their ticks: a scale's numbers drawn in a plot (a radar's rings, a
+   * dial's ends), not values.
+   */
+  muted: boolean;
+}
+
 /** What a chart drew inside its plots. */
 export interface DrawingRead {
   plots: Rect[];
@@ -76,6 +109,8 @@ export interface DrawingRead {
   description: string;
   /** Every text the drawing writes, in order. */
   texts: string[];
+  /** Every text the drawing writes, with where and how (see `Writing`). */
+  writings: Writing[];
   /** The texts outside the plots (ticks, titles, legends), with where they are anchored. */
   labels: { text: string; x: number; y: number; anchor: string }[];
   /** The legend's entries: each swatch's color and the text written after it, where it stands. */
@@ -136,13 +171,33 @@ export function readDrawing(svg: string): DrawingRead {
     texts: [...svg.matchAll(/<(?:text|tspan)[^>]*>([^<]+)</g)].map((match) =>
       decoded(match[1] ?? ""),
     ),
+    writings: [],
     labels: [],
     legend: [],
   };
   // A legend's swatches: small squares outside the plots, each before its text.
   const swatches: { x: number; y: number; size: number; fill: string }[] = [];
-  // Groups open and close around the shapes: what each is clipped to and filled with.
-  const stack: { plot: Rect | undefined; fill: string | undefined }[] = [];
+  // Groups open and close around the shapes: what each is clipped to, filled
+  // with, and how the texts in it are written.
+  interface Group {
+    plot: Rect | undefined;
+    fill: string | undefined;
+    anchor: string | undefined;
+    halo: boolean;
+    axis: boolean;
+    size: number | undefined;
+    weight: number | undefined;
+  }
+  const stack: Group[] = [];
+  const sizeOf = (own: string) => {
+    const value = Number(attribute(own, "font-size") ?? Number.NaN);
+    return Number.isFinite(value) ? value : undefined;
+  };
+  const quiet = attribute(/<svg\b([^>]*)>/.exec(svg)?.[1] ?? "", "fill");
+  const weightOf = (own: string) => {
+    const value = Number(attribute(own, "font-weight") ?? Number.NaN);
+    return Number.isFinite(value) ? value : undefined;
+  };
   for (const match of svg.matchAll(/<(\/?)(\w+)([^>]*?)(\/?)>/g)) {
     const [, closing, tag, own = ""] = match;
     if (tag === "g") {
@@ -155,6 +210,11 @@ export function readDrawing(svg: string): DrawingRead {
       stack.push({
         plot: (clip === undefined ? undefined : clips.get(clip)) ?? outer?.plot,
         fill: attribute(own, "fill") ?? outer?.fill,
+        anchor: attribute(own, "text-anchor") ?? outer?.anchor,
+        halo: attribute(own, "paint-order") === "stroke" || (outer?.halo ?? false),
+        axis: attribute(own, "font-variant") === "tabular-nums" || (outer?.axis ?? false),
+        size: sizeOf(own) ?? outer?.size,
+        weight: weightOf(own) ?? outer?.weight,
       });
       if (match[4]) stack.pop();
       continue;
@@ -162,15 +222,27 @@ export function readDrawing(svg: string): DrawingRead {
     if (closing) continue;
     const group = stack.at(-1);
     const plot = group?.plot;
-    if (tag === "text" && plot === undefined) {
+    if (tag === "text") {
       const end = svg.indexOf("<", (match.index ?? 0) + match[0].length);
       const text = decoded(svg.slice((match.index ?? 0) + match[0].length, end));
-      read.labels.push({
+      const x = number(own, "x");
+      const y = number(own, "y");
+      const anchor = attribute(own, "text-anchor") ?? group?.anchor ?? "start";
+      read.writings.push({
         text,
-        x: number(own, "x"),
-        y: number(own, "y"),
-        anchor: attribute(own, "text-anchor") ?? "start",
+        x,
+        y,
+        anchor,
+        plot,
+        halo: attribute(own, "paint-order") === "stroke" || (group?.halo ?? false),
+        axis: group?.axis ?? false,
+        own: attribute(own, "fill") !== undefined,
+        size: sizeOf(own) ?? group?.size ?? 12,
+        weight: weightOf(own) ?? group?.weight ?? 400,
+        turned: attribute(own, "transform")?.startsWith("rotate") ?? false,
+        muted: quiet !== undefined && (attribute(own, "fill") ?? group?.fill ?? quiet) === quiet,
       });
+      if (plot === undefined) read.labels.push({ text, x, y, anchor });
       continue;
     }
     if (tag === "rect" && plot === undefined) {
