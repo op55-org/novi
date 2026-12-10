@@ -13,6 +13,7 @@ import type { z } from "zod";
 import { resolveSession, type SessionInfo, sessionCookieName } from "../identity/sessions.ts";
 import { loadUserSubject, type UserSubject } from "../identity/subject.ts";
 import type { Actor, RequestInfo, Services } from "../services.ts";
+import { BODY_CUT_SHORT, bodyText } from "./body.ts";
 
 /**
  * Mounting route contracts. A contract from `@novi/core/api` says a
@@ -171,7 +172,8 @@ function queryObject(url: string): Record<string, string | string[]> {
 }
 
 async function readBody(c: Context<AppEnv>): Promise<unknown> {
-  const text = await c.req.text();
+  const text = await bodyText(c);
+  if (text === null) throw new NoviError("invalid-request", BODY_CUT_SHORT);
   if (text.trim() === "") return undefined;
   const type = c.req.header("content-type") ?? "";
   if (!/^application\/json\b/i.test(type)) {

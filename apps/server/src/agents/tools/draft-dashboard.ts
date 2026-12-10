@@ -9,7 +9,7 @@ export const draftDashboard = defineTool({
   name: "draft_dashboard",
   title: "Draft a dashboard",
   description:
-    "Saves a draft of a dashboard (its name, filters, tabs, and cards on a 24-column grid, with the questions that belong to it), new or replacing a saved one at the revision read, after checking it as saving it would. Cards, tabs, and new questions take ids you make (UUIDs). A question card shows a saved question the person may see, or one of the draft's own questions. Nothing is saved for anyone to see: answer the person with the draft's link, which opens it in the dashboard's editor as unsaved changes. It expires in a week.",
+    "Saves a draft of a dashboard (its name, filters, tabs, and cards on a 24-column grid, with the questions that belong to it), new or replacing a saved one at the revision read, after checking it as saving it would. Cards, tabs, and new questions take ids you make (UUIDs). A question card shows a saved question the person may see, or one of the draft's own questions. Nothing is saved for anyone to see: answer the person with the draft's link, which opens it in the dashboard's editor as unsaved changes. A person may have 100 drafts they have not opened; one nobody opens for 30 days is removed.",
   scope: "drafts:write",
   discloses: "metadata",
   effects: { readOnly: false, idempotent: false },

@@ -2,6 +2,7 @@ import "./agents.css";
 import {
   type AccessToken,
   type AgentBudget,
+  type AgentRequestLimit,
   type AgentSettings,
   type AgentSettingsRead,
   agentAdminRoutes,
@@ -74,9 +75,11 @@ export function AgentsPage() {
 /** A number of a budget as the form holds it: null while the field is empty. */
 type Held<T> = { [K in keyof T]: T[K] extends number ? number | null : T[K] };
 type HeldBudget = Held<AgentBudget>;
-interface HeldSettings extends Omit<Held<AgentSettings>, "tokenBudget" | "personBudget"> {
+interface HeldSettings
+  extends Omit<Held<AgentSettings>, "tokenBudget" | "personBudget" | "requestsPerMinute"> {
   tokenBudget: HeldBudget;
   personBudget: HeldBudget;
+  requestsPerMinute: Held<AgentRequestLimit>;
 }
 
 const MB = 1_000_000;
@@ -87,6 +90,8 @@ function complete(held: HeldSettings): held is AgentSettings {
     held.rowsPerCall,
     held.tokenDefaultDays,
     held.tokenMaxDays,
+    held.requestsPerMinute.token,
+    held.requestsPerMinute.person,
     ...[held.tokenBudget, held.personBudget].flatMap((budget) => [
       budget.calls,
       budget.statements,
@@ -264,6 +269,32 @@ function AgentsForm({ saved }: { saved: AgentSettingsRead }) {
       >
         {budget("tokenBudget", t("Each token, per day"))}
         {budget("personBudget", t("Each person, per day"))}
+        <FieldSet legend={t("Requests a minute")}>
+          <div className="agents-form__budget">
+            <Field label={t("Each token")} error={missing(draft.requestsPerMinute.token)}>
+              <NumberField
+                value={draft.requestsPerMinute.token}
+                onValueChange={(token) =>
+                  setDraft({ ...draft, requestsPerMinute: { ...draft.requestsPerMinute, token } })
+                }
+                min={1}
+                max={100_000}
+                integer
+              />
+            </Field>
+            <Field label={t("Each person")} error={missing(draft.requestsPerMinute.person)}>
+              <NumberField
+                value={draft.requestsPerMinute.person}
+                onValueChange={(person) =>
+                  setDraft({ ...draft, requestsPerMinute: { ...draft.requestsPerMinute, person } })
+                }
+                min={1}
+                max={1_000_000}
+                integer
+              />
+            </Field>
+          </div>
+        </FieldSet>
         <div className="agents-form__budget">
           <Field
             label={t("Tokens last (days)")}

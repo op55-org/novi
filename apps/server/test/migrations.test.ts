@@ -588,6 +588,46 @@ describe("collections, questions, and history saved before lists decided access 
   });
 });
 
+describe("drafts saved before openings were written down", () => {
+  const ann = "0193a000-0000-7000-8000-000000000101";
+  const draft = "0193a000-0000-7000-8000-000000000102";
+
+  /** Gives the database a draft as the release before saved it, upgrades it, and checks it waits to be opened as it did. */
+  async function upgradesKeepingDrafts(query: Query, upgrade: () => Promise<void>) {
+    await query(
+      `INSERT INTO users (id, email, name, sort_key, attributes, created_at, updated_at)
+       VALUES ($1, 'ann@example.com', 'Ann', 'ann', '{}', now(), now())`,
+      [ann],
+    );
+    await query(
+      `INSERT INTO drafts (id, user_id, kind, document, tool, created_at, expires_at)
+       VALUES ($1, $2, 'question', '{"version": 1}', 'draft_question', now(), '2030-01-01T00:00:00Z')`,
+      [draft, ann],
+    );
+    await upgrade();
+    const rows = await query("SELECT id, opened_at, expires_at FROM drafts");
+    expect(rows.rows).toEqual([
+      { id: draft, opened_at: null, expires_at: new Date("2030-01-01T00:00:00Z") },
+    ]);
+  }
+
+  it("upgrades an embedded database", async () => {
+    const { client } = await databaseBefore("0026_drafts_opened");
+    const database = embeddedDatabase(client);
+    await upgradesKeepingDrafts(
+      (text, params) => client.query(text, params),
+      () => database.migrate(),
+    );
+  });
+
+  it.skipIf(POSTGRES_URL === null)("upgrades a PostgreSQL database", async () => {
+    const { url, query } = await postgresBefore(POSTGRES_URL as string, "0026_drafts_opened");
+    const database = await openPostgresDatabase(url, { poolSize: 2, name: "novi-upgrade-test" });
+    cleanup.unshift(() => database.close());
+    await upgradesKeepingDrafts(query, () => database.migrate());
+  });
+});
+
 describe("a synced copy made by the release before syncs owned their copies", () => {
   const source = "0193a000-0000-7000-8000-0000000000e1";
   const ENTRIES: SyncedTable = {
@@ -731,14 +771,14 @@ describe("a synced copy made by the release before syncs owned their copies", ()
   }
 
   it("upgrades an embedded database, and the copy reads and syncs on", async () => {
-    const { client } = await databaseBefore("0026_synced_claims");
+    const { client } = await databaseBefore("0027_synced_claims");
     await keepsTheCopy(embeddedDatabase(client), (text, params) => client.query(text, params));
   });
 
   it.skipIf(POSTGRES_URL === null)(
     "upgrades a PostgreSQL database, and the copy reads and syncs on",
     async () => {
-      const { url, query } = await postgresBefore(POSTGRES_URL as string, "0026_synced_claims");
+      const { url, query } = await postgresBefore(POSTGRES_URL as string, "0027_synced_claims");
       // Closed by the test server started on it.
       const database = await openPostgresDatabase(url, { poolSize: 4, name: "novi-upgrade-test" });
       await keepsTheCopy(database, query);

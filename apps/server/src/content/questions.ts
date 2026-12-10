@@ -28,6 +28,7 @@ import {
   contentAllows,
   refusal,
   unseen,
+  unseenSource,
 } from "../access/checker.ts";
 import { authorizeQuery, canChangeQuery, canSeeData, queryAccess } from "../access/query-access.ts";
 import { inIds } from "../db/arrays.ts";
@@ -217,13 +218,37 @@ async function outlineOf(
  * dashboard's) and on the data it reads.
  */
 export async function canSeeQuestion(
-  services: Pick<Services, "db">,
+  services: { db: Executor },
   checker: AccessChecker,
   row: Pick<QuestionRow, "collectionId" | "dashboardId" | "query">,
 ): Promise<boolean> {
   if (!contentAllows(await checker.questionContentLevel(row), "view")) return false;
   return canSeeData(await queryAccess(services, checker, row.query));
 }
+
+/**
+ * Refuses a change, by a subject that changes only what it sees (an
+ * agent), to a question that reads data it may not see. Decided in the
+ * change's transaction, on the question as it locked it.
+ */
+async function requireSeen(
+  tx: Executor,
+  decide: AccessChecker,
+  current: Pick<QuestionRow, "id" | "collectionId" | "dashboardId">,
+): Promise<void> {
+  const [read] = await tx
+    .select({ query: questions.query })
+    .from(questions)
+    .where(eq(questions.id, current.id));
+  if (read && (await canSeeQuestion({ db: tx }, decide, { ...current, query: read.query }))) {
+    return;
+  }
+  throw new NoviError("forbidden", UNSEEN_CHANGE);
+}
+
+/** Why an agent may not change something it may not see. */
+export const UNSEEN_CHANGE =
+  "An agent changes only what it may see, and this reads data its token may not read.";
 
 /**
  * Refuses a question whose query and drawing take more than
@@ -272,11 +297,13 @@ export async function authorizeQueryChange(
   query: Query,
   questionId?: string,
 ): Promise<{ resultColumns: QueryColumn[] | null }> {
+  // A source the subject may not use answers as one that does not exist.
+  if (!(await checker.hasAnyDataAccess(query.datasourceId))) throw unseenSource();
   const [source] = await services.db
     .select({ id: dataSources.id })
     .from(dataSources)
     .where(eq(dataSources.id, query.datasourceId));
-  if (!source) throw new NoviError("invalid-request", "The question's data source does not exist.");
+  if (!source) throw unseenSource();
   return authorizeQuery(services, checker, query, questionId);
 }
 
@@ -483,6 +510,7 @@ async function changeQuestionIn(
   const facts = await questionFacts(decide, current, owner);
   // Someone who may not change it is told so before anything of its state.
   if (!contentAllows(facts.level, "edit")) requireAction(facts, action);
+  if (decide.changesOnlyWhatItSees) await requireSeen(tx, decide, current);
   if (revision !== null && current.revision !== revision) throw new NoviError("conflict", STALE);
   requireAction(facts, action);
   const set = await change(tx, decide, current, facts);

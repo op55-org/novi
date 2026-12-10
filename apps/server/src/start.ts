@@ -89,9 +89,37 @@ async function prepareDatabase(runtime: Runtime): Promise<void> {
   );
 }
 
+/**
+ * How long Node's HTTP server waits for a request to arrive, for every
+ * route: its headers within 15 seconds, and the whole of it, body
+ * included, within 30, checked each second. A client that announces a body
+ * and never sends it holds its connection that long and no longer, then is
+ * answered `408` and closed: held connections cannot starve the server. A
+ * request's body is at most 4 MB (the API's limit), which arrives within
+ * the time over any link of 1.1 Mbit/s or more; the app takes no larger
+ * uploads. The answer is not bounded by this: a long run streams for as
+ * long as it runs.
+ */
+export const HTTP_TIMING = {
+  headersTimeout: 15_000,
+  requestTimeout: 30_000,
+  connectionsCheckingInterval: 1_000,
+} as const;
+
+/** How long Node waits for a request to arrive, and how often it checks. */
+export type HttpTiming = { [K in keyof typeof HTTP_TIMING]: number };
+
+/** Novi's HTTP server for `fetch`, with the bounds of `timing` on how long a request may take to arrive. */
+export function createHttpServer(
+  fetch: NoviApp["app"]["fetch"],
+  timing: HttpTiming = HTTP_TIMING,
+): ServerType {
+  return createAdaptorServer({ fetch, serverOptions: { ...timing } });
+}
+
 /** Listens on the configured host and port; resolves once it does. */
 function listen(novi: NoviApp, config: Config): Promise<ServerType> {
-  const server = createAdaptorServer({ fetch: novi.app.fetch });
+  const server = createHttpServer(novi.app.fetch);
   return new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(config.port, config.host, () => {

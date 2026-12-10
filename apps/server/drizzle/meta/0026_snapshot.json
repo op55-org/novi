@@ -1,5 +1,5 @@
 {
-  "id": "0a33b4fd-41da-4e91-a120-a49d1232bf65",
+  "id": "5dac36bc-3ec1-4678-89e6-392ed46cbfea",
   "prevId": "b4f90619-2ff8-47ca-9a00-56267eeda612",
   "version": "7",
   "dialect": "postgresql",
@@ -1555,12 +1555,6 @@
           "notNull": true,
           "default": 60
         },
-        "copy_limit_gb": {
-          "name": "copy_limit_gb",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
         "settings_version": {
           "name": "settings_version",
           "type": "integer",
@@ -1777,6 +1771,12 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
+        },
+        "opened_at": {
+          "name": "opened_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
         },
         "published_at": {
           "name": "published_at",
@@ -4477,12 +4477,6 @@
         "stop_job_id": {
           "name": "stop_job_id",
           "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "claim": {
-          "name": "claim",
-          "type": "text",
           "primaryKey": false,
           "notNull": false
         },

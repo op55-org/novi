@@ -155,15 +155,21 @@ function limited(leftMs: number): NoviError {
   );
 }
 
+/** Milliseconds until a counter's window ends, on the database's clock. */
+const leftOf = (limit: RateLimit) =>
+  sql<number>`(extract(epoch from (${rateLimits.windowStart} + ${interval(limit.windowMs)} - now())) * 1000)::float8`;
+
 /**
  * Counts one attempt against `limit` for `subject`, before the work it
  * limits (hashing a password), or refuses it with `rate-limited` when the
  * window holds `limit.max` already. A refused attempt is not counted, so
- * refusals do not keep a limit full. Counting and reading the count are
- * one statement, so attempts made at once cannot each see room for one
- * more. Attempts that fail stay counted; one that succeeds is given back,
- * so successes alone never lock anyone out. Windows are reckoned on the
- * database's clock (`DB_NOW`).
+ * refusals do not keep a limit full, and it writes nothing: a full window
+ * is found by reading, so a caller refused again and again costs the
+ * database a read each time and no more. Counting and reading the count
+ * are one statement, so attempts made at once cannot each see room for
+ * one more. Attempts that fail stay counted; one that succeeds is given
+ * back, so successes alone never lock anyone out. Windows are reckoned on
+ * the database's clock (`DB_NOW`).
  */
 export async function takeAttempt(
   services: Pick<Services, "db">,
@@ -172,6 +178,13 @@ export async function takeAttempt(
 ): Promise<Attempt> {
   const ended = sql`${rateLimits.windowStart} <= ${DB_NOW} - ${interval(limit.windowMs)}`;
   const key = keyOf(limit, subject);
+  const [full] = await services.db
+    .select({ leftMs: leftOf(limit) })
+    .from(rateLimits)
+    .where(
+      and(eq(rateLimits.key, key), sql`${rateLimits.count} >= ${limit.max}`, sql`not (${ended})`),
+    );
+  if (full) throw limited(Number(full.leftMs));
   const [row] = await services.db
     .insert(rateLimits)
     .values({ key, windowStart: DB_NOW, count: 1 })
@@ -186,13 +199,12 @@ export async function takeAttempt(
     })
     .returning({ count: rateLimits.count, windowStart: rateLimits.windowStart });
   if (!row) {
-    const [full] = await services.db
-      .select({
-        leftMs: sql<number>`(extract(epoch from (${rateLimits.windowStart} + ${interval(limit.windowMs)} - now())) * 1000)::float8`,
-      })
+    // Filled by attempts made at once with this one.
+    const [now] = await services.db
+      .select({ leftMs: leftOf(limit) })
       .from(rateLimits)
       .where(eq(rateLimits.key, key));
-    throw limited(full?.leftMs ?? limit.windowMs);
+    throw limited(now === undefined ? limit.windowMs : Number(now.leftMs));
   }
   let given = false;
   return {
@@ -240,9 +252,21 @@ export async function firstInWindow(
   subject: string,
   windowMs: number,
 ): Promise<boolean> {
+  const key = keyOf({ name }, subject);
+  // Found by a read when it happened already, so what happens again and again writes nothing.
+  const [already] = await services.db
+    .select({ key: rateLimits.key })
+    .from(rateLimits)
+    .where(
+      and(
+        eq(rateLimits.key, key),
+        sql`${rateLimits.windowStart} > ${DB_NOW} - ${interval(windowMs)}`,
+      ),
+    );
+  if (already) return false;
   const rows = await services.db
     .insert(rateLimits)
-    .values({ key: keyOf({ name }, subject), windowStart: DB_NOW, count: 1 })
+    .values({ key, windowStart: DB_NOW, count: 1 })
     .onConflictDoUpdate({
       target: rateLimits.key,
       set: { count: 1, windowStart: DB_NOW },

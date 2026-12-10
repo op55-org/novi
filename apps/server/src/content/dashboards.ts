@@ -838,6 +838,39 @@ async function prepareSave(
 }
 
 /**
+ * Refuses a save, by a subject that changes only what it sees (an agent),
+ * that takes off a card whose question it may not see: the card goes, and
+ * a question of the dashboard's own with it to the trash. A card it may not
+ * see is kept, moved at most. Decided in the save's transaction, on the
+ * cards read at the revision it holds.
+ */
+async function requireSeenCards(
+  tx: Executor,
+  decide: AccessChecker,
+  storedCards: readonly CardRow[],
+  rows: readonly (typeof dashboardCards.$inferInsert)[],
+): Promise<void> {
+  const kept = new Set(rows.map((card) => card.id));
+  const dropped = [
+    ...new Set(
+      storedCards.flatMap((card) =>
+        card.questionId !== null && !kept.has(card.id) ? [card.questionId] : [],
+      ),
+    ),
+  ];
+  if (dropped.length === 0) return;
+  const shown = await tx.select().from(questions).where(inIds(questions.id, dropped));
+  for (const question of shown) {
+    if (!(await canSeeQuestion({ db: tx }, decide, question))) {
+      throw new NoviError(
+        "forbidden",
+        "An agent changes only what it may see, and this takes off a card whose question its token may not read.",
+      );
+    }
+  }
+}
+
+/**
  * Decides whether `document` could be saved, as saving it would, and saves
  * nothing: over the dashboard `target.id` (which the subject must be able
  * to change, at whatever revision), or as a new one in
@@ -906,12 +939,11 @@ export async function saveDashboard(
 
   const row = await treeChange(services.db, "shared", async (tx) => {
     // Decided again on the dashboard's place as this transaction sees it.
-    await requireCurrent(
-      accessFor({ db: tx }, checker.subject),
-      await lockDashboard(tx, id),
-      document.revision,
-      "edit",
-    );
+    const decide = accessFor({ db: tx }, checker.subject);
+    await requireCurrent(decide, await lockDashboard(tx, id), document.revision, "edit");
+    if (decide.changesOnlyWhatItSees) {
+      await requireSeenCards(tx, decide, storedCards, rows);
+    }
     const [updated] = await tx
       .update(dashboards)
       .set({

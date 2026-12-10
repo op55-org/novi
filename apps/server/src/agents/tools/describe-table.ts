@@ -17,7 +17,6 @@ export const describeTable = defineTool({
   input: describeTableInput,
   output: describeTableOutput,
   async handler(context, input) {
-    const rows = context.results === "rows";
     const table = await tableWithFields(context.services, context.checker, input.tableId);
     const [source] = await context.services.db
       .select({ engine: dataSources.engine })
@@ -26,12 +25,11 @@ export const describeTable = defineTool({
     const engine = source ? context.services.engines.get(source.engine) : undefined;
     const driver = engine?.driver;
     const fields = table.fields.map((field) => {
-      // A profile is made from the table's rows: it leaves Novi only where rows may.
-      const profile = rows ? field.fingerprint : null;
+      const profile = field.fingerprint;
       return {
         name: field.name,
         displayName: field.displayName,
-        description: rows ? field.description : null,
+        description: field.description,
         databaseType: field.databaseType,
         baseType: field.baseType,
         semanticType: field.semanticType,
@@ -64,7 +62,7 @@ export const describeTable = defineTool({
           schema: table.schema,
           name: table.name,
           displayName: table.displayName,
-          description: rows ? table.description : null,
+          description: table.description,
           kind: table.kind,
           rowEstimate: table.rowEstimate,
           access: table.access.level === "query" ? ("query" as const) : ("view" as const),
@@ -82,9 +80,7 @@ export const describeTable = defineTool({
           ? [...context.services.pipeline.supported(engine.dialect)].sort()
           : [],
       },
-      note: rows
-        ? ""
-        : "Descriptions and profiles of values are left out: results here hold metadata only.",
+      note: "",
     };
   },
 });

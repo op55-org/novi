@@ -748,7 +748,8 @@ describe("what people see", () => {
       (await member.ok(datasourceRoutes.list, {})).datasources.map((source) => source.id),
     ).toEqual([sourceId]);
     expect((await admin.ok(datasourceRoutes.list, {})).datasources).toHaveLength(2);
-    await member.fails(metadataRoutes.tables, { params: { id: hidden.id } }, "forbidden");
+    // A source they may not use answers as one that is not there.
+    await member.fails(metadataRoutes.tables, { params: { id: hidden.id } }, "not-found");
   });
 
   it("limits metadata to the tables a person's grants allow", async () => {

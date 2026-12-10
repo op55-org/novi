@@ -7,7 +7,8 @@ import {
 } from "@novi/core";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { accessTokens, auditEvents } from "../src/db/schema.ts";
+import { accessTokens, auditEvents, settings } from "../src/db/schema.ts";
+import { TOKENS_MADE_PER_PERSON } from "../src/identity/access-tokens.ts";
 import { connect, makeToken, turnOnAgents } from "./support/agents.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
 
@@ -53,6 +54,27 @@ describe("the settings", () => {
       { body: { revision: read.revision, settings: { ...read.settings, rowsPerCall: 5 } } },
       "conflict",
     );
+  });
+
+  it("read as their first version holds them, with the usual requests a minute", async () => {
+    const { requestsPerMinute: _left, ...first } = { ...DEFAULT_AGENT_SETTINGS, rowsPerCall: 7 };
+    const value = { version: 1, settings: first };
+    await server.services.db
+      .insert(settings)
+      .values({ key: "agents", value, updatedAt: new Date(), updatedBy: null })
+      .onConflictDoUpdate({ target: settings.key, set: { value } });
+    const read = await admin.ok(agentAdminRoutes.settings, {});
+    expect(read.settings).toEqual({ ...DEFAULT_AGENT_SETTINGS, rowsPerCall: 7 });
+    // A version this release does not know is the defaults: agents off.
+    const unknown = { version: 3, settings: { ...DEFAULT_AGENT_SETTINGS, enabled: true } };
+    await server.services.db
+      .update(settings)
+      .set({ value: unknown })
+      .where(eq(settings.key, "agents"));
+    expect((await admin.ok(agentAdminRoutes.settings, {})).settings).toEqual(
+      DEFAULT_AGENT_SETTINGS,
+    );
+    await turnOnAgents(admin);
   });
 
   it("refuse a usual lifetime past the longest", async () => {
@@ -129,6 +151,27 @@ describe("a person's tokens", () => {
     );
     expect(made.filter((result) => result.status === 200)).toHaveLength(MAX_TOKENS_PER_PERSON);
     expect(made.filter((result) => result.status === 409)).toHaveLength(5);
+  });
+
+  it(`are made at most ${TOKENS_MADE_PER_PERSON.max} a day, however many are revoked`, async () => {
+    const dora = await server.addUser(admin, { email: "dora@example.com", name: "Dora" });
+    // Made and revoked in a loop: never more than one at once, so the limit at once never refuses.
+    for (let index = 0; index < TOKENS_MADE_PER_PERSON.max; index++) {
+      const made = await dora.ok(tokenRoutes.create, {
+        body: { name: `Loop ${index}`, scopes: [] },
+      });
+      await dora.ok(tokenRoutes.revoke, { params: { id: made.token.id } });
+    }
+    const rows = async () => ({
+      tokens: (await server.services.db.select().from(accessTokens)).length,
+      events: (await server.services.db.select().from(auditEvents)).length,
+    });
+    const before = await rows();
+    const refused = await dora.call(tokenRoutes.create, { body: { name: "One more", scopes: [] } });
+    expect(refused.status).toBe(429);
+    expect(JSON.stringify(refused.body)).toMatch(/made 100 tokens today/);
+    // Refused on a read: nothing is written for it.
+    expect(await rows()).toEqual(before);
   });
 
   it("are recorded when made and revoked, never with their text", async () => {
