@@ -243,6 +243,7 @@ const orderCount = () =>
 const nativeCount = (): Query => ({
   type: "native",
   version: 1,
+  language: "sql",
   datasourceId: sourceId,
   text: "SELECT count(*) AS count FROM customers",
   tags: [],

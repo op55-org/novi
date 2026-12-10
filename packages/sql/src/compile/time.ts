@@ -49,6 +49,7 @@ import { join, param, raw, type Sql, sql } from "../sql.ts";
  */
 
 const DAY = 86_400_000;
+const HOUR = 3_600_000;
 
 /** A bound of a range of instants (or numbers). */
 interface Bound {
@@ -124,6 +125,8 @@ function throughBuckets(condition: Condition, buckets: Buckets): Condition {
 }
 
 const FALSE = (): Sql => raw("(1 = 0)");
+/** A column that holds a value: what a comparison with a constant past its every value holds for. */
+const present = (column: Sql): Sql => sql`(${column} IS NOT NULL)`;
 
 /** The conversions and comparisons of times for one statement. */
 export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
@@ -152,7 +155,7 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
     if (straddles !== undefined) return straddles;
     straddles = [];
     const first = t.zoneRange?.surely[0];
-    if (first === undefined || report === "UTC") return straddles;
+    if (first === undefined || !Number.isFinite(first) || report === "UTC") return straddles;
     const seen = new Set<string>();
     for (const unit of ["hour", "day", "week", "month", "quarter", "year"] as const) {
       const at = startOf(first, unit, report, weekStart);
@@ -306,7 +309,11 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
     if (!t.ordered.has(stored.storage)) return undefined;
     switch (stored.storage) {
       case "instant":
-        if (databaseType !== undefined && t.finerThanMilliseconds?.(databaseType) === true) {
+        // In the column's own terms where the dialect has them (`compareStored`).
+        if (
+          t.storedInstant !== undefined ||
+          (databaseType !== undefined && t.finerThanMilliseconds?.(databaseType) === true)
+        ) {
           return undefined;
         }
         return databaseType !== undefined && t.instantAs?.(databaseType) === "local"
@@ -353,21 +360,29 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
     switch (stored.storage) {
       case "instant": {
         const local = databaseType !== undefined && t.instantAs?.(databaseType) === "local";
-        const bound = (instant: number) =>
-          local ? param(formatLocal(instant, "UTC"), "local") : param(instant, "instant");
+        // The column compared with an instant, in the column's own terms where the dialect
+        // has them (`TimeDialect.storedInstant`): decided outright past what it can hold.
+        const compare = (how: Comparison, instant: number): Sql => {
+          const own = local ? undefined : t.storedInstant?.(instant, databaseType);
+          if (own === "before") return how === ">" || how === ">=" ? present(column) : FALSE();
+          if (own === "after") return how === "<" || how === "<=" ? present(column) : FALSE();
+          const bound =
+            own ??
+            (local ? param(formatLocal(instant, "UTC"), "local") : param(instant, "instant"));
+          return sql`(${column} ${raw(how)} ${bound})`;
+        };
         if (databaseType !== undefined && t.finerThanMilliseconds?.(databaseType) === true) {
           // The millisecond `at` names, as the column's values are shown.
-          const next = bound(at + 1);
           switch (operator) {
             case "=":
-              return sql`(${column} >= ${bound(at)} AND ${column} < ${next})`;
+              return sql`(${compare(">=", at)} AND ${compare("<", at + 1)})`;
             case "<=":
-              return sql`(${column} < ${next})`;
+              return compare("<", at + 1);
             case ">":
-              return sql`(${column} >= ${next})`;
+              return compare(">=", at + 1);
           }
         }
-        return sql`(${column} ${op} ${bound(at)})`;
+        return compare(operator, at);
       }
       case "epoch-seconds": {
         const seconds = at / 1000;
@@ -529,14 +544,21 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
       return written;
     }
     const [first, last] = range.surely;
-    const inside =
+    // The condition's first and last instants, either open.
+    const lowest =
       condition.kind === "point"
-        ? condition.at >= first && condition.at <= last
-        : condition.from !== undefined &&
-          condition.to !== undefined &&
-          condition.from.at >= first &&
-          (condition.to.inclusive ? condition.to.at <= last : condition.to.at <= last + 1);
-    if (inside) return written;
+        ? condition.at
+        : condition.from === undefined
+          ? Number.NEGATIVE_INFINITY
+          : condition.from.at + (condition.from.inclusive ? 0 : 1);
+    const highest =
+      condition.kind === "point"
+        ? condition.at
+        : condition.to === undefined
+          ? Number.POSITIVE_INFINITY
+          : condition.to.at - (condition.to.inclusive ? 0 : 1);
+    if (lowest >= first && highest <= last) return written;
+    if (range.exact === true && (highest < first || lowest > last)) return FALSE();
     const bounds = storedBounds(value, range);
     const kept = bounds ?? sql`(${toReportLocal(value)} IS NOT NULL)`;
     return sql`(${written} AND ${kept})`;
@@ -618,10 +640,62 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
         zoned = zoned || unit !== "minute";
         continue;
       }
-      return labelCondition(through, subject, unit);
+      const labels = labelCondition(through, subject, unit);
+      // The labels hold the condition exactly, but no range of the stored
+      // column does: a range that surely holds every time in the buckets is
+      // written beside them, so what the engine reads by that column (an
+      // index, a partition, a sort key, InfluxDB's files) is narrowed by it.
+      const cover = of !== undefined && readsStored(of) ? coveringRange(through) : undefined;
+      if (of === undefined || cover === undefined) return labels;
+      return sql`(${labels} AND ${conditionOn(cover, of, true)})`;
     }
     const written = conditionSql(condition, subject, compareInstant);
     return zoned ? inZoneRange(written, condition, subject) : written;
+  };
+
+  /** Whether a value is a stored column, or buckets made from one: what a range of the column narrows. */
+  const readsStored = (value: Compiled): boolean => {
+    let subject = value;
+    while (subject.bucket?.of !== undefined) subject = subject.bucket.of;
+    return subject.stored !== undefined;
+  };
+
+  /**
+   * A range of times that surely holds every time in the buckets a
+   * condition on buckets holds for (one whose bounds are buckets' starts):
+   * each bound moved out by as far as the report zone's clock moves within
+   * two days of it, the most a change can send a reading back across a
+   * bucket's edge. Undefined where the condition holds for no time.
+   */
+  const coveringRange = (condition: Condition): Condition | undefined => {
+    const reach = (at: number): number => {
+      let low = Number.POSITIVE_INFINITY;
+      let high = Number.NEGATIVE_INFINITY;
+      for (let hour = -48; hour <= 48; hour++) {
+        const offset = zoneOffset(at + hour * HOUR, report);
+        low = Math.min(low, offset);
+        high = Math.max(high, offset);
+      }
+      return high - low;
+    };
+    switch (condition.kind) {
+      case "none":
+        return undefined;
+      case "point":
+        return {
+          kind: "range",
+          from: { at: condition.at - reach(condition.at), inclusive: true },
+          to: { at: condition.at + reach(condition.at), inclusive: true },
+        };
+      case "range": {
+        const { from, to } = condition;
+        return {
+          kind: "range",
+          from: from === undefined ? undefined : { ...from, at: from.at - reach(from.at) },
+          to: to === undefined ? undefined : { ...to, at: to.at + reach(to.at) },
+        };
+      }
+    }
   };
 
   /** Whether every bound of a condition on times through buckets is an exact edge (`bucketEdgeIsExact`). */

@@ -469,6 +469,7 @@ describe("times the server holds that name no day", () => {
     const native: NativeQuery = {
       type: "native",
       version: 1,
+      language: "sql",
       datasourceId: DATASOURCE,
       text: `select * from ${nativeTable(engine, TABLE)}`,
       tags: [],
@@ -649,6 +650,7 @@ describe("times the server holds that name no day", () => {
         const query: NativeQuery = {
           type: "native",
           version: 1,
+          language: "sql",
           datasourceId: DATASOURCE,
           text: `select id from ${nativeTable(engine, TABLE)} t where {{when}} order by id`,
           tags: [

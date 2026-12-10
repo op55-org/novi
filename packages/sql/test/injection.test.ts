@@ -292,6 +292,7 @@ describe("template tag values", () => {
       const query = {
         type: "native" as const,
         version: 1 as const,
+        language: "sql",
         datasourceId: DATASOURCE,
         text: "select * from t where a = {{a}} and {{f}}",
         tags: [

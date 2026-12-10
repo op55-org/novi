@@ -26,6 +26,7 @@ import {
   type ResultColumn,
   type ResultSet,
   type RunState,
+  SQL_LANGUAGE,
   type StructuredQuery,
   type TemplateTag,
   type WeekStart,
@@ -35,7 +36,6 @@ import {
   type ResolveOptions,
   rawRole,
   resolveRelativeTimes,
-  templateTags,
 } from "@novi/query";
 import {
   compile,
@@ -44,7 +44,6 @@ import {
   type NestedQuestion,
   type RenderedSql,
   renderNative,
-  SQL_LANGUAGE,
   type SqlParam,
   templatePlace,
 } from "@novi/sql";
@@ -673,24 +672,18 @@ async function load(context: RunContext): Promise<void> {
   if (query.type === "native" && language === undefined) {
     throw new NoviError(
       "unsupported",
-      `This data source does not take questions written in “${query.language ?? ""}”. Write it in ${takes ?? "a language its engine takes"}.`,
+      `This data source does not take questions written in “${query.language}”. Write it in ${takes ?? "a language its engine takes"}.`,
     );
   }
   // Values are bound, never written into a statement's text: an engine that
-  // takes no bound values runs only native queries without tags.
-  if (!driver.capabilities.binds) {
-    if (query.type === "structured") {
-      throw new NoviError(
-        "unsupported",
-        "This data source's engine takes a query only as text, without values apart from it, so Novi cannot run questions built without SQL on it: they compare columns with values. Write the question in the engine's own language instead.",
-      );
-    }
-    if (language && templateTags(query.text, language.syntax).names.length > 0) {
-      throw new NoviError(
-        "unsupported",
-        "This data source's engine takes a query only as text, without values apart from it, so the question's variables ({{…}}) cannot be filled in: Novi never writes a value into a query's text. Remove the variables, or write their values in the query.",
-      );
-    }
+  // takes no bound values runs no question built without SQL, and its
+  // languages take no tags (`NativeSyntax.tagKinds`), which the template
+  // reader refuses as it reads them.
+  if (!driver.capabilities.binds && query.type === "structured") {
+    throw new NoviError(
+      "unsupported",
+      "This data source's engine takes a query only as text, without values apart from it, so Novi cannot run questions built without SQL on it: they compare columns with values. Write the question in the engine's own language instead.",
+    );
   }
   context.driver = driver;
   context.dialect = dialect;
@@ -883,7 +876,7 @@ async function compileStatement(context: RunContext): Promise<void> {
     const query = prepared.questions.get(id);
     if (node.row.query.type === "native") {
       // Only SQL is embedded in SQL: a question in another of the engine's languages is not built on.
-      if ((node.row.query.language ?? SQL_LANGUAGE) !== SQL_LANGUAGE) {
+      if (node.row.query.language !== SQL_LANGUAGE) {
         throw new NoviError(
           "unsupported",
           `This is built on “${node.row.name}”, which is not written in SQL. A question can be built only on questions written in SQL.`,

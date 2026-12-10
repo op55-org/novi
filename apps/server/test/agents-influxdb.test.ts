@@ -99,8 +99,13 @@ describe.skipIf(influxdb.url === null)(
             id: datasourceId,
             structured: true,
             languages: [
-              { id: "sql", name: "SQL" },
-              { id: "influxql", name: "InfluxQL" },
+              {
+                id: "sql",
+                name: "SQL",
+                variables: ["value", "field-filter"],
+                optionalClauses: true,
+              },
+              { id: "influxql", name: "InfluxQL", variables: ["value"], optionalClauses: true },
             ],
           },
         ],

@@ -262,6 +262,7 @@ describe("saved questions as sources", () => {
       const native: NativeQuery = {
         type: "native",
         version: 1,
+        language: "sql",
         datasourceId: DATASOURCE,
         // Names that clash where names ignore case (ClickHouse refuses two the same).
         text: `select name as "who", id as "WHO" from ${table} where id <= {{max}} -- trailing comment`,
@@ -361,6 +362,7 @@ describe("native questions built on", () => {
   const nativeQuery = (text: string, tags: NativeQuery["tags"] = []): NativeQuery => ({
     type: "native",
     version: 1,
+    language: "sql",
     datasourceId: DATASOURCE,
     text,
     tags,

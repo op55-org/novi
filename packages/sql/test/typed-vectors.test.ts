@@ -566,6 +566,7 @@ function nativeQuery(engine: Engine): NativeQuery {
   return {
     type: "native",
     version: 1,
+    language: "sql",
     datasourceId: DATASOURCE,
     text: `select * from ${nativeTable(engine, TABLE)}`,
     tags: [],
@@ -913,7 +914,14 @@ async function flagRows(engine: Engine, stage: Stage, through: Through): Promise
     questions: {
       [NATIVE_FLAGS]: {
         type: "native",
-        query: { type: "native", version: 1, datasourceId: DATASOURCE, text, tags: [] },
+        query: {
+          type: "native",
+          version: 1,
+          datasourceId: DATASOURCE,
+          language: "sql",
+          text,
+          tags: [],
+        },
         values: {},
       },
     },

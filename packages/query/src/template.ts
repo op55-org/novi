@@ -6,10 +6,12 @@ import type { Diagnostic } from "./diagnostics.ts";
  * template tags. The lexer knows a dialect's strings, quoted names, and
  * comments (`NativeSyntax`, which each engine declares), so `{{name}}`
  * inside a string or a comment is text, not a tag. It finds tags, optional
- * clauses (`[[ … ]]`), statement separators, and placeholders the engine
- * itself would read, which native text may not hold (their values could
- * not be bound safely). The server renders with it and the SQL editor
- * finds tags with it, so both read a template the same way.
+ * clauses (`[[ … ]]` around a tag), statement separators, and placeholders
+ * the engine itself would read, which native text may not hold (their
+ * values could not be bound safely). Text with no tag in it is never
+ * changed: `[[ … ]]` with no tag between is the language's own (a nested
+ * array). The server renders with it and the SQL editor finds tags with
+ * it, so both read a template the same way.
  */
 
 export type TemplateToken =
@@ -40,8 +42,6 @@ const DOLLAR_NUMBER = /\$\d+/y;
 const NAMED = /[:@$][A-Za-z_][A-Za-z0-9_]*/y;
 const QUESTION = /\?\d*/y;
 const BRACES = /\{\s*[A-Za-z_][A-Za-z0-9_]*\s*:[^}]*\}?/y;
-/** What a regular expression may follow (`NativeSyntax.regexes`), as the last word or run of signs before it. */
-const BEFORE_REGEX = /(^|^SELECT|^FROM|^BY|,|=~|!~)$/i;
 /** The last word or run of signs before a regular expression, when it is not one of these. */
 const OPERAND = "\u0000";
 
@@ -123,7 +123,7 @@ export function lex(
     }
 
     // Regular expressions (InfluxQL).
-    if (char === "/" && syntax.regexes === true && BEFORE_REGEX.test(before)) {
+    if (char === "/" && syntax.regexes !== undefined && regexMayBegin(before, syntax.regexes)) {
       const end = regexEnd(text, i);
       keep(i, end);
       operand(end);
@@ -158,14 +158,16 @@ export function lex(
       }
     }
 
-    // Optional clauses and tags (before bracketed identifiers: `[[` is never one).
-    if (char === "[" && next === "[") {
+    // Optional clauses and tags (before bracketed identifiers: `[[` is never one). Whether a
+    // pair of brackets is a clause, or the language's own text, is settled once every tag
+    // is found (`clauses`).
+    if (char === "[" && next === "[" && syntax.optionalClauses) {
       flush();
       tokens.push({ kind: "open", start: i });
       i += 2;
       continue;
     }
-    if (char === "]" && next === "]") {
+    if (char === "]" && next === "]" && syntax.optionalClauses) {
       flush();
       tokens.push({ kind: "close", start: i });
       i += 2;
@@ -236,7 +238,64 @@ export function lex(
     i += 1;
   }
   flush();
-  return { tokens, problems };
+  return { tokens: clauses(tokens), problems };
+}
+
+/**
+ * The optional clauses among the bracket pairs the lexer found: a pair is
+ * one when a tag stands between its brackets. A pair with no tag between
+ * them is the language's own text (`ARRAY[[1,2],[3,4]]`, `a[[1]]`), and so
+ * is a bracket with no partner, unless a tag stands where its partner
+ * would be (after a `[[`, before a `]]`): that is a clause left open or
+ * closed twice, which `templateTags` reports.
+ */
+function clauses(tokens: TemplateToken[]): TemplateToken[] {
+  const kept = new Set<number>();
+  const tagsBefore: number[] = [];
+  let tags = 0;
+  for (const token of tokens) {
+    tagsBefore.push(tags);
+    if (token.kind === "tag") tags += 1;
+  }
+  const between = (from: number, to: number) => (tagsBefore[to] ?? 0) - (tagsBefore[from] ?? 0);
+  const open: number[] = [];
+  tokens.forEach((token, index) => {
+    if (token.kind === "open") open.push(index);
+    else if (token.kind === "close") {
+      const from = open.pop();
+      if (from === undefined) {
+        if (between(0, index) > 0) kept.add(index);
+      } else if (between(from, index) > 0) {
+        kept.add(from);
+        kept.add(index);
+      }
+    }
+  });
+  for (const from of open) if (tags - (tagsBefore[from] ?? 0) > 0) kept.add(from);
+
+  // Brackets that are not a clause become text, joined to the text beside them.
+  const result: TemplateToken[] = [];
+  tokens.forEach((token, index) => {
+    const bracket = token.kind === "open" ? "[[" : token.kind === "close" ? "]]" : null;
+    const piece: TemplateToken =
+      bracket !== null && !kept.has(index)
+        ? { kind: "text", text: bracket, start: token.start, blank: false }
+        : token;
+    const last = result[result.length - 1];
+    if (
+      piece.kind === "text" &&
+      last?.kind === "text" &&
+      last.start + last.text.length === piece.start
+    ) {
+      result[result.length - 1] = {
+        kind: "text",
+        text: last.text + piece.text,
+        start: last.start,
+        blank: last.blank && piece.blank,
+      };
+    } else result.push(piece);
+  });
+  return result;
 }
 
 function lineEnd(text: string, from: number): number {
@@ -258,6 +317,21 @@ function blockCommentEnd(text: string, from: number, nested: boolean): number {
     } else i += 1;
   }
   return text.length;
+}
+
+/**
+ * Whether a regular expression may begin after `before`, the last word or
+ * run of signs (`NativeSyntax.regexes`): at the start, after a word the
+ * language names, or after a run of signs that ends with a sign it names.
+ */
+function regexMayBegin(before: string, regexes: NonNullable<NativeSyntax["regexes"]>): boolean {
+  if (before === "") return true;
+  if (before === OPERAND) return false;
+  if (IDENT_CHAR.test(before[0] as string)) {
+    const word = before.toUpperCase();
+    return regexes.afterWords.some((after) => after.toUpperCase() === word);
+  }
+  return regexes.afterSigns.some((after) => before.endsWith(after));
 }
 
 /** The index after a regular expression `/…/` starting at `from`, where a backslash escapes the next character. */
@@ -306,9 +380,10 @@ export interface TagUse {
 /**
  * The tags a native query's text uses, in order, their names once each in
  * the order they first appear, and what is wrong with the text: a `{{`
- * that starts no tag, nested or unclosed optional clauses, and the engine's
- * own placeholders. A diagnostic's path is `text[start]`, the place in the
- * text it is about.
+ * that starts no tag, nested or unclosed optional clauses, the engine's
+ * own placeholders, and any tag at all in a language that takes none
+ * (`NativeSyntax.tagKinds`). A diagnostic's path is `text[start]`, the
+ * place in the text it is about.
  */
 export function templateTags(
   text: string,
@@ -336,6 +411,14 @@ export function templateTags(
         start: token.start,
         end: token.end,
       });
+      if (syntax.tagKinds.length === 0) {
+        diagnostics.push(
+          textProblem(
+            token.start,
+            "This language takes no variables: its engine takes no values apart from the text, and Novi never writes one into it. Write the value in the query instead.",
+          ),
+        );
+      }
     } else if (token.kind === "placeholder") {
       diagnostics.push(
         textProblem(

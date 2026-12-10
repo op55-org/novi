@@ -209,6 +209,7 @@ describe("wiring a filter", () => {
     const sql: Question["query"] = {
       type: "native",
       version: ordersQuery().version,
+      language: "sql",
       datasourceId: DATASOURCE,
       text: "select * from orders where status = {{status}} and total > {{least}}",
       tags: [
@@ -229,6 +230,7 @@ describe("wiring a filter", () => {
     const sql: Question["query"] = {
       type: "native",
       version: ordersQuery().version,
+      language: "sql",
       datasourceId: DATASOURCE,
       text: "select count(*) from orders where {{when}}",
       tags: [{ name: "when", kind: "field-filter", type: "date-range", field: created }],

@@ -457,6 +457,8 @@ export const duckdb: Dialect = {
     return engineError("query-failed", error);
   },
   syntax: {
+    optionalClauses: true,
+    tagKinds: ["value", "field-filter"],
     strings: [{ quote: "'", backslash: false }],
     escapeStrings: true,
     dollarQuotes: true,

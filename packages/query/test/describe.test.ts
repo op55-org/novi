@@ -409,6 +409,7 @@ group("requiredMetadata", () => {
       requiredMetadata({
         type: "native",
         version: 1,
+        language: "sql",
         datasourceId: DATASOURCE,
         text: "select 1 where {{f}}",
         tags: [

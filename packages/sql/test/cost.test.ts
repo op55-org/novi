@@ -30,8 +30,10 @@ import { type PlanShape, planShape } from "./plans.ts";
  * read once, the aggregate states a person's statement keeps, and no check
  * for such values computed for each row (they run after aggregation, once
  * for each group); the statement's text within `TEXT_BUDGET` times the
- * plain statement's (a question may name its own); and the statement of a
- * wall-clock time moved in a zone growing by a step for each move.
+ * plain statement's (a question may name its own); where a question
+ * filters on a time, that a range of the stored column chooses what the
+ * engine reads (`narrows`); and the statement of a wall-clock time moved
+ * in a zone growing by a step for each move.
  *
  * Measured and reported: the time of the compiled statement against the
  * plain statement a person would write, with the same bound parameters
@@ -320,6 +322,13 @@ interface Question {
   pairs?: number;
   /** Engines it is timed on only where `NOVI_COST_REPORT` asks, and why. */
   untimed?: Partial<Record<EngineId, string>>;
+  /**
+   * The column whose range must choose what the engine reads, where the
+   * plan says (`PlanShape.narrowed`): `facts` has an index on `at`, a
+   * minmax index on ClickHouse; and the engines whose storage of it has
+   * no such range, and why.
+   */
+  narrows?: { column: string; except?: Partial<Record<EngineId, string>> };
 }
 
 const x = col("x");
@@ -327,7 +336,7 @@ const i = col("i");
 const sum = (expr: Expr) => call("sum", [expr]);
 /** `facts`, or another table, as the engine names it. */
 const named = (engine: EngineId, name: string): Sql => raw(table(engine, name));
-const [X, I, D, T] = ["x", "i", "d", "t"].map(ident) as [Sql, Sql, Sql, Sql];
+const [X, I, D, T, AT] = ["x", "i", "d", "t", "at"].map(ident) as [Sql, Sql, Sql, Sql, Sql];
 const plainFrom = (engine: EngineId, select: Sql, rest: Sql = raw("")) =>
   sql`SELECT ${select} FROM ${named(engine, "facts")}${rest}`;
 const asDouble = (engine: EngineId, value: Sql) =>
@@ -350,7 +359,9 @@ const joined = (engine: EngineId, select: Sql, on: Sql) =>
  * as its instant does and two to show the moved one; SQLite calls two
  * functions Novi gives it;
  * MariaDB and MySQL convert from UTC alone, checking the offsets either
- * side of each reading, and compute each copy of a repeated part.
+ * side of each reading, and compute each copy of a repeated part; so does
+ * InfluxDB, whose text grows too with the check that a time is before
+ * 2100, where its zone data ends, written on each copy of a reading.
  * `docs/architecture.md`, "What the rules cost", has the numbers.
  */
 const MOVES: Record<number, Pick<Question, "aim" | "text" | "refusedOn" | "pairs" | "untimed">> = {
@@ -366,7 +377,7 @@ const MOVES: Record<number, Pick<Question, "aim" | "text" | "refusedOn" | "pairs
       mysql: 45,
       influxdb: 4,
     },
-    text: { mariadb: 130, mysql: 150, redshift: 50, influxdb: 45 },
+    text: { mariadb: 130, mysql: 150, redshift: 50, influxdb: 65 },
     pairs: MOVE_PAIRS,
     untimed: { redshift: "a run takes 45 s on the stand-in, whose planner copies each part" },
   },
@@ -382,7 +393,7 @@ const MOVES: Record<number, Pick<Question, "aim" | "text" | "refusedOn" | "pairs
       mysql: 110,
       influxdb: 9,
     },
-    text: { postgres: 35, mariadb: 300, mysql: 350, influxdb: 120 },
+    text: { postgres: 35, mariadb: 300, mysql: 350, influxdb: 180 },
     refusedOn: { redshift: /too deeply for Amazon Redshift/ },
     pairs: MOVE_PAIRS,
   },
@@ -471,6 +482,52 @@ const BUDGETED: Question[] = [
         sql` WHERE ${D} >= ${param("2021-03-01", "date")} AND ${D} < ${param("2021-03-04", "date")}`,
       ),
     states: 1,
+  },
+  {
+    // In Chatham the clock goes back from 03:45 to 02:45 at 14:00 UTC on
+    // 2021-04-03, so the hour from 02:00 holds 12:15 to 13:15 UTC and 14:00
+    // to 14:15: its labels hold it exactly, and a range of `at` beside them
+    // is what an index, a row group's least and greatest values, or a
+    // granule's are read by.
+    name: "an hour a clock change repeats",
+    stage: {
+      filters: [
+        call("=", [
+          call("time-bucket", [col("at")], { unit: "hour" }),
+          lit("2021-04-03T12:15:00Z", "datetime"),
+        ]),
+      ],
+      aggregations: [{ name: "n", expr: call("count", []) }],
+    },
+    // The two ranges of the hour, as a person who knew them would write them.
+    plain: (engine) => {
+      const at = engine === "influxdb" ? sql`CAST(${AT} AS TIMESTAMP)` : AT;
+      const instant = (text: string) => param(Date.parse(text), "instant");
+      const within = (from: string, to: string) =>
+        sql`(${at} >= ${instant(from)} AND ${at} < ${instant(to)})`;
+      return plainFrom(
+        engine,
+        raw("COUNT(*)"),
+        sql` WHERE ${within("2021-04-03T12:15:00Z", "2021-04-03T13:15:00Z")} OR ${within("2021-04-03T14:00:00Z", "2021-04-03T14:15:00Z")}`,
+      );
+    },
+    states: 1,
+    zone: "Pacific/Chatham",
+    narrows: {
+      column: "at",
+      except: {
+        sqlite: "its instants are ISO text, read as R1 says, never as a range of the text",
+      },
+    },
+    untimed: {
+      sqlite: "its instants are ISO text, each read as R1 says: a filter on them reads every row",
+      ...Object.fromEntries(
+        (["postgres", "redshift", "mariadb", "mysql"] as const).map((id) => [
+          id,
+          "an index reads its rows in a tenth of a millisecond: the time is the statement's planning, not its reading",
+        ]),
+      ),
+    },
   },
   {
     name: "join on an integer",
@@ -600,12 +657,21 @@ beforeAll(async () => {
       ],
       [],
     );
+    // ClickHouse's tables here are in the order rows came, and skip granules
+    // by an index of each one's least and greatest value, built as rows come.
+    if (engine.id === "clickhouse") {
+      await engine.raw(
+        `ALTER TABLE ${table(engine.id, "facts")} ADD INDEX facts_at "at" TYPE minmax GRANULARITY 1`,
+        [],
+      );
+    }
     if (engine.append !== undefined) await engine.append("facts", loadRows());
     else await engine.raw(load(engine.id), []);
-    // ClickHouse's tables are ordered by their first column, and take no index;
-    // InfluxDB's are sorted by time.
+    // InfluxDB's tables are sorted by time, and take no index.
     if (engine.id !== "clickhouse" && engine.id !== "influxdb") {
       await engine.raw(`CREATE INDEX facts_d ON ${table(engine.id, "facts")} (d)`, []);
+      const at = mysqlFamily(engine.id) ? "`at`" : '"at"';
+      await engine.raw(`CREATE INDEX facts_at ON ${table(engine.id, "facts")} (${at})`, []);
     }
     await engine.create(
       "keys",
@@ -826,18 +892,25 @@ describe("what the rules about values ordinary tables do not hold cost", () => {
           .toEqual({ ...name, refused: refusal === undefined ? undefined : true });
         if (result.refused !== undefined) continue;
         if (shape !== undefined) {
+          const narrows = question.narrows;
+          const narrowed =
+            narrows === undefined ||
+            narrows.except?.[engine.id] !== undefined ||
+            shape.narrowed?.includes(narrows.column) !== false;
           expect
             .soft({
               ...name,
               scans: shape.scans,
               states: shape.states ?? question.states,
               perRow: shape.perRow ?? [],
+              narrowed,
             })
             .toEqual({
               ...name,
               scans: question.tables ?? 1,
               states: question.statesOn?.[engine.id] ?? question.states,
               perRow: [],
+              narrowed: true,
             });
         }
         expect

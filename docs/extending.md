@@ -1010,8 +1010,9 @@ needs none of these, and must meet what they are for:
 
 An engine's hand-written questions may be in more than its SQL. It lists
 them as `languages` beside its driver and dialect, its SQL first
-(`sqlLanguage(dialect)`), since every question saved without a language
-was written in it:
+(`sqlLanguage(dialect)`). A question always names its language; one saved
+naming none (every question saved before languages) is in `sql`, so the
+order of the list decides only what a new question starts in:
 
 ```ts
 { driver: influxdbDriver(), dialect: influxdb, languages: [sqlLanguage(influxdb), influxql] }
@@ -1023,23 +1024,49 @@ text is read with (data, in `packages/core`, which the server's renderer
 and the app's SQL editor both read with `@novi/query`'s lexer), and a
 render target: how names are quoted and values bound. Only the engine's
 SQL has a `dialect`: the data source's summary calls a language SQL by
-that, and only SQL takes field filters and is built on. A language
-without one takes value tags only, and the editor offers no field
-filters there. The driver runs a request whose `kind` is the language's
-id, with `text`, `params`, and `kinds` as for SQL. An engine with no
-dialect at all lists its own languages, the first the default, and runs
-native questions only.
+that, and only SQL is built on. The driver runs a request whose `kind`
+is the language's id, with `text`, `params`, and `kinds` as for SQL. An
+engine with no dialect at all lists its own languages, the first what a
+new question starts in, and runs native questions only, each naming its
+language (one naming none is in `sql`, which it does not take).
+
+What its text may hold is declared in its `NativeSyntax`, and read by the
+server, the editor, and the agents' tools alike:
+
+| Declaration | Says | InfluxQL |
+| --- | --- | --- |
+| `optionalClauses` | Whether `[[ … ]]` around a tag is a clause kept only when its tags have values. Without them every `[[` is the text's own (a language whose text is JSON). With them, `[[ … ]]` with no tag between is still the text's own. | yes |
+| `tagKinds` | The kinds of tags its text may hold: `value`, bound apart from the text; `field-filter`, a condition only a dialect writes, so only the engine's SQL declares it. Empty for a language whose engine binds nothing: a tag there is refused, saying to write the value in the text. | `value` |
+| `regexes` | Where `/…/` is a regular expression, so a `{{` inside it is the text's own: after the words and signs it names, where its grammar lets an operand begin. Absent where `/` always divides. | where an operand may begin (below) |
+
+Shared code refuses what a language does not take, in words that say so,
+and the editor does not offer it; the registry refuses a declaration the
+engine cannot keep (field filters without a dialect, tags on an engine
+that binds nothing). No driver or binder refuses a tag by itself.
 
 Things to settle for a language, as InfluxQL did:
 
 | Question | InfluxQL's answer |
 | --- | --- |
-| What hides `{{` from the lexer | `'…'` and `"…"` with backslash escapes, `--` and `/* */` comments, and regular expressions `/…/` where a pattern may begin (`NativeSyntax.regexes`); anywhere else `/` divides |
+| What hides `{{` from the lexer | `'…'` and `"…"` with backslash escapes, `--` and `/* */` comments, and regular expressions `/…/` wherever its grammar lets an operand begin (`NativeSyntax.regexes`: at the start, after `SELECT`, `FROM`, `WHERE`, `BY`, `AND`, `OR`, and after `(`, `,`, a qualified measurement's `.`, and every operator); after an operand `/` divides |
 | How values are bound | Named parameters `$1`, `$2`, … in the request's body; the engine's own placeholders in the text are refused |
 | What a value may be | Text, numbers, true or false, and times as text; a number the language cannot hold exactly and a missing value are refused |
-| What the columns are | A run's types from the engine (InfluxQL: the plan's schema from `EXPLAIN VERBOSE`); a result whose columns cannot be told apart is refused |
+| What the columns are | A run's types from the engine (InfluxQL: the plan's schema from `EXPLAIN VERBOSE`; a `SHOW` statement's, its answer's, held by the driver for each class the server answers, since a plan may name others); a result whose columns cannot be told apart is refused |
 | What only reads | Statements the driver lets through (`SELECT`, `SHOW`), with the server the second lock |
 | Built on | Never: only SQL is embedded in SQL |
+
+**What the contract cannot say yet (planned).** Two kinds of language
+need the contract extended, not only a new page:
+
+- A language whose request has parts outside its text, as PromQL's range
+  and step: a language would declare those parts (name, type, and whether
+  a dashboard's time range fills them), the native query would store
+  their values beside `text` and `tags`, and the request the driver gets
+  would carry them apart from the text, as values are.
+- A language whose answer is series, not rows: the driver would say how a
+  series becomes rows (one row per sample, its labels as columns), and the
+  result would keep which columns name a series, so a chart draws one line
+  for each.
 
 ### Differences to look for
 
@@ -1141,7 +1168,7 @@ What InfluxDB taught, beside the others' answers:
 | How is a statement stopped? | By closing its request, which the server notices; nothing confirms it, and there is no time limit | Held to the run's own time limit (`StopOutcome` not confirmed) |
 | What does a read-only token allow? | Core has administrator tokens only; Enterprise has tokens for reading a database | The query API plans reads only, whatever the token |
 | Where are keys and estimates? | `information_schema`; files in `system.parquet_files`, partitioned by time and sorted by tags | Partition key `time`, sort key the tags and `time`; row estimates from the files |
-| How does a deleted table look? | Listed as `name-YYYYMMDDTHHMMSS` until removed | Left out |
+| How does a deleted table look? | Listed as `name-YYYYMMDDTHHMMSS` until removed, which a table may be named too; marked `deleted` in `_internal`'s `system.tables` | Left out by the catalog's mark, never by its name; listed where the token may not read `_internal` |
 
 An engine whose SQL cannot write (InfluxDB's query API) loads the tests'
 tables another way: its test engine gives `append`, and suites that load

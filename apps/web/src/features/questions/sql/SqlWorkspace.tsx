@@ -43,6 +43,7 @@ import type { EditorHandle } from "./CodeEditor.tsx";
 import { TableList } from "./Reference.tsx";
 import { type NamedField, useNamedFields, useSqlCatalog } from "./source.ts";
 import {
+  firstLanguageOf,
   inLanguage,
   languageOf,
   languagesOf,
@@ -51,7 +52,7 @@ import {
   tagsInText,
 } from "./syntax.ts";
 import { TagSettings } from "./TagSettings.tsx";
-import { asValueTag, followText, neededTags, tagParameter, valuesFor } from "./tags.ts";
+import { followText, neededTags, tagParameter, tagsFor, valuesFor } from "./tags.ts";
 
 /** CodeMirror and what it needs load when a SQL query is first opened. */
 const CodeEditor = lazy(() => import("./CodeEditor.tsx"));
@@ -392,7 +393,8 @@ export function SqlWorkspace({
         {referenceList}
       </aside>
     );
-  } else if (tags.length > 0) {
+  } else if (tags.length > 0 && language !== undefined && language.syntax.tagKinds.length > 0) {
+    // A language that takes no tags has none to set: the text's problems say so.
     side = (
       <aside className="sql-workspace__side" aria-label={t("Variables")}>
         <TagSettings
@@ -401,7 +403,7 @@ export function SqlWorkspace({
           onChange={onTag}
           timeZone={timeZone}
           editable={editable}
-          fieldFilters={language?.sql === true}
+          fieldFilters={language.syntax.tagKinds.includes("field-filter")}
         />
       </aside>
     );
@@ -446,6 +448,56 @@ export function SqlWorkspace({
         notice={errorView}
       />
     );
+  // A question in a language its source does not take (one its engine no longer lists, or a
+  // source whose engine was changed under it): it runs nothing, its text is shown as it is, and
+  // someone who may write queries on the source chooses one of its languages, an edit like any
+  // other, saved as they choose.
+  if (language === undefined && languages.length > 0) {
+    const mayChoose = source.access.canWriteNative;
+    return (
+      <div className="sql-workspace">
+        <p className="sql-workspace__notice">
+          {mayChoose
+            ? t(
+                "{source} does not take questions written in “{language}”. Choose a language it takes to edit and run this one.",
+                { source: source.name, language: query.language },
+              )
+            : t(
+                "{source} does not take questions written in “{language}”, so this one does not run.",
+                {
+                  source: source.name,
+                  language: query.language,
+                },
+              )}
+        </p>
+        {mayChoose ? (
+          <div className="sql-workspace__bar">
+            <Select
+              size="compact"
+              className="sql-workspace__choice"
+              value={null}
+              placeholder={t("Choose a language")}
+              aria-label={t("Language")}
+              onValueChange={(id) => {
+                const next = languages.find((each) => each.id === id);
+                if (!next) return;
+                held.current.sent = held.current.text;
+                onQuery(
+                  inLanguage(
+                    { ...query, text: held.current.text, tags: tagsFor(tags, next.syntax) },
+                    next,
+                  ),
+                );
+              }}
+              options={languages.map((each) => ({ value: each.id, label: each.displayName }))}
+            />
+          </div>
+        ) : null}
+        <pre className="sql-editor__text">{text}</pre>
+      </div>
+    );
+  }
+
   // Someone who may see the question and not write its SQL: its controls and its answer.
   if (!editable) {
     return (
@@ -469,7 +521,7 @@ export function SqlWorkspace({
               const next = writable.find((each) => each.id === id);
               if (!next || next.id === source.id) return;
               // In the language of the same id there, or the new source's first.
-              const written = languageOf(next, query) ?? languagesOf(next)[0];
+              const written = languageOf(next, query) ?? firstLanguageOf(next);
               if (!written) return;
               held.current.sent = held.current.text;
               onQuery(
@@ -478,9 +530,8 @@ export function SqlWorkspace({
                     ...query,
                     datasourceId: id,
                     text: held.current.text,
-                    tags: written.sql ? tags : tags.map(asValueTag),
+                    tags: tagsFor(tags, written.syntax),
                   },
-                  next,
                   written,
                 ),
               );
@@ -500,15 +551,14 @@ export function SqlWorkspace({
               const next = languages.find((each) => each.id === id);
               if (!next || next.id === language.id) return;
               held.current.sent = held.current.text;
-              // A language without SQL takes values only: a field filter becomes a value.
+              // A language that takes no field filters makes each a value.
               onQuery(
                 inLanguage(
                   {
                     ...query,
                     text: held.current.text,
-                    tags: next.sql ? tags : tags.map(asValueTag),
+                    tags: tagsFor(tags, next.syntax),
                   },
-                  source,
                   next,
                 ),
               );

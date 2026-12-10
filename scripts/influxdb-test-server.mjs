@@ -58,8 +58,11 @@ function free(port) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Starts a server; resolves to its URL, its admin token, and a function that stops it. */
-async function start(binary) {
+/**
+ * Starts a server, with `extra` arguments to `influxdb3 serve`; resolves to
+ * its URL, its admin token, and a function that stops it.
+ */
+async function start(binary, extra = []) {
   await mkdir(join(ROOT, "tmp"), { recursive: true });
   const dir = await mkdtemp(join(ROOT, "tmp/influxdb-test-"));
   const token = `apiv3_${randomBytes(32).toString("base64url")}`;
@@ -89,6 +92,7 @@ async function start(binary) {
         // Writes are answered once in the write-ahead log: soon, so tables load fast.
         "--wal-flush-interval",
         "10ms",
+        ...extra,
       ],
       // A zone other than UTC, so a statement whose answer depends on the server's zone shows it.
       { cwd: dir, stdio: ["ignore", log, log], env: { ...process.env, TZ: "America/New_York" } },
@@ -131,19 +135,29 @@ async function start(binary) {
 
 let running;
 
-/** Vitest's global setup: provides `influxdb` to the tests. */
-export async function setup(project) {
+/**
+ * Starts a server with `extra` arguments to `influxdb3 serve` and provides
+ * its address and token to the tests as `key`; where the binary is not
+ * here, provides why. Resolves to the server started, for its teardown.
+ */
+export async function provideServer(project, key, extra = []) {
   const binary = process.env.NOVI_TEST_INFLUXDB || defaultBinary();
   if (!existsSync(binary)) {
-    project.provide("influxdb", {
+    project.provide(key, {
       url: null,
       token: null,
       reason: `InfluxDB tests skipped: no binary at ${binary}. Unpack InfluxDB 3 Core (https://docs.influxdata.com/influxdb3/core/install/) so its influxdb3 binary is there, or set NOVI_TEST_INFLUXDB to its path; docs/running.md says how.`,
     });
-    return;
+    return undefined;
   }
-  running = await start(binary);
-  project.provide("influxdb", { url: running.url, token: running.token, reason: null });
+  const started = await start(binary, extra);
+  project.provide(key, { url: started.url, token: started.token, reason: null });
+  return started;
+}
+
+/** Vitest's global setup: provides `influxdb` to the tests. */
+export async function setup(project) {
+  running = await provideServer(project, "influxdb");
 }
 
 export async function teardown() {

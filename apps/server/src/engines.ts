@@ -13,7 +13,7 @@ import {
   sqliteDriver,
   syncedDriver,
 } from "@novi/connectors";
-import type { SessionNeeds } from "@novi/core";
+import { type SessionNeeds, SQL_LANGUAGE } from "@novi/core";
 import {
   clickhouse,
   type Dialect,
@@ -25,7 +25,6 @@ import {
   type NativeLanguage,
   postgres,
   redshift,
-  SQL_LANGUAGE,
   sqlite,
   sqlLanguage,
 } from "@novi/sql";
@@ -123,6 +122,22 @@ export function createEngineRegistry(engines: readonly EngineDefinition[] = []):
           `The engine "${id}" lists SQL other than its dialect's: only its own dialect's SQL, listed first, has a dialect.`,
         );
       }
+      // What a language's text may hold is its declaration, which shared code reads: a field
+      // filter is a condition its dialect writes, and an engine that binds nothing takes no
+      // tags at all, so its languages must say so.
+      for (const language of languages) {
+        const kinds = language.syntax.tagKinds;
+        if (kinds.includes("field-filter") && language.dialect === undefined) {
+          throw new Error(
+            `The engine "${id}" lists ${language.displayName} as taking field filters, which only a language with a dialect writes.`,
+          );
+        }
+        if (!engine.driver.capabilities.binds && kinds.length > 0) {
+          throw new Error(
+            `The engine "${id}" binds no values, so ${language.displayName} takes no tags (tagKinds is empty).`,
+          );
+        }
+      }
       byId.set(id, engine);
     },
     get: (id) => byId.get(id),
@@ -132,22 +147,19 @@ export function createEngineRegistry(engines: readonly EngineDefinition[] = []):
   return registry;
 }
 
-/** The languages an engine's questions may be written in by hand, its first the default. */
+/** The languages an engine's questions may be written in by hand, its first what a new question starts in. */
 export function engineLanguages(engine: EngineDefinition): readonly NativeLanguage[] {
   if (engine.languages !== undefined) return engine.languages;
   return engine.dialect === undefined ? [] : [sqlLanguage(engine.dialect)];
 }
 
 /**
- * The language of a native query on an engine: the one it names, else the
- * engine's first. Undefined when the engine takes no such language.
+ * The language of a native query on an engine, by the id it names (`sql`
+ * where a stored query names none). Undefined when the engine does not take
+ * that language.
  */
-export function queryLanguage(
-  engine: EngineDefinition,
-  id: string | undefined,
-): NativeLanguage | undefined {
-  const languages = engineLanguages(engine);
-  return id === undefined ? languages[0] : languages.find((language) => language.id === id);
+export function queryLanguage(engine: EngineDefinition, id: string): NativeLanguage | undefined {
+  return engineLanguages(engine).find((language) => language.id === id);
 }
 
 /**

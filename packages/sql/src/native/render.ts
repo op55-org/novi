@@ -104,10 +104,10 @@ export function nativeFragment(
   const language = languageOf(text);
   // The text is read and rendered in the language given; a query that names another is
   // refused, as one in a language this engine does not take.
-  if (query.language !== undefined && query.language !== language.id) {
+  if (query.language !== language.id) {
     throw new NoviError(
       "invalid-query",
-      `This data source does not take questions written in ${query.language}. Write it in one its engine takes.`,
+      `This data source does not take questions written in “${query.language}”. Write it in one its engine takes.`,
     );
   }
   const { diagnostics } = templateTags(query.text, language.syntax);
@@ -133,14 +133,15 @@ export function nativeFragment(
       return raw("NULL");
     }
     const value = tagValue(tag);
+    // What the language's text may hold is its declaration (`NativeSyntax.tagKinds`); a field
+    // filter's condition is written by its dialect, which only an engine's SQL has.
+    if (!language.syntax.tagKinds.includes(tag.kind)) {
+      problems.push(tagProblem(tag.name, tagKindRefused(tag, language)));
+      return raw("NULL");
+    }
     if (tag.kind === "field-filter") {
       if (language.dialect === undefined) {
-        problems.push(
-          tagProblem(
-            tag.name,
-            `${tag.displayName ?? tag.name} is a field filter, which ${language.displayName} cannot take. Make it a value tag.`,
-          ),
-        );
+        problems.push(tagProblem(tag.name, tagKindRefused(tag, language)));
         return raw("NULL");
       }
       return fieldFilter(tag, value, language.dialect, options, problems);
@@ -221,6 +222,17 @@ function checkOneStatement(tokens: readonly TemplateToken[]): void {
       "A question built on this SQL must hold one statement. Remove the other statements, or the `;` between them.",
     ),
   ]);
+}
+
+/** Why a tag of a kind its language does not take is refused, in words for the person. */
+function tagKindRefused(tag: TemplateTag, language: NativeLanguage): string {
+  const name = tag.displayName ?? tag.name;
+  if (language.syntax.tagKinds.length === 0) {
+    return `${name} is a variable, and ${language.displayName} takes none: write its value in the query instead.`;
+  }
+  return tag.kind === "field-filter"
+    ? `${name} is a field filter, which ${language.displayName} does not take. Make it a value.`
+    : `${name} is a value, which ${language.displayName} does not take.`;
 }
 
 const tagProblem = (name: string, message: string): Diagnostic => ({

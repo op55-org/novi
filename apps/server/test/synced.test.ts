@@ -189,6 +189,7 @@ async function runJobs(): Promise<void> {
 const native = (datasourceId: string, text: string): Query => ({
   type: "native",
   version: 1,
+  language: "sql",
   datasourceId,
   text,
   tags: [],
@@ -470,7 +471,9 @@ describe("a synced source to agents", () => {
         sql: true,
         // Its copy is read by DuckDB, so it takes DuckDB's SQL and builds questions.
         structured: true,
-        languages: [{ id: "sql", name: "SQL" }],
+        languages: [
+          { id: "sql", name: "SQL", variables: ["value", "field-filter"], optionalClauses: true },
+        ],
       });
       const tables = (await ask("list_tables", { dataSourceId: id })) as {
         data: { tables: { id: string; schema: string | null; name: string }[] };

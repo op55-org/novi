@@ -15,6 +15,7 @@ import type {
   StructuredQuery,
   TableMetadata,
 } from "@novi/core";
+import { nativeQuerySchema, querySchema } from "@novi/core";
 import {
   extraStatement,
   hasErrors,
@@ -309,10 +310,13 @@ export class FakeQuestionApi {
         "There is no such question, or you do not have access to it.",
       );
     }
-    const query = saved?.query ?? run.query ?? run.sql;
-    if (query === null || query === undefined) {
+    const sent = saved?.query ?? run.query ?? run.sql;
+    if (sent === null || sent === undefined) {
       return refuse(400, "invalid-request", "The run names no query.");
     }
+    // Read as the server reads a stored or sent query: by the contract, which reads one that
+    // names no language as `sql`.
+    const query = querySchema.parse(sent);
     if (query.type === "native") return this.nativeRefusal(query, run.parameters ?? {}, !!saved);
     const known = questionMetadata(
       this.datasource,
@@ -372,17 +376,15 @@ export class FakeQuestionApi {
             : "SQL needs access to the whole data source, and permission to write SQL on it. Ask an administrator for access.",
       );
     }
-    // In the language it names, or the source's first; one the source does not take is refused.
+    // In the language it names (`sql` where it was saved naming none, as the contract reads it);
+    // one the source does not take is refused.
     const languages = this.datasource.languages ?? [];
-    const language =
-      query.language === undefined
-        ? languages[0]
-        : languages.find((each) => each.id === query.language);
+    const language = languages.find((each) => each.id === query.language);
     if (!language) {
       return refuse(
         400,
         "invalid-query",
-        `This data source does not take questions written in ${query.language ?? "its own language"}. Write it in one its engine takes.`,
+        `This data source does not take questions written in “${query.language}”. Write it in one its engine takes.`,
       );
     }
     const syntax = language.syntax;
@@ -418,11 +420,15 @@ export class FakeQuestionApi {
           message: `The query uses {{${use.name}}}, which is not one of its tags.`,
           severity: "error",
         });
-      } else if (tag.kind === "field-filter" && !language.sql) {
+      } else if (!language.syntax.tagKinds.includes(tag.kind)) {
+        // As the server: what the language's text may hold is its declaration.
         problems.push({
           path: `tags.${use.name}`,
           code: "invalid-parameter",
-          message: `${tag.displayName ?? tag.name} is a field filter, which ${language.displayName} cannot take. Make it a value tag.`,
+          message:
+            tag.kind === "field-filter"
+              ? `${tag.displayName ?? tag.name} is a field filter, which ${language.displayName} does not take. Make it a value.`
+              : `${tag.displayName ?? tag.name} is a value, which ${language.displayName} does not take.`,
           severity: "error",
         });
       } else if (!use.optional && tag.kind === "value" && !hasValue(tagValue(tag.name))) {
@@ -762,13 +768,12 @@ export class FakeQuestionApi {
    */
   private mayBuildOn(question: Question): boolean {
     // As the server: nothing on a source whose engine builds no questions, and no question
-    // written in a language other than its SQL (one without a language is in the first).
+    // written in a language other than its SQL.
     if (this.datasource.capabilities?.structured !== true) return false;
     if (question.query.type === "native") {
-      const named = question.query.language;
+      const named = nativeQuerySchema.parse(question.query).language;
       const languages = this.datasource.languages ?? [];
-      const language =
-        named === undefined ? languages[0] : languages.find((each) => each.id === named);
+      const language = languages.find((each) => each.id === named);
       return (
         language?.sql === true &&
         this.datasource.access.canQuery &&

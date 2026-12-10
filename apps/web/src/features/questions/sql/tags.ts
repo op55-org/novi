@@ -1,5 +1,6 @@
 import type {
   NativeQuery,
+  NativeSyntax,
   Parameter,
   ParameterType,
   ParameterValues,
@@ -31,6 +32,14 @@ export function followText(previous: TemplateTag[], names: readonly string[]): T
   const same =
     next.length === previous.length && next.every((tag, index) => tag === previous[index]);
   return same ? previous : next;
+}
+
+/**
+ * Tags as a language takes them (`NativeSyntax.tagKinds`): field filters
+ * become values in a language whose questions take no field filters.
+ */
+export function tagsFor(tags: TemplateTag[], syntax: NativeSyntax): TemplateTag[] {
+  return syntax.tagKinds.includes("field-filter") ? tags : tags.map(asValueTag);
 }
 
 /**

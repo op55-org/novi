@@ -318,6 +318,8 @@ export const sqlite: Dialect = {
     }
   },
   syntax: {
+    optionalClauses: true,
+    tagKinds: ["value", "field-filter"],
     strings: [{ quote: "'", backslash: false }],
     escapeStrings: false,
     dollarQuotes: false,

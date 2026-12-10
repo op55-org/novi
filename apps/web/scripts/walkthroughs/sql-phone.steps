@@ -1,6 +1,6 @@
 # The SQL question sql.steps saved, written on a phone: the editor above
-# its variables, the tables behind a button, and a run. Run it after
-# sql.steps:
+# its variables, the tables behind a button, and a run; and the question in
+# a language its data source does not take. Run it after sql.steps:
 #
 #   node scripts/screenshot.mjs --base <url> --viewport-only --strict \
 #     --sizes phone --script scripts/walkthroughs/sql-phone.steps
@@ -26,3 +26,18 @@
   expect=text=3 rows
   wait=600
   shot=03-ran
+
+# The question in a language its data source does not take, on a phone, staged as sql.steps says.
+/
+  expect=css=.app-shell:not(.app-pending)
+  eval=(async () => { const found = await (await fetch("/api/v1/search?q=Orders%2C%20in%20another%20language&type=question&limit=50")).json(); const id = found.items[0].id; const path = `/api/v1/questions/${id}`; const real = window.fetch.bind(window); let staged = true; window.strayRuns = 0; window.fetch = async (input, init) => { const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, location.href); const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase(); if (url.pathname.endsWith("/run")) window.strayRuns += 1; if (url.pathname === path && method === "PATCH") staged = false; const answer = await real(input, init); const asked = staged && url.pathname === path && method === "GET" && answer.ok; if (!asked) return answer; const body = await answer.json(); body.query.language = "flux"; return new Response(JSON.stringify(body), { status: answer.status, headers: answer.headers }); }; history.pushState(null, "", `/question/${id}`); })()
+  expect=text=Sample data does not take questions written in “flux”
+  expect=text=SELECT status, count(*) AS orders
+  wait=600
+  eval=(() => { if (window.strayRuns !== 0) throw new Error(`It ran ${window.strayRuns} times.`); })()
+  shot=04-other-language
+  click=role=combobox[name="Language"]
+  expect=role=option[name="SQL"]
+  wait=300
+  shot=05-languages-taken
+  press=Escape

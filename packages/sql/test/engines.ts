@@ -83,6 +83,8 @@ export interface Engine {
    * `INSERT` give such an engine the rows instead.
    */
   append?(table: string, rows: readonly SqlParam[][]): Promise<void>;
+  /** Runs InfluxQL (InfluxDB), values named by number: the answer's JSON lines as the server sent them. */
+  influxql?(text: string, params: readonly SqlParam[]): Promise<string>;
   close(): Promise<void>;
 }
 
@@ -790,7 +792,8 @@ function exactRow(line: string): Record<string, unknown> {
 }
 
 /**
- * InfluxDB 3, on the server started for the run. InfluxDB 3 Core holds at
+ * InfluxDB 3, on the server started for the run, or on `server`, one a
+ * test started with settings of its own. InfluxDB 3 Core holds at
  * most five databases, so every test process shares one, and each names
  * its tables with a prefix of its own: the engine's dialect quotes a
  * table's name with the prefix (`quoteIdentifier`), so statements compiled
@@ -804,10 +807,12 @@ function exactRow(line: string): Record<string, unknown> {
  * `DESCRIBE` gives, numbers kept as written, a timestamp without a zone
  * read on UTC.
  */
-export async function openInfluxdb(): Promise<Engine | null> {
-  const started = inject("influxdb");
+export async function openInfluxdb(
+  server?: { url: string; token: string } | undefined,
+): Promise<Engine | null> {
+  const started = server ?? inject("influxdb");
   if (started.url === null || started.token === null) {
-    if (!influxdbNoted) console.warn(started.reason);
+    if (!influxdbNoted && "reason" in started) console.warn(started.reason);
     influxdbNoted = true;
     return null;
   }
@@ -928,6 +933,13 @@ export async function openInfluxdb(): Promise<Engine | null> {
     standIn: false,
     create,
     append,
+    influxql: (text, params) =>
+      post("/api/v3/query_influxql", {
+        db: database,
+        q: text,
+        params: Object.fromEntries(params.map((value, index) => [String(index + 1), value])),
+        format: "jsonl",
+      }),
     async raw(text, params) {
       const described = await query(`DESCRIBE ${text}`, params);
       const columns = described.map((row) => ({
@@ -1056,5 +1068,10 @@ declare module "vitest" {
     };
     /** The InfluxDB server of the run (`scripts/influxdb-test-server.mjs`) and its admin token, or why there is none. */
     influxdb: { url: string | null; token: string | null; reason: string | null };
+    /**
+     * A second InfluxDB server, which reads at most two of a table's files in
+     * one query (`scripts/influxdb-files-test-server.mjs`), or why there is none.
+     */
+    influxdbFiles: { url: string | null; token: string | null; reason: string | null };
   }
 }

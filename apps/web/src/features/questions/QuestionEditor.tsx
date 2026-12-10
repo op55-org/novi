@@ -128,7 +128,7 @@ import { type RunRequest, useQuestionRun } from "./runs.ts";
 import { QuestionSentence } from "./sentence/QuestionSentence.tsx";
 import { SqlWorkspace } from "./sql/SqlWorkspace.tsx";
 import { useSqlSources } from "./sql/source.ts";
-import { inLanguage, languageOf, sqlOf } from "./sql/syntax.ts";
+import { inLanguage, languageOf, languagesOf, sqlOf } from "./sql/syntax.ts";
 import { valuesFor } from "./sql/tags.ts";
 import { type Renamed, TitleField } from "./TitleField.tsx";
 
@@ -274,6 +274,12 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   const ready = native ? sql.loaded : metadata !== undefined;
   // The language a question written by hand is in, as its source declares it.
   const language = native && sql.source ? languageOf(sql.source, native) : undefined;
+  // One in a language its source does not take runs nothing; its workspace offers those it takes.
+  const strayLanguage =
+    native !== null &&
+    sql.source !== undefined &&
+    languagesOf(sql.source).length > 0 &&
+    language === undefined;
   // Writing one needs the native grant on its source, and a language whose rules the app reads.
   const canQuery = native
     ? sql.source?.access.canWriteNative === true && language !== undefined
@@ -423,6 +429,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   // The values of a SQL question's tags: absent takes a tag's default, `null` clears it.
   const [values, setValues] = useState<ParameterValues>({});
   const request = useMemo<RunRequest | null>(() => {
+    if (strayLanguage) return null;
     if (question !== null && saved !== undefined && asSaved) {
       return {
         kind: "question",
@@ -435,7 +442,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     // SQL runs when the person asks, from its editor.
     if (!metadata || broken || !canQuery || native) return null;
     return { kind: "query", query };
-  }, [question, saved, asSaved, metadata, broken, canQuery, native, query, values]);
+  }, [question, saved, asSaved, metadata, broken, canQuery, native, query, values, strayLanguage]);
   // An answer for another revision than the page shows: the question is read again.
   const { runner, snapshot } = useQuestionRun(request, () => {
     if (question) {
@@ -846,7 +853,10 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   }
   // A built question's SQL, for someone who may write SQL on its source; a SQL question's text,
   // as the server gives it, for someone who sees its answer and may not change its SQL.
-  if ((structured && canWriteNative && metadata && !broken) || (native && !canQuery && ready)) {
+  if (
+    (structured && canWriteNative && metadata && !broken) ||
+    (native && !canQuery && ready && !strayLanguage)
+  ) {
     moreEntries.push({
       label:
         native && language
@@ -1226,7 +1236,6 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
                             text: copy.text,
                             tags: copy.tags,
                           },
-                          source,
                           sqlLanguage,
                         ),
                         visualization: present.visualization,

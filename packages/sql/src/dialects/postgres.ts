@@ -281,6 +281,8 @@ export const postgres: Dialect = {
       /timeout/i.test(message) ? "query-timeout" : "query-cancelled",
     ),
   syntax: {
+    optionalClauses: true,
+    tagKinds: ["value", "field-filter"],
     strings: [{ quote: "'", backslash: false }],
     escapeStrings: true,
     dollarQuotes: true,

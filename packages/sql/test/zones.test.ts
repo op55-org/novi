@@ -718,15 +718,20 @@ describe("times near the ends of the range a server converts", () => {
   /**
    * The range each engine converts with a named zone: MariaDB 10.6's ends
    * at 2038-01-19 03:14:07 UTC, MySQL's (8.0.28 and later, 64-bit) at
-   * 3001-01-18 23:59:59. Other engines convert every instant here, and are
-   * asked at MariaDB's ends (ClickHouse's times end in 2299).
+   * 3001-01-18 23:59:59, InfluxDB's before 2100 (its zone data holds rules
+   * through 2099) and has no first. Other engines convert every instant
+   * here, and are asked at MariaDB's ends (ClickHouse's times end in 2299);
+   * an engine with no first is asked at MariaDB's first.
    */
   const RANGES: Partial<Record<EngineId, [number, number]>> = {
     mariadb: [FIRST, Date.parse("2038-01-19T03:14:07.999Z")],
     mysql: [FIRST, Date.parse("3001-01-18T23:59:59.999Z")],
+    influxdb: [Number.NEGATIVE_INFINITY, Date.parse("2099-12-31T23:59:59.999Z")],
   };
-  const ends = (engine: EngineId) =>
-    RANGES[engine] ?? [FIRST, Date.parse("2038-01-19T03:14:07.999Z")];
+  const ends = (engine: EngineId): [number, number] => {
+    const [low, high] = RANGES[engine] ?? [FIRST, Date.parse("2038-01-19T03:14:07.999Z")];
+    return [Number.isFinite(low) ? low : FIRST, high];
+  };
   const HOUR = 3_600_000;
   /** Within two days of an end, either side. */
   const AROUND = [

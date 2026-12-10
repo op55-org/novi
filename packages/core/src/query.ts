@@ -253,6 +253,9 @@ export const languageIdSchema = z
   .string()
   .regex(/^[a-z][a-z0-9-]{0,31}$/, "A language's id is lowercase letters, digits, and -.");
 
+/** The id of an engine's SQL as a language questions are written in (`NativeQuery.language`). */
+export const SQL_LANGUAGE = "sql";
+
 /**
  * A query in the data source's own language. `{{name}}` is a template tag;
  * `[[ ... ]]` is a clause kept only when every tag inside it has a value
@@ -263,12 +266,15 @@ export const nativeQuerySchema = z.strictObject({
   version: z.literal(QUERY_VERSION),
   datasourceId: idSchema,
   /**
-   * Which of the engine's languages the text is in, by its id; absent for
-   * the engine's first (its SQL, for an engine that writes SQL), which every
-   * query saved without it keeps. A release that does not know the member
+   * Which of the engine's languages the text is in, by its id. A query
+   * without it is in the engine's SQL (`sql`), as every query saved before
+   * languages is: it is read so, and so every query is written with it. An
+   * engine whose languages hold no SQL takes no query without it, since
+   * none is in `sql`. Which language an engine lists first decides only
+   * what a new question starts in. A release that does not know the member
    * refuses a query that has it, as one saved by a newer version.
    */
-  language: languageIdSchema.optional(),
+  language: languageIdSchema.default(SQL_LANGUAGE),
   text: z.string().max(200_000),
   tags: z.array(templateTagSchema).max(100),
 });
@@ -277,12 +283,27 @@ export type NativeQuery = z.infer<typeof nativeQuerySchema>;
 /**
  * How a language an engine takes writes the parts that can hide a
  * template tag: strings, quoted names, comments, and regular expressions;
- * and what the engine itself reads as a placeholder, which native text may
- * not hold. It is data, declared by each language, so the server's
- * renderer and the app's editor read a template with the same rules
- * (`templateTags` in `@novi/query`).
+ * what the engine itself reads as a placeholder, which native text may not
+ * hold; and what of a template its text may hold (optional clauses, and
+ * which kinds of tags). It is data, declared by each language, so the
+ * server's renderer, the app's editor, and the agents' tools read a
+ * template with the same rules (`templateTags` in `@novi/query`).
  */
 export const nativeSyntaxSchema = z.strictObject({
+  /**
+   * Whether `[[ … ]]` around a tag is an optional clause, kept only when
+   * every tag in it has a value. `[[ … ]]` with no tag in it is always the
+   * language's own text (a nested array), and in a language without
+   * optional clauses so is every `[[`.
+   */
+  optionalClauses: z.boolean(),
+  /**
+   * The kinds of template tags its text may hold: `value`, bound apart from
+   * the text; `field-filter`, a condition the engine's dialect writes, which
+   * only an engine's SQL takes. Empty for a language whose engine binds
+   * nothing: its text holds no tags.
+   */
+  tagKinds: z.array(templateTagSchema.shape.kind).max(2),
   /** String quotes; `backslash` when a backslash escapes the next character. */
   strings: z.array(z.strictObject({ quote: z.enum(["'", '"']), backslash: z.boolean() })).max(2),
   /** `E'…'` strings, where a backslash escapes. */
@@ -303,12 +324,20 @@ export const nativeSyntaxSchema = z.strictObject({
   /** `/* … *\/` comments nest. */
   nestedBlockComments: z.boolean(),
   /**
-   * `/…/` is a regular expression, with a backslash escaping the next
-   * character, where a list of names or a pattern may begin: after
-   * `SELECT`, `FROM`, `BY`, `,`, `=~`, and `!~` (InfluxQL). Anywhere else
-   * `/` divides.
+   * Where `/…/` is a regular expression, with a backslash escaping the next
+   * character (InfluxQL): at the start of the text, after one of
+   * `afterWords` (compared ignoring case), and after a run of signs that
+   * ends with one of `afterSigns`; that is, where the language's grammar
+   * lets an operand begin. Anywhere else, after an operand (a name, a
+   * string, a number, a tag, a closing bracket), `/` divides. Absent where
+   * `/` always divides.
    */
-  regexes: z.boolean().optional(),
+  regexes: z
+    .strictObject({
+      afterWords: z.array(z.string().regex(/^[A-Za-z_]+$/)).max(64),
+      afterSigns: z.array(z.string().regex(/^[^\sA-Za-z0-9_$]+$/)).max(64),
+    })
+    .optional(),
   /** What the engine reads as a placeholder. */
   placeholders: z.strictObject({
     question: z.boolean(),

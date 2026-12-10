@@ -680,7 +680,12 @@ what InfluxDB has written to files (`system.parquet_files`), which leaves
 out rows still in its write buffer; Novi never counts rows itself. A
 table InfluxDB has deleted but not yet removed is listed by the server
 under its name and the time of deletion (`cpu-20261210T044821`); Novi
-leaves such names out.
+leaves out the tables the server's own catalog marks deleted
+(`system.tables` in its `_internal` database), so a table written with
+such a name is listed. A token that may not read `_internal` (one for
+this database alone) gets no such word from the server, and then every
+table is listed, a deleted one among them, which a question then cannot
+find.
 
 **Listing many tables.** Sync reads tables by name a hundred at a time,
 after the last name it read, so a sync that stopped goes on from there:
@@ -698,6 +703,17 @@ holds its last nanosecond, and a click on a shown time selects every row
 in that millisecond. To keep the nanoseconds in a hand-written question,
 select them as a number (`CAST(time AS BIGINT)`) or as text.
 
+**Times from 2100 in a zone.** InfluxDB's zone data holds each zone's
+rules through 2099. A time from 2100-01-01 on is shown on UTC's clock
+only: in a question asked in another zone it, its bucket, and a move of
+it are empty, and a filter on such a bucket selects nothing. Every other
+time, back to the first InfluxDB stores (1677), reads in every zone as on
+the other engines.
+
+**Filters that leave no time.** InfluxDB refuses a question whose filters
+on `time` leave no time at all (from one day to an earlier one) rather
+than answer with no rows; Novi says to check the question's time filters.
+
 **Limits and stopping.** InfluxDB has no time limit for a statement:
 Novi stops one by closing its request, which InfluxDB notices and stops
 the work on, but it cannot say that it did. So a stopped question keeps
@@ -714,12 +730,20 @@ table's data in files of ten minutes of its time each and reads at most
 432 files in one query (`--query-file-limit`): about three days of a
 table. A question over more of it (a count over all time, a chart by
 month) is refused with a message saying to filter it to a shorter time
-or raise the limit. Raising it makes such questions work, more slowly;
+or raise the limit. A filter on `time` (a period, a day, a range, a
+clicked bucket, in any zone and across its clock changes) reads only the
+files of that time, so a filter to less than three days makes the
+question work. Raising the limit makes such questions work, more slowly;
 InfluxDB 3 Enterprise compacts files and has no such limit.
 
 **InfluxQL.** A question written by hand may be in InfluxQL instead of
 SQL (its `language` is `influxql`). Novi runs `SELECT` and `SHOW`
-statements, one at a time. Variables are value tags (`{{host}}`), sent as
+statements, one at a time. InfluxDB 3 answers `SHOW MEASUREMENTS`,
+`SHOW FIELD KEYS`, `SHOW TAG KEYS`, `SHOW TAG VALUES` (the last day's
+values, unless the statement names a time: `WHERE time > now() - 30d`),
+and `SHOW RETENTION POLICIES`, and no other `SHOW`; Novi says so before it
+sends one. `SHOW DATABASES` is refused, since a data source reads one
+database and it would list the server's others. Variables are value tags (`{{host}}`), sent as
 parameters: text, numbers, true or false, and times, which InfluxQL reads
 as times where they are compared with `time`. Field filters, which Novi
 writes as SQL, are refused in InfluxQL, as is a question built on an
@@ -729,10 +753,12 @@ times with that zone's offset, and they are read as the instants they
 are. A tag inside a string or a regular expression (`=~ /…/`) is text.
 
 **Values and zones.** Every value travels apart from the statement, as a
-parameter. A time zone cannot be one in InfluxDB's SQL (`AT TIME ZONE`
-takes only a literal), so a zone's name is written into the statement,
-after it is checked to be one Node knows and to hold nothing but letters,
-digits, `/`, `_`, `+`, and `-`.
+parameter. A time zone cannot be one in InfluxDB's SQL (it is named in
+the type `arrow_cast` converts to, which is a literal), so a zone's name
+is written into the statement: the name from Node's own list of zones
+that it resolves to (`US/Eastern` is written `America/New_York`), never
+the text supplied, holding nothing but letters, digits, `/`, `_`, `+`,
+and `-`.
 
 **Checking Novi against a server.** The tests start InfluxDB 3 Core from
 `tmp/engines/influxdb3/influxdb3` of the main checkout, or from the path

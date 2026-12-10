@@ -70,7 +70,8 @@ const table = (database: string, name: string, tags: string[], fields: [string, 
  * A database of its own for one part of the tests, with the fixture in
  * InfluxDB's shape: every table has a `time`; `orders` has a tag; there are
  * no views, keys, or decimals. `gone` is made and deleted, so it is listed
- * by the server under its deleted name.
+ * by the server under its deleted name (`gone-` and the time), and
+ * `metrics-20261210T044821` is a table its writer named so.
  */
 async function fixture(name: string): Promise<{ database: string; drop(): Promise<void> }> {
   const database = `novi_${name}_${process.pid}`;
@@ -104,6 +105,7 @@ async function fixture(name: string): Promise<{ database: string; drop(): Promis
     // A third table, so a listing has a middle to go on from.
     "readings,host=alpha usage=21.5 1709553600000000000",
     "gone v=1i 1",
+    "metrics-20261210T044821 v=2i 2",
   ]);
   await admin("DELETE", `/api/v3/configure/table?db=${database}&table=gone`);
   return {
@@ -161,7 +163,13 @@ ORDER BY id`;
 /** What a listing of the fixture must say in InfluxDB's terms. */
 function listing(tables: readonly IntrospectedTable[]): void {
   const byName = new Map(tables.map((each) => [each.name, each]));
-  expect([...byName.keys()].sort()).toEqual(["customers", "orders", "readings"]);
+  // What the server's catalog says is deleted is left out, whatever the names.
+  expect([...byName.keys()].sort()).toEqual([
+    "customers",
+    "metrics-20261210T044821",
+    "orders",
+    "readings",
+  ]);
   const customers = byName.get("customers");
   expect(customers).toMatchObject({ schema: null, kind: "table", description: null });
   expect(customers?.columns.map((column) => [column.name, column.baseType])).toEqual([
@@ -438,6 +446,57 @@ if (server.url === null || server.token === null) {
     };
   });
 
+  describe("InfluxDB's tables, where the token may not read the server's catalog", () => {
+    it("are every table the database lists: the server says nothing of which were deleted", async () => {
+      const { database, drop } = await fixture("catalog");
+      // In front of the server, refusing what a token for this database alone is refused: the
+      // server's own catalog, `_internal`.
+      const proxy = http.createServer((request, response) => {
+        const chunks: Buffer[] = [];
+        request.on("data", (chunk: Buffer) => chunks.push(chunk));
+        request.on("end", async () => {
+          const body = Buffer.concat(chunks);
+          const asked = body.length > 0 ? (JSON.parse(body.toString()) as { db?: unknown }) : {};
+          if (asked.db === "_internal") {
+            response.statusCode = 403;
+            response.end("token does not have permission to access database _internal");
+            return;
+          }
+          const answer = await fetch(`${server.url}${request.url}`, {
+            method: request.method,
+            headers: {
+              Authorization: String(request.headers.authorization),
+              "Content-Type": String(request.headers["content-type"] ?? "application/json"),
+            },
+            body: request.method === "GET" ? undefined : body,
+          });
+          response.statusCode = answer.status;
+          response.end(Buffer.from(await answer.arrayBuffer()));
+        });
+      });
+      await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+      const connection = await influxdbDriver().connect(
+        { ...settings(database), port: (proxy.address() as AddressInfo).port },
+        createConnectContext(),
+      );
+      try {
+        const names: string[] = [];
+        for await (const page of connection.introspect()) names.push(...page.map((t) => t.name));
+        expect(names.filter((name) => !name.startsWith("gone-"))).toEqual([
+          "customers",
+          "metrics-20261210T044821",
+          "orders",
+          "readings",
+        ]);
+        expect(names.filter((name) => /^gone-\d{8}T\d{6}$/.test(name))).toHaveLength(1);
+      } finally {
+        await connection.close();
+        await new Promise((resolve) => proxy.close(resolve));
+        await drop();
+      }
+    });
+  });
+
   describe("InfluxDB runs", () => {
     let connection: Connection;
     let made: string;
@@ -553,6 +612,19 @@ if (server.url === null || server.token === null) {
       expect((await rows("SELECT 7 AS seven"))[0]).toEqual([7]);
     }, 30_000);
 
+    it("holds no place for a statement the server refused in its answer, which ended", async () => {
+      const stopped: Promise<StopOutcome>[] = [];
+      // Planned and sent, then refused by the server as it runs: InfluxQL naming another database.
+      const error = await failure(
+        connection.run(
+          { kind: "influxql", text: "SHOW MEASUREMENTS ON elsewhere", params: [], kinds: [] },
+          options({ lingering: (stop) => stopped.push(stop) }),
+        ),
+      );
+      expect(error.code).toBe("query-failed");
+      expect(stopped).toEqual([]);
+    });
+
     describe("in InfluxQL", () => {
       const influxql = (text: string, params: unknown[] = [], kinds: string[] = []) => ({
         kind: "influxql",
@@ -605,6 +677,112 @@ if (server.url === null || server.token === null) {
         expect(since.values[2]).toEqual([150]);
       });
 
+      it("answers each SHOW statement InfluxDB 3 answers, with the columns of its answer", async () => {
+        const text = (column: string) => [column, "string"];
+        const shows: [string, string[][], unknown[][]][] = [
+          [
+            "SHOW MEASUREMENTS WITH MEASUREMENT =~ /^(customers|orders)$/",
+            [text("iox::measurement"), text("name")],
+            [
+              ["measurements", "measurements"],
+              ["customers", "orders"],
+            ],
+          ],
+          [
+            "SHOW FIELD KEYS FROM orders",
+            [text("iox::measurement"), text("fieldKey"), text("fieldType")],
+            [
+              ["orders", "orders", "orders"],
+              ["customer_id", "id", "total"],
+              ["integer", "integer", "float"],
+            ],
+          ],
+          [
+            "SHOW TAG KEYS FROM orders",
+            [text("iox::measurement"), text("tagKey")],
+            [["orders"], ["region"]],
+          ],
+          // Its values are the last day's unless the statement says another time.
+          [
+            'SHOW TAG VALUES FROM readings WITH KEY = "host" WHERE time > 0',
+            [text("iox::measurement"), text("key"), text("value")],
+            [["readings"], ["host"], ["alpha"]],
+          ],
+          [
+            "SHOW RETENTION POLICIES",
+            [text("iox::database"), text("name"), text("duration")],
+            [[made], ["autogen"], ["0s"]],
+          ],
+        ];
+        for (const [statement, columns, values] of shows) {
+          expect({ statement, ...(await read(influxql(statement))) }).toEqual({
+            statement,
+            columns,
+            values,
+          });
+        }
+      });
+
+      it("refuses every other SHOW statement of InfluxQL in words true of it, before it is sent", async () => {
+        // Every SHOW of InfluxQL's reference that InfluxDB 3 does not answer, with what follows
+        // its class where its grammar needs it.
+        const unanswered = [
+          ["CONTINUOUS QUERIES", ""],
+          ["DIAGNOSTICS", ""],
+          ["FIELD KEY CARDINALITY", ""],
+          ["FIELD KEY EXACT CARDINALITY", ""],
+          ["GRANTS", " FOR admin"],
+          ["MEASUREMENT CARDINALITY", ""],
+          ["MEASUREMENT EXACT CARDINALITY", ""],
+          ["QUERIES", ""],
+          ["SERIES", ""],
+          ["SERIES CARDINALITY", ""],
+          ["SERIES EXACT CARDINALITY", ""],
+          ["SHARD GROUPS", ""],
+          ["SHARDS", ""],
+          ["STATS", ""],
+          ["SUBSCRIPTIONS", ""],
+          ["TAG KEY CARDINALITY", ""],
+          ["TAG KEY EXACT CARDINALITY", ""],
+          ["TAG VALUES CARDINALITY", ' WITH KEY = "host"'],
+          ["TAG VALUES EXACT CARDINALITY", ' WITH KEY = "host"'],
+          ["USERS", ""],
+        ];
+        const answers =
+          "SHOW MEASUREMENTS, SHOW FIELD KEYS, SHOW TAG KEYS, SHOW TAG VALUES, and SHOW RETENTION POLICIES";
+        for (const [words, rest] of unanswered) {
+          const statement = `SHOW ${words}${rest}`;
+          // The server refuses it as it parses it, so what Novi says of it is true.
+          await expect(
+            admin("POST", "/api/v3/query_influxql", { db: made, q: statement, format: "jsonl" }),
+          ).rejects.toThrow(/invalid SHOW/);
+          const error = await failure(connection.run(influxql(statement), options()));
+          expect({ statement, code: error.code, message: error.message }).toEqual({
+            statement,
+            code: "unsupported",
+            message: `InfluxDB 3 answers ${answers}, and no other: SHOW ${words} is not one of them.`,
+          });
+        }
+        // One that is no class at all.
+        expect((await failure(connection.run(influxql("SHOW NOTHING"), options()))).message).toBe(
+          `InfluxDB 3 answers ${answers}, and no other: This SHOW statement is not one of them.`,
+        );
+        // The server's other databases are not this data source's.
+        expect(
+          await admin("POST", "/api/v3/query_influxql", {
+            db: made,
+            q: "SHOW DATABASES",
+            format: "jsonl",
+          }),
+        ).toContain(`"iox::database":"${made}"`);
+        const databases = await failure(connection.run(influxql("SHOW DATABASES"), options()));
+        expect({ code: databases.code, message: databases.message }).toEqual({
+          code: "unsupported",
+          message:
+            "A data source reads one database, so Novi does not run SHOW DATABASES, which lists the server's others. Its own measurements are listed by SHOW MEASUREMENTS.",
+        });
+      });
+
       it("compares a whole number past 2^53 exactly", async () => {
         await write(made, [
           "orders,region=east id=9007199254740993i,customer_id=3i,total=1 1709553600000000001",
@@ -613,6 +791,18 @@ if (server.url === null || server.token === null) {
           (await read(influxql("SELECT total FROM orders WHERE id = $1", [id], [kind]))).values[2];
         expect(await byId("9007199254740993", "exact")).toEqual([1]);
         expect(await byId("9007199254740992", "exact")).toEqual([]);
+      });
+
+      it("compares an unsigned whole number past the signed limit exactly", async () => {
+        await write(made, [
+          "uints,host=one n=18446744073709551615u 1709553600000000001",
+          "uints,host=two n=9223372036854775808u 1709553600000000002",
+        ]);
+        const byN = async (n: string) =>
+          (await read(influxql("SELECT n FROM uints WHERE n = $1", [n], ["exact"]))).values[2];
+        expect(await byN("18446744073709551615")).toEqual(["18446744073709551615"]);
+        expect(await byN("9223372036854775808")).toEqual(["9223372036854775808"]);
+        expect(await byN("18446744073709551614")).toEqual([]);
       });
 
       it("shows times in a zone it is asked for as the instants they are", async () => {

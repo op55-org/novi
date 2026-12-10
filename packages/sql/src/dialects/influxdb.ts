@@ -19,13 +19,11 @@ import type {
 } from "../dialect.ts";
 import type { NativeLanguage } from "../native/language.ts";
 import { join, numberOutOfRange, param, raw, type Sql, sql, word } from "../sql.ts";
+import { upperTable } from "./case.ts";
 import {
   divisionOperands,
   engineError,
   errorField,
-  FOLD_FROM,
-  FOLD_KEEP,
-  FOLD_TO,
   ISO_LOCAL,
   ISO_ZONED,
   limitClause,
@@ -46,12 +44,16 @@ import {
  * are named parameters (`$1`), sent apart from the statement as a JSON
  * object.
  *
- * Time values are typed by what they are:
+ * Time values are typed by what they are, each time Novi computes a
+ * `Timestamp` of milliseconds (`MILLISECONDS`), which holds every instant
+ * InfluxDB stores, its millisecond, and every bucket, move, and constant
+ * around them: a nanosecond timestamp holds only 1677 to 2262, and
+ * DataFusion's arithmetic on one wraps past that without an error.
  *
  * | Kind | DataFusion value |
  * | --- | --- |
- * | `instant` | A `Timestamp` without a zone, read on UTC: InfluxDB's own `time` column is one. |
- * | `source-local`, `report-local` | A `Timestamp` without a zone whose reading is the wall-clock time. |
+ * | `instant` | A `Timestamp(ms)` without a zone, read on UTC. InfluxDB's own `time` column is nanoseconds, read cut to its millisecond and compared as stored. |
+ * | `source-local`, `report-local` | A `Timestamp(ms)` without a zone whose reading is the wall-clock time. |
  * | `date` | A `Date32`. |
  *
  * DataFusion differs from standard SQL in ways this dialect works around:
@@ -70,11 +72,12 @@ import {
  *   mapped one character to one around them.
  * - `LIKE` takes no escape character but a backslash: text is matched
  *   with `strpos`, `starts_with`, and `ends_with`, which take no pattern.
- * - A zone cannot be a parameter (`AT TIME ZONE` takes only a literal), so
- *   a zone's name is written into the statement, checked against the
- *   zones Node knows and a grammar with no quote or backslash.
- * - A timestamp holds nanoseconds from 1677 to 2262: a time bound outside
- *   that is refused, and text outside it reads as missing.
+ * - A zone cannot be a parameter (the type `arrow_cast` takes, which names
+ *   it, is a literal), so a zone's name is written into the statement,
+ *   checked against the zones Node knows and a grammar with no quote or
+ *   backslash. `AT TIME ZONE` is not used: it converts through nanoseconds.
+ * - Text is read as a time from year 1 to 9999, which DataFusion parses; a
+ *   time bound outside that is refused.
  * - A statement is parsed at most 50 levels deep; one deeper is refused by
  *   the server, and the dialect keeps its own writers shallow.
  *
@@ -96,39 +99,81 @@ const finite = (value: Sql): Sql =>
   sql`(CASE WHEN abs(${value}) <= ${raw(DOUBLE_MAX)} THEN ${value} + 0.0 END)`;
 
 /**
- * A zone's name as SQL text. DataFusion's `AT TIME ZONE` takes only a
- * literal, never a parameter, so the name is written into the statement:
- * only one Node knows as a zone, of letters, digits, `/`, `_`, `+`, and
- * `-`, so it can hold no quote and cannot end the literal.
+ * The zones a statement may name, by the name Node resolves each to: its
+ * own list (`Intl.supportedValuesOf`), and UTC. A zone's name is written
+ * into a statement as a word Novi holds, as `date_trunc`'s unit is, never
+ * as the text that was supplied.
  */
-function zoneName(name: string): Sql {
-  if (!/^[A-Za-z][A-Za-z0-9_+/-]{0,63}$/.test(name) || !knownZone(name)) {
-    throw new NoviError("invalid-query", `"${name}" is not a time zone InfluxDB can use.`);
+let zoneNames: ReadonlyMap<string, string> | undefined;
+
+/** The name of the zone `name` stands for, from `zoneNames`, or undefined where Node knows none. */
+function listedZone(name: string): string | undefined {
+  zoneNames ??= new Map([...Intl.supportedValuesOf("timeZone"), "UTC"].map((zone) => [zone, zone]));
+  let resolved: string;
+  try {
+    resolved = new Intl.DateTimeFormat("en-US", { timeZone: name }).resolvedOptions().timeZone;
+  } catch {
+    return undefined;
   }
-  return raw(`'${name}'`);
+  return zoneNames.get(resolved);
 }
 
-const zones = new Map<string, boolean>();
-
-/** Whether Node knows `name` as a zone. */
-function knownZone(name: string): boolean {
-  let known = zones.get(name);
-  if (known === undefined) {
-    try {
-      new Intl.DateTimeFormat("en-US", { timeZone: name });
-      known = true;
-    } catch {
-      known = false;
-    }
-    zones.set(name, known);
+/**
+ * The type of a timestamp of milliseconds in a zone, as SQL text. The type
+ * `arrow_cast` takes must be a literal, never a parameter (nor does
+ * `AT TIME ZONE` or `from_unixtime` take one), so the zone's name is
+ * written into the statement: the name from Node's list that `name`
+ * resolves to (`listedZone`), checked again to be of letters, digits, `/`,
+ * `_`, `+`, and `-`, so it can hold no quote and cannot end the literal or
+ * the name inside it.
+ */
+function zoneType(name: string): Sql {
+  const listed = listedZone(name);
+  if (listed === undefined || !/^[A-Za-z][A-Za-z0-9_+/-]{0,63}$/.test(listed)) {
+    throw new NoviError(
+      "invalid-query",
+      "That is not a time zone InfluxDB can use. Choose another.",
+    );
   }
-  return known;
+  return raw(`'Timestamp(ms, "${listed}")'`);
 }
 
-/** An instant (a `Timestamp` read on UTC) as the reading of `name`'s clock. */
+/** The type of every time Novi computes: a timestamp of milliseconds, without a zone. */
+const MILLISECONDS_TYPE = "'Timestamp(ms)'";
+const MILLISECONDS = raw(MILLISECONDS_TYPE);
+
+/** A time as `MILLISECONDS`. */
+const milliseconds = (value: Sql): Sql => sql`arrow_cast(${value}, ${MILLISECONDS})`;
+
+/** The first and last milliseconds a nanosecond timestamp holds whole, in epoch milliseconds. */
+const NANOSECONDS: readonly [number, number] = [-9_223_372_036_854, 9_223_372_036_854];
+
+/**
+ * The first instant InfluxDB's zones are not read on (epoch milliseconds,
+ * 2100-01-01 on UTC): its zone data (chrono-tz) holds each zone's rules
+ * through 2099 only, and from 2100 on reads a zone that changes its clocks
+ * as on standard time all year. Before it, every zone Node knows reads as
+ * core reads it, 1677 included.
+ */
+const ZONES_END = 4_102_444_800_000;
+
+/** `ZONES_END` as a timestamp on UTC, which an instant compared with it takes on. */
+const ZONES_END_UTC = raw(`arrow_cast(${ZONES_END}, 'Timestamp(ms, "UTC")')`);
+
+/**
+ * An instant (a `Timestamp` read on UTC) as the reading of `name`'s clock:
+ * missing from `ZONES_END` on, as on MariaDB past its range. The instant
+ * is kept below `ZONES_END` by `least`, which also marks it as one on UTC,
+ * then marked as one in the zone (which keeps the instant), and read on its
+ * clock in milliseconds. It is named once and nested as little as can be:
+ * a statement is parsed at most 50 levels deep, and a reading computed
+ * from readings nests this at each step. `AT TIME ZONE` would convert
+ * through nanoseconds, and fail past 1677 and 2262.
+ */
 function toLocal(instant: Sql, name: string): Sql {
   if (name === "UTC") return instant;
-  return sql`to_local_time(arrow_cast(${instant}, 'Timestamp(ns, "UTC")') AT TIME ZONE ${zoneName(name)})`;
+  const kept = sql`nullif(least(${instant}, ${ZONES_END_UTC}), ${ZONES_END_UTC})`;
+  return sql`to_local_time(arrow_cast(${kept}, ${zoneType(name)}))`;
 }
 
 /**
@@ -137,12 +182,28 @@ function toLocal(instant: Sql, name: string): Sql {
  * from a zone fails on a reading a clock change skips or shows twice.
  */
 function readWithOffsets(local: Sql, name: string): { first: Sql; second: Sql } {
+  // `local - (toLocal(moved) - moved)`, written left to right without the
+  // inner parentheses, and converted without `toLocal`'s check of
+  // `ZONES_END`, which `fromLocal` and `shownLocal` make of what they take
+  // from it: a statement is parsed at most 50 levels deep, and a reading
+  // computed from readings nests this at each step.
   const back = (shift: string) => {
-    const moved = sql`(${local} ${raw(shift)} INTERVAL '1 day')`;
-    return sql`(${local} - (${toLocal(moved, name)} - ${moved}))`;
+    const moved = sql`${local} ${raw(shift)} INTERVAL '1 day'`;
+    return sql`(${local} - ${anyLocal(moved, name)} + ${moved})`;
   };
   return { first: back("-"), second: back("+") };
 }
+
+/**
+ * `toLocal` without its check of `ZONES_END`, for a caller that checks
+ * what it takes from it: the reading chrono-tz gives, which from 2100 on
+ * may be wrong.
+ */
+const anyLocal = (instant: Sql, name: string): Sql =>
+  sql`to_local_time(arrow_cast(arrow_cast(${instant}, 'Timestamp(ms, "UTC")'), ${zoneType(name)}))`;
+
+/** `ZONES_END` as a timestamp without a zone, as every time Novi computes is. */
+const ZONES_END_LOCAL = milliseconds(raw(String(ZONES_END)));
 
 /**
  * A wall-clock time in `name` as an instant, by the rule of
@@ -151,12 +212,16 @@ function readWithOffsets(local: Sql, name: string): { first: Sql; second: Sql } 
  * they agree. When clocks go back, the first is the first of two instants
  * while it still shows the reading; when they go forward, a skipped
  * reading shows on neither, and the first has the offset before the
- * change.
+ * change. Missing from `ZONES_END` on, where the offset is not known.
  */
 function fromLocal(local: Sql, name: string): Sql {
   if (name === "UTC") return local;
   const { first, second } = readWithOffsets(local, name);
-  return sql`(CASE WHEN ${toLocal(first, name)} <> ${local} AND ${toLocal(second, name)} = ${local} THEN ${second} ELSE ${first} END)`;
+  // The second is taken only where `toLocal` shows the reading from it, so
+  // before `ZONES_END`; the first only before it, in a branch of its own,
+  // which nests no deeper. Whether the first shows the reading is asked
+  // without the check, since either answer then leads to one of the two.
+  return sql`(CASE WHEN ${anyLocal(first, name)} <> ${local} AND ${toLocal(second, name)} = ${local} THEN ${second} WHEN ${first} < ${ZONES_END_LOCAL} THEN ${first} END)`;
 }
 
 /**
@@ -182,14 +247,35 @@ const PARTS: Record<ClockPart, string> = {
   doy: "'doy'",
 };
 
-const TRUNC_UNITS: Record<Exclude<TimeUnit, "week">, string> = {
-  minute: "'minute'",
-  hour: "'hour'",
-  day: "'day'",
-  month: "'month'",
-  quarter: "'quarter'",
-  year: "'year'",
-};
+/**
+ * A time truncated to the start of its unit, in milliseconds at every
+ * instant: DataFusion's `date_trunc` and `date_bin` work in nanoseconds,
+ * and overflow past 1677 and 2262 (a reading of 1677-09-21 in New York is
+ * the 20th, before them). Minutes and hours floor the seconds since 1970
+ * (a double holds every millisecond of years 1 to 9999 exactly, and keeps
+ * a millisecond before a multiple apart from it); a day is the time's
+ * date; longer units build the date of their first day.
+ */
+function truncateTime(local: Sql, unit: Exclude<TimeUnit, "week">): Sql {
+  const part = (name: string) => sql`date_part(${raw(`'${name}'`)}, ${local})`;
+  switch (unit) {
+    case "minute":
+    case "hour": {
+      const seconds = unit === "minute" ? 60 : 3600;
+      return milliseconds(
+        sql`floor(${part("epoch")} / ${raw(String(seconds))}) * ${raw(String(seconds * 1000))}`,
+      );
+    }
+    case "day":
+      return milliseconds(sql`CAST(${local} AS DATE)`);
+    case "month":
+      return milliseconds(sql`make_date(${part("year")}, ${part("month")}, 1)`);
+    case "quarter":
+      return milliseconds(sql`make_date(${part("year")}, (${part("month")} - 1) / 3 * 3 + 1, 1)`);
+    case "year":
+      return milliseconds(sql`make_date(${part("year")}, 1, 1)`);
+  }
+}
 
 /**
  * An interval of `amount` whole `unit`s. DataFusion multiplies no interval
@@ -202,30 +288,89 @@ const interval = (amount: Sql, unit: "days" | "months" | "minutes"): Sql =>
 /** Whether text matches a pattern (Rust's `regex`, which reads `ISO_LOCAL` and the like as every engine does). */
 const matches = (text: Sql, pattern: string): Sql => sql`regexp_like(${text}, ${quoted(pattern)})`;
 
-/**
- * Years whose every instant a nanosecond timestamp holds: DataFusion's
- * timestamps reach from 1677-09-21 to 2262-04-11. Text naming a time
- * outside them is read as missing rather than failing the statement.
- */
-const TIMESTAMP_YEARS = "^(1(6[7-9][89]|[7-9][0-9]{2})|2([01][0-9]{2}|2[0-5][0-9]|26[01]))";
-
 /** A day and a time to the minute, then the end or an offset: text DataFusion reads only with seconds. */
 const NO_SECONDS = "^([0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2})($|[Zz+-])";
 
-/** The first and last instants a nanosecond timestamp holds, in epoch milliseconds. */
-const FIRST_INSTANT = -9_223_372_036_854;
-const LAST_INSTANT = 9_223_372_036_854;
+/**
+ * The instants DataFusion reads from text (years 1 to 9999 on UTC), both
+ * ends included, in epoch milliseconds: a time is bound as its text.
+ */
+const READABLE: readonly [number, number] = [-62_135_596_800_000, 253_402_300_799_999];
 
-/** Refuses a time to bind that a nanosecond timestamp cannot hold. */
-function checkInstant(epochMs: number): void {
-  if (!(epochMs >= FIRST_INSTANT && epochMs <= LAST_INSTANT)) {
+/** Refuses a time to bind outside `[from, to]` (epoch milliseconds), which `held` names. */
+function checkInstant(
+  epochMs: number,
+  [from, to]: readonly [number, number] = READABLE,
+  held = "from the year 1 to 9999",
+): void {
+  if (!(epochMs >= from && epochMs <= to)) {
     throw new NoviError(
       "invalid-query",
-      "InfluxDB holds times from 1677-09-21 to 2262-04-11 only. Use a time within that.",
-      { details: { reason: "time-out-of-range" } },
+      `InfluxDB reads times ${held} only. Use a time within that.`,
+      {
+        details: { reason: "time-out-of-range" },
+      },
     );
   }
 }
+
+/** Whole epoch milliseconds as a `MILLISECONDS`, missing outside `READABLE`. */
+const epochMilliseconds = (count: Sql): Sql =>
+  sql`(CASE WHEN ${count} >= ${raw(String(READABLE[0]))} AND ${count} <= ${raw(String(READABLE[1]))} THEN ${milliseconds(sql`CAST(${count} AS BIGINT)`)} END)`;
+
+/**
+ * Units of a stored timestamp in a millisecond, by its Arrow type
+ * (`Timestamp(ns)`, `Timestamp(Nanosecond, …)`): undefined for a type
+ * whose units are not finer than milliseconds, or not known.
+ */
+function unitsPerMillisecond(databaseType: string | undefined): bigint | undefined {
+  if (databaseType === undefined) return undefined;
+  if (/^Timestamp\((ns|Nanosecond)\b/.test(databaseType)) return 1_000_000n;
+  if (/^Timestamp\((µs|us|Microsecond)\b/.test(databaseType)) return 1_000n;
+  return undefined;
+}
+
+/**
+ * A stored timestamp finer than milliseconds cut to its millisecond, as a
+ * `MILLISECONDS`: its count of units divided by those in a millisecond,
+ * toward the past, in whole numbers, which holds at every instant it
+ * stores. DataFusion's `date_trunc` and its cast both go through
+ * nanoseconds, and give 2262 for the first millisecond of 1677 or truncate
+ * toward 1970.
+ */
+function cutToMillisecond(column: Sql, units: bigint): Sql {
+  const count = sql`CAST(${column} AS BIGINT)`;
+  const per = raw(String(units));
+  return milliseconds(sql`(${count} / ${per} - CASE WHEN ${count} % ${per} < 0 THEN 1 ELSE 0 END)`);
+}
+
+/** The largest and smallest counts of a 64-bit timestamp. */
+const COUNT_MAX = 2n ** 63n - 1n;
+const COUNT_MIN = -(2n ** 63n);
+
+/**
+ * `TimeDialect.storedInstant`: an instant as a constant of a stored
+ * timestamp finer than milliseconds, in its own units, so the column is
+ * compared without being converted (DataFusion converts a millisecond
+ * constant to nanoseconds, wrapping past 1677 and 2262); decided outright
+ * past every count it holds. Bound as text, a number past 2^53 being exact
+ * only as its digits.
+ */
+function storedInstant(at: number, databaseType: string | undefined): Sql | "before" | "after" {
+  const units = unitsPerMillisecond(databaseType);
+  if (units === undefined) return param(at, "instant");
+  const count = BigInt(Math.trunc(at)) * units;
+  if (count < COUNT_MIN) return "before";
+  if (count > COUNT_MAX) return "after";
+  const type = /^Timestamp\((µs|us|Microsecond)\b/.test(databaseType ?? "")
+    ? "Timestamp(us)"
+    : "Timestamp(ns)";
+  return storedConstant(count, type);
+}
+
+/** A count of a timestamp's units as a constant of `type`, bound as its digits. */
+const storedConstant = (count: bigint, type: string): Sql =>
+  sql`arrow_cast(CAST(${param(count.toString(), "text")} AS BIGINT), ${quoted(type)})`;
 
 /**
  * Lowercase one character to one, as the other engines do: DataFusion's
@@ -236,23 +381,22 @@ function checkInstant(epochMs: number): void {
 const lower = (text: Sql): Sql => sql`lower(replace(replace(${text}, 'İ', 'i'), 'Σ', 'σ'))`;
 
 /**
+ * The text that begins a stand-in in `upper`: a noncharacter, which has no
+ * case and joins no character before it into a grapheme cluster.
+ */
+const STAND_IN = "\uFDD0";
+
+/**
  * Letters whose full uppercase is several letters, which `UPPER` would
  * take apart, and the simple uppercase each has instead (itself, where it
- * has none). Generated from Node's tables, as `case.ts` builds its own.
+ * has none), from the shared tables (`case.ts`); and, for each, a stand-in:
+ * `STAND_IN` followed by a combining mark, one grapheme cluster that
+ * `TRANSLATE` replaces whole and `UPPER` leaves alone. U+0345 has an
+ * uppercase and is not one of the marks.
  */
 const UPPER_HELD = (() => {
-  const simple = new Map<string, string>([
-    ["ß", "ẞ"],
-    ["ᾳ", "ᾼ"],
-    ["ῃ", "ῌ"],
-    ["ῳ", "ῼ"],
-    ...[0x1f80, 0x1f90, 0x1fa0].flatMap((start) =>
-      Array.from({ length: 8 }, (_, index): [string, string] => [
-        String.fromCodePoint(start + index),
-        String.fromCodePoint(start + 8 + index),
-      ]),
-    ),
-  ]);
+  const table = upperTable();
+  const simple = new Map([...table.from].map((char, index) => [char, [...table.to][index]]));
   const held: string[] = [];
   const shown: string[] = [];
   for (let code = 0; code < 0x20000; code++) {
@@ -262,56 +406,74 @@ const UPPER_HELD = (() => {
     held.push(char);
     shown.push(simple.get(char) ?? char);
   }
-  // Each held letter becomes a noncharacter followed by a combining mark,
-  // one grapheme cluster that `TRANSLATE` replaces whole and `UPPER` leaves
-  // alone, then its simple uppercase. U+0345 has an uppercase and is skipped.
   const marks = Array.from({ length: 0x70 }, (_, index) => 0x300 + index).filter(
     (code) => code !== 0x345,
   );
-  const stand = held.map((_, index) => `﷐${String.fromCodePoint(marks[index] as number)}`);
+  const stand = held.map(
+    (_, index) => `${STAND_IN}${String.fromCodePoint(marks[index] as number)}`,
+  );
   return { held: held.join(""), stand: stand.join(""), shown: shown.join("") };
 })();
 
 /**
- * Uppercase one character to one: Unicode's simple uppercase mapping. The
- * letters whose full uppercase is several (`ß`, Greek letters with a
- * subscript iota, ligatures) are set aside before `UPPER` and given their
- * simple uppercase after it.
+ * Uppercase one character to one: Unicode's simple uppercase mapping
+ * (`case.ts`). DataFusion's `UPPER` gives the full one, which makes `ß`,
+ * Greek letters with a subscript iota, and ligatures several letters, so
+ * those are set aside before it and given their simple uppercase after.
+ * `TRANSLATE` replaces grapheme clusters, not characters, so each such
+ * letter is first fenced off as a cluster of its own, between two
+ * `STAND_IN` `1`s; and `STAND_IN` in the text itself is first written
+ * `STAND_IN` `0`, so no stored text is ever read as a stand-in or a fence.
  */
-const upper = (text: Sql): Sql =>
-  sql`translate(upper(translate(${text}, ${quoted(UPPER_HELD.held)}, ${quoted(UPPER_HELD.stand)})), ${quoted(UPPER_HELD.stand)}, ${quoted(UPPER_HELD.shown)})`;
-
-/** The folding table without U+0345, a combining mark `TRANSLATE` would join to the letter before it. */
-const FOLDED = (() => {
-  const from = [...FOLD_FROM];
-  const to = [...FOLD_TO];
-  const at = from.indexOf("ͅ");
-  from.splice(at, 1);
-  to.splice(at, 1);
-  return { from: from.join(""), to: to.join("") };
-})();
-
-/**
- * Unicode simple case folding (see `FOLD_FROM`): `İ` kept, the rest
- * lowered, the folding's own letters replaced, and U+0345, a combining
- * mark, replaced by code point.
- */
-function fold(text: Sql): Sql {
-  const kept = sql`replace(${text}, ${quoted(FOLD_KEEP.from)}, ${quoted(FOLD_KEEP.to)})`;
-  return sql`replace(translate(${lower(kept)}, ${quoted(FOLDED.from)}, ${quoted(FOLDED.to)}), ${quoted("ͅ")}, 'ι')`;
+function upper(text: Sql): Sql {
+  const escaped = sql`replace(${text}, ${quoted(STAND_IN)}, ${quoted(`${STAND_IN}0`)})`;
+  const fenced = sql`regexp_replace(${escaped}, ${quoted(`([${UPPER_HELD.held}])`)}, ${quoted(`${STAND_IN}1$1${STAND_IN}1`)}, 'g')`;
+  const standing = sql`translate(${fenced}, ${quoted(UPPER_HELD.held)}, ${quoted(UPPER_HELD.stand)})`;
+  const shown = sql`translate(upper(${standing}), ${quoted(UPPER_HELD.stand)}, ${quoted(UPPER_HELD.shown)})`;
+  const unfenced = sql`replace(${shown}, ${quoted(`${STAND_IN}1`)}, '')`;
+  return sql`replace(${unfenced}, ${quoted(`${STAND_IN}0`)}, ${quoted(STAND_IN)})`;
 }
 
-/** Whether `text` holds `needle` where asked; no pattern is involved, so `%` and `_` are themselves. */
+/**
+ * Text as a regular expression that matches it exactly (Rust's `regex`,
+ * which `regexp_like` runs): backslashes, `[`, and `^` escaped by literal
+ * replacement, and the other characters a pattern gives a meaning to
+ * written as a class of themselves, since DataFusion reads a backslash in
+ * `regexp_replace`'s replacement as a group's number.
+ */
+function literalPattern(text: Sql): Sql {
+  // In this order: a class written here holds no character escaped before it.
+  const slashes = sql`replace(${text}, ${quoted("\\")}, ${quoted("\\\\")})`;
+  const escaped = sql`replace(replace(${slashes}, '[', ${quoted("\\[")}), '^', ${quoted("\\^")})`;
+  return sql`regexp_replace(${escaped}, ${quoted(String.raw`([.+*?()|{}$\]])`)}, ${quoted("[$1]")}, 'g')`;
+}
+
+/**
+ * Whether `text` holds `needle` where asked. Matching that ignores case is
+ * one regular expression of the needle's text, bound like any value:
+ * Rust's `regex` matches without case by Unicode's simple case folding,
+ * one character at a time, as R6 asks (checked against the shared tables
+ * for every character with a case). Matching with case takes no pattern,
+ * so `%` and `_` are themselves.
+ */
 function textMatch(text: Sql, needle: Compiled, where: TextMatch, caseSensitive: boolean): Sql {
-  const haystack = caseSensitive ? text : fold(text);
-  const pattern = caseSensitive ? needle.sql : fold(needle.sql);
+  if (!caseSensitive) {
+    const pattern = literalPattern(needle.sql);
+    const anchored =
+      where === "starts"
+        ? sql`'(?i)^' || ${pattern}`
+        : where === "ends"
+          ? sql`'(?i)' || ${pattern} || '$'`
+          : sql`'(?i)' || ${pattern}`;
+    return sql`regexp_like(${text}, ${anchored})`;
+  }
   switch (where) {
     case "contains":
-      return sql`(strpos(${haystack}, ${pattern}) > 0)`;
+      return sql`(strpos(${text}, ${needle.sql}) > 0)`;
     case "starts":
-      return sql`starts_with(${haystack}, ${pattern})`;
+      return sql`starts_with(${text}, ${needle.sql})`;
     case "ends":
-      return sql`ends_with(${haystack}, ${pattern})`;
+      return sql`ends_with(${text}, ${needle.sql})`;
   }
 }
 
@@ -632,7 +794,7 @@ function finiteDouble(column: Sql): StoredRead {
 
 /** Whether a type holds instants finer than milliseconds (InfluxDB's `time` holds nanoseconds). */
 const finerThanMilliseconds = (databaseType: string): boolean =>
-  /^Timestamp\((ns|µs|us|Nanosecond|Microsecond)\b/.test(databaseType);
+  unitsPerMillisecond(databaseType) !== undefined;
 
 /** InfluxDB's error, by its message (the HTTP API sends no code), as a Novi error. */
 function mapError(error: unknown): NoviError {
@@ -653,6 +815,15 @@ function mapError(error: unknown): NoviError {
     return new NoviError(
       "query-failed",
       "InfluxDB ran out of the memory it gives one query. Narrow the question with filters, or group it into fewer rows.",
+      { cause: error },
+    );
+  }
+  // InfluxDB 3 refuses a statement whose conditions on `time` leave no time,
+  // rather than answer it with no rows.
+  if (/did not produce a valid set of boundaries/i.test(message)) {
+    return new NoviError(
+      "query-failed",
+      "InfluxDB cannot run a question whose filters on time leave no time at all, such as from one day to an earlier one. Check the question's time filters.",
       { cause: error },
     );
   }
@@ -684,10 +855,17 @@ export const influxdb: Dialect = {
         exact: "DECIMAL(38, 0)",
         boolean: "BOOLEAN",
         date: "DATE",
-        local: "TIMESTAMP",
-        instant: "TIMESTAMP",
+        local: "VARCHAR",
+        instant: "VARCHAR",
       };
-      return { text: `CAST(${placeholder} AS ${types[type]})`, value: null };
+      const typed = `CAST(${placeholder} AS ${types[type]})`;
+      return {
+        text:
+          type === "local" || type === "instant"
+            ? `arrow_cast(${typed}, ${MILLISECONDS_TYPE})`
+            : typed,
+        value: null,
+      };
     }
     switch (type) {
       case "text":
@@ -719,15 +897,22 @@ export const influxdb: Dialect = {
         return { text: `CAST(${placeholder} AS BOOLEAN)`, value };
       case "date":
         return { text: `CAST(${placeholder} AS DATE)`, value };
+      // A time as its text, read as milliseconds (`MILLISECONDS`).
       case "local": {
         const text = String(value);
         checkInstant(Date.parse(`${text.slice(0, 19)}Z`));
-        return { text: `CAST(${placeholder} AS TIMESTAMP)`, value: text };
+        return {
+          text: `arrow_cast(CAST(${placeholder} AS VARCHAR), ${MILLISECONDS_TYPE})`,
+          value: text,
+        };
       }
       case "instant": {
         const epoch = Number(value);
         checkInstant(epoch);
-        return { text: `CAST(${placeholder} AS TIMESTAMP)`, value: formatLocal(epoch, "UTC") };
+        return {
+          text: `arrow_cast(CAST(${placeholder} AS VARCHAR), ${MILLISECONDS_TYPE})`,
+          value: formatLocal(epoch, "UTC"),
+        };
       }
     }
   },
@@ -738,9 +923,9 @@ export const influxdb: Dialect = {
       // administrator marked as a time is read as that time.
       switch (storage) {
         case "instant":
-          return { sql: sql`CAST(${column} AS TIMESTAMP)`, time: "instant" };
+          return { sql: milliseconds(column), time: "instant" };
         case "local":
-          return { sql: sql`CAST(${column} AS TIMESTAMP)`, time: "source-local" };
+          return { sql: milliseconds(column), time: "source-local" };
         case "date":
           return { sql: sql`CAST(${column} AS DATE)`, time: "date" };
         case "iso-text": {
@@ -754,27 +939,27 @@ export const influxdb: Dialect = {
           }
           // Seconds added where the text has none, which DataFusion's cast
           // requires, and the fraction cut to milliseconds, the precision
-          // Novi carries; the cast reads `Z` and an offset as that instant.
+          // Novi carries; the cast reads `Z` and an offset as that instant,
+          // at every time the grammar's text names, years 1 to 9999 with an
+          // offset carrying one past either end.
           const seconds = sql`regexp_replace(${column}, ${quoted(NO_SECONDS)}, '\\1:00\\2')`;
-          const cut = sql`regexp_replace(${seconds}, ${quoted(PAST_MILLISECONDS)}, '\\1')`;
-          const reading = fromLocal(sql`CAST(${cut} AS TIMESTAMP)`, context.sourceZone);
-          const held = matches(column, TIMESTAMP_YEARS);
+          const time = milliseconds(
+            sql`regexp_replace(${seconds}, ${quoted(PAST_MILLISECONDS)}, '\\1')`,
+          );
+          const reading = fromLocal(time, context.sourceZone);
           return {
-            sql: sql`(CASE WHEN NOT ${held} THEN NULL WHEN ${zoned} THEN CAST(${cut} AS TIMESTAMP) WHEN ${local} THEN ${reading} END)`,
+            sql: sql`(CASE WHEN ${zoned} THEN ${time} WHEN ${local} THEN ${reading} END)`,
             time: "instant",
           };
         }
         case "epoch-seconds":
-          // Seconds, with their fraction, as nanoseconds, where a timestamp holds them.
+          // Seconds, with their fraction cut to the millisecond, where a time is read (`READABLE`).
           return {
-            sql: sql`(CASE WHEN abs(${column}) < 9223372036 THEN arrow_cast(CAST(floor(CAST(${column} AS DOUBLE) * 1000) AS BIGINT) * 1000000, 'Timestamp(ns)') END)`,
+            sql: epochMilliseconds(sql`floor(CAST(${column} AS DOUBLE) * 1000)`),
             time: "instant",
           };
         case "epoch-ms":
-          return {
-            sql: sql`(CASE WHEN abs(${column}) < 9223372036854 THEN arrow_cast(CAST(floor(${column}) AS BIGINT) * 1000000, 'Timestamp(ns)') END)`,
-            time: "instant",
-          };
+          return { sql: epochMilliseconds(sql`floor(${column})`), time: "instant" };
       }
     },
     // Not `local`: a wall-clock column near a clock change is compared
@@ -782,22 +967,41 @@ export const influxdb: Dialect = {
     // wall-clock time is not. InfluxDB's tables hold no wall-clock column.
     ordered: new Set(["instant", "date", "epoch-seconds", "epoch-ms"]),
     finerThanMilliseconds,
+    storedInstant,
+    // Every instant stored converts up to `ZONES_END`; `fromLocal` reads a
+    // day either side of a reading, so the span sure to be read in full
+    // ends two days before it.
+    // Zone data is the same on every server, so the range is exact; no zone
+    // changes its clocks in the days around 2100-01-01, so a reading read
+    // a day either side converts right up to it.
+    zoneRange: {
+      surely: [Number.NEGATIVE_INFINITY, ZONES_END - 1],
+      exact: true,
+      from: storedConstant(-(2n ** 63n), "Timestamp(ns)"),
+      to: storedConstant(BigInt(ZONES_END) * 1_000_000n, "Timestamp(ns)"),
+      // No reading is earlier than the first instant stored: a column of
+      // readings is a nanosecond timestamp too.
+      readings: (name) => ({
+        from: storedConstant(-(2n ** 63n), "Timestamp(ns)"),
+        to: sql`(${toLocal(milliseconds(raw(String(ZONES_END - 1))), name)} + INTERVAL '1 millisecond')`,
+      }),
+    },
     toLocal,
     fromLocal,
     shownLocal,
-    dateToLocal: (date) => sql`CAST(${date} AS TIMESTAMP)`,
+    dateToLocal: (date) => milliseconds(date),
     localToDate: (local) => sql`CAST(${local} AS DATE)`,
     truncate(local, unit, weekStart) {
-      if (unit !== "week") return sql`date_trunc(${word(TRUNC_UNITS, unit)}, ${local})`;
+      if (unit !== "week") return truncateTime(local, unit);
       const back = sql`((date_part('dow', ${local}) + 7 - ${weekStart}) % 7)`;
-      return sql`(date_trunc('day', ${local}) - ${interval(back, "days")})`;
+      return sql`(${truncateTime(local, "day")} - ${interval(back, "days")})`;
     },
     part: (local, part) => sql`CAST(date_part(${word(PARTS, part)}, ${local}) AS BIGINT)`,
     addLocal: (local, amount, unit) =>
       sql`(${local} + ${interval(amount, unit === "day" ? "days" : "months")})`,
     addMinutes: (instant, minutes) => sql`(${instant} + ${interval(minutes, "minutes")})`,
     epochSeconds: (value) => sql`date_part('epoch', ${value})`,
-    now: () => raw("now()"),
+    now: () => milliseconds(raw("now()")),
     // An instant goes as the timestamp it is, which the driver reads on
     // UTC; a wall-clock reading as its text, which carries no zone.
     output: (value, time) =>
@@ -807,16 +1011,12 @@ export const influxdb: Dialect = {
   orderByInputs: "subquery",
   storedRead: (column, stored) => {
     if (stored.baseType === "float") return finiteDouble(column);
-    if (
-      stored.baseType === "datetime" &&
-      stored.databaseType !== undefined &&
-      finerThanMilliseconds(stored.databaseType)
-    ) {
-      // Cut to the millisecond, as it is shown: a group, a sort, or the
-      // smallest is the time a person sees, and a filter on a time shown
-      // compares the stored column with the millisecond it stands for.
-      return { sql: sql`date_trunc('millisecond', ${column})`, column };
-    }
+    const units =
+      stored.baseType === "datetime" ? unitsPerMillisecond(stored.databaseType) : undefined;
+    // Cut to the millisecond, as it is shown: a group, a sort, or the
+    // smallest is the time a person sees, and a filter on a time shown
+    // compares the stored column with the millisecond it stands for.
+    if (units !== undefined) return { sql: cutToMillisecond(column, units), column };
     return undefined;
   },
   finite,
@@ -847,6 +1047,8 @@ export const influxdb: Dialect = {
   limit: limitClause,
   mapError,
   syntax: {
+    optionalClauses: true,
+    tagKinds: ["value", "field-filter"],
     strings: [{ quote: "'", backslash: false }],
     escapeStrings: true,
     dollarQuotes: true,
@@ -861,9 +1063,10 @@ export const influxdb: Dialect = {
   nativeTime: (databaseType) => (/^Timestamp/.test(databaseType) ? "instant" : "source-local"),
 };
 
-/** The largest and smallest whole numbers InfluxQL reads exactly: its integers have 64 bits. */
-const INT64_MAX = 2n ** 63n - 1n;
+/** The smallest whole number InfluxQL takes as a parameter: a signed 64-bit one. */
 const INT64_MIN = -(2n ** 63n);
+/** The largest whole number InfluxQL's endpoint takes as a parameter: an unsigned 64-bit one. */
+const UINT64_MAX = 2n ** 64n - 1n;
 
 /**
  * A value as InfluxQL takes it, as a named parameter: text, a 64-bit
@@ -897,17 +1100,22 @@ function influxqlValue(
       const text = String(value).trim();
       if (/^[-+]?\d+$/.test(text)) {
         const whole = BigInt(text);
-        if (whole >= INT64_MIN && whole <= INT64_MAX) return whole.toString();
+        if (whole >= INT64_MIN && whole <= UINT64_MAX) return whole.toString();
       }
-      throw numberOutOfRange("InfluxQL", text, "64-bit whole numbers and doubles");
+      throw numberOutOfRange(
+        "InfluxQL",
+        text,
+        "whole numbers from -9223372036854775808 to 18446744073709551615, and doubles",
+      );
     }
     case "boolean":
       return value === true || value === "true";
     case "date":
       return String(value);
     case "instant": {
+      // InfluxQL compares a time with its nanosecond `time`.
       const epoch = Number(value);
-      checkInstant(epoch);
+      checkInstant(epoch, NANOSECONDS, "from 1677-09-21 to 2262-04-11");
       return new Date(epoch).toISOString();
     }
     default:
@@ -917,6 +1125,17 @@ function influxqlValue(
       );
   }
 }
+
+/**
+ * Where InfluxQL's grammar lets an operand, and so a regular expression,
+ * begin: after the words that start a list of fields, measurements,
+ * dimensions, or a condition, and after `(`, `,`, the `.` of a qualified
+ * measurement, and every operator.
+ */
+const INFLUXQL_REGEXES = {
+  afterWords: ["SELECT", "FROM", "WHERE", "BY", "AND", "OR"],
+  afterSigns: ["(", ",", ".", "=", "<", ">", "=~", "!~", "+", "-", "*", "/", "%", "&", "|", "^"],
+};
 
 /**
  * InfluxQL, InfluxDB's own query language, as a language its questions may
@@ -930,6 +1149,9 @@ export const influxql: NativeLanguage = {
   id: "influxql",
   displayName: "InfluxQL",
   syntax: {
+    optionalClauses: true,
+    // Values only: a field filter is a condition a dialect writes, and InfluxQL has none.
+    tagKinds: ["value"],
     strings: [{ quote: "'", backslash: true }],
     escapeStrings: false,
     dollarQuotes: false,
@@ -938,7 +1160,9 @@ export const influxql: NativeLanguage = {
     dashCommentNeedsSpace: false,
     hashComments: false,
     nestedBlockComments: false,
-    regexes: true,
+    // A regular expression is an operand (`unary_expr`) and a measurement's
+    // name in InfluxQL's grammar, so one begins wherever an operand may.
+    regexes: INFLUXQL_REGEXES,
     placeholders: { question: false, dollarNumber: true, named: ["$"] },
   },
   target: {

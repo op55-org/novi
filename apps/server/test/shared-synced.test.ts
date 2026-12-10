@@ -165,6 +165,7 @@ async function withLedger(options: {
   const native = (text: string): Query => ({
     type: "native",
     version: 1,
+    language: "sql",
     datasourceId: source.id,
     text,
     tags: [],
