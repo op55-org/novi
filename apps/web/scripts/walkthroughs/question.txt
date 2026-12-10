@@ -44,7 +44,7 @@
   wait=600
   shot=09-the-question
   # See the answer change: the picker beside it, settings in a panel, the table.
-  click=role=button[name=/^Visualization:/]
+  click=role=button[name=/^Chart type:/]
   expect=css=.question-result__panel--picker
   shot=10-picker
   click=role=button[name="Settings"]

@@ -1,0 +1,86 @@
+import type { QueryColumn, ResultSet, ToolColumn } from "@novi/core";
+import type { ResolvedQuery } from "@novi/query";
+import { type SentencePart, sentenceOf } from "@novi/query";
+
+/**
+ * Pieces of tools' answers: columns as tools describe them, rows read out
+ * of a result within a bound, sentences as text, and links into the app.
+ */
+
+/**
+ * The most bytes the rows of one answer take, as JSON. A result past it is
+ * cut at the row that would pass it, and the answer says so; together
+ * with the row limit, no answer is large.
+ */
+export const ROW_BYTES_PER_CALL = 64 * 1024;
+
+/** A column as tools describe it. */
+export function toolColumn(column: QueryColumn): ToolColumn {
+  return {
+    name: column.name,
+    displayName: column.displayName,
+    baseType: column.baseType,
+    semanticType: column.semanticType ?? null,
+  };
+}
+
+type Cell = string | number | boolean | null;
+
+/** One cell of a result: times as ISO 8601 text, a dictionary's codes as their text. */
+function cell(result: ResultSet, column: number, row: number): Cell {
+  const data = result.data[column];
+  const encoding = result.columns[column]?.encoding;
+  if (data === undefined) return null;
+  if (!Array.isArray(data)) {
+    const code = data.codes[row];
+    return code === undefined || code < 0 ? null : (data.dictionary[code] ?? null);
+  }
+  const value = data[row] ?? null;
+  if (encoding === "epoch-ms" && typeof value === "number") {
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? null : date.toISOString();
+  }
+  return value;
+}
+
+/**
+ * The rows of a result as arrays, in its columns' order, up to `maxRows`
+ * and `maxBytes` of JSON. Says whether any were left out here.
+ */
+export function rowsWithin(
+  result: ResultSet,
+  maxRows: number,
+  maxBytes: number = ROW_BYTES_PER_CALL,
+): { rows: Cell[][]; bytes: number; cut: boolean } {
+  const rows: Cell[][] = [];
+  let bytes = 2;
+  for (let r = 0; r < result.rowCount; r++) {
+    if (rows.length >= maxRows) return { rows, bytes, cut: true };
+    const row = result.columns.map((_, c) => cell(result, c, r));
+    const size = Buffer.byteLength(JSON.stringify(row), "utf8") + 1;
+    if (bytes + size > maxBytes) return { rows, bytes, cut: true };
+    rows.push(row);
+    bytes += size;
+  }
+  return { rows, bytes, cut: false };
+}
+
+/** A sentence as one line of text. */
+export function sentenceText(parts: readonly SentencePart[]): string {
+  return parts
+    .map((part) => part.text)
+    .join(" ")
+    .replace(/\s+,/g, ",")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** What a resolved query asks, as one line of text. */
+export function resolvedSentence(resolved: ResolvedQuery): string {
+  return sentenceText(sentenceOf(resolved));
+}
+
+/** A link into the app at `path`, on the site people open. */
+export function appLink(site: string, path: string): string {
+  return new URL(path, site).toString();
+}

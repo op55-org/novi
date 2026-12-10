@@ -19,12 +19,22 @@ import {
 import { memo, type ReactNode, useCallback, useState, useSyncExternalStore } from "react";
 import { formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
-import { Button, EmptyState, IconButton, type MenuEntry, NoAccess } from "../../../ui/index.ts";
+import {
+  Button,
+  EmptyState,
+  errorMessage,
+  IconButton,
+  type MenuEntry,
+  NoAccess,
+  useToast,
+} from "../../../ui/index.ts";
 import { DOWNLOAD_ROWS, RunStatus } from "../../runs/index.ts";
 import {
+  pictureEntries,
   useVisualizationRegistry,
   Visualization,
   type VisualizationClickEvent,
+  type VisualizationPicture,
   type VisualizationRun,
 } from "../../visualization/index.ts";
 import { useDashboard } from "../context.ts";
@@ -142,6 +152,9 @@ export const QuestionCard = memo(function QuestionCard({
   const navigate = useNavigate();
   const [table, setTable] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  // The drawing on screen as a picture, while it can be one.
+  const [picture, setPicture] = useState<VisualizationPicture | null>(null);
+  const toast = useToast();
   const state = useSyncExternalStore(
     useCallback((listener: () => void) => runner.subscribe(card.id, listener), [runner, card.id]),
     () => runner.snapshot(card.id),
@@ -251,6 +264,16 @@ export const QuestionCard = memo(function QuestionCard({
         },
       );
     }
+    // A picture of what the card draws, while that answers the card as the page shows it.
+    menu.push(
+      ...pictureEntries(outOfDate ? null : picture, (error) =>
+        toast({
+          title: t("Novi could not make the picture"),
+          description: errorMessage(error),
+          tone: "error",
+        }),
+      ),
+    );
   } else {
     menu.push(
       { label: t("Change title"), icon: <Pencil aria-hidden />, onSelect: () => setRenaming(true) },
@@ -349,6 +372,7 @@ export const QuestionCard = memo(function QuestionCard({
         run={run}
         type={type}
         settings={visualization.settings}
+        version={visualization.version}
         showTable={table}
         label={title}
         onClick={editing || outOfDate ? undefined : onClick}
@@ -356,6 +380,7 @@ export const QuestionCard = memo(function QuestionCard({
         onDownload={saved && !editing && !outOfDate ? onDownload : undefined}
         onEditSettings={editing ? () => actions.openVisualization(card.id) : undefined}
         emptyDescription={filtered || undefined}
+        onPicture={setPicture}
       />
     );
   }

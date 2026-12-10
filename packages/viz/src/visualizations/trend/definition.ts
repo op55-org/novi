@@ -5,6 +5,7 @@ import {
   type VisualizationDefinition,
   type VisualizationImplementation,
 } from "../../contracts.ts";
+import { shopExample } from "../../examples.ts";
 import { type ResultStats, statsOf } from "../../stats.ts";
 import { fit, misfit, shapeOf } from "../../suitability.ts";
 
@@ -47,4 +48,5 @@ export const trend: VisualizationDefinition = {
   suitability: fits,
   load: async () =>
     (await import("./implementation.ts")).implementation as VisualizationImplementation,
+  example: shopExample((shop) => shop.revenueTrend(), "Revenue by month"),
 };

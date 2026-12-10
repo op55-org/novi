@@ -209,13 +209,15 @@ describe("what a card's answer offers", () => {
     ).toBe(false);
   });
 
-  it("offers no download of an answer that is out of date", async () => {
+  it("offers no download or picture of an answer that is out of date", async () => {
     const api = shop();
     openDashboard(api);
     await figureOf("Orders by status");
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Options for Orders by status" }));
     expect(await screen.findByRole("menuitem", { name: "CSV" })).toBeDefined();
+    expect(screen.getByRole("menuitem", { name: "SVG" })).toBeDefined();
+    expect(screen.getByRole("menuitem", { name: "PNG" })).toBeDefined();
     await user.keyboard("{Escape}");
 
     // The question changed and the dashboard is not read again yet: the answer, for revision 2,
@@ -231,8 +233,41 @@ describe("what a card's answer offers", () => {
     await screen.findByRole("menuitem", { name: "Open the question" });
     expect(screen.queryByRole("menuitem", { name: "CSV" })).toBeNull();
     expect(screen.queryByRole("menuitem", { name: "JSON lines" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "SVG" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "PNG" })).toBeNull();
     api.readsGate.release();
     api.questionReadsGate.release();
+  });
+});
+
+describe("a picture of a card's chart", () => {
+  useBoxes(1200, 800);
+
+  it("is saved under the card's title, made in the browser", async () => {
+    URL.createObjectURL = vi.fn(() => "blob:novi");
+    URL.revokeObjectURL = vi.fn();
+    const saved: string[] = [];
+    const clicked = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      saved.push(this.download);
+    });
+    try {
+      const api = shop();
+      openDashboard(api);
+      await figureOf("Orders by status");
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: "Options for Orders by status" }));
+      const menu = await screen.findByRole("menu");
+      expect(within(menu).getByText("Picture of the chart")).toBeDefined();
+      await user.click(within(menu).getByRole("menuitem", { name: "SVG" }));
+      await waitFor(() => expect(saved).toEqual(["Orders by status.svg"]));
+      const file = vi.mocked(URL.createObjectURL).mock.calls.at(-1)?.[0];
+      expect(file instanceof Blob ? file.type : undefined).toBe("image/svg+xml");
+      expect(api.callsTo("POST", /download$/)).toEqual([]);
+    } finally {
+      clicked.mockRestore();
+    }
   });
 });
 

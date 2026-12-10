@@ -99,6 +99,35 @@ export function staticTheme(mode: "light" | "dark"): ThemeSpec {
   };
 }
 
+/**
+ * Novi's colors for a picture of a drawing in one mode (`drawPicture`):
+ * its surface, text, quieter text, a well behind a bar, lines, and good
+ * and bad news, as `tokens.css` sets them.
+ */
+export function pictureColors(mode: "light" | "dark"): {
+  card: string;
+  ink: string;
+  muted: string;
+  well: string;
+  line: string;
+  good: string;
+  bad: string;
+} {
+  const colors = NOVI[mode];
+  return {
+    card: colors.card,
+    ink: colors.ink,
+    muted: colors.ink2,
+    well: mode === "light" ? "#e9edec" : "#1b2e35",
+    line: colors.line,
+    good: mode === "light" ? "#1f7a4d" : "#6fd3a0",
+    bad: mode === "light" ? "#b3261e" : "#ff8a80",
+  };
+}
+
+/** The font of output without a page, as CSS `font-family`. */
+export const STATIC_FONT = FONT;
+
 /** The theme for an appearance: the page's for `auto`, else the static one. */
 export function themeFor(appearance: Appearance): ThemeSpec {
   return appearance === "auto" ? hercegTheme() : staticTheme(appearance);

@@ -51,6 +51,7 @@ import type { QuestionRow } from "../content/items.ts";
 import type { PoolLease } from "../datasources/connections.ts";
 import { dataSources, queryExecutions, questions } from "../db/schema.ts";
 import { queryLanguage } from "../engines.ts";
+import { invocationRecord } from "../identity/invocation.ts";
 import type { Subject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
 import { type GraphAccess, inspectAccess, requireAccess, requireFound } from "./authorize.ts";
@@ -264,6 +265,8 @@ export interface RunContext {
   /** Whether the run's record is written: a final read reported later updates it. */
   recorded: boolean;
   error: NoviError | null;
+  /** A check (`checkOnly`): it compiles its statement and runs nothing. */
+  checking?: boolean;
 }
 
 type PhaseName =
@@ -401,6 +404,22 @@ export async function compileOnly(
     await runPhases(context, "resolve", "compile");
     const statement = need(context.statement, "compile");
     return { text: statement.request.text, params: statement.request.params };
+  } catch (error) {
+    throw await publicError(context, error);
+  }
+}
+
+/**
+ * Checks a query as running it would, and runs nothing: every phase up to
+ * `compile` (its authorization, row policies, and hooks to `afterCompile`
+ * included), so a refusal the compiler makes for the engine is told before
+ * anything runs. The statement is not given out, and nothing is recorded.
+ */
+export async function checkOnly(env: RunEnvironment, spec: RunSpec): Promise<SourceGraph> {
+  const context: RunContext = { ...newContext(env, spec), checking: true };
+  try {
+    await runPhases(context, "load", "compile");
+    return need(context.graph, "resolve");
   } catch (error) {
     throw await publicError(context, error);
   }
@@ -727,6 +746,9 @@ function invalidQuery(graph: SourceGraph, bound: Bound): NoviError | null {
 
 async function prepare(context: RunContext): Promise<void> {
   const { env, spec } = context;
+  // Everything prepared here is run, but for a check, which compiles and runs nothing: an agent
+  // reads rows only when its person allowed it.
+  if (!context.checking) env.scope.checker.requireRows();
   const access = need(context.access, "authorize");
   const graph = need(context.graph, "resolve");
   const bound = need(context.bound, "load");
@@ -1512,6 +1534,7 @@ async function record(context: RunContext): Promise<void> {
       cacheHit: context.cacheHit,
       errorCode: context.error?.code ?? null,
       ...readTotals(read),
+      ...invocationRecord(subject.type === "user" ? subject.invocation : null),
     });
     context.recorded = true;
     // Totals reported while the record was written.

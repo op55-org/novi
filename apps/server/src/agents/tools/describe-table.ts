@@ -1,0 +1,89 @@
+import { describeTableInput, describeTableOutput } from "@novi/core";
+import { eq } from "drizzle-orm";
+import { tableWithFields } from "../../datasources/metadata.ts";
+import { dataSources } from "../../db/schema.ts";
+import { defineTool } from "../registry.ts";
+
+/** One table: its fields with their types and meanings, its keys, and what its engine supports. */
+export const describeTable = defineTool({
+  name: "describe_table",
+  title: "Describe a table",
+  description:
+    "Describes one table the person may see: each field's name, type, and meaning (its semantic type), whether it may be missing, the table's keys and the tables its foreign keys point to, and what its data source's engine supports, including the functions a query document may call there. Use the field names in query documents.",
+  scope: "content:read",
+  discloses: "metadata",
+  effects: { readOnly: true, idempotent: true },
+  input: describeTableInput,
+  output: describeTableOutput,
+  async handler(context, input) {
+    const rows = context.results === "rows";
+    const table = await tableWithFields(context.services, context.checker, input.tableId);
+    const [source] = await context.services.db
+      .select({ engine: dataSources.engine })
+      .from(dataSources)
+      .where(eq(dataSources.id, table.datasourceId));
+    const engine = source ? context.services.engines.get(source.engine) : undefined;
+    const driver = engine?.driver;
+    const fields = table.fields.map((field) => {
+      // A profile is made from the table's rows: it leaves Novi only where rows may.
+      const profile = rows ? field.fingerprint : null;
+      return {
+        name: field.name,
+        displayName: field.displayName,
+        description: rows ? field.description : null,
+        databaseType: field.databaseType,
+        baseType: field.baseType,
+        semanticType: field.semanticType,
+        nullable: field.nullable,
+        primaryKey: field.primaryKey || field.declaredPrimaryKey,
+        foreignKey: field.foreignKey
+          ? {
+              schema: field.foreignKey.schema,
+              table: field.foreignKey.table,
+              field: field.foreignKey.column,
+            }
+          : null,
+        visibility: field.visibility,
+        profile: profile
+          ? {
+              distinctCount: profile.distinctCount,
+              nullShare: profile.nullShare,
+              min: profile.min,
+              max: profile.max,
+              values: profile.complete ? (profile.values ?? null) : null,
+            }
+          : null,
+      };
+    });
+    return {
+      data: {
+        table: {
+          id: table.id,
+          dataSourceId: table.datasourceId,
+          schema: table.schema,
+          name: table.name,
+          displayName: table.displayName,
+          description: rows ? table.description : null,
+          kind: table.kind,
+          rowEstimate: table.rowEstimate,
+          access: table.access.level === "query" ? ("query" as const) : ("view" as const),
+          rowsLimited: table.access.rowsLimited,
+          partitionKey: table.partitionKey,
+          sortKey: table.sortKey,
+          fields,
+        },
+      },
+      engine: {
+        name: driver?.displayName ?? "an engine this server does not have",
+        structured: driver?.capabilities.structured ?? false,
+        sql: driver?.capabilities.native ?? false,
+        functions: engine?.dialect
+          ? [...context.services.pipeline.supported(engine.dialect)].sort()
+          : [],
+      },
+      note: rows
+        ? ""
+        : "Descriptions and profiles of values are left out: results here hold metadata only.",
+    };
+  },
+});

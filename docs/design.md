@@ -275,8 +275,9 @@ A question is shown, and edited, as a sentence of parts:
   "Nothing here yet." and offers "Add a question".
 - **Expand**, first in a card's menu, shows the answer on screen at the
   window's size inside the dashboard: with the dashboard's filters (said
-  under its title), as a chart or a table, with its download and the
-  drills a click offers, from the same reading and answer as the card. The
+  under its title), as a chart or a table, with its download (its rows,
+  and the chart as a picture) and the drills a click offers, from the same
+  reading and answer as the card. The
   address names it (`expand`), so Back closes it as Escape does; on a phone
   it fills the screen. "Open the question" goes to the saved question as
   saved.
@@ -379,6 +380,7 @@ alone, and its one action.
 | No access | What is restricted and who can grant it |
 | Truncated | "Showing the first 2,000 rows" with a way to download all |
 | Rows not shown | Under a drawing, the rows it leaves out and why: "3 rows have no Created at and are not shown" |
+| Made by a newer version | A chart whose settings a newer version of Novi saved: "This chart was made by a newer version of Novi", "Update Novi to draw it.", and Show as table |
 
 A list read a part at a time is never drawn as empty because a part
 failed: a first part that failed is the Error state, and a later one says

@@ -5,6 +5,7 @@ import {
   type VisualizationDefinition,
   type VisualizationImplementation,
 } from "../../contracts.ts";
+import { shopExample } from "../../examples.ts";
 import type { ResultStats } from "../../stats.ts";
 import { fit, misfit, NEEDS_NUMBER, shapeOf } from "../../suitability.ts";
 
@@ -32,4 +33,5 @@ export const heatmap: VisualizationDefinition = {
   suitability: fits,
   load: async () =>
     (await import("./implementation.ts")).implementation as VisualizationImplementation,
+  example: shopExample((shop) => shop.ordersByWeekdayAndHour(), "Orders by weekday and hour"),
 };

@@ -5,6 +5,7 @@ import {
   type VisualizationDefinition,
   type VisualizationImplementation,
 } from "../../contracts.ts";
+import { shopExample } from "../../examples.ts";
 import type { ResultStats } from "../../stats.ts";
 import { distinct, fit, misfit, NEEDS_NUMBER, shapeOf } from "../../suitability.ts";
 
@@ -40,4 +41,5 @@ export const radar: VisualizationDefinition = {
   suitability: fits,
   load: async () =>
     (await import("./implementation.ts")).implementation as VisualizationImplementation,
+  example: shopExample((shop) => shop.revenueByCategoryAndYear(), "Revenue by category and year"),
 };
