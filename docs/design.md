@@ -185,9 +185,11 @@ stairs, and Novi turns a cell of a table into a point.
   without an action that arrive together are one toast that says each
   ("Renamed. Saved"). A failure stays beside it until it is dismissed or
   its time is up. Only a toast takes clicks, never the space around it;
-  toasts sit under a dialog's overlay, and rise above the page's primary
-  action, or a bar that holds it (`data-toast-clear`), when it is low in
-  the window, at any size.
+  toasts sit under a dialog's overlay, and never cover a control: at the
+  bottom of the window where that is clear, otherwise in the lowest band
+  that holds no control (nor a bar marked `data-toast-clear`), at any size
+  and zoom. A toast never says what the page itself shows (no welcome on
+  arriving).
 - **The line under an answer** says how many rows and when it ran; how
   long it took only when that was a second or more.
 - **Density**: controls are 32 px tall (28 px in toolbars and tables);

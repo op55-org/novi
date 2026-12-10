@@ -121,6 +121,8 @@ export class FakeBrowserNovi {
   recents = new Map<string, string[]>();
   /** The sign-in providers, by name. */
   providers: { id: string; name: string; enabled: boolean }[] = [];
+  /** Invitation and password reset links not used yet, by token: whom each is for. */
+  links = new Map<string, { kind: "invitation" | "password-reset"; personId: string }>();
   /** Whether single sign-on is required: the sign-in page offers providers only. */
   ssoRequired = false;
   /** Sign-ins begun through a provider, oldest first: whose, and where they return to. */
@@ -585,6 +587,30 @@ export class FakeBrowserNovi {
     if (route === "POST /api/v1/auth/sign-out") {
       this.signedIn = null;
       return ok({ ok: true });
+    }
+    if (route === "POST /api/v1/auth/link" || route === "POST /api/v1/auth/link/complete") {
+      const link = this.links.get(String(body.token));
+      const person = link ? this.people.get(link.personId) : undefined;
+      if (!link || !person) {
+        return refuse(
+          404,
+          "not-found",
+          "This link has expired or was already used. Ask an administrator for a new one.",
+        );
+      }
+      if (route === "POST /api/v1/auth/link") {
+        return ok({
+          kind: link.kind,
+          email: person.email,
+          name: person.name,
+          expiresAt: "2026-12-17T12:00:00.000Z",
+        });
+      }
+      // Used once: the person has the password and a session, and the link is gone.
+      this.links.delete(String(body.token));
+      person.password = String(body.password);
+      this.signedIn = person.id;
+      return ok(this.me(person));
     }
 
     const person = this.signedIn ? this.people.get(this.signedIn) : undefined;

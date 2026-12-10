@@ -4,9 +4,11 @@ import { Toast as Primitive } from "radix-ui";
 import {
   createContext,
   type ReactNode,
+  type RefObject,
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -139,40 +141,83 @@ export function createToaster(): Toaster {
 const ToastContext = createContext<Toaster | null>(null);
 
 /**
- * What a toast must not cover: the page's primary action (its one filled
- * button, wherever the page has scrolled it to), and what marks itself
- * `data-toast-clear`, such as a bar at the bottom of the window with Save
- * changes or a sheet a phone shows there. While toasts show, they rise
- * above whichever of these sits low in the window under the column they
- * stand in, at any size. A dialog's buttons are not counted: toasts sit
- * under its overlay. The height to rise by, in pixels.
+ * What a toast must not cover: any control the page shows (a button, a
+ * link, a field, a disclosure), and what marks itself `data-toast-clear`,
+ * such as a bar at the bottom of the window with Save changes or a sheet a
+ * phone shows there. A dialog's controls are not counted: toasts sit under
+ * its overlay.
  */
-const KEEP_CLEAR = "[data-toast-clear], .ui-button[data-variant='primary']";
+const KEEP_CLEAR = [
+  "[data-toast-clear]",
+  "a[href]",
+  "button",
+  "input",
+  "select",
+  "textarea",
+  "summary",
+  "[tabindex]:not([tabindex='-1'])",
+  "[role='button']",
+  "[role='link']",
+  "[role='tab']",
+  "[role='checkbox']",
+  "[role='switch']",
+  "[role='combobox']",
+].join(", ");
 
-function useClearance(showing: boolean): number {
+/**
+ * How far toasts rise from the bottom of the window, in pixels, while they
+ * show: to the lowest band as tall as they are (`region`) that holds no
+ * control in the column they stand in, so none is ever covered, at any
+ * size and however the page scrolls. Where the window has no such band,
+ * they stay at the bottom.
+ */
+function useClearance(showing: boolean, region: RefObject<HTMLElement | null>): number {
   const [lift, setLift] = useState(0);
+  const shown = useRef(0);
   useEffect(() => {
     if (!showing) return;
+    shown.current = 0;
     let frame = 0;
     const measure = () => {
       const height = window.innerHeight;
       // The column toasts stand in: the window's middle, at most 420 pixels wide.
       const width = Math.min(420, window.innerWidth);
       const left = (window.innerWidth - width) / 2;
-      let clear = 0;
+      const need = region.current?.getBoundingClientRect().height ?? 0;
+      const taken: { top: number; bottom: number }[] = [];
       for (const element of document.querySelectorAll<HTMLElement>(KEEP_CLEAR)) {
-        if (element.closest(".ui-toast__viewport, [role='dialog']")) continue;
+        if (element.closest(".ui-toast__viewport, [role='dialog'], [role='alertdialog']")) continue;
         const box = element.getBoundingClientRect();
-        if (box.height === 0 || box.top >= height || box.top < height * 0.4) continue;
+        if (box.height === 0 || box.top >= height || box.bottom <= 0) continue;
         if (box.right <= left || box.left >= left + width) continue;
-        clear = Math.max(clear, height - box.top);
+        taken.push({ top: box.top, bottom: box.bottom });
       }
+      const clearAt = (base: number) =>
+        base - need >= 0 && !taken.some((box) => box.bottom > base - need && box.top < base);
+      // At the bottom when it is clear; else where they are while that stays clear, so they do
+      // not jump as the page scrolls; else from the bottom up, below each control in the way.
+      let base = clearAt(height)
+        ? height
+        : clearAt(height - shown.current)
+          ? height - shown.current
+          : height;
+      for (;;) {
+        const inWay = taken.filter((box) => box.bottom > base - need && box.top < base);
+        if (inWay.length === 0) break;
+        base = Math.min(...inWay.map((box) => box.top));
+        if (base - need < 0) {
+          base = height;
+          break;
+        }
+      }
+      const clear = Math.round(height - base);
+      shown.current = clear;
       setLift((before) => (before === clear ? before : clear));
       frame = requestAnimationFrame(measure);
     };
     measure();
     return () => cancelAnimationFrame(frame);
-  }, [showing]);
+  }, [showing, region]);
   return lift;
 }
 
@@ -200,9 +245,14 @@ export function ToastProvider({ toaster, children }: { toaster?: Toaster; childr
   const store = toaster ?? own;
   const items = useSyncExternalStore(store.subscribe, store.items);
   const fullScreen = useFullScreenElement();
-  const lift = useClearance(items.some((item) => item.open));
+  const region = useRef<HTMLOListElement>(null);
+  const lift = useClearance(
+    items.some((item) => item.open),
+    region,
+  );
   const viewport = (
     <Primitive.Viewport
+      ref={region}
       className="ui-toast__viewport"
       style={lift > 0 ? { bottom: lift } : undefined}
     />
