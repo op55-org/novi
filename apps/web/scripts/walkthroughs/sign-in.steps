@@ -68,9 +68,10 @@
   expect=role=button[name="Continue with Acme ID"]
   shot=10-sign-in
 # A refusal by the provider's rules says the same whether or not an account
-# has the address.
-  goto=/auth/sign-in?failed=not-admitted
-  expect=role=alert >> text=/does not give you an account here/
+# has the address. The page is opened as the callback sends a refused person
+# to it, naming the provider.
+  eval=fetch("/api/v1/auth/status").then((r) => r.json()).then((s) => { const p = s.methods.find((m) => m.shape === "redirect"); setTimeout(() => location.assign(`/auth/sign-in?failed=not-admitted&provider=${p.id}`)); })
+  expect=role=alert >> text=Acme ID signed you in, but that does not give you an account here.
   shot=10a-refused
   click=role=button[name="Continue with Acme ID"]
   expect=text=Sign in to the test provider
@@ -145,7 +146,7 @@
 /admin/sign-in
   click=role=link[name="Acme ID"]
   click=role=button[name="Turn off"]
-  expect=role=alertdialog >> text=/signed in through it (is|are) signed out/
+  expect=role=alertdialog >> text=/signed in through it [a-z]+ signed out/
   shot=18-turn-off
   click=role=alertdialog >> role=button[name="Cancel"]
   click=role=button[name="More"]

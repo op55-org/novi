@@ -9,13 +9,15 @@ import { t } from "../../i18n/index.ts";
  */
 export function failureWords(failure: SignInFailure, name: string | undefined): string {
   const provider = name ?? t("your organization's provider");
+  // The same at the start of a sentence, where the words without a name need a capital.
+  const Provider = name ?? t("Your organization's provider");
   switch (failure) {
     case "cancelled":
       return t("Signing in with {provider} was cancelled.", { provider });
     case "refused":
       return t(
-        "{provider} did not sign you in. Try again, and if it happens again, tell an administrator.",
-        { provider },
+        "{Provider} did not sign you in. Try again, and if it happens again, tell an administrator.",
+        { Provider },
       );
     case "expired":
       return t("That sign-in took too long. Start again.");
@@ -36,8 +38,8 @@ export function failureWords(failure: SignInFailure, name: string | undefined): 
       );
     case "invalid-response":
       return t(
-        "{provider} answered in a way Novi cannot trust, so you are not signed in. Tell an administrator.",
-        { provider },
+        "{Provider} answered in a way Novi cannot trust, so you are not signed in. Tell an administrator.",
+        { Provider },
       );
     case "deactivated":
       return t("Your account is deactivated. Ask an administrator to reactivate it.");
@@ -45,8 +47,8 @@ export function failureWords(failure: SignInFailure, name: string | undefined): 
     // not an account has the address: the words must not say which.
     case "not-admitted":
       return t(
-        "{provider} signed you in, but that does not give you an account here. Ask an administrator to add you, or to connect your account to {provider}.",
-        { provider },
+        "{Provider} signed you in, but that does not give you an account here. Ask an administrator to add you, or to connect your account to {provider}.",
+        { Provider, provider },
       );
     case "account-exists":
       return t(
@@ -55,8 +57,8 @@ export function failureWords(failure: SignInFailure, name: string | undefined): 
       );
     case "unverified-email":
       return t(
-        "{provider} did not say your email address is verified, so Novi cannot use it. Ask an administrator.",
-        { provider },
+        "{Provider} did not say your email address is verified, so Novi cannot use it. Ask an administrator.",
+        { Provider },
       );
     case "domain-not-named":
       return t(
@@ -70,8 +72,8 @@ export function failureWords(failure: SignInFailure, name: string | undefined): 
       );
     case "no-email":
       return t(
-        "{provider} did not give your email address, which a new account needs. Ask an administrator.",
-        { provider },
+        "{Provider} did not give your email address, which a new account needs. Ask an administrator.",
+        { Provider },
       );
     case "rate-limited":
       return t("Too many attempts to sign in from here. Wait a few minutes, then try again.");

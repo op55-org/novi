@@ -201,6 +201,15 @@ describe("signing in through a provider", () => {
     );
   });
 
+  it("says it of a provider it cannot name, as a sentence", async () => {
+    const { api } = browser();
+    // A provider since turned off or deleted is not among the ways to sign in.
+    const tab = openTab(api, "/auth/sign-in?failed=not-admitted&provider=gone");
+    expect((await tab.page().findByRole("alert")).textContent).toBe(
+      "Your organization's provider signed you in, but that does not give you an account here. Ask an administrator to add you, or to connect your account to your organization's provider.",
+    );
+  });
+
   it("says to start again when Novi could not finish a sign-in", async () => {
     const { api, okta } = browser();
     const tab = openTab(api, `/auth/sign-in?failed=interrupted&provider=${okta.id}`);
