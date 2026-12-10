@@ -1,10 +1,12 @@
 import { authRoutes, meRoutes, userRoutes } from "@novi/core";
-import { eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { users } from "../src/db/schema.ts";
+import { auditEvents, rateLimits, users } from "../src/db/schema.ts";
 import { ensureSetupLink } from "../src/identity/accounts.ts";
+import { PASSWORD_CHANGE_PER_ACCOUNT } from "../src/identity/rate-limit.ts";
 import { countSessions } from "../src/identity/sessions.ts";
 import { createPasswordHasher, type PasswordHasher } from "../src/platform/passwords.ts";
+import { hashToken } from "../src/platform/tokens.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
 
 /**
@@ -148,27 +150,112 @@ describe("a password reset in the middle of", () => {
 });
 
 describe("sign-in limits", () => {
-  it("count attempts made at once before any password is hashed", async () => {
+  // An account from one address: 10 failures. An account from anywhere: 100. An address: 50.
+
+  it("count attempts at one account from one address made at once, before any password is hashed", async () => {
     const { email } = await person();
     const before = control.calls.verify;
     const answers = await Promise.all(
-      Array.from({ length: 25 }, (_, index) =>
-        signIn(email, "wrong password", `198.51.100.${index}`),
-      ),
+      Array.from({ length: 25 }, () => signIn(email, "wrong password", "198.51.100.1")),
     );
     expect(control.calls.verify - before).toBeLessThanOrEqual(10);
     expect(answers.filter((answer) => answer.status === 401)).toHaveLength(10);
     expect(answers.filter((answer) => answer.status === 429)).toHaveLength(15);
   });
 
+  it("let ten guesses from elsewhere never keep the owner out", async () => {
+    const { email } = await person();
+    for (let i = 0; i < 10; i++) {
+      expect((await signIn(email, `guess-${i}`, "192.0.2.66")).status).toBe(401);
+    }
+    // Refused attempts are not counted, so they do not keep the limit full.
+    for (let i = 0; i < 20; i++) {
+      expect((await signIn(email, `more-${i}`, "192.0.2.66")).status).toBe(429);
+    }
+    expect((await signIn(email, "a good password", "203.0.113.200")).status).toBe(200);
+  });
+
+  it("end their windows on the database's clock, whatever a server's own clock says", async () => {
+    const { email } = await person();
+    for (let i = 0; i < 10; i++) {
+      expect((await signIn(email, `guess-${i}`, "192.0.2.67")).status).toBe(401);
+    }
+    // This server's clock jumps past the window; the database's has not moved.
+    server.clock.advance(16 * 60_000);
+    const refused = await signIn(email, "a good password", "192.0.2.67");
+    expect(refused.status).toBe(429);
+    // And when it ends is the database's: the window began moments ago there.
+    const left = (refused.body as { error: { details: { retryAfterSeconds: number } } }).error
+      .details.retryAfterSeconds;
+    expect(left).toBeGreaterThan(14 * 60);
+    await server.services.db.execute(
+      sql`update rate_limits set window_start = window_start - interval '15 minutes'`,
+    );
+    expect((await signIn(email, "a good password", "192.0.2.67")).status).toBe(200);
+  });
+
+  it("hold an account to a ceiling of 100 failures from anywhere, counted at once, and audit its tripping once", async () => {
+    const { email, id } = await person();
+    // Ten at a time, from 130 addresses: the server hashes only so many passwords at once.
+    const answers: { status: number }[] = [];
+    for (let batch = 0; batch < 13; batch++) {
+      answers.push(
+        ...(await Promise.all(
+          Array.from({ length: 10 }, (_, i) => signIn(email, "wrong", `198.51.${batch}.${i}`)),
+        )),
+      );
+    }
+    expect(answers.filter((answer) => answer.status === 401)).toHaveLength(100);
+    expect(answers.filter((answer) => answer.status === 429)).toHaveLength(30);
+    // The owner waits too: the ceiling is what makes guessing from many addresses hopeless.
+    expect((await signIn(email, "a good password", "203.0.113.201")).status).toBe(429);
+    const events = await server.services.db
+      .select()
+      .from(auditEvents)
+      .where(and(eq(auditEvents.action, "user.sign-in-limited"), eq(auditEvents.entityId, id)));
+    expect(events).toHaveLength(1);
+    expect(events[0]?.ipAddress).toMatch(/^198\.51\./);
+    expect(events[0]?.details).toMatchObject({ address: events[0]?.ipAddress });
+  }, 120_000);
+
   it("let a success give back its own attempt, never the failures of others", async () => {
     const { email } = await person();
-    for (let i = 0; i < 9; i++)
-      expect((await signIn(email, "wrong", `192.0.2.${i}`)).status).toBe(401);
-    expect((await signIn(email, "a good password", "192.0.2.50")).status).toBe(200);
-    expect((await signIn(email, "wrong", "192.0.2.51")).status).toBe(401);
-    // Ten failures in the window: the right password waits too.
-    expect((await signIn(email, "a good password", "192.0.2.52")).status).toBe(429);
+    const ip = "192.0.2.40";
+    for (let i = 0; i < 9; i++) expect((await signIn(email, "wrong", ip)).status).toBe(401);
+    expect((await signIn(email, "a good password", ip)).status).toBe(200);
+    expect((await signIn(email, "wrong", ip)).status).toBe(401);
+    // Ten failures from this address in the window: the right password waits here too.
+    expect((await signIn(email, "a good password", ip)).status).toBe(429);
+    expect((await signIn(email, "a good password", "192.0.2.41")).status).toBe(200);
+  });
+
+  it("count an IPv6 address as its /64", async () => {
+    const { email } = await person();
+    for (let i = 0; i < 10; i++) {
+      expect((await signIn(email, "wrong", `2001:db8:7:7:${i}::1`)).status).toBe(401);
+    }
+    expect((await signIn(email, "a good password", "2001:db8:7:7:ffff::9")).status).toBe(429);
+    expect((await signIn(email, "a good password", "2001:db8:7:8::1")).status).toBe(200);
+  });
+
+  it("hold changing a password to ten wrong current passwords, and count none refused", async () => {
+    const { client } = await person();
+    const statuses: number[] = [];
+    for (let i = 0; i < 15; i++) {
+      const answer = await client.call(meRoutes.changePassword, {
+        body: { currentPassword: `guess-${i}`, newPassword: "another good password" },
+      });
+      statuses.push(answer.status);
+    }
+    expect(statuses.slice(0, 10).every((status) => status === 403)).toBe(true);
+    expect(statuses.slice(10).every((status) => status === 429)).toBe(true);
+    // The five refused are counted nowhere: the count is the ten that were checked.
+    const { id } = (await client.me()).user;
+    const [counted] = await server.services.db
+      .select({ count: rateLimits.count })
+      .from(rateLimits)
+      .where(eq(rateLimits.key, `${PASSWORD_CHANGE_PER_ACCOUNT.name}:${hashToken(id)}`));
+    expect(counted?.count).toBe(10);
   });
 });
 

@@ -1377,6 +1377,7 @@ Then `pnpm fixtures` writes its form into the web app's test fixture
 | `type` | The kind's id, stored on each provider an administrator adds; also the first callback address's name (`/auth/<type>/callback`). Lowercase letters, digits, and `-`. |
 | `displayName` | The kind's name on the admin screens. |
 | `form` | A `FormSpec` (`core`'s `form.ts`), drawn by the admin screen as a data source's form is. Secrets are `secret` controls: sealed, never sent back, kept when left out. Rarely changed settings are `advanced`. |
+| `identifies` | The keys of `form` whose values say whose subjects the provider's identities are (OpenID Connect: `issuer` and `clientId`; SAML would name its entity ID). While anyone has an identity at a provider, a change to any of them is refused: another issuer's subject of the same text is another person. |
 | `normalize(services, value, secrets)` | The value as it is kept, checked and tidied; throws a `NoviError` (`invalid-request`, `details.field` naming the control) in words that say what to enter. |
 | `check(services, settings)` | Reads what the provider publishes about itself; answers `{ ok: true }` or `{ ok: false, problem }` in words for an administrator: not reachable, refused by the host rules and what to set, not this kind of provider, no keys. |
 | `begin(services, provider, attempt)` | Where to send the browser, given the attempt's `state`, `nonce`, PKCE `verifier`, and `redirectUri`. The server keeps all of them in the attempt's transaction. |
@@ -1392,7 +1393,15 @@ What every kind must hold to:
   `SignInError`s named by `SIGN_IN_FAILURES` and `TRIAL_PROBLEMS`; add to
   those lists (in `core`) only for a failure no existing name covers.
 - **The subject is stable and the provider's own**: the same person
-  always has the same one, and it is never an address.
+  always has the same one, and it is never an address. Whatever settings
+  it depends on are in `identifies`.
+- **An address is what the provider says, and whether it is verified is
+  what it says too**: `email` held to `core`'s `emailSchema` (null when it
+  refuses it), `emailVerified` true or false only when the provider says
+  so, null when it says nothing. Who gets in, vouching, and joining are
+  shared; a kind never decides them.
+- **Numbers stay exact**: claims are parsed so a whole number a double
+  cannot hold keeps its digits (`identity/oidc/exact.ts` shows how).
 - **A provider whose answer is not proved is refused**: signatures checked
   against keys the provider publishes, the answer bound to the attempt
   (its state or relay state, its nonce or request id), its audience this

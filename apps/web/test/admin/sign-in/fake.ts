@@ -3,11 +3,14 @@ import {
   type Admission,
   type AttributeMapping,
   DEFAULT_ADMISSION,
+  DEFAULT_SESSION_HOURS,
   EVERYONE_GROUP_ID,
   type FormValue,
   type GroupMapping,
   type Me,
   type ProviderCheck,
+  type ProviderImpact,
+  type ProviderRefusal,
   type SignInProviderKind,
   signInProviderKindSchema,
   signInProviderRoutes,
@@ -25,7 +28,10 @@ import served from "../sign-in-kinds.json" with { type: "json" };
  * provider's address must be the one the kinds offered; the last provider
  * that is on is neither turned off nor deleted while single sign-on is
  * required, which only an administrator whose session began through a
- * provider that is on may turn on; a trial completes once, for the
+ * provider that is on may turn on; turning one off or deleting it is
+ * refused when it would leave no administrator who can sign in
+ * (`strandsAdministrators`); its issuer and client ID do not change while
+ * anyone signs in through it; a trial completes once, for the
  * administrator who began it. Only administrators get answers. The kinds
  * and their forms are the server's own (`sign-in-kinds.json`, written by
  * `pnpm fixtures`).
@@ -59,10 +65,18 @@ export interface StoredProvider {
   admission: Admission;
   groupMappings: GroupMapping[];
   attributeMappings: AttributeMapping[];
+  sessionHours: number;
   revision: number;
   /** How many people sign in through it. */
   people: number;
+  /** What turning it off or deleting it does, as its impact says. */
+  impact: Omit<ProviderImpact, "refused">;
+  /** Which of turning it off and deleting it would leave no administrator who can sign in. */
+  strandsAdministrators: { turnOff: boolean; delete: boolean };
 }
+
+/** The settings whose change re-identifies a provider's people (the kind's `identifies`). */
+const IDENTIFYING = ["issuer", "clientId"];
 
 /** What a contract found wrong with a body. */
 interface Issues {
@@ -130,8 +144,18 @@ export class FakeSignInNovi {
       admission: DEFAULT_ADMISSION,
       groupMappings: [],
       attributeMappings: [],
+      sessionHours: DEFAULT_SESSION_HOURS,
       revision: 1,
       people: 0,
+      impact: {
+        signedOut: 0,
+        endsYourSession: false,
+        loseWayIn: 0,
+        memberships: 0,
+        groups: [],
+        attributes: 0,
+      },
+      strandsAdministrators: { turnOff: false, delete: false },
       ...changes,
     };
     this.providers.set(provider.id, provider);
@@ -230,6 +254,7 @@ export class FakeSignInNovi {
         groupName: this.groups.find((group) => group.id === mapping.groupId)?.name ?? null,
       })),
       attributeMappings: provider.attributeMappings,
+      sessionHours: provider.sessionHours,
       revision: provider.revision,
       createdAt: NOW,
       updatedAt: NOW,
@@ -278,6 +303,32 @@ export class FakeSignInNovi {
     return this.required && provider.enabled && on.length === 1;
   }
 
+  /** Why turning `provider` off, or deleting it, is refused now, as the server says. */
+  private refusal(provider: StoredProvider, action: "turnOff" | "delete"): ProviderRefusal | null {
+    if (action === "turnOff" && !provider.enabled) return null;
+    if (this.lastOnWhileRequired(provider)) return "required";
+    return provider.strandsAdministrators[action] ? "last-administrator" : null;
+  }
+
+  private refused(provider: StoredProvider, action: "turnOff" | "delete"): Answer | null {
+    const why = this.refusal(provider, action);
+    if (why === "required") {
+      return refuse(
+        409,
+        "conflict",
+        "Single sign-on is required, and this is the only provider that is on. Stop requiring it first.",
+      );
+    }
+    if (why === "last-administrator") {
+      return refuse(
+        409,
+        "conflict",
+        `${action === "delete" ? "Deleting" : "Turning"} ${provider.name}${action === "delete" ? "" : " off"} would leave Novi with no administrator who can sign in. First make someone who signs in another way (with a password, or through another provider) an administrator.`,
+      );
+    }
+    return null;
+  }
+
   private answer({ method, path, body = {} }: Call): Answer {
     const route = `${method} ${path}`;
     if (route === "GET /api/v1/auth/status") {
@@ -322,14 +373,18 @@ export class FakeSignInNovi {
       if (method === "GET" && rest === undefined) return ok(this.detail(provider));
       if (method === "PATCH" && rest === undefined) return this.update(provider, body);
       if (method === "PUT" && rest === "/enabled") return this.setEnabled(provider, body);
+      if (method === "GET" && rest === "/impact") {
+        return ok({
+          ...provider.impact,
+          refused: {
+            turnOff: this.refusal(provider, "turnOff"),
+            delete: this.refusal(provider, "delete"),
+          },
+        });
+      }
       if (method === "DELETE" && rest === undefined) {
-        if (this.lastOnWhileRequired(provider)) {
-          return refuse(
-            409,
-            "conflict",
-            "Single sign-on is required, and this is the only provider that is on. Stop requiring it first.",
-          );
-        }
+        const refused = this.refused(provider, "delete");
+        if (refused) return refused;
         this.providers.delete(provider.id);
         return ok({ ok: true });
       }
@@ -409,7 +464,21 @@ export class FakeSignInNovi {
     if (input.settings !== undefined) {
       const refused = this.takeSettings(next, input.settings);
       if (refused) return refused;
+      const changed = IDENTIFYING.filter(
+        (key) =>
+          JSON.stringify(next.settings[key] ?? null) !==
+          JSON.stringify(provider.settings[key] ?? null),
+      );
+      if (changed.length > 0 && provider.people > 0) {
+        return refuse(
+          409,
+          "conflict",
+          `People sign in through ${provider.name} as who its issuer says, so it does not change. To use another, add a new provider.`,
+          { field: changed[0] ?? "settings" },
+        );
+      }
     }
+    if (input.sessionHours !== undefined) next.sessionHours = input.sessionHours;
     if (input.name !== undefined) next.name = input.name;
     if (input.admission !== undefined) next.admission = input.admission;
     if (input.groupMappings !== undefined) next.groupMappings = input.groupMappings;
@@ -422,12 +491,11 @@ export class FakeSignInNovi {
   private setEnabled(provider: StoredProvider, body: Record<string, unknown>): Answer {
     const parsed = signInProviderRoutes.setEnabled.body?.safeParse(body);
     if (!parsed?.success) return invalid(parsed?.error ?? missing());
-    if (!parsed.data.enabled && this.lastOnWhileRequired(provider)) {
-      return refuse(
-        409,
-        "conflict",
-        "Single sign-on is required, and this is the only provider that is on. Stop requiring it first.",
-      );
+    if (!parsed.data.enabled) {
+      const refused = this.refused(provider, "turnOff");
+      if (refused) return refused;
+      // Its sessions end with it.
+      provider.impact = { ...provider.impact, signedOut: 0, endsYourSession: false };
     }
     provider.enabled = parsed.data.enabled;
     return ok(this.detail(provider));

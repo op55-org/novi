@@ -3,10 +3,12 @@ import {
   type AttributeMapping,
   admissionSchema,
   attributeMappingSchema,
+  DEFAULT_SESSION_HOURS,
   type FormSpec,
   type FormValue,
   type GroupMapping,
   groupMappingSchema,
+  normalizeEmail,
   type RouteInput,
   type SignInProvider,
   type signInProviderRoutes,
@@ -43,10 +45,14 @@ export interface ProviderDraft {
   /** A domain typed and not entered yet; it counts as one. */
   domainTyping: string;
   existingAccounts: boolean;
+  /** Whether the provider's addresses at the domains count as verified when it does not say. */
+  vouches: boolean;
   /** A claim that must hold for anyone to sign in; null for none. */
   requiredClaim: { claim: string; value: string } | null;
   groupMappings: GroupRow[];
   attributeMappings: AttributeRow[];
+  /** How long a sign-in through it lasts, in hours. */
+  sessionHours: number;
 }
 
 /** A provider as its form starts; a new one has only its name and settings. */
@@ -59,6 +65,7 @@ export function draftOf(spec: FormSpec, provider?: SignInProvider): ProviderDraf
     domains: admission?.domains ?? [],
     domainTyping: "",
     existingAccounts: admission?.existingAccounts ?? false,
+    vouches: admission?.vouches ?? false,
     requiredClaim: admission?.requiredClaim ?? null,
     groupMappings: (provider?.groupMappings ?? []).map(({ claim, value, groupId }) => ({
       key: rowKey(),
@@ -71,6 +78,7 @@ export function draftOf(spec: FormSpec, provider?: SignInProvider): ProviderDraf
       claim,
       attribute,
     })),
+    sessionHours: provider?.sessionHours ?? DEFAULT_SESSION_HOURS,
   };
 }
 
@@ -84,11 +92,13 @@ function domainsOf(draft: ProviderDraft): string[] {
 export function admissionOf(draft: ProviderDraft): Admission {
   return {
     newPeople: draft.newPeople,
-    domains: domainsOf(draft).map((domain) => domain.trim().toLowerCase()),
+    // Folded as the server folds them: ASCII letters only, so a look-alike is refused, not changed.
+    domains: domainsOf(draft).map((domain) => normalizeEmail(domain.trim())),
     requiredClaim: draft.requiredClaim
       ? { claim: draft.requiredClaim.claim.trim(), value: draft.requiredClaim.value }
       : null,
     existingAccounts: draft.existingAccounts,
+    vouches: draft.vouches,
   };
 }
 
@@ -121,6 +131,7 @@ export function changesOf(spec: FormSpec, base: SignInProvider, draft: ProviderD
   if (!same(groups, groupsOf(from))) out.groupMappings = groups;
   const attributes = attributesOf(draft);
   if (!same(attributes, attributesOf(from))) out.attributeMappings = attributes;
+  if (draft.sessionHours !== from.sessionHours) out.sessionHours = draft.sessionHours;
   return out;
 }
 
@@ -211,9 +222,11 @@ export function rebaseDraft(from: ProviderDraft, mine: ProviderDraft, to: Provid
     domains: keepAdmission ? mine.domains : to.domains,
     domainTyping: keepAdmission ? mine.domainTyping : to.domainTyping,
     existingAccounts: keepAdmission ? mine.existingAccounts : to.existingAccounts,
+    vouches: keepAdmission ? mine.vouches : to.vouches,
     requiredClaim: keepAdmission ? mine.requiredClaim : to.requiredClaim,
     groupMappings: groupsChanged ? mine.groupMappings : to.groupMappings,
     attributeMappings: attributesChanged ? mine.attributeMappings : to.attributeMappings,
+    sessionHours: mine.sessionHours !== from.sessionHours ? mine.sessionHours : to.sessionHours,
   } satisfies ProviderDraft;
 }
 
@@ -234,6 +247,7 @@ export function changedBetween(spec: FormSpec, before: SignInProvider, after: Si
   if (!same(before.attributeMappings, after.attributeMappings)) {
     labels.push(t("Attributes from claims"));
   }
+  if (before.sessionHours !== after.sessionHours) labels.push(t("Sign in again after"));
   // A new revision with nothing to show replaced a secret with another.
   if (labels.length === 0) labels.push(t("Settings"));
   return labels;

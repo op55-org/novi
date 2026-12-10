@@ -2267,13 +2267,20 @@ too, for scheduled reports.
   - Setting a password (accepting an invitation, a reset, a change) ends
     every other invitation and reset link the person has.
 - **Sessions.** 32 random bytes in an `HttpOnly`, `SameSite=Lax`, host-only
-  cookie (`Secure` when the site URL is HTTPS); only a hash is stored. A
-  new token at each sign-in; an idle and an absolute lifetime (7 and 30
-  days by default); all of a user's sessions end when their password
-  changes, they are deactivated, or they choose "sign out everywhere".
-  Signing out of Novi ends Novi's session only, not the person's session
-  at their provider. A session records how it began: `password` (a
-  password or a one-time link), or the id of the provider it came through.
+  cookie (`__Host-` and `Secure` when the site URL is HTTPS); only a hash
+  is stored. A new token at each sign-in; an idle and an absolute lifetime
+  (7 and 30 days by default); all of a user's sessions end when their
+  password changes, they are deactivated, or they choose "sign out
+  everywhere". Signing out of Novi ends Novi's session only, not the
+  person's session at their provider. A session records how it began:
+  `password` (a password or a one-time link), or the id of the provider it
+  came through.
+  - A session begun through a provider also ends at the provider's own
+    lifetime ("Sign in again after", a week by default), when the provider
+    is turned off or deleted, and when the person is disconnected from it.
+    Lowering the lifetime shortens sessions already open. So a person the
+    provider removes, or gives less, keeps what Novi gave them at most
+    that long: their next sign-in asks the provider again.
 - **Providers** come in three shapes behind one registry
   (`identity/providers.ts`): redirect (OpenID Connect; later SAML),
   credentials (passwords; later LDAP), and per-request (later: API keys, a
@@ -2304,13 +2311,17 @@ nonce; the client is confidential (`client_secret_basic`, or
    the PKCE verifier (sealed), the return path (only a path of this site,
    never a sign-in page: `core`'s `safeReturnPath`), the provider's
    revision, and the hash of a value in a cookie that binds it to this
-   browser (`HttpOnly`, `SameSite=Lax`, `Secure` on HTTPS, path `/auth`,
-   ten minutes). It answers with the provider's authorization address.
+   browser (`HttpOnly`, `SameSite=Lax`, ten minutes; over HTTPS a
+   `__Host-` cookie, so `Secure`, path `/`, and no `Domain`, which no
+   other host under the same parent domain can set). It answers with the
+   provider's authorization address.
 2. **Callback.** `GET /auth/<slug>/callback` finds the transaction by its
    state, requires the cookie, and marks it used in the same statement,
    before the provider is contacted, so a callback replayed or raced
    finds it used. A transaction older than ten minutes, from another
    browser, or made before the provider's settings changed is refused.
+   Until the cookie has matched, a callback costs a lookup and is counted
+   nowhere (see [Limits](#limits)).
 3. **Checks.** The response's `iss` (RFC 9207) where the provider
    publishes it, the code exchanged with the verifier, and the ID token's
    signature (asymmetric keys from the issuer's `jwks_uri`; none and
@@ -2319,7 +2330,17 @@ nonce; the client is confidential (`client_secret_basic`, or
 4. **Who gets in** (below), in one transaction with the session it
    starts. The browser goes to the return path, signed in; or to
    `/auth/sign-in?failed=<kind>&provider=<id>`, where the page says in
-   Novi's words what happened and what to do (`SIGN_IN_FAILURES`).
+   Novi's words what happened and what to do (`SIGN_IN_FAILURES`). Every
+   refusal by the provider's rules is told as `not-admitted`, so the words
+   never say whether an account has the person's address; the log and a
+   trial say which it was. A first sign-in made twice at once (two
+   servers, two tabs) meets the other's account and signs in to it.
+
+The return path is resolved as a browser resolves it (`.` and `..`
+segments, encoded unreserved characters) and refused when what results
+could name another host: a leading `//` afterwards, a backslash, an
+encoded slash or backslash, or an encoded control character in the path.
+It is its own answer when checked again.
 
 What a provider or a callback sends is never shown, logged, stored, or
 put in an error: not its `error_description`, a code, a token, or a
@@ -2331,18 +2352,44 @@ never reached), to the address the rules checked, with a time limit (ten
 seconds) and a size limit (1 MiB), and follows no redirect. An issuer is
 `https`, except a loopback address over plain `http` where the operator
 allows it (`NOVI_SIGN_IN_LOOPBACK_HTTP`). Starts and callbacks are limited
-per address in the application database.
+per address in the application database ([Limits](#limits)).
+
+The settings that say whose subjects a provider's identities are (a
+kind's `identifies`: for OpenID Connect the issuer, where a subject is
+unique, and the client ID, which pairwise subjects such as Entra ID's
+depend on) do not change while anyone has an identity there: the same
+subject at another issuer is another person. Another issuer is another
+provider.
 
 ### Who gets in
 
 An identity is (provider, subject). Someone with an identity signs in to
-its account, if the account is active. Without one:
+its account, if the account is active. Without one, their address counts
+only if it is **verified**: the provider says so (`email_verified` true,
+or the text "true"), or the provider's rules vouch for its addresses at
+the named domains ("addresses at these domains are the provider's own")
+and it does not say otherwise. Addresses are held to the schema an
+invitation's address is, and compared by `core`'s `normalizeEmail`, which
+folds ASCII letters only: a look-alike (the Kelvin sign for `K`, a dotless
+`i`, fullwidth letters) is another address.
 
 | Case | Rule |
 | --- | --- |
-| An account has the address | Refused by default, with words saying what to ask an administrator for: an address alone never opens an account. A provider's "people who have an account here sign in to it" joins them when the provider says the address is verified, its domain is one of the provider's named domains (the setting needs at least one), and the account has no identity at that provider yet. Each joining is an audit event. |
-| No account has it | A new account (no password, in Everyone) only as the provider's rules allow: anyone it signs in, people with a verified address at its named domains, or no one. Otherwise refused. |
+| A verified address an account has | Refused by default: an address alone never opens an account. A provider's "people who have an account here sign in to it" joins them when the address's domain is one of the provider's named domains (the setting needs at least one) and the account has no identity at that provider yet. Each joining is an audit event. |
+| No account has it, or it is not verified | A new account (no password, in Everyone) only as the provider's rules allow: anyone it signs in, people with a verified address at its named domains, or no one. Otherwise refused. |
 | A required claim | When set, must hold its value (equal it, or list it) at every sign-in through the provider. |
+
+**An address nobody verified is proof of nothing**, and never keeps its
+real owner out. It is never matched to an account: it joins none, and
+blocks no one. A new account made with it keeps it as *unverified*
+(`users.email_verified`), shown so wherever the person is listed. Unique
+addresses are the verified ones: an invitation for the address, or a
+verified sign-in with it, makes the real owner's account beside it, and
+the unverified account keeps the text as a label it does not own. Novi
+makes no invitation or reset link for it; password sign-in and the
+recovery command find the verified account. Its address becomes verified
+when an administrator sets it, or when its provider later vouches for it
+and no other account has it.
 
 People can be added before they first sign in (name, address, groups);
 with the joining setting, their first sign-in through the provider is
@@ -2352,12 +2399,15 @@ that account.
   the value or lists it. The memberships a provider gave are replaced at
   each sign-in through it; those an administrator gave are kept. A
   sign-in never takes Administrators from the last active administrator
-  (it is kept, and a warning logged).
+  who can sign in (it is kept, and a warning logged).
 - **Attributes.** A mapping is a claim and an attribute. Each sign-in sets
   every mapped attribute from its claim, and removes one the claims no
   longer hold. Attributes a provider gives are shown on the person's page
   and cannot be changed there; they are security data (row policies read
-  them).
+  them). A whole number a double cannot hold exactly (above 2^53) is kept
+  as its digits, as text, from the ID token and from user information.
+- **Names.** Control characters and the marks that change the direction
+  text is drawn in are taken out of a provider's name for a person.
 - A sign-in that changes groups or attributes raises the person's revision.
 
 ### Trying a provider
@@ -2386,9 +2436,58 @@ already open, a password's included, go on until they end.
   domain no such provider joins.
 - While it is on, the last provider that is on can be neither turned off
   nor deleted.
-- Deleting a provider removes its people's identities there and the groups
-  and attributes it gave, after asking, with how many people sign in
-  through it.
+
+### Taking a way in away
+
+| Change | What goes with it |
+| --- | --- |
+| Turning a provider off | The sessions begun through it; their people's tokens until they sign in again, and while they have no other way in. |
+| Deleting a provider | Its identities, attempts, and sessions, the memberships it gave (each audited as one removed by hand is), and the attributes it gave; the tokens of the people it signs out until they sign in again, and of anyone left with no way in. |
+| Disconnecting a person from a provider (their page) | Their identity there, with the memberships, attributes, and sessions it gave them, and their tokens until they sign in again (a wrong join may have made them); their next sign-in through it is treated as their first, and the provider's rules of who gets in decide again. Audited. |
+| Mapping nothing to Administrators from a provider | Nothing at once; the Administrators it gave go at each person's next sign-in. |
+
+Each asks first, saying what it does now
+(`GET /api/v1/sign-in-providers/:id/impact`: who is signed out, the
+administrator asking included when their session began through it, who
+has no other way in, which memberships and attributes go, and in which
+groups). Each is **refused when it would leave no active administrator
+who can sign in**, under the lock every change that can remove an
+administrator takes. An administrator counts when they are active, in
+Administrators, and have a way in that the change leaves: a password
+while single sign-on is not required, or an identity at another enabled
+provider. The refusal says what to do first. If Novi ends up without one
+anyway (a database restored without a provider), the recovery command
+makes its person an administrator ([Running Novi](running.md#locked-out)).
+
+### Limits
+
+Every limit is kept in the application database (one statement counts
+and reads, so attempts at once cannot pass together), counts a refused
+attempt nowhere, and is shaped so that only the person it limits can fill
+it. Its windows begin and end on the database's clock, which every server
+shares: a server whose own clock runs fast cannot end one early. An address is counted by itself (IPv4) or by its /64 (IPv6), the
+block one subscriber is given.
+
+| Limit | At most, in 15 minutes | Counted |
+| --- | --- | --- |
+| Password sign-in, one account from one address | 10 failures | Before the password is hashed; a success gives its attempt back. |
+| Password sign-in, one account from anywhere | 100 failures | As above. Its tripping is audited (`user.sign-in-limited`, with the address) once per window. |
+| Password sign-in, one address | 50 failures | As above. |
+| Changing a password, one account | 10 wrong current passwords | Before the check; a change that goes through gives it back. |
+| Sign-ins through a provider begun, one address | 200 that did not end in a sign-in | At the start; given back when the callback signs someone in. |
+| Callbacks from a provider, one address | 50 that did not sign anyone in | Only once the binding cookie matched a live attempt: a page elsewhere can make its visitors' browsers send callbacks, and none of them is counted. |
+| Setup, one address | 20 | Before the link is checked. |
+
+Ten guesses from another address never keep an account's owner out. The
+account's own ceiling bounds guessing spread over many addresses: 100 in
+15 minutes is 9,600 a day and 3.5 million a year. Novi asks for 8
+characters at least; 8 lowercase letters alone are 26^8, about 2×10^11
+passwords, which at that ceiling take some 60,000 years to try, and 600
+years for 1% of them. The ceiling does not protect a password people
+commonly choose: Novi takes any password of 8 characters or more, and a
+guess at "password1" is among the first anyone makes. Someone guessing
+from 10 addresses or more can keep an owner out for 15 minutes at a
+time; the audit event says from where.
 
 Who is asking is a *subject*: a user, or the system itself (profiling);
 later an API key, an embedded view, or a public link. Access rules take a
@@ -2683,7 +2782,9 @@ answers any request. In order:
    with `WWW-Authenticate: Bearer resource_metadata="…"`. One that is not a
    live token of a person who may sign in: `401` with
    `error="invalid_token"`, the same whether it is not a token, revoked,
-   expired, or its person deactivated; these are limited per address.
+   expired, or its person may not act through one (see the token's
+   **Ends** below); these are limited per address (an IPv6 address by its
+   /64), and a live token is never refused by that limit.
 4. The SDK answers the protocol, offering only the tools the token's
    scopes and the results' choice allow, each with its input and output
    schemas, annotations, and an answer both as structured content and as
@@ -2718,7 +2819,8 @@ logged by its kind alone.
 | Belongs to | A person and a client: personal tokens to the one built-in `personal` client, so tokens a registered client is issued later fit the same rows. |
 | Lifetime | 30 days unless the person chooses (at most the administrator's longest, 90 by default). |
 | At most | 50 live tokens per person, counted under a lock on the person. |
-| Ends | Revoked by its person or an administrator, at once on every server; expired; or its person deactivated. Revoked and expired tokens are deleted 30 days later. |
+| Ends | Revoked by its person or an administrator, at once on every server; expired; or revoked with its person's deactivation, for good. Revoked and expired tokens are deleted 30 days later. |
+| Acts | Only while its person could sign in at all (active, with a password or an identity at a provider that is on; whether single sign-on is required is not asked), and, once an administrator ended their sessions (`users.sessions_ended_at`: **Sign out everywhere** on their page, **Disconnect**, turning off or deleting the provider a session began through), only after they signed in since. Decided where a token becomes a subject, on every request. |
 
 ## Security
 
@@ -2728,7 +2830,9 @@ logged by its kind alone.
 | Seeing data without a grant | One access module; separate operations for saved and ad-hoc runs; every table of the resolved query authorized; row policies applied where tables are read; field values, drills, and downloads through the same pipeline; authorization before every cache read. |
 | Learning of what one may not see from a list | Lists hold only what the person may see, judged on bounded batches of candidates; a part gives a cursor only when something visible follows or after a thousand candidates the person may not see; a cursor, which holds the place of the last candidate judged, is sealed with the installation's key, padded to one length, and bound to its list and its person. |
 | Writes to a data source | Read-only credentials asked for; read-only transactions rolled back; one prepared statement per run. |
-| Taking over an account through SSO | Identities keyed by provider and subject; no joining by address unless an administrator turns it on for named domains and the provider says the address is verified; single-use sign-in transactions with state, nonce, and PKCE, bound to the browser, marked used before the provider is contacted; ID tokens checked for signature, issuer, audience, expiry, and nonce. |
+| Taking over an account through SSO | Identities keyed by provider and subject, and the provider's issuer and client fixed while it has any; no joining by address unless an administrator turns it on for named domains, and only by a verified address compared without Unicode case folding; an unverified address matched to no account; single-use sign-in transactions with state, nonce, and PKCE, bound to the browser by a `__Host-` cookie, marked used before the provider is contacted; ID tokens checked for signature against published key pairs, issuer, audience, expiry, and nonce. |
+| Staying in after being put out | Sessions begun through a provider end when it is turned off or deleted, when the person is disconnected from it, and at its own lifetime; deactivating someone ends their sessions and links. |
+| Locking an installation out | Turning off, deleting, unmapping, and disconnecting refused when no administrator who can sign in would be left; the recovery command makes one when none can. |
 | Reaching internal hosts through a sign-in provider | Every request to a provider through the operator's host rules, to the checked address, with time and size limits and no redirects followed; `https` only, but loopback where the operator allows plain `http`. |
 | Provider text in pages and logs | What a provider or a callback sends is never shown, logged, or stored; failures are said in Novi's own words. |
 | Stolen or stale sessions | Hashed tokens, idle and absolute expiry, rotation at sign-in, revocation on password change and deactivation. |
@@ -2738,7 +2842,7 @@ logged by its kind alone.
 | Server files and internal hosts through connections | File roots and host rules set by the operator, not the administrator; file engines locked down. |
 | Cross-site requests | State-changing requests must carry the site's own `Origin` and a custom header; sign-in and sign-out included. |
 | Script injection | Text from databases and users rendered as text; Markdown through a sanitizer; links limited to `http`, `https`, and `mailto`; a [content security policy](#content-security-policy). |
-| Password guessing | Limits by account and by address, kept in the database so replicas share them, each attempt counted in one statement before its password is hashed, so attempts made at once cannot pass the limit together; forwarded addresses trusted only from configured proxies. |
+| Password guessing, and limits turned on a victim | [Limits](#limits) by account and address, by account, and by address (IPv6 by /64), kept in the database so replicas share them, each attempt counted in one statement before its password is hashed, refused attempts counted nowhere; callbacks counted only once they match an attempt of their browser; forwarded addresses trusted only from configured proxies. |
 | Runaway queries | Time, row, and byte limits; cancellation that reaches the engine; bounded pools and queues; limits per user and per source. See [Large data](#large-data). |
 | Leaks through logs and errors | No SQL parameters, rows, or secrets in logs: a failed statement is logged by its SQLSTATE, constraint, and operation, and a driver's error by its code, never by their text; database error text only for people with native access. Where a source is, and what its driver said of reaching it (a sync's failure and progress, a run that could not reach it, a connection test), only for administrators: anyone else gets the state alone. |
 | Formulas in exported files | Cells that start a formula are escaped in CSV. |

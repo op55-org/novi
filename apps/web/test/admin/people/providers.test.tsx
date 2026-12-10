@@ -67,6 +67,84 @@ describe("a person who signs in through a provider", () => {
   });
 });
 
+describe("disconnecting someone from a provider", () => {
+  it("asks, saying what goes, and shows them as they are after", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    const lena = api.addPerson({
+      name: "Lena Kovač",
+      email: "lena@example.com",
+      throughOkta: true,
+      attributes: { department: "Sales", level: 3 },
+      given: ["department"],
+    });
+    openApp(`/admin/people/${lena.id}`, api);
+    expect(await screen.findByText("Signs in with Okta")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "More" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Disconnect from Okta" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Disconnect Lena Kovač from Okta?",
+    });
+    expect(
+      within(dialog).getByText(
+        "They are signed out of sessions begun through Okta, and lose the groups and attributes it gave them. Their next sign-in through it is treated as their first.",
+      ),
+    ).toBeTruthy();
+    await user.click(within(dialog).getByRole("button", { name: "Disconnect" }));
+    await waitFor(() =>
+      expect(api.callsTo("DELETE", /^\/api\/v1\/users\/[^/]+\/identities\//)).toHaveLength(1),
+    );
+    await waitFor(() => expect(screen.queryByText("Signs in with Okta")).toBeNull());
+    expect(lena.attributes).toEqual({ level: 3 });
+  });
+
+  it("shows the server's refusal when it would leave no administrator who can sign in", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    const lena = api.addPerson({
+      name: "Lena Kovač",
+      email: "lena@example.com",
+      throughOkta: true,
+      lastWayIn: true,
+    });
+    openApp(`/admin/people/${lena.id}`, api);
+    await user.click(await screen.findByRole("button", { name: "More" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Disconnect from Okta" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Disconnect Lena Kovač from Okta?",
+    });
+    await user.click(within(dialog).getByRole("button", { name: "Disconnect" }));
+    expect(
+      await within(dialog).findByText(
+        "Disconnecting Lena Kovač from Okta would leave Novi with no administrator who can sign in. First make someone who signs in another way (with a password, or through another provider) an administrator.",
+      ),
+    ).toBeTruthy();
+    expect(lena.throughOkta).toBe(true);
+  });
+});
+
+describe("an address no one verified", () => {
+  it("is shown so wherever the person is listed, and gets no link", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    const squatter = api.addPerson({
+      name: "The CEO",
+      email: "ceo@example.com",
+      hasPassword: false,
+      throughOkta: true,
+      emailVerified: false,
+    });
+    const app = openApp("/admin/people", api);
+    expect(await screen.findByText("ceo@example.com, not verified")).toBeTruthy();
+    await app.router.navigate({ to: "/admin/people/$id", params: { id: squatter.id } });
+    expect(await screen.findByText("Address not verified")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "New invitation link" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "More" }));
+    expect(await screen.findByRole("menuitem", { name: "Disconnect from Okta" })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "New invitation link" })).toBeNull();
+  });
+});
+
 describe("adding someone while single sign-on is required", () => {
   it("makes no link, and says how they sign in", async () => {
     const user = userEvent.setup();

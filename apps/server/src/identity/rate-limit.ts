@@ -1,5 +1,6 @@
+import { isIP } from "node:net";
 import { NoviError } from "@novi/core";
-import { and, eq, lt, sql } from "drizzle-orm";
+import { and, eq, lt, or, sql } from "drizzle-orm";
 import { rateLimits } from "../db/schema.ts";
 import { hashToken } from "../platform/tokens.ts";
 import type { Services } from "../services.ts";
@@ -9,6 +10,12 @@ import type { Services } from "../services.ts";
  * load balancer counts the same attempts. Each limit is a fixed window: at
  * most `max` events per `windowMs` per key. Keys are hashed, so the table
  * holds no email addresses.
+ *
+ * Each limit is chosen so that whoever can fill it is the one it limits:
+ * an address is keyed by its network (`addressKey`), an account's own
+ * limit is far above what ten guesses from elsewhere make, and work that
+ * a page elsewhere can cause (a callback) is counted only once the request
+ * is known to have begun in this browser.
  */
 export interface RateLimit {
   /** Names the limit in keys and messages: `sign-in-account`. */
@@ -17,46 +24,108 @@ export interface RateLimit {
   windowMs: number;
 }
 
-/** Sign-in attempts per account that did not succeed: 10 in 15 minutes. */
-export const SIGN_IN_PER_ACCOUNT: RateLimit = {
-  name: "sign-in-account",
-  max: 10,
-  windowMs: 15 * 60_000,
-};
+const WINDOW_MS = 15 * 60_000;
 
-/** Sign-in attempts per client address that did not succeed: 50 in 15 minutes. */
-export const SIGN_IN_PER_ADDRESS: RateLimit = {
-  name: "sign-in-address",
-  max: 50,
-  windowMs: 15 * 60_000,
+/**
+ * Failed password sign-ins for one account from one address: 10 in 15
+ * minutes. What stops guessing from one place without touching the
+ * account's owner elsewhere.
+ */
+export const SIGN_IN_PER_ACCOUNT_ADDRESS: RateLimit = {
+  name: "sign-in-account-address",
+  max: 10,
+  windowMs: WINDOW_MS,
 };
 
 /**
- * Sign-ins through a provider begun per client address: 200 in 15 minutes.
- * Each makes a row and may ask the provider for its settings, so they are
- * counted whether they end well or not.
+ * Failed password sign-ins for one account from anywhere: 100 in 15
+ * minutes, 9,600 a day. A ceiling for guessing spread over many addresses
+ * (`docs/architecture.md`, "Password guessing", has the arithmetic); high
+ * enough that guesses from elsewhere rarely keep the owner out.
+ */
+export const SIGN_IN_PER_ACCOUNT: RateLimit = {
+  name: "sign-in-account",
+  max: 100,
+  windowMs: WINDOW_MS,
+};
+
+/** Failed password sign-ins from one address, whatever the account: 50 in 15 minutes. */
+export const SIGN_IN_PER_ADDRESS: RateLimit = {
+  name: "sign-in-address",
+  max: 50,
+  windowMs: WINDOW_MS,
+};
+
+/** Wrong current passwords given to change a password, per account: 10 in 15 minutes. */
+export const PASSWORD_CHANGE_PER_ACCOUNT: RateLimit = {
+  name: "password-change-account",
+  max: 10,
+  windowMs: WINDOW_MS,
+};
+
+/**
+ * Sign-ins through a provider begun from one address that did not end in
+ * a sign-in: 200 in 15 minutes. Each makes a row and may ask the provider
+ * for its settings; one that ends signed in is given back.
  */
 export const PROVIDER_START_PER_ADDRESS: RateLimit = {
   name: "provider-start-address",
   max: 200,
-  windowMs: 15 * 60_000,
+  windowMs: WINDOW_MS,
 };
 
-/** Returns from a provider per client address that did not sign anyone in: 50 in 15 minutes. */
+/**
+ * Returns from a provider that did not sign anyone in, per address: 50 in
+ * 15 minutes. Counted only once the binding cookie matched an attempt
+ * begun in this browser, where the costly work (the code's exchange)
+ * starts: before that, a callback is answered without counting, so a page
+ * elsewhere cannot fill it from its visitors' browsers.
+ */
 export const PROVIDER_CALLBACK_PER_ADDRESS: RateLimit = {
   name: "provider-callback-address",
   max: 50,
-  windowMs: 15 * 60_000,
+  windowMs: WINDOW_MS,
 };
 
 /** Attempts at setup per client address: 20 in 15 minutes. */
 export const SETUP_PER_ADDRESS: RateLimit = {
   name: "setup-address",
   max: 20,
-  windowMs: 15 * 60_000,
+  windowMs: WINDOW_MS,
 };
 
-const keyOf = (limit: RateLimit, subject: string) => `${limit.name}:${hashToken(subject)}`;
+const keyOf = (limit: Pick<RateLimit, "name">, subject: string) =>
+  `${limit.name}:${hashToken(subject)}`;
+
+/** An IPv6 address's eight groups of four hex digits, or null when it is not one. */
+function ipv6Groups(address: string): string[] | null {
+  const plain = address.replace(/^\[|\]$/g, "").replace(/%.*$/, "");
+  if (isIP(plain) !== 6) return null;
+  let text = plain.toLowerCase();
+  // An IPv4 address at the end is two groups.
+  const v4 = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(text);
+  if (v4) {
+    const [a, b, c, d] = v4.slice(1).map(Number) as [number, number, number, number];
+    text = `${text.slice(0, v4.index)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const [head = "", tail] = text.split("::");
+  const left = head === "" ? [] : head.split(":");
+  const right = tail === undefined || tail === "" ? [] : tail.split(":");
+  const missing = tail === undefined ? 0 : 8 - left.length - right.length;
+  const groups = [...left, ...Array.from({ length: missing }, () => "0"), ...right];
+  return groups.length === 8 ? groups.map((group) => group.padStart(4, "0")) : null;
+}
+
+/**
+ * What an address is counted as: an IPv4 address as itself, an IPv6
+ * address as its /64 network (one subscriber is usually given a whole
+ * /64, so counting each address would give them 2^64 limits).
+ */
+export function addressKey(address: string | null): string {
+  if (address === null || address === "") return "unknown";
+  const groups = ipv6Groups(address);
+  return groups ? `${groups.slice(0, 4).join(":")}::/64` : address;
+}
 
 /** An attempt that was counted; a success gives it back. */
 export interface Attempt {
@@ -65,41 +134,65 @@ export interface Attempt {
 }
 
 /**
+ * The database's clock, to the millisecond: every limit's window begins
+ * and ends on it, which every server shares, so a server whose own clock
+ * runs fast cannot end a window early (and with it the limit on guessing),
+ * nor one running slow hold a person back longer than the window. Kept to
+ * milliseconds so a window's start reads back as the same instant.
+ */
+const DB_NOW = sql`date_trunc('milliseconds', now())`;
+
+/** `ms` as an interval, for windows reckoned on the database's clock. */
+const interval = (ms: number) => sql`${`${ms} milliseconds`}::interval`;
+
+/** The refusal of an attempt over `limit`, saying when to try again: in `leftMs`. */
+function limited(leftMs: number): NoviError {
+  const minutes = Math.max(1, Math.ceil(leftMs / 60_000));
+  return new NoviError(
+    "rate-limited",
+    `Too many failed attempts. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`,
+    { details: { retryAfterSeconds: Math.max(1, Math.ceil(leftMs / 1000)) } },
+  );
+}
+
+/**
  * Counts one attempt against `limit` for `subject`, before the work it
- * limits (hashing a password), and refuses with `rate-limited` when that
- * makes more than `limit.max` in the window. Counting and reading the count
- * are one statement, so attempts made at once cannot each see room for one
+ * limits (hashing a password), or refuses it with `rate-limited` when the
+ * window holds `limit.max` already. A refused attempt is not counted, so
+ * refusals do not keep a limit full. Counting and reading the count are
+ * one statement, so attempts made at once cannot each see room for one
  * more. Attempts that fail stay counted; one that succeeds is given back,
- * so successes alone never lock anyone out.
+ * so successes alone never lock anyone out. Windows are reckoned on the
+ * database's clock (`DB_NOW`).
  */
 export async function takeAttempt(
-  services: Pick<Services, "clock" | "db">,
+  services: Pick<Services, "db">,
   limit: RateLimit,
   subject: string,
 ): Promise<Attempt> {
-  const now = services.clock.now();
-  const ended = new Date(now.getTime() - limit.windowMs);
+  const ended = sql`${rateLimits.windowStart} <= ${DB_NOW} - ${interval(limit.windowMs)}`;
   const key = keyOf(limit, subject);
   const [row] = await services.db
     .insert(rateLimits)
-    .values({ key, windowStart: now, count: 1 })
+    .values({ key, windowStart: DB_NOW, count: 1 })
     .onConflictDoUpdate({
       target: rateLimits.key,
       set: {
-        count: sql`case when ${rateLimits.windowStart} <= ${ended} then 1 else ${rateLimits.count} + 1 end`,
-        windowStart: sql`case when ${rateLimits.windowStart} <= ${ended} then ${now} else ${rateLimits.windowStart} end`,
+        count: sql`case when ${ended} then 1 else ${rateLimits.count} + 1 end`,
+        windowStart: sql`case when ${ended} then ${DB_NOW} else ${rateLimits.windowStart} end`,
       },
+      // Read against the row as it is once locked, so attempts at once count one at a time.
+      setWhere: or(lt(rateLimits.count, limit.max), ended),
     })
     .returning({ count: rateLimits.count, windowStart: rateLimits.windowStart });
-  if (!row) throw new Error("Counting an attempt returned nothing.");
-  if (row.count > limit.max) {
-    const ends = row.windowStart.getTime() + limit.windowMs;
-    const minutes = Math.max(1, Math.ceil((ends - now.getTime()) / 60_000));
-    throw new NoviError(
-      "rate-limited",
-      `Too many failed attempts. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`,
-      { details: { retryAfterSeconds: Math.max(1, Math.ceil((ends - now.getTime()) / 1000)) } },
-    );
+  if (!row) {
+    const [full] = await services.db
+      .select({
+        leftMs: sql<number>`(extract(epoch from (${rateLimits.windowStart} + ${interval(limit.windowMs)} - now())) * 1000)::float8`,
+      })
+      .from(rateLimits)
+      .where(eq(rateLimits.key, key));
+    throw limited(full?.leftMs ?? limit.windowMs);
   }
   let given = false;
   return {
@@ -114,8 +207,54 @@ export async function takeAttempt(
   };
 }
 
+/**
+ * Gives back one attempt counted for `subject` in the window now running,
+ * for an attempt counted by an earlier request (a sign-in's start, given
+ * back when its callback signs someone in).
+ */
+export async function giveBackAttempt(
+  services: Pick<Services, "db">,
+  limit: RateLimit,
+  subject: string,
+): Promise<void> {
+  await services.db
+    .update(rateLimits)
+    .set({ count: sql`greatest(${rateLimits.count} - 1, 0)` })
+    .where(
+      and(
+        eq(rateLimits.key, keyOf(limit, subject)),
+        sql`${rateLimits.windowStart} > ${DB_NOW} - ${interval(limit.windowMs)}`,
+      ),
+    );
+}
+
+/**
+ * Whether this is the first time in `windowMs` that `name` happened to
+ * `subject`, counting it: for doing something once per window (an audit
+ * event when a limit trips) however often it happens. On the database's
+ * clock, as the limits are.
+ */
+export async function firstInWindow(
+  services: Pick<Services, "db">,
+  name: string,
+  subject: string,
+  windowMs: number,
+): Promise<boolean> {
+  const rows = await services.db
+    .insert(rateLimits)
+    .values({ key: keyOf({ name }, subject), windowStart: DB_NOW, count: 1 })
+    .onConflictDoUpdate({
+      target: rateLimits.key,
+      set: { count: 1, windowStart: DB_NOW },
+      setWhere: sql`${rateLimits.windowStart} <= ${DB_NOW} - ${interval(windowMs)}`,
+    })
+    .returning({ count: rateLimits.count });
+  return rows.length > 0;
+}
+
 /** Deletes counters whose windows have long ended. Run by the pruning job. */
-export async function pruneRateLimits(services: Pick<Services, "clock" | "db">): Promise<void> {
-  const cutoff = new Date(services.clock.now().getTime() - 24 * 60 * 60_000);
-  await services.db.delete(rateLimits).where(lt(rateLimits.windowStart, cutoff));
+export async function pruneRateLimits(services: Pick<Services, "db">): Promise<void> {
+  await services.db
+    .delete(rateLimits)
+    .where(sql`${rateLimits.windowStart} < ${DB_NOW} - ${interval(24 * 60 * 60_000)}`);
 }

@@ -1,13 +1,15 @@
 import {
   ADMIN_GROUP_ID,
   EVERYONE_GROUP_ID,
+  isNoviError,
   type Me,
   NoviError,
   nameSortKey,
   newId,
+  normalizeEmail,
   type UserAttributes,
 } from "@novi/core";
-import { and, eq, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { grantStartingContent } from "../access/grants.ts";
 import { createPersonalCollection } from "../content/personal.ts";
 import { inIds } from "../db/arrays.ts";
@@ -27,11 +29,19 @@ import { transaction } from "../db/transactions.ts";
 import { audit } from "../services/audit.ts";
 import { readSignInRequired, writeInstanceSettings } from "../services/settings.ts";
 import type { RequestInfo, Services } from "../services.ts";
+import { administratorsWhoCanSignIn } from "./administrators.ts";
 import { consumeLink, findPersonLink, isLiveLink, issueLink, revokePersonLinks } from "./links.ts";
+import { ADMIN_LOCK } from "./people.ts";
 import { passwordProvider } from "./providers.ts";
 import {
+  type Attempt,
+  addressKey,
+  firstInWindow,
+  PASSWORD_CHANGE_PER_ACCOUNT,
+  type RateLimit,
   SETUP_PER_ADDRESS,
   SIGN_IN_PER_ACCOUNT,
+  SIGN_IN_PER_ACCOUNT_ADDRESS,
   SIGN_IN_PER_ADDRESS,
   takeAttempt,
 } from "./rate-limit.ts";
@@ -89,13 +99,15 @@ export async function ensureSetupLink(services: Services): Promise<string | null
 
 /**
  * Adds a person: their row, their personal collection, and any groups.
- * Fails with `conflict` when the email is taken.
+ * Fails with `conflict` when the email is another account's verified one.
  */
 export async function insertUser(
   services: Pick<Services, "clock">,
   executor: Executor,
   input: {
     email: string;
+    /** False for an address a sign-in provider gave unverified; true when absent. */
+    emailVerified?: boolean;
     name: string;
     passwordHash: string | null;
     attributes?: UserAttributes;
@@ -109,6 +121,7 @@ export async function insertUser(
     await executor.insert(users).values({
       id: userId,
       email: input.email,
+      emailVerified: input.emailVerified ?? true,
       name: input.name,
       sortKey: nameSortKey(input.name),
       passwordHash: input.passwordHash,
@@ -118,7 +131,10 @@ export async function insertUser(
     });
   } catch (error) {
     if (isUniqueViolation(error)) {
-      throw new NoviError("conflict", `Someone with the email ${input.email} already exists.`);
+      // The cause kept, so a caller that retries on a unique violation still sees one.
+      throw new NoviError("conflict", `Someone with the email ${input.email} already exists.`, {
+        cause: error,
+      });
     }
     throw error;
   }
@@ -160,7 +176,7 @@ export async function completeSetup(
 ): Promise<SignedIn> {
   // Counted, and the link itself checked, before the (deliberately slow) hashing,
   // so a stranger cannot make the server hash for free.
-  await takeAttempt(services, SETUP_PER_ADDRESS, request.ipAddress ?? "unknown");
+  await takeAttempt(services, SETUP_PER_ADDRESS, addressKey(request.ipAddress));
   if (await hasUsers(services.db)) {
     throw new NoviError("conflict", "Novi is already set up. Sign in instead.");
   }
@@ -204,8 +220,78 @@ export async function completeSetup(
 }
 
 /**
+ * Counts an attempt against each of `limits` in turn, or, when one refuses
+ * it, gives back what the others counted and refuses: a refused attempt is
+ * counted nowhere. `onRefused` hears which limit it was.
+ */
+async function takeAttempts(
+  services: Services,
+  limits: readonly [RateLimit, string][],
+  onRefused: (limit: RateLimit) => Promise<void>,
+): Promise<Attempt[]> {
+  const taken: Attempt[] = [];
+  for (const [limit, subject] of limits) {
+    try {
+      taken.push(await takeAttempt(services, limit, subject));
+    } catch (error) {
+      for (const attempt of taken) await attempt.giveBack();
+      if (isNoviError(error) && error.code === "rate-limited") await onRefused(limit);
+      throw error;
+    }
+  }
+  return taken;
+}
+
+/**
+ * Records, once per window, that an account's own limit refused a
+ * sign-in: an audit event naming the account and the address the refused
+ * attempt came from, and a warning in the log.
+ */
+async function noteAccountLimited(
+  services: Services,
+  account: string,
+  request: RequestInfo,
+): Promise<void> {
+  if (
+    !(await firstInWindow(
+      services,
+      "sign-in-account-limited",
+      account,
+      SIGN_IN_PER_ACCOUNT.windowMs,
+    ))
+  ) {
+    return;
+  }
+  const [user] = await services.db
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.email, account), eq(users.emailVerified, true)));
+  services.logger.warn("Password sign-ins to an account are paused after too many failures.", {
+    requestId: request.requestId,
+    userId: user?.id ?? null,
+    ip: request.ipAddress,
+  });
+  if (!user) return;
+  await audit(
+    services,
+    services.db,
+    { subject: { type: "system" }, request },
+    {
+      action: "user.sign-in-limited",
+      entityType: "user",
+      entityId: user.id,
+      details: {
+        address: request.ipAddress ?? null,
+        minutes: SIGN_IN_PER_ACCOUNT.windowMs / 60_000,
+      },
+    },
+  );
+}
+
+/**
  * Signs in with an email and password. Refused with `rate-limited` after
- * too many failures for the account or from the address, and with
+ * too many failures for the account from this address, for the account
+ * from anywhere, or from this address for any account; and with
  * `unauthenticated` (saying nothing of which part was wrong) otherwise.
  */
 export async function signInWithPassword(
@@ -218,12 +304,21 @@ export async function signInWithPassword(
     throw new NoviError("unsupported", "Signing in with a password is turned off here.");
   }
   if (await readSignInRequired(services.db)) throw ssoRequired();
-  const account = input.email.trim().toLowerCase();
-  const address = request.ipAddress ?? "unknown";
+  const account = normalizeEmail(input.email.trim());
+  const address = addressKey(request.ipAddress);
   // Each attempt is counted before the password is hashed, so attempts made at once cannot
   // get past the limit together; a success gives back its own attempt and no other.
-  const perAccount = await takeAttempt(services, SIGN_IN_PER_ACCOUNT, account);
-  const perAddress = await takeAttempt(services, SIGN_IN_PER_ADDRESS, address);
+  const counted = await takeAttempts(
+    services,
+    [
+      [SIGN_IN_PER_ACCOUNT_ADDRESS, JSON.stringify([account, address])],
+      [SIGN_IN_PER_ACCOUNT, account],
+      [SIGN_IN_PER_ADDRESS, address],
+    ],
+    async (limit) => {
+      if (limit === SIGN_IN_PER_ACCOUNT) await noteAccountLimited(services, account, request);
+    },
+  );
   const result = await provider.authenticate(services, {
     identifier: account,
     secret: input.password,
@@ -250,8 +345,7 @@ export async function signInWithPassword(
       "That email and password do not match an active account. Check them and try again.",
     );
   }
-  await perAccount.giveBack();
-  await perAddress.giveBack();
+  for (const attempt of counted) await attempt.giveBack();
   return signedIn;
 }
 
@@ -331,6 +425,8 @@ export async function changePassword(
     );
   }
   if (await readSignInRequired(services.db)) throw ssoRequired();
+  // Counted before the slow check, as sign-in is; a change that goes through gives it back.
+  const attempt = await takeAttempt(services, PASSWORD_CHANGE_PER_ACCOUNT, subject.userId);
   const check = await services.passwords.verify(input.currentPassword, user.passwordHash);
   if (!check.ok) {
     throw new NoviError("forbidden", "Your current password is not right.", {
@@ -339,7 +435,7 @@ export async function changePassword(
   }
   const verified = user.passwordHash;
   const passwordHash = await services.passwords.hash(input.newPassword);
-  return transaction(services.db, async (tx) => {
+  const changed = await transaction(services.db, async (tx) => {
     // Written only over the password that was checked, under the row's lock.
     const changed = await tx
       .update(users)
@@ -369,23 +465,44 @@ export async function changePassword(
     );
     return { userId: subject.userId, ...started };
   });
+  await attempt.giveBack();
+  return changed;
 }
 
 /**
  * Makes a one-hour password reset link for a locked-out person (the
  * `recovery-link` command, run by whoever runs the server). A deactivated
- * person is reactivated, since being locked out may mean exactly that.
+ * person is reactivated, since being locked out may mean exactly that; and
+ * when no active administrator can sign in, the person is made one (an
+ * administrator's membership, audited), since that may mean it too.
  */
 export async function recoveryLink(
   services: Services,
   email: string,
-): Promise<{ url: string; expiresAt: Date }> {
-  const [user] = await services.db
-    .select({ id: users.id, active: users.active })
+): Promise<{ url: string; expiresAt: Date; madeAdministrator: boolean }> {
+  const address = normalizeEmail(email.trim());
+  // The account whose address it is; an unverified one only when no other has it.
+  const found = await services.db
+    .select({ id: users.id, verified: users.emailVerified })
     .from(users)
-    .where(eq(users.email, email.trim().toLowerCase()));
-  if (!user) throw new NoviError("not-found", `No one has the email ${email}.`);
+    .where(eq(users.email, address))
+    .orderBy(desc(users.emailVerified));
+  const [first] = found;
+  if (!first) throw new NoviError("not-found", `No one has the email ${email}.`);
+  if (!first.verified && found.length > 1) {
+    throw new NoviError(
+      "conflict",
+      `${found.length} people have ${email} as an address no provider verified. Set one of them a verified address first, or use another person's.`,
+    );
+  }
   return transaction(services.db, async (tx) => {
+    const system = { subject: { type: "system" as const }, request: null };
+    const [user] = await tx
+      .select({ id: users.id, active: users.active })
+      .from(users)
+      .where(eq(users.id, first.id))
+      .for("update");
+    if (!user) throw new NoviError("not-found", `No one has the email ${email}.`);
     if (!user.active) {
       await tx
         .update(users)
@@ -397,19 +514,54 @@ export async function recoveryLink(
         })
         .where(eq(users.id, user.id));
     }
+    // Under the administrators' lock, as every change of who administers is.
+    await tx.execute(sql`select pg_advisory_xact_lock(${ADMIN_LOCK})`);
+    const [already] = await tx
+      .select({ userId: memberships.userId })
+      .from(memberships)
+      .where(and(eq(memberships.userId, user.id), eq(memberships.groupId, ADMIN_GROUP_ID)))
+      .limit(1);
+    const madeAdministrator =
+      already === undefined &&
+      (await administratorsWhoCanSignIn(tx, null)) === 0 &&
+      (
+        await tx
+          .insert(memberships)
+          .values({
+            groupId: ADMIN_GROUP_ID,
+            userId: user.id,
+            origin: MANUAL_ORIGIN,
+            grantedBy: null,
+            createdAt: services.clock.now(),
+          })
+          .onConflictDoNothing()
+          .returning({ userId: memberships.userId })
+      ).length > 0;
+    if (madeAdministrator) {
+      await tx
+        .update(users)
+        .set({ revision: sql`${users.revision} + 1` })
+        .where(eq(users.id, user.id));
+      await audit(services, tx, system, {
+        action: "group.add-member",
+        entityType: "group",
+        entityId: ADMIN_GROUP_ID,
+        details: { userId: user.id, reason: "recovery" },
+      });
+    }
     // A recovery link: it works while single sign-on is required, as the way back in.
     const link = await issueLink(services, tx, {
       kind: "recovery",
       userId: user.id,
       createdBy: null,
     });
-    await audit(
-      services,
-      tx,
-      { subject: { type: "system" }, request: null },
-      { action: "user.recovery-link", entityType: "user", entityId: user.id },
-    );
-    return { url: link.url, expiresAt: link.expiresAt };
+    await audit(services, tx, system, {
+      action: "user.recovery-link",
+      entityType: "user",
+      entityId: user.id,
+      details: { madeAdministrator },
+    });
+    return { url: link.url, expiresAt: link.expiresAt, madeAdministrator };
   });
 }
 

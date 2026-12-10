@@ -45,6 +45,13 @@ export type MembershipOrigin = z.infer<typeof membershipOriginSchema>;
 export const userDetailSchema = z.strictObject({
   id: idSchema,
   email: z.string(),
+  /**
+   * False when a sign-in provider gave the address without its being
+   * verified: it is a label, not the account's, and gives way to an
+   * invitation or a verified sign-in for the same address. Setting the
+   * address here verifies it.
+   */
+  emailVerified: z.boolean(),
   name: z.string(),
   /** False once deactivated: they cannot sign in and their sessions have ended. */
   active: z.boolean(),
@@ -112,6 +119,8 @@ export const groupMemberSchema = z.strictObject({
     id: idSchema,
     name: z.string(),
     email: z.string(),
+    /** False for an address a provider gave unverified (`UserDetail.emailVerified`). */
+    emailVerified: z.boolean(),
     active: z.boolean(),
   }),
   /** Where their membership comes from: one or more origins. */
@@ -130,6 +139,7 @@ export const groupMemberSchema = z.strictObject({
 export type GroupMember = z.infer<typeof groupMemberSchema>;
 
 const memberParams = z.strictObject({ id: idSchema, userId: idSchema });
+const identityParams = z.strictObject({ id: idSchema, providerId: idSchema });
 
 export const userRoutes = {
   list: defineRoute({
@@ -233,6 +243,15 @@ export const userRoutes = {
     params: idParamsSchema,
     response: okSchema,
     summary: "Ends every session a person has.",
+  }),
+  disconnect: defineRoute({
+    method: "DELETE",
+    path: "/api/v1/users/:id/identities/:providerId",
+    access: "admin",
+    params: identityParams,
+    response: userDetailSchema,
+    summary:
+      "Disconnects a person from a sign-in provider: their identity there, the groups and attributes it gave them, and the sessions begun through it end. Their next sign-in through it is decided as a first one. Refused when no administrator who can sign in would be left.",
   }),
 };
 

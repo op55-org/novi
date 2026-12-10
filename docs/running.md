@@ -832,7 +832,10 @@ checks and who gets in.
    the domains you name, or anyone the provider signs in. **People who
    have an account here sign in to it** joins existing accounts by a
    verified address at those domains: turn it on to move people who began
-   with passwords or invitations.
+   with passwords or invitations. **Addresses at these domains are the
+   provider's own** takes its addresses there as verified when it does
+   not say (see [Verified addresses](#common-providers)). **Sign in again
+   after** is how long a sign-in through it lasts (a week by default).
 5. **Try it**: sign in at the provider; Novi shows who it said you are,
    every claim it sent, and what it would do, and changes nothing. Map a
    claim's value to a group, or a claim to an attribute, from there, and
@@ -840,6 +843,34 @@ checks and who gets in.
 6. **Turn on**. The sign-in page now offers "Continue with" the provider.
 
 Signing out of Novi does not sign anyone out of the provider.
+
+### What an administrator relies on
+
+- **Removing someone at the provider takes effect at their next sign-in
+  through it, at most "Sign in again after" later.** Until then their
+  session goes on with the groups and attributes it gave them at their
+  last sign-in. To end it at once, **Sign out everywhere** or
+  **Disconnect from** the provider on their page, or deactivate them.
+- **Turning a provider off** signs out everyone who signed in through it.
+  **Deleting** it does too, and removes their identities there and the
+  groups and attributes it gave. Each says first how many people that
+  touches and which groups, and whether it signs you out too.
+- **Disconnect from** a provider, on a person's page, undoes a wrong
+  join: their identity there goes, with what it gave them, and their next
+  sign-in through it is treated as their first: the provider's rules of who
+  gets in decide again.
+- Novi refuses any of these that would leave no administrator who can
+  sign in, and says what to do first.
+- A provider's **issuer and client ID** do not change while anyone signs
+  in through it: the same subject at another issuer is someone else. For
+  another issuer, or another app registration, add a new provider and
+  connect people there (joining by verified address does it at their
+  first sign-in).
+- An address the provider gave **unverified** is shown so on the People
+  screen. It is a label, not the account's: an invitation for that
+  address, or someone signing in with it verified, gets an account of
+  their own, and Novi makes no invitation or reset link for it. Setting
+  the address on their page verifies it.
 
 ### What the server must reach
 
@@ -868,10 +899,16 @@ enter the issuer it names in that document.
   Keycloak's `realm_access.roles`) is shown by **Try it** but cannot be
   mapped: have the provider put it in a claim of its own.
 - **Verified addresses.** Joining existing accounts and "people with a
-  verified address at these domains" need the provider to say an address
-  is verified (`email_verified`). Entra ID does not, so with it use
-  "anyone the provider signs in", limited at Entra ID (assignment required
-  on the enterprise app) or by a required claim such as `tid`.
+  verified address at these domains" need the address verified: the
+  provider says so (`email_verified`), or you turn on **Addresses at these
+  domains are the provider's own**. Entra ID never says, so with it name
+  your domains and turn that on, and limit sign-in at Entra ID
+  (assignment required on the enterprise app) or by a required claim such
+  as `tid`. Turning it on trusts whoever can set an address at the
+  provider (its administrators; at some providers, the people themselves)
+  to sign in as that address's account here. With "anyone the provider
+  signs in" and no vouching, an address the provider does not verify is
+  kept as unverified and opens no existing account.
 - Group mappings name a value exactly as the claim holds it: Entra ID's
   group object IDs, Keycloak's names without a leading `/`.
 
@@ -923,6 +960,19 @@ Under **Advanced options**: one data source, one collection (and what it
 holds), and how long it lasts. The token is shown once, with the server's
 address; copy it then. **Revoke** ends it at the agent's next request.
 
+### When a token stops
+
+A token is its person's standing permission: it works while they could
+sign in at all.
+
+| What happens to its person | Their tokens |
+| --- | --- |
+| Deactivated | Revoked, and stay so if they are reactivated. |
+| No way left to sign in: no password, and no identity at a provider that is on (turned off, deleted, or **Disconnect**) | Refused while that lasts. |
+| An administrator ends their sessions: **Sign out everywhere** on their page, **Disconnect from** a provider, or turning off or deleting the provider a session began through | Refused until they sign in again. |
+| They sign out everywhere themselves, or change or reset their password | Go on: revoke them on their account page. |
+| Single sign-on becomes required | Go on, even for someone whose only way in was a password. To stop those, revoke them under **Admin → Agents**. |
+
 ### Connecting a client
 
 Any client that speaks the protocol over Streamable HTTP and can send a
@@ -949,8 +999,15 @@ connect yet.
 Novi serves plain HTTP on one port. Put a proxy or load balancer that
 terminates TLS in front of it.
 
-- Set `NOVI_SITE_URL` to the public HTTPS address. Cookies are then marked
-  `Secure`.
+- Set `NOVI_SITE_URL` to the public HTTPS address. Sign-in's cookies (the
+  session's, and the one that binds a sign-in through a provider to its
+  browser) are then `__Host-` cookies: `Secure`, path `/`, and no
+  `Domain`. A browser takes them only over HTTPS from this exact host, so
+  no other host under the same parent domain can set one. The proxy must
+  pass `Set-Cookie` as Novi writes it: rewriting its path or adding a
+  `Domain` makes the browser drop it, and signing in stops working. Over
+  plain `http` (as on a loopback address while trying Novi) the cookies
+  have no prefix.
 - Set `NOVI_TRUSTED_PROXIES` to the proxy's address, so sign-in limits
   count each person's own address and not the proxy's. Keep it narrow:
   anything at a trusted address can claim to be any address.
@@ -975,7 +1032,7 @@ until they are replaced.
 | From the moment the new version's migration… | A server of the old version… |
 | --- | --- |
 | begins | finishes the changes it had begun; one it begins waits for the migration. |
-| commits | refuses every change it begins, and within 5 seconds answers every request but `/api/v1/health/*` (its API, `/mcp`, and sign-in callbacks) with 503: *This Novi server is older than its database, which Novi X has upgraded, so it does not serve it. Tell whoever runs Novi to replace this server with Novi X or later.* Its background work pauses: a job under way stops within 30 seconds, and a server of the new version takes it up once its lease runs out (2 minutes). |
+| commits | refuses every change it begins, and within 5 seconds answers every request but `/api/v1/health/*` (its API, `/mcp`, and sign-in callbacks) with 503: *This Novi server is older than its database, which Novi X has upgraded, so it does not serve it. Tell whoever runs Novi to replace this server with Novi X or later.* A sign-in through a provider that returns to it in those 5 seconds gets the same words at once. Its background work pauses: a job under way stops within 30 seconds, and a server of the new version takes it up once its lease runs out (2 minutes). |
 
 1. Back up ([Backups](#backups)).
 2. Start the new image in place of the old one. It brings its database up
@@ -1024,6 +1081,12 @@ active again: whoever can run commands on the server can sign in as
 anyone. It works while single sign-on is required, which stops every
 other link and password sign-in: it signs the person in once, to fix the
 provider or stop requiring single sign-on.
+
+When no active administrator can sign in (none has a password they may
+use, nor an identity at a provider that is on), the command also makes
+its person an administrator, says so, and records it in the audit log.
+Run it for the person who should fix things, whoever they are; their
+password is set when they open the link.
 
 ```sh
 # PostgreSQL mode: beside the running server

@@ -9,7 +9,9 @@ import { sessionCookieName } from "./sessions.ts";
 
 /**
  * The cookies sign-in sets: the session's, and the one that binds a sign-in
- * through a provider to the browser that began it.
+ * through a provider to the browser that began it. Over HTTPS both are
+ * `__Host-` cookies (no `Domain`, path `/`, `Secure`); over plain http, as
+ * on a loopback address, they have no prefix, which browsers would refuse.
  */
 
 export function setSessionCookie(
@@ -35,21 +37,29 @@ export function clearSessionCookie(c: Context<AppEnv>, config: Config): void {
   });
 }
 
-/** Only the callback, under `/auth/`, reads the binding cookie. */
-const BINDING_PATH = "/auth";
+/**
+ * `/`, as `__Host-` requires. Only the callback reads the binding cookie,
+ * but a cookie with a narrower path could not be `__Host-`, and without it
+ * a sibling host can set one for this site's parent domain.
+ */
+const BINDING_PATH = "/";
 
 /**
  * The binding cookie of the attempt with this `state`: named from a hash
- * of the state, so attempts begun in two tabs keep a cookie each.
+ * of the state, so attempts begun in two tabs keep a cookie each. Over
+ * HTTPS it is `__Host-`: the browser takes it only from this host, `Secure`,
+ * with no `Domain` and the path `/`, so no other host (a sibling under the
+ * same parent domain) can plant its own attempt's cookie in a victim's
+ * browser and have the victim complete the attacker's sign-in.
  */
 export function bindingCookieName(secure: boolean, state: string): string {
-  return `${secure ? "__Secure-" : ""}novi_sign_in_${hashToken(state).slice(0, 16)}`;
+  return `${secure ? "__Host-" : ""}novi_sign_in_${hashToken(state).slice(0, 16)}`;
 }
 
 /**
  * Binds an attempt to this browser: `HttpOnly`, `SameSite=Lax` (sent when
- * the provider sends the browser back), `Secure` over HTTPS, for the
- * attempt's lifetime.
+ * the provider sends the browser back), `Secure` and host-only over HTTPS,
+ * for the attempt's lifetime.
  */
 export function setBindingCookie(
   c: Context<AppEnv>,

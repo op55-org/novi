@@ -9,6 +9,7 @@ import {
   newId,
   userRoutes,
 } from "@novi/core";
+import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { memberships, signInProviders } from "../src/db/schema.ts";
 import { ensureSetupLink, recoveryLink } from "../src/identity/accounts.ts";
@@ -214,12 +215,12 @@ describe("sign-in and sessions", () => {
     await admin.ok(authRoutes.signIn, { body: { email: first, password: "correct horse" } });
   });
 
-  it("limits failed sign-ins per account, even with the right password after", async () => {
+  it("limits failed sign-ins per account from an address, even with the right password after", async () => {
     const victim = await server.addUser(admin, { email: "victim@example.com", name: "Victim" });
     expect((await victim.me()).user.email).toBe("victim@example.com");
     for (let i = 0; i < 10; i++) {
       await server
-        .client({ ip: `198.51.100.${i}` })
+        .client({ ip: "198.51.100.9" })
         .fails(
           authRoutes.signIn,
           { body: { email: "victim@example.com", password: "nope" } },
@@ -227,15 +228,22 @@ describe("sign-in and sessions", () => {
         );
     }
     const error = await server
-      .client()
+      .client({ ip: "198.51.100.9" })
       .fails(
         authRoutes.signIn,
         { body: { email: "victim@example.com", password: "a good password" } },
         "rate-limited",
       );
     expect(error.details?.retryAfterSeconds).toBeGreaterThan(0);
-    server.clock.advance(16 * 60 * 1000);
-    await server.client().ok(authRoutes.signIn, {
+    // Another address is not held back by them.
+    await server.client({ ip: "198.51.100.10" }).ok(authRoutes.signIn, {
+      body: { email: "victim@example.com", password: "a good password" },
+    });
+    // Its windows are on the database's clock: they end there.
+    await server.services.db.execute(
+      sql`update rate_limits set window_start = window_start - interval '16 minutes'`,
+    );
+    await server.client({ ip: "198.51.100.9" }).ok(authRoutes.signIn, {
       body: { email: "victim@example.com", password: "a good password" },
     });
   });

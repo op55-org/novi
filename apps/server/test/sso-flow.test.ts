@@ -47,6 +47,7 @@ async function counts() {
     select (select count(*) from users)::int as users,
            (select count(*) from identities)::int as identities,
            (select count(*) from sessions)::int as sessions,
+           (select count(*) from sessions where method = 'password')::int as "passwordSessions",
            (select count(*) from memberships)::int as memberships`);
   return rowsOf(result)[0];
 }
@@ -109,6 +110,10 @@ describe("signing in", () => {
     for (const next of [
       "https://evil.example/",
       "//evil.example/path",
+      "/.//evil.example/landing",
+      "/x/..//evil.example",
+      "/%2e//evil.example",
+      "/%2f/evil.example",
       "/\\evil.example",
       "/auth/sign-in",
       "javascript:alert(1)",
@@ -151,6 +156,8 @@ describe("refusing", () => {
     /** What the server's log says was wrong, in Novi's names. */
     problem?: TrialProblem;
     misbehave?: Misbehaviour;
+    /** Whether what it does ends the sessions begun through the provider (all but passwords'). */
+    endsSessions?: boolean;
     /** Something done between the start and the callback, or to the callback itself. */
     run?: (
       callback: string,
@@ -199,6 +206,19 @@ describe("refusing", () => {
       failure: "invalid-response",
       problem: "unsigned",
       misbehave: { signing: "hs256" },
+    },
+    // Refused even when the issuer says it signs so: only its published keys prove a token.
+    {
+      name: "a token with no signature, from an issuer that says it signs none",
+      failure: "invalid-response",
+      problem: "unsigned",
+      misbehave: { signing: "none", signingAlgs: ["none"] },
+    },
+    {
+      name: "a token signed with the client's secret, from an issuer that says it signs so",
+      failure: "invalid-response",
+      problem: "unsigned",
+      misbehave: { signing: "hs256", signingAlgs: ["HS256", "RS256"] },
     },
     {
       name: "a token signed by a key the issuer does not publish",
@@ -279,6 +299,8 @@ describe("refusing", () => {
     {
       name: "the provider turned off between the start and the callback",
       failure: "unavailable",
+      // Turning it off ends every session begun through it.
+      endsSessions: true,
       run: async (callback, browser) => {
         await world.admin.ok(signInProviderRoutes.setEnabled, {
           params: { id: world.provider.id },
@@ -323,7 +345,9 @@ describe("refusing", () => {
     );
     expect(logged.at(-1)).toMatchObject({ failure: each.failure, problem: each.problem ?? null });
     expect(sessionCookie(browser)).toBe(false);
-    expect(await counts()).toEqual(before);
+    expect(await counts()).toEqual(
+      each.endsSessions ? { ...before, sessions: before?.passwordSessions } : before,
+    );
   });
 
   it("refuses a state used again, even with its cookie", async () => {
@@ -411,17 +435,46 @@ describe("refusing", () => {
 });
 
 describe("limits", () => {
-  it("count failed returns from a provider by address, in the database", async () => {
+  it("never count a callback a page elsewhere can send: one that matches no attempt of this browser", async () => {
     const limited = await ssoWorld({ admission: { newPeople: "anyone" } });
     try {
-      const browser = new Browser(limited.server, { ip: "198.51.100.77" });
+      const office = "198.51.100.10";
+      // What a page elsewhere makes its visitors' browsers do: plain GETs, without cookies.
+      const page = new Browser(limited.server, { ip: office });
+      for (let i = 0; i < 60; i++) {
+        await page.visit(`/auth/nothing-${i}/callback?state=x`);
+        await page.visit(`/auth/oidc/callback?state=${"s".repeat(43)}&code=x`);
+      }
+      // A real sign-in from that address goes in.
+      const victim = new Browser(limited.server, { ip: office });
+      const result = await limited.signIn(
+        person("victim-1", { email: "victim@example.com", email_verified: true }),
+        { browser: victim },
+      );
+      expect(result.failed).toBeNull();
+    } finally {
+      await limited.stop();
+    }
+  });
+
+  it("count failed returns by address once the browser's cookie matched its attempt, in the database", async () => {
+    const limited = await ssoWorld({ admission: { newPeople: "anyone" } });
+    try {
+      const ip = "198.51.100.77";
+      limited.idp.misbehave = { tokenError: "invalid_grant" };
       const failures: (string | null)[] = [];
       for (let i = 0; i < 51; i++) {
-        const visit = await browser.visit(`/auth/oidc/callback?state=${"s".repeat(43)}&code=x`);
-        failures.push(new URL(visit.location ?? "", ORIGIN).searchParams.get("failed"));
+        const result = await limited.signIn(
+          person(`failing-${i}`, { email: `failing-${i}@example.com`, email_verified: true }),
+          { browser: new Browser(limited.server, { ip }) },
+        );
+        failures.push(result.failed);
       }
-      expect(failures.slice(0, 50).every((failure) => failure === "expired")).toBe(true);
+      expect(failures.slice(0, 50).every((failure) => failure === "refused")).toBe(true);
       expect(failures[50]).toBe("rate-limited");
+      // The 51st was refused before its code was sent to the provider.
+      expect(limited.idp.exchanges.refused).toBe(50);
+      limited.idp.misbehave = {};
       // Another address is not held back.
       const elsewhere = await limited.signIn(
         person("free-1", { email: "free@example.com", email_verified: true }),
@@ -430,5 +483,33 @@ describe("limits", () => {
     } finally {
       await limited.stop();
     }
-  });
+  }, 120_000);
+
+  it("count the starts from an address that did not end in a sign-in, and an IPv6 address as its /64", async () => {
+    const limited = await ssoWorld({ admission: { newPeople: "anyone" } });
+    try {
+      // An office's Monday morning: 210 people sign in from one address.
+      for (let i = 0; i < 210; i++) {
+        const result = await limited.signIn(
+          person(`monday-${i}`, { email: `monday-${i}@example.com`, email_verified: true }),
+          { browser: new Browser(limited.server, { ip: "203.0.113.200" }) },
+        );
+        expect(result.failed).toBeNull();
+      }
+      // Starts that go nowhere, from addresses of one /64.
+      const start = (ip: string) =>
+        new Browser(limited.server, { ip }).call(authRoutes.startProvider, {
+          params: { id: limited.provider.id },
+          body: {},
+        });
+      for (let i = 0; i < 200; i++) {
+        expect((await start(`2001:db8:1:2:${i.toString(16)}::1`)).status).toBe(200);
+      }
+      expect((await start("2001:db8:1:2:ffff:ffff:ffff:ffff")).status).toBe(429);
+      // Another /64 is not held back.
+      expect((await start("2001:db8:1:3::1")).status).toBe(200);
+    } finally {
+      await limited.stop();
+    }
+  }, 120_000);
 });

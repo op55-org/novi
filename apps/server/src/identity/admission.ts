@@ -20,7 +20,7 @@ import { groups, identities, memberships, providedAttributes, users } from "../d
 import { audit } from "../services/audit.ts";
 import type { RequestInfo, Services } from "../services.ts";
 import { insertUser } from "./accounts.ts";
-import { anotherAdminExists } from "./people.ts";
+import { wouldStrandAdministrators } from "./administrators.ts";
 import type { ExternalIdentity } from "./providers.ts";
 import type { ProviderRules } from "./sign-in-providers.ts";
 
@@ -31,27 +31,38 @@ import type { ProviderRules } from "./sign-in-providers.ts";
  *
  * - An identity is (provider, subject). Someone who has one signs in to
  *   their account, if it is active.
- * - Someone without one whose address belongs to an account joins it only
- *   when the provider lets existing accounts join, says the address is
- *   verified, names its domain, and the account has no identity there.
- *   Otherwise they are refused: an address alone never opens an account.
+ * - An address counts only when it is verified: the provider says so, or
+ *   its rules vouch for its addresses at the named domains and it does not
+ *   say otherwise. An unverified address is proof of nothing: it is never
+ *   matched to an account, so it neither joins one nor keeps its owner out.
+ * - Someone without an identity whose verified address belongs to an
+ *   account joins it only when the provider lets existing accounts join,
+ *   names its domain, and the account has no identity there. Otherwise
+ *   they are refused: an address alone never opens an account.
  * - Anyone else gets a new account (no password, in Everyone) only as the
- *   provider's rules for new people allow.
+ *   provider's rules for new people allow; an address no one verified is
+ *   kept on it as unverified.
  * - A required claim must hold at every sign-in through the provider.
  * - Groups: the mapped claims' values give groups; the memberships the
  *   provider gave are replaced at each sign-in. Attributes: each mapped
  *   claim's value, or the attribute removed when the claims hold none.
  */
 
-/** What Novi would do with a sign-in. */
+/**
+ * What Novi would do with a sign-in. A refusal says whether it turned on
+ * an account found by the address (`byAddress`), which the person who
+ * tried is not told.
+ */
 export type Plan =
-  | { admitted: false; failure: SignInFailure; user: AccountRef | null }
+  | { admitted: false; failure: SignInFailure; user: AccountRef | null; byAddress: boolean }
   | {
       admitted: true;
       account:
         | { kind: "existing"; user: AccountRef }
         | { kind: "joined"; user: AccountRef }
-        | { kind: "created"; name: string; email: string };
+        | { kind: "created"; name: string; email: string; emailVerified: boolean };
+      /** The address, when it counts as verified (`verifiedEmail`). */
+      verifiedEmail: string | null;
       groups: { id: string; name: string }[];
       attributes: UserAttributes;
       removedAttributes: string[];
@@ -77,10 +88,16 @@ export function attributeOf(value: Json | undefined): AttributeValue | null {
   return parsed.data;
 }
 
-/** A name for a new account: what the provider says, else the address before its `@`. */
-function newName(identity: ExternalIdentity, email: string): string {
+/**
+ * A name for a new account: what the provider says, without control
+ * characters or the marks that change the direction text is drawn in
+ * (which would let a name show as other text), else the address before
+ * its `@`.
+ */
+export function newName(identity: Pick<ExternalIdentity, "name">, email: string): string {
   const parsed = entityNameSchema.safeParse(
     (identity.name ?? "")
+      .replace(/\p{Bidi_Control}+/gu, "")
       .replace(/\p{Cc}+/gu, " ")
       .replace(/\s+/g, " ")
       .slice(0, 255),
@@ -89,7 +106,22 @@ function newName(identity: ExternalIdentity, email: string): string {
   return email.split("@")[0] || email;
 }
 
-const domainOf = (email: string) => email.slice(email.lastIndexOf("@") + 1).toLowerCase();
+/** An address's domain; addresses are normalized, and domains compared as they are. */
+const domainOf = (email: string) => email.slice(email.lastIndexOf("@") + 1);
+
+/**
+ * The address, if it counts as verified: the provider says it is, or the
+ * rules vouch for the provider's addresses at its domain and the provider
+ * does not say it is not.
+ */
+export function verifiedEmailOf(rules: ProviderRules["admission"], identity: ExternalIdentity) {
+  const email = identity.email;
+  if (email === null) return null;
+  if (identity.emailVerified === true) return email;
+  const vouched =
+    rules.vouches && identity.emailVerified !== false && rules.domains.includes(domainOf(email));
+  return vouched ? email : null;
+}
 
 interface Account extends AccountRef {
   active: boolean;
@@ -124,11 +156,17 @@ export async function planSignIn(
   const claimHolds =
     rules.requiredClaim === null ||
     holds(identity.claims[rules.requiredClaim.claim], rules.requiredClaim.value);
-  const refused = (failure: SignInFailure, user: Account | null = null): Plan => ({
+  const refused = (
+    failure: SignInFailure,
+    user: Account | null = null,
+    byAddress = false,
+  ): Plan => ({
     admitted: false,
     failure,
     user: user ? ref(user) : null,
+    byAddress,
   });
+  const verifiedEmail = verifiedEmailOf(rules, identity);
 
   let account: PlannedAccount;
   const [known] = await executor
@@ -143,33 +181,42 @@ export async function planSignIn(
     account = { kind: "existing", user: ref(user) };
   } else {
     const email = identity.email;
+    // Only a verified address finds an account: the account whose address it is, verified too.
     const [byEmail] =
-      email === null
+      verifiedEmail === null
         ? []
-        : await executor.select({ id: users.id }).from(users).where(eq(users.email, email));
+        : await executor
+            .select({ id: users.id })
+            .from(users)
+            .where(and(eq(users.email, verifiedEmail), eq(users.emailVerified, true)));
     const owner = byEmail ? await accountById(executor, byEmail.id, options.lock) : null;
     const named = email !== null && rules.domains.includes(domainOf(email));
     if (owner) {
-      if (!rules.existingAccounts) return refused("account-exists", owner);
-      if (!identity.emailVerified) return refused("unverified-email", owner);
-      if (!named) return refused("domain-not-named", owner);
+      const byAddress = (failure: SignInFailure) => refused(failure, owner, true);
+      if (!rules.existingAccounts) return byAddress("account-exists");
+      if (!named) return byAddress("domain-not-named");
       const [other] = await executor
         .select({ id: identities.id })
         .from(identities)
         .where(and(eq(identities.providerId, provider.id), eq(identities.userId, owner.id)));
-      if (other) return refused("already-connected", owner);
-      if (!claimHolds) return refused("not-admitted", owner);
-      if (!owner.active) return refused("deactivated", owner);
+      if (other) return byAddress("already-connected");
+      if (!claimHolds) return byAddress("not-admitted");
+      if (!owner.active) return byAddress("deactivated");
       account = { kind: "joined", user: ref(owner) };
     } else {
       if (rules.newPeople === "none") return refused("not-admitted");
       if (email === null) return refused("no-email");
       if (rules.newPeople === "domains") {
-        if (!identity.emailVerified) return refused("unverified-email");
+        if (verifiedEmail === null) return refused("unverified-email");
         if (!named) return refused("domain-not-named");
       }
       if (!claimHolds) return refused("not-admitted");
-      account = { kind: "created", name: newName(identity, email), email };
+      account = {
+        kind: "created",
+        name: newName(identity, email),
+        email,
+        emailVerified: verifiedEmail !== null,
+      };
     }
   }
 
@@ -193,13 +240,13 @@ export async function planSignIn(
     if (value === null) removedAttributes.push(mapping.attribute);
     else attributes[mapping.attribute] = value;
   }
-  return { admitted: true, account, groups: found, attributes, removedAttributes };
+  return { admitted: true, account, verifiedEmail, groups: found, attributes, removedAttributes };
 }
 
 /**
  * Whether the plan would take Administrators from the last active
- * administrator, who keeps it: a sign-in never leaves Novi without one.
- * Takes the administrators' lock, as every such change does.
+ * administrator who can sign in, who keeps it: a sign-in never leaves Novi
+ * without one. Takes the administrators' lock, as every such change does.
  */
 async function keepsAdministrator(
   executor: Executor,
@@ -215,12 +262,12 @@ async function keepsAdministrator(
   const fromProvider = held.some((row) => row.origin === providerId);
   const otherwise = held.some((row) => row.origin !== providerId);
   if (!fromProvider || otherwise) return false;
-  const [user] = await executor
-    .select({ active: users.active })
-    .from(users)
-    .where(eq(users.id, userId));
-  if (!user?.active) return false;
-  return !(await anotherAdminExists(executor, userId));
+  return wouldStrandAdministrators(executor, {
+    providerId,
+    userId,
+    signIn: false,
+    memberships: true,
+  });
 }
 
 /** What a trial shows of a plan. */
@@ -273,6 +320,7 @@ export async function applyPlan(
   if (plan.account.kind === "created") {
     ({ userId } = await insertUser(services, tx, {
       email: plan.account.email,
+      emailVerified: plan.account.emailVerified,
       name: plan.account.name,
       passwordHash: null,
       grantedBy: null,
@@ -316,6 +364,30 @@ export async function applyPlan(
         .where(
           and(eq(identities.providerId, provider.id), eq(identities.subject, identity.subject)),
         );
+    }
+    // An unverified address the provider now vouches for becomes the account's, if no one else's.
+    if (plan.verifiedEmail !== null) {
+      const verified = await tx
+        .update(users)
+        .set({ emailVerified: true })
+        .where(
+          and(
+            eq(users.id, userId),
+            eq(users.emailVerified, false),
+            eq(users.email, plan.verifiedEmail),
+            sql`not exists (select 1 from ${users} "o" where "o"."email" = ${plan.verifiedEmail} and "o"."email_verified")`,
+          ),
+        )
+        .returning({ id: users.id });
+      if (verified.length > 0) {
+        changed = true;
+        await audit(services, tx, actor(userId), {
+          action: "user.verify-email",
+          entityType: "user",
+          entityId: userId,
+          details: { providerId: provider.id },
+        });
+      }
     }
   }
 
