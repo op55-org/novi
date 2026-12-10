@@ -3051,9 +3051,14 @@ and by the admin screens to explain):
   creation time); the ids, never the names, of the collections above one
   they can open (its path); from `actions.move` being false on a
   collection they may otherwise move, that something inside it is not
-  theirs to edit; and that an id they send for a dashboard's new question
+  theirs to edit; that an id they send for a dashboard's new question
   is one another question has: one answer (`conflict`), whatever that
-  question is, wherever it is, and whoever may see it.
+  question is, wherever it is, and whoever may see it; and, from a move
+  into their own items being refused ("Only the person who made it or an
+  administrator can make this private."), that something in what they
+  would move is someone else's: work hidden from them is not taken from
+  its maker either. The refusal is the same whether what stops it is
+  seen or hidden, and says nothing of how much or what.
 - Seeing content never gives data: both grants are always needed.
 - Queries run as the person asking, never as their author.
 - Personal collections are their owner's (and administrators').
