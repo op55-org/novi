@@ -1,0 +1,213 @@
+import {
+  ADMIN_GROUP_ID,
+  AUDIENCE_NAMES,
+  compareSortKeys,
+  type DataAudience,
+  type DataGrant,
+  dataLevels,
+  EVERYONE_GROUP_ID,
+  isNoviError,
+  nameSortKey,
+  type Query,
+  resolveSourceAccess,
+  resolveTableAccess,
+} from "@novi/core";
+import { eq } from "drizzle-orm";
+import { inIds } from "../db/arrays.ts";
+import { dataGrants, groups } from "../db/schema.ts";
+import { scopeFor } from "../pipeline/scope.ts";
+import { resolveSources } from "../pipeline/sources.ts";
+import type { Services } from "../services.ts";
+import { type AccessChecker, type Openers, toDataGrant } from "./checker.ts";
+
+/**
+ * Who of those who can open a thing can also see its data: the account
+ * behind "Everyone can open this question, but only Analysts can see its
+ * data". It is decided by the rules the query pipeline uses for a run as
+ * saved (`view` on every table a question reads, through joins and the
+ * questions it is built on; on the whole data source for SQL; and `view`
+ * where each question it is built on is), applied to each group as a
+ * member of it alone would have them: that group's grants and Everyone's.
+ * What a question reads is resolved once, as the person asking may see it;
+ * each group is then judged in memory. What cannot be resolved counts as
+ * seen by no group, as the pipeline counts it as `none`.
+ */
+
+/** What one question reads, as far as deciding who may see it goes. */
+interface Reading {
+  datasourceId: string;
+  tables: { tableId: string; schema: string | null }[];
+  native: boolean;
+  /** Where each saved question it is built on is: a collection, or null where it is nowhere. */
+  places: (string | null)[];
+}
+
+/** What a query reads, resolved as the person may see it; null when it cannot be decided. */
+async function readingOf(
+  services: Services,
+  checker: AccessChecker,
+  query: Query,
+): Promise<Reading | null> {
+  try {
+    const graph = await resolveSources(scopeFor(services, checker), query, {
+      rootScope: "all",
+      resolve: {},
+      trash: "read",
+    });
+    const reads = [graph.root.reads, ...[...graph.questions.values()].map((node) => node.reads)];
+    if (reads.some((each) => !each.bound)) return null;
+    const tables = new Map<string, { tableId: string; schema: string | null }>();
+    for (const ref of reads.flatMap((each) => each.tables)) {
+      const table = graph.metadata.get(ref);
+      if (!table) return null;
+      tables.set(table.id, { tableId: table.id, schema: table.schema });
+    }
+    const places: (string | null)[] = [];
+    for (const node of graph.questions.values()) {
+      places.push(
+        await checker.questionCollection({
+          collectionId: node.row.collectionId,
+          dashboardId: node.row.dashboardId,
+        }),
+      );
+    }
+    return {
+      datasourceId: graph.datasourceId,
+      tables: [...tables.values()],
+      native: graph.readsNative,
+      places,
+    };
+  } catch (error) {
+    if (isNoviError(error)) return null;
+    throw error;
+  }
+}
+
+/** Every group's data grants on one data source. */
+async function everyDataGrant(services: Services, datasourceId: string): Promise<DataGrant[]> {
+  const rows = await services.db
+    .select()
+    .from(dataGrants)
+    .where(eq(dataGrants.datasourceId, datasourceId));
+  return rows.map(toDataGrant);
+}
+
+/** Whether every member of a group can open what is in a place with `openers`. */
+const opens = (openers: Openers | undefined, groupId: string): boolean =>
+  openers !== undefined &&
+  (openers.kind === "everyone" ||
+    (openers.kind === "groups" &&
+      (openers.groupIds.includes(groupId) || openers.groupIds.includes(EVERYONE_GROUP_ID))));
+
+/**
+ * Of those who can open a thing in collection `collectionId`, which groups
+ * can see the data its questions read (one question; a dashboard's cards'):
+ * null where everyone who can open it can see all of it, where it is in
+ * someone's own items, or where administrators alone can open it.
+ * `checker` is the person asking: groups are named only where they may
+ * otherwise know them by name (`DataAudience`).
+ */
+export async function dataAudience(
+  services: Services,
+  checker: AccessChecker,
+  collectionId: string,
+  queries: readonly Query[],
+): Promise<DataAudience | null> {
+  const openers = await checker.openers(collectionId);
+  if (openers.kind === "personal") return null;
+  if (openers.kind === "groups" && openers.groupIds.length === 0) return null;
+  if (queries.length === 0) return null;
+
+  const readings: (Reading | null)[] = [];
+  for (const query of queries) readings.push(await readingOf(services, checker, query));
+  const grants = new Map<string, DataGrant[]>();
+  const places = new Map<string, Openers>();
+  for (const reading of readings) {
+    if (reading === null) continue;
+    if (!grants.has(reading.datasourceId)) {
+      grants.set(reading.datasourceId, await everyDataGrant(services, reading.datasourceId));
+    }
+    for (const place of reading.places) {
+      if (place !== null && !places.has(place)) places.set(place, await checker.openers(place));
+    }
+  }
+
+  /** Whether a member of `groupId` alone (with Everyone's grants) may see what `reading` reads. */
+  const sees = (groupId: string, reading: Reading | null): boolean => {
+    if (reading === null) return false;
+    const ids = new Set([EVERYONE_GROUP_ID, groupId]);
+    const held = grants.get(reading.datasourceId) ?? [];
+    for (const table of reading.tables) {
+      const access = resolveTableAccess(held, ids, reading.datasourceId, table);
+      if (!dataLevels.allows(access.level, "view")) return false;
+    }
+    if (
+      reading.native &&
+      !dataLevels.allows(resolveSourceAccess(held, ids, reading.datasourceId).level, "view")
+    ) {
+      return false;
+    }
+    return reading.places.every((place) => place !== null && opens(places.get(place), groupId));
+  };
+
+  const everyone = openers.kind === "everyone";
+  const asked = everyone ? [EVERYONE_GROUP_ID] : openers.groupIds;
+  const unseen = readings.filter((reading) => asked.some((groupId) => !sees(groupId, reading)));
+  if (unseen.length === 0) return null;
+
+  // Where everyone can open it, a group can see more than Everyone only through a grant of its
+  // own: on the data, or where a question it is built on is.
+  const candidates = everyone
+    ? [
+        ...new Set([
+          ...[...grants.values()].flat().map((grant) => grant.groupId),
+          ...[...places.values()].flatMap((each) => (each.kind === "groups" ? each.groupIds : [])),
+        ]),
+      ]
+    : openers.groupIds;
+  const seeing = candidates.filter(
+    (groupId) =>
+      groupId !== EVERYONE_GROUP_ID &&
+      groupId !== ADMIN_GROUP_ID &&
+      unseen.every((reading) => sees(groupId, reading)),
+  );
+
+  const named = await namesOf(services, seeing);
+  const known = await knownByName(checker, collectionId);
+  const nameable = named.filter((group) => known === "all" || known.has(group.id));
+  const shown = nameable.slice(0, AUDIENCE_NAMES);
+  return { groups: shown, others: seeing.length > shown.length, questions: unseen.length };
+}
+
+/** Groups by id with their names, by name as people read them. */
+async function namesOf(
+  services: Services,
+  ids: readonly string[],
+): Promise<{ id: string; name: string }[]> {
+  if (ids.length === 0) return [];
+  const rows = await services.db
+    .select({ id: groups.id, name: groups.name })
+    .from(groups)
+    .where(inIds(groups.id, ids));
+  return rows.sort(
+    (a, b) =>
+      compareSortKeys(nameSortKey(a.name), nameSortKey(b.name)) ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  );
+}
+
+/**
+ * The groups the person may know by name: theirs, and those named as who
+ * can open the collection (what the answers they already have say), or
+ * every group for an administrator.
+ */
+async function knownByName(
+  checker: AccessChecker,
+  collectionId: string,
+): Promise<ReadonlySet<string> | "all"> {
+  if (checker.isAdmin) return "all";
+  const known = new Set<string>(checker.subject.type === "user" ? checker.subject.groupIds : []);
+  const audience = await checker.collectionAudience(collectionId);
+  if (audience.kind === "groups") for (const group of audience.groups) known.add(group.id);
+  return known;
+}

@@ -2811,7 +2811,18 @@ person would be refused.
 whether the person may make it, in the words the move would be refused
 with, decided by running the move itself as far as its decisions
 (`content/moves.ts`); whether the destination is their own items, and who
-can open it there. For a dashboard it lists the questions its cards show
+can open it there; for a question or a dashboard, which of those can also
+see its data there (`access/readers.ts`); and, for a thing in someone
+else's own items, whose they are and whether that person can open the
+destination. Share asks for the account of where a thing is as well as
+where it would go. Who can see the data is decided by the rules of a run
+as saved (`view` on every table read, through joins and the questions it
+is built on, and where each of those questions is; on the whole source
+for SQL), for each group as a member of it alone (its grants and
+Everyone's); a row policy is not counted. Groups are named only where the
+person may otherwise know them by name (theirs, those named as who can
+open the collection, any for an administrator); more are said as others.
+For a dashboard it lists the questions its cards show
 that are in someone's own items and that the person may see, each with
 whose items it is in, whether it is offered checked (only the person's
 own are), whether that person can open the destination, and whether the

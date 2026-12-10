@@ -81,6 +81,26 @@ export const collectionAudienceSchema = z.discriminatedUnion("kind", [
 export type CollectionAudience = z.infer<typeof collectionAudienceSchema>;
 
 /**
+ * Of the people who can open a thing in a collection, which groups can
+ * also see the data it reads (its tables, or its data source for SQL; a
+ * dashboard's, over its cards); null where it is said where everyone who
+ * can open it can see it all. A row policy that narrows what a group sees
+ * is not counted here: they see an answer. A group is named only where the
+ * person may otherwise know it by name (their own groups, and those named
+ * as who can open the collection; any, for an administrator); `others`
+ * says that more groups can.
+ */
+export const dataAudienceSchema = z.strictObject({
+  /** The first such groups by name, at most `AUDIENCE_NAMES`. */
+  groups: z.array(z.strictObject({ id: idSchema, name: z.string() })).max(AUDIENCE_NAMES),
+  /** Whether more groups than those named can see it. */
+  others: z.boolean(),
+  /** How many of its questions some who can open it cannot see the data of: a dashboard's cards; 1 for a question. */
+  questions: z.number().int().min(1),
+});
+export type DataAudience = z.infer<typeof dataAudienceSchema>;
+
+/**
  * The server's account of a move, which a page asks for before moving: a
  * collection, a dashboard, or a question, to one collection. Whether the
  * person may make it is decided by the same function the move is, and
@@ -97,6 +117,20 @@ export const movePreviewSchema = z.strictObject({
     /** Who can open it; null when the person may not see it. */
     audience: collectionAudienceSchema.nullable(),
   }),
+  /**
+   * For a question or a dashboard: of those who can open the destination,
+   * who can see its data there (`dataAudienceSchema`); null when all of
+   * them can, for a collection, or where the person may not see the
+   * destination.
+   */
+  data: dataAudienceSchema.nullable(),
+  /**
+   * Whose own items the thing is in, where they are someone else's than
+   * the person's, and whether that person can open the destination: one
+   * who cannot loses it by the move. Null for a thing in a shared
+   * collection, or in the person's own items.
+   */
+  owner: z.strictObject({ id: idSchema, name: z.string(), canOpen: z.boolean() }).nullable(),
   /**
    * For a dashboard: the questions its cards show that are in someone's
    * own items and that the person may see, which may move with it to the
