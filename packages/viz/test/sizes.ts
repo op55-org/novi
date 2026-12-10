@@ -60,13 +60,6 @@ export const KNOWN_SMALL: readonly SmallFault[] = [
     visualizations: ["row"],
     fault: /^“.+” is written over “.+”$/,
   },
-  {
-    name: "an axis of whole numbers writes no more ticks than fit",
-    reason:
-      "A scatter's axis of whole numbers asks Herceg for a tick at every one (`ticks: { every: 1 }`), so an axis from 17 to 34 in a 160-pixel card writes eighteen numbers six pixels apart, over one another. Fewer ticks where room is short is the charts'.",
-    visualizations: ["scatter"],
-    fault: /^“\d+” is written over “\d+”$/,
-  },
 ];
 
 /** Faults of a chart drawn at a small size. */

@@ -232,14 +232,18 @@ export function axisTitle(
 
 /**
  * Ticks at whole numbers for an axis of whole numbers spanning a dozen or
- * fewer (quantities 1 to 5): left to itself the axis would tick at halves,
- * which an integer format writes as the whole numbers beside them.
+ * fewer (quantities 1 to 5), as many as their labels fit: left to itself
+ * the axis would tick at halves, which an integer format writes as the
+ * whole numbers beside them. Herceg takes no "whole numbers only"; asking
+ * for no more ticks than the span has whole numbers keeps every round step
+ * it chooses (1, 2, 5, ...) whole, and it still asks for fewer where their
+ * labels would meet (its guide, "Axes": automatic ticks).
  */
-export function wholeTicks(column: VizColumn, stats: ResultStats): { ticks?: { every: number } } {
+export function wholeTicks(column: VizColumn, stats: ResultStats): { ticks?: { count: number } } {
   if (column.baseType !== "integer" || family(column) !== "number" || column.binning) return {};
   const { min, max } = statsOf(stats, column.name);
   if (typeof min !== "number" || typeof max !== "number" || max - min > 12) return {};
-  return { ticks: { every: 1 } };
+  return { ticks: { count: Math.max(1, max - min) } };
 }
 
 /** A round number at or above `value`: 1, 2, 2.5, 5 times a power of ten. */

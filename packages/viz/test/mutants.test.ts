@@ -1082,6 +1082,52 @@ describe("pairs whose written names are one", () => {
 });
 
 describe("charts made to be wrong when small", () => {
+  it("a scatter that asks for a tick at every whole number fails in the smallest card: its numbers meet", async () => {
+    // Quantities from 101 to 113 against their totals: at a tick each, the
+    // axis writes thirteen numbers of three digits across 200 pixels.
+    const result = fixtures.makeResult(
+      [
+        { name: "quantity", displayName: "Quantity", baseType: "integer", kind: "aggregation" },
+        { name: "total", displayName: "Total", baseType: "integer", kind: "aggregation" },
+      ],
+      Array.from({ length: 13 }, (_, index) => [101 + index, (index * 7) % 13]),
+    );
+    const size = SMALL[SMALL.length - 1] ?? { width: 240, height: 160 };
+    const context = { ...staticContext(), width: size.width, height: size.height };
+    const own = await registry.load("scatter");
+    const drawing = chart(drawWith(own, "scatter", result, {}, context).drawing);
+    expect(smallFaults("scatter", drawing, result, {}, size)).toEqual([]);
+    const x = drawing.options.x ?? {};
+    const crowded: ChartDrawing = {
+      ...drawing,
+      options: { ...drawing.options, x: { ...x, ticks: { every: 1 } } },
+    };
+    expect(smallFaults("scatter", crowded, result, {}, size)).toContainEqual(
+      expect.stringMatching(/^“\d+” is written over “\d+”$/),
+    );
+  });
+
+  it("a scatter's axis of whole numbers ticks at whole numbers only", async () => {
+    const result = fixtures.makeResult(
+      [
+        { name: "quantity", displayName: "Quantity", baseType: "integer", kind: "aggregation" },
+        { name: "total", displayName: "Total", baseType: "integer", kind: "aggregation" },
+      ],
+      [
+        [1, 3],
+        [2, 5],
+        [5, 4],
+      ],
+    );
+    const drawing = chart(
+      drawWith(await registry.load("scatter"), "scatter", result, {}, staticContext()).drawing,
+    );
+    const svg = renderToSVG({ ...drawing.options, width: 640, height: 360 });
+    const numbers = readDrawing(svg).labels.map((label) => label.text);
+    expect(numbers.filter((text) => /^\d+$/.test(text)).length).toBeGreaterThan(2);
+    expect(numbers.filter((text) => /\.\d/.test(text))).toEqual([]);
+  });
+
   it("a line that drops its legend on a phone fails: its series are named nowhere", async () => {
     const result = byTeamAndRegion();
     const size = SMALL[0];
