@@ -214,6 +214,51 @@ describe("a statement ending where another server waits", () => {
   });
 });
 
+describe("a place no server holds, owed to two servers", () => {
+  it("goes to the one the division serves first, rather than sitting idle for both", {
+    timeout: 60_000,
+  }, async () => {
+    const LIMIT = 5;
+    cluster = await startCluster({
+      servers: 3,
+      statementLimit: LIMIT,
+      delayMs: 10,
+      signals: "bus",
+      // Long heartbeats, so only the rounds this test causes happen.
+      timing: { heartbeatMs: 5_000, leaseMs: 60_000, pollMs: 50, fastPollMs: 50 },
+      runLimits: { perUser: 50, queueWaitMs: 30_000 },
+    });
+    const on = cluster;
+    const gates = gated(on);
+    const statement = (text: string) => on.native(`select '${text}' as n`);
+    const started = (text: string) =>
+      on.source.received.some((each) => each.text.includes(`'${text}'`));
+    // Server 0 runs three statements, servers 1 and 2 one each: the limit is taken.
+    const x = ["x1", "x2", "x3"].map((text) => run(on, 0, "analyst", statement(text)));
+    await waitFor(() => on.source.running === 3);
+    const y1 = run(on, 1, "analyst", statement("y1"));
+    await waitFor(() => on.source.running === 4);
+    const z1 = run(on, 2, "analyst", statement("z1"));
+    await waitFor(() => on.source.running === 5);
+    // Each of servers 1 and 2 asks for one more, server 1 first: the division gives server 0
+    // one place, and two to each of the others.
+    const y2 = run(on, 1, "analyst", statement("y2"));
+    await waitFor(async () => (await wantedBy(on, 1)) === 2);
+    const z2 = run(on, 2, "analyst", statement("z2"));
+    await waitFor(async () => (await wantedBy(on, 2)) === 2);
+    // One of server 0's statements ends: it gives that place back, and nobody holds it.
+    gates.open("select 'x3' as n");
+    await x[2];
+    // The place goes to 'y2', which has waited longest, while 'z2' waits for server 0's next.
+    await waitFor(() => started("y2"), 10_000);
+    expect(started("z2")).toBe(false);
+    expect(on.source.running).toBe(LIMIT);
+    gates.openAll();
+    for (const answer of await Promise.all([...x, y1, y2, z1, z2])) expect(answer.error).toBeNull();
+    expect(on.source.peak).toBeLessThanOrEqual(LIMIT);
+  });
+});
+
 describe("the source's lock", () => {
   it("keeps two servers' rebalances from both taking the last place", {
     timeout: 30_000,

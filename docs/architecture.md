@@ -1396,9 +1396,11 @@ that waits longer is given up and tried again a poll interval later.
   places, the same way by each: one place at a time to the server holding
   fewest, and among equals to the one whose run has waited longest (as
   whole milliseconds, the same number in every server's division), within
-  the class caps. A server takes room only where the others neither hold
-  it nor are owed it by that division, so a place a server lets go goes to
-  the server owed it.
+  the class caps. A server takes only places no other server holds, and of
+  those only what a hand-out in the division's order gives it among the
+  servers holding fewer than their part, so a place a server lets go goes
+  to the server first owed it, and two servers owed more never both leave
+  it idle for the other.
 - **Giving back.** A server holds what its statements use and up to its
   part. One holding more than its part gives the rest back at once, and
   the rest of what it runs as each statement ends; one whose place falls
