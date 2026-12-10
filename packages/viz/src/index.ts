@@ -149,6 +149,16 @@ export type {
 } from "./panel.ts";
 export { accepts } from "./panel.ts";
 export {
+  drawPicture,
+  drawsAsPicture,
+  estimateText,
+  type MeasureText,
+  PICTURE_SCALE,
+  PICTURE_SIZE,
+  type Picture,
+  type PictureOptions,
+} from "./picture.ts";
+export {
   createVisualizationRegistry,
   type RankedVisualization,
   type VisualizationRegistry,
