@@ -2968,7 +2968,7 @@ already open, a password's included, go on until they end.
 | --- | --- |
 | Turning a provider off | The sessions begun through it; their people's tokens until they sign in again, and while they have no other way in. |
 | Deleting a provider | Its identities, attempts, and sessions, the memberships it gave (each audited as one removed by hand is), and the attributes it gave; the tokens of the people it signs out until they sign in again, and of anyone left with no way in. |
-| Disconnecting a person from a provider (their page) | Their identity there, with the memberships, attributes, and sessions it gave them, and their tokens until they sign in again (a wrong join may have made them); their next sign-in through it is treated as their first, and the provider's rules of who gets in decide again. Audited. |
+| Disconnecting a person from a provider (their page) | Their identity there, with the memberships, attributes, and sessions it gave them; their tokens are revoked for good, since whoever the identity was may have made them and Novi cannot tell which (audited with how many); their next sign-in through it is treated as their first, and the provider's rules of who gets in decide again. Audited. |
 | Mapping nothing to Administrators from a provider | Nothing at once; the Administrators it gave go at each person's next sign-in. |
 
 Each asks first, saying what it does now
@@ -3467,8 +3467,8 @@ logged by its kind alone.
 | Lifetime | 30 days unless the person chooses (at most the administrator's longest, 90 by default). |
 | At most | 50 live tokens per person, counted under a lock on the person; and 100 made by a person a day (`rate_limits`), revoked ones counted, so making and revoking in a loop cannot grow the rows of tokens (kept 30 days once revoked) and their audit events without bound. |
 | Made | Only once the person shows it is them, since a token outlasts the session it is made in: their password again when they may sign in with one (a password, and single sign-on not required), counted with changing it; otherwise a session begun in the last 10 minutes (`RECENT_SIGN_IN_MS`), and the page sends them through their provider and back. |
-| Ends | Revoked by its person or an administrator, at once on every server; expired; revoked with its person's deactivation, for good; or revoked when the person signs out everywhere or changes their password, unless they uncheck it (`revokeTokens`; the API's default is to revoke). Revoked and expired tokens are deleted 30 days later. |
-| Acts | Only while its person could sign in at all (active, with a password or an identity at a provider that is on; whether single sign-on is required is not asked), and, once an administrator ended their sessions (`users.sessions_ended_at`: **Sign out everywhere** on their page, **Disconnect**, turning off or deleting the provider a session began through), only after they signed in since. Decided where a token becomes a subject, on every request. |
+| Ends | Revoked by its person or an administrator, at once on every server; expired; revoked with its person's deactivation or with **Disconnect** from a provider, for good; or revoked when the person signs out everywhere or changes their password, unless they uncheck it (`revokeTokens`; the API's default is to revoke). Revoked and expired tokens are deleted 30 days later. |
+| Acts | Only while its person could sign in at all (active, with a password or an identity at a provider that is on; whether single sign-on is required is not asked), and, once an administrator ended their sessions (`users.sessions_ended_at`: **Sign out everywhere** on their page, turning off or deleting the provider a session began through), only after they signed in since. Decided where a token becomes a subject, on every request. |
 
 ## Security
 

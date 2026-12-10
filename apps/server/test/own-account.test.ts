@@ -197,6 +197,11 @@ describe("the sessions one person holds", () => {
       .from(sessions)
       .where(eq(sessions.userId, id));
     expect(held).toHaveLength(MAX_SESSIONS_PER_PERSON);
+    const said = await server.services.db
+      .select({ details: auditEvents.details })
+      .from(auditEvents)
+      .where(and(eq(auditEvents.action, "session.oldest-ended"), eq(auditEvents.entityId, id)));
+    expect(said).toEqual([{ details: { ended: 1 } }]);
     // Another person's are their own.
     await other.client.ok(meRoutes.get, {});
   }, 120_000);

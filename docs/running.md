@@ -1203,9 +1203,10 @@ Signing out of Novi does not sign anyone out of the provider.
   groups and attributes it gave. Each says first how many people that
   touches and which groups, and whether it signs you out too.
 - **Disconnect from** a provider, on a person's page, undoes a wrong
-  join: their identity there goes, with what it gave them, and their next
-  sign-in through it is treated as their first: the provider's rules of who
-  gets in decide again.
+  join: their identity there goes, with what it gave them, their tokens are
+  revoked (whoever it was may have made them), and their next sign-in
+  through it is treated as their first: the provider's rules of who gets in
+  decide again.
 - Novi refuses any of these that would leave no administrator who can
   sign in, and says what to do first.
 - A provider's **issuer and client ID** do not change while anyone signs
@@ -1320,7 +1321,8 @@ sign in at all.
 | --- | --- |
 | Deactivated | Revoked, and stay so if they are reactivated. |
 | No way left to sign in: no password, and no identity at a provider that is on (turned off, deleted, or **Disconnect**) | Refused while that lasts. |
-| An administrator ends their sessions: **Sign out everywhere** on their page, **Disconnect from** a provider, or turning off or deleting the provider a session began through | Refused until they sign in again. |
+| **Disconnect from** a provider, on their page | Revoked, and stay so when they sign in again. |
+| An administrator ends their sessions: **Sign out everywhere** on their page, or turning off or deleting the provider a session began through | Refused until they sign in again. |
 | They sign out everywhere themselves, or change their password | Revoked, unless they uncheck **Revoke your tokens for agents too**. |
 | Their password is reset by a link | Go on: revoke them on their account page. |
 | Single sign-on becomes required | Go on, even for someone whose only way in was a password. To stop those, revoke them under **Admin → Agents**. |

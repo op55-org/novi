@@ -4,6 +4,7 @@ import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { sessions, users } from "../db/schema.ts";
 import { hashToken, newToken } from "../platform/tokens.ts";
+import { audit } from "../services/audit.ts";
 import type { RequestInfo, Services } from "../services.ts";
 
 /**
@@ -36,7 +37,7 @@ export interface SessionInfo {
  * ends at the absolute lifetime, or at `lifetimeMs` when that is shorter
  * (a provider's own, after which the person signs in through it again).
  * When it would pass `MAX_SESSIONS_PER_PERSON`, the person's oldest
- * session ends. `executor` must be a transaction: the person's row is
+ * session ends, and an audit event (`session.oldest-ended`) says so. `executor` must be a transaction: the person's row is
  * locked before the oldest are counted (every sign-in locks it to check
  * the person, and writing their last sign-in here locks it too), so two
  * sign-ins of one person at once, on any servers, take turns and the
@@ -67,7 +68,7 @@ export async function createSession(
     ipAddress: request?.ipAddress ?? null,
     userAgent: request?.userAgent?.slice(0, 500) ?? null,
   });
-  await executor
+  const ended = await executor
     .delete(sessions)
     .where(
       and(
@@ -82,7 +83,22 @@ export async function createSession(
             .limit(MAX_SESSIONS_PER_PERSON),
         ),
       ),
+    )
+    .returning({ id: sessions.id });
+  if (ended.length > 0) {
+    // Said nowhere else: only the audit log tells of a session the ceiling ended.
+    await audit(
+      services,
+      executor,
+      { subject: { type: "user", userId }, request },
+      {
+        action: "session.oldest-ended",
+        entityType: "user",
+        entityId: userId,
+        details: { ended: ended.length },
+      },
     );
+  }
   return { token, session: { id, userId, expiresAt } };
 }
 

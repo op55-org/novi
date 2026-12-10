@@ -10,9 +10,10 @@ import {
 import { transaction } from "../db/transactions.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
+import { revokePersonTokens } from "./access-tokens.ts";
 import { assertAdministratorRemains } from "./administrators.ts";
 import { getUser } from "./people.ts";
-import { endProviderSessions, noteSessionsEnded } from "./sessions.ts";
+import { endProviderSessions } from "./sessions.ts";
 
 /**
  * Disconnecting a person from a sign-in provider: undoing a wrong join, or
@@ -22,9 +23,11 @@ import { endProviderSessions, noteSessionsEnded } from "./sessions.ts";
 /**
  * Removes a person's identity at a provider with what it gave them: the
  * memberships (each audited as one removed by hand is), the attributes,
- * and the sessions begun through it. Their next sign-in there is decided
- * as a first one. Refused when no administrator who can sign in would be
- * left.
+ * and the sessions begun through it. Their tokens are revoked, for good:
+ * Disconnect says the identity was not this person, and whoever it was may
+ * have made them; Novi cannot tell which were. Their next sign-in there is
+ * decided as a first one. Refused when no administrator who can sign in
+ * would be left.
  */
 export async function disconnectIdentity(
   services: Services,
@@ -91,8 +94,12 @@ export async function disconnectIdentity(
       })
       .where(eq(users.id, userId));
     const signedOut = (await endProviderSessions(tx, providerId, userId)).length;
-    // Their tokens too, until they sign in again: a wrong join may have made them.
-    await noteSessionsEnded(tx, [userId], services.clock.now());
+    const tokensRevoked = await revokePersonTokens(
+      tx,
+      userId,
+      actor.subject.type === "user" ? actor.subject.userId : null,
+      services.clock.now(),
+    );
     for (const { groupId } of given) {
       await audit(services, tx, actor, {
         action: "group.remove-member",
@@ -110,6 +117,7 @@ export async function disconnectIdentity(
         groups: given.length,
         attributes: attributes.map((row) => row.name),
         signedOut: signedOut > 0,
+        tokensRevoked,
       },
     });
     return getUser(tx, userId);

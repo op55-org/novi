@@ -177,8 +177,9 @@ function PersonHeader({ person }: { person: UserDetail }) {
 /**
  * Disconnecting a person from a provider they sign in through: their
  * identity there goes, with the groups and attributes it gave them and the
- * sessions begun through it. The server refuses it when no administrator
- * who can sign in would be left, and the refusal shows in the dialog.
+ * sessions begun through it, and their tokens are revoked. The server
+ * refuses it when no administrator who can sign in would be left, and the
+ * refusal shows in the dialog.
  */
 function useDisconnect(person: UserDetail) {
   const queryClient = useQueryClient();
@@ -215,7 +216,7 @@ function useDisconnect(person: UserDetail) {
         provider: chosen.providerName,
       })}
       description={t(
-        "They are signed out of sessions begun through {provider}, and lose the groups and attributes it gave them. Their next sign-in through it is treated as their first.",
+        "They are signed out of sessions begun through {provider}, lose the groups and attributes it gave them, and their tokens are revoked. Their next sign-in through it is treated as their first.",
         { provider: chosen.providerName },
       )}
       confirmLabel={t("Disconnect")}

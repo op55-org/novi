@@ -880,7 +880,7 @@ describe("tokens for agents", () => {
       expect((await world.signIn(cyAtAcme, { browser: cy.browser })).failed).toBeNull();
       expect(await acts(world, token.secret)).toBe(true);
 
-      // Disconnected, Cy has no way in at all.
+      // Disconnected, Cy has no way in at all, and the token is revoked.
       minute(world);
       await world.admin.ok(userRoutes.disconnect, { params: { id: cyId, providerId: id } });
       expect(await acts(world, token.secret)).toBe(false);
@@ -901,28 +901,61 @@ describe("tokens for agents", () => {
     }
   });
 
-  it("stop through Disconnect for someone with a password until they sign in again, and go on when single sign-on is required", async () => {
+  it("are revoked for good by Disconnect, and only its person's, and only when it goes through", async () => {
     const world = await ssoWorld({
       admission: { newPeople: "none", domains: ["example.com"], existingAccounts: true },
     });
     try {
       await turnOnAgents(world.admin);
+      const adminId = (await world.admin.me()).user.id;
       const ann = await withPassword(world, "ann@example.com");
-      const joined = await world.signIn(
-        person("ann-1", { email: "ann@example.com", email_verified: true }),
-      );
-      expect(joined.failed).toBeNull();
-      const token = await makeToken(ann.client, []);
-      minute(world);
-      await world.admin.ok(userRoutes.disconnect, {
-        params: { id: ann.id, providerId: world.provider.id },
-      });
-      // A wrong join may have made it: it waits for Ann to sign in herself.
-      expect(await acts(world, token.secret)).toBe(false);
+      const bea = await withPassword(world, "bea@example.com");
+      for (const [sub, email] of [
+        ["ann-1", "ann@example.com"],
+        ["bea-1", "bea@example.com"],
+      ] as const) {
+        const joined = await world.signIn(person(sub, { email, email_verified: true }));
+        expect(joined.failed).toBeNull();
+      }
+      const annToken = await makeToken(ann.client, []);
+      const beaToken = await makeToken(bea.client, []);
+      const providerId = world.provider.id;
+      // Who asks to disconnect whom, the answer, and whether Ann's and Bea's tokens act after.
+      const table = [
+        { who: "Bea, not an administrator", by: bea.client, of: ann.id, answer: 403, ann: true },
+        {
+          who: "an administrator, someone not connected",
+          by: world.admin,
+          of: adminId,
+          answer: 404,
+          ann: true,
+        },
+        { who: "an administrator, Ann", by: world.admin, of: ann.id, answer: 200, ann: false },
+      ];
+      for (const row of table) {
+        minute(world);
+        const answer = await row.by.call(userRoutes.disconnect, {
+          params: { id: row.of, providerId },
+        });
+        const after = [await acts(world, annToken.secret), await acts(world, beaToken.secret)];
+        expect([row.who, answer.status, ...after]).toEqual([row.who, row.answer, row.ann, true]);
+      }
+      // Revoked, not paused: Ann signing in again does not bring it back.
       await ann.signInAgain();
-      expect(await acts(world, token.secret)).toBe(true);
+      expect(await acts(world, annToken.secret)).toBe(false);
+      const [revoked] = await world.server.services.db
+        .select({ revokedBy: accessTokens.revokedBy })
+        .from(accessTokens)
+        .where(eq(accessTokens.id, annToken.id));
+      expect(revoked?.revokedBy).toBe(adminId);
+      const events = await auditOf(world, "identity.disconnect");
+      expect(events.map((event) => [event.entityId, event.details.tokensRevoked])).toEqual([
+        [ann.id, 1],
+      ]);
 
-      // Ada comes through the provider and requires it; Ann's password no longer signs her in.
+      // A token Ann makes herself after goes on, and goes on when single sign-on is required.
+      const later = await makeToken(ann.client, []);
+      expect(await acts(world, later.secret)).toBe(true);
       const ada = await world.signIn(
         person("ada-1", { email: "admin@example.com", email_verified: true }),
       );
@@ -931,7 +964,7 @@ describe("tokens for agents", () => {
       await ada.browser.ok(signInSettingsRoutes.update, {
         body: { revision: settings.revision, required: true },
       });
-      expect(await acts(world, token.secret)).toBe(true);
+      expect(await acts(world, later.secret)).toBe(true);
     } finally {
       await world.stop();
     }
