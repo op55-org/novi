@@ -249,6 +249,12 @@ export const sqlite: Dialect = {
       unit === "month"
         ? clock(local, sql`(CAST(${amount} AS TEXT) || ' months')`, raw("'floor'"))
         : clock(local, sql`(CAST(${amount} AS TEXT) || ' days')`),
+    // In a named zone, one call to Novi's function in place of the two it
+    // would make around SQLite's own; on UTC's clock SQLite's own suffice.
+    moveInstant: (instant, amount, unit, zone) =>
+      zone === "UTC"
+        ? undefined
+        : sql`NOVI_MOVE_LOCAL(${instant}, ${amount}, ${raw(`'${unit}'`)}, ${param(zone, "zone")})`,
     addMinutes: (instant, minutes) => sql`(${instant} + ${minutes} * 60000)`,
     epochSeconds: (value, kind) =>
       kind === "instant" ? sql`(${value} / 1000.0)` : sql`UNIXEPOCH(${value}, 'subsec')`,

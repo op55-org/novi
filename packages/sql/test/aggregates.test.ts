@@ -318,15 +318,27 @@ interface Want {
 
 const U = 2 ** -52;
 
-/** The interpolated quantile `p` of sorted `values`, computed in halves so it stays in range. */
+/**
+ * The continuous quantile `p` of sorted `values` as the engines define it:
+ * the value at position `p · (n - 1)` where that is a whole number, and
+ * otherwise a step from the value before it, `a`, to the value after, `b`,
+ * by the fraction `f` between. Engines step in their own order (most as
+ * `a + f · (b - a)`, DuckDB as `a · (1 - f) + b · f`), so an answer between
+ * two values may be a few units of rounding from this one, and where the
+ * first form leaves a double's range the others' answer is missing; one at
+ * a value is that value.
+ */
 function quantile(sorted: number[], p: number): Want {
   if (sorted.length === 0) return { within: 0, value: Number.NaN };
   const h = (sorted.length - 1) * p;
   const low = Math.floor(h);
   const a = sorted[low] as number;
-  const b = sorted[Math.min(low + 1, sorted.length - 1)] as number;
-  const value = 2 * (a / 2 + (h - low) * (b / 2 - a / 2));
-  return { value, within: 8 * U * Math.max(Math.abs(a), Math.abs(b)) };
+  if (h === low) return { value: a, within: 0 };
+  const b = sorted[low + 1] as number;
+  const f = h - low;
+  const within = 8 * U * Math.max(Math.abs(a), Math.abs(b)) + 2 * Number.MIN_VALUE;
+  const step = a + f * (b - a);
+  return { value: Number.isFinite(step) ? step : a * (1 - f) + b * f, within };
 }
 
 /**
@@ -536,6 +548,167 @@ describe("aggregates over doubles that are not finite or whose totals leave the 
           }
           const value = got === null ? null : Number(got);
           if (!allowed(group, want, value)) differ.push({ ...context, got: value, want });
+        }
+      }
+      expect({ engine: engine.id, differ }).toEqual({ engine: engine.id, differ: [] });
+    }
+  }, 600_000);
+});
+
+/**
+ * Groups whose median or percentile is a stored value exactly, or a step
+ * between two: one value, the smallest doubles, the largest, and two far
+ * apart. Values are never changed on the way in, so the smallest double's
+ * median is itself.
+ */
+const QUANTILE_GROUPS: number[][] = [
+  [5e-324],
+  [1.5e-323],
+  [-5e-324],
+  [MAX],
+  [-MAX],
+  [5e-324, 1.5e-323],
+  [-5e-324, 5e-324, 1e-310],
+  [MAX, MAX / 2],
+  [-MAX, MAX],
+  [-MAX, -MAX, MAX],
+  [1, 2, 3, 4],
+];
+
+const QUANTILES: { label: string; expr: Expr; p: number }[] = [
+  { label: "median", expr: call("median", [x]), p: 0.5 },
+  ...[0, 0.25, 0.5, 0.9, 1].map((p) => ({
+    label: `percentile ${p}`,
+    expr: call("percentile", [x], { p }),
+    p,
+  })),
+];
+
+/**
+ * The quantile `p` of `values` on `engine` (`quantile`; `median` where it is
+ * asked as one): missing where the step `a + f · (b - a)` leaves the range,
+ * but on DuckDB, which steps as `a · (1 - f) + b · f`. ClickHouse steps from
+ * the value at a position even where it lands on it (`a + 0 × (b - a)`), so
+ * there it is missing where the next value is past the range from it.
+ * InfluxDB's median is `(a + b) / 2`, missing where the sum leaves the
+ * range; its percentile is missing for a step between two different values
+ * from a quarter of the largest double on (all this test asks there).
+ */
+function quantileOn(engine: EngineId, values: number[], p: number, median = false): Want {
+  const sorted = [...values].sort((a, b) => a - b);
+  const want = quantile(sorted, p);
+  const h = (sorted.length - 1) * p;
+  const low = Math.floor(h);
+  const a = sorted[low] as number;
+  const b = sorted[low + 1];
+  if (b === undefined) return want;
+  if (engine === "influxdb" && h !== low) {
+    if (median) {
+      const mean = (a + b) / 2;
+      return Number.isFinite(mean) ? { value: mean, within: 0 } : { within: 0 };
+    }
+    const near = Math.max(Math.abs(a), Math.abs(b)) >= MAX / 4;
+    return a !== b && near ? { within: 0 } : want;
+  }
+  const leaves = !Number.isFinite(b - a);
+  if (h === low) return engine === "clickhouse" && p !== 0 && leaves ? { within: 0 } : want;
+  return leaves && engine !== "duckdb" ? { within: 0 } : want;
+}
+
+describe("a median or a percentile", () => {
+  beforeAll(async () => {
+    for (const engine of engines) {
+      await engine.create(
+        "quantiles",
+        [
+          ["g", INT[engine.id]],
+          ["x", DOUBLE[engine.id]],
+        ],
+        [],
+      );
+      // An engine whose SQL cannot insert is given the rows as values.
+      if (engine.append !== undefined) {
+        await engine.append(
+          "quantiles",
+          QUANTILE_GROUPS.flatMap((values, g) => values.map((value): SqlParam[] => [g, value])),
+        );
+        continue;
+      }
+      const rows = QUANTILE_GROUPS.flatMap((values, g) =>
+        values.map((value) => `(${g}, ${constant(engine.id, value)})`),
+      );
+      const quote = (part: string) => (FINITE_ONLY.has(engine.id) ? `\`${part}\`` : `"${part}"`);
+      const schema = SCHEMAS[engine.id];
+      const table = schema === null ? quote("quantiles") : `${quote(schema)}.${quote("quantiles")}`;
+      await engine.raw(`INSERT INTO ${table} (g, x) VALUES ${rows.join(", ")}`, []);
+    }
+  });
+
+  /** The rows of a question over group `g` of `quantiles`, its first step's aggregate `a` read by `then`. */
+  async function asks(engine: Engine, g: number, expr: Expr, then: Stage): Promise<Value[][]> {
+    const query: StructuredQuery = {
+      type: "structured",
+      version: 1,
+      datasourceId: DATASOURCE,
+      source: { type: "table", schema: SCHEMAS[engine.id], table: "quantiles" },
+      stages: [
+        { filters: [call("=", [col("g"), lit(g)])], aggregations: [{ name: "a", expr }] },
+        then,
+      ],
+    };
+    const table = relation(engine.id);
+    const resolved = resolve(
+      query,
+      metadataFrom([
+        {
+          ...table,
+          name: "quantiles",
+          columns: table.columns.filter((column) => column.name !== "id"),
+        },
+      ]),
+    );
+    expect(resolved.diagnostics).toEqual([]);
+    const settings = { reportTimeZone: "UTC", sourceTimeZone: "UTC", weekStart: 1 as const };
+    const compiled = compile(resolved, engine.dialect, settings);
+    return run(engine, compiled.request, compiled.decoding, settings);
+  }
+
+  it("is a stored value or the engine's step between two, unchanged on the way in, as the engine's text and inside the statement", async () => {
+    const functions = builtinFunctions();
+    for (const engine of engines) {
+      const supports = supportedFunctions(engine.dialect, functions);
+      if (!supports.has("median")) continue;
+      const differ: unknown[] = [];
+      for (const asked of QUANTILES) {
+        for (const [g, values] of QUANTILE_GROUPS.entries()) {
+          const want = quantileOn(engine.id, values, asked.p, asked.label === "median");
+          // The engine's own text of the answer, as a step after reads it.
+          const [shown] = await asks(engine, g, asked.expr, {
+            custom: [{ name: "t", expr: call("to-text", [col("a")]) }],
+            fields: [{ type: "custom", name: "t" }],
+          });
+          const text = shown?.[0] ?? null;
+          // A count the statement takes of the answer, so a value that is not
+          // finite inside it cannot pass as the driver's missing.
+          const near =
+            want.value === undefined
+              ? call("not-null", [col("a")])
+              : call("and", [
+                  call(">=", [col("a"), lit(Math.max(-MAX, want.value - want.within))]),
+                  call("<=", [col("a"), lit(Math.min(MAX, want.value + want.within))]),
+                ]);
+          const [counted] = await asks(engine, g, asked.expr, {
+            aggregations: [{ name: "n", expr: call("count-if", [near]) }],
+          });
+          const count = Number(counted?.[0]);
+          const read = text === null ? undefined : Number(text);
+          const shownRight =
+            want.value === undefined
+              ? read === undefined
+              : read !== undefined && Math.abs(read - want.value) <= want.within;
+          if (!shownRight || count !== (want.value === undefined ? 0 : 1)) {
+            differ.push({ asked: asked.label, values, want, text, count });
+          }
         }
       }
       expect({ engine: engine.id, differ }).toEqual({ engine: engine.id, differ: [] });

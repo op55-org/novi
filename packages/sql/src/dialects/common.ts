@@ -124,6 +124,33 @@ function canonicalDecimal(text: string): string | null {
 }
 
 /**
+ * A number written in full (`25e-1`, `2.50`, and the double `2.5` are
+ * `{ whole: "2", places: "5" }`; `1e+21` has 22 whole digits): its sign,
+ * its whole digits without leading zeros, and its places without trailing
+ * zeros; zero has neither. Null for text that is not a number, or whose
+ * point is more than 400 digits from its first digit (a double's is at
+ * most 324). A double is written as its shortest text.
+ */
+export function fullDigits(
+  value: string | number,
+): { negative: boolean; whole: string; places: string } | null {
+  if (typeof value === "number" && !Number.isFinite(value)) return null;
+  const canonical = canonicalDecimal(String(value));
+  if (canonical === null) return null;
+  const match = /^(-?)(\d+)e(-?\d+)$/.exec(canonical);
+  if (match === null) return { negative: false, whole: "", places: "" };
+  const [, sign, digits = "", power = "0"] = match;
+  const point = digits.length + Number(power);
+  if (Math.abs(point) > 400) return null;
+  const negative = sign === "-";
+  if (point >= digits.length) {
+    return { negative, whole: digits + "0".repeat(point - digits.length), places: "" };
+  }
+  if (point <= 0) return { negative, whole: "", places: "0".repeat(-point) + digits };
+  return { negative, whole: digits.slice(0, point), places: digits.slice(point) };
+}
+
+/**
  * Whether a double reads back as the number `text` writes (`0.1`, `2.50`,
  * `9223372036854775808`; not `0.12345678901234567891` or
  * `9007199254740993`): the sense in which an engine whose numbers are

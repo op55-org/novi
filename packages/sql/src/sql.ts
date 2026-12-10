@@ -46,6 +46,11 @@ export type Chunk =
       type: ParamKind;
       /** For a `list`: the kind of each of its values. */
       element?: ParamKind | undefined;
+      /**
+       * For a `list` whose dialect names its values' type itself (a column's
+       * own type): that name, which only that dialect's `bind` writes.
+       */
+      elementType?: string | undefined;
     };
 
 declare const fragment: unique symbol;
@@ -162,9 +167,13 @@ export const marked = (at: number, verbatim: boolean, fragment: Sql): Sql =>
 export const param = (value: string | number | boolean | null, type: ParamKind): Sql =>
   make([{ kind: "param", value, type }]);
 
-/** A list of values of kind `element`, written as the engine's text of a list, bound as one (`Dialect.bindList`). */
-export const listParam = (text: string, element: ParamKind): Sql =>
-  make([{ kind: "param", value: text, type: "list", element }]);
+/**
+ * A list of values of kind `element`, written as the engine's text of a
+ * list, bound as one (`Dialect.bindList`); `elementType`, where given, is
+ * the engine's name of its values' type, chosen by the dialect that writes it.
+ */
+export const listParam = (text: string, element: ParamKind, elementType?: string): Sql =>
+  make([{ kind: "param", value: text, type: "list", element, elementType }]);
 
 /** The value and kind `fragment` binds, where it is one bound value and nothing else. */
 export function soleParam(
@@ -256,13 +265,16 @@ export interface RenderTarget {
   quoteIdentifier(name: string): string;
   /**
    * The text for the parameter at `index` (from 1), and the value as the
-   * driver binds it; `element` is the kind of a `list`'s values.
+   * driver binds it; `element` is the kind of a `list`'s values, and
+   * `elementType` the dialect's own name of their type, where it gave one
+   * (`listParam`).
    */
   bind(
     index: number,
     value: string | number | boolean | null,
     type: ParamKind,
     element?: ParamKind,
+    elementType?: string,
   ): { text: string; value: SqlParam };
   /**
    * Whether a placeholder names its parameter by number (`$2`, `?2`,
@@ -321,13 +333,21 @@ export function render(fragment: Sql, target: RenderTarget): RenderedSql {
       marks.push({ rendered: length, at: part.at, verbatim: part.verbatim });
     } else {
       const key =
-        target.namesParams === true ? paramKey(part.value, part.type, part.element) : undefined;
+        target.namesParams === true
+          ? paramKey(part.value, part.type, `${part.element ?? ""}:${part.elementType ?? ""}`)
+          : undefined;
       const known = key === undefined ? undefined : numbered.get(key);
       if (known !== undefined) {
-        write(target.bind(known, part.value, part.type, part.element).text);
+        write(target.bind(known, part.value, part.type, part.element, part.elementType).text);
         continue;
       }
-      const bound = target.bind(params.length + 1, part.value, part.type, part.element);
+      const bound = target.bind(
+        params.length + 1,
+        part.value,
+        part.type,
+        part.element,
+        part.elementType,
+      );
       params.push(bound.value);
       kinds.push(part.type);
       write(bound.text);
@@ -339,13 +359,15 @@ export function render(fragment: Sql, target: RenderTarget): RenderedSql {
     : { text: texts.join(""), params, kinds };
 }
 
-/** What makes two bound values one: their kind, their type in JavaScript, and the value itself. */
+/**
+ * What makes two bound values one: their kind (with a list's element kind
+ * and type), their type in JavaScript, and the value itself.
+ */
 const paramKey = (
   value: string | number | boolean | null,
   type: ParamKind,
-  element: ParamKind | undefined,
-): string =>
-  `${type}:${element ?? ""}:${typeof value}:${Object.is(value, -0) ? "-0" : String(value)}`;
+  element: string,
+): string => `${type}:${element}:${typeof value}:${Object.is(value, -0) ? "-0" : String(value)}`;
 
 /** How many parameters a fragment binds. */
 export const paramCount = (fragment: Sql): number => fragment.params;
