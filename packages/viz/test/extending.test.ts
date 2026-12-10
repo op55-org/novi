@@ -75,12 +75,22 @@ const renderer: ElementRenderer<RankedSettings> = {
   },
   toSVG(input) {
     const height = 24;
+    // The title and description set for it head the list: what the panel
+    // offers, it draws.
+    const heading = [input.settings.title, input.settings.description].filter(
+      (text) => text !== "",
+    );
+    const top = heading.length * height;
+    const words = heading.map(
+      (text, index) =>
+        `<text x="0" y="${index * height + 16}" fill="${input.colors.text}">${escapeText(text)}</text>`,
+    );
     const bars = rows(input).map(
       (entry, index) =>
-        `<rect x="0" y="${index * height}" width="${Math.round(entry.share * input.width)}" height="${height - 6}" fill="${input.colors.accent}"/>` +
-        `<text x="4" y="${index * height + 13}" fill="${input.colors.text}">${escapeText(entry.label)}</text>`,
+        `<rect x="0" y="${top + index * height}" width="${Math.round(entry.share * input.width)}" height="${height - 6}" fill="${input.colors.accent}"/>` +
+        `<text x="4" y="${top + index * height + 13}" fill="${input.colors.text}">${escapeText(entry.label)}</text>`,
     );
-    return `<svg xmlns="http://www.w3.org/2000/svg" width="${input.width}" height="${input.height}">${bars.join("")}</svg>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${input.width}" height="${input.height}">${words.join("")}${bars.join("")}</svg>`;
   },
 };
 

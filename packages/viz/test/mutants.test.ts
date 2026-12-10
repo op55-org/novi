@@ -16,7 +16,7 @@ import {
 import { specOf } from "./accounting.ts";
 import { crossBases, crossResults } from "./cross.ts";
 import { readDrawing, SYMBOLS } from "./drawn.ts";
-import { faultsOf, settingsToTry, untriedControls } from "./every.ts";
+import { faultsOf, heldToSuite, settingsToTry, untriedControls } from "./every.ts";
 import { registry, staticContext } from "./helpers.ts";
 
 /**
@@ -684,6 +684,48 @@ describe("a panel made to be untried", () => {
       ],
     };
     expect(untriedControls(panel, tried)).toEqual(["seriesSettings.width", "untried"]);
+  });
+});
+
+describe("controls made to change nothing", () => {
+  const unmoved = (faults: readonly { fault: string }[]) =>
+    faults.map(({ fault }) => fault).filter((fault) => fault.endsWith("is moved by no setting"));
+
+  it("a table that keeps its columns in the result's order fails: its order is moved by no setting", async () => {
+    const result = fixtures.ordersByStatus();
+    const own = await registry.load("table");
+    expect(
+      unmoved(heldToSuite(own, "table", [{ name: "orders", result }], () => true).faults),
+    ).not.toContain("“order” is moved by no setting");
+    const mutant = await changed("table", (input, build) =>
+      build({
+        ...input,
+        settings: {
+          ...(input.settings as Record<string, unknown>),
+          order: input.result.columns.map((column) => column.name),
+        },
+      }),
+    );
+    expect(
+      unmoved(heldToSuite(mutant, "table", [{ name: "orders", result }], () => true).faults),
+    ).toContain("“order” is moved by no setting");
+  });
+
+  it("bars that write their values whatever is set fail: Show values is moved by no setting", async () => {
+    const result = byTeam();
+    const own = await registry.load("bar");
+    expect(
+      unmoved(heldToSuite(own, "bar", [{ name: "teams", result }], () => true).faults),
+    ).not.toContain("“labels” is moved by no setting");
+    const mutant = await changed("bar", (input, build) =>
+      build({
+        ...input,
+        settings: { ...(input.settings as Record<string, unknown>), labels: true },
+      }),
+    );
+    expect(
+      unmoved(heldToSuite(mutant, "bar", [{ name: "teams", result }], () => true).faults),
+    ).toContain("“labels” is moved by no setting");
   });
 });
 

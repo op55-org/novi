@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { drawWith } from "../src/index.ts";
-import { faultsOf } from "./every.ts";
+import { faultsOf, heldToSuite } from "./every.ts";
 import { registry, staticContext } from "./helpers.ts";
-import { KNOWN } from "./known.ts";
+import { KNOWN, type KnownFault } from "./known.ts";
 
 /**
  * The faults the suite finds and that are not mended yet (`known.ts`),
@@ -14,20 +14,34 @@ describe("known faults of the built-in visualizations", () => {
     it.skip(`${entry.name} (${entry.reason})`, async () => {
       const { type, result, settings } = entry.example;
       const implementation = await registry.load(type);
-      const made = result();
-      expect(() => drawWith(implementation, type, made, settings, staticContext())).not.toThrow();
-      expect(faultsOf(implementation, type, made, settings)).toEqual([]);
+      expect(() =>
+        drawWith(implementation, type, result(), settings, staticContext()),
+      ).not.toThrow();
+      expect((await exampleFaults(entry)).filter((fault) => entry.fault.test(fault))).toEqual([]);
     });
   }
 
   it("each shows its fault in its example", async () => {
     for (const entry of KNOWN) {
-      const { type, result, settings } = entry.example;
-      const faults = faultsOf(await registry.load(type), type, result(), settings);
+      const faults = await exampleFaults(entry);
       expect(
         faults.some((fault) => entry.fault.test(fault)),
         entry.name,
       ).toBe(true);
     }
-  });
+  }, 120_000);
 });
+
+/** What the suite finds in a known fault's example. */
+async function exampleFaults(entry: KnownFault): Promise<string[]> {
+  const { type, result, settings, every } = entry.example;
+  const implementation = await registry.load(type);
+  if (every !== true) return faultsOf(implementation, type, result(), settings);
+  const held = heldToSuite(
+    implementation,
+    type,
+    [{ name: "example", result: result() }],
+    () => true,
+  );
+  return held.faults.map(({ fault }) => fault);
+}

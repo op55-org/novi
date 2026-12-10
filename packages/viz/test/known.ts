@@ -18,8 +18,17 @@ export interface KnownFault {
   visualizations: readonly string[];
   /** The suite's words for it. */
   fault: RegExp;
-  /** A case that shows it: drawn so, the suite finds the fault. */
-  example: { type: string; result: () => ResultSet; settings: StoredSettings };
+  /**
+   * A case that shows it: drawn so, the suite finds the fault; with
+   * `every`, the result drawn with every setting the suite tries (a
+   * control no setting moves shows only so).
+   */
+  example: {
+    type: string;
+    result: () => ResultSet;
+    settings: StoredSettings;
+    every?: boolean | undefined;
+  };
 }
 
 /** Whether a fault the suite finds in a visualization is a known one. */
@@ -89,5 +98,42 @@ export const KNOWN: readonly KnownFault[] = [
       result: () => fixtures.rawOrders(40),
       settings: { x: "quantity", value: "total" },
     },
+  },
+  {
+    name: "a picker offers only columns its chart can use as things stand",
+    reason:
+      "Values offers a key, Latitude and Longitude offer any number, X axis offers a time no unit groups, Spokes a grouping of two values, and Bubble size the column a scatter's axis holds: each chart then refuses the column just chosen. One rule for what a picker offers and what its chart takes is the charts' (the third re-check's finding 6).",
+    visualizations: ["histogram", "map", "bar", "row", "radar", "scatter"],
+    fault:
+      /^(.+ can no longer be used there\.|Needs times grouped by a unit, .+|A radar needs at least three spokes.*|“(latitude|longitude)” is moved by no setting)$/,
+    example: {
+      type: "histogram",
+      result: () => fixtures.rawOrders(40),
+      settings: { x: "id" },
+    },
+  },
+  {
+    name: "a chart of one grouping offers no picker for it that cannot move",
+    reason:
+      "Pie, funnel, trend, combo, and candlestick fit only results of one grouping, so its picker only ever offers the column it holds: a control that cannot act, which the first-hour review (finding 14) asks not to show. Whether it goes, or these charts fit more groupings, is the charts'.",
+    visualizations: ["pie", "funnel", "trend", "combo", "candlestick"],
+    fault: /^“(dimension|path|x)” is moved by no setting$/,
+    example: { type: "pie", result: () => fixtures.ordersByStatus(), settings: {}, every: true },
+  },
+  {
+    name: "a combo writes its values when Show values is on",
+    reason:
+      "Combo offers Show values and draws the same with it on or off: its bars and lines are drawn without labels whatever is set. Writing them is the charts'.",
+    visualizations: ["combo"],
+    fault: /^“labels” is moved by no setting$/,
+    example: { type: "combo", result: () => fixtures.revenueByMonth(), settings: {}, every: true },
+  },
+  {
+    name: "a table and a pivot show the title and description set for them",
+    reason:
+      "Table and pivot offer Title and Description, and neither their drawing nor the page shows either. Drawing them, or not offering them, is the charts'.",
+    visualizations: ["table", "pivot"],
+    fault: /^“(title|description)” is moved by no setting$/,
+    example: { type: "table", result: () => fixtures.ordersByStatus(), settings: {}, every: true },
   },
 ];
