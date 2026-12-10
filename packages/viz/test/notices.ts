@@ -138,9 +138,10 @@ export const NOTICES: readonly NoticeCase[] = [
     source: "{count} rows have the same {place} as a later row; the later one is shown.",
     where: "beside",
     type: "radar",
+    // Averages, which do not add up: rows of a counted spoke are summed.
     result: () =>
       fixtures.makeResult(
-        [TEAM, COUNT],
+        [TEAM, AVERAGE],
         [
           ["A", 3],
           ["B", 10],

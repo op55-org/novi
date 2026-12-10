@@ -1,6 +1,13 @@
 import { type ChartConfig, heatmap } from "herceg";
 import { axisTitle, baseOptions, requireColumn } from "../../charts/common.ts";
-import { family, isDimension, isMeasure, isTemporal, type VizColumn } from "../../columns.ts";
+import {
+  family,
+  isAdditive,
+  isDimension,
+  isMeasure,
+  isTemporal,
+  type VizColumn,
+} from "../../columns.ts";
 import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
 import { IssueList, keptRows, leaveOutRepeated, type Needed, rowsMeeting } from "../../issues.ts";
 import {
@@ -104,15 +111,17 @@ export const implementation: VisualizationImplementation<HeatmapSettings> = {
     const banded = (column: VizColumn) =>
       family(column) !== "string" && family(column) !== "boolean";
     // A cell needs a place along each axis (a grouping with no value is the
-    // empty band); one with no value is a gap. Herceg keeps the last row of
-    // a cell, so rows repeating a cell are counted.
+    // empty band); one with no value is a gap. Rows sharing a cell are
+    // summed where their measure adds up, so the cell and the color key
+    // show their sum; otherwise the last is shown, and the others counted.
     const issues = new IssueList(input);
     const needs: Needed[] = [x, y]
       .filter(banded)
       .map((column) => ({ column: column.name, need: "value" as const }));
     needs.push({ column: color.name, need: "finite" });
     const kept = rowsMeeting(input.table, needs, issues);
-    leaveOutRepeated(input.table, [x.name, y.name], kept, issues, x.name);
+    const summed = isAdditive(color);
+    if (!summed) leaveOutRepeated(input.table, [x.name, y.name], kept, issues, x.name);
     const rows = keptRows(input.table, kept, [x.name, y.name, color.name]);
     const options: ChartConfig = {
       ...baseOptions(input, settings),
@@ -122,6 +131,7 @@ export const implementation: VisualizationImplementation<HeatmapSettings> = {
           x: x.name,
           y: y.name,
           color: color.name,
+          ...(summed ? { reduce: "sum" as const } : {}),
           ...(banded(x) ? { xBanded: true } : {}),
           ...(banded(y) ? { yBanded: true } : {}),
         }),

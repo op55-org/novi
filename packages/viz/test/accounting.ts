@@ -270,8 +270,11 @@ export function shownRows(spec: Spec, table: HercegTable, options: ChartConfig):
       each((row) => placed(table, category, row));
       if (series !== undefined) each((row) => placed(table, series, row));
       if (value !== undefined) each((row) => gapOrFinite(table, value, row));
-      // A later row replaces an earlier one for the same series and spoke.
-      replaced(table, series === undefined ? [category] : [category, series], shown);
+      // A later row replaces an earlier one for the same series and spoke,
+      // unless they combine (`reduce`).
+      if (spec.reduce === undefined || spec.reduce === "last") {
+        replaced(table, series === undefined ? [category] : [category, series], shown);
+      }
       break;
     }
     case "candlestick": {
