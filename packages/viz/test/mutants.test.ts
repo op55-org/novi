@@ -10,6 +10,7 @@ import {
   renderToSVG,
   rule,
   table,
+  text,
   waterfall,
 } from "herceg";
 import type { FieldRule } from "herceg/fields";
@@ -889,31 +890,42 @@ describe("controls made to change nothing", () => {
     },
   );
 
-  it("a combined chart that offers Show values it does not write fails: it is moved by no setting", async () => {
-    const result = fixtures.revenueByMonth();
-    const own = await registry.load("combo");
-    const faults = (implementation: VisualizationImplementation) =>
-      unmoved(
-        heldToSuite(implementation, "combo", [{ name: "months", result }], () => true).faults,
-      );
-    expect(faults(own)).not.toContain("“labels” is moved by no setting");
-    const mutant: VisualizationImplementation = {
-      ...own,
-      panel: {
-        sections: own.panel.sections.map((section) =>
-          section.title === "Display"
-            ? {
-                ...section,
-                controls: [
-                  ...section.controls,
-                  { kind: "toggle", key: "labels", label: "Show values" },
-                ],
-              }
-            : section,
-        ),
-      },
+  it("a combined chart whose line writes its values over its bars' fails: the words meet", async () => {
+    // Revenue in bars and a target just above it in a line, whose values
+    // stand where the bars' values do.
+    const revenue = [48_210, 51_200, 47_800, 53_900, 55_100, 58_200];
+    const result = fixtures.makeResult(
+      [
+        { name: "month", displayName: "Month", baseType: "datetime", unit: "month" },
+        { name: "revenue", displayName: "Revenue", baseType: "integer", kind: "aggregation" },
+        { name: "target", displayName: "Target", baseType: "integer", kind: "aggregation" },
+      ],
+      revenue.map((value, index) => [Date.UTC(2025, index, 1), value, value + 400]),
+    );
+    const size = { width: 480, height: 280 };
+    const context = { ...staticContext(), ...size };
+    const settings = {
+      labels: true,
+      seriesSettings: { target: { display: "line" } },
     };
-    expect(faults(mutant)).toContain("“labels” is moved by no setting");
+    const drawing = chart(
+      drawWith(await registry.load("combo"), "combo", result, settings, context).drawing,
+    );
+    expect(smallFaults("combo", drawing, result, settings, size)).toEqual([]);
+    const marks = drawing.options.marks.map((mark) =>
+      specOf(mark)?.id === "values-target"
+        ? text(chartTable(result), {
+            id: "values-target",
+            x: "month",
+            y: { field: "target", offset: -10 },
+            label: { field: "target", overlap: "show" },
+          })
+        : mark,
+    );
+    const written: ChartDrawing = { ...drawing, options: { ...drawing.options, marks } };
+    expect(smallFaults("combo", written, result, settings, size)).toContainEqual(
+      expect.stringMatching(/^“[\d,]+” is written over “[\d,]+”$/),
+    );
   });
 
   it("bars that write their values whatever is set fail: Show values is moved by no setting", async () => {
@@ -1379,7 +1391,7 @@ describe("charts made to be wrong when small", () => {
     ]);
   });
 
-  it("a row chart that names its goal among its values in the smallest card fails: the words meet", async () => {
+  it("a row chart whose goal's name keeps off none of its values in the smallest card fails: the words meet", async () => {
     const result = fixtures.revenueByCategory();
     const size = SMALL[SMALL.length - 1] ?? { width: 240, height: 160 };
     const context = { ...staticContext(), width: size.width, height: size.height };

@@ -2473,9 +2473,12 @@ says how.
   Quarters ("Q1 2024"), weeks (by their first day, which the data source
   sets and Herceg's Monday weeks may not match), and a format a person
   chose are written as the column writes them, whole at each tick.
-- **A combined chart writes no values** and offers no "Show values": a
-  bar's values and a line's do not keep off one another, so they would be
-  written over each other wherever a line meets its bars.
+- **Values written on marks keep off one another.** A combined chart's
+  "Show values" writes each bar's value where it stands and moves a
+  line's or an area's off them (one group of labels, Herceg's
+  `overlapGroup`), leaving out one with no free place. A goal's name
+  moves off the values beside it, or gives way where there is no room
+  (a small card's bars).
 - **Lines and a combo's lines and areas** draw a dot at each value ("Dots
   at each value") by default where a series has at most 24 values; an area
   only where it has one series, or series of one value each (an area of one

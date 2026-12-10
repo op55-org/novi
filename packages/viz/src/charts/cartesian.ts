@@ -313,10 +313,8 @@ export function resolveCartesian(
     (kind === "bar" || kind === "row") && !several && bars > 0 && bars <= 12 && stack === "none";
 
   // Values are written at their own height, which in a stack is not where
-  // the layer is: a stacked area writes none. A combined chart writes none
-  // either: a bar's values and a line's do not keep off one another, so
-  // they would be written over each other where a line meets its bars.
-  let labels = kind === "combo" ? false : reader.boolean("labels", labelsDefault);
+  // the layer is: a stacked area writes none.
+  let labels = reader.boolean("labels", labelsDefault);
   if (labels && kind === "area" && stack !== "none") {
     reader.issues.push({ key: "labels", message: "Values are not written on stacked areas." });
     labels = false;
@@ -493,7 +491,7 @@ export function cartesianPanel(kind: CartesianKind): SettingsPanel {
       ],
     });
   }
-  if (kind !== "combo") display.push({ kind: "toggle", key: "labels", label: "Show values" });
+  display.push({ kind: "toggle", key: "labels", label: "Show values" });
   display.push(legendControl(), ...goalControls());
   const sections: PanelSection[] = [
     { title: "Data", controls: data },
@@ -1167,14 +1165,22 @@ export function buildCartesian(
     if (filled) for (const info of Object.values(drawn.info)) info.filled = filled;
   }
 
-  // Values written on lines and areas: text at each point.
+  // Values written on lines and areas, a combo's too: text at each point,
+  // on the measure's own axis. A combo's bars write theirs where they
+  // stand, and a line's keep off them (one group of labels, VALUES).
   // The empty group's values are written at its band's index: Herceg's
   // text alternative names a text's band placed by index through the
   // field's text, and one placed by its key by the key. The bands are then
   // the axis' domain, so the index is the band's.
   const emptyBand = categoryX ? bands.indexOf(EMPTY) : -1;
   let labelBands = false;
-  if (settings.labels && (kind === "line" || kind === "area") && !isSmall(context)) {
+  const valued =
+    kind === "line" || kind === "area"
+      ? yNames.map((name) => ({ name, axis: "left" as const }))
+      : kind === "combo"
+        ? comboLines(measures, settings)
+        : [];
+  if (settings.labels && valued.length > 0 && !isSmall(context)) {
     const fields = [...dimensions, ...yNames];
     const groups: { rows: HercegTable; at: string | { data: number }; id: string }[] = [];
     if (filled) {
@@ -1208,17 +1214,18 @@ export function buildCartesian(
     } else {
       groups.push({ rows: data, at: x.name, id: "" });
     }
-    for (const name of yNames) {
+    for (const { name, axis: side } of valued) {
       for (const group of groups) {
         drawn.marks.push(
           text(group.rows, {
             id: `values-${name}${group.id}`,
             x: group.at,
             y: { field: name, offset: -10 },
-            label: {
-              field: name,
-              overlap: "hide",
-            },
+            ...(side === "right" ? { axis: "right" as const } : {}),
+            label:
+              kind === "combo"
+                ? { field: name, overlap: "move", overlapGroup: VALUES }
+                : { field: name, overlap: "hide" },
             pick: false,
             inspect: false,
           }),
@@ -1228,10 +1235,10 @@ export function buildCartesian(
   }
 
   if (settings.goal !== null) {
-    // A small drawing whose bars write their values draws the line alone:
-    // Herceg keeps a rule's label off no bar's label, and there the goal's
-    // name stands among them.
-    const goal = settings.labels && isSmall(context) ? "" : settings.goalLabel.trim();
+    // The goal's name keeps off the values written beside it (the panel's
+    // labels, bars' among them), moved to the nearest free place or left
+    // out where there is none, as a small card's bars may leave it.
+    const goal = settings.goalLabel.trim();
     const along = kind === "row" ? { x: settings.goal } : { y: settings.goal };
     drawn.marks.push(
       rule({
@@ -1240,7 +1247,16 @@ export function buildCartesian(
         dash: "--",
         contributeDomain: true,
         pick: false,
-        ...(goal !== "" ? { label: { text: goal, place: { attachment: "start" as const } } } : {}),
+        ...(goal !== ""
+          ? {
+              label: {
+                text: goal,
+                place: { attachment: "start" as const },
+                overlap: "move" as const,
+                ...(kind === "combo" ? { overlapGroup: VALUES } : {}),
+              },
+            }
+          : {}),
       }),
     );
   }
@@ -1494,6 +1510,7 @@ function drawCombo(
           y: bars.length === 1 ? (bars[0]?.name ?? "") : bars.map((column) => column.name),
           axis: side,
           ...(both ? { dodge: true } : {}),
+          ...(settings.labels ? { labels: { overlapGroup: VALUES } } : {}),
           ...(bars.length === 1 ? { color: colors[bars[0]?.name ?? ""] ?? "" } : {}),
         }),
       );
@@ -1519,6 +1536,24 @@ function drawCombo(
     );
     drawn.info[id] = { table: data, dimensions, measures: [column.name] };
   });
+}
+
+/**
+ * The overlap group of the values a combined chart writes: its bars' and
+ * its lines', which keep off one another (Herceg's `overlapGroup`).
+ */
+const VALUES = "values";
+
+/** A combined chart's measures drawn as lines or areas, each with its axis. */
+function comboLines(
+  measures: readonly VizColumn[],
+  settings: CartesianSettings,
+): { name: string; axis: "left" | "right" }[] {
+  return measures.flatMap((column, index) =>
+    (settings.seriesSettings[column.name]?.display ?? (index === 0 ? "bar" : "line")) === "bar"
+      ? []
+      : [{ name: column.name, axis: settings.seriesSettings[column.name]?.axis ?? "left" }],
+  );
 }
 
 /** Where a line or an area breaks: across periods missing, and where a value is. */
