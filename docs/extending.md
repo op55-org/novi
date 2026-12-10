@@ -7,6 +7,7 @@ that prove it works.
 - [Adding a chart type](#adding-a-chart-type)
 - [Adding a data source engine](#adding-a-data-source-engine)
 - [Adding a sign-in provider](#adding-a-sign-in-provider)
+- [Adding a tool for agents](#adding-a-tool-for-agents)
 
 ## Adding a chart type
 
@@ -1033,3 +1034,100 @@ one that reads each request (a trusted proxy header) a
 - `docs/running.md`: under [Single sign-on](running.md#single-sign-on),
   each setting of its form, what to register at the provider, and where
   common providers put groups.
+
+## Adding a tool for agents
+
+A tool is one definition and one registration. The MCP endpoint, the
+budgets, the audit, refusals, and the scopes' and results' rules are
+shared and read what the tool declares; nothing outside the tool's file
+names it. Read [Agents](architecture.md#agents) first.
+
+### The files to write
+
+| File | Holds |
+| --- | --- |
+| `packages/core/src/agent-tools.ts` | Its input and output as zod schemas, beside the others. |
+| `apps/server/src/agents/tools/<name>.ts` | The definition: `defineTool({ ... })`. |
+| `apps/server/src/agents/builtin.ts` | One entry in `builtinTools()`. |
+| `apps/server/test/agents-*.test.ts` | Its rows in the access table, and its own tests. |
+
+A build of its own registers on the registry it passes to `createApp`
+(`tools`) instead; `agents-tools.test.ts` does so with `who_am_i`:
+
+```ts
+const whoAmI = defineTool({
+  name: "who_am_i",
+  title: "Who am I",
+  description: "Says whom this token acts for, and what it may do.",
+  scope: "content:read",
+  discloses: "metadata",
+  effects: { readOnly: true, idempotent: true },
+  input: z.strictObject({}),
+  output: z.strictObject({
+    data: z.strictObject({ name: z.string(), scopes: z.array(z.string()) }),
+  }),
+  async handler(context) {
+    return {
+      data: { name: context.subject.name, scopes: [...context.subject.invocation.scopes] },
+    };
+  },
+});
+
+const tools = createToolRegistry(builtinTools());
+tools.register(whoAmI);
+createApp({ ...deps, tools });
+```
+
+### The definition
+
+| Member | Says |
+| --- | --- |
+| `name` | Stable: clients and people name it. Lower-case words joined by underscores. |
+| `title`, `description` | A title for people; what it does and how to use it, for a model: what to call first, what to pass, what to do with the answer. |
+| `scope` | The scope a token needs to be offered it. |
+| `discloses` | `rows` when its answers hold rows or anything made from them (profiles, values, a database's text): it is offered only where results may hold rows. |
+| `effects` | Whether it changes nothing, and whether calling it twice does what once does; sent to clients as annotations. |
+| `input`, `output` | zod schemas. The input is parsed before the handler runs; the answer is checked against the output before it is sent, and one that does not match is a refusal and a log line. |
+| `handler(context, input)` | The work. |
+
+`context` holds the services, the subject (the person with the
+invocation), an `actor` for audit events, a `checker` that decides for this
+call, the call's `signal`, what results may hold (`results`), the rows per
+answer, the site's origin for links, one `now`, and `used()`, which tells
+the budgets what the call used beyond itself (statements, rows, bytes
+read).
+
+What every tool must hold to:
+
+- **Everything through the services and `context.checker`**: list, read,
+  and save with the functions routes use, passing the checker. A tool
+  tests no scope, role, or limit itself; the checker has narrowed by them.
+- **Every read of a data source through the pipeline**, with
+  `scopeFor(services, checker)` and `context.signal`, and `used()` told of
+  each statement and the rows returned.
+- **Others' words under `data`**: names, descriptions, queries, rows, and
+  values go in the answer's `data` (whose description is `DATA_FIELD`);
+  `note` and refusals are Novi's own words. Throw `refuse(code, message)`
+  for a refusal whose message holds nothing anyone else wrote; any other
+  error is answered in Novi's words, with its message under `data.reason`.
+- **Metadata only means metadata only**: where `context.results` is
+  `metadata`, leave out descriptions, stored SQL, values, and text people
+  wrote in content, as the built-in tools do.
+- **Changes are drafts**: a tool that makes or changes content saves a
+  draft (`saveDraft`) and answers with its link. Saving for the person is
+  `publish_draft`'s alone.
+- **Bounded answers**: a list a part at a time with a cursor, rows within
+  the rows per answer and `ROW_BYTES_PER_CALL`, saying what was left out.
+
+### Tests
+
+- Its rows in the access table of `agents-access.test.ts`, the refusals
+  included, and a case in the property that an agent never gets more than
+  its person, where it reads data or content.
+- `agents-disclosure.test.ts`: what it leaves out with metadata only, and
+  that the hostile text that test plants appears only under `data`.
+- `agents-mcp.test.ts`: offered to the scopes it needs and to no others.
+
+### What to document
+
+- `docs/architecture.md`: a row in [Tools](architecture.md#tools).

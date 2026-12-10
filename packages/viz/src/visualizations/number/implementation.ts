@@ -15,7 +15,7 @@ import { SettingsReader, titleSection } from "../../settings.ts";
 export const implementation: VisualizationImplementation<SingleSettings> = {
   panel: { sections: [{ title: "Number", controls: singleControls() }, titleSection()] },
   resolve(columns, _stats, stored) {
-    const reader = new SettingsReader(columns, stored);
+    const reader = new SettingsReader(columns, stored, implementation.panel);
     return { settings: readSingle(reader, columns), issues: reader.issues };
   },
   build(input): TileDrawing {

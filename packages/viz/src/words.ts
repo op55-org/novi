@@ -39,6 +39,22 @@ export const VIZ_MESSAGES: Readonly<Record<string, { one: string; other: string 
     one: "{count} row has a {column} of zero or less and is not shown.",
     other: "{count} rows have a {column} of zero or less and are not shown.",
   },
+  "{setting} could not be used as saved; {count} bands cover no part of the dial and are not shown.":
+    {
+      one: "{setting} could not be used as saved; {count} band covers no part of the dial and is not shown.",
+      other:
+        "{setting} could not be used as saved; {count} bands cover no part of the dial and are not shown.",
+    },
+  "{setting} could not be used as saved; {count} bands' colors cannot be used, and the automatic ones are shown.":
+    {
+      one: "{setting} could not be used as saved; a band's color cannot be used, and the automatic one is shown.",
+      other:
+        "{setting} could not be used as saved; {count} bands' colors cannot be used, and the automatic ones are shown.",
+    },
+  "{count} rows have a {column} that no place has and are not shown.": {
+    one: "{count} row has a {column} that no place has and is not shown.",
+    other: "{count} rows have a {column} that no place has and are not shown.",
+  },
   "{count} rows have the same {place} as a later row; the later one is shown.": {
     one: "{count} row has the same {place} as a later row; the later one is shown.",
     other: "{count} rows have the same {place} as a later row; the later one is shown.",

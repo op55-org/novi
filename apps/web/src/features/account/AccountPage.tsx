@@ -24,11 +24,12 @@ import {
   useToast,
 } from "../../ui/index.ts";
 import { rememberMe, useSignOut } from "../auth/session.ts";
+import { Tokens } from "./Tokens.tsx";
 
 /**
  * The signed-in person's own settings: who they are, how they sign in, and
  * their name; their password, where they have one of their own; the theme;
- * and their sessions. Each group is told apart by the
+ * their sessions; and their tokens for agents. Each group is told apart by the
  * space around it; its labels and buttons say what it is.
  */
 export function AccountPage() {
@@ -78,6 +79,7 @@ export function AccountPage() {
         <section className="account__group" aria-label={t("Sessions")}>
           <Sessions />
         </section>
+        <Tokens />
       </div>
     </Page>
   );

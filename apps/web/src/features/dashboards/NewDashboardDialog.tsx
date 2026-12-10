@@ -22,6 +22,8 @@ export interface NewDashboardDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   collectionId: string | null;
+  /** The name and description it starts with; none when absent. */
+  initial?: { name: string; description: string | null };
   onCreated?: (dashboard: Dashboard) => void;
 }
 
@@ -30,6 +32,7 @@ export function NewDashboardDialog({
   open,
   onOpenChange,
   collectionId,
+  initial,
   onCreated,
 }: NewDashboardDialogProps) {
   const queryClient = useQueryClient();
@@ -43,12 +46,12 @@ export function NewDashboardDialog({
 
   useEffect(() => {
     if (open) {
-      setName("");
-      setDescription("");
+      setName(initial?.name ?? "");
+      setDescription(initial?.description ?? "");
       setCollection(collectionId);
       setTried(false);
     }
-  }, [open, collectionId]);
+  }, [open, collectionId, initial?.name, initial?.description]);
 
   // Closing ends this opening: an answer that comes later does not close or move anything.
   const close = () => {

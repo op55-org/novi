@@ -572,8 +572,13 @@ describe("with the server's own limits", () => {
         bytesBilled: null,
         readFinal: null,
       });
+      // A person's run: no token, client, or tool.
+      expect(row).toMatchObject({ agentTokenId: null, agentClient: null, agentTool: null });
       expect(Object.keys(row ?? {}).sort()).toEqual(
         [
+          "agentClient",
+          "agentTokenId",
+          "agentTool",
           "bytesBilled",
           "bytesRead",
           "readFinal",

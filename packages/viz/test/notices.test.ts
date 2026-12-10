@@ -56,7 +56,9 @@ async function said(entry: NoticeCase): Promise<{
       instead: stale.map((entry) =>
         entry.reason === "gone"
           ? "{setting}: “{column}” is no longer in the results."
-          : "{setting}: {column} can no longer be used there.",
+          : entry.otherLabel !== undefined
+            ? "{setting} and {other} cannot both be {column}."
+            : "{setting}: {column} can no longer be used there.",
       ),
       drawing: [],
     };
@@ -192,14 +194,14 @@ describe("what changes the reading", () => {
       type: "combo",
       result: fixtures.revenueByMonth,
       settings: { seriesSettings: { count: { display: "bar" } } },
-      words: "Bars on both axes would cover each other; Count is drawn as a line.",
+      words: "Bars on both axes would cover each other along times; Count is drawn as a line.",
     },
     {
       name: "a logarithmic axis asked for with bars, drawn linear",
       type: "bar",
       result: fixtures.revenueByCategory,
       settings: { yScale: "log" },
-      words: "A logarithmic axis needs values above zero on lines; the axis is linear.",
+      words: "Bars start at zero, which a logarithmic axis cannot show; the axis is linear.",
     },
   ];
   for (const { name, type, result, settings, words } of cases) {
@@ -226,7 +228,7 @@ describe("what changes the reading", () => {
       { yScale: "log" },
       { ...staticContext(), translate: loud },
     );
-    const words = "A LOGARITHMIC AXIS NEEDS VALUES ABOVE ZERO ON LINES; THE AXIS IS LINEAR.";
+    const words = "BARS START AT ZERO, WHICH A LOGARITHMIC AXIS CANNOT SHOW; THE AXIS IS LINEAR.";
     expect(noticeTexts(drawn.notices)).toEqual([words]);
     expect(readDrawing(drawingToSVG(drawn, shown, staticContext())).description).toContain(words);
   });

@@ -151,7 +151,7 @@ export const implementation: VisualizationImplementation<PieSettings> = {
   },
 
   resolve(columns, _stats, stored) {
-    const reader = new SettingsReader(columns, stored);
+    const reader = new SettingsReader(columns, stored, implementation.panel);
     const common = readCommon(reader);
     const dimension = reader.column(
       "dimension",
@@ -159,7 +159,8 @@ export const implementation: VisualizationImplementation<PieSettings> = {
       () => columns.find(isNameGrouping)?.name ?? null,
     );
     const value = reader.column("value", isPartMeasure, () => defaultMeasure(columns));
-    const maxSlices = Math.round(reader.number("maxSlices", 8) ?? 8);
+    // Kept within the panel's range, and said where they were not.
+    const maxSlices = reader.number("maxSlices", 8) ?? 8;
     const minShare = reader.number("minShare", 0.02) ?? 0.02;
     return {
       settings: {
@@ -169,8 +170,8 @@ export const implementation: VisualizationImplementation<PieSettings> = {
         style: reader.choice("style", ["donut", "pie"] as const, "donut"),
         labels: reader.boolean("labels", true),
         legend: reader.choice("legend", LEGEND_PLACES, "none"),
-        maxSlices: Math.min(50, Math.max(2, maxSlices)),
-        minShare: Math.min(0.5, Math.max(0, minShare)),
+        maxSlices,
+        minShare,
         showTotal: reader.boolean("showTotal", true),
         seriesSettings: readSeriesSettings(reader),
       },
@@ -297,7 +298,14 @@ export const implementation: VisualizationImplementation<PieSettings> = {
       ...baseOptions(input, settings),
       fields,
       scales: { color: scale },
-      legend: legendOption(settings.legend, keys.length, context),
+      // Where there is no room for names beside the slices, a legend names them.
+      legend: legendOption(
+        settings.legend === "none" && settings.labels && isSmall(context)
+          ? "bottom"
+          : settings.legend,
+        keys.length,
+        context,
+      ),
       marks,
     };
     return {

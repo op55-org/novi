@@ -22,6 +22,7 @@ the screen they belong to.
 - [Permissions](#permissions)
 - [Sign-in](#sign-in)
 - [Settings](#settings)
+- [Agents](#agents)
 - [Planned screens](#planned-screens)
 
 ## Home
@@ -233,6 +234,23 @@ sampled yet is sampled after the next sync, if sampling is on.
 - *Sign out everywhere* ends your sessions on every device and browser,
   this one included. Do it after signing in on a computer that is not
   yours.
+- **Tokens** let an agent (an assistant in a chat app or an editor, a
+  script) use Novi as you, through the Model Context Protocol. It can do
+  nothing you cannot, and only what you allow: reading is every token's;
+  running queries, writing SQL, saving drafts, and publishing drafts are
+  chosen. Under Advanced options it can be kept to one data source or one
+  collection, and given a shorter life.
+- What an agent reads with a token leaves Novi: it goes to the agent and
+  to whatever model it uses, and Novi cannot take it back.
+- A token is shown once. Keep it as you would a password; if it is lost or
+  seen by someone else, revoke it and make another. Revoking ends it at
+  the agent's next request.
+- *Used … by …* names the client as it names itself.
+- A draft an agent saved opens from the link it gives you, as unsaved
+  changes; nothing is saved until you save it. A draft lasts a week.
+- An agent that may publish its drafts saves them into your own
+  collection. To let it publish somewhere others see, make it a token
+  limited to that collection.
 
 ## Setup and signing in
 
@@ -435,6 +453,21 @@ sampled yet is sampled after the next sync, if sampling is on.
   week.
 - If someone else changed the settings since the page was opened, saving
   is refused and asks, as a person's page does.
+
+## Agents
+
+- **Agents may connect** turns the agents' endpoint on. Off, it answers as
+  if it did not exist, no one can make tokens, and tokens already made wait
+  until it is on again.
+- **What agents may read**: *names and structure* lets agents find and
+  read questions, dashboards, and tables, check queries, and save drafts,
+  without anything from inside the data: no rows, no sample values, no
+  SQL stored in questions, no descriptions. *Rows too* lets them run
+  queries and read results, within the rows per answer and the budgets.
+- Budgets are per day: each token's alone, and each person's for all
+  their tokens together. An agent past one is told when it renews.
+- *Tokens* lists everyone's live tokens. Revoke one that should not be in
+  use: its agent is refused at its next request.
 
 ## Planned screens
 

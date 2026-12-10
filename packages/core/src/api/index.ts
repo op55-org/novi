@@ -3,6 +3,7 @@
  * contract with its handler; the web app calls them with a typed client.
  * Every path starts with `/api/v1/`.
  */
+export * from "./agents.ts";
 export * from "./auth.ts";
 export * from "./collections.ts";
 export * from "./common.ts";
