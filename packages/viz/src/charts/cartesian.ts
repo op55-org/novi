@@ -237,24 +237,24 @@ export function resolveCartesian(
   if (axes.yScale === "log") {
     // The log axis is the left one; a measure on the right is drawn on a linear axis.
     const onLog = yDrawn.filter((name) => seriesSettings[name]?.axis !== "right");
-    const nonPositive = onLog.some((name) => {
-      const { min } = statsOf(stats, name);
-      return typeof min === "number" && min <= 0;
-    });
-    // Bars and areas are drawn from zero, which a logarithmic axis does not have.
-    const fromZero =
-      kind === "bar" ||
-      kind === "row" ||
-      kind === "area" ||
-      onLog.some((name) => {
-        const display = seriesSettings[name]?.display;
-        return display === "bar" || display === "area";
-      });
-    if (nonPositive || stack !== "none" || fromZero) {
-      reader.issues.push({
-        key: "yScale",
-        message: "A logarithmic axis needs values above zero on lines; the axis is linear.",
-      });
+    const displays = new Set(
+      onLog.map((name) => seriesSettings[name]?.display ?? (kind === "combo" ? "line" : kind)),
+    );
+    // Bars and areas (stacks among them) are drawn from zero, which a
+    // logarithmic axis does not have; lines need their values above zero.
+    const message =
+      kind === "bar" || kind === "row" || displays.has("bar")
+        ? "Bars start at zero, which a logarithmic axis cannot show; the axis is linear."
+        : kind === "area" || displays.has("area")
+          ? "Areas start at zero, which a logarithmic axis cannot show; the axis is linear."
+          : onLog.some((name) => {
+                const { min } = statsOf(stats, name);
+                return typeof min === "number" && min <= 0;
+              })
+            ? "A logarithmic axis cannot show values of zero or less; the axis is linear."
+            : undefined;
+    if (message !== undefined) {
+      reader.issues.push({ key: "yScale", message });
       axes.yScale = "linear";
     }
   }

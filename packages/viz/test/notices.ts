@@ -261,10 +261,34 @@ export const NOTICES: readonly NoticeCase[] = [
     settings: { stack: "normalized" },
   },
   {
-    source: "A logarithmic axis needs values above zero on lines; the axis is linear.",
+    source: "Bars start at zero, which a logarithmic axis cannot show; the axis is linear.",
     where: "beside",
     type: "bar",
     result: byTeam,
+    settings: { yScale: "log" },
+  },
+  {
+    source: "Areas start at zero, which a logarithmic axis cannot show; the axis is linear.",
+    where: "beside",
+    type: "area",
+    result: () =>
+      byMonth([
+        [JAN, 1],
+        [FEB, 2],
+        [MAR, 3],
+      ]),
+    settings: { yScale: "log" },
+  },
+  {
+    source: "A logarithmic axis cannot show values of zero or less; the axis is linear.",
+    where: "beside",
+    type: "line",
+    result: () =>
+      byMonth([
+        [JAN, 0],
+        [FEB, 2],
+        [MAR, 3],
+      ]),
     settings: { yScale: "log" },
   },
   {

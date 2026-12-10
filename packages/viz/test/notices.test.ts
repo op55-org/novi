@@ -199,7 +199,7 @@ describe("what changes the reading", () => {
       type: "bar",
       result: fixtures.revenueByCategory,
       settings: { yScale: "log" },
-      words: "A logarithmic axis needs values above zero on lines; the axis is linear.",
+      words: "Bars start at zero, which a logarithmic axis cannot show; the axis is linear.",
     },
   ];
   for (const { name, type, result, settings, words } of cases) {
@@ -226,7 +226,7 @@ describe("what changes the reading", () => {
       { yScale: "log" },
       { ...staticContext(), translate: loud },
     );
-    const words = "A LOGARITHMIC AXIS NEEDS VALUES ABOVE ZERO ON LINES; THE AXIS IS LINEAR.";
+    const words = "BARS START AT ZERO, WHICH A LOGARITHMIC AXIS CANNOT SHOW; THE AXIS IS LINEAR.";
     expect(noticeTexts(drawn.notices)).toEqual([words]);
     expect(readDrawing(drawingToSVG(drawn, shown, staticContext())).description).toContain(words);
   });

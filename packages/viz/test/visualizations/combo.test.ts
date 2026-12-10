@@ -20,7 +20,7 @@ describe("a combo's axes", () => {
     for (const settings of settled) {
       const drawn = await draw("combo", result, settings);
       expect(drawn.changed.map((issue) => issue.message)).toContain(
-        "A logarithmic axis needs values above zero on lines; the axis is linear.",
+        "Bars start at zero, which a logarithmic axis cannot show; the axis is linear.",
       );
       expect(() => render(drawn.drawing, result)).not.toThrow();
     }
