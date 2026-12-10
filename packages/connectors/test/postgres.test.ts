@@ -1,7 +1,8 @@
-import type { ChildProcess } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { createServer } from "node:net";
-import { valueAt } from "@novi/core";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { type FormValue, valueAt } from "@novi/core";
+import pg from "pg";
+import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import {
   type Connection,
   collect,
@@ -14,11 +15,36 @@ import { startPglite } from "./support/pglite.ts";
 import { TEST_RUN } from "./support/run-id.ts";
 
 /**
- * The PostgreSQL driver against PGlite, served over the wire protocol from a
- * process of its own, so these tests run the real `pg` client path. PGlite
- * runs one statement at a time, has no TLS, and does not act on cancel
- * requests, so a stopped statement is ended by destroying the connection.
+ * The PostgreSQL driver against two engines, each with the fixture below:
+ *
+ * - PGlite, served over the wire protocol from a process of its own, so
+ *   these tests run the real `pg` client path. It runs one statement at a
+ *   time, has no TLS, and does not act on cancel requests, so a stopped
+ *   statement is ended by destroying the connection.
+ * - A real PostgreSQL server: the one started for the run
+ *   (`scripts/postgres-test-server.mjs`), or the one
+ *   `NOVI_TEST_POSTGRES_URL` names, in a database of this file's own, read
+ *   by a role that may only read it, as `docs/running.md` asks an
+ *   administrator to make. Without one, its tests are skipped and say how
+ *   to get one.
  */
+
+declare module "vitest" {
+  export interface ProvidedContext {
+    /**
+     * The PostgreSQL server of the run (`scripts/postgres-test-server.mjs`):
+     * the one `NOVI_TEST_POSTGRES_URL` names, or one started for the run;
+     * or why there is none.
+     */
+    postgres: {
+      url: string | null;
+      ca: string | null;
+      version: string | null;
+      locale: string | null;
+      reason: string | null;
+    };
+  }
+}
 
 const FIXTURE = `
 CREATE TABLE customers (id integer PRIMARY KEY, name text NOT NULL);
@@ -57,22 +83,96 @@ function closedPort(): Promise<number> {
   });
 }
 
-const settings = (port: number) => ({
+const PASSWORD = "secret-password";
+
+const settings = (port: number, extra: FormValue = {}) => ({
   host: "127.0.0.1",
   port,
   database: "postgres",
   user: "postgres",
-  password: "secret-password",
+  password: PASSWORD,
   tls: "disable",
   maxConnections: 1,
+  ...extra,
 });
 
-describeConformance("PostgreSQL", async (): Promise<Engine> => {
+/** How a fixture is reached, and how its process or database ends. */
+interface Fixture {
+  /** Settings that reach it, with `extra` over them. */
+  settings(extra?: FormValue): FormValue;
+  /** The authority that signed the server's certificate, where it offers TLS that way. */
+  ca: string | null;
+  stop(): Promise<void>;
+}
+
+/** The fixture on PGlite, over the wire. */
+async function pgliteFixture(): Promise<Fixture> {
   const { port, child } = await startPglite(FIXTURE);
+  return {
+    settings: (extra) => settings(port, extra),
+    ca: null,
+    async stop() {
+      child.kill("SIGTERM");
+    },
+  };
+}
+
+const provided = inject("postgres");
+
+/**
+ * The fixture in a database of its own on the PostgreSQL server of the run,
+ * and a role that may only read it; both dropped by `stop`.
+ */
+async function serverFixture(url: string): Promise<Fixture> {
+  const admin = new pg.Client({ connectionString: url });
+  await admin.connect();
+  // Letters and digits only; quoted as identifiers all the same.
+  const suffix = `${process.pid}_${randomBytes(4).toString("hex")}`;
+  const database = `novi_fixture_${suffix}`;
+  const user = `novi_reader_${suffix}`;
+  await admin.query(`CREATE DATABASE "${database}"`);
+  await admin.query(`CREATE ROLE "${user}" LOGIN PASSWORD '${PASSWORD}'`);
+  const address = new URL(url);
+  address.pathname = `/${database}`;
+  const owner = new pg.Client({ connectionString: address.toString() });
+  await owner.connect();
+  try {
+    await owner.query(FIXTURE);
+    // What docs/running.md asks an administrator to run.
+    await owner.query(`GRANT CONNECT ON DATABASE "${database}" TO "${user}"`);
+    await owner.query(`GRANT USAGE ON SCHEMA public TO "${user}"`);
+    await owner.query(`GRANT SELECT ON ALL TABLES IN SCHEMA public TO "${user}"`);
+  } finally {
+    await owner.end();
+  }
+  const port = Number(address.port || 5432);
+  return {
+    settings: (extra) => ({
+      ...settings(port, extra),
+      host: address.hostname,
+      database,
+      user,
+      ...extra,
+    }),
+    ca: provided.ca,
+    async stop() {
+      await admin.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
+      await admin.query(`DROP ROLE IF EXISTS "${user}"`);
+      await admin.end();
+    },
+  };
+}
+
+/**
+ * The conformance suite on a fixture. `server` says it is a real server: it
+ * confirms stops, and refuses a wrong password and a database that does not
+ * exist; PGlite does neither.
+ */
+async function conformanceOn(fixture: Fixture, server: boolean): Promise<Engine> {
   const unused = await closedPort();
   return {
     driver: postgresDriver(),
-    config: settings(port),
+    config: fixture.settings(),
     context: createConnectContext(),
     param: (n) => `$${n}`,
     slowQuery: "SELECT pg_sleep(2)",
@@ -89,187 +189,297 @@ describeConformance("PostgreSQL", async (): Promise<Engine> => {
     createdAt: "local",
     stopWithinMs: 1500,
     // PGlite ignores cancel requests (see "keeps a stopped run's place" below).
-    confirmsStops: false,
+    ...(server ? {} : { confirmsStops: false as const }),
     failures: [
       {
         name: "a port nothing listens on",
-        config: settings(unused),
+        config: fixture.settings({ host: "127.0.0.1", port: unused }),
         code: "datasource-unavailable",
         message: new RegExp(`127.0.0.1:${unused}`),
       },
       {
         name: "a cloud metadata address",
-        config: { ...settings(5432), host: "169.254.169.254" },
+        config: fixture.settings({ host: "169.254.169.254", port: 5432 }),
         code: "forbidden",
         message: /link-local/,
       },
       {
         name: "a host the operator does not allow",
-        config: settings(port),
+        config: fixture.settings(),
         context: createConnectContext({ allowedHosts: ["db.internal"] }),
         code: "forbidden",
         message: /NOVI_ALLOWED_HOSTS/,
       },
-      {
-        name: "encryption a server does not offer",
-        config: { ...settings(port), tls: "require" },
-        code: "datasource-unavailable",
-        message: /closed|encrypt/,
-      },
+      ...(fixture.ca === null
+        ? [
+            {
+              name: "encryption a server does not offer",
+              config: fixture.settings({ tls: "require" }),
+              code: "datasource-unavailable",
+              message: /closed|encrypt/,
+            },
+          ]
+        : [
+            {
+              name: "a certificate no authority it trusts signed",
+              config: fixture.settings({ tls: "verify" }),
+              code: "datasource-unavailable",
+              message: /certificate/i,
+            },
+          ]),
+      ...(server
+        ? [
+            {
+              name: "a wrong password",
+              config: fixture.settings({ password: "not-the-password" }),
+              code: "datasource-unavailable",
+              message: /refused the user name or password/,
+            },
+            {
+              name: "a database that does not exist",
+              config: fixture.settings({ database: "novi_no_such_database" }),
+              code: "datasource-unavailable",
+              message: /no database named "novi_no_such_database"/,
+            },
+          ]
+        : []),
       {
         name: "a host name that does not exist",
-        config: { ...settings(port), host: "nowhere.invalid" },
+        config: fixture.settings({ host: "nowhere.invalid" }),
         code: "datasource-unavailable",
         message: /could not find the host/,
       },
       {
         name: "no host",
-        config: { ...settings(port), host: "" },
+        config: fixture.settings({ host: "" }),
         code: "invalid-request",
         message: /host/,
       },
     ],
-    stop: async () => {
-      child.kill("SIGTERM");
-    },
+    stop: () => fixture.stop(),
   };
-});
+}
 
-describe("PostgreSQL specifics", { timeout: 30_000 }, () => {
-  let child: ChildProcess;
-  let connection: Connection;
-  const limits = { maxRows: 100, maxBytes: 1_000_000, timeZone: "UTC", sourceTimeZone: "UTC" };
-  const value = async (text: string) => {
-    const handle = await connection.run(
-      { kind: "sql", text, params: [] },
-      { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 10_000 },
-    );
-    const result = await collect(handle, limits);
-    return valueAt(result.columns[0]?.data ?? [], 0);
-  };
+describeConformance("PostgreSQL", async () => conformanceOn(await pgliteFixture(), false));
 
-  beforeAll(async () => {
-    const started = await startPglite(FIXTURE);
-    child = started.child;
-    connection = await postgresDriver().connect(settings(started.port), createConnectContext());
-  }, 30_000);
-  afterAll(async () => {
-    await connection?.close();
-    child?.kill("SIGTERM");
+if (provided.url === null) {
+  describe.skip(`PostgreSQL server (${provided.reason})`, () => {
+    it("is skipped", () => undefined);
   });
+} else {
+  const url = provided.url;
+  describeConformance("PostgreSQL server", async () =>
+    conformanceOn(await serverFixture(url), true),
+  );
+}
 
-  it("resets the session between runs", async () => {
-    expect(await value("SELECT set_config('TimeZone', 'Asia/Tokyo', false)")).toBe("Asia/Tokyo");
-    expect(await value("SELECT current_setting('TimeZone')")).toBe("UTC");
-    expect(await value("SELECT pg_advisory_lock(42)::text")).toBe("");
-    expect(await value("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'")).toBe(0);
-  });
-
-  it("runs every statement in a read-only transaction", async () => {
-    expect(await value("SELECT current_setting('transaction_read_only')")).toBe("on");
-    await expect(
-      connection.run(
-        {
-          kind: "sql",
-          text: "WITH gone AS (DELETE FROM orders RETURNING *) SELECT count(*) FROM gone",
-          params: [],
-        },
-        { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 5000 },
-      ),
-    ).rejects.toMatchObject({ code: "invalid-query" });
-    await expect(
-      connection.run(
-        { kind: "sql", text: "SELECT nextval('x')", params: [] },
-        { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 5000 },
-      ),
-    ).rejects.toMatchObject({ code: "query-failed" });
-    expect(await value("SELECT count(*) FROM orders")).toBe(3);
-  });
-
-  it("reads values in UTC with ISO dates, whatever the server's settings", async () => {
-    expect(await value("SELECT current_setting('DateStyle')")).toBe("ISO, YMD");
-    expect(await value("SELECT '2024-03-10 12:30:00+05'::timestamptz")).toBe(
-      Date.parse("2024-03-10T07:30:00Z"),
-    );
-  });
-
-  it("keeps the database's own message out of the error message, and in its details", async () => {
-    const error = await connection
-      .run(
-        { kind: "sql", text: "SELECT missing_column FROM orders", params: [] },
-        { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 5000 },
-      )
-      .catch(
-        (caught: unknown) =>
-          caught as { code: string; message: string; details?: Record<string, unknown> },
+/** What the driver does on PostgreSQL that the conformance suite does not ask of every engine. */
+function describeSpecifics(name: string, open: () => Promise<Fixture>, server: boolean): void {
+  describe(`${name} specifics`, { timeout: 30_000 }, () => {
+    let fixture: Fixture;
+    let connection: Connection;
+    const limits = { maxRows: 100, maxBytes: 1_000_000, timeZone: "UTC", sourceTimeZone: "UTC" };
+    const value = async (text: string) => {
+      const handle = await connection.run(
+        { kind: "sql", text, params: [] },
+        { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 10_000 },
       );
-    expect(error).toMatchObject({ code: "query-failed" });
-    expect((error as { message: string }).message).not.toMatch(/missing_column/);
-    expect((error as { details?: Record<string, unknown> }).details).toMatchObject({
-      databaseMessage: expect.stringMatching(/missing_column/),
-      databaseCode: "42703",
+      const result = await collect(handle, limits);
+      return valueAt(result.columns[0]?.data ?? [], 0);
+    };
+
+    beforeAll(async () => {
+      fixture = await open();
+      connection = await postgresDriver().connect(fixture.settings(), createConnectContext());
+    }, 30_000);
+    afterAll(async () => {
+      await connection?.close();
+      await fixture?.stop();
     });
-  });
 
-  it("reads a real as the double that is exactly its value", async () => {
-    // Its shortest text, 0.1, would be another number, which a filter by it would not find.
-    expect(await value("SELECT CAST(0.1 AS real)")).toBe(Math.fround(0.1));
-    expect(await value("SELECT CAST('3.4028234663852886e38' AS real)")).toBe(3.4028234663852886e38);
-    expect(await value("SELECT CAST(0.1 AS double precision)")).toBe(0.1);
-  });
+    it("resets the session between runs", async () => {
+      expect(await value("SELECT set_config('TimeZone', 'Asia/Tokyo', false)")).toBe("Asia/Tokyo");
+      expect(await value("SELECT current_setting('TimeZone')")).toBe("UTC");
+      expect(await value("SELECT pg_advisory_lock(42)::text")).toBe("");
+      expect(await value("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'")).toBe(0);
+    });
 
-  it("takes errors from the protocol only, never from the data", async () => {
-    const text = "ERROR:  Query (150) canceled on user's request (SQLSTATE 57014)";
-    expect(await value(`SELECT '${text.replaceAll("'", "''")}' AS message`)).toBe(text);
-  });
+    it("runs every statement in a read-only transaction", async () => {
+      expect(await value("SELECT current_setting('transaction_read_only')")).toBe("on");
+      await expect(
+        connection.run(
+          {
+            kind: "sql",
+            text: "WITH gone AS (DELETE FROM orders RETURNING *) SELECT count(*) FROM gone",
+            params: [],
+          },
+          { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 5000 },
+        ),
+      ).rejects.toMatchObject({ code: "invalid-query" });
+      await expect(
+        connection.run(
+          { kind: "sql", text: "SELECT nextval('x')", params: [] },
+          { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 5000 },
+        ),
+      ).rejects.toMatchObject({ code: "query-failed" });
+      expect(await value("SELECT count(*) FROM orders")).toBe(3);
+    });
 
-  it("keeps a stopped run's place until its statement has ended", async () => {
-    const controller = new AbortController();
-    let stopped: Promise<StopOutcome> | undefined;
-    const started = Date.now();
-    const work = connection.run(
-      { kind: "sql", text: "SELECT pg_sleep(2)", params: [] },
-      {
-        runId: TEST_RUN,
-        signal: controller.signal,
-        timeoutMs: 3000,
-        lingering: (promise) => {
-          stopped = promise;
+    it("reads values in UTC with ISO dates, whatever the server's settings", async () => {
+      expect(await value("SELECT current_setting('DateStyle')")).toBe("ISO, YMD");
+      expect(await value("SELECT '2024-03-10 12:30:00+05'::timestamptz")).toBe(
+        Date.parse("2024-03-10T07:30:00Z"),
+      );
+    });
+
+    it("keeps the database's own message out of the error message, and in its details", async () => {
+      const error = await connection
+        .run(
+          { kind: "sql", text: "SELECT missing_column FROM orders", params: [] },
+          { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 5000 },
+        )
+        .catch(
+          (caught: unknown) =>
+            caught as { code: string; message: string; details?: Record<string, unknown> },
+        );
+      expect(error).toMatchObject({ code: "query-failed" });
+      expect((error as { message: string }).message).not.toMatch(/missing_column/);
+      expect((error as { details?: Record<string, unknown> }).details).toMatchObject({
+        databaseMessage: expect.stringMatching(/missing_column/),
+        databaseCode: "42703",
+      });
+    });
+
+    it("reads a real as the double that is exactly its value", async () => {
+      // Its shortest text, 0.1, would be another number, which a filter by it would not find.
+      expect(await value("SELECT CAST(0.1 AS real)")).toBe(Math.fround(0.1));
+      expect(await value("SELECT CAST('3.4028234663852886e38' AS real)")).toBe(
+        3.4028234663852886e38,
+      );
+      expect(await value("SELECT CAST(0.1 AS double precision)")).toBe(0.1);
+    });
+
+    it("takes errors from the protocol only, never from the data", async () => {
+      const text = "ERROR:  Query (150) canceled on user's request (SQLSTATE 57014)";
+      expect(await value(`SELECT '${text.replaceAll("'", "''")}' AS message`)).toBe(text);
+    });
+
+    it.runIf(server)("stops a statement at once, and says it ended", async () => {
+      const controller = new AbortController();
+      let stopped: Promise<StopOutcome> | undefined;
+      const started = Date.now();
+      const work = connection.run(
+        { kind: "sql", text: "SELECT pg_sleep(20)", params: [] },
+        {
+          runId: TEST_RUN,
+          signal: controller.signal,
+          timeoutMs: 30_000,
+          lingering: (promise) => {
+            stopped = promise;
+          },
         },
+      );
+      setTimeout(() => controller.abort(), 200);
+      await expect(work).rejects.toMatchObject({ code: "query-cancelled" });
+      expect(Date.now() - started).toBeLessThan(1000);
+      // The server acts on the cancel request: the statement ended, and says so.
+      expect(await stopped).toMatchObject({ confirmed: true });
+      expect(Date.now() - started).toBeLessThan(3000);
+      expect(await value("SELECT 1")).toBe(1);
+    });
+
+    it.runIf(server && provided.ca !== null)(
+      "encrypts, and verifies the server against an authority",
+      async () => {
+        // localhost is the server's loopback address, as its certificate says.
+        const loopback = createConnectContext({
+          lookup: async () => [{ address: "127.0.0.1", family: 4 }],
+        });
+        const encrypted = async (extra: FormValue) => {
+          const source = await postgresDriver().connect(fixture.settings(extra), loopback);
+          try {
+            const handle = await source.run(
+              {
+                kind: "sql",
+                text: "SELECT ssl::text FROM pg_stat_ssl WHERE pid = pg_backend_pid()",
+                params: [],
+              },
+              { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 10_000 },
+            );
+            const result = await collect(handle, limits);
+            return valueAt(result.columns[0]?.data ?? [], 0);
+          } finally {
+            await source.close();
+          }
+        };
+        expect(await encrypted({ tls: "require" })).toBe("true");
+        // The certificate names the server localhost, and 127.0.0.1.
+        const verified = { tls: "verify", host: "localhost", caCertificate: provided.ca ?? "" };
+        expect(await encrypted(verified)).toBe("true");
+        expect(await encrypted({ ...verified, host: "127.0.0.1" })).toBe("true");
+        // Another authority's certificate does not vouch for this server.
+        await expect(encrypted({ ...verified, caCertificate: "" })).rejects.toMatchObject({
+          code: "datasource-unavailable",
+          message: expect.stringMatching(/certificate/i),
+        });
       },
     );
-    setTimeout(() => controller.abort(), 200);
-    await expect(work).rejects.toMatchObject({ code: "query-cancelled" });
-    // The run ends for its caller at once.
-    expect(Date.now() - started).toBeLessThan(1000);
-    expect(stopped).toBeDefined();
-    let settled = false;
-    void stopped?.then(() => {
-      settled = true;
-    });
-    // PGlite ignores cancel requests, so the connection is cut after the
-    // grace period; nothing then says the statement ended, so the run keeps
-    // its place until PostgreSQL's own limit would have ended it (the run's
-    // 3 s and a margin of 2 s).
-    await new Promise((resolve) => setTimeout(resolve, 2500));
-    expect(settled).toBe(false);
-    // Reported as what it is: not confirmed, and waited out.
-    expect(await stopped).toMatchObject({ confirmed: false, reason: /time limit/ });
-    expect(Date.now() - started).toBeGreaterThanOrEqual(4900);
-    expect(await value("SELECT 1")).toBe(1);
-  });
 
-  it("filters introspection by schema", async () => {
-    const pages = [];
-    for await (const page of connection.introspect({ schemas: ["nothing_here"] })) pages.push(page);
-    expect(pages).toEqual([]);
-    const tables = [];
-    for await (const page of connection.introspect({ schemas: ["public"] })) tables.push(...page);
-    expect(tables.map((table) => table.name).sort()).toEqual([
-      "big_orders",
-      "customers",
-      "orders",
-      "types_demo",
-    ]);
+    it.runIf(!server)("keeps a stopped run's place until its statement has ended", async () => {
+      const controller = new AbortController();
+      let stopped: Promise<StopOutcome> | undefined;
+      const started = Date.now();
+      const work = connection.run(
+        { kind: "sql", text: "SELECT pg_sleep(2)", params: [] },
+        {
+          runId: TEST_RUN,
+          signal: controller.signal,
+          timeoutMs: 3000,
+          lingering: (promise) => {
+            stopped = promise;
+          },
+        },
+      );
+      setTimeout(() => controller.abort(), 200);
+      await expect(work).rejects.toMatchObject({ code: "query-cancelled" });
+      // The run ends for its caller at once.
+      expect(Date.now() - started).toBeLessThan(1000);
+      expect(stopped).toBeDefined();
+      let settled = false;
+      void stopped?.then(() => {
+        settled = true;
+      });
+      // PGlite ignores cancel requests, so the connection is cut after the
+      // grace period; nothing then says the statement ended, so the run keeps
+      // its place until PostgreSQL's own limit would have ended it (the run's
+      // 3 s and a margin of 2 s).
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+      expect(settled).toBe(false);
+      // Reported as what it is: not confirmed, and waited out.
+      expect(await stopped).toMatchObject({ confirmed: false, reason: /time limit/ });
+      expect(Date.now() - started).toBeGreaterThanOrEqual(4900);
+      expect(await value("SELECT 1")).toBe(1);
+    });
+
+    it("filters introspection by schema", async () => {
+      const pages = [];
+      for await (const page of connection.introspect({ schemas: ["nothing_here"] }))
+        pages.push(page);
+      expect(pages).toEqual([]);
+      const tables = [];
+      for await (const page of connection.introspect({ schemas: ["public"] })) tables.push(...page);
+      expect(tables.map((table) => table.name).sort()).toEqual([
+        "big_orders",
+        "customers",
+        "orders",
+        "types_demo",
+      ]);
+    });
   });
-});
+}
+
+describeSpecifics("PostgreSQL", pgliteFixture, false);
+if (provided.url !== null) {
+  const url = provided.url;
+  describeSpecifics("PostgreSQL server", () => serverFixture(url), true);
+}

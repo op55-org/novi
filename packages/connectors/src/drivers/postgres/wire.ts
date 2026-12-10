@@ -188,7 +188,9 @@ const CUT =
  */
 class TimedClient extends pg.Client {
   constructor(config?: pg.ClientConfig) {
-    super({ ...config, connectionTimeoutMillis: CONNECT_TIMEOUT_MS });
+    // The pool keeps the password where a spread does not copy it (not enumerable, so that
+    // it is not logged): it is passed on by name.
+    super({ ...config, password: config?.password, connectionTimeoutMillis: CONNECT_TIMEOUT_MS });
   }
 }
 
