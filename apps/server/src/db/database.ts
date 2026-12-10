@@ -228,7 +228,12 @@ interface PoolOptions {
   logger: Logger | undefined;
 }
 
-/** A pool whose every connection keeps alive and carries the session limits of `DATABASE_LIMITS`. */
+/**
+ * A pool whose every connection keeps alive and carries the session limits
+ * of `DATABASE_LIMITS`, and reads what is committed (`read committed`) unless
+ * a transaction asks otherwise, whatever the database's default: what Novi
+ * reads after taking a lock or a row must be what is committed then.
+ */
 function limitedPool(url: string, options: PoolOptions): pg.Pool {
   const pool = new pg.Pool({
     connectionString: url,
@@ -242,7 +247,7 @@ function limitedPool(url: string, options: PoolOptions): pg.Pool {
     // front of PostgreSQL may refuse.
     onConnect: async (client) => {
       await client.query(
-        "select set_config('statement_timeout', $1, false), set_config('idle_in_transaction_session_timeout', $2, false)",
+        "select set_config('statement_timeout', $1, false), set_config('idle_in_transaction_session_timeout', $2, false), set_config('default_transaction_isolation', 'read committed', false)",
         [String(options.statementMs), String(DATABASE_LIMITS.idleInTransactionMs)],
       );
     },

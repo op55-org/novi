@@ -188,10 +188,18 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
       runLimits: { perUser: 50, queueWaitMs: 30_000 },
     });
     const on = cluster;
+    // The database's default, which a server's sessions set aside for their own.
+    const set = rowsOf(
+      await on.db.execute(
+        sql`select array_to_string(setconfig, ',') as config from pg_db_role_setting
+            where setdatabase = (select oid from pg_database where datname = current_database())`,
+      ),
+    );
+    expect(String(set[0]?.config)).toContain("default_transaction_isolation=repeatable read");
     const isolation = rowsOf(
       await on.servers[0]?.database.db.execute(sql`show default_transaction_isolation`),
     );
-    expect(isolation[0]?.default_transaction_isolation).toBe("repeatable read");
+    expect(isolation[0]?.default_transaction_isolation).toBe("read committed");
     const gate = opening();
     on.source.hold = () => gate.promise;
     // The test holds the source's lock, so both servers' rounds for the one place queue
