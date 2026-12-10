@@ -44,9 +44,11 @@ const START_TIMEOUT_MS = 60 * 1000;
  * `serve` is a program started before that and kept running until the
  * walkthrough ends (the sign-in walkthrough's test provider), given the
  * server's address, whose printed variables are given to the steps too
- * once it prints `ready`; `setsUp` marks the one that creates the
- * administrator through the setup page (it signs in by itself and takes no
- * session).
+ * once it prints `ready`, or which prints `skip` and why when what it
+ * serves is not on this machine (a database server's binary), so the
+ * walkthrough is skipped as that engine's tests are; `setsUp` marks the
+ * one that creates the administrator through the setup page (it signs in
+ * by itself and takes no session).
  */
 const WALKTHROUGHS = [
   { name: "foundation", script: "foundation.steps", sizes: "desktop", setsUp: true },
@@ -105,6 +107,12 @@ const WALKTHROUGHS = [
     script: "admin-data.steps",
     sizes: "desktop",
     prepare: { script: "admin-data-prepare.mjs", dataDir: true },
+  },
+  {
+    name: "admin-influxdb",
+    script: "admin-influxdb.steps",
+    sizes: "desktop",
+    serve: { cwd: WEB, script: "scripts/walkthroughs/influxdb-serve.mjs" },
   },
   {
     name: "admin-people",
@@ -350,6 +358,11 @@ function startServing(serve, base, env, log) {
         clearTimeout(late);
         done({ variables: exported(printed), stop });
       }
+      const skip = /^skip (.*)$/m.exec(printed);
+      if (skip) {
+        clearTimeout(late);
+        done({ variables: {}, skipped: skip[1], stop });
+      }
     });
   });
 }
@@ -429,6 +442,19 @@ async function installation(theme, walkthroughs, options) {
             join(out, `${each.name}-serve.log`),
           );
           variables = { ...served.variables };
+          if (served.skipped !== undefined) {
+            await served.stop();
+            outcomes.push({
+              name: each.name,
+              theme,
+              ok: true,
+              skipped: served.skipped,
+              log,
+              seconds: 0,
+            });
+            console.log(`skipped ${each.name} (${theme})  ${served.skipped}`);
+            continue;
+          }
         } catch (error) {
           outcomes.push({ name: each.name, theme, ok: false, log, seconds: 0 });
           failed.add(each.name);
@@ -517,8 +543,10 @@ async function main() {
     outcomes.push(...(await installation(theme, walkthroughs, options)));
   }
   const failed = outcomes.filter((each) => !each.ok);
+  const skipped = outcomes.filter((each) => each.skipped !== undefined);
   if (failed.length === 0) {
-    console.log(`Every walkthrough passed. Pictures and logs are in ${options.out}.`);
+    const besides = skipped.length > 0 ? `, ${skipped.length} skipped` : "";
+    console.log(`Every walkthrough passed${besides}. Pictures and logs are in ${options.out}.`);
     return;
   }
   console.log(`${failed.length} of ${outcomes.length} failed:`);
