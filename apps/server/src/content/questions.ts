@@ -9,6 +9,7 @@ import {
   type Query,
   type QueryColumn,
   type Question,
+  type QuestionDependents,
   type Visualization,
 } from "@novi/core";
 import { eq, sql } from "drizzle-orm";
@@ -16,6 +17,7 @@ import {
   actionsOf,
   type ContentAction,
   type ContentFacts,
+  decideDependents,
   isTrashed,
   requireAction,
   requireMove,
@@ -169,7 +171,6 @@ export async function describeQuestion(
     updatedAt: row.updatedAt.toISOString(),
     actions,
     canEditQuery: actions.edit && canChangeQuery(access),
-    dependents: (await countDependents(services.db, [row.id])).get(row.id) ?? 0,
     audience: await checker.collectionAudience(row.collectionId ?? owner?.collectionId ?? null),
   };
 }
@@ -378,6 +379,29 @@ export async function getQuestion(
     await recordView(services, services.db, subject.userId, "question", id);
   }
   return describeQuestion(services, checker, row);
+}
+
+/**
+ * How many questions not in the trash are built directly on one: told to
+ * someone who may put it in the trash or change its query
+ * (`access/actions.ts`, `decideDependents`); `forbidden` to anyone else who
+ * may see it, and as absent to anyone who may not.
+ */
+export async function questionDependents(
+  services: Services,
+  checker: AccessChecker,
+  id: string,
+): Promise<QuestionDependents> {
+  const row = await loadQuestion(services.db, checker, id);
+  const level = await checker.questionContentLevel(row);
+  if (!contentAllows(level, "view")) throw refusal(level, "view", "question");
+  const owner = (await ownerDashboards(services.db, [row])).get(row.dashboardId ?? "");
+  const facts = await questionFacts(checker, row, owner);
+  const changesQuery =
+    actionsOf(facts).edit && canChangeQuery(await queryAccess(services, checker, row.query));
+  const refused = decideDependents(facts, changesQuery);
+  if (refused) throw refused;
+  return { count: (await countDependents(services.db, [row.id])).get(row.id) ?? 0 };
 }
 
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);

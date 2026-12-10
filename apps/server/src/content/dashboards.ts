@@ -57,7 +57,6 @@ import {
   authorizeQueryChange,
   canSeeQuestion,
   checkQuestionSize,
-  countDependents,
   kilobytes,
   moveQuestionIn,
   type WithinChange,
@@ -227,7 +226,6 @@ function describeCard(
   card: CardRow,
   dashboardId: string,
   shown: CardQuestions & {
-    dependents: Map<string, number>;
     /** Who can open each question shown, by its id. */
     audiences: Map<string, CollectionAudience>;
   },
@@ -276,7 +274,6 @@ function describeCard(
       ownedByDashboard: owned,
       canEdit: canEdit && editing === "as-granted",
       revision: row.revision,
-      ...(owned ? { dependents: shown.dependents.get(row.id) ?? 0 } : {}),
       audience: shown.audiences.get(row.id) ?? { kind: "groups", groups: [], more: 0 },
     },
     overrides: card.overrides,
@@ -416,10 +413,6 @@ export async function describeDashboard(
     cards.flatMap((card) => (card.questionId ? [card.questionId] : [])),
   );
   const owned = [...shown.visible.values()].filter((each) => each.row.dashboardId === row.id);
-  const dependents = await countDependents(
-    services.db,
-    owned.map((each) => each.row.id),
-  );
   // Each question shown is opened by who can open what is in its collection; the dashboard's
   // own, by who can open the dashboard.
   const placeOf = (question: QuestionRow) =>
@@ -448,7 +441,7 @@ export async function describeDashboard(
       describeCard(
         card,
         row.id,
-        { ...shown, dependents, audiences },
+        { ...shown, audiences },
         isTrashed(facts.trash) ? "read-only" : "as-granted",
       ),
     ),

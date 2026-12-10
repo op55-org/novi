@@ -119,12 +119,6 @@ export const cardQuestionSchema = z.discriminatedUnion("available", [
     /** The question's revision: a card's answer for another revision is out of date. */
     revision: z.number().int().min(1),
     /**
-     * For the dashboard's own question: how many questions not put in the
-     * trash are built on it, which stop running when its card is removed
-     * and it goes to the trash.
-     */
-    dependents: z.number().int().min(0).optional(),
-    /**
      * Who can open the question: who can open what is in its collection,
      * or the dashboard's, for one of its own. A dashboard's readers who
      * are not among them see the card as unavailable.

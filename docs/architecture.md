@@ -156,13 +156,16 @@ The application database holds:
   and running it is refused with "This question reads “Orders by month”,
   which is in the trash." (named only to someone who may see that
   question; to anyone else it is a question that does not exist). A
-  question's answer says how many questions not put in the trash are
-  built directly on it (`dependents`), as does the card of a dashboard's
-  own question, so trashing it, or removing its card, can say what stops
-  running: the removal's toast, which offers Undo for that card, adds how
-  many stop running once the dashboard is saved, when any do (read through
-  `stopsRunning` in the dashboard's `questions.ts`, the one place that
-  changes when the count gets a route of its own).
+  question's route `GET /api/v1/questions/:id/dependents` says how many
+  questions not put in the trash are built directly on it, counting those
+  the reader may not see, so it answers only someone who may put the
+  question in the trash (for a dashboard's own question, edit its
+  dashboard) or change its query (`access/actions.ts`,
+  `decideDependents`). Trashing a question asks it as the confirmation
+  opens; a dashboard being edited asks it of its own questions, so
+  removing one's card can say what stops running: the removal's toast,
+  which offers Undo for that card, adds how many stop running once the
+  dashboard is saved, when any do.
 - Every change to a collection, question, or dashboard (a save, a rename,
   a move, the trash, a restore) sends the revision it read, raises it, and
   answers with the thing. It is decided inside its own transaction, on the

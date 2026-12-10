@@ -17,7 +17,7 @@ import {
   type CardQuestion as ShownQuestion,
 } from "@novi/core";
 import { applyParameters, type Drill, drills, hasValue, type ParameterWiring } from "@novi/query";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import {
   ChartColumnBig,
@@ -255,6 +255,21 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   }, []);
   const dirty = isDirty(state);
   const draft = state.present;
+  // How many questions are built on each of the saved dashboard's own questions, read while it
+  // is edited, so removing a card can say what stops running when the dashboard is saved.
+  const ownedSaved = editing ? dashboard.questions.map((question) => question.id) : [];
+  const dependentCounts = useQueries({
+    queries: ownedSaved.map((id) => ({
+      ...apiQuery(questionRoutes.dependents, { params: { id } }),
+      retry: false,
+    })),
+  });
+  const dependents = new Map(
+    ownedSaved.flatMap((id, index) => {
+      const count = dependentCounts[index]?.data?.count;
+      return count === undefined ? [] : [[id, count] as const];
+    }),
+  );
   const latestState = useRef(state);
   latestState.current = state;
 
@@ -1096,7 +1111,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         : card.kind === "text" || card.kind === "heading"
           ? card.text.split("\n")[0]?.trim() || null
           : null;
-    const stopping = card.kind === "question" ? stopsRunning(card) : 0;
+    const stopping = card.kind === "question" ? stopsRunning(card, dependents) : 0;
     toast({
       title: name ? t("Removed “{name}”", { name }) : t("Removed the card"),
       ...(stopping > 0

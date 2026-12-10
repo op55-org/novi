@@ -197,7 +197,8 @@ describe("a saved question's move and trash, sent from their dialogs", () => {
 
   it("says before it goes to the trash how many questions built on it will stop running", async () => {
     const api = shop();
-    api.questions.set(ID, { ...savedQuestion(ID, "Order count", ordersQuery()), dependents: 2 });
+    api.questions.set(ID, savedQuestion(ID, "Order count", ordersQuery()));
+    api.dependents.set(ID, 2);
     openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "More" }));

@@ -76,6 +76,25 @@ export function actionsOf(facts: ContentFacts): ContentActions {
   };
 }
 
+/**
+ * Whether a person is told how many questions are built on a question,
+ * which counts questions they may not see: when they may put it in the
+ * trash (a dashboard's own question, by saving its dashboard without its
+ * card: edit where the dashboard is, while it is not in the trash), or
+ * may change its query (`changesQuery`, decided from what it reads).
+ */
+export function decideDependents(facts: ContentFacts, changesQuery: boolean): NoviError | null {
+  const trashes =
+    facts.kind === "question" && facts.owned
+      ? contentAllows(facts.level, "edit") && !isTrashed(facts.trash)
+      : decideAction(facts, "trash") === null;
+  if (trashes || changesQuery) return null;
+  return new NoviError(
+    "forbidden",
+    "Only someone who may put this question in the trash or change its query is told what is built on it.",
+  );
+}
+
 /** Refuses unless the person may take `action`, with the reason. */
 export function requireAction(facts: ContentFacts, action: ContentAction): void {
   const refused = decideAction(facts, action);

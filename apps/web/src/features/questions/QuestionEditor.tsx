@@ -802,6 +802,13 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     ...apiQuery(collectionRoutes.get, { params: { id: question?.collectionId ?? "" } }),
     enabled: question?.collectionId != null,
   });
+  // How many questions are built on this one, asked when the person is about to trash it.
+  const dependents = useQuery({
+    ...apiQuery(questionRoutes.dependents, { params: { id: question?.id ?? "" } }),
+    enabled: question !== null && dialog === "trash",
+    retry: false,
+  });
+  const stopping = dependents.data?.count ?? 0;
 
   const queryChanged = question !== null && !asSaved;
   const mayEditSaved = question?.actions.edit === true && (!queryChanged || question.canEditQuery);
@@ -1272,10 +1279,10 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
             t(
               "It leaves its collection and any dashboard showing it. You can restore it from the trash.",
             ),
-            ...(question.dependents > 0
+            ...(stopping > 0
               ? [
                   t("{count} questions built on it will not run while it is in the trash.", {
-                    count: question.dependents,
+                    count: stopping,
                   }),
                 ]
               : []),

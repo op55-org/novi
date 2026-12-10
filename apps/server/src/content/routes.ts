@@ -36,6 +36,7 @@ import {
   createQuestion,
   getQuestion,
   moveQuestion,
+  questionDependents,
   setQuestionTrashed,
   updateQuestion,
 } from "./questions.ts";
@@ -80,6 +81,9 @@ export function registerContentRoutes(router: Router, services: Services): void 
   );
   router.route(questionRoutes.get, async ({ subject, params }) =>
     getQuestion(services, accessFor(services, subject), subject, params.id),
+  );
+  router.route(questionRoutes.dependents, async ({ subject, params }) =>
+    questionDependents(services, accessFor(services, subject), params.id),
   );
   router.route(questionRoutes.update, async ({ subject, actor, params, body }) =>
     updateQuestion(services, accessFor(services, subject), actor, params.id, body),

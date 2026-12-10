@@ -79,7 +79,6 @@ export function savedQuestion(id: string, name: string, query: Query): Question 
     updatedAt: NOW,
     actions: { rename: true, edit: true, move: true, trash: true, restore: false },
     canEditQuery: true,
-    dependents: 0,
     audience: { kind: "personal" },
   };
 }
@@ -136,6 +135,8 @@ export class FakeQuestionApi {
   /** Who may sign in, each with `PASSWORD`. */
   people: Me[] = [ANA, BO];
   questions = new Map<string, Question>();
+  /** How many questions are built on each, by id; none when absent. */
+  dependents = new Map<string, number>();
   /** Dashboards search finds, with what the person may do to each. */
   dashboards: Item[] = [];
   tables: TableMetadata[] = [orders, customers];
@@ -546,6 +547,26 @@ export class FakeQuestionApi {
       return ok(this.statement(body.query as StructuredQuery));
     }
     if (route === "POST /api/v1/questions") return this.create(body);
+    const dependents = /^GET \/api\/v1\/questions\/([^/]+)\/dependents$/.exec(route);
+    if (dependents?.[1]) {
+      // As the server: told only to someone who may put it in the trash or change its query.
+      const found = this.questions.get(dependents[1]);
+      if (!found) {
+        return refuse(
+          404,
+          "not-found",
+          "There is no such question, or you do not have access to it.",
+        );
+      }
+      if (!found.actions.trash && !found.canEditQuery) {
+        return refuse(
+          403,
+          "forbidden",
+          "Only someone who may put this question in the trash or change its query is told what is built on it.",
+        );
+      }
+      return ok({ count: this.dependents.get(found.id) ?? 0 });
+    }
     const get = /^GET \/api\/v1\/questions\/([^/]+)$/.exec(route);
     if (get?.[1]) {
       const found = this.questions.get(get[1]);

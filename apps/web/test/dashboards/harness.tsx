@@ -102,7 +102,6 @@ export function question(
     updatedAt: NOW,
     actions: { rename: true, edit: true, move: true, trash: true, restore: false },
     canEditQuery: true,
-    dependents: 0,
     audience: { kind: "everyone" },
   };
 }
@@ -249,6 +248,8 @@ export class FakeDashboardApi {
   /** Who may sign in, each with `PASSWORD`. */
   people: Me[] = [me(true), BO];
   board: Dashboard = dashboard();
+  /** How many questions are built on each question, by id; none when absent. */
+  dependents = new Map<string, number>();
   /**
    * The collections the person may see, each with who can open it: the
    * dashboard's (shared) and the person's own. A move refuses one the
@@ -472,6 +473,29 @@ export class FakeDashboardApi {
       return part
         ? ok(part)
         : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
+    }
+    const dependents = /^GET \/api\/v1\/questions\/([^/]+)\/dependents$/.exec(route);
+    if (dependents?.[1]) {
+      // As the server: told only to someone who may put it in the trash (a dashboard's own
+      // question, by editing its dashboard) or change its query.
+      const found = this.questions.get(dependents[1]);
+      if (!found) {
+        return refuse(
+          404,
+          "not-found",
+          "There is no such question, or you do not have access to it.",
+        );
+      }
+      const trashes =
+        found.dashboardId === this.board.id ? this.board.actions.edit : found.actions.trash;
+      if (!trashes && !found.canEditQuery) {
+        return refuse(
+          403,
+          "forbidden",
+          "Only someone who may put this question in the trash or change its query is told what is built on it.",
+        );
+      }
+      return ok({ count: this.dependents.get(found.id) ?? 0 });
     }
     const questionGet = /^GET \/api\/v1\/questions\/([^/]+)$/.exec(route);
     if (questionGet?.[1]) {

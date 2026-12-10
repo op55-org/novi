@@ -77,11 +77,6 @@ export const questionSchema = z.strictObject({
   actions: contentActionsSchema,
   /** May also change its query: `actions.edit`, and `query` on its data (and `native` for SQL). */
   canEditQuery: z.boolean(),
-  /**
-   * How many questions not put in the trash are built directly on it: while
-   * it is in the trash, they do not run.
-   */
-  dependents: z.number().int().min(0),
   /** Who can open it: who can open what is in its collection, or its dashboard's. */
   audience: collectionAudienceSchema,
 });
@@ -134,6 +129,17 @@ export const questionSnapshotSchema = z.strictObject({
 });
 export type QuestionSnapshot = z.infer<typeof questionSnapshotSchema>;
 
+/**
+ * How many questions not put in the trash are built directly on a question,
+ * which stop running while it is in the trash: told only to someone who may
+ * put it there or change its query, since it counts questions they may not
+ * see.
+ */
+export const questionDependentsSchema = z.strictObject({
+  count: z.number().int().min(0),
+});
+export type QuestionDependents = z.infer<typeof questionDependentsSchema>;
+
 export const questionRoutes = {
   create: defineRoute({
     method: "POST",
@@ -179,6 +185,14 @@ export const questionRoutes = {
     response: changedQuestionSchema,
     summary:
       "Saves changes and writes a revision. Refused with `conflict` when it changed since `revision`.",
+  }),
+  dependents: defineRoute({
+    method: "GET",
+    path: "/api/v1/questions/:id/dependents",
+    params: idParamsSchema,
+    response: questionDependentsSchema,
+    summary:
+      "How many questions not in the trash are built directly on this one. Answered to someone who may put it in the trash (for a dashboard's own question, edit its dashboard) or change its query; `forbidden` to anyone else who may see it.",
   }),
   movePreview: defineRoute({
     method: "GET",
