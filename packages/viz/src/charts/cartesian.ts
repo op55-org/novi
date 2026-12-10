@@ -85,6 +85,7 @@ import {
   timeAxisFormat,
   valueAxisFormat,
   valueNames,
+  wholeTicks,
   withMeasureTitles,
   withNames,
   withSeriesTitles,
@@ -1277,6 +1278,10 @@ export function buildCartesian(
     ...axisTitle(kind === "row" ? settings.xTitle : settings.yTitle, context),
     ...(valueFormat ? { format: valueFormat } : {}),
     ...(settings.yScale === "log" ? { type: "log" as const } : {}),
+    ...wholeTicks(left, {
+      log: settings.yScale === "log",
+      shares: settings.stack === "normalized",
+    }),
     ...(domain ? { domain } : {}),
   };
   const groupAxis: AxisOptions = {
@@ -1337,6 +1342,7 @@ export function buildCartesian(
     options.yRight = {
       ...axisTitle(rightTitle, context),
       ...(rightFormat ? { format: rightFormat } : {}),
+      ...wholeTicks(right),
     };
   }
   return {

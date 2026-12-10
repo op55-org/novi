@@ -5,6 +5,7 @@ import {
   categoryValues,
   requireColumn,
   valueAxisFormat,
+  wholeTicks,
 } from "../../charts/common.ts";
 import { family, isMeasure, isNumber, type VizColumn } from "../../columns.ts";
 import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
@@ -142,6 +143,7 @@ export const implementation: VisualizationImplementation<BoxPlotSettings> = {
       y: {
         ...axisTitle(settings.yTitle, context),
         ...(yFormat ? { format: yFormat } : {}),
+        ...wholeTicks([y]),
       },
     };
     return {

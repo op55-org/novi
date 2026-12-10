@@ -4,6 +4,7 @@ import {
   requireColumn,
   timeAxisFormat,
   valueAxisFormat,
+  wholeTicks,
 } from "../../charts/common.ts";
 import { isDimension, isNumber, isTemporal } from "../../columns.ts";
 import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
@@ -171,7 +172,7 @@ export const implementation: VisualizationImplementation<CandlestickSettings> = 
         }),
       ],
       x: timeAxisFormat(input.fields, x),
-      y: { zero: false, ...(format ? { format } : {}) },
+      y: { zero: false, ...(format ? { format } : {}), ...wholeTicks(prices) },
     };
     return {
       kind: "chart",

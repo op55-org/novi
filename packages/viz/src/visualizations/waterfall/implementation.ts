@@ -14,6 +14,7 @@ import {
   legendOption,
   requireColumn,
   valueAxisFormat,
+  wholeTicks,
   withNames,
   withSeriesTitles,
 } from "../../charts/common.ts";
@@ -312,6 +313,7 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
         show: settings.showYAxis,
         ...axisTitle(settings.yTitle, context),
         ...(format ? { format } : {}),
+        ...wholeTicks([y]),
       },
       // Every step is named, its name turned where the names would meet.
       ...(settings.showXAxis

@@ -25,6 +25,7 @@ import {
   drawWith,
   resultStats,
   type SettingsPanel,
+  type StoredSettings,
   type VisualizationImplementation,
 } from "../src/index.ts";
 import { specOf } from "./accounting.ts";
@@ -1433,4 +1434,101 @@ describe("charts made to be wrong when small", () => {
       expect.stringMatching(/^its legend takes \d+ of 160 pixels$/),
     );
   });
+});
+
+describe("value axes of whole numbers made to tick between them", () => {
+  const count = (name: string) =>
+    ({
+      name,
+      displayName: name,
+      baseType: "integer",
+      kind: "aggregation",
+      additive: true,
+    }) as const;
+  const byTeam = fixtures.makeResult(
+    [{ name: "team", displayName: "Team", baseType: "string" }, count("count")],
+    [
+      ["A", 1],
+      ["B", 2],
+      ["C", 1],
+    ],
+  );
+  const steps = fixtures.makeResult(
+    [{ name: "step", displayName: "Step", baseType: "string" }, count("amount")],
+    [
+      ["Opened", 1],
+      ["Won", 1],
+      ["Lost", -1],
+    ],
+  );
+  const quantities = fixtures.makeResult(
+    [
+      {
+        name: "quantity",
+        displayName: "Quantity",
+        baseType: "integer",
+        kind: "raw",
+        role: "measure",
+      },
+      { name: "items", displayName: "Items", baseType: "integer", kind: "raw", role: "measure" },
+    ],
+    [1, 2, 2, 3, 4, 5, 5, 5].map((quantity, index) => [quantity, (index % 3) + 1]),
+  );
+  // Counts of one and two by team: a plot this wide would tick them by
+  // fifths. (A whole-number column of rows is written whole, and Herceg
+  // ticks it so; a count has no format of its own.)
+  const pairs = fixtures.makeResult(
+    [{ name: "team", displayName: "Team", baseType: "string" }, count("orders"), count("items")],
+    [
+      ["A", 1, 1],
+      ["B", 2, 1],
+      ["C", 1, 2],
+      ["D", 2, 2],
+    ],
+  );
+  const prices = fixtures.makeResult(
+    [
+      { name: "day", displayName: "Day", baseType: "date" },
+      { name: "open", displayName: "Open", baseType: "integer", kind: "aggregation" },
+      { name: "high", displayName: "High", baseType: "integer", kind: "aggregation" },
+      { name: "low", displayName: "Low", baseType: "integer", kind: "aggregation" },
+      { name: "close", displayName: "Close", baseType: "integer", kind: "aggregation" },
+    ],
+    [
+      [Date.UTC(2025, 0, 6), 2, 3, 1, 2],
+      [Date.UTC(2025, 0, 7), 2, 3, 2, 3],
+      [Date.UTC(2025, 0, 8), 3, 3, 1, 1],
+    ],
+  );
+  const cases: { id: string; result: ResultSet; settings: StoredSettings; axis: "x" | "y" }[] = [
+    { id: "bar", result: byTeam, settings: {}, axis: "y" },
+    { id: "row", result: byTeam, settings: {}, axis: "x" },
+    { id: "line", result: byTeam, settings: {}, axis: "y" },
+    { id: "area", result: byTeam, settings: {}, axis: "y" },
+    { id: "combo", result: byTeam, settings: {}, axis: "y" },
+    { id: "waterfall", result: steps, settings: {}, axis: "y" },
+    { id: "histogram", result: quantities, settings: { x: "quantity" }, axis: "y" },
+    { id: "boxplot", result: pairs, settings: { x: "team", y: "items" }, axis: "y" },
+    { id: "scatter", result: pairs, settings: { x: "orders", y: "items" }, axis: "x" },
+    { id: "candlestick", result: prices, settings: {}, axis: "y" },
+  ];
+  for (const { id, result, settings, axis } of cases) {
+    it(`${id} that asks its axis of whole numbers for eight ticks fails: some stand between them`, async () => {
+      const own = await registry.load(id);
+      const whole = (faults: string[]) =>
+        faults.filter((fault) => / axis of whole numbers /.test(fault));
+      expect(whole(faultsOf(own, id, result, settings))).toEqual([]);
+      const mutant = await changed(id, (input, build) => {
+        const drawing = chart(build(input));
+        const own = (drawing.options[axis] ?? {}) as Record<string, unknown>;
+        return {
+          ...drawing,
+          options: { ...drawing.options, [axis]: { ...own, ticks: { count: 8 } } },
+        };
+      });
+      expect(whole(faultsOf(mutant, id, result, settings))).toEqual([
+        expect.stringMatching(/axis of whole numbers ticks between them/),
+      ]);
+    });
+  }
 });

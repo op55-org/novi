@@ -2464,6 +2464,14 @@ says how.
   download write each value as its column does, in full: Herceg's axis
   `format` writes its ticks alone (`valueAxisFormat`), and Novi gives no
   `tooltipFormat`.
+- **An axis of whole numbers ticks at whole numbers** (`wholeTicks`):
+  where every measure on a value axis is whole by its base type (a
+  count, a distinct count, a sum, least, or greatest of whole numbers, a
+  whole-number column), Herceg ticks it no finer than 1 (`ticks: {
+  finest: 1 }`), stepping by 2, 5, 10, ... where labels would meet. Bar,
+  row, line, area, combination, waterfall, a histogram's heights, box
+  plot, scatter, and candlestick axes take it; an average, a log axis,
+  and shares do not. `test/whole.ts` holds every chart to it.
 - **A time axis says its year once, and each bucket reads with it**
   (`timeAxisFormat`). Minutes, hours, days, months, and years take
   Herceg's calendar labels: the first written whole, the others to the

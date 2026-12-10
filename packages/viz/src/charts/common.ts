@@ -229,19 +229,33 @@ export function axisTitle(
 }
 
 /**
- * Ticks at whole numbers for an axis of whole numbers spanning a dozen or
- * fewer (quantities 1 to 5), as many as their labels fit: left to itself
- * the axis would tick at halves, which an integer format writes as the
- * whole numbers beside them. Herceg takes no "whole numbers only"; asking
- * for no more ticks than the span has whole numbers keeps every round step
- * it chooses (1, 2, 5, ...) whole, and it still asks for fewer where their
- * labels would meet (its guide, "Axes": automatic ticks).
+ * Whether a measure holds whole numbers alone, as its base type says: a
+ * count, a distinct count, and a sum, least, or greatest of whole numbers
+ * are integers by the query library's rules (`describe`), and so is a
+ * whole-number column itself. An average of whole numbers is not.
  */
-export function wholeTicks(column: VizColumn, stats: ResultStats): { ticks?: { count: number } } {
-  if (column.baseType !== "integer" || family(column) !== "number" || column.binning) return {};
-  const { min, max } = statsOf(stats, column.name);
-  if (typeof min !== "number" || typeof max !== "number" || max - min > 12) return {};
-  return { ticks: { count: Math.max(1, max - min) } };
+export function isWhole(column: Pick<VizColumn, "baseType" | "binning">): boolean {
+  if (column.baseType !== "integer") return false;
+  const bins = column.binning;
+  return bins === undefined || (Number.isInteger(bins.width) && Number.isInteger(bins.origin));
+}
+
+/**
+ * A value axis' ticks where every measure on it is whole: none between
+ * whole numbers (Herceg's `finest: 1`, which still steps by 2, 5, 10, ...
+ * where labels would meet), over the axis' own span, zero included where
+ * it starts at zero. `"rows"` stands for a count of rows a mark makes
+ * itself (a histogram's). None on a logarithmic axis, whose ticks are
+ * powers of ten, nor on one of shares.
+ */
+export function wholeTicks(
+  measures: readonly (Pick<VizColumn, "baseType" | "binning"> | "rows")[],
+  axis: { log?: boolean; shares?: boolean } = {},
+): { ticks?: { finest: number } } {
+  if (axis.log || axis.shares || measures.length === 0) return {};
+  return measures.every((measure) => measure === "rows" || isWhole(measure))
+    ? { ticks: { finest: 1 } }
+    : {};
 }
 
 /** A round number at or above `value`: 1, 2, 2.5, 5 times a power of ten. */

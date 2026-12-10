@@ -101,10 +101,9 @@ describe("defaults people would choose", () => {
     const orders = fixtures.rawOrders(400);
     const settings = { x: "quantity", y: "total" };
     const { options } = chart((await draw("scatter", orders, settings)).drawing);
-    // Quantities 1 to 5: no more ticks than whole numbers between them,
-    // so every round step the axis chooses is whole.
-    expect(options.x).toHaveProperty("ticks", { count: 4 });
-    // Totals span hundreds: the axis chooses its own ticks.
+    // Quantities are whole: no tick between whole numbers.
+    expect(options.x).toHaveProperty("ticks", { finest: 1 });
+    // Totals are amounts to the cent: the axis chooses its own ticks.
     expect(options.y).not.toHaveProperty("ticks");
   });
 

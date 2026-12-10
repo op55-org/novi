@@ -63,6 +63,7 @@ import {
   tileTextFaults,
   tooltipFaults,
 } from "./texts.ts";
+import { wholeTickFaults } from "./whole.ts";
 
 /**
  * What a drawing shows, read from what Herceg draws (a chart's SVG, a
@@ -386,6 +387,7 @@ function chartFaults(
   faults.push(...markTextFaults(read, marks, result, naming, stored));
   faults.push(...tooltipFaults(drawing, marks, result, naming, SIZE, titles));
   faults.push(...chartClickFaults(drawing, marks, result));
+  faults.push(...wholeTickFaults(read, marks, drawing.options, result));
   for (const issue of drawing.issues ?? []) {
     if (!read.description.includes(issue.message)) {
       faults.push(`its text alternative does not say "${issue.message}"`);
