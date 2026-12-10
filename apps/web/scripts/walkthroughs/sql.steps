@@ -50,6 +50,8 @@
   # A clause left open: Novi says so under the editor before anything runs.
   fill=css=.cm-content::SELECT status, count(*) AS orders FROM orders WHERE {{created}} [[AND status = {{status}} GROUP BY status ORDER BY orders DESC
   expect=role=list[name="Problems"] >> text=Error:
+  press=Escape
+  expect-none=css=.cm-tooltip-autocomplete
   scroll=css=.cm-content
   wait=300
   shot=05b-problem
