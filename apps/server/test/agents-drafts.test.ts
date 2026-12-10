@@ -12,7 +12,7 @@ import {
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { readDraft } from "../src/agents/drafts.ts";
-import { revisions } from "../src/db/schema.ts";
+import { drafts, revisions } from "../src/db/schema.ts";
 import { loadUserSubject, type UserSubject } from "../src/identity/subject.ts";
 import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
 import { buildSampleWorld, type SampleWorld } from "./support/sample-world.ts";
@@ -225,6 +225,28 @@ describe("a question drafted and published", () => {
     });
     expect(refused.error.code).toBe("not-found");
     await client.close();
+  });
+
+  it("is not published with a name the app does not save, kept from before the rule on names", async () => {
+    const drafted = (await callOk(analyst, "draft_question", {
+      name: "Kept from before",
+      query: byCountry(),
+    })) as DraftAnswer;
+    const [row] = await world.server.services.db
+      .select()
+      .from(drafts)
+      .where(eq(drafts.id, drafted.draft.id));
+    // A name with a right-to-left override, as a draft saved before the rule could hold.
+    await world.server.services.db
+      .update(drafts)
+      .set({ document: { ...(row?.document as object), name: "Kept \u202Efrom before" } })
+      .where(eq(drafts.id, drafted.draft.id));
+    const refused = await callRefused(analyst, "publish_draft", {
+      draftId: drafted.draft.id,
+      change: "Publishes.",
+    });
+    expect(refused.error.code).toBe("invalid-request");
+    expect(JSON.stringify(refused)).toMatch(/right-to-left override/);
   });
 
   it("expires after a week", async () => {

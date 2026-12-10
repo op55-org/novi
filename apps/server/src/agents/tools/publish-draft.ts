@@ -1,5 +1,13 @@
-import { isNoviError, NoviError, publishDraftInput, publishDraftOutput } from "@novi/core";
+import {
+  dashboardDocumentSchema,
+  entityNameSchema,
+  isNoviError,
+  NoviError,
+  publishDraftInput,
+  publishDraftOutput,
+} from "@novi/core";
 import { and, eq, isNull } from "drizzle-orm";
+import type { z } from "zod";
 import { createDashboard, saveDashboard } from "../../content/dashboards.ts";
 import { createQuestion, updateQuestion, type WithinChange } from "../../content/questions.ts";
 import type { Executor } from "../../db/database.ts";
@@ -17,6 +25,25 @@ import { defineTool, refuse, type ToolContext } from "../registry.ts";
 /** What an agent is told when a publish is refused: what it may do, and what to do instead. */
 const ELSEWHERE =
   "This token publishes only into the person's own collection, or into the collections it is limited to, and changes only what it may see. Give the person the draft's link to save it themselves. data.reason says what refused it.";
+
+/**
+ * Refuses a draft whose document the app would not save now (a name kept
+ * from before the rule on names' characters): drafted again, it is judged
+ * as a new one.
+ */
+function requireNames(parsed: { success: boolean; error?: z.ZodError }): void {
+  if (parsed.success) return;
+  throw refuse(
+    "invalid-request",
+    "This draft holds something Novi does not save any more, such as a name with characters a name cannot hold. Make a new draft. data.problems says where.",
+    {
+      issues: (parsed.error?.issues ?? []).slice(0, 20).map((issue) => ({
+        path: issue.path.map(String).join(".") || "(draft)",
+        message: issue.message,
+      })),
+    },
+  );
+}
 
 /** Thrown inside a save's transaction when another call published the draft first; undoes the save. */
 class PublishedMeanwhile extends Error {}
@@ -132,6 +159,7 @@ export const publishDraft = defineTool({
           query: document.query,
           visualization: document.visualization,
         };
+        requireNames(entityNameSchema.safeParse(fields.name));
         if (row.replacesId === null) {
           await createQuestion(services, checker, actor, { ...fields, collectionId }, { within });
         } else {
@@ -154,6 +182,8 @@ export const publishDraft = defineTool({
           cards: document.cards,
           questions: document.questions,
         };
+        // Its names as the app saves a dashboard's: the dashboard's, its tabs', its questions'.
+        requireNames(dashboardDocumentSchema.safeParse({ ...fields, revision: 1 }));
         if (row.replacesId !== null) {
           await saveDashboard(
             services,
