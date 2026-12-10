@@ -816,7 +816,8 @@ describe("a folder of copies", () => {
   const write = (folder: string, text: string) => writeFileSync(join(folder, MARKER), text);
   const asRoot = process.getuid?.() === 0;
 
-  const unreadable: [string, (folder: string, ours: string) => void, RegExp][] = [
+  type Marker = [string, (folder: string, ours: string) => void, RegExp];
+  const unreadable: Marker[] = [
     ["empty", (folder) => write(folder, ""), /Its marker \(\.novi-installation\.json\) is empty\./],
     ["blank", (folder) => write(folder, " \n"), /is empty\./],
     ["not JSON", (folder) => write(folder, "{version"), /is damaged: it is not JSON\./],
@@ -842,16 +843,17 @@ describe("a folder of copies", () => {
     ],
     ...(asRoot
       ? []
-      : ([
+      : [
           [
+            // Root reads any file, so this one is tried only as another user.
             "unreadable by the user Novi runs as",
             (folder: string, ours: string) => {
               write(folder, ours);
               chmodSync(join(folder, MARKER), 0o000);
             },
             /Novi cannot read its marker \(\.novi-installation\.json\): EACCES\. Check that the user Novi runs as may read it\./,
-          ],
-        ] as const)),
+          ] satisfies Marker,
+        ]),
   ];
 
   it.each(unreadable)(
