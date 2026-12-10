@@ -1,16 +1,17 @@
 import type { Driver } from "@novi/connectors";
 import { datasourceRoutes, NoviError } from "@novi/core";
 import { postgres } from "@novi/sql";
-import { eq, sql } from "drizzle-orm";
+import { eq, type SQL, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createConnectionManager } from "../src/datasources/connections.ts";
 import { testSettings } from "../src/datasources/datasources.ts";
+import type { Database } from "../src/db/database.ts";
 import { dataSources } from "../src/db/schema.ts";
 import { createEngineRegistry } from "../src/engines.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
 import { createSecretBox } from "../src/platform/secret-box.ts";
 import { createFakeDriver, permissiveContext } from "./support/fake-driver.ts";
-import { createTestServer, TEST_KEY, type TestServer } from "./support/server.ts";
+import { createTestServer, TEST_KEY, type TestClient, type TestServer } from "./support/server.ts";
 
 /**
  * Pools: one per generation of a source's settings, leased by every use. A
@@ -19,11 +20,12 @@ import { createTestServer, TEST_KEY, type TestServer } from "./support/server.ts
  */
 
 let server: TestServer;
+let admin: TestClient;
 let sourceId: string;
 
 beforeAll(async () => {
   server = await createTestServer();
-  const admin = await server.setupAdmin();
+  admin = await server.setupAdmin();
   server.fake.password = "pw";
   const source = await admin.ok(datasourceRoutes.create, {
     body: {
@@ -46,9 +48,9 @@ async function changeSettings(): Promise<void> {
 }
 
 /** A manager of its own over the test server's database, to count its pools from a clean start. */
-function manager(retireAfterMs = 60_000) {
+function manager(retireAfterMs = 60_000, db: Database = server.services.db) {
   return createConnectionManager({
-    db: server.services.db,
+    db,
     secrets: createSecretBox([TEST_KEY]),
     engines: createEngineRegistry([{ driver: createFakeDriver(server.fake), dialect: postgres }]),
     connectContext: permissiveContext,
@@ -129,6 +131,54 @@ describe("pools", () => {
     for (const lease of [old, first, second]) lease.release();
     await new Promise((resolve) => setImmediate(resolve));
     expect(server.fake.closes - before.closes).toBe(1);
+    await pools.closeAll();
+  });
+
+  it("opens no pool for a source deleted while a use was reading it", async () => {
+    const doomed = await admin.ok(datasourceRoutes.create, {
+      body: {
+        name: "Doomed",
+        engine: "fake",
+        settings: { host: "h", database: "d", password: "pw" },
+        access: "query",
+      },
+    });
+    // The use's read of the source is answered, and held back from it until the delete is done.
+    let read: Promise<unknown> = Promise.resolve();
+    let answer = () => {};
+    const held = new Proxy(server.services.db, {
+      get(target, key, receiver) {
+        if (key !== "select") return Reflect.get(target, key, receiver);
+        return (...columns: Parameters<Database["select"]>) => ({
+          from: (table: typeof dataSources) => ({
+            where: (condition: SQL | undefined) => {
+              read = target
+                .select(...columns)
+                .from(table)
+                .where(condition)
+                .then((rows) => rows);
+              const gate = new Promise<void>((resolve) => {
+                answer = resolve;
+              });
+              return read.then(async (rows) => {
+                await gate;
+                return rows;
+              });
+            },
+          }),
+        });
+      },
+    });
+    const pools = manager(60_000, held);
+    const before = server.fake.connects.length;
+    const leasing = pools.lease(doomed.id);
+    leasing.catch(() => {});
+    await read;
+    await server.services.db.delete(dataSources).where(eq(dataSources.id, doomed.id));
+    await pools.forget(doomed.id);
+    answer();
+    await expect(leasing).rejects.toMatchObject({ code: "not-found" });
+    expect(server.fake.connects.length).toBe(before);
     await pools.closeAll();
   });
 
