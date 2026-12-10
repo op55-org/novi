@@ -3,8 +3,9 @@
 # completion; left and entered by keyboard; run; a mistake in the
 # database's own words, and its fix; a chart; saved where everyone can
 # open it; put on a new dashboard, whose date filter wires itself to the
-# field filter and is set. Then Sam, who may not write SQL, opens the
-# question: its answer and its controls, and its SQL only to read.
+# field filter and is set; and the data a new question starts from. Then
+# Sam, who may not write SQL, opens the question: its answer and its
+# controls, and its SQL only to read.
 # Prepared by sql-prepare.mjs (Sam).
 #
 #   node scripts/screenshot.mjs --base <url> --viewport-only --strict \
@@ -56,7 +57,7 @@
   expect-none=role=alert
   # A chart of it, and a status to see alone.
   click=role=radio[name="Chart"]
-  click=role=button[name=/^Visualization:/]
+  click=role=button[name=/^Chart type:/]
   click=role=complementary[name="Visualizations"] >> role=button[name="Bar" s]
   click=role=button[name="Close Visualization"]
   expect=css=.viz-chart
@@ -104,6 +105,15 @@
   expect=role=region[name="Orders by status in SQL"] >> css=.viz-chart
   wait=1000
   shot=11-dashboard-filtered
+  # Run as saved when it was saved, its columns are known: a new question may start from it.
+  goto=/question/new
+  expect=role=group[name="Saved questions"] >> role=option[name=/^Orders by status in SQL/]
+  expect-none=role=option[name=/^Orders by status in SQL/] >> text=Run it first.
+  click=role=group[name="Saved questions"] >> role=option[name=/^Orders by status in SQL/]
+  expect=role=button[name="Data: Orders by status in SQL"]
+  expect=css=.viz-grid
+  wait=600
+  shot=11b-built-on
 
 # Sam may not write SQL: the question's answer and controls, and its SQL to read.
 /

@@ -277,6 +277,24 @@ export function SqlWorkspace({
     // A place in what ran: in the editor, from where that text starts.
     return { at: at + (ran?.from ?? 0) };
   }, [failure, ran]);
+  // Problems Novi finds in the template, once typing rests: marked in the text and said under
+  // it, as the formula field says its own.
+  const textProblems = useMemo(
+    () =>
+      syntax
+        ? tagsInText(query.text, syntax).diagnostics.filter(
+            (problem) => problem.severity === "error",
+          )
+        : [],
+    [query.text, syntax],
+  );
+  const problemsId = useId();
+  const marked = useMemo(() => {
+    const places = textProblems
+      .map((problem) => textPlace(problem.path))
+      .filter((at): at is number => at !== undefined);
+    return place ? [place.at, ...places] : places;
+  }, [textProblems, place]);
   const errorView =
     failure !== undefined && editable ? (
       <RunError
@@ -311,7 +329,8 @@ export function SqlWorkspace({
   const sourceFor = useValuesSources(source.id, tags);
   const current = answersRequest(snapshot, request);
 
-  const describedBy = descriptionId;
+  const describedBy =
+    textProblems.length > 0 && editable ? `${descriptionId} ${problemsId}` : descriptionId;
   const editorView = syntax ? (
     <Suspense
       fallback={
@@ -334,7 +353,7 @@ export function SqlWorkspace({
           keys: isMac() ? "⌘ Enter" : "Ctrl Enter",
         })}
         readOnly={!editable}
-        problem={place}
+        problems={marked}
         handle={editor}
       />
     </Suspense>
@@ -524,7 +543,22 @@ export function SqlWorkspace({
         )}
       </p>
       <div className="sql-workspace__body" data-side={side ? "" : undefined}>
-        <div className="sql-workspace__editor">{editorView}</div>
+        <div className="sql-workspace__editor">
+          {editorView}
+          {textProblems.length > 0 ? (
+            <ul
+              className="question-problems sql-workspace__problems"
+              id={problemsId}
+              aria-label={t("Problems")}
+            >
+              {textProblems.map((problem, index) => (
+                <li key={`${problem.path}-${index}`} data-severity="error">
+                  <span className="question-problems__kind">{t("Error:")}</span> {problem.message}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
         {side}
       </div>
       {phone ? (

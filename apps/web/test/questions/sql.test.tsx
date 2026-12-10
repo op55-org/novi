@@ -4,6 +4,7 @@ import type { NativeQuery, Question } from "@novi/core";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { newQuestionSearch } from "../../src/features/questions/start.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
 import { DATASOURCE, datasource, ordersQuery, patternLanguage } from "./fixtures.tsx";
@@ -276,6 +277,25 @@ describe("a new SQL query", () => {
     );
     await waitFor(() => expect(api.runs).toHaveLength(2));
     expect(lastRun(api)?.parameters).toEqual({ status: null });
+  });
+
+  it("marks a problem in the template once typing rests, and says it under the editor", async () => {
+    const api = shop();
+    openQuestion(api, NEW_SQL);
+    const view = await sqlEditor();
+    type(view, "SELECT id FROM orders [[WHERE status = {{status}}");
+    const problems = await screen.findByRole("list", { name: "Problems" });
+    expect(problems.textContent).toBe("Error: An optional clause `[[` is not closed with `]]`.");
+    // Drawn in pieces where other marks meet it.
+    const marked = [...document.querySelectorAll(".sql-editor__problem")]
+      .map((piece) => piece.textContent)
+      .join("");
+    expect(marked).toBe("[[WHERE");
+    expect(screen.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(true);
+
+    type(view, "]]");
+    await waitFor(() => expect(screen.queryByRole("list", { name: "Problems" })).toBeNull());
+    expect(document.querySelector(".sql-editor__problem")).toBeNull();
   });
 
   it("says what the server refuses: a required tag, two statements, SQL without the grant", async () => {
@@ -626,5 +646,49 @@ describe("a data source whose engine takes more than one language", () => {
     await user.click(tagHead("Host"));
     expect(screen.queryByRole("radio", { name: "Field filter" })).toBeNull();
     expect(screen.getByRole("combobox", { name: "Type" })).toBeDefined();
+  });
+});
+
+describe("a SQL question saved from the editor", () => {
+  useBoxes(1200, 800);
+
+  it("is known by its columns once run as saved, and is offered as data and to join", async () => {
+    const api = shop();
+    const tab = openQuestion(api, NEW_SQL);
+    const user = userEvent.setup();
+    const view = await sqlEditor();
+    type(view, "SELECT id, total FROM orders");
+    await user.click(screen.getByRole("button", { name: "Run" }));
+    expect(await within(await answer()).findByText("120")).toBeDefined();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const dialog = await screen.findByRole("dialog", { name: "Save question" });
+    await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Totals in SQL");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(tab.router.state.location.pathname).toMatch(/^\/question\/0193b/));
+    const id = tab.router.state.location.pathname.split("/").at(-1) ?? "";
+    // Opened as saved, it runs with no values: the run the server keeps its columns from.
+    await waitFor(() => expect(api.runs.at(-1)).toMatchObject({ questionId: id, parameters: {} }));
+    await waitFor(() => expect(api.questions.get(id)?.resultColumns).toHaveLength(2));
+    tab.unmount();
+
+    // The data a new question starts from.
+    const start = openQuestion(api, "/question/new");
+    const saved = await screen.findByRole("group", { name: "Saved questions" });
+    const option = within(saved).getByRole("option", { name: /^Totals in SQL/ });
+    expect(option.textContent).not.toContain("Run it first.");
+    await user.click(option);
+    await screen.findByRole("button", { name: "Data: Totals in SQL" });
+    start.unmount();
+
+    // Data from another table, on a question of Orders.
+    const orders = `/question/new?${new URLSearchParams(newQuestionSearch(DATASOURCE, { schema: null, name: "orders" }))}`;
+    openQuestion(api, orders);
+    await screen.findByRole("button", { name: "Data: Orders" });
+    await user.click(await screen.findByRole("button", { name: "Add to the question" }));
+    const popover = await screen.findByRole("dialog", { name: "Add" });
+    await user.click(within(popover).getByRole("option", { name: "Data from another table" }));
+    const joinable = await within(popover).findByRole("group", { name: "Saved questions" });
+    const offered = within(joinable).getByRole("option", { name: /^Totals in SQL/ });
+    expect(offered.textContent).not.toContain("Run it first.");
   });
 });

@@ -172,9 +172,16 @@
 
 /* The place an error names. Color is not the only sign: the error says it, with a link here. */
 .sql-editor__code .sql-editor__problem {
-  text-decoration: underline wavy var(--danger);
+  text-decoration-line: underline;
+  text-decoration-style: wavy;
+  text-decoration-color: var(--danger);
+  text-decoration-thickness: 2px;
   text-decoration-skip-ink: none;
   text-underline-offset: 3px;
+}
+
+.sql-workspace__problems {
+  margin: var(--space-2) 0 0;
 }
 
 .sql-editor__text {
@@ -195,18 +202,30 @@
   color: var(--ink);
 }
 
+/* The list of completions looks as the formula field's (`ui-listbox`, `ui-item`): names in
+   code, since they go into the text as they are written. */
 .sql-editor__code .cm-tooltip.cm-tooltip-autocomplete > ul {
-  max-height: 16em;
+  max-height: 220px;
+  padding: var(--space-1);
   font: var(--text-code);
 }
 
 .sql-editor__code .cm-tooltip.cm-tooltip-autocomplete > ul > li {
-  padding: 2px var(--space-2);
+  display: flex;
+  align-items: center;
+  min-height: var(--control-height);
+  padding: 6px var(--space-2);
+  border-radius: var(--radius-control);
+  color: var(--ink);
 }
 
 .sql-editor__code .cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected] {
-  background: var(--bay-wash);
+  background: var(--stone-2);
   color: var(--ink);
+}
+
+.sql-editor__code .cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected] .cm-completionLabel {
+  font-weight: 650;
 }
 
 .sql-editor__code .cm-completionDetail {

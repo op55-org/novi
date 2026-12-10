@@ -1,4 +1,5 @@
 import {
+  acceptCompletion,
   autocompletion,
   closeBrackets,
   closeBracketsKeymap,
@@ -89,8 +90,8 @@ export interface CodeEditorProps {
   describedBy: string;
   placeholder: string;
   readOnly?: boolean;
-  /** A place an error names, marked until another is given. */
-  problem?: { at: number } | null | undefined;
+  /** Places in the text problems name, marked until others are given. */
+  problems?: readonly number[] | undefined;
   handle?: RefObject<EditorHandle | null> | undefined;
 }
 
@@ -156,25 +157,29 @@ const typeOverSelection = EditorView.domEventHandlers({
   },
 });
 
-const setProblem = StateEffect.define<number | null>();
+const setProblems = StateEffect.define<readonly number[]>();
 
-/** The place an error names: a word's length from there, kept in place as the text changes. */
+/**
+ * The places problems name: a word's length from each (the character
+ * before one at the end of a line), kept in place as the text changes.
+ */
 const problemField = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(marks, transaction) {
     let next = marks.map(transaction.changes);
     for (const effect of transaction.effects) {
-      if (!effect.is(setProblem)) continue;
-      const at = effect.value;
+      if (!effect.is(setProblems)) continue;
       const doc = transaction.state.doc;
-      if (at === null || at > doc.length) {
-        next = Decoration.none;
-        continue;
+      const ranges: Range<Decoration>[] = [];
+      for (const at of effect.value) {
+        if (at > doc.length) continue;
+        const line = doc.lineAt(at);
+        const word = /^[^\s,;()]+/.exec(line.text.slice(at - line.from))?.[0].length ?? 0;
+        const end = Math.min(line.to, at + Math.max(word, 1));
+        if (end > at) ranges.push(problemMark.range(at, end));
+        else if (at > line.from) ranges.push(problemMark.range(at - 1, at));
       }
-      const line = doc.lineAt(at);
-      const word = /^[^\s,;()]+/.exec(line.text.slice(at - line.from))?.[0].length ?? 0;
-      const end = Math.min(line.to, at + Math.max(word, 1));
-      next = end > at ? Decoration.set([problemMark.range(at, end)]) : Decoration.none;
+      next = Decoration.set(ranges, true);
     }
     return next;
   },
@@ -203,7 +208,7 @@ export default function CodeEditor({
   describedBy,
   placeholder: hint,
   readOnly = false,
-  problem,
+  problems,
   handle,
 }: CodeEditorProps) {
   const parent = useRef<HTMLDivElement>(null);
@@ -269,6 +274,8 @@ export default function CodeEditor({
             ...searchKeymap,
             ...historyKeymap,
             ...completionKeymap,
+            // Tab takes the completion offered, as the formula field's does; otherwise it indents.
+            { key: "Tab", run: acceptCompletion },
             indentWithTab,
           ]),
           EditorView.domEventHandlers({
@@ -342,9 +349,10 @@ export default function CodeEditor({
     });
   }, [readOnly, label, describedBy]);
 
+  const places = (problems ?? []).join(",");
   useEffect(() => {
-    view.current?.dispatch({ effects: setProblem.of(problem?.at ?? null) });
-  }, [problem]);
+    view.current?.dispatch({ effects: setProblems.of(problems ?? []) });
+  }, [places]);
 
   useImperativeHandle(
     handle,
