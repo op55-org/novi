@@ -54,7 +54,7 @@ import {
   withScopeLevel,
   withSourceChoice,
 } from "./draft.ts";
-import { type EffectContext, effectLine, effectOf, grantTarget } from "./effects.tsx";
+import { changeLine, type EffectContext, effectLine, effectOf, grantTarget } from "./effects.tsx";
 import { PermissionsScreen } from "./PermissionsScreen.tsx";
 import { RowPolicy } from "./RowPolicy.tsx";
 import { useGrantDraft } from "./useGrantDraft.ts";
@@ -220,16 +220,11 @@ function DataGrantsEditor({
         ...(change.before ? [change.before] : []),
       ];
       const effect = effectOf(effects, grant.groupId, before, after);
-      const line =
-        effect.kind === "own"
-          ? t("Changes nothing.")
-          : effectLine(effects, effect, { groupId: grant.groupId, scope: grant.scope, after });
-      return line ? (
-        <>
-          {said} {line}
-        </>
-      ) : (
-        said
+      return changeLine(
+        effects,
+        effect,
+        { groupId: grant.groupId, scope: grant.scope, after },
+        said,
       );
     });
 

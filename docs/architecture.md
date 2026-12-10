@@ -2731,6 +2731,12 @@ and by the admin screens to explain):
   a change. The data permissions screen says it on each change it
   confirms and beside a standing exception or policy, naming the grant
   that decides and going to it, and shows each person's effective access.
+  A change that changes nothing for anyone in the group is confirmed by
+  that alone, first ("Changes nothing for Sales: Everyone can build
+  questions on Shop, and everyone in Sales is in Everyone."), never by the
+  effect it will not have; one that changes nothing for some says what it
+  does, then for whom it does not (`changeLine`, one rule for every kind
+  of change).
 - A user attribute a policy reads that the user lacks matches no rows.
   An attribute with several values matches any of them where the policy
   compares it with `=` (or none of them, with `!=`) or lists it in `in`;
