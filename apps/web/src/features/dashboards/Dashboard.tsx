@@ -71,7 +71,7 @@ import {
 } from "../../ui/index.ts";
 import { isShared, reaches } from "../collections/audience.ts";
 import { invalidateContent } from "../collections/dialogs.tsx";
-import { type LeftBehind, ShareDialog } from "../collections/ShareDialog.tsx";
+import { type MovedAlong, ShareDialog } from "../collections/ShareDialog.tsx";
 import { DrillMenu } from "../drills/index.ts";
 import { fieldValuesSource, useReportZone, type ValuesSource } from "../filters/index.ts";
 import { draftAddress, draftOf as questionDraft } from "../questions/draft.ts";
@@ -1288,18 +1288,13 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   const [sharing, setSharing] = useState(false);
   /** The questions on it, as saved, that people who can open what `readers` can open could not. */
   const leftBehind = useCallback(
-    (readers: Dashboard["audience"]): LeftBehind[] => {
-      const behind = new Map<string, LeftBehind>();
+    (readers: Dashboard["audience"]): { id: string; name: string }[] => {
+      const behind = new Map<string, { id: string; name: string }>();
       for (const card of dashboard.cards) {
         if (card.kind !== "question" || !card.question.available) continue;
         const question = card.question;
         if (question.ownedByDashboard || reaches(question.audience, readers)) continue;
-        behind.set(card.questionId, {
-          id: card.questionId,
-          name: question.name,
-          revision: question.revision,
-          canMove: question.canEdit,
-        });
+        behind.set(card.questionId, { id: card.questionId, name: question.name });
       }
       return [...behind.values()];
     },
@@ -1309,7 +1304,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
    * Moves the dashboard and the questions given with it, in one request: all of it or nothing.
    * Where it is already, only the questions move.
    */
-  const shareTo = async (to: string, along: readonly LeftBehind[]) => {
+  const shareTo = async (to: string, along: readonly MovedAlong[]) => {
     await call(dashboardRoutes.move, {
       params: { id: dashboard.id },
       body: {
@@ -1796,11 +1791,11 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         open={sharing}
         onOpenChange={setSharing}
         kind="dashboard"
+        id={dashboard.id}
         name={dashboard.name}
         collectionId={dashboard.collectionId}
         path={`/dashboard/${dashboard.id}`}
         canMove={dashboard.actions.move}
-        leftBehind={leftBehind}
         move={shareTo}
       />
       <ConflictDialog

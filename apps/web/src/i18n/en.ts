@@ -22,6 +22,15 @@ export const en: Catalog = {
     other: "{count} questions built on it will stop running when the dashboard is saved.",
   },
   "{count} more": { one: "{count} more", other: "{count} more" },
+  "There, only {groups} could see the data of {count} of its cards.": {
+    one: "There, only {groups} could see the data of 1 of its cards.",
+    other: "There, only {groups} could see the data of {count} of its cards.",
+  },
+  "{who} can open this dashboard, but only {groups} can see the data of {count} of its cards.": {
+    one: "{who} can open this dashboard, but only {groups} can see the data of 1 of its cards.",
+    other:
+      "{who} can open this dashboard, but only {groups} can see the data of {count} of its cards.",
+  },
   "{count} days": { one: "{count} day", other: "{count} days" },
   "{count} items": { one: "{count} item", other: "{count} items" },
   "{count} selected": { one: "{count} selected", other: "{count} selected" },

@@ -328,13 +328,20 @@ A question is shown, and edited, as a sentence of parts:
 - **Full screen** shows the dashboard without the app around it; its
   filters, menus, dialogs, and messages open there.
 - **Share** is in the header while viewing, as on a saved question's
-  page: who can open it, in one sentence; its link to copy; and, where
+  page: who can open it, in one sentence, which also says who of them can
+  see its data where some cannot ("Everyone can open this question, but
+  only Analysts and Sales can see its data"); its link to copy; and, where
   only its owner can open it, a move to a collection others can open,
   chosen there. The questions on it that its new readers could not open
-  are named and move with it, in the same act. While a shared dashboard
-  holds questions its readers cannot open, its editors see it said once,
-  above the cards, with Share. Where the person may add to no shared
-  collection, Share says to ask an administrator.
+  are listed and move with it, in the same act: the person's own checked,
+  someone else's unchecked, saying when that person would no longer be
+  able to open it. What the server would refuse is said under the place
+  chosen, and Move waits. While a shared dashboard holds questions its
+  readers cannot open, its editors see it said once, above the cards,
+  with Share. Where the person may add to no shared collection, Share
+  says to ask an administrator. Move, for one thing, says the same of the
+  place chosen: who could see its data there, whose items it would leave,
+  and a refusal.
 - **Clicking a chart** opens a small menu at the point clicked: filter this
   dashboard by the value first, then, for people who may build questions,
   see the rows, zoom in, or split by another field.

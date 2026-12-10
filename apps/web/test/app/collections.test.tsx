@@ -2,6 +2,7 @@ import { ROOT_COLLECTION_ID } from "@novi/core";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
+import { pickCollection } from "../pick.ts";
 import { ok, refuse } from "../wire.ts";
 import { FakeBrowserNovi } from "./fake.ts";
 import { openTab, type Tab } from "./harness.tsx";
@@ -435,6 +436,47 @@ describe("the collection picker", () => {
     await user.click(await within(tree).findByRole("button", { name: "Finance" }));
     await user.click(within(dialog).getByRole("button", { name: "Move" }));
     await waitFor(() => expect(api.collections.get(sales)?.parentId).toBe(finance));
+  });
+
+  it("says, before an administrator moves someone's own question, that they will lose it", async () => {
+    const user = userEvent.setup();
+    const { api, finance } = office();
+    const admin = api.addPerson("Ada", { isAdmin: true });
+    const bo = api.addPerson("Bo");
+    const theirs = api.addThing("question", "Bo's numbers", bo.personalCollectionId);
+    api.signedIn = admin.id;
+    const tab = openTab(api, `/collection/${bo.personalCollectionId}`);
+    await user.click(await tab.page().findByRole("button", { name: "Actions for Bo's numbers" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Move" }));
+    const dialog = await screen.findByRole("dialog", { name: "Move “Bo's numbers”" });
+    await user.click(await within(dialog).findByRole("button", { name: /Move to/ }));
+    await pickCollection(user, ["Our analytics", "Finance"]);
+    expect(await within(dialog).findByText("Bo will no longer be able to open it.")).toBeTruthy();
+    // The administrator may still make the move.
+    await user.click(within(dialog).getByRole("button", { name: "Move" }));
+    await waitFor(() => expect(api.things.get(theirs)?.collectionId).toBe(finance));
+  });
+
+  it("says where it was chosen that only the person who made it may make it private", async () => {
+    const user = userEvent.setup();
+    const { api, sales } = office();
+    const chart = api.addThing("question", "Weekly totals", sales);
+    const tab = openTab(api, `/collection/${sales}`);
+    await user.click(await tab.page().findByRole("button", { name: "Actions for Weekly totals" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Move" }));
+    const dialog = await screen.findByRole("dialog", { name: "Move “Weekly totals”" });
+    await user.click(await within(dialog).findByRole("button", { name: /Move to/ }));
+    await pickCollection(user, ["My items"]);
+    expect(
+      await within(dialog).findByText(
+        "Only the person who made it or an administrator can make this private.",
+      ),
+    ).toBeTruthy();
+    expect(
+      (within(dialog).getByRole("button", { name: "Move" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(api.callsTo("POST", /\/move$/)).toEqual([]);
+    expect(api.things.get(chart)?.collectionId).toBe(sales);
   });
 
   it("offers no collection the person may not add to", async () => {

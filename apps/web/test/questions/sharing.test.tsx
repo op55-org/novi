@@ -8,6 +8,7 @@ import { useBoxes } from "../visualization/harness.tsx";
 import { refuse } from "../wire.ts";
 import { ordersQuery } from "./fixtures.tsx";
 import {
+  BO,
   COLLECTION_ID,
   FakeQuestionApi,
   OTHER_COLLECTION_ID,
@@ -81,6 +82,109 @@ describe("sharing a question", () => {
     // (The clipboard user-event gives the page.)
     expect(await navigator.clipboard.readText()).toMatch(new RegExp(`/question/${QUESTION}$`));
     expect(within(dialog).getByRole("button", { name: "Copied" })).toBeTruthy();
+  });
+
+  it.each([
+    {
+      who: "named",
+      data: {
+        groups: [
+          { id: "0193b000-0000-7000-8000-0000000e0001", name: "Analysts" },
+          { id: "0193b000-0000-7000-8000-0000000e0002", name: "Sales" },
+        ],
+        others: false,
+        questions: 1,
+      },
+      there: "There, only Analysts and Sales could see its data.",
+      after: "Everyone can open this question, but only Analysts and Sales can see its data.",
+    },
+    {
+      who: "the person may not know by name",
+      data: { groups: [], others: true, questions: 1 },
+      there: "There, only some groups could see its data.",
+      after: "Everyone can open this question, but only some groups can see its data.",
+    },
+    {
+      who: "none",
+      data: { groups: [], others: false, questions: 1 },
+      there: "There, only administrators could see its data.",
+      after: "Everyone can open this question, but only administrators can see its data.",
+    },
+  ])("says who can see its data where some who can open it cannot: $who", async (seen) => {
+    const api = shop();
+    api.dataSeen.set(OTHER_COLLECTION_ID, seen.data);
+    openQuestion(api, `/question/${QUESTION}`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Share" }));
+    const dialog = await screen.findByRole("dialog", { name: "Share “Monthly sales”" });
+    expect(await within(dialog).findByText("Only you can open this question.")).toBeTruthy();
+    await user.click(within(dialog).getByRole("button", { name: /Move it to/ }));
+    await pickCollection(user, ["Sales"]);
+    expect(await within(dialog).findByText(seen.there)).toBeTruthy();
+    await user.click(within(dialog).getByRole("button", { name: "Move" }));
+    expect(await within(dialog).findByText(seen.after)).toBeTruthy();
+  });
+
+  it("says, before moving someone else's question, that they will no longer be able to open it", async () => {
+    const api = shop();
+    const bos = "01a24000-0000-7000-8000-0000000000b1";
+    api.collections = [
+      ...api.collections,
+      {
+        id: bos,
+        name: "Bo's personal collection",
+        parentId: null,
+        personalOwnerId: BO.user.id,
+        canEdit: true,
+        hasChildren: false,
+        audience: { kind: "personal" },
+      },
+    ];
+    const question = api.questions.get(QUESTION);
+    if (!question) throw new Error("No question.");
+    api.questions.set(QUESTION, { ...question, collectionId: bos, audience: { kind: "personal" } });
+    api.opens = () => false;
+    openQuestion(api, `/question/${QUESTION}`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "More" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Move" }));
+    const dialog = await screen.findByRole("dialog", { name: "Move “Monthly sales”" });
+    await user.click(await within(dialog).findByRole("button", { name: /Move to/ }));
+    await pickCollection(user, ["Sales"]);
+    expect(await within(dialog).findByText("Bo will no longer be able to open it.")).toBeTruthy();
+    // It may still be moved: the line says what the move does.
+    expect(
+      (within(dialog).getByRole("button", { name: "Move" }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
+  it("says where it was chosen that only the person who made it may make it private", async () => {
+    const api = shop();
+    const question = api.questions.get(QUESTION);
+    if (!question) throw new Error("No question.");
+    // In Sales, made by Bo.
+    api.questions.set(QUESTION, {
+      ...question,
+      collectionId: OTHER_COLLECTION_ID,
+      audience: { kind: "everyone" },
+      createdBy: { id: BO.user.id, name: BO.user.name },
+    });
+    openQuestion(api, `/question/${QUESTION}`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "More" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Move" }));
+    const dialog = await screen.findByRole("dialog", { name: "Move “Monthly sales”" });
+    await user.click(await within(dialog).findByRole("button", { name: /Move to/ }));
+    await pickCollection(user, ["My items"]);
+    expect(
+      await within(dialog).findByText(
+        "Only the person who made it or an administrator can make this private.",
+      ),
+    ).toBeTruthy();
+    expect(
+      (within(dialog).getByRole("button", { name: "Move" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(api.wire.calls.filter((call) => call.path.endsWith("/move"))).toEqual([]);
   });
 
   it("says whom to ask where the person may add to no shared collection", async () => {

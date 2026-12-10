@@ -6,6 +6,7 @@ import {
   col,
   type Dashboard,
   type DashboardDocument,
+  type DataAudience,
   type FieldOrigin,
   type FilterValues,
   type Me,
@@ -269,6 +270,17 @@ export class FakeDashboardApi {
   questions = new Map<string, Question>(
     Object.values(QUESTIONS).map((entry) => [entry.question.id, entry.question]),
   );
+  /**
+   * Who of those who can open the dashboard in a collection (by id) can
+   * see the data of its cards, as the server would decide it from data
+   * grants, which the fake does not keep; absent where everyone can.
+   */
+  dataSeen = new Map<string, DataAudience>();
+  /** The names of people other than the person, by id, whose own items questions may be in. */
+  names = new Map<string, string>();
+  /** Whether a person (by id) can open a collection (by id); by default, one everyone can. */
+  opens: (personId: string, collectionId: string) => boolean = (_person, collectionId) =>
+    this.collections.find((node) => node.id === collectionId)?.audience.kind === "everyone";
   /** The questions the person opened recently; none, as on a new installation. */
   opened = new Set<string>();
   answer: (
@@ -415,6 +427,71 @@ export class FakeDashboardApi {
       return list;
     };
     return stream(events, this.runsGate, signal, [{ type: "heartbeat", state: "running" }]);
+  }
+
+  /**
+   * A dashboard move's account, as the server gives it: whether the move
+   * may be made and why not, in the move's words; who can open the
+   * destination where the person may see it, and who of them can see the
+   * data of its cards (`dataSeen`); whose own items it is in, where someone
+   * else's; and the questions its cards show that are in someone's own
+   * items, each offered checked only where it is the person's own, with
+   * whether its owner can open the destination (`opens`) and whether the
+   * person may move it.
+   */
+  private previewMove(to: string): Answer {
+    const node = this.collections.find((each) => each.id === to);
+    const me = this.person?.user.id ?? null;
+    const refusal = !this.board.actions.move
+      ? "You can see this dashboard but not change it. Ask an administrator for edit access."
+      : !node
+        ? "There is no such collection, or you do not have access to it."
+        : !node.canEdit
+          ? "You can see this collection but not change it. Ask an administrator for edit access."
+          : null;
+    const nameOf = (id: string) =>
+      id === me ? (this.person?.user.name ?? "") : (this.names.get(id) ?? "Someone");
+    const shown = new Set(
+      this.board.cards.flatMap((card) => (card.kind === "question" ? [card.questionId] : [])),
+    );
+    const questions = [...shown]
+      .flatMap((id) => {
+        const question = this.questions.get(id);
+        const ownerId = this.collections.find(
+          (each) => each.id === question?.collectionId,
+        )?.personalOwnerId;
+        if (!question || !ownerId) return [];
+        return [
+          {
+            id: question.id,
+            name: question.name,
+            revision: question.revision,
+            owner: { id: ownerId, name: nameOf(ownerId) },
+            offered: ownerId === me,
+            ownerCanOpen: ownerId === me || this.opens(ownerId, to),
+            allowed: refusal === null && question.actions.move,
+          },
+        ];
+      })
+      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    const boardOwner = this.collections.find(
+      (each) => each.id === this.board.collectionId,
+    )?.personalOwnerId;
+    return ok({
+      allowed: refusal === null,
+      refusal,
+      destination: {
+        id: to,
+        theirOwn: node !== undefined && node.personalOwnerId === me,
+        audience: node ? node.audience : null,
+      },
+      data: node ? (this.dataSeen.get(to) ?? null) : null,
+      owner:
+        boardOwner && boardOwner !== me
+          ? { id: boardOwner, name: nameOf(boardOwner), canOpen: this.opens(boardOwner, to) }
+          : null,
+      questions,
+    });
   }
 
   private route(method: string, url: URL, route: string, body: Record<string, unknown>): Answer {
@@ -601,6 +678,9 @@ export class FakeDashboardApi {
         ),
       };
       return ok(moved);
+    }
+    if (route === `GET /api/v1/dashboards/${DASHBOARD_ID}/move-preview`) {
+      return this.previewMove(url.searchParams.get("to") ?? "");
     }
     if (route === `POST /api/v1/dashboards/${DASHBOARD_ID}/move`) {
       if (body.revision !== this.board.revision) {

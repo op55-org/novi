@@ -28,6 +28,7 @@ import {
 } from "../../ui/index.ts";
 import { CollectionPicker } from "./CollectionPicker.tsx";
 import { collectionParam } from "./items.tsx";
+import { losesWords, useMovePreview } from "./preview.ts";
 
 /** Marks everything that lists content as stale, after something was made, moved, renamed, or trashed. */
 export function invalidateContent(queryClient: QueryClient): Promise<void> {
@@ -462,6 +463,9 @@ export function MoveDialog({
 
   // Where it is now is no choice, but it opens: what it holds may be.
   const here = item.collectionId;
+  // The server's account of the move chosen: why it may not be made, and whose items it is taken from.
+  const account = useMovePreview(item.type, item.id, target, open).data;
+  const refused = account?.allowed === false;
 
   return (
     <SavingDialog
@@ -513,12 +517,29 @@ export function MoveDialog({
             noneText={t("No other collection you can add to.")}
           />
         </Field>
+        {account && target !== null ? (
+          <>
+            {account.refusal !== null ? (
+              <p className="app-share__line" role="alert">
+                {account.refusal}
+              </p>
+            ) : null}
+            {account.owner !== null && !account.owner.canOpen ? (
+              <p className="app-share__line">{losesWords(account.owner)}</p>
+            ) : null}
+          </>
+        ) : null}
         <DialogError error={move.error ? withWhoCanChange(move.error) : null} />
         <DialogFooter>
           <Button disabled={move.busy} onClick={close}>
             {t("Cancel")}
           </Button>
-          <Button type="submit" variant="primary" loading={move.busy} disabled={target === null}>
+          <Button
+            type="submit"
+            variant="primary"
+            loading={move.busy}
+            disabled={target === null || refused}
+          >
             {t("Move")}
           </Button>
         </DialogFooter>

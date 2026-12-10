@@ -1,9 +1,10 @@
-import { type CollectionAudience, type CollectionNode, collectionRoutes } from "@novi/core";
+import type { CollectionNode, DataAudience, Me, MovePreview } from "@novi/core";
+import { collectionRoutes } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useState } from "react";
 import { apiQuery, useMe } from "../../api/index.ts";
 import { type Conflict, SavingDialog, useSubmit } from "../../app/saving.tsx";
-import { locale, t } from "../../i18n/index.ts";
+import { t } from "../../i18n/index.ts";
 import {
   Button,
   Checkbox,
@@ -13,25 +14,24 @@ import {
   SkeletonText,
   TextField,
 } from "../../ui/index.ts";
-import { audienceSubject, isShared } from "./audience.ts";
+import { isShared, readersSentence, seeingWords } from "./audience.ts";
 import { CollectionPicker, type PickedCollection } from "./CollectionPicker.tsx";
 import { invalidateContent, withWhoCanChange } from "./dialogs.tsx";
 import { collectionName } from "./items.tsx";
+import { losesWords, type Movable, useMovePreview } from "./preview.ts";
 
-/** A question on a dashboard that the dashboard's readers could not open where it is. */
-export interface LeftBehind {
+/** A question moved with a dashboard, at the revision the server's account read it at. */
+export interface MovedAlong {
   id: string;
-  name: string;
-  /** The revision it was read at, which moving it sends. */
   revision: number;
-  /** Whether the person may move it, as the server says. */
-  canMove: boolean;
 }
 
 export interface ShareDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   kind: "question" | "dashboard";
+  /** Its id, for the server's account of who can open it where it is and where it would go. */
+  id: string;
   name: string;
   /** The collection it is in now. */
   collectionId: string;
@@ -40,38 +40,36 @@ export interface ShareDialogProps {
   /** Whether the person may move it (its `actions.move`). */
   canMove: boolean;
   /**
-   * For a dashboard: its questions that people who can open what is in a
-   * collection of audience `readers` could not open where they are; null
-   * while that is being read.
+   * Moves it to `to`, with a dashboard's questions in `along` (to `to`
+   * too), in one request. With `to` its own collection, moves only those.
    */
-  leftBehind?: (readers: CollectionAudience) => readonly LeftBehind[] | null;
-  /**
-   * Moves it to `to`, the questions in `along` first (to `to` too), through
-   * the routes Move uses. With `to` its own collection, moves only those.
-   */
-  move: (to: string, along: readonly LeftBehind[]) => Promise<unknown>;
+  move: (to: string, along: readonly MovedAlong[]) => Promise<unknown>;
   /** Someone else saved it first while it was being moved: the choice takes the dialog's place. */
   conflict?: Conflict | null;
 }
 
 /**
- * Share: who can open it now, in one sentence; its link to copy; and,
- * where only its owner can open it, the act that changes that: moving it
- * to a collection others can open, chosen here. A dashboard's questions
- * that its new readers could not open are named and move with it, in the
- * same act. Sharing never changes a grant: it moves things between
- * collections the person may add to, through the routes Move uses. Where
- * there is none, it says whom to ask.
+ * Share: who can open it now, and, where some of them cannot see its data,
+ * who can, in one sentence; its link to copy; and, where only its owner
+ * can open it, the act that changes that: moving it to a collection others
+ * can open, chosen here. All of it is the server's account of a move
+ * (`useMovePreview`): of where it is, and of where it would go, which says
+ * whether the move may be made, who could see its data there, whose items
+ * it is in, and for a dashboard its questions in someone's own items, each
+ * offered checked only where it is the person's own and said to be lost
+ * by its owner where they could not open the destination. They move with
+ * it in the same request. Sharing never changes a grant. Where there is no
+ * shared collection the person may add to, it says whom to ask.
  */
 export function ShareDialog({
   open,
   onOpenChange,
   kind,
+  id,
   name,
   collectionId,
   path,
   canMove,
-  leftBehind,
   move: sendMove,
   conflict = null,
 }: ShareDialogProps) {
@@ -87,13 +85,16 @@ export function ShareDialog({
   });
   const tree = useQuery({ ...apiQuery(collectionRoutes.tree), enabled: open });
   const [target, setTarget] = useState<PickedCollection | null>(null);
-  const [unchecked, setUnchecked] = useState<ReadonlySet<string>>(new Set());
+  // The person's own choices of the questions to move along; the rest are as the server offers them.
+  const [chosen, setChosen] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [copied, setCopied] = useState<"copied" | "failed" | null>(null);
+  const atHere = useMovePreview(kind, id, here, open);
+  const atTarget = useMovePreview(kind, id, target?.id ?? null, open);
 
   useEffect(() => {
     if (open) {
       setTarget(null);
-      setUnchecked(new Set());
+      setChosen(new Map());
       setCopied(null);
     } else setMovedTo(null);
   }, [open]);
@@ -118,11 +119,13 @@ export function ShareDialog({
 
   const audience = place.data?.audience;
   const shared = audience !== undefined && isShared(audience);
-  // Who would read it: where it is, once shared; where it would go, while it is only its owner's.
-  const readers = shared ? audience : target?.audience;
-  const behind = readers && leftBehind ? leftBehind(readers) : [];
-  const along = (behind ?? []).filter((each) => each.canMove && !unchecked.has(each.id));
-  const stuck = (behind ?? []).filter((each) => !each.canMove);
+  // The account whose questions are offered: where it would go, while only its owner can open it;
+  // where it is, once shared, for its questions its readers cannot open.
+  const account = shared ? atHere.data : target ? atTarget.data : undefined;
+  const listed = account?.questions ?? [];
+  const takes = (question: MovePreview["questions"][number]) =>
+    question.allowed && (chosen.get(question.id) ?? question.offered);
+  const along = listed.filter(takes).map(({ id, revision }) => ({ id, revision }));
 
   const send = (to: string) =>
     move.run(
@@ -135,17 +138,17 @@ export function ShareDialog({
         done: (where) => {
           setMovedTo(where);
           setTarget(null);
-          setUnchecked(new Set());
+          setChosen(new Map());
         },
       },
     );
 
+  // Who can open it where it is, with its data where some of them cannot see it; the
+  // collection's audience alone where the server's account could not be read.
   const sentence =
-    place.data === undefined ? null : (
+    place.data === undefined || (atHere.isPending && !atHere.isError) ? null : (
       <p className="app-share__who" role="status">
-        {kind === "dashboard"
-          ? t("{who} can open this dashboard.", { who: audienceSubject(place.data, me) })
-          : t("{who} can open this question.", { who: audienceSubject(place.data, me) })}
+        {readersSentence(kind, place.data, atHere.data?.data ?? null, me)}
       </p>
     );
 
@@ -165,22 +168,30 @@ export function ShareDialog({
         </p>
       );
     } else if (tree.data !== undefined) {
+      const there = target ? atTarget.data : undefined;
       act = (
-        <Field label={t("Move it to")}>
-          <CollectionPicker
-            value={target?.id ?? null}
-            onValueChange={(_id, picked) => setTarget(picked)}
-            choosable={(node: CollectionNode) =>
-              node.canEdit && node.id !== here && isShared(node.audience)
-            }
-            noneText={t("No shared collection you can add to.")}
-          />
-        </Field>
+        <>
+          <Field label={t("Move it to")}>
+            <CollectionPicker
+              value={target?.id ?? null}
+              onValueChange={(_id, picked) => setTarget(picked)}
+              choosable={(node: CollectionNode) =>
+                node.canEdit && node.id !== here && isShared(node.audience)
+              }
+              noneText={t("No shared collection you can add to.")}
+            />
+          </Field>
+          {there ? <ThereLines kind={kind} account={there} me={me} /> : null}
+        </>
       );
       primary = (
         <Button
           variant="primary"
-          disabled={target === null || behind === null}
+          disabled={
+            target === null ||
+            (atTarget.isPending && !atTarget.isError) ||
+            atTarget.data?.allowed === false
+          }
           loading={move.busy}
           onClick={() => (target ? void send(target.id) : undefined)}
         >
@@ -196,7 +207,6 @@ export function ShareDialog({
     );
   }
 
-  const listed = (behind ?? []).filter((each) => each.canMove);
   return (
     <SavingDialog
       open={open}
@@ -209,39 +219,31 @@ export function ShareDialog({
       <div className="app-dialog-form">
         {sentence ?? <SkeletonText lines={1} />}
         {act}
-        {listed.length > 0 && readers ? (
+        {listed.length > 0 ? (
           <fieldset className="app-share__along">
             <legend>
               {shared
                 ? t("People who open it cannot see these questions:")
-                : t("These questions on it move with it:")}
+                : t("These questions on it can move with it:")}
             </legend>
             {listed.map((each) => (
               <Checkbox
                 key={each.id}
-                checked={!unchecked.has(each.id)}
+                checked={takes(each)}
+                disabled={!each.allowed}
                 onCheckedChange={(checked) =>
-                  setUnchecked((now) => {
-                    const next = new Set(now);
-                    if (checked) next.delete(each.id);
-                    else next.add(each.id);
-                    return next;
-                  })
+                  setChosen((now) => new Map(now).set(each.id, checked))
+                }
+                description={
+                  each.owner.id !== me.user.id && !each.ownerCanOpen
+                    ? losesWords(each.owner)
+                    : undefined
                 }
               >
                 {each.name}
               </Checkbox>
             ))}
           </fieldset>
-        ) : null}
-        {stuck.length > 0 && readers ? (
-          <p className="app-share__line">
-            {t("People who open it will not see {names}: you cannot move them.", {
-              names: new Intl.ListFormat(locale(), { type: "conjunction" }).format(
-                stuck.map((each) => `“${each.name}”`),
-              ),
-            })}
-          </p>
         ) : null}
         <Field label={t("Link")}>
           <TextField
@@ -273,6 +275,41 @@ export function ShareDialog({
       </div>
     </SavingDialog>
   );
+}
+
+/**
+ * What the server's account says of where it would go, under the choice:
+ * why it may not go there; who of those who could open it there could not
+ * see its data; and that the person whose items it is in would lose it.
+ * Nothing where all is well.
+ */
+function ThereLines({ kind, account, me }: { kind: Movable; account: MovePreview; me: Me }) {
+  return (
+    <>
+      {account.refusal !== null ? (
+        <p className="app-share__line" role="alert">
+          {account.refusal}
+        </p>
+      ) : null}
+      {account.data !== null ? (
+        <p className="app-share__line">{dataThereWords(kind, account.data)}</p>
+      ) : null}
+      {account.owner !== null && account.owner.id !== me.user.id && !account.owner.canOpen ? (
+        <p className="app-share__line">{losesWords(account.owner)}</p>
+      ) : null}
+    </>
+  );
+}
+
+/** Who could see a thing's data where it would go, where not all who could open it there could. */
+export function dataThereWords(kind: Movable, data: DataAudience): string {
+  const groups = seeingWords(data);
+  return kind === "dashboard"
+    ? t("There, only {groups} could see the data of {count} of its cards.", {
+        groups,
+        count: data.questions,
+      })
+    : t("There, only {groups} could see its data.", { groups });
 }
 
 /** The address of a page of the app, whole, as someone else would open it. */

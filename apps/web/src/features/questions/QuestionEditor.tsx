@@ -1254,6 +1254,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
           open={dialog === "share"}
           onOpenChange={(open) => setDialog(open ? "share" : null)}
           kind="question"
+          id={question.id}
           name={question.name}
           collectionId={question.collectionId}
           path={`/question/${question.id}`}
