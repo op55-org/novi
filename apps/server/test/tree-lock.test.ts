@@ -63,13 +63,11 @@ describe.skipIf(!hasPostgres)(`the collection tree's lock ${ON_REAL_SESSIONS}`, 
     await database?.drop();
   });
 
-  /** A collection P that Eve may edit, holding Finance team, holding Board only. */
+  /** A collection P that Eve may edit, holding Finance team, holding Board only, both Eve's. */
   async function place() {
-    const make = async (name: string, parentId: string) =>
-      (await world.admin.ok(collectionRoutes.create, { body: { name, parentId } })).id;
-    const p = await make("P", ROOT_COLLECTION_ID);
-    const finance = await make("Finance team", p);
-    const boardOnly = await make("Board only", finance);
+    const make = async (who: TestClient, name: string, parentId: string) =>
+      (await who.ok(collectionRoutes.create, { body: { name, parentId } })).id;
+    const p = await make(world.admin, "P", ROOT_COLLECTION_ID);
     const content = await world.admin.ok(permissionRoutes.content, {});
     const saved = await world.admin.ok(permissionRoutes.replaceContent, {
       body: {
@@ -81,6 +79,9 @@ describe.skipIf(!hasPostgres)(`the collection tree's lock ${ON_REAL_SESSIONS}`, 
         ],
       },
     });
+    // Eve makes what she will move, so she may make it hers.
+    const finance = await make(eve, "Finance team", p);
+    const boardOnly = await make(eve, "Board only", finance);
     const restriction = {
       revision: saved.revision,
       grants: [
