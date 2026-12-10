@@ -19,7 +19,8 @@
     "boundaries": "node scripts/check-boundaries.mjs",
     "fixtures": "node scripts/engine-fixtures.mjs",
     "fixtures:check": "node scripts/engine-fixtures.mjs --check",
-    "walkthroughs": "node scripts/walkthroughs.mjs"
+    "walkthroughs": "node scripts/walkthroughs.mjs",
+    "several-servers": "node scripts/several-servers.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",

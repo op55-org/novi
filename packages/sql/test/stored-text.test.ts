@@ -522,64 +522,67 @@ describe("text on engines with no server here", () => {
 
 describe("a foreign key stored as a UUID", () => {
   it("joins on the stored columns", async () => {
-    const on = engines.find((engine) => engine.id === "postgres");
-    if (on === undefined) return;
-    const [ada, nobody] = [UUIDS[1] as string, UUIDS[0] as string];
-    await on.create(
-      "owners",
-      [
-        ["id", "uuid"],
-        ["name", "text"],
-      ],
-      [[ada, "Ada"]],
-    );
-    await on.create(
-      "pets",
-      [
-        ["id", "integer"],
-        ["owner_id", "uuid"],
-      ],
-      [
-        [1, ada],
-        [2, nobody],
-      ],
-    );
-    const schema = SCHEMAS.postgres;
-    const owners: RelationInfo = {
-      schema,
-      name: "owners",
-      displayName: "owners",
-      columns: [
-        { ...info("id", "string", "uuid"), primaryKey: true },
-        info("name", "string", "text"),
-      ],
-    };
-    const pets: RelationInfo = {
-      schema,
-      name: "pets",
-      displayName: "pets",
-      columns: [
-        info("id", "integer", "integer"),
-        {
-          ...info("owner_id", "string", "uuid"),
-          foreignKey: { schema, table: "owners", column: "id" },
-        },
-      ],
-    };
-    const request = compileFor(
-      on.dialect,
-      [owners, pets],
-      tableQuery(schema, "pets", {
-        fields: [col("id"), col("name", { via: ["owner_id"] })],
-        orderBy: [byId],
-      }),
-    );
-    expect(request.text).toMatch(/ON t0\."owner_id" = t\d+\."id"/);
-    const result = await on.raw(request.text, request.params, request.kinds);
-    expect(result.map((row) => row.map(text))).toEqual([
-      ["1", "Ada"],
-      ["2", null],
-    ]);
+    for (const on of engines.filter((engine) => engine.id === "postgres")) {
+      const [ada, nobody] = [UUIDS[1] as string, UUIDS[0] as string];
+      await on.create(
+        "owners",
+        [
+          ["id", "uuid"],
+          ["name", "text"],
+        ],
+        [[ada, "Ada"]],
+      );
+      await on.create(
+        "pets",
+        [
+          ["id", "integer"],
+          ["owner_id", "uuid"],
+        ],
+        [
+          [1, ada],
+          [2, nobody],
+        ],
+      );
+      const schema = SCHEMAS.postgres;
+      const owners: RelationInfo = {
+        schema,
+        name: "owners",
+        displayName: "owners",
+        columns: [
+          { ...info("id", "string", "uuid"), primaryKey: true },
+          info("name", "string", "text"),
+        ],
+      };
+      const pets: RelationInfo = {
+        schema,
+        name: "pets",
+        displayName: "pets",
+        columns: [
+          info("id", "integer", "integer"),
+          {
+            ...info("owner_id", "string", "uuid"),
+            foreignKey: { schema, table: "owners", column: "id" },
+          },
+        ],
+      };
+      const request = compileFor(
+        on.dialect,
+        [owners, pets],
+        tableQuery(schema, "pets", {
+          fields: [col("id"), col("name", { via: ["owner_id"] })],
+          orderBy: [byId],
+        }),
+      );
+      expect(request.text).toMatch(/ON t0\."owner_id" = t\d+\."id"/);
+      const result = await on.raw(request.text, request.params, request.kinds);
+      expect({ engine: on.name, rows: result.map((row) => row.map(text)) }).toEqual({
+        engine: on.name,
+        rows: [
+          ["1", "Ada"],
+          ["2", null],
+        ],
+      });
+    }
   });
 });
 

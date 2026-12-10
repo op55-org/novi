@@ -318,12 +318,12 @@ async function everywhere(
   report = "UTC",
   options: { except?: ReadonlySet<EngineId> | undefined } = {},
 ): Promise<number[][]> {
-  const found: { engine: EngineId; rows: number[][] }[] = [];
+  const found: { engine: string; rows: number[][] }[] = [];
   for (const engine of engines) {
     if (options.except?.has(engine.id)) continue;
     const asked = typeof stage === "function" ? stage(engine.id) : stage;
     const rows = await rowsOn(engine, table, asked, zone, report);
-    found.push({ engine: engine.id, rows: rows.map((row) => row.map(Number)) });
+    found.push({ engine: engine.name, rows: rows.map((row) => row.map(Number)) });
   }
   const first = found[0]?.rows ?? [];
   for (const each of found) expect(each).toEqual({ engine: each.engine, rows: first });
@@ -700,10 +700,10 @@ describe("times outside the range a server converts", () => {
       const rows = await run(engine, compiled.request, compiled.decoding, settings);
       const converted = CONVERTED[engine.id] ?? [true, true, true];
       expect({
-        engine: engine.id,
+        engine: engine.name,
         rows: rows.map((row) => row.map((v) => (v === null ? null : Number(v)))),
       }).toEqual({
-        engine: engine.id,
+        engine: engine.name,
         rows: FAR.map((wall, index) => [
           index + 1,
           converted[index] ? startOf(parseTime(wall, "UTC") as number, "day", NY, 1) : null,
@@ -819,7 +819,7 @@ describe("times near the ends of the range a server converts", () => {
           ];
         });
         expect({
-          engine: engine.id,
+          engine: engine.name,
           source,
           report,
           rows: got.map((row) =>
@@ -828,7 +828,7 @@ describe("times near the ends of the range a server converts", () => {
             ),
           ),
         }).toEqual({
-          engine: engine.id,
+          engine: engine.name,
           source,
           report,
           rows: expected,

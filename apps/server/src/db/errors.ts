@@ -3,7 +3,8 @@ import { NoviError } from "@novi/core";
 /**
  * Recognizing database errors by their SQLSTATE, whichever driver raised
  * them (Drizzle wraps the driver's error in `cause`), and the one place a
- * failure of a passing moment becomes the answer a person gets.
+ * failure of a passing moment of the application database becomes the
+ * answer a person gets, for errors the application database raised.
  */
 function sqlState(error: unknown): string | undefined {
   for (let current = error, depth = 0; current && depth < 4; depth++) {
@@ -13,6 +14,30 @@ function sqlState(error: unknown): string | undefined {
     current = typeof current === "object" && "cause" in current ? current.cause : undefined;
   }
   return undefined;
+}
+
+/** Errors the application database's own pool or connections raised (`database.ts` marks them). */
+const ofApplicationDatabase = new WeakSet<object>();
+
+/**
+ * Marks `error` as raised by the application database's own pool or one of
+ * its connections; returns it. Only `database.ts` marks: what an error
+ * looks like (a SQLSTATE, a reset socket) does not say where it came from,
+ * since a data source's driver may raise the same.
+ */
+export function applicationDatabaseError<T>(error: T): T {
+  if (typeof error === "object" && error !== null) ofApplicationDatabase.add(error);
+  return error;
+}
+
+/** Whether the application database raised `error`, or an error it wraps (`applicationDatabaseError`). */
+export function isApplicationDatabaseError(error: unknown): boolean {
+  for (let current = error, depth = 0; current && depth < 5; depth++) {
+    if (typeof current !== "object") return false;
+    if (ofApplicationDatabase.has(current)) return true;
+    current = "cause" in current ? current.cause : undefined;
+  }
+  return false;
 }
 
 /** A unique constraint refused the write (`23505`). */
@@ -71,6 +96,36 @@ export function isConnectionLost(error: unknown): boolean {
 }
 
 /**
+ * node-postgres's own words when no connection could be had in time: the
+ * pool's wait for one of its connections (every one held) ran out, or a
+ * new connection did not open within its timeout. It gives them no code.
+ */
+const NO_CONNECTION =
+  /^(timeout exceeded when trying to connect|Connection terminated due to connection timeout)$/;
+
+/**
+ * No connection to the application database could be had in time: every
+ * one of the pool's was held for longer than it waits, or the database did
+ * not answer a new one. Nothing was sent, so nothing was changed.
+ */
+export function isNoConnection(error: unknown): boolean {
+  for (let current = error, depth = 0; current && depth < 4; depth++) {
+    if (typeof current !== "object") break;
+    if (current instanceof Error && NO_CONNECTION.test(current.message)) return true;
+    current = "cause" in current ? current.cause : undefined;
+  }
+  return false;
+}
+
+/**
+ * The application database could not be reached for the work: no
+ * connection could be had (`isNoConnection`), or the one it ran on was lost
+ * (`isConnectionLost`). Any other error means the database answered.
+ */
+export const isUnreachable = (error: unknown): boolean =>
+  isNoConnection(error) || isConnectionLost(error);
+
+/**
  * A transaction whose work was done and whose connection was lost as it
  * committed: the database may have committed it or not.
  */
@@ -91,12 +146,22 @@ export const BUSY_MESSAGE =
  * The answer to a request the application database could not finish for
  * a passing reason (`unavailable`, which a person's page offers to try
  * again): two transactions that met (after `transaction`'s own tries), a
- * lock wait or statement that ran out of time, or a lost connection. Null
- * for any other failure.
+ * lock wait or statement that ran out of time, no connection to be had, or
+ * a lost connection. Null for any other failure, and for any error the
+ * application database did not raise (`isApplicationDatabaseError`): one
+ * out of a data source's driver is the data source's, however it looks.
  */
 export function momentaryFailure(error: unknown): NoviError | null {
+  if (!isApplicationDatabaseError(error)) return null;
   if (isTransientConflict(error) || isWaitEnded(error)) {
     return new NoviError("unavailable", BUSY_MESSAGE, { cause: error });
+  }
+  if (isNoConnection(error)) {
+    return new NoviError(
+      "unavailable",
+      "The server could not reach its database in time: its connections were all busy, or the database did not answer. Nothing was changed. Try again in a moment.",
+      { cause: error },
+    );
   }
   if (error instanceof CommitUnknown) {
     return new NoviError(

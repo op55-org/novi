@@ -1,5 +1,6 @@
 import type { HostLookup } from "@novi/connectors";
 import {
+  emailSchema,
   type FormSpec,
   type FormValue,
   hasControlCharacters,
@@ -17,6 +18,7 @@ import {
   SignInError,
 } from "../providers.ts";
 import { classifyCompletion } from "./classify.ts";
+import { exactJsonFrom, exactPayload } from "./exact.ts";
 
 /**
  * OpenID Connect, through `openid-client`: the authorization code flow with
@@ -28,7 +30,10 @@ import { classifyCompletion } from "./classify.ts";
  * issuer, audience, expiry, nonce, and signature against the keys the
  * issuer publishes. The signature is checked although the token comes
  * straight from the token endpoint over TLS, where the specification lets
- * a client skip it. The ID token's `sub` is the subject; user information,
+ * a client skip it (`enableNonRepudiationChecks`); the library verifies
+ * against published key pairs only, so a token unsigned or signed with
+ * the client's secret is refused even from an issuer whose discovery says
+ * it signs so. The ID token's `sub` is the subject; user information,
  * where the provider has an endpoint for it, adds the claims the ID token
  * lacks, and must be about the same subject.
  */
@@ -212,7 +217,11 @@ export function createOidcProvider(options: OidcOptions = {}): RedirectProvider 
       secret === undefined || secret === "" ? undefined : { client_secret: secret },
       clientAuthentication(metadata, secret),
     );
-    config[client.customFetch] = fetcher as client.CustomFetch;
+    // User information's numbers kept as the provider wrote them, as the ID token's are.
+    config[client.customFetch] = exactJsonFrom(
+      metadata.userinfo_endpoint,
+      fetcher,
+    ) as client.CustomFetch;
     config.timeout = Math.ceil(timeoutMs / 1000);
     for (const extension of execute) extension(config);
     return config;
@@ -248,6 +257,8 @@ export function createOidcProvider(options: OidcOptions = {}): RedirectProvider 
     type: OIDC_TYPE,
     displayName: "OpenID Connect",
     form: FORM,
+    // A subject is unique at its issuer, and a pairwise one (Entra ID's) at its client too.
+    identifies: ["issuer", "clientId"],
 
     async normalize(services, value) {
       const settings = readSettings(services, value);
@@ -306,8 +317,10 @@ export function createOidcProvider(options: OidcOptions = {}): RedirectProvider 
         if (!idToken || typeof tokens.id_token !== "string") {
           throw new SignInError("invalid-response", "no-id-token");
         }
-        assertAsymmetric(tokens.id_token);
-        const claims: Record<string, Json> = { ...(idToken as Record<string, Json>) };
+        // The token's own bytes, verified above, read again with their numbers exact.
+        const claims: Record<string, Json> = exactPayload(tokens.id_token) ?? {
+          ...(idToken as Record<string, Json>),
+        };
         const metadata = config.serverMetadata();
         if (metadata.userinfo_endpoint && typeof tokens.access_token === "string") {
           const info = await client.fetchUserInfo(config, tokens.access_token, idToken.sub);
@@ -324,22 +337,14 @@ export function createOidcProvider(options: OidcOptions = {}): RedirectProvider 
 }
 
 /**
- * Refuses an ID token that is not signed with a key pair: `none`, or a
- * secret shared with the client (`HS256`), which would let anyone holding
- * the client's secret make one.
+ * What `email_verified` says: `true` (or the text "true", as some providers
+ * write it), `false` (or "false"), or nothing. Anything else ("TRUE", 1, a
+ * list) is not a yes: it counts as `false`, so a provider's rules cannot
+ * vouch over it either.
  */
-function assertAsymmetric(token: string): void {
-  const [header] = token.split(".");
-  let alg: unknown;
-  try {
-    alg = (JSON.parse(Buffer.from(header ?? "", "base64url").toString("utf8")) as { alg?: unknown })
-      .alg;
-  } catch {
-    throw new SignInError("invalid-response", "malformed");
-  }
-  if (typeof alg !== "string" || alg === "none" || alg.startsWith("HS")) {
-    throw new SignInError("invalid-response", "unsigned");
-  }
+function verifiedClaim(value: Json | undefined): boolean | null {
+  if (value === undefined || value === null) return null;
+  return value === true || value === "true";
 }
 
 /** Who the claims say signed in. */
@@ -348,19 +353,13 @@ function identityOf(claims: Record<string, Json>): ExternalIdentity {
   if (typeof subject !== "string" || subject === "" || subject.length > 255) {
     throw new SignInError("invalid-response", "malformed");
   }
-  const emailClaim = claims.email;
-  const email =
-    typeof emailClaim === "string" &&
-    /^[^\s@]+@[^\s@]+$/.test(emailClaim.trim()) &&
-    emailClaim.length <= 254
-      ? emailClaim.trim().toLowerCase()
-      : null;
-  // Some providers write the claim as text.
-  const verified = claims.email_verified === true || claims.email_verified === "true";
+  // Held to the schema an invitation's address is, and normalized as it is.
+  const parsed = emailSchema.safeParse(claims.email);
+  const email = parsed.success ? parsed.data : null;
   return {
     subject,
     email,
-    emailVerified: email !== null && verified,
+    emailVerified: email === null ? null : verifiedClaim(claims.email_verified),
     name: nameOf(claims),
     claims,
   };

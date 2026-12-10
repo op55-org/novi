@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import {
   type DuckDBConnection,
@@ -28,17 +29,19 @@ import { onPostgres, POSTGRES_SETTINGS, STAND_INS } from "./redshift-stand-ins.t
 
 /**
  * The engines tests run compiled SQL on: SQLite (`node:sqlite`), DuckDB, and
- * PostgreSQL through PGlite, embedded, ClickHouse, a real server started
- * for the run (`scripts/clickhouse-test-server.mjs`) when its binary is here,
- * and Redshift: a real cluster when `NOVI_TEST_REDSHIFT_URL` names one, or
- * else PGlite with stand-ins for Redshift's functions
- * (`redshift-stand-ins.ts`), MariaDB, a real server started for the run
- * (`scripts/mariadb-test-server.mjs`) when an installation is here, and
- * MySQL when `NOVI_TEST_MYSQL_URL` names a server, and InfluxDB 3, a real
- * server started for the run (`scripts/influxdb-test-server.mjs`) when its
- * binary is here. Each holds the fixture tables. Results are decoded the way a driver and
- * the result normalizer would, from the decoding the compiler returns, so
- * engines can be compared value by value.
+ * PostgreSQL through PGlite, embedded; PostgreSQL again on a real server
+ * started for the run (`scripts/postgres-test-server.mjs`) when its programs
+ * are here, or the one `NOVI_TEST_POSTGRES_URL` names; ClickHouse, a real
+ * server started for the run (`scripts/clickhouse-test-server.mjs`) when its
+ * binary is here; Redshift: a real cluster when `NOVI_TEST_REDSHIFT_URL`
+ * names one, or else PGlite with stand-ins for Redshift's functions
+ * (`redshift-stand-ins.ts`); MariaDB, a real server started for the run
+ * (`scripts/mariadb-test-server.mjs`) when an installation is here; MySQL
+ * when `NOVI_TEST_MYSQL_URL` names a server; and InfluxDB 3, a real server
+ * started for the run (`scripts/influxdb-test-server.mjs`) when its binary
+ * is here. Each holds the fixture tables. Results are decoded the way a
+ * driver and the result normalizer would, from the decoding the compiler
+ * returns, so engines can be compared value by value.
  *
  * A new engine is one more `open` function here, its types in `fixtures.ts`,
  * and its dialect in `dialects.ts`.
@@ -48,6 +51,11 @@ export type Value = string | number | boolean | null;
 
 export interface Engine {
   id: EngineId;
+  /**
+   * How a failure names it: its id, or more where two engines share one
+   * (PostgreSQL on PGlite and on a server answer to the same expectations).
+   */
+  name: string;
   dialect: Dialect;
   /**
    * Whether another engine runs this one's statements, with stand-ins for
@@ -113,6 +121,7 @@ async function openSqlite(): Promise<Engine> {
   }
   return {
     id: "sqlite",
+    name: "sqlite",
     dialect: sqlite,
     standIn: false,
     async raw(text, params, kinds) {
@@ -172,6 +181,7 @@ async function openDuckdb(): Promise<Engine> {
   }
   return {
     id: "duckdb",
+    name: "duckdb",
     dialect: duckdb,
     standIn: false,
     async create(table, columns, rows) {
@@ -228,6 +238,7 @@ async function openPostgres(): Promise<Engine> {
   }
   return {
     id: "postgres",
+    name: "postgres",
     dialect: postgres,
     standIn: false,
     async create(table, columns, rows) {
@@ -247,6 +258,111 @@ async function openPostgres(): Promise<Engine> {
     },
     async close() {
       await pg.close();
+    },
+  };
+}
+
+let postgresNoted = false;
+
+/**
+ * What the PostgreSQL driver sets in every session it runs a statement in
+ * (`packages/connectors`, `drivers/postgres/driver.ts`).
+ */
+const POSTGRES_SESSION = [
+  "SET TimeZone = 'UTC'",
+  "SET DateStyle = 'ISO, YMD'",
+  "SET IntervalStyle = 'postgres'",
+  "SET extra_float_digits = 3",
+  "SET bytea_output = 'hex'",
+];
+
+/**
+ * PostgreSQL on a real server: the one started for the run, or the one
+ * `NOVI_TEST_POSTGRES_URL` names; null without one (the reason is printed
+ * once). Each test process has a database of its own there, dropped when it
+ * closes, so files running side by side never meet, and statements run as
+ * the driver runs them: in its session settings, read by its parsers. It is
+ * the PostgreSQL engine, held to the same expectations as PGlite: where the
+ * two answer differently, the test fails.
+ *
+ * Its database orders text by code point and maps case by Unicode's simple
+ * mappings (PostgreSQL 17's built-in `C.UTF-8`), as PGlite does. Novi does
+ * not override either on PostgreSQL: on a database of another locale, text
+ * orders by that locale's collation and case follows its character tables
+ * (`docs/architecture.md`), so the expectations shared with the other
+ * engines would not hold there. Before 17 the server's default is kept.
+ */
+async function openPostgresServer(): Promise<Engine | null> {
+  const started = inject("postgres");
+  if (started.url === null) {
+    if (!postgresNoted) console.warn(started.reason);
+    postgresNoted = true;
+    return null;
+  }
+  const admin = new pg.Client({ connectionString: started.url });
+  await admin.connect();
+  // Letters and digits only; quoted as an identifier all the same.
+  const database = `novi_test_${process.pid}_${randomBytes(4).toString("hex")}`;
+  try {
+    const version = Number(
+      (await admin.query("show server_version_num")).rows[0]?.server_version_num,
+    );
+    await admin.query(
+      version >= 170000
+        ? `CREATE DATABASE ${quote(database)} TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER builtin BUILTIN_LOCALE 'C.UTF-8'`
+        : `CREATE DATABASE ${quote(database)}`,
+    );
+  } catch (error) {
+    await admin.end();
+    throw error;
+  }
+  const url = new URL(started.url);
+  url.pathname = `/${database}`;
+  const client = new pg.Client({ connectionString: url.toString() });
+  await client.connect();
+  for (const statement of POSTGRES_SESSION) await client.query(statement);
+  const types: pg.CustomTypesConfig = {
+    getTypeParser: ((oid: number) =>
+      parsers[oid] ?? pg.types.getTypeParser(oid)) as pg.CustomTypesConfig["getTypeParser"],
+  };
+  const query = async (text: string, values: readonly unknown[]) =>
+    (await client.query<unknown[]>({ text, values: [...values], rowMode: "array", types })).rows;
+  const create = async (
+    table: string,
+    columns: [string, string][],
+    rows: readonly SqlParam[][],
+  ) => {
+    const name = tableName("postgres", table);
+    await query(
+      `CREATE TABLE ${name} (${columns.map(([c, t]) => `${quote(c)} ${t}`).join(", ")})`,
+      [],
+    );
+    if (rows.length === 0) return;
+    // One statement for all rows: each is a round trip to the server.
+    const tuples = rows.map(
+      (_, row) =>
+        `(${columns.map(([, t], index) => `CAST($${row * columns.length + index + 1} AS ${t})`).join(", ")})`,
+    );
+    await query(`INSERT INTO ${name} VALUES ${tuples.join(", ")}`, rows.flat());
+  };
+  for (const table of TABLES) {
+    await create(
+      table.name,
+      table.columns.map((column) => [column.name, column.sql.postgres]),
+      table.rows as SqlParam[][],
+    );
+  }
+  return {
+    id: "postgres",
+    name: "postgres (server)",
+    dialect: postgres,
+    standIn: false,
+    create,
+    raw: (text, params) => query(text, params),
+    async close() {
+      await client.end();
+      await admin.query(`DROP DATABASE IF EXISTS ${quote(database)} WITH (FORCE)`);
+      await admin.end();
     },
   };
 }
@@ -379,6 +495,7 @@ async function openClickhouse(): Promise<Engine | null> {
   }
   return {
     id: "clickhouse",
+    name: "clickhouse",
     dialect: clickhouse,
     standIn: false,
     create,
@@ -464,6 +581,7 @@ async function openMysqlFamily(
   }
   return {
     id,
+    name: id,
     dialect,
     standIn: false,
     create,
@@ -616,6 +734,7 @@ async function openRedshift(): Promise<Engine> {
   }
   return {
     id: "redshift",
+    name: "redshift",
     dialect: redshift,
     standIn: url === undefined,
     create,
@@ -800,6 +919,7 @@ export async function openInfluxdb(): Promise<Engine | null> {
   }
   return {
     id: "influxdb",
+    name: "influxdb",
     dialect: {
       ...influxdb,
       quoteIdentifier: (name) =>
@@ -833,15 +953,16 @@ export async function openInfluxdb(): Promise<Engine | null> {
 }
 
 /**
- * Opens every engine with the fixture data: the embedded ones, ClickHouse,
- * MariaDB, and InfluxDB when they are here, Redshift, and MySQL when a
- * server is named.
+ * Opens every engine with the fixture data: the embedded ones, PostgreSQL's
+ * server, ClickHouse, MariaDB, and InfluxDB when they are here, Redshift,
+ * and MySQL when a server is named.
  */
 export async function openEngines(): Promise<Engine[]> {
   const engines = await Promise.all([
     openSqlite(),
     openDuckdb(),
     openPostgres(),
+    openPostgresServer(),
     openClickhouse(),
     openRedshift(),
     openMariadb(),
@@ -914,6 +1035,18 @@ export const tidy = (rows: Value[][]): Value[][] =>
 
 declare module "vitest" {
   export interface ProvidedContext {
+    /**
+     * The PostgreSQL server of the run (`scripts/postgres-test-server.mjs`):
+     * the one `NOVI_TEST_POSTGRES_URL` names, or one started for the run;
+     * or why there is none.
+     */
+    postgres: {
+      url: string | null;
+      ca: string | null;
+      version: string | null;
+      locale: string | null;
+      reason: string | null;
+    };
     /** The ClickHouse server of the run (`scripts/clickhouse-test-server.mjs`), or why there is none. */
     clickhouse: { url: string | null; reason: string | null };
     /** The MariaDB server of the run (`scripts/mariadb-test-server.mjs`), or why there is none. */

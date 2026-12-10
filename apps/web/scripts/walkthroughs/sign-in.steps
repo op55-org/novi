@@ -67,6 +67,12 @@
   click=role=button[name="Sign out"]
   expect=role=button[name="Continue with Acme ID"]
   shot=10-sign-in
+# A refusal by the provider's rules says the same whether or not an account
+# has the address. The page is opened as the callback sends a refused person
+# to it, naming the provider.
+  eval=fetch("/api/v1/auth/status").then((r) => r.json()).then((s) => { const p = s.methods.find((m) => m.shape === "redirect"); setTimeout(() => location.assign(`/auth/sign-in?failed=not-admitted&provider=${p.id}`)); })
+  expect=role=alert >> text=Acme ID signed you in, but that does not give you an account here.
+  shot=10a-refused
   click=role=button[name="Continue with Acme ID"]
   expect=text=Sign in to the test provider
   click=role=link[name="Bo Ode"]
@@ -133,3 +139,29 @@
   click=label:has-text("Require single sign-on")
   click=role=alertdialog >> role=button[name="Stop requiring it"]
   expect-none=text=1 person cannot sign in
+
+# Turning the provider off, or deleting it, says first what it does now:
+# who is signed out (Ada herself, who came back through it), what
+# memberships go and in which groups. Both are cancelled here.
+/admin/sign-in
+  click=role=link[name="Acme ID"]
+  click=role=button[name="Turn off"]
+  expect=role=alertdialog >> text=You are signed in through it, so you are signed out.
+  shot=18-turn-off
+  click=role=alertdialog >> role=button[name="Cancel"]
+  click=role=button[name="More"]
+  click=role=menuitem[name="Delete provider"]
+  expect=role=alertdialog >> text=/in Sales\. .*This cannot be undone\./
+  shot=19-delete
+  click=role=alertdialog >> role=button[name="Cancel"]
+
+# Someone who signs in through it, on their page: Disconnect asks first,
+# saying what goes. Cancelled here.
+/admin/people
+  click=role=link[name="Bo Ode"]
+  expect=text=Signs in with Acme ID
+  click=role=button[name="More"]
+  click=role=menuitem[name="Disconnect from Acme ID"]
+  expect=role=alertdialog[name="Disconnect Bo Ode from Acme ID?"]
+  shot=20-disconnect
+  click=role=alertdialog >> role=button[name="Cancel"]

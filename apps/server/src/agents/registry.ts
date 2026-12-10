@@ -12,6 +12,7 @@ import { z } from "zod";
 import { type AccessChecker, accessFor } from "../access/checker.ts";
 import { callingTool, type Invocation } from "../identity/invocation.ts";
 import type { UserSubject } from "../identity/subject.ts";
+import { inOwnWords, isInOwnWords } from "../pipeline/words.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, RequestInfo, Services } from "../services.ts";
 import { NO_USAGE, takeCall, type Usage } from "./budgets.ts";
@@ -140,22 +141,18 @@ export function createToolRegistry(tools: readonly AnyTool[] = []): ToolRegistry
 // ---------------------------------------------------------------------------
 
 /**
- * Errors whose message is Novi's own words with nothing anyone else wrote
- * in it (the registry's and the tools' own refusals): sent as they are.
- * Any other error's message may name things people or databases named, so
- * it goes in `data.reason` and the refusal says it in Novi's words.
+ * A refusal in Novi's own words alone: nothing in `message` was written by
+ * anyone else, so it is sent as it is (`inOwnWords`; the pipeline marks its
+ * words when its server stops the same way). Any other error's message may
+ * name things people or databases named, so it goes in `data.reason` and
+ * the refusal says it in Novi's words.
  */
-const ownWords = new WeakSet<NoviError>();
-
-/** A refusal in Novi's own words alone: nothing in `message` was written by anyone else. */
 export function refuse(
   code: ErrorCode,
   message: string,
   details?: Record<string, Json>,
 ): NoviError {
-  const error = new NoviError(code, message, details ? { details } : undefined);
-  ownWords.add(error);
-  return error;
+  return inOwnWords(new NoviError(code, message, details ? { details } : undefined));
 }
 
 /** Novi's words for each code, when a refusal's own message may hold what others wrote. */
@@ -197,7 +194,7 @@ const diagnosticSchema = z.object({
  */
 export function refusalOf(error: NoviError, results: AgentResultKind): ToolRefusal {
   const retry = error.details?.retryAfterSeconds;
-  const own = ownWords.has(error);
+  const own = isInOwnWords(error);
   const problems = z.array(diagnosticSchema).safeParse(error.details?.diagnostics);
   const issues = z.array(diagnosticSchema).safeParse(error.details?.issues);
   const listed = [

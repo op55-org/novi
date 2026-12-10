@@ -16,6 +16,7 @@ import {
 import { type Dialect, postgres } from "@novi/sql";
 import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
 import pg from "pg";
+import { inject } from "vitest";
 import { createApp, type NoviApp } from "../../src/app.ts";
 import { loadConfig } from "../../src/config.ts";
 import {
@@ -26,6 +27,7 @@ import {
 } from "../../src/db/database.ts";
 import * as schema from "../../src/db/schema.ts";
 import { noSignals, type SignalChannel, type Signals } from "../../src/db/signals.ts";
+import type { EngineDefinition } from "../../src/engines.ts";
 import { ensureSetupLink } from "../../src/identity/accounts.ts";
 import type { ClusterTiming } from "../../src/jobs/servers.ts";
 import type { RunLimits } from "../../src/pipeline/limits.ts";
@@ -46,7 +48,7 @@ import { AdvisoryLocks, ServerStage, type Stage } from "./stage.ts";
  * | Database | Each server reaches it through | Signals |
  * | --- | --- | --- |
  * | `pglite` (the default) | A handle of its own on one PGlite, which `kill` cuts | A bus in the process (`bus`), or none (`none`) |
- * | `postgres` | Its own pools on a database made for the cluster on the PostgreSQL server at `NOVI_TEST_POSTGRES_URL` | `LISTEN` and `NOTIFY` |
+ * | `postgres` | Its own pools on a database made for the cluster on the PostgreSQL server of the run (`POSTGRES_URL`) | `LISTEN` and `NOTIFY` |
  *
  * PGlite runs one statement at a time, and a transaction excludes every
  * other statement of every server, a stricter order than PostgreSQL's;
@@ -67,8 +69,38 @@ import { AdvisoryLocks, ServerStage, type Stage } from "./stage.ts";
  * | emea, apac | `query` on `orders`, limited to their `region` |
  */
 
-/** The PostgreSQL server the cluster tests may also run on; null when none is named. */
-export const POSTGRES_URL: string | null = process.env.NOVI_TEST_POSTGRES_URL ?? null;
+declare module "vitest" {
+  export interface ProvidedContext {
+    /**
+     * The PostgreSQL server of the run (`scripts/postgres-test-server.mjs`):
+     * the one `NOVI_TEST_POSTGRES_URL` names, or one started for the run;
+     * or why there is none.
+     */
+    postgres: {
+      url: string | null;
+      ca: string | null;
+      version: string | null;
+      locale: string | null;
+      reason: string | null;
+    };
+  }
+}
+
+const provided = inject("postgres");
+
+/**
+ * The PostgreSQL server the cluster tests also run on, an administrator's
+ * address on it: the server started for the run, or the one
+ * `NOVI_TEST_POSTGRES_URL` names. Null without either; the reason is printed.
+ */
+export const POSTGRES_URL: string | null = provided.url;
+if (POSTGRES_URL === null) console.warn(provided.reason);
+
+/** The title of a block of tests on the PostgreSQL server, saying when it is skipped. */
+export const ON_POSTGRES =
+  POSTGRES_URL === null
+    ? "on a PostgreSQL server (skipped: none could be started; docs/running.md says how to get one)"
+    : "on a PostgreSQL server";
 
 /** The databases the cluster tests run on here: PGlite, and PostgreSQL when a server is named. */
 export const CLUSTER_DATABASES: readonly ClusterDatabaseKind[] =
@@ -83,6 +115,8 @@ export interface ClusterServer {
   name: string | null;
   /** What holds its statements (PGlite only). */
   stage: Stage;
+  /** Its signals to the others, and theirs to it. */
+  signals: Signals;
   logs: ReturnType<typeof memoryLogger>;
   /** Whether it was killed or retired: it no longer reaches the database. */
   dead: boolean;
@@ -259,13 +293,31 @@ const noStage: Stage = {
   },
 };
 
-/** A database of its own on the PostgreSQL server at `url`, dropped when the cluster stops. */
-async function postgresDatabase(url: string): Promise<ClusterDatabase> {
+/**
+ * A database of its own on the PostgreSQL server at `url`, dropped when the
+ * cluster stops. Servers listen for each other's signals unless `signals` is
+ * `none`: then they only poll, as behind a pooler that does not let
+ * `LISTEN` through.
+ */
+async function postgresDatabase(
+  url: string,
+  signals?: "bus" | "none",
+  defaultIsolation?: ClusterOptions["defaultIsolation"],
+): Promise<ClusterDatabase> {
   const admin = new pg.Client({ connectionString: url });
   await admin.connect();
   const name = `novi_test_${randomBytes(6).toString("hex")}`;
   // The name is made here of letters and digits; quoted as an identifier all the same.
   await admin.query(`create database "${name}"`);
+  if (defaultIsolation !== undefined) {
+    // One of three fixed words, checked here: a setting's value cannot be a bound parameter.
+    if (!["read committed", "repeatable read", "serializable"].includes(defaultIsolation)) {
+      throw new Error("Not an isolation level.");
+    }
+    await admin.query(
+      `alter database "${name}" set default_transaction_isolation = '${defaultIsolation}'`,
+    );
+  }
   const target = new URL(url);
   target.pathname = `/${name}`;
   const own = await openPostgresDatabase(target.toString(), { poolSize: 2, name: `${name}-test` });
@@ -287,18 +339,18 @@ async function postgresDatabase(url: string): Promise<ClusterDatabase> {
         logger,
         name: serverName,
       });
-      const signals = database.signals(logger);
+      const listening = signals === "none" ? noSignals : database.signals(logger);
       let closed = false;
       const close = async () => {
         if (closed) return;
         closed = true;
-        await signals.close();
+        await listening.close();
         await database.close();
       };
       return {
         database,
         name: serverName,
-        signals,
+        signals: listening,
         stage: noStage,
         async cut() {
           await terminate(serverName);
@@ -360,17 +412,29 @@ export interface ClusterOptions {
    * other statement; `interleaved`, as under read committed (`stage.ts`).
    */
   transactions?: "serial" | "interleaved";
+  /**
+   * On PostgreSQL: the database's `default_transaction_isolation`, for every
+   * server's sessions; the server's own default unless given.
+   */
+  defaultIsolation?: "read committed" | "repeatable read" | "serializable";
   /** The data source's statement limit. */
   statementLimit: number;
   delayMs?: number;
   timing?: Partial<ClusterTiming>;
   runLimits?: Partial<RunLimits>;
-  /** `bus`: signals reach every server, as `LISTEN` would; `none`: servers only poll. */
+  /**
+   * `bus`: signals reach every server, as `LISTEN` would; `none`: servers
+   * only poll. On PostgreSQL servers listen unless this is `none`.
+   */
   signals?: "bus" | "none";
   /** Seconds the source caches results; none when absent. */
   cacheTtlSeconds?: number;
   /** How the source's statements are written: PostgreSQL's dialect unless given. */
   dialect?: Dialect;
+  /** Engines every server offers beside the counting one. */
+  engines?: readonly EngineDefinition[];
+  /** Settings every server reads from its environment, beside the cluster's own. */
+  env?: Record<string, string>;
 }
 
 /** Signals delivered in this process to every server, as PostgreSQL's would be. */
@@ -407,14 +471,15 @@ export const FAST_TIMING: ClusterTiming = {
 export async function startCluster(options: ClusterOptions): Promise<Cluster> {
   const kind = options.database ?? "pglite";
   if (kind === "postgres" && POSTGRES_URL === null) {
-    throw new Error("Name a PostgreSQL server in NOVI_TEST_POSTGRES_URL to run the cluster there.");
+    throw new Error(provided.reason ?? "No PostgreSQL server for the cluster.");
   }
   const shared =
     kind === "postgres"
-      ? await postgresDatabase(POSTGRES_URL as string)
+      ? await postgresDatabase(POSTGRES_URL as string, options.signals, options.defaultIsolation)
       : await pgliteDatabase(options.signals ?? "none", options.transactions ?? "serial");
   await shared.migrate();
   const config = loadConfig({
+    ...options.env,
     NOVI_SITE_URL: ORIGIN,
     NOVI_DATABASE_URL: "postgres://novi@db.internal/novi",
     NOVI_SECRET_KEY: TEST_KEY.toString("base64"),
@@ -432,7 +497,10 @@ export async function startCluster(options: ClusterOptions): Promise<Cluster> {
       config,
       db: database.db,
       ready: database.ready,
-      engines: [{ driver: createCountingDriver(source), dialect: options.dialect ?? postgres }],
+      engines: [
+        { driver: createCountingDriver(source), dialect: options.dialect ?? postgres },
+        ...(options.engines ?? []),
+      ],
       connectContext: permissiveContext,
       logger: logs,
       secrets: createSecretBox([TEST_KEY]),
@@ -446,7 +514,15 @@ export async function startCluster(options: ClusterOptions): Promise<Cluster> {
       ...(options.runLimits ? { runLimits: options.runLimits } : {}),
     });
     await novi.start();
-    const server = { novi, database, name: reach.name, stage: reach.stage, logs, dead: false };
+    const server = {
+      novi,
+      database,
+      name: reach.name,
+      stage: reach.stage,
+      signals: reach.signals,
+      logs,
+      dead: false,
+    };
     servers.push(server);
     return server;
   };

@@ -176,7 +176,7 @@ describe("doubles stored infinite or not a number", () => {
   it("are missing on every path a column is read, filtered and summarized as missing", async () => {
     for (const engine of engines) {
       for (const path of PATHS) {
-        const context = { engine: engine.id, path };
+        const context = { engine: engine.name, path };
         for (const [label, filter, keeps] of FILTERS) {
           const rows = await rowsOf(engine, path, {
             filters: [filter],

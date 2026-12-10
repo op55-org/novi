@@ -200,9 +200,11 @@ function TrialResult({
         <dd>
           {identity.email === null
             ? t("None given")
-            : identity.emailVerified
+            : identity.emailVerified === true
               ? t("{email}, verified", { email: identity.email })
-              : t("{email}, not verified", { email: identity.email })}
+              : identity.emailVerified === false
+                ? t("{email}, not verified", { email: identity.email })
+                : t("{email}, verification not said", { email: identity.email })}
         </dd>
         {identity.name !== null ? (
           <>
@@ -302,7 +304,15 @@ function DecisionWords({
       ? t("Sign them in to {name}'s account ({email}).", account.user)
       : account.kind === "joined"
         ? t("Join {name}'s account ({email}) by its address, and sign them in.", account.user)
-        : t("Make a new account for {name} ({email}), and sign them in.", account),
+        : account.emailVerified
+          ? t("Make a new account for {name} ({email}), and sign them in.", {
+              name: account.name,
+              email: account.email,
+            })
+          : t(
+              "Make a new account for {name} with {email} as an address no one verified, and sign them in.",
+              { name: account.name, email: account.email },
+            ),
     decision.groups.length > 0
       ? t("Put them in {groups}.", { groups: list(decision.groups.map((group) => group.name)) })
       : null,

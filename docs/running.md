@@ -103,7 +103,7 @@ it, and through it they act as one installation:
 | A row per server, renewed every 2 seconds | Each knows which servers are up. One that stops is forgotten at once; one that dies, within 10 seconds. |
 | Each data source's statement limit | The servers together never run more statements on a source at once than its limit, however many there are. |
 | Statements running | A statement asked for on several servers at once runs once; the others wait for it. |
-| Cached results, sealed with `NOVI_SECRET_KEY` | A result computed on one server is served by all of them, up to `NOVI_QUERY_SHARED_CACHE_MB` (1 GB by default) in the database. |
+| Cached results, sealed with `NOVI_SECRET_KEY` | A result computed on one server is served by all of them, up to `NOVI_QUERY_SHARED_CACHE_MB` (1 GB by default) in the database: tidied back to it every 10 seconds, or sooner when a server wrote a quarter of it, so between tidies it may hold about a quarter more per server. |
 
 Servers share results and statements only with servers whose first
 `NOVI_SECRET_KEY` is the same: the stored keys of both are digests made
@@ -130,6 +130,7 @@ still works):
 | --- | --- | --- |
 | A statement (`statement_timeout`) | 60 seconds; 5 for a heartbeat, which the server also gives up itself | No statement holds a connection or a lock indefinitely |
 | A transaction left idle (`idle_in_transaction_session_timeout`) | 5 seconds | A server frozen inside a transaction (a paused virtual machine, a stopped process) loses its session, and the locks it held |
+| Isolation (`default_transaction_isolation`) | `read committed`, whatever the database's default | What a server reads after taking a lock or a row is what is committed then |
 | Waiting for a data source's lock while dividing places | 2 seconds, then tried again | A stuck rebalance holds up no other |
 | Opening a connection | 10 seconds | |
 | Keepalive | Probes after 10 seconds of silence | A connection to a database that went away is found lost |
@@ -216,6 +217,13 @@ with the run, the data source, why, and how many such stops there have
 been. The question then keeps its place until the statement's own time
 limit has passed, which Novi sets a little above the question's.
 
+When a Novi server dies with statements running, nothing cancels them.
+PostgreSQL 14 and later (on Linux, macOS, the BSDs, and illumos) end
+them within a second or two: each run asks its statement to check every
+second that its client is still connected (`client_connection_check_interval`).
+On other engines, and older PostgreSQL, a dead server's statements run to
+their own time limit.
+
 ### SQLite
 
 | Setting | Default | Means |
@@ -265,6 +273,35 @@ GRANT SELECT ON ALL TABLES IN SCHEMA public TO novi_reader;
 -- Tables the role running this creates later:
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO novi_reader;
 ```
+
+**Running Novi's tests against a server.** The `server`, `sql`, and
+`connectors` suites start a PostgreSQL 16 or 17 server of their own
+(`scripts/postgres-test-server.mjs`, their global setup): a scratch
+cluster made with `initdb` in a new folder under the checkout's `tmp/`,
+listening on a free port of the loopback address, stopped by its process
+id and deleted when the suite ends, also when the suite is killed. Each
+run has its own folder and port, so suites and checkouts running at once
+never share one. The programs are looked for at `NOVI_TEST_POSTGRES` (an
+installation or its `bin` folder), then in Homebrew's `postgresql@17` and
+`postgresql@16`, Debian's and Ubuntu's `/usr/lib/postgresql/<version>/bin`,
+and the path:
+
+```sh
+brew install postgresql@17      # macOS; nothing needs to run as a service
+apt install postgresql          # Debian, Ubuntu
+```
+
+`NOVI_TEST_POSTGRES_URL` (an administrator's `postgres://` address) makes
+the suites use that server instead, creating and dropping databases of
+their own on it. Without either, the PostgreSQL server cases are skipped
+and say so. `node scripts/postgres-test-server.mjs` starts one by hand and
+prints its address, until Ctrl-C.
+
+| Suite | Runs on the server | Time it adds here |
+| --- | --- | --- |
+| `server` | The cluster tests of several servers (`shared-*.test.ts`), each on a database of its own; the multi-connection cases only a server shows (`shared-postgres.test.ts`) | About 30 seconds |
+| `sql` | Every engine case of PostgreSQL, a second time, on a database of PostgreSQL 17's built-in `C.UTF-8` | None measurable |
+| `connectors` | The driver conformance suite and the driver's specifics (TLS, stopping a statement, the pool) | About 2 seconds |
 
 ### MySQL and MariaDB
 
@@ -833,7 +870,10 @@ checks and who gets in.
    the domains you name, or anyone the provider signs in. **People who
    have an account here sign in to it** joins existing accounts by a
    verified address at those domains: turn it on to move people who began
-   with passwords or invitations.
+   with passwords or invitations. **Addresses at these domains are the
+   provider's own** takes its addresses there as verified when it does
+   not say (see [Verified addresses](#common-providers)). **Sign in again
+   after** is how long a sign-in through it lasts (a week by default).
 5. **Try it**: sign in at the provider; Novi shows who it said you are,
    every claim it sent, and what it would do, and changes nothing. Map a
    claim's value to a group, or a claim to an attribute, from there, and
@@ -841,6 +881,34 @@ checks and who gets in.
 6. **Turn on**. The sign-in page now offers "Continue with" the provider.
 
 Signing out of Novi does not sign anyone out of the provider.
+
+### What an administrator relies on
+
+- **Removing someone at the provider takes effect at their next sign-in
+  through it, at most "Sign in again after" later.** Until then their
+  session goes on with the groups and attributes it gave them at their
+  last sign-in. To end it at once, **Sign out everywhere** or
+  **Disconnect from** the provider on their page, or deactivate them.
+- **Turning a provider off** signs out everyone who signed in through it.
+  **Deleting** it does too, and removes their identities there and the
+  groups and attributes it gave. Each says first how many people that
+  touches and which groups, and whether it signs you out too.
+- **Disconnect from** a provider, on a person's page, undoes a wrong
+  join: their identity there goes, with what it gave them, and their next
+  sign-in through it is treated as their first: the provider's rules of who
+  gets in decide again.
+- Novi refuses any of these that would leave no administrator who can
+  sign in, and says what to do first.
+- A provider's **issuer and client ID** do not change while anyone signs
+  in through it: the same subject at another issuer is someone else. For
+  another issuer, or another app registration, add a new provider and
+  connect people there (joining by verified address does it at their
+  first sign-in).
+- An address the provider gave **unverified** is shown so on the People
+  screen. It is a label, not the account's: an invitation for that
+  address, or someone signing in with it verified, gets an account of
+  their own, and Novi makes no invitation or reset link for it. Setting
+  the address on their page verifies it.
 
 ### What the server must reach
 
@@ -869,10 +937,16 @@ enter the issuer it names in that document.
   Keycloak's `realm_access.roles`) is shown by **Try it** but cannot be
   mapped: have the provider put it in a claim of its own.
 - **Verified addresses.** Joining existing accounts and "people with a
-  verified address at these domains" need the provider to say an address
-  is verified (`email_verified`). Entra ID does not, so with it use
-  "anyone the provider signs in", limited at Entra ID (assignment required
-  on the enterprise app) or by a required claim such as `tid`.
+  verified address at these domains" need the address verified: the
+  provider says so (`email_verified`), or you turn on **Addresses at these
+  domains are the provider's own**. Entra ID never says, so with it name
+  your domains and turn that on, and limit sign-in at Entra ID
+  (assignment required on the enterprise app) or by a required claim such
+  as `tid`. Turning it on trusts whoever can set an address at the
+  provider (its administrators; at some providers, the people themselves)
+  to sign in as that address's account here. With "anyone the provider
+  signs in" and no vouching, an address the provider does not verify is
+  kept as unverified and opens no existing account.
 - Group mappings name a value exactly as the claim holds it: Entra ID's
   group object IDs, Keycloak's names without a leading `/`.
 
@@ -924,6 +998,19 @@ Under **Advanced options**: one data source, one collection (and what it
 holds), and how long it lasts. The token is shown once, with the server's
 address; copy it then. **Revoke** ends it at the agent's next request.
 
+### When a token stops
+
+A token is its person's standing permission: it works while they could
+sign in at all.
+
+| What happens to its person | Their tokens |
+| --- | --- |
+| Deactivated | Revoked, and stay so if they are reactivated. |
+| No way left to sign in: no password, and no identity at a provider that is on (turned off, deleted, or **Disconnect**) | Refused while that lasts. |
+| An administrator ends their sessions: **Sign out everywhere** on their page, **Disconnect from** a provider, or turning off or deleting the provider a session began through | Refused until they sign in again. |
+| They sign out everywhere themselves, or change or reset their password | Go on: revoke them on their account page. |
+| Single sign-on becomes required | Go on, even for someone whose only way in was a password. To stop those, revoke them under **Admin → Agents**. |
+
 ### Connecting a client
 
 Any client that speaks the protocol over Streamable HTTP and can send a
@@ -950,8 +1037,15 @@ connect yet.
 Novi serves plain HTTP on one port. Put a proxy or load balancer that
 terminates TLS in front of it.
 
-- Set `NOVI_SITE_URL` to the public HTTPS address. Cookies are then marked
-  `Secure`.
+- Set `NOVI_SITE_URL` to the public HTTPS address. Sign-in's cookies (the
+  session's, and the one that binds a sign-in through a provider to its
+  browser) are then `__Host-` cookies: `Secure`, path `/`, and no
+  `Domain`. A browser takes them only over HTTPS from this exact host, so
+  no other host under the same parent domain can set one. The proxy must
+  pass `Set-Cookie` as Novi writes it: rewriting its path or adding a
+  `Domain` makes the browser drop it, and signing in stops working. Over
+  plain `http` (as on a loopback address while trying Novi) the cookies
+  have no prefix.
 - Set `NOVI_TRUSTED_PROXIES` to the proxy's address, so sign-in limits
   count each person's own address and not the proxy's. Keep it narrow:
   anything at a trusted address can claim to be any address.
@@ -964,7 +1058,16 @@ terminates TLS in front of it.
 | Path | Answers |
 | --- | --- |
 | `/api/v1/health/live` | The process is up. |
-| `/api/v1/health/ready` | Novi can serve: its database is reachable and its schema is current. Use this one for load balancers. |
+| `/api/v1/health/ready` | Novi can serve: its database answers within 2 seconds (not while every connection of its pool is held), its schema is current, and it is not stopping. Use this one for load balancers. |
+
+**Stopping behind a load balancer.** On `SIGTERM` a server answers not
+ready at once and goes on serving for `NOVI_STOP_NOT_READY_SECONDS` (2 in
+PostgreSQL mode, 0 in embedded mode, where there is no other server to
+send people to); then it cuts what still runs, telling people to run it
+again, and stops within 8 seconds. Set it to the time your load balancer
+takes to stop sending a server people (its health check interval times
+the failures it waits for), and the container's stop timeout to at least
+that plus 10 seconds (30 in the compose file and the AWS template).
 
 ## New versions
 
@@ -976,7 +1079,7 @@ until they are replaced.
 | From the moment the new version's migration… | A server of the old version… |
 | --- | --- |
 | begins | finishes the changes it had begun; one it begins waits for the migration. |
-| commits | refuses every change it begins, and within 5 seconds answers every request but `/api/v1/health/*` (its API, `/mcp`, and sign-in callbacks) with 503: *This Novi server is older than its database, which Novi X has upgraded, so it does not serve it. Tell whoever runs Novi to replace this server with Novi X or later.* Its background work pauses: a job under way stops within 30 seconds, and a server of the new version takes it up once its lease runs out (2 minutes). |
+| commits | refuses every change it begins, and within 5 seconds answers every request but `/api/v1/health/*` (its API, `/mcp`, and sign-in callbacks) with 503: *This Novi server is older than its database, which Novi X has upgraded, so it does not serve it. Tell whoever runs Novi to replace this server with Novi X or later.* A sign-in through a provider that returns to it in those 5 seconds gets the same words at once. Its background work pauses: a job under way stops within 30 seconds, and a server of the new version takes it up once its lease runs out (2 minutes). |
 
 1. Back up ([Backups](#backups)).
 2. Start the new image in place of the old one. It brings its database up
@@ -1025,6 +1128,12 @@ active again: whoever can run commands on the server can sign in as
 anyone. It works while single sign-on is required, which stops every
 other link and password sign-in: it signs the person in once, to fix the
 provider or stop requiring single sign-on.
+
+When no active administrator can sign in (none has a password they may
+use, nor an identity at a provider that is on), the command also makes
+its person an administrator, says so, and records it in the audit log.
+Run it for the person who should fix things, whoever they are; their
+password is set when they open the link.
 
 ```sh
 # PostgreSQL mode: beside the running server

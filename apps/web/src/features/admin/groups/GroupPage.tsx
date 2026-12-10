@@ -231,7 +231,9 @@ function MemberList({ group, members }: { group: GroupDetail; members: readonly 
             <span>{member.user.name}</span>
           </Link>
           <span className="app-item-description app-item-description--flush">
-            {member.user.email}
+            {member.user.emailVerified
+              ? member.user.email
+              : t("{email}, not verified", { email: member.user.email })}
           </span>
         </>
       ),

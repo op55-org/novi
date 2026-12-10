@@ -194,7 +194,11 @@ function PeopleTable({ people }: { people: UserDetail[] }) {
           <Link to="/admin/people/$id" params={{ id: person.id }} className="app-item-link" quiet>
             <span>{person.name}</span>
           </Link>
-          <span className="app-item-description app-item-description--flush">{person.email}</span>
+          <span className="app-item-description app-item-description--flush">
+            {person.emailVerified
+              ? person.email
+              : t("{email}, not verified", { email: person.email })}
+          </span>
         </>
       ),
     },

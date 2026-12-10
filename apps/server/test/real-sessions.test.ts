@@ -264,6 +264,16 @@ describe.skipIf(!hasPostgres)(`sync and edits ${ON_REAL_SESSIONS}`, () => {
 });
 
 /** How many deadlocks the database has broken so far. */
+/** The SQLSTATE of an error or of what it wraps (Drizzle wraps the driver's in `cause`). */
+function sqlStateOf(error: unknown): string | undefined {
+  for (let current = error, depth = 0; current && depth < 4; depth++) {
+    if (typeof current !== "object") return undefined;
+    if ("code" in current && typeof current.code === "string") return current.code;
+    current = "cause" in current ? current.cause : undefined;
+  }
+  return undefined;
+}
+
 async function deadlocks(session: TestSession): Promise<number> {
   const [row] = await session.query(
     "select deadlocks::int as n from pg_stat_database where datname = current_database()",
@@ -645,11 +655,33 @@ describe.skipIf(!hasPostgres)(
      * session holds what the rename needs; `before` prepares the database
      * before the server opens its connections.
      */
-    async function renaming(before: (session: TestSession, name: string) => Promise<void>) {
+    async function renaming(
+      before: (session: TestSession, name: string) => Promise<void>,
+      options: { isolation?: "repeatable read" } = {},
+    ) {
       const database = await freshDatabase();
       const session = await testSession(database.url);
       await before(session, new URL(database.url).pathname.slice(1));
       const server = await createTestServer({ database: await database.open({ poolSize: 4 }) });
+      // Each try of a transaction the database gives up for a serialization failure, counted;
+      // and every transaction at `options.isolation`, as one that asks for it would run.
+      let serializationFailures = 0;
+      type Work = (tx: unknown) => Promise<unknown>;
+      const db = server.services.db as unknown as {
+        transaction: (work: Work, config?: Record<string, unknown>) => Promise<unknown>;
+      };
+      const original = db.transaction.bind(db);
+      db.transaction = async (work, config) => {
+        try {
+          return await original(
+            work,
+            options.isolation ? { ...config, isolationLevel: options.isolation } : config,
+          );
+        } catch (error) {
+          if (sqlStateOf(error) === "40001") serializationFailures++;
+          throw error;
+        }
+      };
       const admin = await server.setupAdmin();
       server.fake.password = "pw";
       const source = await admin.ok(datasourceRoutes.create, {
@@ -683,7 +715,15 @@ describe.skipIf(!hasPostgres)(
         await server.stop();
         await database.drop();
       };
-      return { session, source, rename, renames, read, end };
+      return {
+        session,
+        source,
+        rename,
+        renames,
+        read,
+        end,
+        serializationFailures: () => serializationFailures,
+      };
     }
 
     it("runs a write given up in a deadlock again, and keeps one audit event of it", async () => {
@@ -713,30 +753,51 @@ describe.skipIf(!hasPostgres)(
       }
     });
 
+    /**
+     * The test's session changes the source and holds the change; the rename
+     * begins, takes its snapshot, and waits for the source's row; the session
+     * commits. At repeatable read, a row changed after a transaction's first
+     * statement cannot be locked by it (`40001`); at read committed, the
+     * rename reads the row as committed and goes on.
+     */
+    async function renameAfterAChange(on: Awaited<ReturnType<typeof renaming>>) {
+      const { session, source, rename, renames, read } = on;
+      await session.query("begin");
+      await session.query("update data_sources set description = 'Kept' where id = $1", [
+        source.id,
+      ]);
+      const renamed = rename();
+      expect(await session.settledOrWaiting(renamed.settled, 1)).toBe(false);
+      await session.query("commit");
+      const answer = await renamed.promise;
+      expect(answer.status).toBe(200);
+      expect(await read()).toMatchObject({ name: "Shop orders", description: "Kept" });
+      expect(await renames()).toBe(1);
+    }
+
     it("runs a write given up for a serialization failure again, and keeps one audit event of it", async () => {
-      // Where transactions read at repeatable read by the database's default, a row changed
-      // after a transaction's first statement cannot be locked by it (`40001`).
-      const { session, source, rename, renames, read, end } = await renaming(
-        async (session, name) => {
-          await session.query(
-            `alter database "${name}" set default_transaction_isolation = 'repeatable read'`,
-          );
-        },
-      );
+      // Its transaction asks for repeatable read itself, as a write that needs one snapshot would.
+      const on = await renaming(async () => {}, { isolation: "repeatable read" });
       try {
-        await session.query("begin");
-        await session.query("update data_sources set description = 'Kept' where id = $1", [
-          source.id,
-        ]);
-        const renamed = rename();
-        expect(await session.settledOrWaiting(renamed.settled, 1)).toBe(false);
-        await session.query("commit");
-        const answer = await renamed.promise;
-        expect(answer.status).toBe(200);
-        expect(await read()).toMatchObject({ name: "Shop orders", description: "Kept" });
-        expect(await renames()).toBe(1);
+        await renameAfterAChange(on);
+        expect(on.serializationFailures()).toBe(1);
       } finally {
-        await end();
+        await on.end();
+      }
+    });
+
+    it("reads what is committed where the database's default is repeatable read: a write is given up for nothing", async () => {
+      // Every connection the server opens reads committed unless a transaction asks otherwise.
+      const on = await renaming(async (session, name) => {
+        await session.query(
+          `alter database "${name}" set default_transaction_isolation = 'repeatable read'`,
+        );
+      });
+      try {
+        await renameAfterAChange(on);
+        expect(on.serializationFailures()).toBe(0);
+      } finally {
+        await on.end();
       }
     });
   },

@@ -19,6 +19,7 @@ const MADE_ELSEWHERE: Record<string, string> = {
   "src/agents/settings.ts": "a read-only snapshot of agents' settings",
   "src/services/settings.ts": "a read-only snapshot of instance settings",
   "src/identity/requirement.ts": "a read-only snapshot of sign-in settings",
+  "src/identity/sign-in-providers.ts": "a read-only snapshot of what a provider's removal takes",
   // Within the caller's transaction (a savepoint when the executor is one), reading only.
   "src/identity/admission.ts": "reads within the executor it is given",
   // What it writes, it also holds in this server's memory: given up, its catch decides what

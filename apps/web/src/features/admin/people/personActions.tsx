@@ -80,7 +80,8 @@ export function usePersonActions(
   const entries = (person: UserDetail): MenuEntry[] => {
     const self = person.id === me.user.id;
     const list: MenuEntry[] = [];
-    if (person.active && options.includeLink !== false) {
+    // An address no one verified is no one's to sign in with: no link is made for it.
+    if (person.active && person.emailVerified && options.includeLink !== false) {
       list.push({
         label: linkActionLabel(linkKindFor(person)),
         icon: <KeyRound />,

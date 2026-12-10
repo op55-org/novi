@@ -27,6 +27,7 @@ import {
   signInWithPassword,
   ssoRequired,
 } from "./accounts.ts";
+import { disconnectIdentity } from "./connections.ts";
 import { clearSessionCookie, setSessionCookie } from "./cookies.ts";
 import {
   addMember,
@@ -88,11 +89,47 @@ async function signInMethods(services: Services): Promise<SignInMethod[]> {
   return methods;
 }
 
+/**
+ * How long readiness waits for the application database to answer, in
+ * milliseconds: a server whose connections are all held cannot serve, and a
+ * load balancer should stop sending it people.
+ */
+export const READY_WITHIN_MS = 2_000;
+
+/** Whether the server can serve, as `services.ready` says it within `ms`. */
+async function readyWithin(
+  services: Services,
+  ms: number,
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<{ ok: false; reason: string }>((resolve) => {
+    timer = setTimeout(
+      () =>
+        resolve({
+          ok: false,
+          reason: `The application database did not answer this server within ${ms / 1000} seconds: its connections are all busy, or the database cannot be reached.`,
+        }),
+      ms,
+    );
+  });
+  try {
+    return await Promise.race([
+      services.ready().catch(() => ({
+        ok: false as const,
+        reason: "This server cannot reach the application database.",
+      })),
+      late,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function registerIdentityRoutes(router: Router, services: Services): void {
   router.publicRoute(healthRoutes.live, async () => ({ status: "live" as const }));
 
   router.publicRoute(healthRoutes.ready, async () => {
-    const state = await services.ready();
+    const state = await readyWithin(services, READY_WITHIN_MS);
     if (!state.ok) throw new NoviError("unavailable", state.reason);
     return { status: "ready" as const };
   });
@@ -217,6 +254,9 @@ export function registerIdentityRoutes(router: Router, services: Services): void
     await signOutUserEverywhere(services, actor, params.id);
     return { ok: true as const };
   });
+  router.route(userRoutes.disconnect, async ({ params, actor }) =>
+    disconnectIdentity(services, actor, params.id, params.providerId),
+  );
 
   // -- Sign-in providers --------------------------------------------------------
 

@@ -539,7 +539,7 @@ describe("times the server holds that name no day", () => {
         for (const [name, type] of COLUMNS) {
           const x = col(name);
           const day = (text: string) => lit(text, type === "date" ? "date" : "datetime");
-          const label = { engine: engine.id, column: name };
+          const label = { engine: engine.name, column: name };
           const shown = await ask(
             engine,
             { fields: [col("id"), x], orderBy: [{ by: col("id"), direction: "asc" }] },
@@ -668,8 +668,8 @@ describe("times the server holds that name no day", () => {
           { reportTimeZone: "UTC", weekStart: 1, now: Date.now(), field: () => info },
         );
         const rows = await engine.raw(rendered.text, rendered.params);
-        expect({ engine: engine.id, column: name, ids: ids(rows) }).toEqual({
-          engine: engine.id,
+        expect({ engine: engine.name, column: name, ids: ids(rows) }).toEqual({
+          engine: engine.name,
           column: name,
           ids: [9],
         });

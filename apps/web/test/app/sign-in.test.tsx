@@ -193,10 +193,28 @@ describe("signing in through a provider", () => {
 
   it("says why it did not sign them in, in Novi's words, naming the provider", async () => {
     const { api, okta } = browser();
-    const tab = openTab(api, `/auth/sign-in?failed=account-exists&provider=${okta.id}`);
+    // What every refusal by the provider's rules is told, whether or not an account has the address.
+    const tab = openTab(api, `/auth/sign-in?failed=not-admitted&provider=${okta.id}`);
     const alert = await tab.page().findByRole("alert");
     expect(alert.textContent).toBe(
-      "An account here already has your email address, and is not connected to Okta. Ask an administrator to let existing accounts sign in through it.",
+      "Okta signed you in, but that does not give you an account here. Ask an administrator to add you, or to connect your account to Okta.",
+    );
+  });
+
+  it("says it of a provider it cannot name, as a sentence", async () => {
+    const { api } = browser();
+    // A provider since turned off or deleted is not among the ways to sign in.
+    const tab = openTab(api, "/auth/sign-in?failed=not-admitted&provider=gone");
+    expect((await tab.page().findByRole("alert")).textContent).toBe(
+      "Your organization's provider signed you in, but that does not give you an account here. Ask an administrator to add you, or to connect your account to your organization's provider.",
+    );
+  });
+
+  it("says to start again when Novi could not finish a sign-in", async () => {
+    const { api, okta } = browser();
+    const tab = openTab(api, `/auth/sign-in?failed=interrupted&provider=${okta.id}`);
+    expect((await tab.page().findByRole("alert")).textContent).toBe(
+      "Novi could not finish signing you in. Start again.",
     );
   });
 

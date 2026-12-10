@@ -399,8 +399,8 @@ describe("on the engines", () => {
         index + 1,
         text === null ? null : parseIsoText(text, NY),
       ]);
-      expect({ engine: engine.id, rows: await read() }).toEqual({
-        engine: engine.id,
+      expect({ engine: engine.name, rows: await read() }).toEqual({
+        engine: engine.name,
         rows: expected,
       });
       // The first six name 06:30 UTC or 07:30 UTC; a range keeps those of 06:30, and
@@ -412,8 +412,8 @@ describe("on the engines", () => {
           lit("2026-03-08T07:00:00Z", "datetime"),
         ]),
       );
-      expect({ engine: engine.id, ids: kept.map((row) => row[0]) }).toEqual({
-        engine: engine.id,
+      expect({ engine: engine.name, ids: kept.map((row) => row[0]) }).toEqual({
+        engine: engine.name,
         ids: [1, 2, 3, 4, 6, 8, 23],
       });
     }

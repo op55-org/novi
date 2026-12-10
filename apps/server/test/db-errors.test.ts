@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { CommitUnknown, momentaryFailure } from "../src/db/errors.ts";
+import {
+  applicationDatabaseError,
+  CommitUnknown,
+  isUnreachable,
+  momentaryFailure,
+} from "../src/db/errors.ts";
 
 /**
  * Which failures of the application database a person meets as "try
@@ -11,18 +16,30 @@ import { CommitUnknown, momentaryFailure } from "../src/db/errors.ts";
 const BUSY = "Someone else was changing the same things at the same moment. Try again.";
 const LOST =
   "The server lost its connection to its database for a moment, and nothing was changed. Try again.";
+const NO_CONNECTION =
+  "The server could not reach its database in time: its connections were all busy, or the database did not answer. Nothing was changed. Try again in a moment.";
 const UNKNOWN =
   "The server lost its connection to its database while saving, so it cannot tell whether your change was saved. Reload to see, and make it again if it was not.";
 
-/** As node-postgres raises it, and as Drizzle wraps it with the statement and its values. */
+/**
+ * As node-postgres raises it on the application database's pool, which
+ * marks it (`database.ts`), and as Drizzle wraps it with the statement and
+ * its values.
+ */
 const raised = (message: string, code?: string) => {
-  const driver = Object.assign(new Error(message), code === undefined ? {} : { code });
+  const driver = applicationDatabaseError(
+    Object.assign(new Error(message), code === undefined ? {} : { code }),
+  );
   return Object.assign(new Error("Failed query: select $1\nparams: secret"), {
     query: "select $1",
     params: ["secret"],
     cause: driver,
   });
 };
+
+/** The same error as a data source's driver raises it: nothing marks it. */
+const fromSource = (message: string, code?: string) =>
+  Object.assign(new Error(message), code === undefined ? {} : { code });
 
 describe("a failure of a passing moment", () => {
   const table: [string, Error, string | null][] = [
@@ -57,10 +74,27 @@ describe("a failure of a passing moment", () => {
       LOST,
     ],
     [
+      "no connection free in the pool in time",
+      raised("timeout exceeded when trying to connect"),
+      NO_CONNECTION,
+    ],
+    [
+      "a new connection that did not open in time",
+      raised("Connection terminated due to connection timeout"),
+      NO_CONNECTION,
+    ],
+    [
       "a connection lost committing",
       new CommitUnknown(raised("Connection terminated unexpectedly")),
       UNKNOWN,
     ],
+    [
+      "a reset socket out of a data source's driver",
+      fromSource("read ECONNRESET", "ECONNRESET"),
+      null,
+    ],
+    ["a deadlock in a data source", fromSource("deadlock detected", "40P01"), null],
+    ["a data source's connection ended", fromSource("Connection terminated unexpectedly"), null],
     ["a unique violation", raised("duplicate key value", "23505"), null],
     ["a missing relation", raised('relation "x" does not exist', "42P01"), null],
     ["any other error", new Error("Something else"), null],
@@ -72,5 +106,30 @@ describe("a failure of a passing moment", () => {
       return;
     }
     expect(failure).toMatchObject({ code: "unavailable", message: words });
+  });
+});
+
+describe("the application database not reached", () => {
+  // What a server's probe of its own pool counts as no answer from the database.
+  const table: [string, Error, boolean][] = [
+    [
+      "no connection free in the pool in time",
+      raised("timeout exceeded when trying to connect"),
+      true,
+    ],
+    [
+      "a new connection that did not open in time",
+      raised("Connection terminated due to connection timeout"),
+      true,
+    ],
+    ["a connection ended under the client", raised("Connection terminated unexpectedly"), true],
+    ["a connection refused", raised("connect ECONNREFUSED 127.0.0.1:5432", "ECONNREFUSED"), true],
+    ["a connection an administrator ended", raised("terminating", "57P01"), true],
+    ["a deadlock: the database answered", raised("deadlock detected", "40P01"), false],
+    ["a statement cancelled: the database answered", raised("canceling", "57014"), false],
+    ["any other error", new Error("Something else"), false],
+  ];
+  it.each(table)("%s", (_, error, unreachable) => {
+    expect(isUnreachable(error)).toBe(unreachable);
   });
 });
