@@ -333,6 +333,7 @@ describe("questions", () => {
       { body: { name: "Nowhere", query: world.orders() } as never },
       "invalid-request",
     );
+    // A source that does not exist is answered as one the person may not see.
     await world.analyst.fails(
       questionRoutes.create,
       {
@@ -342,7 +343,7 @@ describe("questions", () => {
           query: { ...world.orders(), datasourceId: newId() },
         },
       },
-      "invalid-request",
+      "not-found",
     );
   });
 
