@@ -50,12 +50,25 @@ const toyDialect: Dialect = { ...sqlite, id: "toy", displayName: "Toy SQL" };
 
 /**
  * A language of the toy's own, with no dialect: written and bound as
- * SQLite's SQL is, but run as requests of its own kind.
+ * SQLite's SQL is, but run as requests of its own kind. Its text takes
+ * values, and no field filters, which only a dialect writes.
  */
 const toyLanguage: NativeLanguage = {
   id: "toyql",
   displayName: "ToyQL",
-  syntax: sqlite.syntax,
+  syntax: { ...sqlite.syntax, tagKinds: ["value"] },
+  target: sqlite,
+};
+
+/**
+ * A language whose text is its own all through: no optional clauses (its
+ * `[[` is always its text) and no tags (its engine binds nothing), as a
+ * language whose text is JSON would declare.
+ */
+const plainLanguage: NativeLanguage = {
+  id: "toyplain",
+  displayName: "ToyPlain",
+  syntax: { ...sqlite.syntax, optionalClauses: false, tagKinds: [] },
   target: sqlite,
 };
 
@@ -412,9 +425,15 @@ describe("an engine registered from outside", () => {
   });
 
   it("runs only SQL without tags on an engine that takes no bound values", async () => {
+    // An engine that binds nothing declares languages that take no tags.
+    const textDialect = {
+      ...toyDialect,
+      id: "toy-text",
+      syntax: { ...toyDialect.syntax, tagKinds: [] },
+    };
     const { admin, source } = await withToy({
       driver: toyDriver("toy-text", { binds: false, sessions: [] }),
-      dialect: { ...toyDialect, id: "toy-text" },
+      dialect: textDialect,
     });
     const native = (text: string, tags: { name: string; kind: "value"; type: "text" }[] = []) => ({
       type: "native" as const,
@@ -435,9 +454,11 @@ describe("an engine registered from outside", () => {
         parameters: { region: "North" },
       },
     });
+    // Refused by the language's declaration, as the template is read, in words that say why.
     expect(tagged).toMatchObject({
-      code: "unsupported",
-      message: expect.stringMatching(/never writes a value into a query's text/),
+      code: "invalid-query",
+      message:
+        "This language takes no variables: its engine takes no values apart from the text, and Novi never writes one into it. Write the value in the query instead.",
     });
   });
 
@@ -499,6 +520,20 @@ describe("an engine registered from outside", () => {
         },
       ]),
     ).toThrow(/only its own dialect's SQL, listed first, has a dialect/);
+    // What a language's text may hold is declared, and must be what its engine can do.
+    expect(() =>
+      createEngineRegistry([
+        {
+          driver: toyDriver("toy-filters", { binds: true, structured: false, sessions: [] }),
+          languages: [{ ...toyLanguage, syntax: sqlite.syntax }],
+        },
+      ]),
+    ).toThrow(/ToyQL as taking field filters, which only a language with a dialect writes/);
+    expect(() =>
+      createEngineRegistry([
+        { driver: toyDriver("toy-unbound", { binds: false, sessions: [] }), dialect: toyDialect },
+      ]),
+    ).toThrow(/binds no values, so SQL takes no tags/);
   });
 });
 
@@ -579,6 +614,39 @@ describe("an engine's languages", () => {
         "This data source cannot run questions built without SQL. Write the question in ToyQL, which its engine takes.",
     });
     expect(received).toEqual(["toyql", "toyql"]);
+  });
+
+  it("as declared: one whose text holds no tags refuses them in words, and runs its own text", async () => {
+    const received: string[] = [];
+    const { admin, source } = await withToy({
+      driver: toyDriver("toy-plain", {
+        binds: true,
+        structured: false,
+        sessions: [],
+        kinds: ["toyplain"],
+        received,
+      }),
+      languages: [plainLanguage],
+    });
+    const { datasources } = await admin.ok(datasourceRoutes.list, {});
+    expect(datasources.find((item) => item.id === source.id)?.languages).toEqual([
+      { id: "toyplain", displayName: "ToyPlain", syntax: plainLanguage.syntax, sql: false },
+    ]);
+    const counted = await runResult(admin, runRoutes.adHoc, {
+      body: { query: { ...native(source.id, "SELECT count(*) AS n FROM sales"), tags: [] } },
+    });
+    expect(valueAt(counted.data[0] ?? [], 0)).toBe(4);
+    const tagged = await runError(admin, runRoutes.adHoc, {
+      body: {
+        query: native(source.id, "SELECT count(*) FROM sales WHERE region = {{region}}"),
+        parameters: { region: "North" },
+      },
+    });
+    expect(tagged).toMatchObject({
+      code: "invalid-query",
+      message: expect.stringMatching(/^This language takes no variables/),
+    });
+    expect(received).toEqual(["toyplain"]);
   });
 
   it("beside SQL: each runs as its own kind, and only SQL is built on", async () => {

@@ -291,7 +291,20 @@ const engineTakesOutput = {
       "Whether questions can be built on it without writing a query: query documents of type `structured`.",
     ),
   languages: z
-    .array(z.strictObject({ id: holds("structure", z.string()), name: holds("name", z.string()) }))
+    .array(
+      z.strictObject({
+        id: holds("structure", z.string()),
+        name: holds("name", z.string()),
+        variables: holds("structure", z.array(z.enum(["value", "field-filter"]))).describe(
+          "The kinds of tags its text may hold, declared as {{name}}: `value`, a value bound apart from the text; `field-filter`, a condition on a field Novi writes. Empty: its text holds no tags, and values are written in it.",
+        ),
+        optionalClauses: z
+          .boolean()
+          .describe(
+            "Whether [[ … ]] around a tag is a clause kept only when its tags have values. [[ … ]] with no tag in it is the language's own text.",
+          ),
+      }),
+    )
     .describe(
       "The languages a query written by hand (type `native`) may be in, by the engine's own names. A query names one by its `id` as `language`; one without is in the first.",
     ),

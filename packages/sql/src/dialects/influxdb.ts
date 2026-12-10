@@ -847,6 +847,8 @@ export const influxdb: Dialect = {
   limit: limitClause,
   mapError,
   syntax: {
+    optionalClauses: true,
+    tagKinds: ["value", "field-filter"],
     strings: [{ quote: "'", backslash: false }],
     escapeStrings: true,
     dollarQuotes: true,
@@ -930,6 +932,9 @@ export const influxql: NativeLanguage = {
   id: "influxql",
   displayName: "InfluxQL",
   syntax: {
+    optionalClauses: true,
+    // Values only: a field filter is a condition a dialect writes, and InfluxQL has none.
+    tagKinds: ["value"],
     strings: [{ quote: "'", backslash: true }],
     escapeStrings: false,
     dollarQuotes: false,

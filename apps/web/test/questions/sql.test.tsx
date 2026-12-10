@@ -210,6 +210,18 @@ describe("a new SQL query", () => {
     expect(await within(await answer()).findByText("120")).toBeDefined();
   });
 
+  it("marks as an optional clause only brackets around a tag: an index by an array is the text's", async () => {
+    const api = shop();
+    openQuestion(api, NEW_SQL);
+    const view = await sqlEditor();
+    type(view, "SELECT a[[1]], b[[2]] AS x FROM orders WHERE 1 = 1 [[AND total > {{least}}]]");
+    await waitFor(() => expect(tagLabels()).toEqual(["Least"]));
+    const marked = () =>
+      [...document.querySelectorAll(".sql-editor__clause")].map((each) => each.textContent);
+    // The two around the tag, not the four of the indexes.
+    await waitFor(() => expect(marked()).toEqual(["[[", "]]"]));
+  });
+
   it("keeps a tag's settings while its name stays in the text, and its values exactly", async () => {
     const api = shop();
     openQuestion(api, NEW_SQL);

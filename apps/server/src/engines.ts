@@ -122,6 +122,22 @@ export function createEngineRegistry(engines: readonly EngineDefinition[] = []):
           `The engine "${id}" lists SQL other than its dialect's: only its own dialect's SQL, listed first, has a dialect.`,
         );
       }
+      // What a language's text may hold is its declaration, which shared code reads: a field
+      // filter is a condition its dialect writes, and an engine that binds nothing takes no
+      // tags at all, so its languages must say so.
+      for (const language of languages) {
+        const kinds = language.syntax.tagKinds;
+        if (kinds.includes("field-filter") && language.dialect === undefined) {
+          throw new Error(
+            `The engine "${id}" lists ${language.displayName} as taking field filters, which only a language with a dialect writes.`,
+          );
+        }
+        if (!engine.driver.capabilities.binds && kinds.length > 0) {
+          throw new Error(
+            `The engine "${id}" binds no values, so ${language.displayName} takes no tags (tagKinds is empty).`,
+          );
+        }
+      }
       byId.set(id, engine);
     },
     get: (id) => byId.get(id),

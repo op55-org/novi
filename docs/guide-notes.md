@@ -62,6 +62,12 @@ the screen they belong to.
 - Saved questions can be found, shared, and added to dashboards.
 - **View the SQL** shows the statement a question sends to its data source.
   Values are sent apart from the text, as parameters, never written into it.
+- A question written by hand takes variables, `{{name}}`, filled in from
+  its filters; `[[ … ]]` around one is kept only when its variables have
+  values. Brackets with no variable between them are the query's own (a
+  nested list): to put a variable in a nested list, leave a blank between
+  its brackets, `[ [{{a}}, 2] ]`. The editor marks the brackets it reads as
+  such a clause.
 - A result is cut short at a limit ("Showing the first 2,000 rows"). To see
   less, add a filter or a summary to narrow the question.
 - Joins, custom columns, and filters written as expressions are read in the

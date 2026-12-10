@@ -35,7 +35,6 @@ import {
   type ResolveOptions,
   rawRole,
   resolveRelativeTimes,
-  templateTags,
 } from "@novi/query";
 import {
   compile,
@@ -674,20 +673,14 @@ async function load(context: RunContext): Promise<void> {
     );
   }
   // Values are bound, never written into a statement's text: an engine that
-  // takes no bound values runs only native queries without tags.
-  if (!driver.capabilities.binds) {
-    if (query.type === "structured") {
-      throw new NoviError(
-        "unsupported",
-        "This data source's engine takes a query only as text, without values apart from it, so Novi cannot run questions built without SQL on it: they compare columns with values. Write the question in the engine's own language instead.",
-      );
-    }
-    if (language && templateTags(query.text, language.syntax).names.length > 0) {
-      throw new NoviError(
-        "unsupported",
-        "This data source's engine takes a query only as text, without values apart from it, so the question's variables ({{…}}) cannot be filled in: Novi never writes a value into a query's text. Remove the variables, or write their values in the query.",
-      );
-    }
+  // takes no bound values runs no question built without SQL, and its
+  // languages take no tags (`NativeSyntax.tagKinds`), which the template
+  // reader refuses as it reads them.
+  if (!driver.capabilities.binds && query.type === "structured") {
+    throw new NoviError(
+      "unsupported",
+      "This data source's engine takes a query only as text, without values apart from it, so Novi cannot run questions built without SQL on it: they compare columns with values. Write the question in the engine's own language instead.",
+    );
   }
   context.driver = driver;
   context.dialect = dialect;

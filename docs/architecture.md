@@ -768,20 +768,33 @@ Shipped: every engine's SQL, and InfluxQL on InfluxDB.
   dashboard's date range applies to SQL without the author writing each
   case.
 - `[[ ... ]]` is a clause kept only when every tag inside it has a value.
+  It is one only around a tag: `[[ … ]]` with no tag between is the
+  language's own text and reaches the engine as written (a nested array,
+  `ARRAY[[1,2],[3,4]]`, `a[[1]]`), and so is every `[[` in a language that
+  declares no optional clauses. A nested array that holds a tag is
+  written with a blank between its brackets (`[ [{{a}}, 2] ]`); the editor
+  marks the brackets it reads as a clause.
 
 Templates are read by one lexer (`lex` and `templateTags` in
 `@novi/query`), given the language's rules as data (`NativeSyntax`: its
 strings, quoted names, comments, regular expressions, and the engine's own
-placeholders, which the text may not hold). Each language declares them
-(the engine's SQL, its dialect's), and a data source's summary carries
-them for each of its languages, so the server's renderer and the
-browser's editor find the same tags. Values are never written into the
+placeholders, which the text may not hold; and what of a template its text
+may hold: whether it has optional clauses, `optionalClauses`, and which
+kinds of tags, `tagKinds`). Each language declares them (the engine's SQL,
+its dialect's), and a data source's summary carries them for each of its
+languages, so the server's renderer, the browser's editor, and the
+agents' tools read a template alike. Values are never written into the
 text. A number tag given digits a double would change binds them exactly.
 
-Only the engine's SQL, the one language with a dialect (`sql: true` in
-the summary), takes field filters and may be built on: a field filter is
-a condition the dialect writes, so in another language it is refused,
-naming the tag. A language the engine does not take is refused.
+A language takes the tags it declares: values, bound apart from the text,
+and field filters, which only the engine's SQL, the one language with a
+dialect (`sql: true` in the summary), declares, since the dialect writes
+their condition; it alone is built on. A language whose engine binds
+nothing declares no tags. The template reader and the renderer refuse a
+tag of a kind the language does not take, and any tag in one that takes
+none, in words that say so; the editor offers only what it takes; the
+registry refuses a declaration its engine cannot keep. A language the
+engine does not take is refused.
 
 A tag whose name is absent from the values takes its default; one given as
 missing (null, empty text, an empty list) has no value, so its clause or

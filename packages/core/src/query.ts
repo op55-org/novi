@@ -277,12 +277,27 @@ export type NativeQuery = z.infer<typeof nativeQuerySchema>;
 /**
  * How a language an engine takes writes the parts that can hide a
  * template tag: strings, quoted names, comments, and regular expressions;
- * and what the engine itself reads as a placeholder, which native text may
- * not hold. It is data, declared by each language, so the server's
- * renderer and the app's editor read a template with the same rules
- * (`templateTags` in `@novi/query`).
+ * what the engine itself reads as a placeholder, which native text may not
+ * hold; and what of a template its text may hold (optional clauses, and
+ * which kinds of tags). It is data, declared by each language, so the
+ * server's renderer, the app's editor, and the agents' tools read a
+ * template with the same rules (`templateTags` in `@novi/query`).
  */
 export const nativeSyntaxSchema = z.strictObject({
+  /**
+   * Whether `[[ … ]]` around a tag is an optional clause, kept only when
+   * every tag in it has a value. `[[ … ]]` with no tag in it is always the
+   * language's own text (a nested array), and in a language without
+   * optional clauses so is every `[[`.
+   */
+  optionalClauses: z.boolean(),
+  /**
+   * The kinds of template tags its text may hold: `value`, bound apart from
+   * the text; `field-filter`, a condition the engine's dialect writes, which
+   * only an engine's SQL takes. Empty for a language whose engine binds
+   * nothing: its text holds no tags.
+   */
+  tagKinds: z.array(templateTagSchema.shape.kind).max(2),
   /** String quotes; `backslash` when a backslash escapes the next character. */
   strings: z.array(z.strictObject({ quote: z.enum(["'", '"']), backslash: z.boolean() })).max(2),
   /** `E'…'` strings, where a backslash escapes. */

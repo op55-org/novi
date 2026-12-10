@@ -408,11 +408,15 @@ export class FakeQuestionApi {
           message: `The query uses {{${use.name}}}, which is not one of its tags.`,
           severity: "error",
         });
-      } else if (tag.kind === "field-filter" && !language.sql) {
+      } else if (!language.syntax.tagKinds.includes(tag.kind)) {
+        // As the server: what the language's text may hold is its declaration.
         problems.push({
           path: `tags.${use.name}`,
           code: "invalid-parameter",
-          message: `${tag.displayName ?? tag.name} is a field filter, which ${language.displayName} cannot take. Make it a value tag.`,
+          message:
+            tag.kind === "field-filter"
+              ? `${tag.displayName ?? tag.name} is a field filter, which ${language.displayName} does not take. Make it a value.`
+              : `${tag.displayName ?? tag.name} is a value, which ${language.displayName} does not take.`,
           severity: "error",
         });
       } else if (!use.optional && tag.kind === "value" && !hasValue(tagValue(tag.name))) {

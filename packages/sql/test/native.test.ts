@@ -2,7 +2,14 @@ import type { NativeQuery, ParameterValues, TemplateTag } from "@novi/core";
 import { isNoviError } from "@novi/core";
 import { lex, templateTags } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { mysql, postgres, renderNative, sqlite, templatePlace } from "../src/index.ts";
+import {
+  mysql,
+  type NativeLanguage,
+  postgres,
+  renderNative,
+  sqlite,
+  templatePlace,
+} from "../src/index.ts";
 import { type Engine, openEngines } from "./engines.ts";
 import { DATASOURCE, nativeTable, relations, SCHEMAS } from "./fixtures.ts";
 
@@ -66,11 +73,14 @@ describe("lexer", () => {
     const messages = (text: string) =>
       templateTags(text, postgres.syntax).diagnostics.map((d) => d.message);
     expect(messages("select {{ 1 }}")).toEqual(["`{{` must start a tag such as {{name}}."]);
-    expect(messages("[[ a [[ b ]] ]]")).toEqual([
+    expect(messages("[[ {{a}} [[ {{b}} ]] ]]")).toEqual([
       "Optional clauses `[[ … ]]` cannot be nested.",
       "`]]` closes no optional clause.",
     ]);
-    expect(messages("[[ a ")).toEqual(["An optional clause `[[` is not closed with `]]`."]);
+    expect(messages("[[ a {{a}} ")).toEqual(["An optional clause `[[` is not closed with `]]`."]);
+    // Without a tag, brackets are the language's own text, however they stand.
+    expect(messages("[[ a [[ b ]] ]]")).toEqual([]);
+    expect(messages("[[ a ")).toEqual([]);
   });
 });
 
@@ -121,6 +131,45 @@ describe("renderNative", () => {
     expect(renderNative(query, { status: "paid" }, postgres, options).text).toBe(
       "select * from orders o where 1 = 1  and status = CAST($1 AS text)  ",
     );
+  });
+
+  it("reads a template as its language declares: no optional clauses, values only, or no tags", () => {
+    const declared = (syntax: Partial<NativeLanguage["syntax"]>): NativeLanguage => ({
+      id: "declared",
+      displayName: "Declared",
+      syntax: { ...sqlite.syntax, ...syntax },
+      target: sqlite,
+    });
+    const query = (text: string, tags: TemplateTag[]): NativeQuery => ({
+      type: "native",
+      version: 1,
+      datasourceId: DATASOURCE,
+      language: "declared",
+      text,
+      tags,
+    });
+    const x: TemplateTag = { name: "x", kind: "value", type: "number" };
+    // Without optional clauses, `[[` around a tag is the language's text, and the tag a value.
+    const noClauses = declared({ optionalClauses: false, tagKinds: ["value"], identifiers: ['"'] });
+    expect(renderNative(query("SELECT [[{{x}}]] AS a", [x]), { x: 2 }, noClauses, options)).toEqual(
+      { text: "SELECT [[?1]] AS a", params: [2], kinds: ["integer"], marks: expect.any(Array) },
+    );
+    // A kind it does not take, and any tag at all where it takes none, are refused in words.
+    const filter: TemplateTag = {
+      name: "f",
+      kind: "field-filter",
+      type: "text",
+      field: { schema: null, table: "orders", column: "status" },
+    };
+    // Refused by what it declares, though a dialect could write the condition.
+    const valuesOnly = { ...declared({ tagKinds: ["value"] }), dialect: sqlite };
+    expect(
+      errorOf(() => renderNative(query("SELECT 1 WHERE {{f}}", [filter]), {}, valuesOnly, options)),
+    ).toBe("invalid-query: f is a field filter, which Declared does not take. Make it a value.");
+    const none = declared({ tagKinds: [] });
+    expect(
+      errorOf(() => renderNative(query("SELECT {{x}}", [x]), { x: 2 }, none, options)),
+    ).toMatch(/^invalid-query: This language takes no variables/);
   });
 
   it("renders the engine's SQL, named or not, and refuses another language", () => {

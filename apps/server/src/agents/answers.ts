@@ -19,18 +19,29 @@ export const ROW_BYTES_PER_CALL = 64 * 1024;
  * What a data source's engine takes, as the tools that describe a data
  * source say it, read from the engine's declaration: whether questions can
  * be built on it, and its languages for queries written by hand, by their
- * own names. Nothing for an engine this server does not have.
+ * own names, with what each one's text may hold. Nothing for an engine
+ * this server does not have.
  */
 export function engineTakes(engine: EngineDefinition | undefined): {
   structured: boolean;
-  languages: { id: string; name: string }[];
+  languages: {
+    id: string;
+    name: string;
+    variables: ("value" | "field-filter")[];
+    optionalClauses: boolean;
+  }[];
 } {
   if (engine === undefined) return { structured: false, languages: [] };
   const { capabilities } = engine.driver;
   return {
     structured: capabilities.structured && engine.dialect !== undefined,
     languages: capabilities.native
-      ? engineLanguages(engine).map((language) => ({ id: language.id, name: language.displayName }))
+      ? engineLanguages(engine).map((language) => ({
+          id: language.id,
+          name: language.displayName,
+          variables: [...language.syntax.tagKinds],
+          optionalClauses: language.syntax.optionalClauses,
+        }))
       : [],
   };
 }

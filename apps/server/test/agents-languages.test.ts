@@ -34,7 +34,7 @@ import { createTestServer, type TestClient, type TestServer } from "./support/se
 const toyLanguage: NativeLanguage = {
   id: "toyql",
   displayName: "ToyQL",
-  syntax: sqlite.syntax,
+  syntax: { ...sqlite.syntax, tagKinds: ["value"] },
   target: sqlite,
 };
 
@@ -249,14 +249,14 @@ describe("what the tools say of a data source", () => {
       structured: true,
       sql: true,
       languages: [
-        { id: "sql", name: "SQL" },
-        { id: "toyql", name: "ToyQL" },
+        { id: "sql", name: "SQL", variables: ["value", "field-filter"], optionalClauses: true },
+        { id: "toyql", name: "ToyQL", variables: ["value"], optionalClauses: true },
       ],
     });
     expect(byId.get(ownId)).toMatchObject({
       structured: false,
       sql: true,
-      languages: [{ id: "toyql", name: "ToyQL" }],
+      languages: [{ id: "toyql", name: "ToyQL", variables: ["value"], optionalClauses: true }],
     });
 
     const { tables } = await admin.ok(metadataRoutes.tables, { params: { id: ownId } });
@@ -266,7 +266,7 @@ describe("what the tools say of a data source", () => {
     expect(described.engine).toEqual({
       name: "Toy (toy-own)",
       structured: false,
-      languages: [{ id: "toyql", name: "ToyQL" }],
+      languages: [{ id: "toyql", name: "ToyQL", variables: ["value"], optionalClauses: true }],
       sql: true,
       functions: [],
     });

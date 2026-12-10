@@ -594,6 +594,8 @@ export const redshift: Dialect = {
     );
   },
   syntax: {
+    optionalClauses: true,
+    tagKinds: ["value", "field-filter"],
     // Redshift reads backslash escapes in every string.
     strings: [{ quote: "'", backslash: true }],
     escapeStrings: false,

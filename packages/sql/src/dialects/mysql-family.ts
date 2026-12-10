@@ -726,6 +726,8 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
       return engineError("query-failed", error, details);
     },
     syntax: {
+      optionalClauses: true,
+      tagKinds: ["value", "field-filter"],
       strings: [
         { quote: "'", backslash: true },
         { quote: '"', backslash: true },

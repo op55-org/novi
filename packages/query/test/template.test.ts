@@ -18,6 +18,8 @@ import {
 
 /** Single-quoted strings, double-quoted names, `--` and block comments, `?` placeholders. */
 const plain: NativeSyntax = {
+  optionalClauses: true,
+  tagKinds: ["value", "field-filter"],
   strings: [{ quote: "'", backslash: false }],
   escapeStrings: false,
   dollarQuotes: false,
@@ -79,11 +81,12 @@ describe("templateTags", () => {
   });
 
   it("refuses the engine's own placeholders, malformed tags, and clauses, at their place", () => {
-    const { diagnostics } = templateTags("select ? from t where {{ 1 }} [[ [[ ]]", plain);
+    const text = "select ? from t where {{ 1 }} [[ [[ {{a}} ]]";
+    const { diagnostics } = templateTags(text, plain);
     expect(diagnostics.map((each) => [textPlace(each.path), each.message])).toEqual([
       [22, "`{{` must start a tag such as {{name}}."],
       [7, "Write a tag such as {{value}} instead of the placeholder ?."],
-      [33, "Optional clauses `[[ … ]]` cannot be nested."],
+      [text.lastIndexOf("[["), "Optional clauses `[[ … ]]` cannot be nested."],
     ]);
     expect(
       templateTags("select :name, x::int, $1, @v", {
@@ -91,6 +94,62 @@ describe("templateTags", () => {
         placeholders: { question: false, dollarNumber: true, named: [":", "@"] },
       }).diagnostics,
     ).toHaveLength(3);
+  });
+});
+
+describe("optional clauses", () => {
+  const brackets = (text: string, syntax: NativeSyntax = plain) =>
+    lex(text, syntax)
+      .tokens.filter((token) => token.kind === "open" || token.kind === "close")
+      .map((token) => [token.kind, token.start]);
+  const problems = (text: string, syntax: NativeSyntax = plain) =>
+    templateTags(text, syntax).diagnostics.map((each) => [textPlace(each.path), each.message]);
+
+  it("are `[[ … ]]` only around a tag: with none between, the brackets are the language's text", () => {
+    const text = "select ARRAY[[1,2],[3,4]], a[[1]], [[5]] from t where 1 = 1 [[and x = {{x}}]]";
+    expect(brackets(text)).toEqual([
+      ["open", text.lastIndexOf("[[")],
+      ["close", text.lastIndexOf("]]")],
+    ]);
+    expect(templateTags(text, plain).uses).toEqual([
+      { name: "x", optional: true, start: text.indexOf("{{"), end: text.indexOf("}}") + 2 },
+    ]);
+    expect(problems(text)).toEqual([]);
+    // An array inside a clause is the clause's text.
+    const inside = "select 1 [[and y = any(ARRAY[[1,2]]) and x = {{x}}]]";
+    expect(brackets(inside)).toEqual([
+      ["open", inside.indexOf("[[")],
+      ["close", inside.lastIndexOf("]]")],
+    ]);
+  });
+
+  it("are refused left open or closed twice only where a tag stands", () => {
+    expect(problems("select 1 [[and x = {{x}}")).toEqual([
+      [9, "An optional clause `[[` is not closed with `]]`."],
+    ]);
+    expect(problems("select {{x}}]] from t")).toEqual([[12, "`]]` closes no optional clause."]]);
+    expect(problems("select a[1]] from t")).toEqual([]);
+    expect(problems("select 1 [[and x = 2")).toEqual([]);
+  });
+
+  it("are none in a language that declares none: `[[` is always its text", () => {
+    const json = { ...plain, optionalClauses: false };
+    expect(brackets("select [[{{x}}]]", json)).toEqual([]);
+    expect(templateTags("select [[{{x}}]]", json).uses).toEqual([
+      { name: "x", optional: false, start: 9, end: 14 },
+    ]);
+  });
+});
+
+describe("what a language's text may hold", () => {
+  it("refuses every tag in a language that takes none, at its place", () => {
+    const text = "select {{a}}, '{{b}}', {{c}}";
+    expect(
+      templateTags(text, { ...plain, tagKinds: [] }).diagnostics.map((each) =>
+        textPlace(each.path),
+      ),
+    ).toEqual([7, text.lastIndexOf("{{")]);
+    expect(templateTags(text, plain).diagnostics).toEqual([]);
   });
 });
 
@@ -185,6 +244,8 @@ describe("templateFromStatement", () => {
  */
 describe("text with regular expressions", () => {
   const influxql: NativeSyntax = {
+    optionalClauses: true,
+    tagKinds: ["value"],
     strings: [{ quote: "'", backslash: true }],
     escapeStrings: false,
     dollarQuotes: false,

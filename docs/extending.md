@@ -1015,12 +1015,23 @@ text is read with (data, in `packages/core`, which the server's renderer
 and the app's SQL editor both read with `@novi/query`'s lexer), and a
 render target: how names are quoted and values bound. Only the engine's
 SQL has a `dialect`: the data source's summary calls a language SQL by
-that, and only SQL takes field filters and is built on. A language
-without one takes value tags only, and the editor offers no field
-filters there. The driver runs a request whose `kind` is the language's
-id, with `text`, `params`, and `kinds` as for SQL. An engine with no
-dialect at all lists its own languages, the first the default, and runs
-native questions only.
+that, and only SQL is built on. The driver runs a request whose `kind`
+is the language's id, with `text`, `params`, and `kinds` as for SQL. An
+engine with no dialect at all lists its own languages, the first the
+default, and runs native questions only.
+
+What its text may hold is declared in its `NativeSyntax`, and read by the
+server, the editor, and the agents' tools alike:
+
+| Declaration | Says | InfluxQL |
+| --- | --- | --- |
+| `optionalClauses` | Whether `[[ … ]]` around a tag is a clause kept only when its tags have values. Without them every `[[` is the text's own (a language whose text is JSON). With them, `[[ … ]]` with no tag between is still the text's own. | yes |
+| `tagKinds` | The kinds of tags its text may hold: `value`, bound apart from the text; `field-filter`, a condition only a dialect writes, so only the engine's SQL declares it. Empty for a language whose engine binds nothing: a tag there is refused, saying to write the value in the text. | `value` |
+
+Shared code refuses what a language does not take, in words that say so,
+and the editor does not offer it; the registry refuses a declaration the
+engine cannot keep (field filters without a dialect, tags on an engine
+that binds nothing). No driver or binder refuses a tag by itself.
 
 Things to settle for a language, as InfluxQL did:
 
@@ -1032,6 +1043,19 @@ Things to settle for a language, as InfluxQL did:
 | What the columns are | A run's types from the engine (InfluxQL: the plan's schema from `EXPLAIN VERBOSE`); a result whose columns cannot be told apart is refused |
 | What only reads | Statements the driver lets through (`SELECT`, `SHOW`), with the server the second lock |
 | Built on | Never: only SQL is embedded in SQL |
+
+**What the contract cannot say yet (planned).** Two kinds of language
+need the contract extended, not only a new page:
+
+- A language whose request has parts outside its text, as PromQL's range
+  and step: a language would declare those parts (name, type, and whether
+  a dashboard's time range fills them), the native query would store
+  their values beside `text` and `tags`, and the request the driver gets
+  would carry them apart from the text, as values are.
+- A language whose answer is series, not rows: the driver would say how a
+  series becomes rows (one row per sample, its labels as columns), and the
+  result would keep which columns name a series, so a chart draws one line
+  for each.
 
 ### Differences to look for
 

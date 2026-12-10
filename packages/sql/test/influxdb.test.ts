@@ -322,7 +322,7 @@ describe("InfluxQL", () => {
       errorOf(() =>
         renderNative(native("SELECT v FROM m WHERE {{f}}", filter), { f: "a" }, influxql, options),
       ),
-    ).toBe("invalid-query: f is a field filter, which InfluxQL cannot take. Make it a value tag.");
+    ).toBe("invalid-query: f is a field filter, which InfluxQL does not take. Make it a value.");
   });
 
   it("quotes names with backslashes", () => {

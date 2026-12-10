@@ -425,7 +425,9 @@ describe("a synced source to agents", () => {
         sql: true,
         // Its copy is read by DuckDB, so it takes DuckDB's SQL and builds questions.
         structured: true,
-        languages: [{ id: "sql", name: "SQL" }],
+        languages: [
+          { id: "sql", name: "SQL", variables: ["value", "field-filter"], optionalClauses: true },
+        ],
       });
       const tables = (await ask("list_tables", { dataSourceId: id })) as {
         data: { tables: { id: string; schema: string | null; name: string }[] };
