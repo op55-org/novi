@@ -18,6 +18,7 @@ export { createSampleDatabase, type SampleDatabaseOptions } from "./sample/sampl
 export { type SyncedCopy, type SyncedSourceContext, syncedDriver } from "./synced/driver.ts";
 export { throttled, throttledFor } from "./synced/errors.ts";
 export { createServiceFetch, retryAfterSeconds, type ServiceFetchOptions } from "./synced/fetch.ts";
+export { type AzureDevOpsOptions, azureDevOpsBoards } from "./synced/kinds/azure-devops/index.ts";
 export { createSyncedKindRegistry, type SyncedKindRegistry } from "./synced/registry.ts";
 export {
   COPY_VERSION,

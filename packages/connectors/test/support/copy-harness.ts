@@ -1,0 +1,119 @@
+import { writeFileSync } from "node:fs";
+import { rename } from "node:fs/promises";
+import { join } from "node:path";
+import type { FormValue, Json } from "@novi/core";
+import {
+  type CopyDeclaration,
+  createConnectContext,
+  type DriverValue,
+  type PassEnd,
+  runPass,
+  type SyncedContext,
+  type SyncedKind,
+  syncedDriver,
+  WorkingCopy,
+} from "../../src/index.ts";
+import { TEST_RUN } from "./run-id.ts";
+
+/** A published copy: what the server keeps between syncs. */
+export interface Published {
+  file: string;
+  declaration: CopyDeclaration;
+  marks: Record<string, Json>;
+}
+
+/**
+ * Syncs a kind's source into copies in a folder, as the server does:
+ * passes into a working copy, published under a new name when one
+ * finishes; and asks questions of the published copy through the synced
+ * engine.
+ */
+export class CopyHarness {
+  readonly folder: string;
+  readonly kind: SyncedKind;
+  readonly config: FormValue;
+  readonly service: SyncedContext;
+  published: Published | null = null;
+  generation = 0;
+
+  constructor(options: {
+    folder: string;
+    kind: SyncedKind;
+    config: FormValue;
+    service: SyncedContext;
+  }) {
+    this.folder = options.folder;
+    this.kind = options.kind;
+    this.config = options.config;
+    this.service = options.service;
+  }
+
+  /** The working file of the sync in hand. */
+  get workingFile(): string {
+    return join(this.folder, `work-${this.generation + 1}.duckdb`);
+  }
+
+  /** One pass into the working copy; when it finishes, publishes it. */
+  async pass(
+    options: { signal?: AbortSignal; now?: () => number; until?: number } = {},
+  ): Promise<PassEnd> {
+    const working = this.workingFile;
+    const copy = await WorkingCopy.open({
+      file: working,
+      base: this.published,
+      tempDirectory: this.folder,
+    });
+    const connection = await this.kind.connect(this.config, this.service);
+    try {
+      const end = await runPass({
+        connection,
+        copy,
+        signal: options.signal ?? new AbortController().signal,
+        until: options.until ?? Number.POSITIVE_INFINITY,
+        ...(options.now ? { now: options.now } : {}),
+      });
+      if (!end.finished) {
+        copy.close();
+        return end;
+      }
+      const marks = copy.marks();
+      const declaration = await copy.finish();
+      this.generation++;
+      const file = join(this.folder, `copy-${this.generation}.duckdb`);
+      await rename(working, file);
+      writeFileSync(`${file}.json`, JSON.stringify(declaration));
+      this.published = { file, declaration, marks };
+      return end;
+    } finally {
+      await connection.close();
+    }
+  }
+
+  /** Rows of a statement on the published copy. */
+  async query(text: string): Promise<DriverValue[][]> {
+    const copy = this.published;
+    const connection = await syncedDriver(this.kind).connect(this.config, {
+      ...createConnectContext(),
+      synced: {
+        copy: copy === null ? null : { file: copy.file, declaration: copy.declaration },
+        service: this.service,
+      },
+    });
+    try {
+      const handle = await connection.run(
+        { kind: "sql", text, params: [], kinds: [] },
+        { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 60_000 },
+      );
+      const out: DriverValue[][] = [];
+      for await (const batch of handle.batches) out.push(...batch);
+      return out;
+    } finally {
+      await connection.close();
+    }
+  }
+
+  /** The first value of the first row. */
+  async value(text: string): Promise<DriverValue | undefined> {
+    return (await this.query(text))[0]?.[0];
+  }
+}
