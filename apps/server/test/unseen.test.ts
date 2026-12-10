@@ -4,6 +4,7 @@ import {
   collectionRoutes,
   dashboardRoutes,
   lit,
+  MAX_QUESTION_BYTES,
   newId,
   questionRoutes,
   type RouteContract,
@@ -366,5 +367,50 @@ describe("something a person may not see", () => {
       body: { revision: made.revision, name: "Pay of the team" },
     });
     expect(renamed).toMatchObject({ outline: true, name: "Pay of the team" });
+  });
+
+  it("bounds only what someone sent who may change a question but not see its data", async () => {
+    // Two questions the seller may not see, one with a far larger query than the other.
+    const small = await world.admin.ok(questionRoutes.create, {
+      body: {
+        name: "Small pay",
+        collectionId: world.ids.salesTeam,
+        query: world.table("salaries"),
+      },
+    });
+    const filters = Array.from({ length: 200 }, (_, index) =>
+      call(">", [col("amount"), lit(index)]),
+    );
+    const large = await world.admin.ok(questionRoutes.create, {
+      body: {
+        name: "Large pay",
+        collectionId: world.ids.salesTeam,
+        query: { ...world.table("salaries"), stages: [{ filters }] },
+      },
+    });
+    const chart = (pad: number) => ({ type: "table", settings: { pad: "x".repeat(pad) } });
+    const wrapper = Buffer.byteLength(JSON.stringify(chart(0)), "utf8");
+    // Charts on either side of the bound, sent with a revision that is never right: what is
+    // refused, and in what words, follows from what was sent alone, the same for both.
+    for (const pad of [
+      MAX_QUESTION_BYTES - wrapper - 20_000,
+      MAX_QUESTION_BYTES - wrapper,
+      MAX_QUESTION_BYTES - wrapper + 1,
+    ]) {
+      const answers = new Set<string>();
+      for (const id of [small.id, large.id]) {
+        const answer = await world.seller.call(questionRoutes.update, {
+          params: { id },
+          body: { revision: 999, visualization: chart(pad) },
+        });
+        answers.add(JSON.stringify({ status: answer.status, body: answer.body }));
+      }
+      expect([...answers]).toHaveLength(1);
+      const [only] = [...answers];
+      expect(only).not.toMatch(/pay/i);
+      expect(only).toMatch(
+        pad > MAX_QUESTION_BYTES - wrapper ? /too large/ : /changed this question/,
+      );
+    }
   });
 });

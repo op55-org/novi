@@ -218,23 +218,32 @@ export async function canSeeQuestion(
 
 /**
  * Refuses a question whose query and drawing take more than
- * `MAX_QUESTION_BYTES`. The refusal says how large it is only with `sizes`:
- * to someone who may not see the question, its size would tell of its query.
+ * `MAX_QUESTION_BYTES`. Only for someone who may see the question: it
+ * reads what is stored with what was sent.
  */
 export function checkQuestionSize(
   name: string,
   parts: { query: Query; visualization?: Visualization | undefined },
-  options: { sizes?: boolean } = {},
 ): void {
   const bytes = Buffer.byteLength(JSON.stringify(parts), "utf8");
   if (bytes <= MAX_QUESTION_BYTES) return;
-  const takes =
-    options.sizes === false ? "" : `: its query and chart settings take ${kilobytes(bytes)}, and`;
   throw new NoviError(
     "invalid-request",
-    options.sizes === false
-      ? `The question “${name}” is too large to save: a question's query and chart settings can take up to ${kilobytes(MAX_QUESTION_BYTES)}. Make it smaller.`
-      : `The question “${name}” is too large to save${takes} a question can take up to ${kilobytes(MAX_QUESTION_BYTES)}. Make it smaller.`,
+    `The question “${name}” is too large to save: its query and chart settings take ${kilobytes(bytes)}, and a question can take up to ${kilobytes(MAX_QUESTION_BYTES)}. Make it smaller.`,
+  );
+}
+
+/**
+ * Refuses chart settings sent by someone who may not see the question
+ * they change, held to `MAX_QUESTION_BYTES` alone: nothing stored is read
+ * for the check or named in its words. With the query stored, the
+ * question may then take up to twice the limit.
+ */
+function checkSentChart(visualization: Visualization): void {
+  if (Buffer.byteLength(JSON.stringify(visualization), "utf8") <= MAX_QUESTION_BYTES) return;
+  throw new NoviError(
+    "invalid-request",
+    `These chart settings are too large to save: chart settings can take up to ${kilobytes(MAX_QUESTION_BYTES)}. Make them smaller.`,
   );
 }
 
@@ -478,14 +487,16 @@ export async function updateQuestion(
       "You may not see the data this question reads, so you cannot change its query. Ask an administrator for access to the data.",
     );
   }
-  checkQuestionSize(
-    fields.name ?? before.name,
-    {
+  if (seen) {
+    checkQuestionSize(fields.name ?? before.name, {
       query: fields.query ?? before.query,
       visualization: fields.visualization ?? before.visualization,
-    },
-    { sizes: seen },
-  );
+    });
+  } else if (fields.visualization !== undefined) {
+    // Someone who may not see the question is held to what they sent alone, in words that
+    // name nothing of it: a bound on what is stored would tell its size.
+    checkSentChart(fields.visualization);
+  }
   const sent = fields.query;
   const authorized = sent !== undefined && !sameJson(sent, before.query);
   // Data access is decided as a run of the new query would be, before the change's transaction.
