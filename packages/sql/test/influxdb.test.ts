@@ -18,7 +18,6 @@ import {
 } from "@novi/core";
 import { drills, lex, resolve, templateTags } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
-import { type StartedInfluxdb, startInfluxdb } from "../../../scripts/influxdb-test-server.mjs";
 import { foldTable, lowerTable, upperTable } from "../src/dialects/case.ts";
 import {
   compile,
@@ -1108,13 +1107,12 @@ describe("InfluxQL's regular expressions on a server", () => {
 /**
  * A filter on one hour where a clock change sends readings back across
  * its edge, on a server that reads at most two of a table's files in one
- * query, as InfluxDB 3 Core does by default for about three days of a
- * table: the hour is read from its own file, so the advice a person reads
- * when a question reaches too many files (filter it to a shorter time)
- * works for it.
+ * query (`influxdbFiles`), as InfluxDB 3 Core does by default for about
+ * three days of a table: the hour is read from its own file, so the advice
+ * a person reads when a question reaches too many files (filter it to a
+ * shorter time) works for it.
  */
 describe("InfluxDB's files and a filter on a bucket at a clock change", () => {
-  let server: StartedInfluxdb | undefined;
   let engine: Engine | null = null;
   const CHATHAM = "Pacific/Chatham";
   /** One row in the hour that starts 2026-04-05T02:00 in Chatham (12:15 UTC on the 4th), and one on each of five other days. */
@@ -1134,17 +1132,9 @@ describe("InfluxDB's files and a filter on a bucket at a clock change", () => {
   };
 
   beforeAll(async () => {
-    if (inject("influxdb").url === null) return;
-    server = await startInfluxdb([
-      "--query-file-limit",
-      "2",
-      "--wal-files-per-snapshot",
-      "1",
-      "--force-snapshot-max-age",
-      "1s",
-    ]);
-    if (server === undefined) return;
-    engine = await openInfluxdb(server);
+    const { url, token } = inject("influxdbFiles");
+    if (url === null || token === null) return;
+    engine = await openInfluxdb({ url, token });
     await engine?.create(
       "cpu",
       [
@@ -1162,7 +1152,6 @@ describe("InfluxDB's files and a filter on a bucket at a clock change", () => {
   }, 120_000);
   afterAll(async () => {
     await engine?.close();
-    await server?.stop();
   });
 
   const count = async (filters: Expr[]) => {

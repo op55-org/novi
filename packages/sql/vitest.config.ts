@@ -8,6 +8,7 @@ export default defineConfig({
       "../../scripts/clickhouse-test-server.mjs",
       "../../scripts/mariadb-test-server.mjs",
       "../../scripts/influxdb-test-server.mjs",
+      "../../scripts/influxdb-files-test-server.mjs",
       "../../scripts/postgres-test-server.mjs",
     ],
     // Each file opens every engine here before its tests, the servers among them, and makes

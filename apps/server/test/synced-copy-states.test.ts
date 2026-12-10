@@ -183,6 +183,7 @@ async function runJobs(): Promise<void> {
 const native = (datasourceId: string, text: string): Query => ({
   type: "native",
   version: 1,
+  language: "sql",
   datasourceId,
   text,
   tags: [],

@@ -136,29 +136,28 @@ async function start(binary, extra = []) {
 let running;
 
 /**
- * A server of a test's own, for one that needs other settings (`extra`,
- * arguments to `influxdb3 serve`, such as a file limit), which the test
- * stops; undefined where the binary is not here.
+ * Starts a server with `extra` arguments to `influxdb3 serve` and provides
+ * its address and token to the tests as `key`; where the binary is not
+ * here, provides why. Resolves to the server started, for its teardown.
  */
-export async function startInfluxdb(extra) {
-  const binary = process.env.NOVI_TEST_INFLUXDB || defaultBinary();
-  if (!existsSync(binary)) return undefined;
-  return start(binary, extra);
-}
-
-/** Vitest's global setup: provides `influxdb` to the tests. */
-export async function setup(project) {
+export async function provideServer(project, key, extra = []) {
   const binary = process.env.NOVI_TEST_INFLUXDB || defaultBinary();
   if (!existsSync(binary)) {
-    project.provide("influxdb", {
+    project.provide(key, {
       url: null,
       token: null,
       reason: `InfluxDB tests skipped: no binary at ${binary}. Unpack InfluxDB 3 Core (https://docs.influxdata.com/influxdb3/core/install/) so its influxdb3 binary is there, or set NOVI_TEST_INFLUXDB to its path; docs/running.md says how.`,
     });
-    return;
+    return undefined;
   }
-  running = await start(binary);
-  project.provide("influxdb", { url: running.url, token: running.token, reason: null });
+  const started = await start(binary, extra);
+  project.provide(key, { url: started.url, token: started.token, reason: null });
+  return started;
+}
+
+/** Vitest's global setup: provides `influxdb` to the tests. */
+export async function setup(project) {
+  running = await provideServer(project, "influxdb");
 }
 
 export async function teardown() {

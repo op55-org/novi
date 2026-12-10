@@ -1068,5 +1068,10 @@ declare module "vitest" {
     };
     /** The InfluxDB server of the run (`scripts/influxdb-test-server.mjs`) and its admin token, or why there is none. */
     influxdb: { url: string | null; token: string | null; reason: string | null };
+    /**
+     * A second InfluxDB server, which reads at most two of a table's files in
+     * one query (`scripts/influxdb-files-test-server.mjs`), or why there is none.
+     */
+    influxdbFiles: { url: string | null; token: string | null; reason: string | null };
   }
 }

@@ -157,6 +157,7 @@ async function ledgerWorld(database: "pglite" | "postgres"): Promise<World> {
   const native = (text: string): Query => ({
     type: "native",
     version: 1,
+    language: "sql",
     datasourceId: created.id,
     text,
     tags: [],
