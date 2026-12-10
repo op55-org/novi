@@ -12,7 +12,6 @@ import {
   columnTitle,
   readCommon,
   SettingsReader,
-  titleSection,
 } from "../../settings.ts";
 import { statsOf } from "../../stats.ts";
 import { EMPTY, type HercegTable, isEmptyKey } from "../../table.ts";
@@ -68,7 +67,9 @@ export const implementation: VisualizationImplementation<PivotSettings> = {
           { kind: "toggle", key: "totals", label: "Totals" },
         ],
       },
-      titleSection(),
+      // No title or description: the question's name and the card's title
+      // say it, and a table has no drawing to write one in. One stored is
+      // kept and read as every visualization's, and drawn nowhere.
       columnsSection(),
     ],
   },

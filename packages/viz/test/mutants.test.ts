@@ -754,6 +754,26 @@ describe("controls made to change nothing", () => {
     ).toContain("“order” is moved by no setting");
   });
 
+  it("a table that offers a title it draws nowhere fails: its title is moved by no setting", async () => {
+    const result = fixtures.ordersByStatus();
+    const own = await registry.load("table");
+    const faults = (implementation: VisualizationImplementation) =>
+      unmoved(
+        heldToSuite(implementation, "table", [{ name: "orders", result }], () => true).faults,
+      );
+    expect(faults(own)).not.toContain("“title” is moved by no setting");
+    const mutant: VisualizationImplementation = {
+      ...own,
+      panel: {
+        sections: [
+          ...own.panel.sections,
+          { title: "Title", controls: [{ kind: "text", key: "title", label: "Title" }] },
+        ],
+      },
+    };
+    expect(faults(mutant)).toContain("“title” is moved by no setting");
+  });
+
   it("bars that write their values whatever is set fail: Show values is moved by no setting", async () => {
     const result = byTeam();
     const own = await registry.load("bar");

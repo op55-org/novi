@@ -97,12 +97,4 @@ export const KNOWN: readonly KnownFault[] = [
     fault: /^“labels” is moved by no setting$/,
     example: { type: "combo", result: () => fixtures.revenueByMonth(), settings: {}, every: true },
   },
-  {
-    name: "a table and a pivot show the title and description set for them",
-    reason:
-      "Table and pivot offer Title and Description, and neither their drawing nor the page shows either. Drawing them, or not offering them, is the charts'.",
-    visualizations: ["table", "pivot"],
-    fault: /^“(title|description)” is moved by no setting$/,
-    example: { type: "table", result: () => fixtures.ordersByStatus(), settings: {}, every: true },
-  },
 ];
