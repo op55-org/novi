@@ -483,10 +483,11 @@ function limitedPool(url: string, options: PoolOptions): pg.Pool {
   // next needed. With nobody listening, the event would end the process, and every
   // statement it runs at the warehouses with it.
   pool.on("connect", (client) => {
-    client.on("error", (error) => {
+    client.on("error", (error: Error & { code?: unknown }) => {
+      // Its code (`ECONNRESET`, a SQLSTATE), or that it ended: never its text.
       options.logger?.warn(
         "A connection to the application database was lost. What ran on it failed; another is opened when one is needed.",
-        { pool: options.name, error },
+        { pool: options.name, code: typeof error.code === "string" ? error.code : "ended" },
       );
     });
   });
