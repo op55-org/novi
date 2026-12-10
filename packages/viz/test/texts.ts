@@ -7,6 +7,8 @@ import {
   isAdditive,
   type StoredSettings,
 } from "../src/index.ts";
+import type { HercegTable } from "../src/table.ts";
+import { OTHER } from "../src/visualizations/pie/implementation.ts";
 import { fieldOf, fieldsOf, type Spec } from "./accounting.ts";
 import type { DrawingRead, Writing } from "./drawn.ts";
 import { decoded } from "./omissions.ts";
@@ -427,19 +429,32 @@ function stackShares(spec: Spec, result: ResultSet): number[] {
   return each.map(({ at, value }) => value / (wholes.get(at) || 1));
 }
 
-/** The marks whose tooltips Herceg writes into an SVG: bars, lines, and points. */
-const TITLED = new Set(["bar", "line", "point"]);
+/**
+ * The marks whose tooltips Herceg writes into an SVG (`renderToSVG`'s
+ * `tooltip: "title"`): bars, lines, points, areas, heatmap cells, pie and
+ * donut sectors, and funnel stages.
+ */
+const TITLED = new Set(["bar", "line", "point", "area", "heatmap", "pie", "funnel"]);
+
+/** Herceg's most titles in one SVG: past it, it writes none, and they cannot be read. */
+const MOST_TITLES = /at most \d+ items/;
 
 /**
- * Faults of a chart's tooltips: each that Herceg writes for a bar, a
- * line's point, or a point (`renderToSVG`'s `tooltip: "title"`) says a
- * value of a row its mark draws, as the field's display writes it, under
- * the name of its place where the place is a category; each row matched
- * once. Marks of other kinds take Herceg's own tooltips, of their table's
- * fields as the field rules write them: one given words of its own fails,
- * since they cannot be read. `written` is the tooltips of a drawing of the
- * whole chart, where Herceg wrote them (`reported`); without it, the
- * chart's titled marks are drawn alone to write them.
+ * Faults of a chart's tooltips: each that Herceg writes for a titled mark
+ * says what the suite works out its item shows, as the fields' displays
+ * write it; each matched once. A bar, a line's or an area's point, or a
+ * point: a value of a row, under its series' name and the name of its
+ * place where the place is a category. A heatmap's cell: its value (the
+ * sum of its rows where they are summed, else its last), under its row's
+ * name, headed by its column's. A sector or a stage: the sum of its rows,
+ * under its name, headed by the measure's ("Other" for the rows a pie
+ * gathers), a sector's share after it. Marks of other kinds take Herceg's
+ * own tooltips, of their table's fields as the field rules write them: one
+ * given words of its own fails, since they cannot be read. A chart of more
+ * items than Herceg titles in one SVG has none read. `written` is the
+ * tooltips of a drawing of the whole chart, where Herceg wrote them
+ * (`reported`); without it, the chart's titled marks are drawn alone to
+ * write them.
  */
 export function tooltipFaults(
   drawing: ChartDrawing,
@@ -482,6 +497,7 @@ export function tooltipFaults(
         decoded(match[1] ?? ""),
       );
     } catch (error) {
+      if (MOST_TITLES.test(String(error))) return faults;
       return [...faults, `its tooltips cannot be written: ${String(error)}`];
     }
   }
@@ -489,6 +505,11 @@ export function tooltipFaults(
   // written, and its place's name.
   const rows: { label: string; value: string; place: string | undefined }[] = [];
   for (const { spec, table, info } of titled) {
+    const type = String(spec.type);
+    if (type === "heatmap" || type === "pie" || type === "funnel") {
+      rows.push(...partRows(spec, table, result, naming));
+      continue;
+    }
     const position = fieldOf(spec, spec.orient === "y" ? "y" : "x");
     let categorical = false;
     try {
@@ -566,7 +587,12 @@ export function tooltipFaults(
     let at: number | undefined;
     for (const line of lines) {
       for (const [label, rest] of splits(line, ": ")) {
-        const values = new Set([rest, ...splits(rest, ", ").map(([value]) => value)]);
+        const values = new Set([
+          rest,
+          ...splits(rest, ", ").map(([value]) => value),
+          // A value before a share: "9,412 (76.5%)".
+          ...splits(rest, " (").map(([value]) => value),
+        ]);
         for (const [, after] of splits(rest, "(")) {
           for (const [value] of splits(after, " ")) values.add(value);
         }
@@ -592,6 +618,60 @@ export function tooltipFaults(
     faults.push(`${strays} tooltips say what no row is (“${first}”)`);
   }
   return faults;
+}
+
+/**
+ * What a heatmap's cells, a pie's sectors, or a funnel's stages say in
+ * their tooltips, worked out from the result's rows: each part's value
+ * written, under its name, headed by its place (a heatmap's column) or
+ * by the measure.
+ */
+function partRows(
+  spec: Spec,
+  table: HercegTable,
+  result: ResultSet,
+  naming: Naming,
+): { label: string; value: string; place: string | undefined }[] {
+  const heatmap = spec.type === "heatmap";
+  const value = heatmap ? fieldOf(spec, "color") : fieldOf(spec, "value");
+  const name = heatmap ? fieldOf(spec, "y") : fieldOf(spec, "category");
+  const head = heatmap ? fieldOf(spec, "x") : undefined;
+  if (value === undefined || name === undefined) return [];
+  // The parts a pie draws by name; its other rows are gathered as "Other".
+  let drawn: Set<string> | undefined;
+  if (spec.type === "pie") {
+    try {
+      const { dictionary } = table.categories(name);
+      drawn = new Set(dictionary);
+    } catch {
+      drawn = undefined;
+    }
+  }
+  const parts = new Map<string, { name: string; head: string | undefined; values: number[] }>();
+  for (let row = 0; row < result.rowCount; row++) {
+    const amount = rowValue(result, value, row);
+    if (typeof amount !== "number" || !Number.isFinite(amount)) continue;
+    if (!heatmap && amount < 0) continue;
+    let key = keyOf(rowValue(result, name, row));
+    if (drawn !== undefined && !drawn.has(key) && drawn.has(OTHER)) key = OTHER;
+    const at = head === undefined ? "" : keyOf(rowValue(result, head, row));
+    const part = parts.get(`${at}\u0000${key}`) ?? {
+      name: naming.value(name, key, !heatmap),
+      head: head === undefined ? undefined : naming.value(head, at),
+      values: [],
+    };
+    part.values.push(amount);
+    parts.set(`${at}\u0000${key}`, part);
+  }
+  const summed = !heatmap || spec.reduce === "sum";
+  return [...parts.values()].map((part) => ({
+    label: part.name,
+    value: naming.written(
+      value,
+      summed ? part.values.reduce((sum, one) => sum + one, 0) : (part.values.at(-1) ?? 0),
+    ),
+    place: part.head ?? naming.measure(value, false),
+  }));
 }
 
 /** Each way of cutting a text in two at a separator: what is before it, and what is after. */

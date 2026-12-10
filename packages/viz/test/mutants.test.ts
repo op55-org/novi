@@ -1185,6 +1185,28 @@ describe("a tooltip made to be wrong", () => {
       expect.stringMatching(/^\d+ tooltips say what no row is \(“.*: -?[\d.,]+[KMBT]”\)$/),
     );
   });
+
+  it.each(["pie", "funnel", "heatmap"])(
+    "a %s whose tooltips round its values fails: they name no part's value",
+    async (type) => {
+      const result =
+        type === "heatmap"
+          ? fixtures.revenueAndCostByMonthAndRegion()
+          : fixtures.revenueByCategory();
+      expect(faultsOf(await registry.load(type), type, result, {})).toEqual([]);
+      const mutant = await changed(type, (input, build) => {
+        const drawing = chart(build(input));
+        const fields = [
+          ...((drawing.options.fields ?? []) as FieldRule[]),
+          { match: "sum_total", format: { maximumFractionDigits: 0 } },
+        ];
+        return { ...drawing, options: { ...drawing.options, fields } };
+      });
+      expect(faultsOf(mutant, type, result, {})).toContainEqual(
+        expect.stringMatching(/^\d+ tooltips say what no row is/),
+      );
+    },
+  );
 });
 
 describe("a waterfall made to be wrong", () => {
