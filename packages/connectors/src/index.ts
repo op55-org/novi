@@ -26,10 +26,11 @@ export {
   waitSeconds,
   withoutSecrets,
 } from "./synced/errors.ts";
-export { allowedName, copyNames, NAME_MAX } from "./synced/names.ts";
 export { createServiceFetch, retryAfterSeconds, type ServiceFetchOptions } from "./synced/fetch.ts";
 export { type AzureDevOpsOptions, azureDevOpsBoards } from "./synced/kinds/azure-devops/index.ts";
+export { allowedName, copyNames, NAME_MAX } from "./synced/names.ts";
 export { createSyncedKindRegistry, type SyncedKindRegistry } from "./synced/registry.ts";
+export { checkScope } from "./synced/scope.ts";
 export {
   COPY_VERSION,
   type CopyDeclaration,

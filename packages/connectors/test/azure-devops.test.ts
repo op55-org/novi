@@ -11,12 +11,16 @@ import {
 } from "../src/index.ts";
 import { AnalyticsStandIn, Organization } from "./support/analytics-standin.ts";
 import { CopyHarness } from "./support/copy-harness.ts";
+import { closeNetwork, throughFetch } from "./support/no-network.ts";
 
 /**
  * Azure DevOps Boards against a stand-in for Analytics serving the
  * documented shapes (`support/analytics-standin.ts`). Nothing here reaches
  * the real service; `azure-devops.live.test.ts` does, given an organization.
  */
+
+// The kind reaches the stand-in only through the service fetch.
+afterAll(closeNetwork());
 
 const root = mkdtempSync(join(tmpdir(), "novi-ado-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -33,7 +37,7 @@ let waits: number[] = [];
 let clock = 0;
 
 function service(): SyncedContext {
-  return {
+  return throughFetch({
     fetch: createServiceFetch(createConnectContext({ allowedHosts: ["127.0.0.1"] }), {
       loopbackHttp: true,
       now: () => clock,
@@ -42,7 +46,7 @@ function service(): SyncedContext {
         clock += ms;
       },
     }),
-  };
+  });
 }
 
 const kind = () =>
@@ -200,7 +204,9 @@ describe("Azure DevOps Boards", { timeout: 120_000 }, () => {
     expect(standIn.sent("$metadata")).toHaveLength(1);
     expect(standIn.sent("Projects", null).length).toBe(2);
     // Every page is asked to be small, so a sync holds little at once; the metadata is no page.
-    const pages = standIn.requests.filter((each) => each.set !== "token" && each.set !== "$metadata");
+    const pages = standIn.requests.filter(
+      (each) => each.set !== "token" && each.set !== "$metadata",
+    );
     expect(pages.length).toBeGreaterThan(0);
     for (const each of pages) {
       const asked = Number(/^odata\.maxpagesize=(\d+)$/.exec(each.prefer ?? "")?.[1]);

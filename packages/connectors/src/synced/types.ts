@@ -304,6 +304,14 @@ export interface SyncedKind {
    * starts the copy over; replacing a token keeps the copy and its marks.
    */
   scope(config: FormValue): Json;
+  /**
+   * The keys of form controls (not secrets) that change nothing of what
+   * is read, or whose change the kind handles itself (in its marks), so
+   * `scope` need not follow them. Every other control must change the
+   * scope: `syncedDriver` refuses a kind whose scope does not
+   * (`checkScope` in `scope.ts`).
+   */
+  unscoped?: readonly string[] | undefined;
   /** Opens a connection for one sync or test. `config` is the form's value with secrets in place. */
   connect(config: FormValue, context: SyncedContext): Promise<SyncedConnection>;
 }

@@ -9,6 +9,7 @@ import type {
   RunOptions,
   RunRequest,
 } from "../types.ts";
+import { checkScope } from "./scope.ts";
 import type { CopyDeclaration } from "./store.ts";
 import type { SyncedContext, SyncedKind } from "./types.ts";
 
@@ -44,8 +45,13 @@ export interface SyncedSourceContext {
 /** How long a connection test may take, in milliseconds (the server also bounds it). */
 const TEST_MS = 30_000;
 
-/** The engine a kind of synced source is registered as. */
+/**
+ * The engine a kind of synced source is registered as.
+ *
+ * @throws Error when the kind's `scope` does not follow its form (`checkScope`).
+ */
 export function syncedDriver(kind: SyncedKind): Driver {
+  checkScope(kind);
   const duckdb = duckdbDriver();
   return {
     id: kind.id,

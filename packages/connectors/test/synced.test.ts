@@ -18,7 +18,11 @@ import {
   WorkingCopy,
 } from "../src/index.ts";
 import { Feed, feedKind } from "./support/feed-kind.ts";
+import { closeNetwork } from "./support/no-network.ts";
 import { TEST_RUN } from "./support/run-id.ts";
+
+// The feed has no network; nothing of a kind's may open a connection.
+afterAll(closeNetwork());
 
 const root = mkdtempSync(join(tmpdir(), "novi-synced-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
