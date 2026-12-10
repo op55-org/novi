@@ -63,8 +63,9 @@ describe("defaults people would choose", () => {
     const settings = { xTitle: "Month", yTitle: "Revenue" };
     const small = chart((await draw("line", result, settings, card)).drawing).options;
     const large = chart((await draw("line", result, settings, page)).drawing).options;
-    // Several series are named at every size: the legend stays, its names wrapped or shortened.
-    expect(small.legend).toEqual({ place: { side: "top" } });
+    // Several series are named at every size: the legend stays, its names wrapped or
+    // shortened; in a card, Herceg leaves it out where it would take more than a third.
+    expect(small.legend).toEqual({ place: { side: "top" }, maxShare: 1 / 3 });
     expect(large.legend).toEqual({ place: { side: "top" } });
     expect(small.x).not.toHaveProperty("title");
     expect(small.y).not.toHaveProperty("title");

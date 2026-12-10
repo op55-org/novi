@@ -2448,14 +2448,16 @@ says how.
   and in a small card the legend goes above or below the plot, its names
   wrapped or shortened (`isSmall`); axis titles, a pie's names in place,
   and a scatter's key of sizes give way first. A legend that would take
-  more than a third of the drawing's height (or beside the plot, of its
-  width) is left out of a card, so the marks keep their room; a drawing
-  as tall as an expanded card, on a phone too, always has it
-  (`legendOption`). The legend's room is estimated with Herceg's text
-  estimate, as Herceg exports no measure of a legend. Charts that name
-  their parts where they draw them (funnel, treemap, sunburst, Sankey)
-  need no legend. `test/small.test.ts` and `test/sizes.ts` hold it for
-  every visualization, measuring a legend by drawing one.
+  more than a third of the room it shares with the plot is left out of a
+  card, so the marks keep their room: Herceg measures it as it lays it
+  out, a map's key of sizes included (`maxShare`). A drawing as tall as
+  an expanded card, on a phone too, always has it (`legendOption`). A
+  legend beside the plot wider than a third of the drawing goes below it,
+  by Novi's estimate of its widest entry with Herceg's text estimate.
+  Charts that name their parts where they draw them (funnel, treemap,
+  sunburst, Sankey) need no legend. `test/small.test.ts` and
+  `test/sizes.ts` hold it for every visualization, measuring a legend by
+  drawing one.
 - **An axis may shorten; nothing that names one value does.** A value
   axis of large numbers writes its ticks short ("20K", "1.5M"); a
   tooltip, the keyboard, a value label a person turned on, a table, and a

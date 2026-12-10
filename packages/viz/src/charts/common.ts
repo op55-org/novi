@@ -265,7 +265,8 @@ export { formatOf };
 
 /**
  * The most of a drawing a legend takes: of its height above or below the
- * plot, of its width beside it. Past it the legend is left out, so the
+ * plot (Herceg's `maxShare`, which leaves out a legend that would take
+ * more), of its width beside it (past which it goes below the plot). The
  * marks keep their room.
  */
 export const LEGEND_SHARE = 1 / 3;
@@ -281,53 +282,35 @@ export const ALWAYS_A_LEGEND = 400;
  * The legend for a placement, naming `names` (one entry each): none for
  * one series. On a small card or a phone a legend beside the plot goes
  * below it, where Herceg wraps its entries; one beside the plot wider than
- * its share goes below it too. A legend that would take more than its
- * share of the drawing (`LEGEND_SHARE`) is left out, but in a drawing as
- * tall as an expanded card (`ALWAYS_A_LEGEND`).
+ * its share goes below it too. Below a drawing as tall as an expanded card
+ * (`ALWAYS_A_LEGEND`), Herceg leaves out a legend that would take more
+ * than its share of the drawing (`LEGEND_SHARE`), measured as it lays the
+ * legend out.
  */
 export function legendOption(
   place: "top" | "bottom" | "right" | "none",
   names: readonly string[],
   context: Pick<VizContext, "width" | "height">,
-): false | { place: { side: "top" | "bottom" | "right" } } {
+): false | { place: { side: "top" | "bottom" | "right" }; maxShare?: number } {
   if (place === "none" || names.length < 2) return false;
   let side = isSmall(context) && place === "right" ? "bottom" : place;
   if (side === "right" && legendWidth(names) > context.width * LEGEND_SHARE) side = "bottom";
-  if (side === "right") return { place: { side } };
-  return context.height < ALWAYS_A_LEGEND &&
-    legendHeight(names, context.width) > context.height * LEGEND_SHARE
-    ? false
+  return context.height < ALWAYS_A_LEGEND
+    ? { place: { side }, maxShare: LEGEND_SHARE }
     : { place: { side } };
 }
 
 /*
- * A legend's room, estimated as Herceg lays its entries out: a 10 px
- * swatch and 6 px before each name, written at 12 px; 16 px between
- * entries of a row, which wraps at the drawing's width less its edges;
- * rows 4 px apart, 8 px from the plot. Herceg exports no measure of a
- * legend, so the estimate is Novi's, with Herceg's text estimate.
+ * The width a legend beside the plot takes, estimated as Herceg lays an
+ * entry out: a 10 px swatch and 6 px before its name, written at 12 px,
+ * and 8 px from the plot. Its widest entry decides it. Herceg exports no
+ * measure of a legend, and leaving one out (`maxShare`) is not moving it
+ * below, so the side is Novi's estimate, with Herceg's text estimate.
  */
 const LEGEND_FONT = "12px sans-serif";
-const entryWidth = (name: string) => 10 + 6 + estimateText(name, LEGEND_FONT);
 
-/** The width a legend beside the plot takes: its widest entry and its gap. */
 function legendWidth(names: readonly string[]): number {
-  return Math.max(...names.map(entryWidth)) + 8;
-}
-
-/** The height a legend above or below the plot takes, wrapped at `width`. */
-function legendHeight(names: readonly string[], width: number): number {
-  const wrap = width - 16;
-  let rows = 0;
-  let row = Number.POSITIVE_INFINITY;
-  for (const name of names) {
-    const own = entryWidth(name);
-    if (row + 16 + own > wrap) {
-      rows++;
-      row = own;
-    } else row += 16 + own;
-  }
-  return rows * 15 + (rows - 1) * 4 + 8;
+  return Math.max(...names.map((name) => 10 + 6 + estimateText(name, LEGEND_FONT))) + 8;
 }
 
 /**

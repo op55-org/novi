@@ -1374,7 +1374,7 @@ describe("charts made to be wrong when small", () => {
     const dropped = { ...drawing, options: { ...drawing.options, legend: false } };
     expect(smallFaults("line", dropped, result, settings, size)).toEqual([
       expect.stringMatching(
-        /^2 of 2 series are named nowhere \(East\), where a legend would take \d+ of 260 pixels$/,
+        /^2 of 2 series are named nowhere \(East\), where a legend would take \d+ of \d+ pixels$/,
       ),
     ]);
   });
