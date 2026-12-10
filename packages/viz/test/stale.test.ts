@@ -79,6 +79,43 @@ describe("a chart whose saved column is gone", () => {
     });
   });
 
+  it("is not drawn with one column chosen for two parts that may not share it", async () => {
+    // Saved with the bars along teams and split by teams, which a picker no longer offers.
+    const result = fixtures.averageByTeamAndRegion();
+    const error = await refusal(draw("bar", result, { x: "team", series: "team" }));
+    expect(staleSettings(error)).toEqual([
+      {
+        key: "series",
+        label: "Split by",
+        column: "team",
+        columnLabel: "Team",
+        reason: "unfit",
+        otherLabel: "X axis",
+      },
+    ]);
+    expect(error).toMatchObject({ message: "Split by and X axis cannot both be Team." });
+    const implementation = await registry.load("bar");
+    const { issues } = resolveSettings(implementation, result.columns, resultStats(result), {
+      x: "team",
+      series: "team",
+    });
+    expect(issues.map((issue) => issue.message)).toEqual([
+      "Split by and X axis cannot both be Team.",
+    ]);
+  });
+
+  it("moves a column chosen automatically off one a person chose for a part beside it", async () => {
+    // Rows of the teams: the columns, chosen automatically as the teams, take the regions.
+    const result = fixtures.averageByTeamAndRegion();
+    const implementation = await registry.load("heatmap");
+    const stats = resultStats(result);
+    const automatic = resolveSettings(implementation, result.columns, stats, {});
+    expect(automatic.settings).toMatchObject({ x: "team", y: "region" });
+    const swapped = resolveSettings(implementation, result.columns, stats, { y: "team" });
+    expect(swapped.settings).toMatchObject({ x: "region", y: "team" });
+    expect(swapped.issues).toEqual([]);
+  });
+
   it("keeps a title and a format saved for a column with that column", async () => {
     const drawn = await draw("bar", fixtures.ordersByStatus(), {
       columns: { sum_total: { title: "Revenue" } },
@@ -96,8 +133,8 @@ describe("a chart whose saved column is gone", () => {
     expect(drawn.changed).toEqual([
       {
         key: "yScale",
-        message: "A logarithmic axis needs values above zero on lines; the axis is linear.",
-        source: "A logarithmic axis needs values above zero on lines; the axis is linear.",
+        message: "Bars start at zero, which a logarithmic axis cannot show; the axis is linear.",
+        source: "Bars start at zero, which a logarithmic axis cannot show; the axis is linear.",
       },
     ]);
   });

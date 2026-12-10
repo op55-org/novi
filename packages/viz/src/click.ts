@@ -177,19 +177,28 @@ function singleRow(target: ItemTarget): number | undefined {
 
 /**
  * The measure an item shows: the mark's only one, or for a mark of several
- * value fields, the one its series key names.
+ * value fields, the one its series key names: the field itself, or a
+ * pair's (`{ field, value }`, split by a series field).
  */
 function clickedMeasure(target: ItemTarget, mark: MarkInfo): string | undefined {
   if (mark.measures.length <= 1) return mark.measures[0];
+  const named = (part: unknown): string | undefined => {
+    if (typeof part === "string") return mark.measures.includes(part) ? part : undefined;
+    if (part !== null && typeof part === "object" && "field" in part) {
+      const { field } = part;
+      return typeof field === "string" && mark.measures.includes(field) ? field : undefined;
+    }
+    return undefined;
+  };
   for (const key of [target.series, target.item]) {
     if (key === undefined) continue;
     try {
       const parts: unknown = JSON.parse(key);
       if (Array.isArray(parts)) {
-        const named = parts.find(
-          (part) => typeof part === "string" && mark.measures.includes(part),
-        );
-        if (typeof named === "string") return named;
+        for (const part of parts) {
+          const measure = named(part);
+          if (measure !== undefined) return measure;
+        }
       }
     } catch {
       // Not JSON: keys are opaque; fall through.

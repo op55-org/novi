@@ -19,6 +19,7 @@ import type {
   SeriesInfo,
   StoredSettings,
   VisualizationImplementation,
+  VizContext,
 } from "../../contracts.ts";
 import { IssueList, keptRows, type Needed, rowsMeeting } from "../../issues.ts";
 import {
@@ -100,6 +101,7 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
             accepts: { families: ["number"], exceptSemanticTypes: KEYS },
             min: 0,
             max: 1,
+            apartFrom: ["x", "y"],
           },
           {
             kind: "column",
@@ -136,24 +138,24 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
   },
 
   resolve(columns, stats, stored) {
-    const reader = new SettingsReader(columns, stored);
+    const reader = new SettingsReader(columns, stored, implementation.panel);
     const common = readCommon(reader);
     const numbers = columns.filter(numeric);
     const measures = numbers.filter(isMeasure);
     const pool = measures.length >= 2 ? measures : numbers;
-    const x = reader.column("x", numeric, () => pool[0]?.name ?? null);
+    const x = reader.column("x", numeric, (free) => pool.find(free)?.name ?? null);
     const y = reader.column(
       "y",
       numeric,
-      () => pool.find((column) => column.name !== x)?.name ?? null,
+      (free) => pool.find((column) => column.name !== x && free(column))?.name ?? null,
     );
     const size = reader.column(
       "size",
-      (column) => numeric(column) && column.name !== x && column.name !== y,
+      numeric,
       // Bubbles for a summary of three measures; rows are points.
-      () =>
+      (free) =>
         measures.length >= 3 && columns.some((column) => column.kind === "aggregation")
-          ? (measures.find((column) => column.name !== x && column.name !== y)?.name ?? null)
+          ? (measures.find(free)?.name ?? null)
           : null,
       true,
     );
@@ -281,8 +283,6 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
         ...(size
           ? { size: size.name, radiusRange: [3, 22] as [number, number] }
           : { radius: stats.rowCount > 2000 ? 2 : 3.5 }),
-        // A small card keeps its room for the points: no key of sizes.
-        ...(size && isSmall(context) ? { legend: false } : {}),
         fillOpacity: size || stats.rowCount > 500 ? 0.65 : 0.85,
         ...(itemKey ? { itemKey } : {}),
         ...(names.length > 0 ? { tooltip: { fields: names.map((column) => column.name) } } : {}),
@@ -332,7 +332,7 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
       fields,
       marks,
       scales: { color: scale },
-      legend: legendOption(settings.legend, keys.length, context),
+      legend: smallKey(legendOption(settings.legend, keys.length, context), size, context),
       x: {
         show: settings.showXAxis,
         zero: false,
@@ -369,3 +369,16 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
     };
   },
 };
+
+/**
+ * A small card keeps its room for the points: its legend names the colors'
+ * groups and gives no key of bubble sizes.
+ */
+function smallKey(
+  legend: ReturnType<typeof legendOption>,
+  size: VizColumn | undefined,
+  context: Pick<VizContext, "width" | "height">,
+): ChartConfig["legend"] {
+  if (legend === false || size === undefined || !isSmall(context)) return legend;
+  return { ...legend, include: [{ mark: "points", channel: "series" }] };
+}

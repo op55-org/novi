@@ -448,7 +448,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
         : [],
     [structured, metadata],
   );
-  const suggestedName = sentenceText(parts);
+  const suggestedName = present.proposed?.name ?? sentenceText(parts);
   const name =
     question?.name ?? (suggestedName || (native ? t("New SQL query") : t("New question")));
   // Every row of what a request runs: the saved question by its route, a draft as a query, with
@@ -1107,7 +1107,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
               ? t("{name} (copy)", { name: question.name })
               : suggestedName
           }
-          collectionId={question?.collectionId ?? null}
+          collectionId={question?.collectionId ?? present.proposed?.collectionId ?? null}
           title={dialog === "save-as" ? t("Save as a new question") : t("Save question")}
           onSaved={(created, sent) => {
             toast({ title: t("Saved"), tone: "success" });
