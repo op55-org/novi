@@ -9,7 +9,7 @@ import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
 import pg from "pg";
 import type { Logger } from "../platform/logger.ts";
-import { CommitUnknown, isConnectionLost } from "./errors.ts";
+import { applicationDatabaseError, CommitUnknown, isConnectionLost } from "./errors.ts";
 import { DATABASE_LIMITS } from "./limits.ts";
 import * as schema from "./schema.ts";
 import { noSignals, postgresSignals, type Signals } from "./signals.ts";
@@ -498,7 +498,34 @@ function limitedPool(url: string, options: PoolOptions): pg.Pool {
   });
   // The pool's own report of an idle one that was lost, once it has dropped it: logged above.
   pool.on("error", () => {});
+  markErrors(pool);
   return pool;
+}
+
+/**
+ * Marks every error the pool, or a connection of it, rejects a call with as
+ * the application database's (`applicationDatabaseError`): a lost
+ * connection or a deadlock here is a passing moment of Novi's own
+ * database, never mistaken for a data source's error that looks the same.
+ */
+function markErrors(pool: pg.Pool): void {
+  const marked = (result: unknown): unknown =>
+    result instanceof Promise
+      ? result.catch((error: unknown) => {
+          throw applicationDatabaseError(error);
+        })
+      : result;
+  type Call = (...args: unknown[]) => unknown;
+  const query = pool.query.bind(pool) as Call;
+  const connect = pool.connect.bind(pool) as Call;
+  Object.assign(pool, {
+    query: (...args: unknown[]) => marked(query(...args)),
+    connect: (...args: unknown[]) => marked(connect(...args)),
+  });
+  pool.on("connect", (client) => {
+    const clientQuery = client.query.bind(client) as Call;
+    Object.assign(client, { query: (...args: unknown[]) => marked(clientQuery(...args)) });
+  });
 }
 
 /**

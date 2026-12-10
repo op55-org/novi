@@ -230,6 +230,14 @@ The application database holds:
   | lost it as the request's transaction committed, its work done | The server lost its connection to its database while saving, so it cannot tell whether your change was saved. Reload to see, and make it again if it was not. |
   | gave the request no connection in time (every one of the pool's held for longer than it waits, or a new one not opened) | The server could not reach its database in time: its connections were all busy, or the database did not answer. Nothing was changed. Try again in a moment. |
 
+  What an error is follows from where it came from, not from what it
+  looks like: the application database's pool marks every error it or
+  its connections raise, and only those are answered this way. An error a
+  data source's driver throws without describing it (a reset socket, a
+  fault of the driver) is the data source's: a person reads that Novi
+  could not reach the data source, an administrator the driver's own
+  words.
+
   Every connection a pool opens listens for its own loss for its whole
   life, idle or held, so a lost connection fails the work that held it
   and nothing else: the process goes on, and the pool opens another. The

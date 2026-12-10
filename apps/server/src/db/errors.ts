@@ -3,7 +3,8 @@ import { NoviError } from "@novi/core";
 /**
  * Recognizing database errors by their SQLSTATE, whichever driver raised
  * them (Drizzle wraps the driver's error in `cause`), and the one place a
- * failure of a passing moment becomes the answer a person gets.
+ * failure of a passing moment of the application database becomes the
+ * answer a person gets, for errors the application database raised.
  */
 function sqlState(error: unknown): string | undefined {
   for (let current = error, depth = 0; current && depth < 4; depth++) {
@@ -13,6 +14,30 @@ function sqlState(error: unknown): string | undefined {
     current = typeof current === "object" && "cause" in current ? current.cause : undefined;
   }
   return undefined;
+}
+
+/** Errors the application database's own pool or connections raised (`database.ts` marks them). */
+const ofApplicationDatabase = new WeakSet<object>();
+
+/**
+ * Marks `error` as raised by the application database's own pool or one of
+ * its connections; returns it. Only `database.ts` marks: what an error
+ * looks like (a SQLSTATE, a reset socket) does not say where it came from,
+ * since a data source's driver may raise the same.
+ */
+export function applicationDatabaseError<T>(error: T): T {
+  if (typeof error === "object" && error !== null) ofApplicationDatabase.add(error);
+  return error;
+}
+
+/** Whether the application database raised `error`, or an error it wraps (`applicationDatabaseError`). */
+export function isApplicationDatabaseError(error: unknown): boolean {
+  for (let current = error, depth = 0; current && depth < 5; depth++) {
+    if (typeof current !== "object") return false;
+    if (ofApplicationDatabase.has(current)) return true;
+    current = "cause" in current ? current.cause : undefined;
+  }
+  return false;
 }
 
 /** A unique constraint refused the write (`23505`). */
@@ -122,9 +147,12 @@ export const BUSY_MESSAGE =
  * a passing reason (`unavailable`, which a person's page offers to try
  * again): two transactions that met (after `transaction`'s own tries), a
  * lock wait or statement that ran out of time, no connection to be had, or
- * a lost connection. Null for any other failure.
+ * a lost connection. Null for any other failure, and for any error the
+ * application database did not raise (`isApplicationDatabaseError`): one
+ * out of a data source's driver is the data source's, however it looks.
  */
 export function momentaryFailure(error: unknown): NoviError | null {
+  if (!isApplicationDatabaseError(error)) return null;
   if (isTransientConflict(error) || isWaitEnded(error)) {
     return new NoviError("unavailable", BUSY_MESSAGE, { cause: error });
   }

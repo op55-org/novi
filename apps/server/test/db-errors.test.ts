@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { CommitUnknown, isUnreachable, momentaryFailure } from "../src/db/errors.ts";
+import {
+  applicationDatabaseError,
+  CommitUnknown,
+  isUnreachable,
+  momentaryFailure,
+} from "../src/db/errors.ts";
 
 /**
  * Which failures of the application database a person meets as "try
@@ -16,15 +21,25 @@ const NO_CONNECTION =
 const UNKNOWN =
   "The server lost its connection to its database while saving, so it cannot tell whether your change was saved. Reload to see, and make it again if it was not.";
 
-/** As node-postgres raises it, and as Drizzle wraps it with the statement and its values. */
+/**
+ * As node-postgres raises it on the application database's pool, which
+ * marks it (`database.ts`), and as Drizzle wraps it with the statement and
+ * its values.
+ */
 const raised = (message: string, code?: string) => {
-  const driver = Object.assign(new Error(message), code === undefined ? {} : { code });
+  const driver = applicationDatabaseError(
+    Object.assign(new Error(message), code === undefined ? {} : { code }),
+  );
   return Object.assign(new Error("Failed query: select $1\nparams: secret"), {
     query: "select $1",
     params: ["secret"],
     cause: driver,
   });
 };
+
+/** The same error as a data source's driver raises it: nothing marks it. */
+const fromSource = (message: string, code?: string) =>
+  Object.assign(new Error(message), code === undefined ? {} : { code });
 
 describe("a failure of a passing moment", () => {
   const table: [string, Error, string | null][] = [
@@ -73,6 +88,13 @@ describe("a failure of a passing moment", () => {
       new CommitUnknown(raised("Connection terminated unexpectedly")),
       UNKNOWN,
     ],
+    [
+      "a reset socket out of a data source's driver",
+      fromSource("read ECONNRESET", "ECONNRESET"),
+      null,
+    ],
+    ["a deadlock in a data source", fromSource("deadlock detected", "40P01"), null],
+    ["a data source's connection ended", fromSource("Connection terminated unexpectedly"), null],
     ["a unique violation", raised("duplicate key value", "23505"), null],
     ["a missing relation", raised('relation "x" does not exist', "42P01"), null],
     ["any other error", new Error("Something else"), null],

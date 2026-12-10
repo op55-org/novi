@@ -6,6 +6,7 @@ import {
   type Driver,
   type DriverValue,
   type RunEnd,
+  type RunHandle,
   type RunRead,
   stoppedError,
 } from "@novi/connectors";
@@ -51,7 +52,7 @@ import { and, eq } from "drizzle-orm";
 import { unseen } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
 import type { PoolLease } from "../datasources/connections.ts";
-import { momentaryFailure } from "../db/errors.ts";
+import { isApplicationDatabaseError, momentaryFailure } from "../db/errors.ts";
 import { dataSources, queryExecutions, questions } from "../db/schema.ts";
 import { languageNames, queryLanguage } from "../engines.ts";
 import { invocationRecord } from "../identity/invocation.ts";
@@ -1462,17 +1463,61 @@ async function executeStatement(
 /**
  * Opens the source and starts the statement. Authorization is done by now,
  * so a refusal here comes from the operator's rules for hosts and files:
- * it is the source that cannot be reached, said as such.
+ * it is the source that cannot be reached, said as such. What the driver
+ * throws without describing it, starting or while its rows arrive, is the
+ * data source's (`sourceError`).
  */
-async function reach<T>(work: () => Promise<T>): Promise<T> {
+async function reach(work: () => Promise<RunHandle>): Promise<RunHandle> {
+  let handle: RunHandle;
   try {
-    return await work();
+    handle = await work();
   } catch (error) {
     if (isNoviError(error) && error.code === "forbidden") {
       throw new NoviError("datasource-unavailable", error.message);
     }
-    throw error;
+    throw sourceError(error);
   }
+  const rows = handle.batches;
+  return {
+    ...handle,
+    batches: {
+      [Symbol.asyncIterator]() {
+        const iterator = rows[Symbol.asyncIterator]();
+        const step = async (
+          next: Promise<IteratorResult<DriverValue[][], RunEnd>>,
+        ): Promise<IteratorResult<DriverValue[][], RunEnd>> => {
+          try {
+            return await next;
+          } catch (error) {
+            throw sourceError(error);
+          }
+        };
+        return {
+          next: () => step(iterator.next()),
+          return: (value?: RunEnd | PromiseLike<RunEnd>) =>
+            iterator.return
+              ? step(iterator.return(value))
+              : Promise.resolve({ done: true as const, value: value as RunEnd }),
+        };
+      },
+    },
+  };
+}
+
+/**
+ * An error out of a data source's driver that it did not describe as a
+ * `NoviError` (a bare socket error, a fault of the driver): the data
+ * source's, never taken for the application database's by its look. The
+ * person reads what they read for a source that cannot be reached; an
+ * administrator, the driver's own words (`publicError`). An error the
+ * application database's pool raised (the lease reads it) stays its own.
+ */
+function sourceError(error: unknown): unknown {
+  if (isNoviError(error) || isApplicationDatabaseError(error)) return error;
+  const words = error instanceof Error ? error.message : String(error);
+  return new NoviError("datasource-unavailable", `The data source failed: ${words}`, {
+    cause: error,
+  });
 }
 
 async function normalize(context: RunContext): Promise<void> {
