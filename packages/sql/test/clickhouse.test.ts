@@ -34,15 +34,15 @@ describe("ClickHouse statements", () => {
     expect(request.text).toContain("{p1:String}");
     expect(request.text).toContain("{p2:Float64}");
     expect(request.text).toContain("{p3:DateTime64(3, 'UTC')}");
-    expect(request.text).toContain("{p4:Int64}, {p5:Int64}");
+    // A list of choices is one array (`Dialect.bindList`).
+    expect(request.text).toContain("IN {p4:Array(Int64)}");
     expect(request.params).toEqual([
       "paid'); DROP TABLE orders; --",
       10.5,
       "2026-01-15 10:00:00.000",
-      1,
-      2,
+      "[1,2]",
     ]);
-    expect(request.kinds).toEqual(["text", "number", "instant", "integer", "integer"]);
+    expect(request.kinds).toEqual(["text", "number", "instant", "list"]);
   });
 
   it("give a missing value a type that holds one, and exact numbers their scale", () => {
@@ -51,6 +51,25 @@ describe("ClickHouse statements", () => {
     expect(missing.params).toEqual([null]);
     const exact = render(sql`${param("9007199254740993.25", "exact")}`, clickhouse);
     expect(exact.text).toBe("{p1:Decimal(38, 2)}");
+  });
+
+  it("sum a column of 32 bits in 64, missing for a group of 2^32 rows or more, and a wider one in 128", () => {
+    const summed = (column: string) =>
+      compile(
+        resolve(
+          tableQuery("clickhouse", "orders", {
+            aggregations: [{ name: "s", expr: call("sum", [col(column)]) }],
+          }),
+          metadataFrom(relations("clickhouse")),
+        ),
+        clickhouse,
+        { reportTimeZone: "UTC", weekStart: 1 },
+      ).request.text;
+    // `quantity` is an Int32, `id` an Int32, `total` a Decimal.
+    expect(summed("quantity")).toContain(
+      "if(count() < 4294967296, sumOrNull(toInt64(t0.`quantity`)), NULL)",
+    );
+    expect(summed("total")).not.toContain("count()");
   });
 
   it("quote names as ClickHouse reads them, backslashes included", () => {

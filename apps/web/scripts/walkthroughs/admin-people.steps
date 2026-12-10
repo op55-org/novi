@@ -67,10 +67,10 @@
 # A full-page picture resizes a phone's window, which closes a select: open it again from the keyboard.
   |press=Escape|focus=role=combobox[name="What Finance may do on Sample data"]|press=Enter
   |click=role=option[name="can see saved questions"]|expect=text=1 change not saved|shot=changed
-  |click=role=button[name="Add an exception for Finance"]|expect=role=dialog[name="An exception for Finance"]
+  |click=role=button[name="Different access to a table or schema for Finance"]|expect=role=dialog[name="Different access for Finance"]
   |click=role=dialog >> role=button[name="Schema or table"]|click=role=option[name="Products"]
   |shot=exception
-  |click=role=dialog[name="An exception for Finance"] >> role=button[name="Add"]
+  |click=role=dialog[name="Different access for Finance"] >> role=button[name="Add"]
   |click=role=button[name="Limit the rows of Finance on Orders"]|expect=role=dialog[name="Limit rows"]
   |click=role=dialog >> role=combobox[name="Column"]|click=role=option[name="Channel"]
   |click=role=dialog >> role=combobox[name="Condition"]|click=role=option[name="is the person's"]
@@ -79,7 +79,7 @@
   |click=role=region[name="Changes not saved"] >> role=button[name="Save changes"]|expect=role=dialog|shot=review
   |click=role=dialog >> role=button[name="Save changes"]|expect=text=Saved|wait=300|shot=saved
 # Putting it back, the way it was.
-  |click=role=button[name="Remove the exception for Finance on Products"]
+  |click=role=button[name="Remove Finance's different access to Products"]
   |click=role=combobox[name="What Finance may do on Sample data"]|click=role=option[name="cannot see anything"]
   |click=role=button[name="Rows of Finance on Orders: Channel is the person's country"]
   |click=role=dialog >> role=button[name="Remove"]
@@ -87,14 +87,14 @@
   |click=role=dialog >> role=button[name="Save changes"]|expect-none=role=region[name="Changes not saved"]
 # An exception that takes SQL away, and one that gives what the wider grant gives; then discarded.
 /admin/permissions|expect=role=list[name="Groups on Sample data"]
-  |click=role=button[name="Add an exception for Analysts"]|expect=role=dialog[name="An exception for Analysts"]
+  |click=role=button[name="Different access to a table or schema for Analysts"]|expect=role=dialog[name="Different access for Analysts"]
   |click=role=dialog >> role=button[name="Schema or table"]|click=role=option[name="Orders"]
-  |click=role=dialog[name="An exception for Analysts"] >> role=button[name="Add"]
-  |expect=text=An exception takes away SQL.|shot=sql-taken
-  |click=role=button[name="Add an exception for Analysts"]|expect=role=dialog[name="An exception for Analysts"]
+  |click=role=dialog[name="Different access for Analysts"] >> role=button[name="Add"]
+  |expect=text=Different access to a table takes away SQL.|shot=sql-taken
+  |click=role=button[name="Different access to a table or schema for Analysts"]|expect=role=dialog[name="Different access for Analysts"]
   |click=role=dialog >> role=button[name="Schema or table"]|click=role=option[name="Products"]
   |click=role=combobox[name="What Analysts may do there"]|click=role=option[name="can build questions"]
-  |click=role=dialog[name="An exception for Analysts"] >> role=button[name="Add"]
+  |click=role=dialog[name="Different access for Analysts"] >> role=button[name="Add"]
   |expect=text=Changes nothing|shot=redundant
   |click=role=region[name="Changes not saved"] >> role=button[name="Discard"]|expect-none=role=region[name="Changes not saved"]
 # A save someone else got ahead of: another save lands between reading and saving.

@@ -22,6 +22,7 @@ import { type DatabaseHandle, openEmbeddedDatabase } from "../../src/db/database
 import { collections, dashboards, questions } from "../../src/db/schema.ts";
 import type { EngineDefinition } from "../../src/engines.ts";
 import { ensureSetupLink } from "../../src/identity/accounts.ts";
+import type { SignInRegistry } from "../../src/identity/providers.ts";
 import type { RunLimits } from "../../src/pipeline/limits.ts";
 import type { Clock } from "../../src/platform/clock.ts";
 import { memoryLogger } from "../../src/platform/logger.ts";
@@ -85,6 +86,8 @@ export interface TestServerOptions {
   database?: DatabaseHandle;
   /** How passwords are hashed; a cheap scrypt when absent. */
   passwords?: PasswordHasher;
+  /** The sign-in providers; the built-in ones when absent. */
+  signIn?: SignInRegistry;
 }
 
 export async function createTestServer(options: TestServerOptions = {}): Promise<TestServer> {
@@ -111,6 +114,7 @@ export async function createTestServer(options: TestServerOptions = {}): Promise
     validateResponses: true,
     webDist: options.webDist ?? null,
     ...(options.runLimits ? { runLimits: options.runLimits } : {}),
+    ...(options.signIn ? { signIn: options.signIn } : {}),
   });
 
   const server: TestServer = {
@@ -133,7 +137,7 @@ export async function createTestServer(options: TestServerOptions = {}): Promise
     },
     async addUser(admin, input) {
       const created = await admin.ok(userRoutes.create, { body: input });
-      const token = created.invitation.url.split("#token=")[1]!;
+      const token = created.invitation?.url.split("#token=")[1] ?? "";
       const client = server.client();
       await client.ok(authRoutes.completeLink, { body: { token, password: "a good password" } });
       return client;

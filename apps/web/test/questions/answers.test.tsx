@@ -235,8 +235,35 @@ describe("an answer and the question that produced it", () => {
     expect(await screen.findByRole("menu")).toBeDefined();
   });
 
+  it("says how long a run took only when it took a second or more", async () => {
+    const quick = shop();
+    const tab = openQuestion(quick, `/question/${ID}`);
+    await chart();
+    const answer = screen.getByRole("region", { name: "Answer" });
+    expect(await within(answer).findByText(/^Ran /)).toBeDefined();
+    expect(within(answer).getByText(/^\d[\d,]* rows?$/)).toBeDefined();
+    expect(within(answer).queryByText(/^Took /)).toBeNull();
+    tab.unmount();
+
+    const slow = shop();
+    const answered = slow.answer;
+    slow.answer = (run) => {
+      const result = answered(run);
+      return "code" in result ? result : { ...result, durationMs: 2400 };
+    };
+    openQuestion(slow, `/question/${ID}`);
+    await chart();
+    const again = screen.getByRole("region", { name: "Answer" });
+    expect(await within(again).findByText(/^Took 2\.4/)).toBeDefined();
+  });
+
   it("says nothing of the run of an answer that is out of date: rows, time taken, when", async () => {
     const api = shop();
+    const answered = api.answer;
+    api.answer = (run) => {
+      const result = answered(run);
+      return "code" in result ? result : { ...result, durationMs: 1500 };
+    };
     openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
     await chart();

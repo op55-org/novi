@@ -36,6 +36,30 @@ describe("a toaster", () => {
     expect(titles()).toEqual(["Undone", "Second", "Third", "Fourth"]);
   });
 
+  it("says quick confirmations that arrive together in one toast, once each", () => {
+    vi.useFakeTimers();
+    try {
+      const toaster = createToaster();
+      const titles = () => toaster.items().map((item) => item.title);
+      toaster.show({ title: "Renamed", tone: "success" }, 0);
+      toaster.show({ title: "Saved", tone: "success" }, 0);
+      toaster.show({ title: "Saved", tone: "success" }, 0);
+      expect(titles()).toEqual(["Renamed. Saved"]);
+      // Later, a confirmation is a toast of its own.
+      vi.advanceTimersByTime(2000);
+      toaster.show({ title: "Moved to Sales", tone: "success" }, 0);
+      expect(titles()).toEqual(["Moved to Sales"]);
+      // One with an action takes the place of the one before: its Undo undoes it alone.
+      toaster.show(
+        { title: "Moved to the trash", action: { label: "Undo", onAction: vi.fn() } },
+        0,
+      );
+      expect(titles()).toEqual(["Moved to the trash"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does not run the action of a toast whose session has ended", () => {
     const toaster = createToaster();
     const undo = vi.fn();

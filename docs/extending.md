@@ -6,6 +6,7 @@ that prove it works.
 
 - [Adding a chart type](#adding-a-chart-type)
 - [Adding a data source engine](#adding-a-data-source-engine)
+- [Adding a sign-in provider](#adding-a-sign-in-provider)
 
 ## Adding a chart type
 
@@ -723,7 +724,10 @@ covers. What most often needs care:
   placeholder names its parameter by number, so a value bound more than
   once is sent once. State the transport's real limits (`maxParams`,
   `maxInList`, `maxStatementBytes`), so a question past them is refused
-  before it is sent; the driver refuses the same before sending.
+  before it is sent; the driver refuses the same before sending. Where
+  the engine takes a list as one parameter, `bindList` binds the choices
+  of `in` and `not-in` as one value (`listParam`), so a list of any length
+  counts once against `maxParams`.
 - **Conditions** (`definite`): where the engine takes `IS TRUE` only in a
   `WHERE` clause (Redshift), say how a condition is made true or false for
   every row.
@@ -737,16 +741,29 @@ covers. What most often needs care:
   objects, and refused access. The server does not call it yet: what
   people read is the driver's translation, so an error the dialect can
   cause (Redshift's rule for medians) is explained by the driver too.
-- **No infinity inside a statement** (`finite`): an engine whose double
-  arithmetic gives infinity past the largest double names how a value is
-  made missing instead, and the compiler passes every double result that
-  can overflow through it. An engine that fails such arithmetic leaves it
-  out, and writes `+`, `-`, `*`, and `/` of doubles through the guards in
-  `dialects/common.ts` (`guardedArithmetic`, `exactDivide`), declares a
-  `quotient` for divisions the compiler knows need none, and gets powers,
-  exponentials, sums, and averages guarded by the standard writers. Bind an exact number as written or refuse it with
-  `numberOutOfRange`, never saturate or round it, and map the engine's
-  error for a number past its range to `numberOverflow`.
+- **No infinity inside a statement** (`finite`, `overflow`, `divide`):
+  name how a double is made missing where it is not finite, and whether
+  the engine's arithmetic gives infinity past the largest double
+  (`overflow: "infinity"`) or fails (`"error"`). The compiler marks each
+  value that may not be finite and passes it through `finite` only where a
+  later use would tell it apart; it leaves arithmetic for each row to the
+  engine. `divide` makes a quotient missing for a divisor of zero or one
+  that is not finite (`Compiled.nonFinite` says which may be). An engine
+  that fails names `double`, the cast to its double type, and writes `+`,
+  `-`, `*`, and `/` through `groupArithmetic` in `dialects/doubles.ts`, so
+  arithmetic computed once for each group is guarded and never fails;
+  where one of its aggregates of doubles fails on values in range, write it
+  as a formula of others (`expansions`: PostgreSQL's `avg` is `sum` over
+  `count`). Median and percentile go through `quantileOf`, and a variance
+  that squares its values through `varianceOf`. Bind an exact number as
+  written or refuse it with `numberOutOfRange`, never saturate or round
+  it, and map the engine's error for a number past its range to
+  `numberOverflow`. `packages/sql/test/cost.test.ts` holds the result to
+  the cost budget, and `doubles.test.ts` and `numbers.test.ts` to IEEE 754.
+- **Subqueries merged back** (`mergesSubqueries`): set it where the
+  planner merges a subquery into the query around it and no `fence` stops
+  it, so a statement that would grow past what the planner can hold is
+  refused before it runs.
 - **Clock changes** (`fromLocal`, `shownLocal`): read a wall-clock time as
   R2 says for a change of any size, checking a candidate instant by the
   reading it shows rather than assuming an hour; where the engine does not
@@ -755,6 +772,11 @@ covers. What most often needs care:
   time moved several times grows the statement by a step a move, not a
   multiple. `packages/sql/test/zones.test.ts` holds both to core in zones
   whose changes are two hours, half an hour, and a day.
+- **A conversion range** (`zoneRange`): where the engine converts with a
+  zone only within a range of instants and reads a time outside it as
+  missing, name the range, so a filter on a bucket or a day rewritten to a
+  range of the stored column keeps it as bounds. Leave it out where every
+  instant converts.
 - **Exact numbers never wrap or narrow silently.** An engine that keeps
   arithmetic in the operands' type fails where others give the number, or
   wraps; one that leaves whole numbers for doubles (SQLite past 64 bits,
@@ -932,3 +954,82 @@ it shares with one that runs (MySQL, through MariaDB's), or on stand-ins
   version and ports, each setting of its form with its default and
   meaning, the exact statements that make an account that can only read,
   what the account's settings must allow, and how to store times in it.
+
+## Adding a sign-in provider
+
+A kind of sign-in provider that sends the browser away and back (SAML,
+another protocol) is a **redirect provider**: a settings form and four
+operations. The routes, the transactions, who gets in, groups and
+attributes, trials, requiring single sign-on, and every screen are shared
+and know a kind from the registry alone; nothing outside the kind's own
+folder names it. Read [Sign-in](architecture.md#sign-in) first.
+
+### The files to write
+
+| File | Holds |
+| --- | --- |
+| `apps/server/src/identity/<kind>/provider.ts` | The `RedirectProvider`: `type`, `displayName`, `form`, and its four operations. |
+| `apps/server/src/identity/<kind>/...` | Whatever the protocol needs: parsing, signatures, classifying failures. |
+| `apps/server/test/<kind>-*.test.ts` | Its tests, against a provider of its own in `test/support/` (see [Tests](#tests-1)). |
+| `apps/server/src/identity/builtin.ts` | One entry in `builtinSignInProviders()`. |
+
+Then `pnpm fixtures` writes its form into the web app's test fixture
+(`apps/web/test/admin/sign-in-kinds.json`), and the admin screens offer it.
+
+### The contract
+
+`RedirectProvider` (`identity/providers.ts`):
+
+| Member | Does |
+| --- | --- |
+| `type` | The kind's id, stored on each provider an administrator adds; also the first callback address's name (`/auth/<type>/callback`). Lowercase letters, digits, and `-`. |
+| `displayName` | The kind's name on the admin screens. |
+| `form` | A `FormSpec` (`core`'s `form.ts`), drawn by the admin screen as a data source's form is. Secrets are `secret` controls: sealed, never sent back, kept when left out. Rarely changed settings are `advanced`. |
+| `normalize(services, value, secrets)` | The value as it is kept, checked and tidied; throws a `NoviError` (`invalid-request`, `details.field` naming the control) in words that say what to enter. |
+| `check(services, settings)` | Reads what the provider publishes about itself; answers `{ ok: true }` or `{ ok: false, problem }` in words for an administrator: not reachable, refused by the host rules and what to set, not this kind of provider, no keys. |
+| `begin(services, provider, attempt)` | Where to send the browser, given the attempt's `state`, `nonce`, PKCE `verifier`, and `redirectUri`. The server keeps all of them in the attempt's transaction. |
+| `complete(services, provider, attempt)` | Checks what came back to the callback (`attempt.callbackUrl`) against the attempt, and returns an `ExternalIdentity`: the subject, the address and whether the provider says it is verified, a name, and every claim. Throws `SignInError` with a failure kind and, for trials, a problem. |
+
+What every kind must hold to:
+
+- **Every request through `createOutbound`** (`identity/outbound.ts`), so
+  it meets the operator's host rules, goes to the address they checked,
+  has a time and a size limit, and follows no redirect.
+- **Nothing the provider sent leaves `complete`** except the identity:
+  not in an error's message, a log line, or storage. Failures are
+  `SignInError`s named by `SIGN_IN_FAILURES` and `TRIAL_PROBLEMS`; add to
+  those lists (in `core`) only for a failure no existing name covers.
+- **The subject is stable and the provider's own**: the same person
+  always has the same one, and it is never an address.
+- **A provider whose answer is not proved is refused**: signatures checked
+  against keys the provider publishes, the answer bound to the attempt
+  (its state or relay state, its nonce or request id), its audience this
+  client, its time window held.
+- **Settings are checked where they are entered** (`normalize`) and again
+  where they are used; an address is `https` unless it is a loopback
+  address the operator allows over `http`.
+
+A kind that signs in from a form (LDAP) is a `CredentialsProvider`, and
+one that reads each request (a trusted proxy header) a
+`PerRequestProvider`; their routes are planned.
+
+### Tests
+
+- A provider of the protocol's own in `test/support/`, as strict as a real
+  one, that can be made to misbehave in each way the kind must refuse (see
+  `test/support/oidc-provider.ts`).
+- The shared suites run a kind through the routes: `sso-flow.test.ts`
+  (each attack and failure refused, with the right words, leaving nothing
+  behind), `sso-admission.test.ts` (who gets in), and `sso-admin.test.ts`
+  (checks, trials, requiring, access, and what reaches logs). Copy what
+  they do for the new kind with its own provider.
+- Nothing it is sent appears in logs, audit events, or answers: the leak
+  test in `sso-admin.test.ts` shows how to look.
+
+### What to document
+
+- `docs/architecture.md`: its name where [Sign-in](architecture.md#sign-in)
+  lists the kinds, and what it checks of an answer.
+- `docs/running.md`: under [Single sign-on](running.md#single-sign-on),
+  each setting of its form, what to register at the provider, and where
+  common providers put groups.

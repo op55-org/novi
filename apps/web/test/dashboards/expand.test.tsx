@@ -1,0 +1,158 @@
+import { act, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { useBoxes } from "../visualization/harness.tsx";
+import { columnTarget, DASHBOARD_ID, dashboard, parameter, questionCard } from "./fixtures.ts";
+import { FakeDashboardApi, openDashboard, QUESTIONS, shownOf } from "./harness.tsx";
+
+/**
+ * A card's "Expand": the answer on screen, with the dashboard's filters, at
+ * the window's size inside the dashboard, with its table view, download,
+ * and drills, built from the same reading and answer as the card; closed
+ * by Escape and by Back. "Open the question" goes to the question as saved.
+ */
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+const CARD = "0193b000-0000-7000-8000-0000000c0101";
+const status = parameter("Status", "text", {
+  id: "status",
+  values: { source: "targets" },
+  multiple: true,
+});
+
+function shop() {
+  const api = new FakeDashboardApi();
+  api.board = dashboard({
+    parameters: [status],
+    cards: [
+      questionCard(
+        shownOf(QUESTIONS.byStatus.question),
+        { x: 0, y: 0, w: 12, h: 7 },
+        {
+          id: CARD,
+          questionId: QUESTIONS.byStatus.question.id,
+          wiring: [{ parameterId: status.id, target: columnTarget("status") }],
+        },
+      ),
+    ],
+  });
+  return api;
+}
+
+async function expand(user: ReturnType<typeof userEvent.setup>) {
+  const card = await screen.findByRole("region", { name: "Orders by status" });
+  await waitFor(() => expect(card.querySelector("[role=figure]")).not.toBeNull());
+  await user.click(within(card).getByRole("button", { name: "Options for Orders by status" }));
+  const menu = await screen.findByRole("menu");
+  const items = within(menu)
+    .getAllByRole("menuitem")
+    .map((item) => item.textContent);
+  // Expand comes first; "Open the question" stays.
+  expect(items.slice(0, 2)).toEqual(["Expand", "Open the question"]);
+  await user.click(within(menu).getByRole("menuitem", { name: "Expand" }));
+  return screen.findByRole("dialog", { name: "Orders by status" });
+}
+
+describe("expanding a card", () => {
+  useBoxes(1200, 800);
+
+  it("shows the answer on screen, filtered as the dashboard is, with the card's drills inside it", async () => {
+    const api = shop();
+    const tab = openDashboard(api, `/dashboard/${DASHBOARD_ID}?status=Paid`);
+    const user = userEvent.setup();
+    const dialog = await expand(user);
+    // The dashboard's filter, said; the card's answer, not another run.
+    expect(within(dialog).getByText("Status: Paid")).toBeDefined();
+    const runs = api.runs.length;
+    expect(tab.router.state.location.search).toMatchObject({ expand: CARD, status: "Paid" });
+    const figure = await waitFor(() => {
+      const found = dialog.querySelector<HTMLElement>("[role=figure]");
+      if (!found) throw new Error("Not drawn yet.");
+      return found;
+    });
+    expect(api.runs).toHaveLength(runs);
+
+    // A click on it offers what a click on the card offers, over it.
+    figure.focus();
+    await user.keyboard("{ArrowRight}{Enter}");
+    const menu = await screen.findByRole("menu", { name: "Explore this value" });
+    expect(dialog.contains(menu)).toBe(true);
+    expect(await within(menu).findByRole("menuitem", { name: "See these Orders" })).toBeDefined();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+
+    // Its table, and its download.
+    await user.click(within(dialog).getByRole("radio", { name: "Table" }));
+    expect(await within(dialog).findByRole("grid")).toBeDefined();
+    await user.click(within(dialog).getByRole("button", { name: "Download" }));
+    expect(await screen.findByRole("menuitem", { name: "CSV" })).toBeDefined();
+    await user.keyboard("{Escape}");
+
+    // Escape closes it, and the page is where it was.
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(tab.router.state.location.search).toMatchObject({ status: "Paid" });
+    expect(tab.router.state.location.search).not.toHaveProperty("expand");
+  });
+
+  it("is closed by Back, and opened again by Forward", async () => {
+    const api = shop();
+    const tab = openDashboard(api);
+    const user = userEvent.setup();
+    await expand(user);
+    act(() => tab.router.history.back());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(tab.router.state.location.pathname).toBe(`/dashboard/${DASHBOARD_ID}`);
+    act(() => tab.router.history.forward());
+    expect(await screen.findByRole("dialog", { name: "Orders by status" })).toBeDefined();
+  });
+
+  it("opens from an address, and closes in place", async () => {
+    const api = shop();
+    const tab = openDashboard(api, `/dashboard/${DASHBOARD_ID}?expand=${CARD}`);
+    const user = userEvent.setup();
+    const dialog = await screen.findByRole("dialog", { name: "Orders by status" });
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(tab.router.state.location.pathname).toBe(`/dashboard/${DASHBOARD_ID}`);
+  });
+
+  it("is not offered while editing", async () => {
+    const api = shop();
+    openDashboard(api);
+    const user = userEvent.setup();
+    await screen.findByRole("region", { name: "Orders by status" });
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await waitFor(() => expect(document.querySelector(".react-grid-layout")).not.toBeNull());
+    const card = await screen.findByRole("region", { name: "Orders by status" });
+    await user.click(within(card).getByRole("button", { name: "Options for Orders by status" }));
+    await screen.findByRole("menu");
+    expect(screen.queryByRole("menuitem", { name: "Expand" })).toBeNull();
+  });
+});
+
+type Happy = Window & {
+  happyDOM?: { setViewport(viewport: { width: number; height: number }): void };
+};
+
+describe("expanding a card on a phone", () => {
+  useBoxes(390, 300);
+
+  it("fills the window, and closes with Back", async () => {
+    (window as Happy).happyDOM?.setViewport({ width: 390, height: 844 });
+    try {
+      const api = shop();
+      const tab = openDashboard(api);
+      const user = userEvent.setup();
+      const dialog = await expand(user);
+      expect(dialog.getAttribute("data-size")).toBe("window");
+      act(() => tab.router.history.back());
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    } finally {
+      (window as Happy).happyDOM?.setViewport({ width: 1024, height: 768 });
+    }
+  });
+});

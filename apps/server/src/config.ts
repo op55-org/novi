@@ -52,6 +52,12 @@ export interface Config {
   allowedHosts: string[];
   /** Addresses and networks of proxies whose forwarding headers are believed. */
   trustedProxies: string[];
+  /**
+   * Whether a sign-in provider may be reached over plain `http` at a
+   * loopback address (`NOVI_SIGN_IN_LOOPBACK_HTTP`), for trying one on this
+   * machine. Every other provider is reached over `https`.
+   */
+  signInLoopbackHttp: boolean;
   sessions: {
     /** A session ends after this long without a request, in milliseconds. */
     idleMs: number;
@@ -228,6 +234,13 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
     }
   }
 
+  const signInLoopbackHttp = read(
+    "NOVI_SIGN_IN_LOOPBACK_HTTP",
+    z.enum(["true", "false"]),
+    "false",
+    "it must be true or false.",
+  );
+
   const idleDays = read(
     "NOVI_SESSION_IDLE_DAYS",
     z.coerce.number().min(0.01).max(365),
@@ -322,6 +335,7 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
     fileRoots,
     allowedHosts,
     trustedProxies,
+    signInLoopbackHttp: signInLoopbackHttp === "true",
     sessions: { idleMs: idleDays * DAY_MS, absoluteMs: absoluteDays * DAY_MS },
     logLevel,
     queries: {

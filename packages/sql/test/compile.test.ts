@@ -182,7 +182,7 @@ describe("the SQL each dialect writes", () => {
     const [select, from, where, order, limit] = compiled.request.text.split("\n");
     const day = dated("t0.`day`");
     expect(select).toBe(
-      `SELECT (CASE WHEN ABS(CAST(t0.\`count\` AS DOUBLE)) > LEAST(ABS(CAST(t0.\`amount\` AS DOUBLE)), 1) * 1.7976931348623157e308 THEN NULL WHEN ABS(CAST(t0.\`amount\` AS DOUBLE)) > 1 AND ABS(CAST(t0.\`count\` AS DOUBLE)) <= GREATEST(ABS(CAST(t0.\`amount\` AS DOUBLE)), 1) * 4.9406564584124654e-324 THEN CAST(t0.\`count\` AS DOUBLE) * 0 ELSE CAST(t0.\`count\` AS DOUBLE) / NULLIF(CAST(t0.\`amount\` AS DOUBLE), 0) END) AS c0, DATE(CAST(DATE_SUB(DATE(CAST(${day} AS DATETIME(6))), INTERVAL MOD(DAYOFWEEK(CAST(${day} AS DATETIME(6))) - 1 + 7 - CAST(? AS SIGNED), 7) DAY) AS DATETIME(6))) AS c1`,
+      `SELECT (CAST(t0.\`count\` AS DOUBLE) / NULLIF(t0.\`amount\`, 0)) AS c0, DATE(CAST(DATE_SUB(DATE(CAST(${day} AS DATETIME(6))), INTERVAL MOD(DAYOFWEEK(CAST(${day} AS DATETIME(6))) - 1 + 7 - CAST(? AS SIGNED), 7) DAY) AS DATETIME(6))) AS c1`,
     );
     expect(from).toBe("FROM `shop`.`events` AS t0");
     // Both sides are case-folded by fixed case tables and compared by code point.

@@ -71,6 +71,22 @@ export const userDetailSchema = z.strictObject({
   lastSignInAt: instantSchema.nullable(),
   /** False for the last active administrator, who cannot be deactivated. */
   canDeactivate: z.boolean(),
+  /** The providers they sign in through, each with when they last did. */
+  identities: z.array(
+    z.strictObject({
+      providerId: idSchema,
+      providerName: z.string(),
+      lastSignInAt: instantSchema.nullable(),
+    }),
+  ),
+  /**
+   * Attributes a sign-in provider gives them, by name: replaced at each
+   * sign-in through it, and not changed by hand.
+   */
+  providedAttributes: z.record(
+    z.string(),
+    z.strictObject({ providerId: idSchema, providerName: z.string() }),
+  ),
 });
 export type UserDetail = z.infer<typeof userDetailSchema>;
 
@@ -160,9 +176,10 @@ export const userRoutes = {
       groupIds: z.array(idSchema).max(100).optional(),
       attributes: userAttributesSchema.optional(),
     }),
-    response: z.strictObject({ user: userDetailSchema, invitation: oneTimeLinkSchema }),
+    /** No invitation while single sign-on is required: their first sign-in through a provider that joins their address is their account. */
+    response: z.strictObject({ user: userDetailSchema, invitation: oneTimeLinkSchema.nullable() }),
     summary:
-      "Adds a person and makes their invitation link, which the administrator passes on. It works once, for 7 days.",
+      "Adds a person and makes their invitation link, which the administrator passes on. It works once, for 7 days. While single sign-on is required, it makes none.",
   }),
   update: defineRoute({
     method: "PATCH",
@@ -174,7 +191,10 @@ export const userRoutes = {
       revision: z.number().int().min(1),
       email: emailSchema.optional(),
       name: entityNameSchema.optional(),
-      /** Replaces their attributes whole. */
+      /**
+       * Replaces their attributes whole. Those a sign-in provider gives
+       * (`providedAttributes`) must be sent as they are.
+       */
       attributes: userAttributesSchema.optional(),
       /** False deactivates them and ends their sessions; true reactivates them. */
       active: z.boolean().optional(),

@@ -485,7 +485,7 @@ export async function startCluster(options: ClusterOptions): Promise<Cluster> {
   ];
   for (const [person, email, groupIds, attributes] of people) {
     const made = await admin.ok(userRoutes.create, { body: { email, name: person, groupIds } });
-    const inviteToken = made.invitation.url.split("#token=")[1] as string;
+    const inviteToken = made.invitation?.url.split("#token=")[1] ?? "";
     const client = new TestClient(first.novi);
     await client.ok(authRoutes.completeLink, {
       body: { token: inviteToken, password: "a good password" },

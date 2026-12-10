@@ -18,7 +18,7 @@ import {
 } from "@novi/core";
 import { applyParameters, type Drill, drills, hasValue, type ParameterWiring } from "@novi/query";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useBlocker, useNavigate, useSearch } from "@tanstack/react-router";
+import { useBlocker, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import {
   ChartColumnBig,
   Heading,
@@ -31,6 +31,7 @@ import {
   RotateCw,
   Rows3,
   Search,
+  Share2,
   Text,
   Timer,
   Undo2,
@@ -49,7 +50,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { apiKey, apiQuery, call } from "../../api/index.ts";
-import { useKeptWork } from "../../app/keep.ts";
+import { useKeptWork, useShownKept } from "../../app/keep.ts";
 import { PHONE, useMediaQuery } from "../../app/media.ts";
 import { ConflictDialog } from "../../app/saving.tsx";
 import { useKeepOnEnd } from "../../app/session.ts";
@@ -68,6 +69,9 @@ import {
   Notice,
   useToast,
 } from "../../ui/index.ts";
+import { isShared, reaches } from "../collections/audience.ts";
+import { invalidateContent } from "../collections/dialogs.tsx";
+import { type LeftBehind, ShareDialog } from "../collections/ShareDialog.tsx";
 import { DrillMenu } from "../drills/index.ts";
 import { fieldValuesSource, useReportZone, type ValuesSource } from "../filters/index.ts";
 import { draftAddress, draftOf as questionDraft } from "../questions/draft.ts";
@@ -78,9 +82,11 @@ import {
   type VisualizationClickEvent,
 } from "../visualization/index.ts";
 import { HeadingCard, LinkCard, LinkDialog, TextCard } from "./cards/ContentCards.tsx";
+import { ExpandedCard } from "./cards/ExpandedCard.tsx";
 import { QuestionCard } from "./cards/QuestionCard.tsx";
 import {
   type CardActions,
+  CardOrderContext,
   DashboardContext,
   type DashboardEnvironment,
   VisibilityTracker,
@@ -93,6 +99,7 @@ import {
   type DashboardDraft,
   type DraftCard,
   documentOf,
+  draftOf,
   type QuestionCard as QuestionCardData,
   questionsRead,
   sameDraft,
@@ -130,6 +137,7 @@ import {
   canExplore,
   draftQuestion,
   fetchCardQuestion,
+  stopsRunning,
   useCardQuestions,
   withMetadata,
 } from "./questions.ts";
@@ -146,6 +154,7 @@ import {
   peekStashedEdit,
   type ReturnedQuestion,
   stashEdit,
+  stashedEditKey,
   takeReturnedQuestion,
 } from "./stash.ts";
 import { VisualizationDrawer } from "./VisualizationDrawer.tsx";
@@ -192,6 +201,8 @@ type Offers =
       waiting: false;
       drills: Drill[];
       filters: ReturnType<typeof clickFilters>;
+      /** The reading the offers are built from could not be had: why. */
+      failed?: unknown;
     };
 
 /** The address of a dashboard: its filters by slug, and the page's own keys. */
@@ -213,16 +224,34 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
 
   // -- The draft, and changes kept while a new question was being built --
   const keep = useKeptWork();
-  const [stash] = useState(() => peekStashedEdit(keep, dashboard.id));
-  // Kept changes come back through the merge a conflict uses, which says what it replaced.
+  const [stash] = useState(() => {
+    const kept = peekStashedEdit(keep, dashboard.id);
+    // A save on its way when the page was loaded again, which the dashboard read now is: done.
+    if (
+      kept?.saving === "sent" &&
+      dashboard.revision > kept.revision &&
+      sameDraft(draftOf(dashboard), kept.draft)
+    ) {
+      return null;
+    }
+    return kept;
+  });
+  // A save that was refused, or on its way while someone else saved, waits for the person's choice
+  // again; other kept changes come back through the merge a conflict uses, which says what it
+  // replaced.
+  const asking =
+    stash?.saving === "asked" || (stash?.saving === "sent" && dashboard.revision > stash.revision);
   const [state, dispatch] = useReducer(
     editorReducer,
     dashboard,
-    (read): EditorState => (stash ? restoredEditor(stash, read) : initialEditor(read)),
+    (read): EditorState => (stash ? restoredEditor(stash, read, !asking) : initialEditor(read)),
   );
   const [editing, setEditing] = useState(stash !== null);
   useEffect(() => {
-    if (stash) clearStashedEdit(keep, dashboard.id);
+    if (stash && !asking) clearStashedEdit(keep, dashboard.id);
+    else if (!stash && peekStashedEdit(keep, dashboard.id)?.saving === "sent") {
+      clearStashedEdit(keep, dashboard.id);
+    }
   }, []);
   const dirty = isDirty(state);
   const draft = state.present;
@@ -322,6 +351,9 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     [lastRead.parameters],
   );
   const shown = useMemo(() => readingOrder(cardsOn(draft, tabId)), [draft, tabId]);
+  // The order a phone stacks them in, kept while it is the same so cards are not drawn again.
+  const orderKey = shown.map((card) => card.id).join(",");
+  const cardOrder = useMemo(() => (orderKey === "" ? [] : orderKey.split(",")), [orderKey]);
   const missingFor = useCallback(
     (card: QuestionCardData): { id: string; name: string } | null => {
       const saved = savedCards.get(card.id);
@@ -405,10 +437,10 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       );
       const columns =
         card?.kind === "question" && card.question.available ? card.question.resultColumns : [];
-      local.set(owned.id, draftQuestion(owned, dashboard.id, columns));
+      local.set(owned.id, draftQuestion(owned, dashboard, columns));
     }
     return local;
-  }, [draft.questions, draft.cards, unsaved, dashboard.id]);
+  }, [draft.questions, draft.cards, unsaved, dashboard]);
   // A click asks for them at once: what it offers waits for them.
   const [menu, setMenu] = useState<MenuState | null>(null);
   const cardQuestions = useCardQuestions(
@@ -421,7 +453,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   const [panel, setPanel] = useState<Panel>(null);
   const [picker, setPicker] = useState<Picker>(null);
   const [linking, setLinking] = useState(false);
-  const [conflict, setConflict] = useState(false);
+  const [conflict, setConflict] = useState(asking);
   const [saveErrors, setSaveErrors] = useState<ReadonlyMap<string, string>>(new Map());
   const [announcement, setAnnouncement] = useState("");
   const [opened, setOpened] = useState<{ id: string; nonce: number } | null>(null);
@@ -462,7 +494,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       // The editor's grid puts a new card on the page a frame or two after it is added, and
       // the first card of an empty dashboard waits for the grid itself to load.
       const element = root.current?.querySelector<HTMLElement>(
-        `${editing ? ".dash-edit-grid " : ""}[data-card-id="${focusCard}"] .dash-card`,
+        `${editing && !phone ? ".dash-edit-grid " : ""}[data-card-id="${focusCard}"] .dash-card`,
       );
       if (!element && performance.now() < until) {
         frame = requestAnimationFrame(attempt);
@@ -477,7 +509,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     };
     frame = requestAnimationFrame(attempt);
     return () => cancelAnimationFrame(frame);
-  }, [focusCard, editing]);
+  }, [focusCard, editing, phone]);
 
   const targetsByCard = useCallback(
     (type: Parameter["type"]): Map<string, readonly TargetChoice[]> => {
@@ -491,6 +523,14 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     },
     [draft.cards, cardQuestions.byId],
   );
+
+  // A card whose question could not be read says so where it would be wired, with Retry.
+  const cardFailures = new Map<string, string>();
+  for (const card of draft.cards) {
+    if (card.kind !== "question" || cardQuestions.byId.has(card.questionId)) continue;
+    const failed = cardQuestions.failures.get(card.questionId);
+    if (failed !== undefined) cardFailures.set(card.id, messageOf(failed));
+  }
 
   const questionCards = useMemo(
     () =>
@@ -573,6 +613,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     ownedByDashboard: question.dashboardId === dashboard.id,
     canEdit: question.dashboardId === dashboard.id ? dashboard.actions.edit : question.actions.edit,
     revision: question.revision,
+    audience: question.audience,
   });
 
   // A card answered for another revision of its question: the dashboard and the question are read
@@ -667,6 +708,8 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         ...(options.owned ? { owned: options.owned } : {}),
       },
       size: DEFAULT_SIZES[cardShape(registry, probe)],
+      // A phone adds it last, where a phone shows what was added.
+      ...(phone ? { at: "end" as const } : {}),
     });
     setFocusCard(id);
   };
@@ -685,7 +728,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     };
     const added = await withMetadata(
       queryClient,
-      draftQuestion(owned, dashboard.id, returned.resultColumns),
+      draftQuestion(owned, dashboard, returned.resultColumns),
     );
     const shown: ShownQuestion = {
       available: true,
@@ -699,6 +742,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       canEdit: true,
       // Not saved yet, it runs as its query, which no revision is asked of.
       revision: owned.revision ?? 1,
+      audience: dashboard.audience,
     };
     const showing = latestState.current.present.cards.filter(
       (card): card is QuestionCardData => card.kind === "question" && card.questionId === owned.id,
@@ -727,22 +771,36 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
 
   const addContent = (kind: "text" | "heading") => {
     const id = newId();
-    dispatch({ type: "add-card", id, tabId, card: { kind, text: "" }, size: DEFAULT_SIZES[kind] });
+    dispatch({
+      type: "add-card",
+      id,
+      tabId,
+      card: { kind, text: "" },
+      size: DEFAULT_SIZES[kind],
+      ...(phone ? { at: "end" as const } : {}),
+    });
     setFocusCard(id);
   };
 
   // A session that ends without the person's asking keeps their changes for their next sign-in,
   // which comes back here and restores them as coming back from building a question does.
+  // A save on its way or waiting for the person's choice keeps its mark and the revision it was
+  // made on, so the choice is asked again after the sign-in, as after a reload.
   useKeepOnEnd(() => {
     const current = latestState.current;
-    if (!latest.current.editing || !isDirty(current)) return;
-    stashEdit(keep, dashboard.id, {
-      revision: current.revision,
-      base: current.saved,
-      draft: current.present,
-      tabId: latestTab.current,
-      forSignIn: true,
-    });
+    if (!latest.current.editing || !isDirty(current)) return false;
+    const kept = peekStashedEdit(keep, dashboard.id);
+    const saving = kept?.saving;
+    return (
+      stashEdit(keep, dashboard.id, {
+        revision: kept && saving ? kept.revision : current.revision,
+        base: current.saved,
+        draft: current.present,
+        tabId: latestTab.current,
+        forSignIn: true,
+        ...(saving ? { saving } : {}),
+      }) !== null
+    );
   });
 
   // The page is left only once the draft is kept somewhere to come back to.
@@ -813,14 +871,32 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     }
   }, [added]);
 
+  // A save on its way, and one waiting for the person's choice, keeps what was sent in the tab, with
+  // the revision it was made on, so a reload brings it back as it was (`stash.ts`).
+  const keepSaving = (
+    saving: "sent" | "asked",
+    sent: { draft: DashboardDraft; revision: number },
+  ) =>
+    stashEdit(keep, dashboard.id, {
+      revision: sent.revision,
+      base: latestState.current.saved,
+      draft: saving === "sent" ? sent.draft : latestState.current.present,
+      tabId: latestTab.current,
+      saving,
+    });
+  useShownKept([editing ? stashedEditKey(dashboard.id) : null]);
+
   // What was sent is remembered: changes made while the save is on its way are kept, unsaved.
   const save = useMutation({
-    mutationFn: (sent: { draft: DashboardDraft; revision: number }) =>
-      call(dashboardRoutes.save, {
+    mutationFn: (sent: { draft: DashboardDraft; revision: number }) => {
+      keepSaving("sent", sent);
+      return call(dashboardRoutes.save, {
         params: { id: dashboard.id },
         body: documentOf(sent.draft, sent.revision),
-      }),
+      });
+    },
     onSuccess: (saved, sent) => {
+      clearStashedEdit(keep, dashboard.id);
       queryClient.setQueryData(apiKey(dashboardRoutes.get, { params: { id: saved.id } }), saved);
       const left = !sameDraft(latestState.current.present, sent.draft);
       dispatch({ type: "saved", dashboard: saved, sent: sent.draft });
@@ -830,8 +906,9 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       setPanel(null);
       toast({ title: t("Saved"), tone: "success" });
     },
-    onError: (error) => {
+    onError: (error, sent) => {
       if (isNoviError(error) && error.code === "conflict") {
+        keepSaving("asked", sent);
         setConflict(true);
         return;
       }
@@ -886,7 +963,13 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     );
     const state = runner.snapshot(cardId);
     const entry = card ? readingFor(card, state) : undefined;
-    if (!card || !entry) return { waiting: true };
+    if (!card) return { waiting: true };
+    if (!entry) {
+      const failed = cardQuestions.failures.get(card.questionId);
+      return failed === undefined
+        ? { waiting: true }
+        : { waiting: false, drills: [], filters: [], failed };
+    }
     const snapshot = state.run;
     const answered = snapshot && snapshot.status !== "failed" ? snapshot.result : undefined;
     const columns: readonly ResultColumn[] = answered?.columns ?? [];
@@ -953,7 +1036,14 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   }, [menu, menuRun]);
   // Waiting for the reading of the revision the answer is for: an older one is read again; a newer
   // one means the dashboard is behind it, and is read again, so the card runs for it.
+  // It goes on whenever the reading or the answer's revision changes, not only when the menu opens.
   const waitingFor = menu && menuOffers?.waiting ? menu.cardId : null;
+  const waitingCard = draft.cards.find((each) => each.id === waitingFor);
+  const readRevision =
+    waitingCard?.kind === "question"
+      ? cardQuestions.byId.get(waitingCard.questionId)?.question.revision
+      : undefined;
+  const answerRevision = waitingFor === null ? null : runner.snapshot(waitingFor).revision;
   useEffect(() => {
     if (waitingFor === null) return;
     const card = latestState.current.present.cards.find((each) => each.id === waitingFor);
@@ -969,7 +1059,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     void queryClient.invalidateQueries({
       queryKey: apiKey(questionRoutes.get, { params: { id: card.questionId } }),
     });
-  }, [waitingFor]);
+  }, [waitingFor, readRevision, answerRevision]);
 
   const onDownload = (cardId: string, format: DownloadFormat) => {
     const card = draft.cards.find(
@@ -989,9 +1079,86 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     );
   };
 
+  /**
+   * Removes a card from the draft and says so, with Undo that puts that card
+   * back whatever was changed since; for the dashboard's own question, how
+   * many questions built on it stop running once the dashboard is saved.
+   */
+  const removeCard = (cardId: string) => {
+    const cards = latestState.current.present.cards;
+    const index = cards.findIndex((each) => each.id === cardId);
+    const card = cards[index];
+    if (!card) return;
+    dispatch({ type: "remove-card", id: cardId });
+    const name =
+      card.kind === "question"
+        ? cardTitle(card)
+        : card.kind === "text" || card.kind === "heading"
+          ? card.text.split("\n")[0]?.trim() || null
+          : null;
+    const stopping = card.kind === "question" ? stopsRunning(card) : 0;
+    toast({
+      title: name ? t("Removed “{name}”", { name }) : t("Removed the card"),
+      ...(stopping > 0
+        ? {
+            description: t(
+              "{count} questions built on it will stop running when the dashboard is saved.",
+              { count: stopping },
+            ),
+          }
+        : {}),
+      action: {
+        label: t("Undo"),
+        onAction: () => {
+          // Saved or discarded since: there is no draft to put it back in.
+          if (latest.current.editing) dispatch({ type: "restore-card", card, index });
+        },
+      },
+    });
+  };
+
+  // -- A card's answer at the window's size, named in the address so Back closes it --
+  const router = useRouter();
+  const expandedId = typeof search.expand === "string" ? search.expand : null;
+  // The card this page opened, which Back leaves; one opened from an address is closed in place.
+  const expandedHere = useRef<string | null>(null);
+  useEffect(() => {
+    if (expandedId === null) expandedHere.current = null;
+  }, [expandedId]);
+  const expandCard = (cardId: string) => {
+    expandedHere.current = cardId;
+    void navigate({
+      to: ".",
+      search: (previous: DashboardSearch) => ({ ...previous, expand: cardId }),
+    });
+  };
+  const closeExpanded = () => {
+    if (expandedId !== null && expandedHere.current === expandedId) {
+      expandedHere.current = null;
+      router.history.back();
+      return;
+    }
+    void navigate({
+      to: ".",
+      search: (previous: DashboardSearch) => {
+        const { expand: _expand, ...rest } = previous;
+        return rest;
+      },
+      replace: true,
+    });
+  };
+  const expanded = editing
+    ? undefined
+    : draft.cards.find(
+        (each): each is QuestionCardData =>
+          each.id === expandedId && each.kind === "question" && each.question.available,
+      );
+  // What floats over the expanded answer (the menu a click on it opens) goes inside it.
+  const [expandedBox, setExpandedBox] = useState<HTMLElement | null>(null);
+
   // The page's actions as cards see them: one object, reading the page's latest state.
-  const latest = useRef({ onClick, onDownload, editOwned, editing });
-  latest.current = { onClick, onDownload, editOwned, editing };
+  const latest = useRef({ onClick, onDownload, editOwned, editing, removeCard, expandCard });
+  latest.current = { onClick, onDownload, editOwned, editing, removeCard, expandCard };
   const actions = useMemo<CardActions>(
     () => ({
       click: (cardId, event) => latest.current.onClick(cardId, event),
@@ -1003,13 +1170,22 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       openVisualization: (cardId) => setPanel({ kind: "visualization", cardId }),
       replaceQuestion: (cardId) => setPicker({ mode: "replace", cardId }),
       editQuestion: (cardId) => latest.current.editOwned(cardId),
+      remove: (cardId) => latest.current.removeCard(cardId),
+      expand: (cardId) => latest.current.expandCard(cardId),
       announce: setAnnouncement,
     }),
     [],
   );
   const environment = useMemo<DashboardEnvironment>(
-    () => ({ dashboardId: dashboard.id, runner, observe: tracker.observe, dispatch, actions }),
-    [dashboard.id, runner, tracker, actions],
+    () => ({
+      dashboardId: dashboard.id,
+      phone,
+      runner,
+      observe: tracker.observe,
+      dispatch,
+      actions,
+    }),
+    [dashboard.id, phone, runner, tracker, actions],
   );
 
   const onPlace = useCallback((id: string, box: Box) => {
@@ -1062,6 +1238,52 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     },
     [parametersById, editing, runValues, dashboard.id, questionCards, cardQuestions.byId],
   );
+
+  // -- Sharing --
+  const [sharing, setSharing] = useState(false);
+  /** The questions on it, as saved, that people who can open what `readers` can open could not. */
+  const leftBehind = useCallback(
+    (readers: Dashboard["audience"]): LeftBehind[] => {
+      const behind = new Map<string, LeftBehind>();
+      for (const card of dashboard.cards) {
+        if (card.kind !== "question" || !card.question.available) continue;
+        const question = card.question;
+        if (question.ownedByDashboard || reaches(question.audience, readers)) continue;
+        behind.set(card.questionId, {
+          id: card.questionId,
+          name: question.name,
+          revision: question.revision,
+          canMove: question.canEdit,
+        });
+      }
+      return [...behind.values()];
+    },
+    [dashboard.cards],
+  );
+  /** Moves the questions given, then the dashboard unless it is there: the routes Move uses. */
+  const shareTo = async (to: string, along: readonly LeftBehind[]) => {
+    for (const question of along) {
+      await call(questionRoutes.move, {
+        params: { id: question.id },
+        body: { revision: question.revision, collectionId: to },
+      });
+    }
+    if (to !== dashboard.collectionId) {
+      await call(dashboardRoutes.move, {
+        params: { id: dashboard.id },
+        body: { revision: dashboard.revision, collectionId: to },
+      });
+    }
+    await Promise.all([
+      invalidateContent(queryClient),
+      queryClient.invalidateQueries({
+        queryKey: apiKey(dashboardRoutes.get, { params: { id: dashboard.id } }),
+      }),
+    ]);
+  };
+  // Its author is told when its readers would find questions on it they cannot open.
+  const unseen =
+    dashboard.actions.edit && isShared(dashboard.audience) ? leftBehind(dashboard.audience) : [];
 
   // -- The page --
   const busy = useSyncExternalStore(runner.subscribeBusy, () => runner.busy);
@@ -1220,7 +1442,10 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         icon={fullScreen.on ? <Minimize /> : <Maximize />}
         onClick={fullScreen.toggle}
       />
-      {dashboard.actions.edit && !phone ? (
+      <Button variant="quiet" icon={<Share2 aria-hidden />} onClick={() => setSharing(true)}>
+        {t("Share")}
+      </Button>
+      {dashboard.actions.edit ? (
         <Button
           icon={<Pencil aria-hidden />}
           onClick={startEditing}
@@ -1280,7 +1505,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         title={t("Nothing here yet.")}
         headingLevel={2}
         action={
-          dashboard.actions.edit && !phone ? (
+          dashboard.actions.edit ? (
             <Button
               variant="primary"
               icon={<Plus aria-hidden />}
@@ -1297,16 +1522,21 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         }
       />
     );
+  } else if (editing && shown.length === 0) {
+    grid = (
+      <div className="dash-empty-edit">
+        <Button icon={<Plus aria-hidden />} onClick={() => setPicker({ mode: "add" })}>
+          {t("Add a question")}
+        </Button>
+      </div>
+    );
+  } else if (editing && phone) {
+    // A phone edits the layout it shows: cards in one column, moved a step from their menus.
+    grid = <ViewGrid items={viewItems} renderItem={renderCard} />;
   } else if (editing) {
     grid = (
       <Suspense fallback={<ViewGrid items={viewItems} renderItem={renderCard} />}>
-        {shown.length === 0 ? (
-          <div className="dash-empty-edit">
-            <Button icon={<Plus aria-hidden />} onClick={() => setPicker({ mode: "add" })}>
-              {t("Add a question")}
-            </Button>
-          </div>
-        ) : (
+        {shown.length === 0 ? null : (
           <EditGrid
             items={editItems}
             renderItem={renderCard}
@@ -1323,97 +1553,115 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   return (
     <Page title={draft.name} width="full">
       <DashboardContext.Provider value={environment}>
-        {/* Full screen shows the dashboard alone: what floats over it goes inside. */}
-        <FloatingContainer element={fullScreen.on ? root.current : null}>
-          <div
-            ref={root}
-            className="dash"
-            data-editing={editing ? "" : undefined}
-            data-full-screen={fullScreen.on ? "" : undefined}
-          >
-            <header className="dash__header">
-              {editing ? (
-                <input
-                  className="dash__name dash__name--field"
-                  aria-label={t("Name")}
-                  value={draft.name}
-                  maxLength={255}
-                  onChange={(event) =>
-                    dispatch({ type: "rename", name: event.target.value, merge: "typing" })
+        <CardOrderContext.Provider value={cardOrder}>
+          {/* Full screen shows the dashboard alone: what floats over it goes inside. */}
+          <FloatingContainer element={fullScreen.on ? root.current : null}>
+            <div
+              ref={root}
+              className="dash"
+              data-editing={editing ? "" : undefined}
+              data-full-screen={fullScreen.on ? "" : undefined}
+            >
+              <header className="dash__header">
+                {editing ? (
+                  <input
+                    className="dash__name dash__name--field"
+                    aria-label={t("Name")}
+                    value={draft.name}
+                    maxLength={255}
+                    onChange={(event) =>
+                      dispatch({ type: "rename", name: event.target.value, merge: "typing" })
+                    }
+                  />
+                ) : (
+                  <h1 className="dash__name">{draft.name}</h1>
+                )}
+                <div className="dash__actions">{actionsBar}</div>
+              </header>
+              {dashboard.archived ? (
+                <Notice role="note">{t("This dashboard is in the trash.")}</Notice>
+              ) : null}
+              {!editing && unseen.length > 0 ? (
+                <Notice
+                  role="note"
+                  action={
+                    <Button size="compact" onClick={() => setSharing(true)}>
+                      {t("Share")}
+                    </Button>
                   }
-                />
-              ) : (
-                <h1 className="dash__name">{draft.name}</h1>
-              )}
-              <div className="dash__actions">{actionsBar}</div>
-            </header>
-            {dashboard.archived ? (
-              <Notice role="note">{t("This dashboard is in the trash.")}</Notice>
-            ) : null}
-            <FilterBar
-              parameters={draft.parameters}
-              timeZone={timeZone}
-              values={values}
-              onChange={setValue}
-              onReset={resetFilters}
-              sourceFor={sourceFor}
-              opened={opened}
-              editing={editing}
-              onEdit={(id) => setPanel({ kind: "filter", id })}
-              onAdd={editing ? addFilter : undefined}
-              errors={saveErrors}
-            />
-            <DashboardTabs
-              tabs={draft.tabs}
-              current={tabId}
-              onSelect={selectTab}
-              editing={editing}
-              dispatch={dispatch}
-              cardCount={(id) => draft.cards.filter((card) => card.tabId === id).length}
-            />
-            {shared ? (
-              <Notice
-                tone="danger"
-                role="alert"
-                action={
-                  <Button size="compact" onClick={() => runner.retryFailed()}>
-                    {t("Retry")}
-                  </Button>
-                }
-              >
-                {errorMessage(shared.error)}
-              </Notice>
-            ) : null}
-            <div className="dash__grid" role={draft.tabs.length > 0 ? "tabpanel" : undefined}>
-              {grid}
+                >
+                  {t("People who open it cannot see {count} of its questions.", {
+                    count: unseen.length,
+                  })}
+                </Notice>
+              ) : null}
+              <FilterBar
+                parameters={draft.parameters}
+                timeZone={timeZone}
+                values={values}
+                onChange={setValue}
+                onReset={resetFilters}
+                sourceFor={sourceFor}
+                opened={opened}
+                editing={editing}
+                onEdit={(id) => setPanel({ kind: "filter", id })}
+                onAdd={editing ? addFilter : undefined}
+                errors={saveErrors}
+              />
+              <DashboardTabs
+                tabs={draft.tabs}
+                current={tabId}
+                onSelect={selectTab}
+                editing={editing}
+                dispatch={dispatch}
+                cardCount={(id) => draft.cards.filter((card) => card.tabId === id).length}
+              />
+              {shared ? (
+                <Notice
+                  tone="danger"
+                  role="alert"
+                  action={
+                    <Button size="compact" onClick={() => runner.retryFailed()}>
+                      {t("Retry")}
+                    </Button>
+                  }
+                >
+                  {errorMessage(shared.error)}
+                </Notice>
+              ) : null}
+              <div className="dash__grid" role={draft.tabs.length > 0 ? "tabpanel" : undefined}>
+                {grid}
+              </div>
+              <div className="visually-hidden" role="status" aria-live="polite">
+                {announcement}
+              </div>
             </div>
-            <div className="visually-hidden" role="status" aria-live="polite">
-              {announcement}
-            </div>
-          </div>
-          {panelFilter ? (
-            <FilterSettings
-              parameter={panelFilter}
-              timeZone={timeZone}
-              parameters={draft.parameters}
-              saved={savedIds.has(panelFilter.id)}
-              cards={questionCards}
-              targets={targetsByCard(panelFilter.type)}
-              error={saveErrors.get(panelFilter.id)}
-              source={sourceFor(panelFilter)}
-              dispatch={dispatch}
-              onClose={() => setPanel(null)}
-            />
-          ) : null}
-          {panelCard ? (
-            <VisualizationDrawer
-              card={panelCard}
-              runner={runner}
-              dispatch={dispatch}
-              onClose={() => setPanel(null)}
-            />
-          ) : null}
-        </FloatingContainer>
+            {panelFilter ? (
+              <FilterSettings
+                parameter={panelFilter}
+                timeZone={timeZone}
+                parameters={draft.parameters}
+                saved={savedIds.has(panelFilter.id)}
+                cards={questionCards}
+                targets={targetsByCard(panelFilter.type)}
+                failures={cardFailures}
+                onRetry={cardQuestions.retry}
+                error={saveErrors.get(panelFilter.id)}
+                source={sourceFor(panelFilter)}
+                dispatch={dispatch}
+                onClose={() => setPanel(null)}
+              />
+            ) : null}
+            {panelCard ? (
+              <VisualizationDrawer
+                card={panelCard}
+                runner={runner}
+                dispatch={dispatch}
+                onClose={() => setPanel(null)}
+              />
+            ) : null}
+          </FloatingContainer>
+        </CardOrderContext.Provider>
       </DashboardContext.Provider>
 
       <QuestionPicker
@@ -1447,40 +1695,75 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
               tabId,
               card: { kind: "link", url: link.url, ...(link.title ? { title: link.title } : {}) },
               size: DEFAULT_SIZES.link,
+              ...(phone ? { at: "end" as const } : {}),
             });
             setFocusCard(id);
           }}
         />
       ) : null}
-      <DrillMenu
-        drills={menuOffers ? (menuOffers.waiting ? [] : menuOffers.drills) : null}
-        waiting={menuOffers?.waiting === true}
-        actions={
-          menuOffers && !menuOffers.waiting
-            ? menuOffers.filters.map((filter) => ({
-                label: t("Filter this dashboard by {filter}", { filter: filter.label }),
-                onSelect: () => {
-                  setMenu(null);
-                  setValue(filter.parameter, filter.value);
-                },
-              }))
-            : undefined
-        }
-        anchor={menuOffers ? (menu?.event.anchor ?? null) : null}
-        returnTo={menu?.returnTo ?? null}
-        onClose={() => setMenu(null)}
-        onDrill={(query) => {
-          setMenu(null);
-          void navigate({
-            to: "/question/new",
-            search: { q: draftAddress(keep, questionDraft(query)) },
-          });
-        }}
+      {expanded ? (
+        <DashboardContext.Provider value={environment}>
+          <ExpandedCard
+            card={expanded}
+            saved={routeOf(expanded).kind === "card"}
+            filtered={filtered(expanded)}
+            planned={plannedKeys.get(expanded.id) ?? null}
+            onClose={closeExpanded}
+            onContainer={setExpandedBox}
+          />
+        </DashboardContext.Provider>
+      ) : null}
+      <FloatingContainer element={expanded ? expandedBox : null}>
+        <DrillMenu
+          drills={menuOffers ? (menuOffers.waiting ? [] : menuOffers.drills) : null}
+          waiting={menuOffers?.waiting === true}
+          failure={
+            menuOffers && !menuOffers.waiting && menuOffers.failed !== undefined
+              ? { message: messageOf(menuOffers.failed), onRetry: cardQuestions.retry }
+              : undefined
+          }
+          actions={
+            menuOffers && !menuOffers.waiting
+              ? menuOffers.filters.map((filter) => ({
+                  label: t("Filter this dashboard by {filter}", { filter: filter.label }),
+                  onSelect: () => {
+                    setMenu(null);
+                    setValue(filter.parameter, filter.value);
+                  },
+                }))
+              : undefined
+          }
+          anchor={menuOffers ? (menu?.event.anchor ?? null) : null}
+          returnTo={menu?.returnTo ?? null}
+          onClose={() => setMenu(null)}
+          onDrill={(query) => {
+            setMenu(null);
+            void navigate({
+              to: "/question/new",
+              search: { q: draftAddress(keep, questionDraft(query)) },
+            });
+          }}
+        />
+      </FloatingContainer>
+      <ShareDialog
+        open={sharing}
+        onOpenChange={setSharing}
+        kind="dashboard"
+        name={dashboard.name}
+        collectionId={dashboard.collectionId}
+        path={`/dashboard/${dashboard.id}`}
+        canMove={dashboard.actions.move}
+        leftBehind={leftBehind}
+        move={shareTo}
       />
       <ConflictDialog
         open={conflict}
         title={t("Someone else saved this dashboard")}
-        onClose={() => setConflict(false)}
+        onClose={() => {
+          setConflict(false);
+          // Chosen, or put aside: nothing waits for the person's choice now.
+          clearStashedEdit(keep, dashboard.id);
+        }}
         onKeepMine={async () => {
           const latestRead = await latestDashboard();
           dispatch({ type: "rebase", dashboard: latestRead });

@@ -34,7 +34,13 @@ export type { ParamKind };
 export type Chunk =
   | { kind: "text"; text: string }
   | { kind: "ident"; name: string }
-  | { kind: "param"; value: string | number | boolean | null; type: ParamKind };
+  | {
+      kind: "param";
+      value: string | number | boolean | null;
+      type: ParamKind;
+      /** For a `list`: the kind of each of its values. */
+      element?: ParamKind | undefined;
+    };
 
 declare const fragment: unique symbol;
 
@@ -56,7 +62,8 @@ const isChunk = (part: Chunk | Sql): part is Chunk => "kind" in part;
 /** What a placeholder and its value count towards a statement's size. */
 const PARAM_SIZE = 8;
 
-function chunkSize(chunk: Chunk): number {
+/** What a chunk counts towards a statement's size. */
+export function chunkSize(chunk: Chunk): number {
   switch (chunk.kind) {
     case "text":
       return chunk.text.length;
@@ -139,6 +146,24 @@ export const ident = (name: string): Sql => make([{ kind: "ident", name }]);
 export const param = (value: string | number | boolean | null, type: ParamKind): Sql =>
   make([{ kind: "param", value, type }]);
 
+/** A list of values of kind `element`, written as the engine's text of a list, bound as one (`Dialect.bindList`). */
+export const listParam = (text: string, element: ParamKind): Sql =>
+  make([{ kind: "param", value: text, type: "list", element }]);
+
+/** The value and kind `fragment` binds, where it is one bound value and nothing else. */
+export function soleParam(
+  fragment: Sql,
+): { value: string | number | boolean | null; type: ParamKind } | undefined {
+  let part: Chunk | Sql = fragment;
+  while (!isChunk(part)) {
+    if (part.parts.length !== 1) return undefined;
+    part = part.parts[0] as Chunk | Sql;
+  }
+  return part.kind === "param" && part.type !== "list"
+    ? { value: part.value, type: part.type }
+    : undefined;
+}
+
 /**
  * The refusal of an exact number a dialect cannot bind as it is written
  * (`RenderTarget.bind` of an `exact` value): `limit` says what the engine
@@ -188,6 +213,14 @@ export function numberParam(value: number): Sql {
   return param(value, "number");
 }
 
+/** A whole number bound exactly: as a number where it is a safe integer, else as its digits. */
+export function wholeParam(value: bigint): Sql {
+  const number = Number(value);
+  return Number.isSafeInteger(number) && BigInt(number) === value
+    ? param(number, "integer")
+    : param(value.toString(), "exact");
+}
+
 /** Fragments one after another, with a separator between them. */
 export function join(parts: readonly Sql[], separator: string): Sql {
   const joined: (Chunk | Sql)[] = [];
@@ -205,11 +238,15 @@ export const isEmpty = (fragment: Sql): boolean => fragment.empty;
 /** How a dialect writes identifiers and placeholders when a statement is rendered. */
 export interface RenderTarget {
   quoteIdentifier(name: string): string;
-  /** The text for the parameter at `index` (from 1), and the value as the driver binds it. */
+  /**
+   * The text for the parameter at `index` (from 1), and the value as the
+   * driver binds it; `element` is the kind of a `list`'s values.
+   */
   bind(
     index: number,
     value: string | number | boolean | null,
     type: ParamKind,
+    element?: ParamKind,
   ): { text: string; value: SqlParam };
   /**
    * Whether a placeholder names its parameter by number (`$2`, `?2`,
@@ -254,13 +291,14 @@ export function render(fragment: Sql, target: RenderTarget): RenderedSql {
     if (part.kind === "text") texts.push(part.text);
     else if (part.kind === "ident") texts.push(target.quoteIdentifier(part.name));
     else {
-      const key = target.namesParams === true ? paramKey(part.value, part.type) : undefined;
+      const key =
+        target.namesParams === true ? paramKey(part.value, part.type, part.element) : undefined;
       const known = key === undefined ? undefined : numbered.get(key);
       if (known !== undefined) {
-        texts.push(target.bind(known, part.value, part.type).text);
+        texts.push(target.bind(known, part.value, part.type, part.element).text);
         continue;
       }
-      const bound = target.bind(params.length + 1, part.value, part.type);
+      const bound = target.bind(params.length + 1, part.value, part.type, part.element);
       params.push(bound.value);
       kinds.push(part.type);
       texts.push(bound.text);
@@ -271,8 +309,12 @@ export function render(fragment: Sql, target: RenderTarget): RenderedSql {
 }
 
 /** What makes two bound values one: their kind, their type in JavaScript, and the value itself. */
-const paramKey = (value: string | number | boolean | null, type: ParamKind): string =>
-  `${type}:${typeof value}:${Object.is(value, -0) ? "-0" : String(value)}`;
+const paramKey = (
+  value: string | number | boolean | null,
+  type: ParamKind,
+  element: ParamKind | undefined,
+): string =>
+  `${type}:${element ?? ""}:${typeof value}:${Object.is(value, -0) ? "-0" : String(value)}`;
 
 /** How many parameters a fragment binds. */
 export const paramCount = (fragment: Sql): number => fragment.params;
