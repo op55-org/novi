@@ -238,7 +238,13 @@ type Sample = (named: Named) => { query?: unknown; body?: unknown; made?: string
  */
 const ROUTE_SAMPLES: Record<string, Sample> = {
   "POST /api/v1/me/tokens": (named) => ({
-    body: { name: "Limited", scopes: ["data:read"], dataSourceIds: [named.source] },
+    // Making a token asks for the person's password again (the sample world's people's).
+    body: {
+      name: "Limited",
+      scopes: ["data:read"],
+      dataSourceIds: [named.source],
+      password: "a good password",
+    },
     made: ["id", "secret"],
   }),
   "PUT /api/v1/dashboards/:id": (named) => {
