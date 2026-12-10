@@ -2,6 +2,7 @@ import { type ColumnData, isNoviError, type ResultSet, valueAt } from "@novi/cor
 import type { ChartConfig } from "herceg";
 import { columnNamed, type Drawing, type HercegTable, isAdditive } from "../src/index.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
+import { handed } from "./handed.ts";
 
 /**
  * Accounting for every row. A drawing shows each row of its result, or
@@ -346,7 +347,7 @@ export function account(drawing: Drawing, result: ResultSet): Account {
       if (tile.type === "trend" && tile.sparkline !== null) {
         const line = tile.sparkline.marks.find((mark) => specOf(mark)?.type === "line");
         const spec = specOf(line);
-        const table = line !== undefined && "table" in line ? (line.table as HercegTable) : null;
+        const table = handed(line)?.table ?? null;
         if (spec && table) {
           const shown = rowsShown(spec, table, tile.sparkline);
           return { rows, shown: [{ mark: "sparkline", rows: shown, left }] };
@@ -359,13 +360,17 @@ export function account(drawing: Drawing, result: ResultSet): Account {
     }
     case "chart": {
       const shown: Account["shown"] = [];
+      // Each mark's own table, as Herceg was handed it, not as the drawing declares it.
       const marks = drawing.options.marks.flatMap((mark) => {
         const spec = specOf(mark);
         const id = typeof spec?.id === "string" ? spec.id : undefined;
         const info = id === undefined ? undefined : drawing.marks[id];
-        return spec && id && info ? [{ spec, id, info, reads: fieldsRead(spec) }] : [];
+        const table = handed(mark)?.table;
+        return spec && id && info && table
+          ? [{ spec, id, info, table, reads: fieldsRead(spec) }]
+          : [];
       });
-      for (const { spec, id, info, reads } of marks) {
+      for (const { spec, id, info, table, reads } of marks) {
         // An issue is about the marks reading its column (a combo's measure
         // is one mark's), or about every mark where none reads it.
         const own = issues
@@ -374,7 +379,7 @@ export function account(drawing: Drawing, result: ResultSet): Account {
               reads.has(issue.column) || !marks.some((other) => other.reads.has(issue.column)),
           )
           .reduce((sum, issue) => sum + issue.rows, 0);
-        const gathered = gatheredAmounts(spec, info.table, result);
+        const gathered = gatheredAmounts(spec, table, result);
         if (gathered !== undefined) {
           // A slice gathering several stands for their rows: what it and
           // the other slices draw must add up to the amounts of the rows
@@ -387,7 +392,7 @@ export function account(drawing: Drawing, result: ResultSet): Account {
           continue;
         }
         // Rows the chart filled in are no rows of the result: never shown.
-        const drawn = shownRows(spec, info.table, drawing.options).filter(
+        const drawn = shownRows(spec, table, drawing.options).filter(
           (shownRow, row) => shownRow && !info.filled?.[row],
         ).length;
         shown.push({ mark: id, rows: drawn, left: own });

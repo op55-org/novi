@@ -28,6 +28,7 @@ import {
   ROUNDING,
   readDrawing,
 } from "./drawn.ts";
+import { handed } from "./handed.ts";
 import {
   barsByPlace,
   colorOf,
@@ -120,9 +121,9 @@ function numbersOf(result: ResultSet, name: string): Float64Array {
 const keyAt = rowValue;
 
 /** Whether a mark draws a field as categories: every row then has a place (the empty group). */
-const categorical = (info: DataMark["info"], field: string) => {
+const categorical = (table: DataMark["table"], field: string) => {
   try {
-    return info.table.kind(field) === "category";
+    return table.kind(field) === "category";
   } catch {
     return false;
   }
@@ -140,7 +141,7 @@ const logAxis = (options: ChartConfig, axis: "x" | "y") => {
  * where finite, above zero on a logarithmic axis) and in its series.
  */
 function placedRows(
-  { spec, info }: DataMark,
+  { spec, table }: DataMark,
   result: ResultSet,
   positions: readonly { field: string; log?: boolean }[],
 ): boolean[] {
@@ -148,7 +149,7 @@ function placedRows(
   const series = fieldOf(spec, "series");
   const all = [...positions, ...(series === undefined ? [] : [{ field: series }])];
   for (const { field, log } of all) {
-    if (categorical(info, field)) continue;
+    if (categorical(table, field)) continue;
     const values = numbersOf(result, field);
     for (let row = 0; row < result.rowCount; row++) {
       const value = values[row] ?? Number.NaN;
@@ -249,7 +250,9 @@ function declaredMarks(drawing: Extract<Drawing, { kind: "chart" }>): {
     const id = typeof spec.id === "string" ? spec.id : undefined;
     const info = id === undefined ? undefined : drawing.marks[id];
     if (info) {
-      marks.push({ spec, info });
+      // Read by the table Herceg was handed; `preparedFaults` holds the declared one to it.
+      const table = handed(mark)?.table;
+      if (table !== undefined) marks.push({ spec, table, info });
       continue;
     }
     if (id !== undefined && annotations.has(id)) continue;
@@ -343,9 +346,9 @@ function barFaults(
   // Herceg gives a position's bars are drawn over each other: bars no
   // thicker than that may share pixels.
   const along = marks.some(({ spec }) => spec.orient === "y") ? "y" : "x";
-  const crowded = marks.some(({ spec, info }) => {
+  const crowded = marks.some(({ spec, table }) => {
     const position = fieldOf(spec, along);
-    return spec.type === "bar" && position !== undefined && !categorical(info, position);
+    return spec.type === "bar" && position !== undefined && !categorical(table, position);
   });
   const least = (box: Rect) =>
     (along === "y" ? box.y1 - box.y0 : box.x1 - box.x0) <= LEAST_BAR + PRECISION;
@@ -613,7 +616,7 @@ function lineFaults(
 ): string[] {
   const faults: string[] = [];
   for (const mark of marks) {
-    const { spec, info } = mark;
+    const { spec, table, info } = mark;
     const stepped = typeof spec.curve === "string" && spec.curve.startsWith("step");
     // Its own runs, told from other lines' and from areas' outlines by color.
     const runs = runPoints(read, ownColors(mark, options));
@@ -682,7 +685,7 @@ function lineFaults(
     }
     const filled = info.filled ? info.filled.reduce((sum, flag) => sum + flag, 0) : 0;
     // Along a number or time axis, each line's values follow the axis' order.
-    if (position !== undefined && !categorical(info, position) && filled === 0) {
+    if (position !== undefined && !categorical(table, position) && filled === 0) {
       const order = lineOrder(mark, result);
       const series = fieldOf(spec, "series");
       if (order && series === undefined && values.length === 1 && !stepped && !reduced) {
@@ -704,7 +707,7 @@ function lineFaults(
  * periods (`MarkInfo.filled`): zero for each measure, in its series' color.
  */
 function filledPoints(
-  { spec, info }: DataMark,
+  { spec, table, info }: DataMark,
   options: ChartConfig,
 ): { value: number; color: string | undefined }[] {
   if (!info.filled) return [];
@@ -717,7 +720,7 @@ function filledPoints(
     return typeof color === "string" ? color.toLowerCase() : undefined;
   };
   const out: { value: number; color: string | undefined }[] = [];
-  const names = series === undefined ? undefined : info.table.categories(series);
+  const names = series === undefined ? undefined : table.categories(series);
   for (let row = 0; row < info.filled.length; row++) {
     if (!info.filled[row]) continue;
     for (const field of alongOf(spec).values) {

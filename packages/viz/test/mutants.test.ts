@@ -1,5 +1,5 @@
 import type { ResultSet } from "@novi/core";
-import { bar, rule } from "herceg";
+import { bar, heatmap, rule } from "herceg";
 import type { FieldRule } from "herceg/fields";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../src/fixtures.ts";
@@ -13,6 +13,7 @@ import {
   type SettingsPanel,
   type VisualizationImplementation,
 } from "../src/index.ts";
+import { specOf } from "./accounting.ts";
 import { crossBases } from "./cross.ts";
 import { faultsOf, settingsToTry, untriedControls } from "./every.ts";
 import { registry, staticContext } from "./helpers.ts";
@@ -348,6 +349,54 @@ describe("the reviewer's charts made to be wrong", () => {
       );
     });
   }
+});
+
+/** A column of names, for the third re-check's charts. */
+const named = (name: string) => ({ name, displayName: name.toUpperCase(), baseType: "string" });
+/** A sum, for the third re-check's charts. */
+const summed = (name: string) => ({
+  name,
+  displayName: name.toUpperCase(),
+  baseType: "float",
+  kind: "aggregation" as const,
+  additive: true,
+});
+/** A heatmap's cells: x, y, the value it is colored by, and another. */
+const cells = () =>
+  fixtures.makeResult(
+    [named("x"), named("y"), summed("v"), summed("other")],
+    [
+      ["A", "P", 1, 90],
+      ["B", "P", 2, 80],
+      ["A", "Q", 3, 70],
+      ["B", "Q", 4, 60],
+    ],
+  );
+
+describe("the third re-check's charts made to be wrong", () => {
+  it("a heatmap that declares one table and hands Herceg another fails: what Herceg was given is read", async () => {
+    const result = cells();
+    const tenfold = fixtures.makeResult(result.columns, [
+      ["A", "P", 10, 90],
+      ["B", "P", 20, 80],
+      ["A", "Q", 30, 70],
+      ["B", "Q", 40, 60],
+    ]);
+    const mutant = await changed("heatmap", (input, build) => {
+      const drawing = chart(build(input));
+      const spec = specOf(drawing.options.marks[0]);
+      if (spec === undefined) throw new Error("no heatmap mark");
+      // The declared table stays the result's; the mark draws another.
+      const mark = heatmap(chartTable(tenfold), spec as unknown as Parameters<typeof heatmap>[1]);
+      return { ...drawing, options: { ...drawing.options, marks: [mark] } };
+    });
+    expect(faultsOf(mutant, "heatmap", result, { x: "x", y: "y", color: "v" })).toEqual(
+      expect.arrayContaining([
+        "heatmap declares one table and hands Herceg another",
+        expect.stringContaining("heatmap hands Herceg 4 rows the result does not hold"),
+      ]),
+    );
+  });
 });
 
 describe("a panel made to be untried", () => {

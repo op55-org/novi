@@ -10,6 +10,7 @@ import {
   EMPTY,
   fieldKind,
   fieldRules,
+  type HercegTable,
   type MarkInfo,
   type StoredSettings,
 } from "../src/index.ts";
@@ -28,9 +29,14 @@ import { type AxisSide, axisMap, type DrawingRead, type Rect, readDrawing } from
  * same chart drawn with that axis shown.
  */
 
-/** A data mark of a chart: its spec, and what the drawing says it draws. */
+/**
+ * A data mark of a chart: its spec, the table Herceg was handed for it
+ * (`handed.ts`), and what the drawing says it draws (which rows it filled
+ * in, and what a click on it stands for).
+ */
 export interface DataMark {
   spec: Spec;
+  table: HercegTable;
   info: MarkInfo;
 }
 
@@ -193,7 +199,7 @@ export interface Placed {
  * positive total.
  */
 export function placedOf(mark: DataMark, options: ChartConfig, result: ResultSet): Placed[] {
-  const { spec, info } = mark;
+  const { spec, table } = mark;
   const horizontal = spec.orient === "y";
   const position = fieldOf(spec, horizontal ? "y" : "x");
   const fields = valueFields(spec).filter((field) => hasColumn(result, field));
@@ -204,7 +210,7 @@ export function placedOf(mark: DataMark, options: ChartConfig, result: ResultSet
   const { order } = colorScaleOf(options);
   const kind = (field: string) => {
     try {
-      return info.table.kind(field);
+      return table.kind(field);
     } catch {
       return undefined;
     }
@@ -273,7 +279,7 @@ export function barsByPlace<B extends Rect>(
 ): Map<string, B[]> | undefined {
   const horizontal = mark.spec.orient === "y";
   const position = fieldOf(mark.spec, horizontal ? "y" : "x") ?? "";
-  const table = mark.info.table;
+  const { table } = mark;
   const categorical = (() => {
     try {
       return table.kind(position) === "category";

@@ -1,12 +1,15 @@
 import { type ResultSet, valueAt } from "@novi/core";
-import { type ChartDrawing, type HercegTable, isEmptyKey, type MarkInfo } from "../src/index.ts";
+import { type ChartDrawing, type HercegTable, isEmptyKey } from "../src/index.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
 import { fieldOf, type Spec, specOf } from "./accounting.ts";
+import { handed } from "./handed.ts";
 
 /**
  * What a chart hands Herceg, against its result, digit for digit: each row
- * of each data mark's table is a row of the result, every field the mark
- * reads holding that row's value exactly. Pixels cannot tell 100 from
+ * of each data mark's table, as Herceg was handed it (`handed.ts`), is a
+ * row of the result, every field the mark reads holding that row's value
+ * exactly. The table a drawing declares beside a mark (`MarkInfo.table`,
+ * which clicks are read against) is the one it hands Herceg. Pixels cannot tell 100 from
  * 100.4; this can, and it holds for every mark, those whose drawing the
  * suite does not read (a heatmap's cells, a box plot's boxes, a Sankey's
  * flows, a radar's points, a map's points) among them.
@@ -88,13 +91,25 @@ export function preparedFaults(drawing: ChartDrawing, result: ResultSet): string
     const id = typeof spec?.id === "string" ? spec.id : undefined;
     const info = id === undefined ? undefined : drawing.marks[id];
     if (spec === undefined || info === undefined) continue;
-    faults.push(...markFaults(spec, info, result));
+    const own = handed(mark);
+    if (own === undefined) {
+      faults.push(
+        `${id} is declared as a mark of the result's rows, and Herceg was handed no table for it`,
+      );
+      continue;
+    }
+    if (own.table !== info.table) faults.push(`${id} declares one table and hands Herceg another`);
+    faults.push(...markFaults(spec, own.table, info.filled, result));
   }
   return faults;
 }
 
-function markFaults(spec: Spec, info: MarkInfo, result: ResultSet): string[] {
-  const { table } = info;
+function markFaults(
+  spec: Spec,
+  table: HercegTable,
+  filled: Uint8Array | undefined,
+  result: ResultSet,
+): string[] {
   const id = String(spec.id);
   const names = new Set(result.columns.map((column) => column.name));
   const fields = channelFields(spec).filter((field) => names.has(field) && has(table, field));
@@ -134,7 +149,7 @@ function markFaults(spec: Spec, info: MarkInfo, result: ResultSet): string[] {
   const faults: string[] = [];
   const strays: string[] = [];
   for (let row = 0; row < table.length; row++) {
-    if (info.filled?.[row]) {
+    if (filled?.[row]) {
       // Filled in: no row of the result, so no amount.
       for (const field of fields) {
         if (table.kind(field) !== "number") continue;
