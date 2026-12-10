@@ -2926,7 +2926,7 @@ checker decides as for the person, then narrows:
 | --- | --- | --- | --- |
 | `find_content` | `content:read` | metadata | Questions, dashboards, collections by words, a part at a time. With metadata only it searches names alone. |
 | `read_question` | `content:read` | metadata | One question: its query document, columns, sentence, revision. Stored SQL only where results may hold rows. |
-| `read_dashboard` | `content:read` | metadata | Filters, tabs, cards, and its own questions. A text card's text only where results may hold rows. |
+| `read_dashboard` | `content:read` | metadata | Filters, tabs, cards, and its own questions. A text card's text, and a link card's address and text, only where results may hold rows. |
 | `list_data_sources` | `content:read` | metadata | What the agent may read; whether questions can be built on each source; the languages queries may be written in by hand there, by the engine's own names; and whether it may send such queries. |
 | `list_tables` | `content:read` | metadata | Tables of a source, a part at a time. |
 | `describe_table` | `content:read` | metadata | Fields, keys, and what the engine supports: whether questions can be built on it, its functions, and its languages. Profiles and value lists only where results may hold rows. |
@@ -2992,12 +2992,30 @@ may hold rows and the person may write SQL) under `data`.
 ### What results hold
 
 An administrator chooses what tool results for outside clients may hold.
-Off by default; when turned on, metadata only.
+Off by default; when turned on, names and structure only.
 
 | Results may hold | Left out |
 | --- | --- |
-| Metadata only | Rows, `run_query`, profiles and value lists, stored SQL, descriptions (of sources, tables, fields, questions, dashboards, collections), text cards' text, database error text. Search reads names only. Filters' saved values are kept: they are part of a question's query. |
+| Names and structure | Rows, `run_query`, and what the rule below leaves out. Search reads names only. Database error text. |
 | Rows | Nothing more than the limits: rows per answer (100 by default, at most 2,000), 64 KB of rows per answer, and the budgets. |
+
+Every field of every tool's answer is marked, in its contract
+(`core/src/agent-tools.ts`), with what it holds, and one function
+(`agents/disclosure.ts`) applies the rule to every answer after its tool
+made it; a tool answers in full and never decides this itself. A test
+walks every tool's output schema and fails on a field that can hold text
+and is not marked.
+
+| Holds | Such as | Names and structure |
+| --- | --- | --- |
+| Name | A question's, dashboard's, collection's, table's, field's, tab's, filter's name; a card's title; a heading | Kept |
+| Structure | Ids, kinds, types, keys, positions, the engine and what it takes | Kept |
+| Query | A structured query document, with the values its filters compare to; what is said of one (its sentence, its problems) | Kept; a query written by hand (SQL) is left out |
+| Content | Descriptions; a text card's text; a link card's address and text; a field's profile and values | Left out (null) |
+| Rows | Rows of data | Never in such a result: the tools that answer with rows are not offered |
+| Novi's own | Notes, links into the app, cursors | Kept |
+
+What was left out is named in the result's note.
 
 Once a result has left for an outside client, Novi no longer controls it;
 making a token says so.

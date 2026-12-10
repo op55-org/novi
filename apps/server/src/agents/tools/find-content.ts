@@ -14,29 +14,26 @@ export const findContent = defineTool({
   input: findContentInput,
   output: findContentOutput,
   async handler(context, input) {
-    const rows = context.results === "rows";
     const part = await search(context.services, context.checker, {
       q: input.words,
       type: input.kind,
       cursor: input.cursor,
       limit: input.limit ?? 10,
       // Words are looked for in descriptions only where results may hold them.
-      inDescriptions: rows,
+      inDescriptions: context.results === "rows",
     });
     const items = part.items.map((item) => ({
       kind: item.type,
       id: item.id,
       name: item.name,
-      description: rows ? item.description : null,
+      description: item.description,
       collectionId: item.collectionId,
       dashboardId: item.dashboardId,
     }));
-    const notes = [
+    const note =
       items.length === 0 && part.nextCursor === null
         ? "Nothing found."
-        : `${items.length} found${part.nextCursor === null ? "." : "; more may follow: pass nextCursor."}`,
-      ...(rows ? [] : ["Descriptions are left out: results here hold metadata only."]),
-    ];
-    return { data: { items }, nextCursor: part.nextCursor, note: notes.join(" ") };
+        : `${items.length} found${part.nextCursor === null ? "." : "; more may follow: pass nextCursor."}`;
+    return { data: { items }, nextCursor: part.nextCursor, note };
   },
 });

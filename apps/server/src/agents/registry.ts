@@ -16,6 +16,7 @@ import { inOwnWords, isInOwnWords } from "../pipeline/words.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, RequestInfo, Services } from "../services.ts";
 import { BudgetSpent, firstRefusal, NO_USAGE, takeCall, type Usage } from "./budgets.ts";
+import { type Withheld, withhold } from "./disclosure.ts";
 
 /**
  * The tools agents call, as a registry: an instance passed in `Services`,
@@ -334,7 +335,9 @@ export async function callTool(
         },
         parsed.data,
       );
-      const checked: z.ZodSafeParseResult<unknown> = tool.output.safeParse(output);
+      // What names and structure alone leave out is decided here for every tool, not by any.
+      const shown = results === "metadata" ? withheldNote(withhold(tool.output, output)) : output;
+      const checked: z.ZodSafeParseResult<unknown> = tool.output.safeParse(shown);
       if (!checked.success) {
         services.logger.error("A tool's answer does not match its contract.", {
           tool: name,
@@ -371,6 +374,30 @@ export async function callTool(
       services.logger.warn("Recording an agent's call failed.", { tool: name, error });
     }
   }
+}
+
+/**
+ * An answer with what was left out of it said in its note, in Novi's own
+ * words: which fields, by their names alone.
+ */
+function withheldNote(withheld: Withheld<unknown>): unknown {
+  const { value, paths } = withheld;
+  if (paths.length === 0 || typeof value !== "object" || value === null) return value;
+  const answer = value as Record<string, unknown>;
+  if (typeof answer.note !== "string") return value;
+  // By the field's own name, each once: `description`, `url`, `query`.
+  const fields = [
+    ...new Set(
+      paths.map((path) =>
+        path
+          .replace(/\[\d+\]/g, "")
+          .split(".")
+          .at(-1),
+      ),
+    ),
+  ];
+  const said = `Left out, as results here hold names and structure alone: ${fields.join(", ")}.`;
+  return { ...answer, note: answer.note === "" ? said : `${answer.note} ${said}` };
 }
 
 /** Any error as a refusal; one that is not Novi's is logged (never its input) and is `internal`. */

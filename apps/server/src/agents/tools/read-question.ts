@@ -36,7 +36,6 @@ export const readQuestion = defineTool({
   input: readQuestionInput,
   output: readQuestionOutput,
   async handler(context, input) {
-    const rows = context.results === "rows";
     const question = await getQuestion(
       context.services,
       context.checker,
@@ -45,25 +44,17 @@ export const readQuestion = defineTool({
       { remember: false },
     );
     const native = question.query.type === "native";
-    const notes = [
-      ...(native && !rows
-        ? ["It is written by hand, and its query is left out: results here hold metadata only."]
-        : []),
-      ...(!rows && question.description !== null
-        ? ["Its description is left out: results here hold metadata only."]
-        : []),
-    ];
     return {
       data: {
         question: {
           id: question.id,
           name: question.name,
-          description: rows ? question.description : null,
+          description: question.description,
           collectionId: question.collectionId,
           dashboardId: question.dashboardId,
           dataSourceId: question.datasourceId,
           queryType: question.query.type,
-          query: native && !rows ? null : question.query,
+          query: question.query,
           visualization: question.visualization.type,
           columns: question.resultColumns.map(toolColumn),
           revision: question.revision,
@@ -71,7 +62,7 @@ export const readQuestion = defineTool({
         },
       },
       link: appLink(context.site, `/question/${question.id}`),
-      note: notes.join(" "),
+      note: native ? "It is written by hand." : "",
     };
   },
 });

@@ -28,7 +28,6 @@ export const listDataSources = defineTool({
   input: listDataSourcesInput,
   output: listDataSourcesOutput,
   async handler(context, input) {
-    const rows = context.results === "rows";
     const limit = input.limit ?? 20;
     const offset = offsetOf(input.cursor);
     // The list is of what the person may use, judged one by one; a cursor counts only those.
@@ -40,7 +39,7 @@ export const listDataSources = defineTool({
       dataSources.push({
         id: source.id,
         name: source.name,
-        description: rows ? source.description : null,
+        description: source.description,
         engine: source.engineName,
         access:
           tables.level === "query" || source.access.canQuery

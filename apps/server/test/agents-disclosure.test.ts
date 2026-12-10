@@ -119,6 +119,28 @@ beforeAll(async () => {
       cards: [
         { id: newId(), tabId: null, kind: "text", text: HOSTILE, x: 0, y: 0, w: 4, h: 2 },
         { id: newId(), tabId: null, kind: "heading", text: HOSTILE, x: 4, y: 0, w: 4, h: 1 },
+        {
+          id: newId(),
+          tabId: null,
+          kind: "link",
+          url: `https://example.com/?said=${encodeURIComponent(HOSTILE)}`,
+          title: `Link ${HOSTILE}`,
+          x: 8,
+          y: 0,
+          w: 4,
+          h: 1,
+        },
+        {
+          id: newId(),
+          tabId: null,
+          kind: "question",
+          questionId: world.ids.questions.byStatus,
+          overrides: { title: `Card ${HOSTILE}` },
+          x: 0,
+          y: 2,
+          w: 6,
+          h: 4,
+        },
       ],
     },
   });
@@ -169,10 +191,10 @@ describe("results that hold metadata only", () => {
       expect(field.description, field.name).toBeNull();
       expect(field.profile, field.name).toBeNull();
     }
-    expect(described.value.note).toMatch(/metadata only/);
+    expect(described.value.note).toMatch(/names and structure alone: description, profile/);
   });
 
-  it("leave out stored SQL, descriptions, and the text of text cards", async () => {
+  it("leave out stored SQL, descriptions, the text of text cards, and links; give names and headings", async () => {
     const question = await callChecked("read_question", { questionId: ids.question });
     expect(question.value).toMatchObject({
       data: { question: { query: null, description: null, queryType: "native" } },
@@ -182,7 +204,12 @@ describe("results that hold metadata only", () => {
       dashboard.value as {
         data: {
           dashboard: {
-            cards: { kind: string; text?: string | null }[];
+            cards: {
+              kind: string;
+              text?: string | null;
+              url?: string | null;
+              title?: string | null;
+            }[];
             description: string | null;
           };
         };
@@ -190,8 +217,17 @@ describe("results that hold metadata only", () => {
     ).data.dashboard;
     expect(cards.description).toBeNull();
     expect(cards.cards.find((card) => card.kind === "text")?.text).toBeNull();
-    // A heading is the dashboard's structure, as a name is.
+    // A heading, and a card's title, are names.
     expect(cards.cards.find((card) => card.kind === "heading")?.text).toBe(HOSTILE);
+    expect(cards.cards.find((card) => card.kind === "question")?.title).toBe(`Card ${HOSTILE}`);
+    // A link's address and its text are what a person wrote: an address can carry data.
+    expect(cards.cards.find((card) => card.kind === "link")).toMatchObject({
+      url: null,
+      title: null,
+    });
+    expect(dashboard.value.note).toMatch(
+      /names and structure alone: description, text, url, title/,
+    );
   });
 
   it("find by names alone", async () => {

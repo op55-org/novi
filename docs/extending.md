@@ -1526,9 +1526,13 @@ What every tool must hold to:
   `note` and refusals are Novi's own words. Throw `refuse(code, message)`
   for a refusal whose message holds nothing anyone else wrote; any other
   error is answered in Novi's words, with its message under `data.reason`.
-- **Metadata only means metadata only**: where `context.results` is
-  `metadata`, leave out descriptions, stored SQL, values, and text people
-  wrote in content, as the built-in tools do.
+- **Every field marked with what it holds**: wrap each field of the
+  output that can hold text in `holds(kind, …)` (a name, structure, a
+  query, content, rows, or Novi's own words) and answer in full. Where
+  results may hold names and structure alone, the registry leaves out
+  what [the rule](architecture.md#what-results-hold) says before the
+  answer is checked and sent, and names it in the note; a tool never
+  decides it.
 - **Changes are drafts**: a tool that makes or changes content saves a
   draft (`saveDraft`) and answers with its link. Saving for the person is
   `publish_draft`'s alone.
@@ -1540,8 +1544,11 @@ What every tool must hold to:
 - Its rows in the access table of `agents-access.test.ts`, the refusals
   included, and a case in the property that an agent never gets more than
   its person, where it reads data or content.
-- `agents-disclosure.test.ts`: what it leaves out with metadata only, and
-  that the hostile text that test plants appears only under `data`.
+- `agents-fields.test.ts` walks every tool's output schema, its own
+  included, and fails on a field that can hold text and is not marked.
+- `agents-disclosure.test.ts`: what it leaves out with names and
+  structure alone, and that the hostile text that test plants appears
+  only under `data`.
 - `agents-mcp.test.ts`: offered to the scopes it needs and to no others.
 
 ### What to document
