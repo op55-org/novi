@@ -893,7 +893,13 @@ covers. What most often needs care:
   before it is sent; the driver refuses the same before sending. Where
   the engine takes a list as one parameter, `bindList` binds the choices
   of `in` and `not-in` as one value (`listParam`), so a list of any length
-  counts once against `maxParams`.
+  counts once against `maxParams`. It is told what the choices are
+  compared with (a stored column's own type, or for a stored time the
+  column as stored), and must match what comparing with each choice
+  would: where the engine would read a choice as another value (wrapping
+  a whole number past its type, cutting places, clamping a day), leave it
+  out, since it matches nothing. `listParam` takes the engine's own name
+  of the values' type where the dialect writes it from the column's.
 - **Conditions** (`definite`): where the engine takes `IS TRUE` only in a
   `WHERE` clause (Redshift), say how a condition is made true or false for
   every row.
@@ -938,6 +944,11 @@ covers. What most often needs care:
   time moved several times grows the statement by a step a move, not a
   multiple. `packages/sql/test/zones.test.ts` holds both to core in zones
   whose changes are two hours, half an hour, and a day.
+- **A move in one call** (`moveInstant`): where the zone's conversions are
+  functions Novi gives the engine (SQLite's), give one function that moves
+  an instant by days or months on the zone's clock and reads the reading
+  it lands on by R2, so a move is one call and not three. Leave it out
+  where the engine converts natively.
 - **Times finer than milliseconds** (`finerThanMilliseconds`): where a
   stored instant type holds more than Novi carries (InfluxDB's
   nanoseconds), say so, and read the column cut to the millisecond
@@ -951,8 +962,9 @@ covers. What most often needs care:
 - **A conversion range** (`zoneRange`): where the engine converts with a
   zone only within a range of instants and reads a time outside it as
   missing, name the range, so a filter on a bucket or a day rewritten to a
-  range of the stored column keeps it as bounds. Leave it out where every
-  instant converts.
+  range of the stored column keeps it as bounds, and a bucket that starts
+  before the range but holds its first instant keeps its first moment.
+  Leave it out where every instant converts.
 - **Exact numbers never wrap or narrow silently.** An engine that keeps
   arithmetic in the operands' type fails where others give the number, or
   wraps; one that leaves whole numbers for doubles (SQLite past 64 bits,

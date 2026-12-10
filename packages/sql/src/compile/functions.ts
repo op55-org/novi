@@ -5,10 +5,12 @@ import type {
   Compiled,
   Dialect,
   FunctionWriter,
+  ListChoice,
+  ListSubject,
   TextMatch,
 } from "../dialect.ts";
 import { exactDivide } from "../dialects/doubles.ts";
-import { join, param, raw, type Sql, soleParam, sql, wholeParam } from "../sql.ts";
+import { join, numberParam, param, raw, type Sql, soleParam, sql, wholeParam } from "../sql.ts";
 import { bounded } from "./expr.ts";
 import { compareBinned, TIME_WRITERS } from "./time.ts";
 
@@ -47,7 +49,9 @@ export const affirmation = (condition: Sql, dialect?: Dialect): Sql =>
  * compared through `TimeOps.compare`, numbers in bins as ranges.
  */
 function compareValues(context: CallContext, operator: Comparison): Compiled {
-  const [left, right] = context.args as [Compiled, Compiled];
+  const [first, second] = context.args as [Compiled, Compiled];
+  const left = asDouble(first, second);
+  const right = asDouble(second, first);
   if (operator === "=" && (isNull(left) || isNull(right))) {
     if (isNull(left) && isNull(right)) return definite(raw("(1 = 1)"));
     return definite(sql`(${(isNull(left) ? right : left).sql} IS NULL)`);
@@ -79,6 +83,23 @@ function compareValues(context: CallContext, operator: Comparison): Compiled {
     storedComparison(left, right, operator) ?? storedComparison(right, left, FLIPPED[operator]);
   if (stored !== undefined) return bool(stored);
   return bool(sql`(${left.sql} ${raw(operator)} ${right.sql})`);
+}
+
+/**
+ * A constant compared with a double: exact digits as the double nearest
+ * them, which is how every engine but SQLite compares a double with a
+ * number (SQLite compares a whole number exactly, so 9007199254740993
+ * would not equal the double 9007199254740992 it rounds to). Anything else
+ * as it is.
+ */
+function asDouble(constant: Compiled, other: Compiled): Compiled {
+  const literal = constant.literal;
+  if (other.type !== "float" || literal?.as !== "number" || typeof literal.value !== "string") {
+    return constant;
+  }
+  // At most 38 digits, so always finite and never below the normal doubles.
+  const value = Number(literal.value);
+  return { sql: numberParam(value), type: "float", literal: { value } };
 }
 
 /**
@@ -144,23 +165,62 @@ const notEqual: FunctionWriter = (context) => {
 };
 
 /**
- * Constants of one kind bound as one list, where the dialect takes a list as
- * one value (`Dialect.bindList`); undefined to bind each as its own.
+ * Constants bound as one list, where the dialect takes a list as one value
+ * (`Dialect.bindList`); undefined to bind each as its own.
  */
 function boundList(
   context: CallContext,
-  values: readonly Compiled[],
+  choices: readonly ListChoice[],
+  subject: ListSubject,
 ): Sql | { refused: string } | undefined {
   const bind = context.dialect.bindList;
-  if (bind === undefined || values.length < 2) return undefined;
-  const bound = values.map((value) => soleParam(value.sql));
-  const kind = bound[0]?.type;
-  const constants: (string | number | boolean)[] = [];
-  for (const each of bound) {
-    if (each === undefined || each.type !== kind || each.value === null) return undefined;
-    constants.push(each.value);
+  if (bind === undefined || choices.length < 2) return undefined;
+  return bind(choices, subject);
+}
+
+/** The constants bound, where each is one bound value and none is missing; else undefined. */
+function choicesOf(values: readonly Compiled[]): ListChoice[] | undefined {
+  const choices: ListChoice[] = [];
+  for (const value of values) {
+    const bound = soleParam(value.sql);
+    if (bound === undefined || bound.value === null) return undefined;
+    choices.push({ value: bound.value, kind: bound.type });
   }
-  return kind === undefined ? undefined : bind(constants, kind);
+  return choices;
+}
+
+/**
+ * A stored time compared with each time constant, as `=` compares one: the
+ * constants equal to one stored value each (`TimeOps.storedEqual`) bound as
+ * one list against the stored column, where the dialect takes one; the
+ * rest, and all where it does not, compared one at a time.
+ */
+function timeChoices(
+  context: CallContext,
+  subject: Compiled,
+  values: readonly Compiled[],
+): Sql[] | { refused: string } {
+  const parts: Sql[] = [];
+  const points: { value: Compiled; point: ListChoice }[] = [];
+  for (const value of values) {
+    const point = context.dialect.bindList && context.time.storedEqual(subject, value);
+    if (point === "none") continue;
+    if (point) points.push({ value, point });
+    else parts.push(context.time.compare("=", subject, value));
+  }
+  const column = subject.stored?.column;
+  const list =
+    column === undefined
+      ? undefined
+      : boundList(
+          context,
+          points.map(({ point }) => point),
+          { type: subject.type, databaseType: subject.databaseType },
+        );
+  if (list !== undefined && "refused" in list) return list;
+  if (list !== undefined) parts.push(sql`${column as Sql} IN ${list}`);
+  else for (const { value } of points) parts.push(context.time.compare("=", subject, value));
+  return parts;
 }
 
 /**
@@ -176,11 +236,13 @@ function boundList(
 const inList: FunctionWriter = (context) => {
   const [subject, ...all] = context.args as [Compiled, ...Compiled[]];
   const missing = all.some(isNull);
-  const values = all.filter((value) => !isNull(value));
+  const values = all.filter((value) => !isNull(value)).map((value) => asDouble(value, subject));
   const parts: Sql[] = [];
   const read = subject.storedRead;
   if (subject.time !== undefined) {
-    for (const value of values) parts.push(context.time.compare("=", subject, value));
+    const compared = timeChoices(context, subject, values);
+    if ("refused" in compared) return context.unsupported(compared.refused);
+    parts.push(...compared);
   } else if (
     subject.storedText !== undefined ||
     (read?.compare !== undefined && read.equalsAsStored !== true)
@@ -199,7 +261,11 @@ const inList: FunctionWriter = (context) => {
       values.every((value) => value.literal !== undefined)
         ? subject.storedRead.column
         : subject.sql;
-    const list = boundList(context, values);
+    const choices = choicesOf(values);
+    const list =
+      choices === undefined
+        ? undefined
+        : boundList(context, choices, { type: subject.type, databaseType: subject.databaseType });
     if (list !== undefined && "refused" in list) return context.unsupported(list.refused);
     if (list !== undefined) parts.push(sql`${asStored} IN ${list}`);
     else {
@@ -541,23 +607,13 @@ const infix =
     typed(sql`(${join(args(context), ` ${operator} `)})`, context.call.type);
 
 /**
- * A quantile's argument halved, so the step a continuous quantile takes
- * between two values (`lo + (hi - lo) × f`) cannot leave a double's range,
- * and the quantile is doubled after: for every normal double the halves
- * and the doubling are exact, so the quantile is the one the engine
- * computes over the values themselves. Where the engine fails a product too
- * small to hold (`overflow` is `error`), the smallest double, whose half is
- * one, is made zero instead.
- */
-export function halved(value: Sql, dialect: Dialect): Sql {
-  if (dialect.overflow === "infinity") return sql`(${value} * 0.5)`;
-  return sql`(CASE WHEN ABS(${value}) > ${raw("4.9406564584124654e-324")} THEN ${value} * 0.5 ELSE ${value} * 0 END)`;
-}
-
-/**
- * A continuous quantile (`median`, `percentile`) of doubles, finite for
- * finite values: `quantile` is the engine's aggregate of what it is given,
- * which is the value halved (`halved`), and the result is doubled.
+ * A continuous quantile (`median`, `percentile`) of numbers: `quantile` is
+ * the engine's aggregate of the values as they are stored, so the answer is
+ * one of them, or the engine's own step between two of them
+ * (`lo + (hi - lo) × f`). Where that step leaves a double's range (two
+ * values near the largest double, of opposite signs), the answer is not
+ * finite, and is made missing where it is read (`Compiled.nonFinite`):
+ * keeping it finite would take a second quantile of every group's values.
  */
 export function quantileOf(
   context: CallContext,
@@ -565,7 +621,7 @@ export function quantileOf(
   double: (value: Sql) => Sql = (value) => value,
 ): Compiled {
   const value = double((context.args[0] as Compiled).sql);
-  return { sql: sql`(${quantile(halved(value, context.dialect))} * 2)`, type: "float" };
+  return { sql: quantile(value), type: "float" };
 }
 
 /**

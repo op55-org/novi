@@ -42,10 +42,19 @@ export interface Groups {
 
 /**
  * The aggregates whose result over doubles may be an infinity or not a
- * number, made missing around them. A median's and a percentile's writers
- * keep theirs finite (`quantileOf`).
+ * number, made missing around them: a median's or a percentile's step
+ * between two values can leave the range (`quantileOf`).
  */
-const DOUBLE_AGGREGATES = new Set(["sum", "avg", "variance", "stddev", "min", "max"]);
+const DOUBLE_AGGREGATES = new Set([
+  "sum",
+  "avg",
+  "variance",
+  "stddev",
+  "min",
+  "max",
+  "median",
+  "percentile",
+]);
 
 /** A key two expressions share exactly when they compute the same. */
 function keyOf(expr: ResolvedExpr): string {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  addUnits,
   formatLocal,
   parseTime,
   SQLITE_FUNCTIONS,
@@ -71,7 +72,60 @@ describe("the zone clock", () => {
       scalar.novi_to_zone?.(instant as never, "America/New_York" as never),
     );
   });
+
+  it("reads the ends of the calendar a Date holds as Intl does, and past them gives no time", () => {
+    const clock = clockFromSource();
+    const end = 8.64e15;
+    expect(clock.zonedParts(end, "Asia/Tokyo")).toMatchObject({
+      year: 275760,
+      month: 9,
+      day: 13,
+      hour: 9,
+    });
+    expect(clock.zonedParts(end, "America/New_York")).toMatchObject({ day: 12, hour: 20 });
+    // 271822 BC is the year -271821; New York's clock then is its mean solar time.
+    expect(clock.zonedParts(-end, "America/New_York")).toMatchObject({
+      year: -271821,
+      month: 4,
+      day: 19,
+      hour: 19,
+      minute: 3,
+      second: 58,
+    });
+    expect(clock.zoneOffset(end + 1, "Asia/Tokyo")).toBeNaN();
+    expect(clock.parseTime("275760-09-13", "America/New_York")).toBeNull();
+  });
+
+  it("moves an instant by days and months on a zone's clock as core does, in SQLite's years", () => {
+    const move = functionsFromSource().scalar.novi_move_local as (
+      ...args: unknown[]
+    ) => number | null;
+    for (const zone of ZONES) {
+      for (const instant of INSTANTS) {
+        for (const amount of [-400, -31, -1, 0, 1, 2, 30, 1000]) {
+          expect(move(instant, amount, "day", zone)).toBe(addUnits(instant, amount, "day", zone));
+          expect(move(BigInt(instant), BigInt(amount), "month", zone)).toBe(
+            addUnits(instant, amount, "month", zone),
+          );
+        }
+      }
+    }
+    // A month on from January 31 is the last of February.
+    expect(move(Date.UTC(2024, 0, 31, 12), 1, "month", "UTC")).toBe(Date.UTC(2024, 1, 29, 12));
+    // SQLite's own arithmetic gives missing past 9999 and before the year 0.
+    const last = Date.UTC(9999, 11, 31, 12);
+    expect(move(last, 1, "day", "UTC")).toBeNull();
+    expect(move(last, 0, "day", "UTC")).toBe(last);
+    const first = new Date(0).setUTCFullYear(0, 0, 1);
+    expect(move(first, -1, "day", "UTC")).toBeNull();
+    expect(move(first, 1, "month", "UTC")).toBe(new Date(0).setUTCFullYear(0, 1, 1));
+    expect(move(instant(), 1, "week", "UTC")).toBeNull();
+    expect(move("soon", 1, "day", "UTC")).toBeNull();
+    expect(move(last, null, "day", "UTC")).toBeNull();
+  });
 });
+
+const instant = () => Date.UTC(2026, 6, 1);
 
 describe("the other SQLite functions", () => {
   const call = (name: string, ...args: unknown[]) =>
