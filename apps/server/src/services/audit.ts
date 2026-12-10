@@ -1,6 +1,7 @@
 import { type Json, newId } from "@novi/core";
 import type { Executor } from "../db/database.ts";
 import { auditEvents } from "../db/schema.ts";
+import { type Invocation, invocationRecord } from "../identity/invocation.ts";
 import type { RequestInfo, Services } from "../services.ts";
 
 /**
@@ -17,9 +18,14 @@ export interface AuditEntry {
   details?: Record<string, Json>;
 }
 
-/** Who acted, as an audit event records it: any `Actor` will do. */
+/**
+ * Who acted, as an audit event records it: any `Actor` will do. An agent's
+ * invocation (its token, client, and tool) is recorded beside its person.
+ */
 export interface AuditActor {
-  subject: { type: "user"; userId: string } | { type: "system" };
+  subject:
+    | { type: "user"; userId: string; invocation?: Invocation | null | undefined }
+    | { type: "system" };
   request: RequestInfo | null;
 }
 
@@ -40,5 +46,6 @@ export async function audit(
     details: entry.details ?? {},
     ipAddress: actor.request?.ipAddress ?? null,
     requestId: actor.request?.requestId ?? null,
+    ...invocationRecord(actor.subject.type === "user" ? actor.subject.invocation : null),
   });
 }

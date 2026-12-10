@@ -6,7 +6,7 @@ import { t } from "../../../i18n/index.ts";
 import { Link, NoAccess } from "../../../ui/index.ts";
 
 /** The administration areas these screens belong to, by their path under `/admin`. */
-export type PeopleArea = "people" | "groups" | "permissions" | "sign-in" | "settings";
+export type PeopleArea = "people" | "groups" | "permissions" | "sign-in" | "settings" | "agents";
 
 export interface AdminScreenProps {
   area: PeopleArea;
@@ -18,7 +18,7 @@ export interface AdminScreenProps {
 }
 
 /**
- * A page of the people, groups, permissions, sign-in, or settings areas. Someone the
+ * A page of the people, groups, permissions, sign-in, settings, or agents areas. Someone the
  * server does not let administer the area is told so, and who can help,
  * instead of the page.
  */

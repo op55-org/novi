@@ -812,6 +812,10 @@ export const revisions = pgTable(
     snapshot: document(jsonSchema, "revision")("snapshot").notNull(),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
+    /** What the change was, as an agent that published it said. */
+    note: text("note"),
+    /** The token of the agent that published it; null for a person's own save. */
+    agentTokenId: uuid("agent_token_id"),
   },
   (t) => [
     unique("revisions_entity_revision_key").on(t.entityType, t.entityId, t.revision),
@@ -955,9 +959,15 @@ export const auditEvents = pgTable(
     details: document(jsonObjectSchema, "audit event's details")("details").notNull(),
     ipAddress: text("ip_address"),
     requestId: text("request_id"),
+    /** The token an agent acting for the person came with; null for the person themselves. */
+    agentTokenId: uuid("agent_token_id"),
+    /** The client that agent named itself, and the tool it called. */
+    agentClient: text("agent_client"),
+    agentTool: text("agent_tool"),
   },
   (t) => [
     index("audit_events_at_idx").on(t.at),
+    index("audit_events_agent_token_idx").on(t.agentTokenId),
     index("audit_events_entity_idx").on(t.entityType, t.entityId),
     index("audit_events_actor_idx").on(t.actorId),
   ],
@@ -993,11 +1003,146 @@ export const queryExecutions = pgTable(
      * than what it had read when the run ended; null where nothing was said.
      */
     readFinal: boolean("read_final"),
+    /** The token, client, and tool of an agent that ran it for the person; null for the person. */
+    agentTokenId: uuid("agent_token_id"),
+    agentClient: text("agent_client"),
+    agentTool: text("agent_tool"),
   },
   (t) => [
     index("query_executions_started_idx").on(t.startedAt),
     index("query_executions_user_idx").on(t.userId),
   ],
+);
+
+// ---------------------------------------------------------------------------
+// Agents
+// ---------------------------------------------------------------------------
+
+export const AGENT_CLIENT_KINDS = ["personal"] as const;
+
+/**
+ * A client agents connect through. Every token belongs to one. `personal`
+ * is the one built-in client every personal access token belongs to;
+ * clients registered through an authorization flow are planned as kinds of
+ * their own.
+ */
+export const agentClients = pgTable(
+  "agent_clients",
+  {
+    id: uuid("id").primaryKey(),
+    kind: text("kind", { enum: AGENT_CLIENT_KINDS }).notNull(),
+    name: text("name").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [check("agent_clients_kind_check", sql`${t.kind} in (${oneOf(AGENT_CLIENT_KINDS)})`)],
+);
+
+/**
+ * A token an agent comes with: whose it is, what it may do, and what it is
+ * limited to. Only its hash is kept. Nothing about the person's access is
+ * copied here: each request reads the person as they are then.
+ */
+export const accessTokens = pgTable(
+  "access_tokens",
+  {
+    id: uuid("id").primaryKey(),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => agentClients.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    /** SHA-256 of the token's text, as hex. */
+    tokenHash: text("token_hash").notNull().unique("access_tokens_token_hash_key"),
+    /** `core`'s agent scopes, in their order. */
+    scopes: text("scopes").array().notNull(),
+    /** The data sources it may read; null for every one the person may. Never empty. */
+    datasourceIds: uuid("datasource_ids").array(),
+    /** The collections it may read and write; null for every one the person may. Never empty. */
+    collectionIds: uuid("collection_ids").array(),
+    createdAt: createdAt(),
+    expiresAt: at("expires_at").notNull(),
+    /** Written at most once a minute. */
+    lastUsedAt: at("last_used_at"),
+    /** The client it was last used from, as that client named itself. */
+    lastClient: text("last_client"),
+    revokedAt: at("revoked_at"),
+    revokedBy: uuid("revoked_by").references(() => users.id, { onDelete: "set null" }),
+  },
+  (t) => [
+    index("access_tokens_user_idx").on(t.userId, t.createdAt),
+    index("access_tokens_created_idx").on(t.createdAt, t.id),
+    check(
+      "access_tokens_limits_check",
+      sql`coalesce(cardinality(${t.datasourceIds}), 1) > 0 and coalesce(cardinality(${t.collectionIds}), 1) > 0`,
+    ),
+  ],
+);
+
+export const DRAFT_KINDS = ["question", "dashboard"] as const;
+
+/**
+ * A question or dashboard an agent proposes: its owner's alone, shown on no
+ * list and to no one else, opened from its link as unsaved changes, and
+ * gone after its expiry. Not content.
+ */
+export const drafts = pgTable(
+  "drafts",
+  {
+    id: uuid("id").primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    kind: text("kind", { enum: DRAFT_KINDS }).notNull(),
+    /** The draft as the tool took it, with the version of its shape (`agents/drafts.ts`). */
+    document: document(jsonObjectSchema, "draft")("document").notNull(),
+    /** The question or dashboard it would replace, and the revision it was made from. */
+    replacesId: uuid("replaces_id"),
+    replacesRevision: integer("replaces_revision"),
+    /** Where a new item would go; null for the person's own collection. */
+    collectionId: uuid("collection_id"),
+    /** The token, client, and tool that made it. */
+    tokenId: uuid("token_id").references(() => accessTokens.id, { onDelete: "set null" }),
+    client: text("client"),
+    tool: text("tool").notNull(),
+    createdAt: createdAt(),
+    expiresAt: at("expires_at").notNull(),
+    /** Set by the publish that saved it, in that save's transaction. */
+    publishedAt: at("published_at"),
+    /** What publishing made or replaced: set first for a dashboard it makes. */
+    publishedId: uuid("published_id"),
+    publishedRevision: integer("published_revision"),
+  },
+  (t) => [
+    index("drafts_user_idx").on(t.userId),
+    index("drafts_expires_idx").on(t.expiresAt),
+    check("drafts_kind_check", sql`${t.kind} in (${oneOf(DRAFT_KINDS)})`),
+    check(
+      "drafts_replaces_check",
+      sql`(${t.replacesId} is null) = (${t.replacesRevision} is null)`,
+    ),
+  ],
+);
+
+/**
+ * What agents used in the current day, per token and per person, so every
+ * server counts the same: each row a fixed window, started by its first
+ * call, as rate limits are kept.
+ */
+export const agentUsage = pgTable(
+  "agent_usage",
+  {
+    /** `token:<id>` or `person:<id>`. */
+    key: text("key").primaryKey(),
+    windowStart: at("window_start").notNull(),
+    calls: integer("calls").notNull().default(0),
+    statements: integer("statements").notNull().default(0),
+    rows: bigint("rows", { mode: "number" }).notNull().default(0),
+    bytes: bigint("bytes", { mode: "number" }).notNull().default(0),
+    bytesRead: bigint("bytes_read", { mode: "number" }).notNull().default(0),
+  },
+  (t) => [index("agent_usage_window_idx").on(t.windowStart)],
 );
 
 /** Fixed-window counters for rate limits, kept here so every server shares them. */

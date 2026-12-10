@@ -96,7 +96,7 @@ describe("what a drawing does not show", () => {
     const { container } = shown(fixtures.revenueByCategory(), "bar", { yScale: "log" });
     const note = await screen.findByRole("note");
     expect(note.textContent).toBe(
-      "A logarithmic axis needs values above zero on lines; the axis is linear.",
+      "Bars start at zero, which a logarithmic axis cannot show; the axis is linear.",
     );
     await waitFor(() => expect(container.querySelector("[role=figure]")).not.toBeNull());
     const figure = container.querySelector("[role=figure]");
@@ -148,7 +148,7 @@ describe("the notices beside a drawing", () => {
       "Showing the first 4 rows.Download all rows",
       "1 row has no Month and is not shown.",
       "1 row goes past the ends set for the axis and is cut off.",
-      "A logarithmic axis needs values above zero on lines; the axis is linear.",
+      "A logarithmic axis cannot show values of zero or less; the axis is linear.",
       // Named by its label in the panel, with what is shown: no stored key or value.
       "Legend could not be used as saved; “None” is shown.",
     ]);

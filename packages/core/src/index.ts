@@ -1,4 +1,6 @@
 export * from "./access.ts";
+export * from "./agent-tools.ts";
+export * from "./agents.ts";
 export * from "./api/index.ts";
 export * from "./bins.ts";
 export * from "./errors.ts";

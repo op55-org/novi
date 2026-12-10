@@ -2,6 +2,7 @@ import type { Json, ResultSet } from "@novi/core";
 import { columnNamed, type VizColumn } from "./columns.ts";
 import type { Drawing, DrawingIssue, Notice, SettingIssue, StoredSettings } from "./contracts.ts";
 import { DRAWN_OTHERWISE } from "./issues.ts";
+import { pairOf } from "./pairs.ts";
 import type { ColumnControl, PanelControl, SettingsPanel } from "./panel.ts";
 import { EMPTY } from "./table.ts";
 import type { MessageValues, Translate } from "./words.ts";
@@ -32,6 +33,8 @@ const UNNAMED = "A saved setting could not be used.";
 export const GONE = "{setting}: “{column}” is no longer in the results.";
 /** Said of a column a picker chose that the result has but that cannot be used there. */
 export const UNFIT = "{setting}: {column} can no longer be used there.";
+/** Said of a column two pickers that may not share one both chose (`ColumnControl.apartFrom`). */
+export const SHARED = "{setting} and {other} cannot both be {column}.";
 
 /** Several settings of the wrong kind, said as one line. */
 const SEVERAL = "{count} saved settings could not be used.";
@@ -73,9 +76,16 @@ function wordsOf(
         source: GONE,
         values: { setting, column: savedName(context, column, control) ?? column },
       };
-    case "unfit":
+    case "unfit": {
       if (control === undefined || column === undefined) return { source: UNNAMED, values: {} };
-      return { source: UNFIT, values: { setting, column: nameOf(context, column) } };
+      const other = issue.heldBy === undefined ? undefined : controlOf(context.panel, issue.heldBy);
+      return other === undefined
+        ? { source: UNFIT, values: { setting, column: nameOf(context, column) } }
+        : {
+            source: SHARED,
+            values: { setting, other: say(other.label), column: nameOf(context, column) },
+          };
+    }
     case "invalid":
       // A value of the wrong kind says what is shown instead; an issue
       // with words of its own (a format refused) says them.
@@ -86,6 +96,7 @@ function wordsOf(
   return {
     source: issue.message,
     values: {
+      ...(control !== undefined ? { setting } : {}),
       ...issue.values,
       ...(column !== undefined ? { column: nameOf(context, column) } : {}),
     },
@@ -171,8 +182,15 @@ function controlOf(panel: SettingsPanel, key: string, inner?: string): PanelCont
   return undefined;
 }
 
-/** A series' or column's name: a column's as people see it, a series' value as it is. */
+/**
+ * A series' or column's name: a column's as people see it, a series'
+ * value as it is, a pair by its measure's name and its value.
+ */
 function entryName(context: IssueContext, name: string): string {
+  const pair = pairOf(name);
+  if (pair !== undefined) {
+    return `${entryName(context, pair.measure)}, ${entryName(context, pair.value)}`;
+  }
   if (name === EMPTY) return context.say("(empty)");
   return columnNamed(context.columns, name) === undefined ? name : nameOf(context, name);
 }

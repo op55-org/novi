@@ -119,6 +119,20 @@ const WALKTHROUGHS = [
     serve: { cwd: join(ROOT, "packages/connectors"), script: "test/support/analytics-serve.ts" },
   },
   {
+    name: "agents",
+    script: "agents.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+    prepare: { script: "agents-prepare.mjs" },
+  },
+  {
+    name: "agents-phone",
+    script: "agents-phone.steps",
+    sizes: "phone",
+    viewportOnly: true,
+    prepare: { script: "agents-prepare.mjs" },
+  },
+  {
     name: "sign-in",
     script: "sign-in.steps",
     sizes: "desktop",

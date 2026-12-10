@@ -18,6 +18,7 @@ export const en: Catalog = {
     other: "{count} questions built on it will stop running when the dashboard is saved.",
   },
   "{count} more": { one: "{count} more", other: "{count} more" },
+  "{count} days": { one: "{count} day", other: "{count} days" },
   "{count} items": { one: "{count} item", other: "{count} items" },
   "{count} selected": { one: "{count} selected", other: "{count} selected" },
   "Showing the first {count} rows": {
