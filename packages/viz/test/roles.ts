@@ -7,6 +7,7 @@ import {
   type Drawn,
   family,
   isAdditive,
+  isBinned,
   type SettingsPanel,
   type StoredSettings,
   type VizColumn,
@@ -54,6 +55,7 @@ export function offers(control: ColumnControl, column: VizColumn): boolean {
     family: family(column),
     semanticType: column.semanticType,
     additive: isAdditive(column),
+    binned: isBinned(column),
   });
 }
 

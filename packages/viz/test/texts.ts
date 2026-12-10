@@ -10,7 +10,15 @@ import {
 import { fieldOf, fieldsOf, type Spec } from "./accounting.ts";
 import type { DrawingRead, Writing } from "./drawn.ts";
 import { decoded } from "./omissions.ts";
-import { type DataMark, keyOf, type Naming, rowValue, seriesField, valueFields } from "./placed.ts";
+import {
+  type DataMark,
+  keyOf,
+  type Naming,
+  pairedBy,
+  rowValue,
+  seriesField,
+  valueFields,
+} from "./placed.ts";
 
 /**
  * The words a chart writes of its values and categories, read from what
@@ -251,6 +259,16 @@ export function markTextFaults(
   // A value missing is written as its display's missing text.
   const allowedNames = new Set<string>(["Other", "Goal", "–"]);
   for (const value of Object.values(stored)) if (typeof value === "string") allowedNames.add(value);
+  // A title saved for a series, under whatever key the chart gives it (a
+  // Sankey's empty target is keyed apart from its empty source).
+  const series = stored.seriesSettings;
+  if (series !== null && typeof series === "object" && !Array.isArray(series)) {
+    for (const own of Object.values(series)) {
+      const title =
+        own !== null && typeof own === "object" && !Array.isArray(own) ? own.title : undefined;
+      if (typeof title === "string" && title.trim() !== "") allowedNames.add(title);
+    }
+  }
   // The wholes of parts of a whole: the positive amounts each draws.
   const wholes: number[] = [];
   for (const { spec } of marks) {
@@ -450,18 +468,23 @@ export function tooltipFaults(
     // measure's own title holds only where no other column colors them.
     const series = fieldOf(spec, "series");
     const split = series !== undefined && columnNamed(result.columns, series) !== undefined;
+    // Several measures split by a grouping are pairs, each named by both.
+    const paired = split && pairedBy(spec) !== undefined;
     const colors = seriesField(spec);
     const measures = colors === undefined || colors === position;
+    const labelOf = (field: string, key: string) =>
+      paired && series !== undefined
+        ? `${naming.measure(field)}, ${naming.value(series, key, true)}`
+        : split && series !== undefined
+          ? naming.value(series, key, true)
+          : naming.measure(field, measures);
     for (const field of valueFields(spec)) {
       if (columnNamed(result.columns, field) === undefined) continue;
       for (let row = 0; row < result.rowCount; row++) {
         const value = rowValue(result, field, row);
         if (typeof value !== "number" || !Number.isFinite(value)) continue;
         rows.push({
-          label:
-            split && series !== undefined
-              ? naming.value(series, keyOf(rowValue(result, series, row)), true)
-              : naming.measure(field, measures),
+          label: labelOf(field, series === undefined ? "" : keyOf(rowValue(result, series, row))),
           value: naming.written(field, value),
           place:
             categorical && position !== undefined
@@ -479,10 +502,7 @@ export function tooltipFaults(
           return typeof value === "string" ? value : keyOf(value);
         };
         rows.push({
-          label:
-            split && series !== undefined
-              ? naming.value(series, key(series), true)
-              : naming.measure(field, measures),
+          label: labelOf(field, series === undefined ? "" : key(series)),
           value: naming.written(field, 0),
           place:
             categorical && position !== undefined

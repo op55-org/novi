@@ -38,18 +38,6 @@ export function isKnown(id: string, fault: string, known: readonly KnownFault[] 
 
 export const KNOWN: readonly KnownFault[] = [
   {
-    name: "a chart along an axis split by a grouping draws every measure chosen, or says it does not",
-    reason:
-      "Split by a grouping, line, area, bar, and row draw the first measure chosen and set the others aside without an issue; several measures split by a grouping are being built in the charts.",
-    visualizations: ["line", "area", "bar", "row"],
-    fault: /^(Y axis|Bar length) chose .*, which nothing drawn reads$/,
-    example: {
-      type: "bar",
-      result: () => fixtures.rawOrders(40),
-      settings: { x: "id", y: ["quantity", "total"], series: "status" },
-    },
-  },
-  {
     name: "a tooltip writes its value in full where the value axis writes it short",
     reason:
       "Herceg writes a tooltip's value as its axis' format does unless the axis has a tooltipFormat; a value axis of compact numbers (from 10,000) makes tooltips say 48.2K for 48,210, where Novi means tooltips to give values in full. The value axis is the charts'.",
@@ -88,28 +76,16 @@ export const KNOWN: readonly KnownFault[] = [
     },
   },
   {
-    name: "a histogram of values it bins itself says it does not use a saved height",
-    reason:
-      "Height is read only for bins the query made; over raw values a saved one is set aside without an issue. The pickers that offer only what a chart takes are being built in the charts.",
-    visualizations: ["histogram"],
-    fault: /^Height chose .*, which nothing drawn reads$/,
-    example: {
-      type: "histogram",
-      result: () => fixtures.rawOrders(40),
-      settings: { x: "quantity", value: "total" },
-    },
-  },
-  {
     name: "a picker offers only columns its chart can use as things stand",
     reason:
-      "Values offers a key, Latitude and Longitude offer any number, X axis offers a time no unit groups, Spokes a grouping of two values, and Bubble size the column a scatter's axis holds: each chart then refuses the column just chosen. One rule for what a picker offers and what its chart takes is the charts' (the third re-check's finding 6).",
-    visualizations: ["histogram", "map", "bar", "row", "radar", "scatter"],
+      "X axis offers a time no unit groups, Spokes a grouping of two values, and a funnel's Value a number that does not add up where a step has two rows: each chart then refuses the column just chosen, as things stand. One rule for what a picker offers and what its chart takes is the charts' (the third re-check's finding 6).",
+    visualizations: ["bar", "row", "radar", "funnel"],
     fault:
-      /^(.+ can no longer be used there\.|Needs times grouped by a unit, .+|A radar needs at least three spokes.*|“(latitude|longitude)” is moved by no setting)$/,
+      /^(Needs times grouped by a unit, .+|A radar needs at least three spokes.*|Needs one row for each step: .+)$/,
     example: {
-      type: "histogram",
+      type: "bar",
       result: () => fixtures.rawOrders(40),
-      settings: { x: "id" },
+      settings: { x: "created_at" },
     },
   },
   {

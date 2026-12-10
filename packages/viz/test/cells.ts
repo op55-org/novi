@@ -1,5 +1,5 @@
 import type { ResultSet } from "@novi/core";
-import { columnNamed, EMPTY } from "../src/index.ts";
+import { columnNamed, EMPTY, isAdditive } from "../src/index.ts";
 import { fieldOf } from "./accounting.ts";
 import type { DrawingRead, Ramp, Rect } from "./drawn.ts";
 import { type DataMark, keyOf, type Naming, rowValue } from "./placed.ts";
@@ -11,8 +11,8 @@ import { keysInOrder, says, ticksOf, writtenNumber } from "./texts.ts";
  * bands of each axis (a category's values in the result's order, the
  * first at the top of the side axis; a number's or a time's ascending,
  * upward along the side axis).
- * Each row with a place on both axes and a value, the last of those
- * sharing a cell, has its cell: in the bands the axes name for its two
+ * Each row with a place on both axes and a value has its cell, with the
+ * sum of the rows sharing it where its measure adds up, else the last: in the bands the axes name for its two
  * places, a band wide and high, in the color its value takes on the color
  * scale the legend draws, whose ends are the lowest and highest values
  * drawn. A grid of more cells is one image, and only its rows are
@@ -89,7 +89,10 @@ export function cellFaults(
       const encoding = columnNamed(result.columns, field)?.encoding;
       return encoding === "f64" || encoding === "epoch-ms";
     };
-    // Each cell's row: a place on each axis and a value; the last of a cell is drawn.
+    // Each cell's rows: a place on each axis and a value. A cell of a measure
+    // that adds up shows its rows' sum; of any other, its last row.
+    const column = columnNamed(result.columns, color);
+    const summed = column !== undefined && isAdditive(column);
     const cells = new Map<string, { x: string; y: string; value: number }>();
     for (let row = 0; row < result.rowCount; row++) {
       const value = rowValue(result, color, row);
@@ -102,7 +105,9 @@ export function cellFaults(
       if (!placed(x) || !placed(y)) continue;
       const xKey = keyOf(rowValue(result, x, row));
       const yKey = keyOf(rowValue(result, y, row));
-      cells.set(JSON.stringify([xKey, yKey]), { x: xKey, y: yKey, value });
+      const at = JSON.stringify([xKey, yKey]);
+      const before = summed ? (cells.get(at)?.value ?? 0) : 0;
+      cells.set(at, { x: xKey, y: yKey, value: before + value });
     }
     const boxes = read.boxes.filter(
       (box) =>

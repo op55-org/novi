@@ -1,5 +1,5 @@
 import type { ResultSet } from "@novi/core";
-import { bar, heatmap, point, renderToSVG, rule, table } from "herceg";
+import { bar, heatmap, line, point, renderToSVG, rule, table } from "herceg";
 import type { FieldRule } from "herceg/fields";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../src/fixtures.ts";
@@ -585,11 +585,18 @@ describe("Herceg's own account of what it left out", () => {
     if (result === undefined) throw new Error("no such result");
     const own = (await registry.load("line")) as VisualizationImplementation;
     expect(faultsOf(own, "line", result, {})).toEqual([]);
-    // The same row counted, in the same words, of the column the line measures.
+    // The row with no month handed to Herceg, and counted, in the same
+    // words, as a row of the column the line measures.
     const mutant = await changed("line", (input, build) => {
       const drawing = chart(build(input));
+      const spec = specOf(drawing.options.marks[0]);
+      const info = drawing.marks.line;
+      if (spec === undefined || info === undefined) throw new Error("no line mark");
+      const every = line(input.table, spec as unknown as Parameters<typeof line>[1]);
       return {
         ...drawing,
+        options: { ...drawing.options, marks: [every, ...drawing.options.marks.slice(1)] },
+        marks: { ...drawing.marks, line: { ...info, table: input.table } },
         issues: (drawing.issues ?? []).map((issue) =>
           issue.column === "month" ? { ...issue, column: "count" } : issue,
         ),

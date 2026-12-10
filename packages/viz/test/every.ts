@@ -12,6 +12,7 @@ import {
   family,
   fieldKind,
   isAdditive,
+  isBinned,
   noticeTexts,
   type PanelControl,
   type ResultStats,
@@ -283,6 +284,7 @@ function offeredBy(picker: ColumnControl, result: ResultSet): ResultSet["columns
       family: family(one),
       semanticType: one.semanticType,
       additive: isAdditive(one),
+      binned: isBinned(one),
     }),
   );
 }
