@@ -32,15 +32,19 @@ const ADMIN = { email: "ada@example.com", password: "walkthrough-admin", name: "
 
 /** How long one walkthrough or preparation may take, in milliseconds. */
 const STEP_TIMEOUT_MS = 10 * 60 * 1000;
-/** How long the server may take to say it is listening, in milliseconds. */
+/** How long the server, or a program a walkthrough serves, may take to start, in milliseconds. */
 const START_TIMEOUT_MS = 60 * 1000;
 
 /**
  * The walkthroughs in the order they run on one installation. `needs` names
  * those whose work one builds on; `prepare` is run first, signed in as the
  * administrator, and the variables it prints are given to the steps;
- * `setsUp` marks the one that creates the administrator through the setup
- * page (it signs in by itself and takes no session).
+ * `serve` is a program started before that and kept running until the
+ * walkthrough ends (the sign-in walkthrough's test provider), given the
+ * server's address, whose printed variables are given to the steps too
+ * once it prints `ready`; `setsUp` marks the one that creates the
+ * administrator through the setup page (it signs in by itself and takes no
+ * session).
  */
 const WALKTHROUGHS = [
   { name: "foundation", script: "foundation.steps", sizes: "desktop", setsUp: true },
@@ -67,11 +71,32 @@ const WALKTHROUGHS = [
     needs: ["dashboard"],
   },
   {
+    name: "dashboard-phone-edit",
+    script: "dashboard-phone-edit.steps",
+    sizes: "phone",
+    viewportOnly: true,
+    needs: ["dashboard"],
+  },
+  {
     name: "content",
     script: "content.steps",
     sizes: "desktop",
     viewportOnly: true,
     prepare: { script: "content-prepare.mjs" },
+  },
+  {
+    name: "colleague",
+    script: "colleague.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+    prepare: { script: "colleague-prepare.mjs" },
+  },
+  {
+    name: "policy-nothing",
+    script: "policy-nothing.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+    prepare: { script: "policy-nothing-prepare.mjs" },
   },
   {
     name: "admin-data",
@@ -84,6 +109,14 @@ const WALKTHROUGHS = [
     script: "admin-people.steps",
     sizes: "desktop",
     prepare: { script: "admin-people-prepare.mjs" },
+  },
+  {
+    name: "sign-in",
+    script: "sign-in.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+    serve: { cwd: SERVER, script: "test/support/oidc-serve.ts" },
+    prepare: { script: "sign-in-prepare.mjs" },
   },
 ];
 
@@ -204,6 +237,8 @@ async function startServer(dataDir, log) {
       NOVI_DATA_DIR: dataDir,
       NOVI_PORT: String(port),
       NOVI_SITE_URL: base,
+      // The sign-in walkthrough's test provider listens on a loopback address over plain http.
+      NOVI_SIGN_IN_LOOPBACK_HTTP: "true",
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -271,6 +306,52 @@ function parsed(line) {
   }
 }
 
+/**
+ * Starts a program a walkthrough needs running (`serve`), given the server's
+ * address. Resolves once it prints `ready`, with the variables it printed
+ * before and a way to stop it; rejects when it ends or takes too long first.
+ */
+function startServing(serve, base, env, log) {
+  const child = spawn(process.execPath, [serve.script, "--base", base], {
+    cwd: serve.cwd,
+    env: { ...process.env, ...env },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  running.add(child);
+  const file = createWriteStream(log);
+  child.stderr.pipe(file, { end: false });
+  const stopped = new Promise((done) => {
+    child.on("close", () => {
+      running.delete(child);
+      file.end(done);
+    });
+  });
+  const stop = () => {
+    child.kill();
+    return stopped;
+  };
+  let printed = "";
+  return new Promise((done, fail) => {
+    const late = setTimeout(() => {
+      void stop().then(() =>
+        fail(new Error(`It did not start within a minute. Its log is ${log}.`)),
+      );
+    }, START_TIMEOUT_MS);
+    child.on("close", () => {
+      clearTimeout(late);
+      fail(new Error(`It stopped while starting. Its log is ${log}.`));
+    });
+    child.stdout.on("data", (chunk) => {
+      file.write(chunk);
+      printed += chunk;
+      if (/^ready$/m.test(printed)) {
+        clearTimeout(late);
+        done({ variables: exported(printed), stop });
+      }
+    });
+  });
+}
+
 /** Creates the administrator through the API, where no walkthrough does it through the page. */
 async function setUp(base, token) {
   const response = await fetch(`${base}/api/v1/setup`, {
@@ -336,56 +417,78 @@ async function installation(theme, walkthroughs, options) {
         continue;
       }
       let variables = {};
-      if (each.prepare) {
-        const prepared = await run(
-          process.execPath,
-          [
-            join("scripts/walkthroughs", each.prepare.script),
-            "--base",
+      let served = null;
+      if (each.serve) {
+        try {
+          served = await startServing(
+            each.serve,
             server.base,
-            ...(each.prepare.dataDir ? ["--data-dir", dataDir] : []),
-          ],
-          { cwd: WEB, env: session, log: join(out, `${each.name}-prepare.log`) },
-        );
-        if (prepared.code !== 0) {
+            session,
+            join(out, `${each.name}-serve.log`),
+          );
+          variables = { ...served.variables };
+        } catch (error) {
           outcomes.push({ name: each.name, theme, ok: false, log, seconds: 0 });
           failed.add(each.name);
-          console.log(`FAILED  ${each.name} (${theme})  its preparation failed`);
-          console.log(tail(join(out, `${each.name}-prepare.log`)));
+          console.log(`FAILED  ${each.name} (${theme})  what it serves did not start`);
+          console.log(`      ${error instanceof Error ? error.message : error}`);
           continue;
         }
-        variables = exported(prepared.printed);
       }
-      const env = each.setsUp
-        ? {
-            NOVI_WALKTHROUGH_SETUP_TOKEN: server.token,
-            NOVI_WALKTHROUGH_EMAIL: ADMIN.email,
-            NOVI_WALKTHROUGH_PASSWORD: ADMIN.password,
-            NOVI_SCREENSHOT_EMAIL: "",
-            NOVI_SCREENSHOT_PASSWORD: "",
-            NOVI_SCREENSHOT_SETUP_TOKEN: "",
+      try {
+        if (each.prepare) {
+          const prepared = await run(
+            process.execPath,
+            [
+              join("scripts/walkthroughs", each.prepare.script),
+              "--base",
+              server.base,
+              ...(each.prepare.dataDir ? ["--data-dir", dataDir] : []),
+            ],
+            { cwd: WEB, env: session, log: join(out, `${each.name}-prepare.log`) },
+          );
+          if (prepared.code !== 0) {
+            outcomes.push({ name: each.name, theme, ok: false, log, seconds: 0 });
+            failed.add(each.name);
+            console.log(`FAILED  ${each.name} (${theme})  its preparation failed`);
+            console.log(tail(join(out, `${each.name}-prepare.log`)));
+            continue;
           }
-        : { ...session, ...variables, NOVI_SCREENSHOT_SETUP_TOKEN: "" };
-      const walked = await run(
-        process.execPath,
-        [
-          "scripts/screenshot.mjs",
-          "--base",
-          server.base,
-          "--sizes",
-          each.sizes,
-          "--themes",
-          theme,
-          "--strict",
-          ...(each.viewportOnly ? ["--viewport-only"] : []),
-          "--out",
-          join(out, each.name),
-          "--script",
-          join("scripts/walkthroughs", each.script),
-        ],
-        { cwd: WEB, env, log },
-      );
-      outcome(walked.code === 0);
+          variables = { ...variables, ...exported(prepared.printed) };
+        }
+        const env = each.setsUp
+          ? {
+              NOVI_WALKTHROUGH_SETUP_TOKEN: server.token,
+              NOVI_WALKTHROUGH_EMAIL: ADMIN.email,
+              NOVI_WALKTHROUGH_PASSWORD: ADMIN.password,
+              NOVI_SCREENSHOT_EMAIL: "",
+              NOVI_SCREENSHOT_PASSWORD: "",
+              NOVI_SCREENSHOT_SETUP_TOKEN: "",
+            }
+          : { ...session, ...variables, NOVI_SCREENSHOT_SETUP_TOKEN: "" };
+        const walked = await run(
+          process.execPath,
+          [
+            "scripts/screenshot.mjs",
+            "--base",
+            server.base,
+            "--sizes",
+            each.sizes,
+            "--themes",
+            theme,
+            "--strict",
+            ...(each.viewportOnly ? ["--viewport-only"] : []),
+            "--out",
+            join(out, each.name),
+            "--script",
+            join("scripts/walkthroughs", each.script),
+          ],
+          { cwd: WEB, env, log },
+        );
+        outcome(walked.code === 0);
+      } finally {
+        await served?.stop();
+      }
     }
   } finally {
     await server.stop();

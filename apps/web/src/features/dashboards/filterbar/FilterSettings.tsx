@@ -8,6 +8,7 @@ import {
   Field,
   FieldSet,
   IconButton,
+  LinkButton,
   Notice,
   Popover,
   PopoverContent,
@@ -35,6 +36,10 @@ export interface FilterSettingsProps {
   cards: readonly QuestionCard[];
   /** What it can be wired to on each card, by card id; absent while a card's question loads. */
   targets: ReadonlyMap<string, readonly TargetChoice[]>;
+  /** Why a card's question could not be read, by card id; it is then not loading. */
+  failures: ReadonlyMap<string, string>;
+  /** Reads again what could not be read. */
+  onRetry: () => void;
   /** Why saving refused it, if it did. */
   error: string | undefined;
   source: ValuesSource | null;
@@ -58,6 +63,8 @@ export function FilterSettings({
   saved,
   cards,
   targets,
+  failures,
+  onRetry,
   error,
   source,
   dispatch,
@@ -197,6 +204,8 @@ export function FilterSettings({
               card={card}
               parameter={parameter}
               choices={targets.get(card.id)}
+              failure={failures.get(card.id)}
+              onRetry={onRetry}
               dispatch={dispatch}
             />
           ))}
@@ -214,16 +223,39 @@ function WireRow({
   card,
   parameter,
   choices,
+  failure,
+  onRetry,
   dispatch,
 }: {
   card: QuestionCard;
   parameter: Parameter;
   choices: readonly TargetChoice[] | undefined;
+  failure: string | undefined;
+  onRetry: () => void;
   dispatch: (action: EditorAction) => void;
 }) {
   const title = cardTitle(card) ?? t("A question you don't have access to");
   const wire = card.wiring.find((each) => each.parameterId === parameter.id);
   const current = wire ? targetKey(wire.target) : NOT_FILTERED;
+  if (card.question.available && choices === undefined && failure !== undefined) {
+    return (
+      <Field
+        label={title}
+        error={
+          <>
+            {failure} <LinkButton onClick={onRetry}>{t("Retry")}</LinkButton>
+          </>
+        }
+      >
+        <Select
+          value={NOT_FILTERED}
+          disabled
+          onValueChange={() => {}}
+          options={[{ value: NOT_FILTERED, label: wire ? t("Filtered") : t("Not filtered") }]}
+        />
+      </Field>
+    );
+  }
   if (!card.question.available || choices === undefined) {
     return (
       <Field label={title}>

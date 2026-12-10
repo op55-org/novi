@@ -79,6 +79,37 @@
   gap: var(--space-2);
 }
 
+/* Attributes a provider gives: read-only, a name and its values, each value kept as written. */
+.people-given {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-2) var(--space-5);
+  margin: 0;
+}
+
+.people-given__row {
+  display: contents;
+}
+
+.people-given dt {
+  color: var(--ink-2);
+}
+
+.people-given dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: 0;
+}
+
+.people-given__value {
+  padding: 0 var(--space-2);
+  background: var(--stone-2);
+  border-radius: var(--radius-chip);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 /* A group a person is in: its name, where it comes from, and a way to remove it. */
 .people-groups__list {
   display: flex;

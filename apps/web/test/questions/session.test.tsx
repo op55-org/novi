@@ -100,6 +100,38 @@ describe("a session that ends without the person's asking", () => {
     expect(api.updates.at(-1)).toMatchObject({ revision: 1 });
   });
 
+  it("keeps a name sent and not saved, and asks again about it after the sign-in", async () => {
+    const api = shop();
+    const tab = openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    const title = (await screen.findByRole("textbox", {
+      name: "Question name",
+    })) as HTMLInputElement;
+    await user.click(title);
+    await user.clear(title);
+    await user.keyboard("Mine");
+    api.saveAsSomeoneElse(ID, { name: "Theirs" });
+    await user.keyboard("{Enter}");
+    await screen.findByRole("dialog", { name: "Someone else saved this question" });
+
+    api.person = null;
+    await endingFoundBy(tab);
+    expect(await screen.findByText(/Your unsaved changes are kept\./)).toBeDefined();
+
+    await signInAs(user, ANA);
+    await waitFor(() => expect(path(tab)).toBe(`/question/${ID}`));
+    const again = await screen.findByRole("dialog", { name: "Someone else saved this question" });
+    expect(
+      (screen.getByRole("textbox", { name: "Question name", hidden: true }) as HTMLInputElement)
+        .value,
+    ).toBe("Mine");
+    await user.click(
+      within(again).getByRole("button", { name: "Keep my changes on top of theirs" }),
+    );
+    await waitFor(() => expect(api.questions.get(ID)?.name).toBe("Mine"));
+    expect(api.updates.at(-1)).toEqual({ revision: 2, name: "Mine" });
+  });
+
   it("forgets it before anyone else who signs in next reads anything", async () => {
     const api = shop();
     const tab = openQuestion(api, `/question/${ID}`);

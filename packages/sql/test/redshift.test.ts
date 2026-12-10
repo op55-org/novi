@@ -236,7 +236,7 @@ describe("Redshift statements", () => {
     const median = compiled("events", {
       aggregations: [{ name: "median", expr: text("median", [col("amount")]) }],
     });
-    expect(median.text).toContain("PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY CAST(");
+    expect(median.text).toContain("PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ");
   });
 
   it("match text under one case-sensitive collation on both sides, whatever the column's", () => {
@@ -601,8 +601,9 @@ describe("Redshift's text and reals, on the engine", () => {
   it("send a REAL as the double that is exactly its value", async () => {
     // A REAL's eight digits, 10.000010, read back as 10.000009536743164.
     const { text, rows } = await run({ fields: [col("r")] });
-    // Read as a double, with infinities and not-a-number missing (`storedRead`).
-    expect(text).toContain(`THEN t0."r" END) AS DOUBLE PRECISION) AS c0`);
+    // Read as a double; an infinity or not-a-number is made missing as the
+    // result is read, since nothing in the statement compares it.
+    expect(text).toContain(`CAST(t0."r" AS DOUBLE PRECISION) AS c0`);
     expect(rows).toEqual([[10.00001049041748]]);
   });
 });

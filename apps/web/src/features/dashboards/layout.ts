@@ -183,3 +183,54 @@ export function keyboardPlace<T extends Box & { id: string }>(
   }
   return packUp(placed);
 }
+
+/**
+ * The boxes after one moves a step in reading order, the order a phone
+ * stacks cards in: it trades places with the box before it (`step` -1) or
+ * after it (`step` 1), each keeping its size, and boxes either now overlaps
+ * move down to make room. Where the two sizes do not let them trade places
+ * and keep every other box in its order (once packed, for a dashboard kept
+ * packed), they trade their whole boxes, sizes too, which keeps the
+ * arrangement exactly. Null when there is no box that way.
+ */
+export function stepInReadingOrder<T extends Box & { id: string }>(
+  boxes: readonly T[],
+  id: string,
+  step: -1 | 1,
+  packed: boolean,
+): T[] | null {
+  const order = readingOrder(boxes);
+  const at = order.findIndex((box) => box.id === id);
+  const one = order[at];
+  const other = order[at + step];
+  if (one === undefined || other === undefined) return null;
+  const wanted = order.map((box) => box.id);
+  wanted[at] = other.id;
+  wanted[at + step] = one.id;
+  const settled = (next: T[]) => (packed ? packUp(next) : next);
+  const kept = (next: T[]) => readingOrder(next).every((box, index) => box.id === wanted[index]);
+  const traded = settled(
+    withoutOverlaps(
+      boxes.map((box) =>
+        box.id === one.id
+          ? { ...box, x: Math.min(other.x, COLUMNS - box.w), y: other.y }
+          : box.id === other.id
+            ? { ...box, x: Math.min(one.x, COLUMNS - box.w), y: one.y }
+            : box,
+      ),
+    ),
+  );
+  if (kept(traded)) return traded;
+  return boxes.map((box) =>
+    box.id === one.id
+      ? { ...box, x: other.x, y: other.y, w: other.w, h: other.h }
+      : box.id === other.id
+        ? { ...box, x: one.x, y: one.y, w: one.w, h: one.h }
+        : box,
+  );
+}
+
+/** Where a card added on a phone goes: below every card, at the left, so it is last on a phone. */
+export function endSpot(boxes: readonly Box[]): { x: number; y: number } {
+  return { x: 0, y: bottomOf(boxes) };
+}

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { defineRoute } from "../route.ts";
-import { itemSchema } from "./collections.ts";
+import { collectionMatchSchema, itemSchema } from "./collections.ts";
 import { partQueryShape, partShape } from "./common.ts";
 
 /** Search over what a person may see, and what they looked at recently. */
@@ -22,6 +22,18 @@ export const searchRoutes = {
     response: z.strictObject({ items: z.array(itemSchema), ...partShape }),
     summary:
       "Collections, dashboards, and questions whose name or description holds the words, among those the person may see, a part at a time: the name that is the words first, then names starting with them, then names holding them, then descriptions; without words, the most recently changed first.",
+  }),
+  collections: defineRoute({
+    method: "GET",
+    path: "/api/v1/search/collections",
+    query: z.strictObject({
+      /** Words to find in collections' names and descriptions, ignoring case. */
+      q: z.string().trim().min(1).max(200),
+      ...partQueryShape,
+    }),
+    response: z.strictObject({ collections: z.array(collectionMatchSchema), ...partShape }),
+    summary:
+      "Collections whose name or description holds the words, among those the person may see and not in the trash, in the order `search` gives them, a part at a time; each as the tree lists it, with where it is.",
   }),
   recents: defineRoute({
     method: "GET",

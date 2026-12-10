@@ -2,12 +2,14 @@ import { describe, expect, it } from "vitest";
 import {
   addUnits,
   bucketEnd,
+  clockChangesNear,
   clockStart,
   formatDay,
   formatLocal,
   parseTime,
   resolveDateRange,
   shiftBucket,
+  skippedLabelDistances,
   startOf,
   zonedParts,
   zonedToEpoch,
@@ -191,6 +193,94 @@ describe("clock buckets", () => {
     expect(clockStart({ year: 2026, month: 11, day: 1, hour: 1 }, NY)).toBe(
       utc("2026-11-01T05:00:00Z"),
     );
+  });
+
+  it("know how far into a change a bucket's skipped first reading lies, for SQL to find the change", () => {
+    const minutes = (zone: string) =>
+      skippedLabelDistances(zone).map((distance) => distance / 60_000);
+    // Chatham's 03:00 hour 15 minutes into 02:45 to 03:45; Toronto's 31 March
+    // 1919 30 minutes into 23:30 to 00:30; Goose Bay's and St John's 01:00
+    // and 02:00 hours into changes from 00:01 (the 1988 one of two hours).
+    expect(minutes("Pacific/Chatham")).toEqual([15]);
+    expect(minutes("America/Toronto")).toEqual([30]);
+    expect(minutes("America/Goose_Bay")).toEqual([119, 59]);
+    expect(minutes("America/St_Johns")).toEqual([119, 59]);
+    // Changes that start on the hour skip no first reading but their own.
+    expect(minutes(NY)).toEqual([]);
+    expect(minutes("UTC")).toEqual([]);
+    // The first moment is the reading read by R2, less the largest distance
+    // back from which the clock reads the reading or later.
+    for (const [zone, reading] of [
+      ["Pacific/Chatham", { year: 2026, month: 9, day: 27, hour: 3 }],
+      ["America/Toronto", { year: 1919, month: 3, day: 31 }],
+      ["America/Goose_Bay", { year: 1988, month: 4, day: 3, hour: 2 }],
+      ["America/Goose_Bay", { year: 1989, month: 4, day: 2, hour: 1 }],
+    ] as const) {
+      const read = zonedToEpoch(reading, zone);
+      const wall = Date.UTC(
+        reading.year,
+        reading.month - 1,
+        reading.day,
+        "hour" in reading ? reading.hour : 0,
+      );
+      const back = skippedLabelDistances(zone).find(
+        (distance) => read - distance + zoneOffset(read - distance, zone) >= wall,
+      );
+      expect({ zone, reading, start: read - (back ?? 0) }).toEqual({
+        zone,
+        reading,
+        start: clockStart(reading, zone),
+      });
+      expect(back).toBeDefined();
+    }
+  });
+
+  it("step back over a day the calendar skipped, in every unit, to the bucket before", () => {
+    // Apia skipped 30 December 2011, Kwajalein 21 August 1993, Kiritimati
+    // 31 December 1994: the clock went on by a day at once.
+    const skips: [string, string][] = [
+      ["Pacific/Apia", "2011-12-30T10:00:00Z"],
+      ["Pacific/Kwajalein", "1993-08-21T00:00:00Z"],
+      ["Pacific/Kiritimati", "1994-12-31T00:00:00Z"],
+    ];
+    const units = ["hour", "day", "week", "month", "quarter", "year"] as const;
+    let found = 0;
+    for (const [zone, near] of skips) {
+      const change = clockChangesNear(utc(near), zone).find(
+        (each) => each.after - each.before >= 86_400_000,
+      );
+      if (change === undefined) continue;
+      found++;
+      for (const unit of units) {
+        for (const after of [0, 15 * 60_000, 3_600_000 + 1]) {
+          const at = change.at + after;
+          const start = startOf(at, unit, zone);
+          const before = shiftBucket(at, -1, unit, zone);
+          const context = { zone, unit, at: new Date(at).toISOString() };
+          // The bucket before is the one holding the instant before this one starts.
+          expect({ ...context, before }).toEqual({
+            ...context,
+            before: startOf(start - 1, unit, zone),
+          });
+          expect({ ...context, forward: shiftBucket(before, 1, unit, zone) }).toEqual({
+            ...context,
+            forward: start,
+          });
+          // So "the previous period" is never the current one, and never empty.
+          const previous = resolveDateRange(
+            { type: "relative", direction: "last", amount: 1, unit, includeCurrent: false },
+            at,
+            zone,
+          );
+          expect({ ...context, previous }).toEqual({
+            ...context,
+            previous: { from: before, to: start },
+          });
+        }
+      }
+    }
+    // The zone data here holds Apia's skipped day at least.
+    expect(found).toBeGreaterThan(0);
   });
 
   it("step back over the hour New York skips", () => {

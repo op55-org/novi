@@ -23,10 +23,11 @@ import {
 } from "@novi/query";
 import type { Compiled, Dialect, TimeRep } from "../dialect.ts";
 import { nativeFragment } from "../native/render.ts";
-import { empty, ident, isEmpty, join, raw, type Sql, sql, word } from "../sql.ts";
-import { type ColumnReader, ExprCompiler, Statement } from "./expr.ts";
+import { chunkSize, empty, ident, isEmpty, join, raw, type Sql, sql, word } from "../sql.ts";
+import { bounded, type ColumnReader, ExprCompiler, Statement } from "./expr.ts";
+import { splitGroups } from "./groups.ts";
 import { intoQuestion, withFiltersMoved } from "./move.ts";
-import { pairwise, shareFinder, withShared } from "./share.ts";
+import { GROUP_SHARED_SIZE, pairwise, SHARED_SIZE, shareFinder, withShared } from "./share.ts";
 
 /**
  * Statements: stages as nested `SELECT`s over the source, explicit and
@@ -75,6 +76,23 @@ export const MAX_QUESTION_READS = 64;
 /** How many times one statement may read a table, repeats counted. */
 export const MAX_TABLE_READS = 256;
 
+/**
+ * The most a statement may come to where the dialect's planner may merge
+ * each select of parts computed once (`layers`) back into the selects that
+ * read it, copying each part into each of its uses, and no fence stops it
+ * (`Dialect.mergesSubqueries`): the size of the statement so copied. A larger one is refused before it
+ * runs, rather than left to exhaust the planner's memory.
+ */
+export const MAX_MERGED_SIZE = 1_000_000;
+
+/** How each aggregate that merges is merged over groups of groups (`groupedAsStored`). */
+const MERGES: Readonly<Record<string, string>> = {
+  count: "SUM",
+  sum: "SUM",
+  min: "MIN",
+  max: "MAX",
+};
+
 /** What is known of each column a subquery returns, by position. */
 interface SubqueryColumn extends Carried {
   /** Its generated alias in the subquery (`c3`). */
@@ -94,7 +112,7 @@ interface SubqueryColumn extends Carried {
  */
 type Carried = Pick<
   Compiled,
-  "type" | "time" | "reading" | "databaseType" | "digits" | "widthUnknown" | "bucket"
+  "type" | "time" | "reading" | "databaseType" | "digits" | "widthUnknown" | "bucket" | "nonFinite"
 >;
 
 /**
@@ -110,6 +128,7 @@ const carried = (value: Carried): Carried => ({
   digits: value.digits,
   widthUnknown: value.widthUnknown,
   bucket: value.bucket === undefined ? undefined : { unit: value.bucket.unit },
+  nonFinite: value.nonFinite,
 });
 
 /** Whether a value of `type` is a number whose width a dialect may need to know. */
@@ -156,6 +175,16 @@ function customsUsed(expr: ResolvedExpr, into: Set<number>): Set<number> {
     else if (next.kind === "call") stack.push(...next.args);
   }
   return into;
+}
+
+/** The columns of the stage's scope an expression reads itself, not through custom columns. */
+function columnsRead(expr: ResolvedExpr, into: Map<string, ScopeColumn>): void {
+  const stack: ResolvedExpr[] = [expr];
+  while (stack.length > 0) {
+    const next = stack.pop() as ResolvedExpr;
+    if (next.kind === "column") into.set(columnKey(next.column), next.column);
+    else if (next.kind === "call") stack.push(...next.args);
+  }
 }
 
 /** The columns of the stage's scope an expression reads, custom columns' definitions included. */
@@ -238,6 +267,9 @@ export class QueryCompiler {
   /** Common table expressions for native questions, written before the statement. */
   readonly ctes: Sql[] = [];
   private questionReads = 0;
+  /** What each part computed once in a select of its own stands for, copied out, in characters. */
+  private readonly merged = new Map<Sql, number>();
+  private readonly mergedSizes = new WeakMap<Sql, number>();
   private tableReads = 0;
 
   constructor(statement: Statement, options: StatementOptions) {
@@ -501,7 +533,9 @@ export class QueryCompiler {
       baseType: value.type,
       databaseType: value.databaseType,
     });
-    return read === undefined ? undefined : { ...value, sql: read.sql, storedRead: read };
+    return read === undefined
+      ? undefined
+      : { ...value, sql: read.sql, storedRead: read, nonFinite: read.nonFinite };
   }
 
   /**
@@ -520,8 +554,12 @@ export class QueryCompiler {
    * a size worth computing once (`share.ts`): found by compiling the step on
    * trial, apart from the statement.
    */
-  private repeated(stage: ResolvedStage, reader: ColumnReader): Set<ResolvedExpr> {
-    const { observe, shared } = shareFinder();
+  private repeated(
+    stage: ResolvedStage,
+    reader: ColumnReader,
+    perGroup: boolean,
+  ): Set<ResolvedExpr> {
+    const { observe, shared } = shareFinder(perGroup ? GROUP_SHARED_SIZE : SHARED_SIZE);
     const trial = new Statement(
       this.statement.dialect,
       this.statement.settings,
@@ -540,7 +578,7 @@ export class QueryCompiler {
         custom: (index) => standIn(customs[index]),
         output: (index) => standIn(outputs[index]),
       },
-      observe,
+      { observe, perGroup, inGroups: stage.breakouts.length > 0 },
     );
     for (const named of stage.custom) customs.push(compiler.compile(named.expr));
     outputs = stage.outputs.map((output) => compiler.compile(output.expr));
@@ -570,6 +608,22 @@ export class QueryCompiler {
     );
   }
 
+  /**
+   * The size of `fragment` with each part computed once in a select of its
+   * own (`merged`) copied in where it is read, as a planner that merges the
+   * selects would copy it.
+   */
+  private mergedSize(fragment: Sql): number {
+    const known = this.merged.get(fragment) ?? this.mergedSizes.get(fragment);
+    if (known !== undefined) return known;
+    let size = 0;
+    for (const part of fragment.parts) {
+      size += "kind" in part ? chunkSize(part) : this.mergedSize(part);
+    }
+    this.mergedSizes.set(fragment, size);
+    return size;
+  }
+
   /** A table's column, read as it stores times. */
   private tableColumn(alias: string, column: ScopeColumn): Compiled {
     if (column.read.type !== "table") return { sql: raw("NULL"), type: column.baseType };
@@ -587,12 +641,85 @@ export class QueryCompiler {
       inherited: OrderKey[];
       /** Whether a stage follows that keeps this stage's order. */
       keepOrder: boolean;
+      /** Whether its values are computed once for each group (`splitGroups`'s outer step). */
+      perGroup?: boolean | undefined;
+      /**
+       * For the outer step of `splitGroups`: how many of its first outputs
+       * are the groupings, which complete its order. For the inner step:
+       * set to -1, so its aggregates leave it as they are, to be made
+       * missing where the outer step uses them.
+       */
+      groupKeys?: number | undefined;
     },
   ): CompiledSelect {
     const { final, maxRows, depth } = how;
     const { dialect } = this.statement;
     let stage = given;
-    this.checkAggregates(stage);
+    if (how.groupKeys === undefined) {
+      this.checkAggregates(stage);
+      // Where arithmetic over the groups is guarded (`Dialect.double`), each
+      // guard repeats the aggregates it reads, so each is computed once, in
+      // a select of its own (`groups.ts`). Elsewhere the step is one select,
+      // whose engine computes each distinct aggregate in it once by itself.
+      // An output the last step does not sort by leaves it as computed.
+      const sorted = new Set(
+        stage.orderBy.flatMap((order) => (order.expr.kind === "output" ? [order.expr.index] : [])),
+      );
+      const groups =
+        dialect.double === undefined
+          ? undefined
+          : splitGroups(
+              stage,
+              dialect,
+              this.statement.functions,
+              (output) => !final || sorted.has(output),
+            );
+      if (groups !== undefined) {
+        const inner = this.stage(groups.inner, input, {
+          final: false,
+          maxRows: undefined,
+          depth,
+          inherited: [],
+          keepOrder: false,
+          groupKeys: -1,
+        });
+        const alias = this.statement.alias();
+        let grouped: FromItem = {
+          sql: sql`(${inner.sql}) AS ${raw(alias)}`,
+          alias,
+          columns: inner.columns,
+        };
+        // Where arithmetic over the groups is guarded (`Dialect.double`),
+        // each aggregate that may not be finite is made missing once, in a
+        // select over the groups, so the guards around it repeat a name.
+        if (
+          groups.computes &&
+          dialect.double !== undefined &&
+          inner.columns.some((column) => column.nonFinite === true)
+        ) {
+          const outer = this.statement.alias();
+          const select = inner.columns.map((column) => {
+            const reference = sql`${raw(alias)}.${raw(column.alias)}`;
+            const value = column.nonFinite === true ? dialect.finite(reference) : reference;
+            return sql`${value} AS ${raw(column.alias)}`;
+          });
+          grouped = {
+            sql: sql`(SELECT ${join(select, ", ")} FROM ${grouped.sql}) AS ${raw(outer)}`,
+            alias: outer,
+            columns: inner.columns.map((column) => ({ ...column, nonFinite: false })),
+          };
+        }
+        return this.stage(groups.outer, grouped, {
+          ...how,
+          inherited: [],
+          perGroup: true,
+          groupKeys: stage.breakouts.length,
+        });
+      }
+    }
+    const perGroup = how.perGroup === true;
+    /** Whether an output leaves this step as it is: an aggregate of the inner step of `splitGroups`. */
+    const asComputed = (index: number) => how.groupKeys === -1 && index >= stage.breakouts.length;
     const items = new Map<string, FromItem>([["source", input]]);
     const joins: Sql[] = [];
 
@@ -610,7 +737,7 @@ export class QueryCompiler {
       column: read,
       output: () => ({ sql: raw("NULL"), type: "unknown" }),
     };
-    const inputCompiler = new ExprCompiler(this.statement, inputReader);
+    const inputCompiler = new ExprCompiler(this.statement, inputReader, { perGroup });
 
     // Tables reached through foreign keys: one left join per distinct path.
     for (const via of stage.via) {
@@ -640,7 +767,7 @@ export class QueryCompiler {
 
     // Parts a dialect writes more than once are computed once (`share.ts`).
     stage = pairwise(stage);
-    const sharing = withShared(stage, this.repeated(stage, inputReader));
+    const sharing = withShared(stage, this.repeated(stage, inputReader, perGroup));
     stage = sharing.stage;
     // Custom columns that read other custom columns are computed once each,
     // a select per level of dependency, so the statement grows with the
@@ -672,16 +799,44 @@ export class QueryCompiler {
               column.read.info.primaryKey,
           )
         : [];
+    const limit =
+      final && maxRows !== undefined ? Math.min(stage.limit ?? maxRows, maxRows) : stage.limit;
+    const unordered = final && this.options.unordered === true;
     // Where the order the input keeps is read: the input, or the last of the layers.
     let carrier = input.alias;
     if (layered) {
+      // Rows pass one for one from the first layer to the stage's select
+      // when it neither groups nor filters on a custom column; then the
+      // limit picks its rows in the first layer, in the table's key order
+      // that completes the stage's own, and the layers after compute their
+      // columns for those rows only.
+      const firstRows =
+        limit !== undefined &&
+        !stage.grouped &&
+        !perGroup &&
+        (how.groupKeys === undefined || how.groupKeys < 0) &&
+        remaining.every((filter) => filter.level < 0) &&
+        stage.orderBy.length === 0 &&
+        how.inherited.length === 0 &&
+        (unordered || tableKey.length > 0)
+          ? {
+              rows: limit,
+              order: unordered
+                ? []
+                : tableKey.map((column) =>
+                    dialect.orderKey(bounded(inputReader.column(column), dialect).sql, "asc"),
+                  ),
+            }
+          : undefined;
       const layers = this.layers(stage, levels, deepest, {
         reader: inputReader,
         from,
+        limit: firstRows,
         filters: remaining,
         carry: how.inherited.map((key) => key.alias),
         columns: tableKey,
         input: input.alias,
+        perGroup,
       });
       from = layers.from;
       reader = layers.reader;
@@ -703,18 +858,49 @@ export class QueryCompiler {
       }
       return value.sql;
     };
-    const compiler = new ExprCompiler(this.statement, {
-      ...reader,
-      output: (index) => {
-        const value = compiled[index];
-        const name = outputRef(index);
-        return value === undefined
-          ? { sql: name, type: "unknown" }
-          : { sql: name, ...carried(value) };
+    const compiler = new ExprCompiler(
+      this.statement,
+      {
+        ...reader,
+        output: (index) => {
+          const value = compiled[index];
+          const name = outputRef(index);
+          return value === undefined
+            ? { sql: name, type: "unknown" }
+            : { sql: name, ...carried(value) };
+        },
       },
-    });
+      { perGroup, inGroups: stage.breakouts.length > 0 },
+    );
 
-    for (const output of stage.outputs) compiled.push(compiler.compile(output.expr));
+    // A value that may not be finite is made missing where the step groups
+    // by it, sorts by it, or passes it to the step after. Where it leaves
+    // the statement, the result's reader makes it missing (as it does a
+    // hand-written question's), so the last step writes nothing more for it.
+    // The inner step's aggregates leave it as they are, for the step around.
+    const values = stage.outputs.map((output) => compiler.compile(output.expr));
+    const merged = layered
+      ? undefined
+      : this.groupedAsStored(stage, values, from, remaining, compiler);
+    if (merged !== undefined) {
+      from = merged.from;
+      remaining.length = 0;
+      values.splice(0, values.length, ...merged.values);
+    }
+    stage.outputs.forEach((_, index) => {
+      const value = values[index] as Compiled;
+      const grouping = stage.grouped && index < stage.breakouts.length;
+      const asIs = asComputed(index) || (final && !grouping);
+      compiled.push(asIs ? value : bounded(value, dialect));
+    });
+    /** An output the step sorts by, made missing where it is not finite. */
+    const sortedOutput = (index: number): Compiled | undefined => {
+      const value = compiled[index];
+      if (value === undefined || asComputed(index)) return value;
+      const made = bounded(value, dialect);
+      compiled[index] = made;
+      return made;
+    };
     if (compiled.length === 0) {
       this.statement.report(
         `stages[${stage.index}]`,
@@ -722,17 +908,12 @@ export class QueryCompiler {
         "This step returns no columns.",
       );
     }
-    const select = compiled.map((value, index) => {
-      const shown = final ? dialect.output(value) : value.sql;
-      return sql`${shown} AS ${raw(outputAliases[index] as string)}`;
-    });
-
     // The order: the stage's own when it groups or sorts, else the one its input keeps.
     // Each key, with the output it is when it sorts as that output does, or
     // whether it is computed from outputs alone (`derived`).
     type Key = { value: Sql; direction: "asc" | "desc"; output?: number; derived?: boolean };
     const outputKey = (index: number, direction: "asc" | "desc"): Key => {
-      const written = compiled[index] as Compiled;
+      const written = sortedOutput(index) as Compiled;
       const sorted = this.statement.time.sortable(written);
       if (sorted === written) return { value: outputRef(index), direction, output: index };
       // Times sort in time order, which readings near a skipped hour are not in;
@@ -753,7 +934,9 @@ export class QueryCompiler {
               order.expr.kind === "output" && compiled[order.expr.index] !== undefined
                 ? outputKey(order.expr.index, order.direction)
                 : {
-                    value: this.statement.time.sortable(compiler.compile(order.expr)).sql,
+                    value: this.statement.time.sortable(
+                      bounded(compiler.compile(order.expr), dialect),
+                    ).sql,
                     direction: order.direction,
                   },
           )
@@ -763,6 +946,8 @@ export class QueryCompiler {
           }));
     // Kept for the stage after this one: outputs by their aliases, other keys as extra columns.
     const order: OrderKey[] = [];
+    // The select is written once the order has made what it sorts by missing where not finite.
+    const select: Sql[] = [];
     if (how.keepOrder) {
       keys.forEach((key, index) => {
         if (key.output !== undefined) {
@@ -775,7 +960,15 @@ export class QueryCompiler {
       });
     }
 
-    const clauses: Sql[] = [sql`SELECT ${join(select, ", ")}`, sql`FROM ${from}`];
+    // The select list is written last, at the head (`writeSelect`).
+    const clauses: Sql[] = [empty, sql`FROM ${from}`];
+    const writeSelect = () => {
+      const outputs = compiled.map((value, index) => {
+        const shown = final ? dialect.output(value) : value.sql;
+        return sql`${shown} AS ${raw(outputAliases[index] as string)}`;
+      });
+      clauses[0] = sql`SELECT ${join([...outputs, ...select], ", ")}`;
+    };
     const filters = remaining
       .filter((filter) => !layered || filter.level === deepest)
       .map((filter) => compiler.compile(filter.expr, "condition").sql);
@@ -786,24 +979,26 @@ export class QueryCompiler {
       );
     }
 
-    const limit =
-      final && maxRows !== undefined ? Math.min(stage.limit ?? maxRows, maxRows) : stage.limit;
     // Order matters only where rows leave the statement or a limit picks them,
     // and there it is complete: rows that tie on what the person sorted by
     // are told apart by the groupings, the table's key, or every column.
-    const unordered = final && this.options.unordered === true;
     if (!unordered && (final || limit !== undefined)) {
       const covered = new Set(
         keys.flatMap((key) => (key.output === undefined ? [] : [key.output])),
       );
       const complete = [...keys];
-      if (stage.grouped) {
-        stage.breakouts.forEach((_, index) => {
+      const groupings = stage.grouped
+        ? stage.breakouts.length
+        : how.groupKeys !== undefined && how.groupKeys >= 0
+          ? how.groupKeys
+          : undefined;
+      if (groupings !== undefined) {
+        for (let index = 0; index < groupings; index++) {
           if (!covered.has(index)) complete.push(outputKey(index, "asc"));
-        });
+        }
       } else if (tableKey.length > 0) {
         for (const column of tableKey) {
-          complete.push({ value: reader.column(column).sql, direction: "asc" });
+          complete.push({ value: bounded(reader.column(column), dialect).sql, direction: "asc" });
         }
       } else {
         stage.outputs.forEach((output, index) => {
@@ -820,11 +1015,20 @@ export class QueryCompiler {
         throw new Error(`A row limit must be a whole number, not ${limit}.`);
       clauses.push(dialect.limit(limit));
     }
+    writeSelect();
+    const written = join(
+      clauses.filter((clause) => !isEmpty(clause)),
+      "\n",
+    );
+    if (dialect.mergesSubqueries === true && this.mergedSize(written) > MAX_MERGED_SIZE) {
+      this.statement.report(
+        `stages[${stage.index}]`,
+        "too-large",
+        `This question's formulas build on each other too deeply for ${dialect.displayName} to compute. Use fewer steps in one formula, or compute part of it in a custom column of a step before.`,
+      );
+    }
     return {
-      sql: join(
-        clauses.filter((clause) => !isEmpty(clause)),
-        "\n",
-      ),
+      sql: written,
       columns: compiled.map((value, index) => ({
         alias: outputAliases[index] as string,
         ...carried(value),
@@ -835,14 +1039,84 @@ export class QueryCompiler {
   }
 
   /**
+   * A step that groups by a column read as stored or missing
+   * (`StoredRead.present`: MySQL's dates that name no day), grouped first by
+   * the stored column, which an index or a sort key serves, and then by the
+   * column as read in a select around it, which checks each group once and
+   * merges those that are missing. Only where each other output is a count,
+   * a sum, a smallest, or a largest, which merge; undefined otherwise. The
+   * filters go into the inner select.
+   */
+  private groupedAsStored(
+    stage: ResolvedStage,
+    values: readonly Compiled[],
+    from: Sql,
+    filters: readonly { expr: ResolvedExpr; level: number }[],
+    compiler: ExprCompiler,
+  ): { from: Sql; values: Compiled[] } | undefined {
+    const { dialect } = this.statement;
+    const groupings = stage.breakouts.length;
+    if (!stage.grouped || groupings === 0 || stage.outputs.length !== values.length)
+      return undefined;
+    const keys = values.slice(0, groupings);
+    const stored = (value: Compiled) =>
+      value.stored !== undefined && value.storedRead?.present !== undefined;
+    if (!keys.some(stored)) return undefined;
+    const merges: string[] = [];
+    for (const output of stage.outputs.slice(groupings)) {
+      const expr = output.expr;
+      const merge = expr.kind === "call" ? MERGES[expr.fn.name] : undefined;
+      if (merge === undefined) return undefined;
+      merges.push(merge);
+    }
+    const alias = this.statement.alias("g");
+    const inner = values.map((value, index) => {
+      const written =
+        index < groupings && stored(value) ? (value.stored?.column as Sql) : value.sql;
+      return sql`${written} AS ${raw(`k${index}`)}`;
+    });
+    const where = filters.map((filter) => compiler.compile(filter.expr, "condition").sql);
+    const body = [sql`SELECT ${join(inner, ", ")}`, sql`FROM ${from}`];
+    if (where.length > 0) body.push(sql`WHERE ${join(where, " AND ")}`);
+    body.push(sql`GROUP BY ${raw(keys.map((_, index) => String(index + 1)).join(", "))}`);
+    const reference = (index: number) => sql`${raw(alias)}.${raw(`k${index}`)}`;
+    const outer = values.map((value, index): Compiled => {
+      if (index >= groupings) {
+        return {
+          ...value,
+          sql: sql`${raw(merges[index - groupings] as string)}(${reference(index)})`,
+        };
+      }
+      if (!stored(value)) return { ...value, sql: reference(index) };
+      // The column as read again, over the inner select's stored column.
+      const column = reference(index);
+      const read = dialect.storedRead?.(column, {
+        baseType: value.type,
+        databaseType: value.databaseType,
+      });
+      const storage = (value.stored as NonNullable<Compiled["stored"]>).storage;
+      const time = dialect.time.read(read?.sql ?? column, storage, {
+        sourceZone: this.statement.settings.sourceTimeZone,
+        type: value.type === "date" ? "date" : "datetime",
+      });
+      return { ...value, sql: time.sql, stored: { storage, column }, storedRead: read };
+    });
+    return { from: sql`(${join(body, "\n")}) AS ${raw(alias)}`, values: outer };
+  }
+
+  /**
    * The selects that compute a stage's custom columns level by level: the
    * first reads the stage's input and joins and computes the custom columns
    * that read no others; each next one reads the one before and computes the
-   * next level. Every column the stage reads is passed through, a table's
+   * next level. A column the stage reads is passed through, a table's
    * column as it is stored, so filters on it in later selects still compare
-   * the column, and so are the input's sort columns (`carry`). A filter goes
-   * into the first select where everything it reads exists; those reading
-   * the deepest level stay for the stage's own select.
+   * the column, and so are the input's sort columns (`carry`); each select
+   * passes on only the columns and custom columns a select after it reads,
+   * so a chain of custom columns carries one value from select to select,
+   * not every one before it. A filter goes into the first select where
+   * everything it reads exists; those reading the deepest level stay for
+   * the stage's own select. Where `limit` is given, the first select keeps
+   * only those rows, and the stage's own select orders and limits again.
    */
   private layers(
     stage: ResolvedStage,
@@ -855,7 +1129,10 @@ export class QueryCompiler {
       carry: readonly string[];
       /** Columns the stage reads beyond its expressions (the table's key). */
       columns: readonly ScopeColumn[];
+      /** The rows the first select keeps, in this order, where the stage's limit picks them there. */
+      limit?: { rows: number; order: readonly Sql[] } | undefined;
       input: string;
+      perGroup: boolean;
     },
   ): { from: Sql; reader: ColumnReader; alias: string } {
     const { reader: inputReader, filters, carry } = start;
@@ -874,19 +1151,51 @@ export class QueryCompiler {
     const columnAlias = new Map(columns.map((column, index) => [columnKey(column), `a${index}`]));
     const customAlias = (index: number) => `k${index}`;
 
+    // The last select that reads each column and custom column; the stage's
+    // own select, after the layers, is `own`.
+    const own = deepest + 1;
+    const lastColumn = new Map<string, number>();
+    const lastCustom = new Map<number, number>();
+    const readAt = (expr: ResolvedExpr, level: number) => {
+      const read = new Map<string, ScopeColumn>();
+      columnsRead(expr, read);
+      for (const key of read.keys())
+        lastColumn.set(key, Math.max(lastColumn.get(key) ?? -1, level));
+      for (const index of customsUsed(expr, new Set())) {
+        lastCustom.set(index, Math.max(lastCustom.get(index) ?? -1, level));
+      }
+    };
+    stage.custom.forEach((named, index) => {
+      readAt(named.expr, levels[index] ?? 0);
+    });
+    for (const filter of filters) readAt(filter.expr, filter.level + 1);
+    for (const expr of [
+      ...stage.breakouts.map((named) => named.expr),
+      ...stage.aggregations.map((named) => named.expr),
+      ...stage.outputs.map((output) => output.expr),
+      ...stage.orderBy.map((order) => order.expr),
+    ]) {
+      readAt(expr, own);
+    }
+    for (const column of start.columns) lastColumn.set(columnKey(column), own);
+    /** Whether the select at `level` passes `key` on: a select after it reads it. */
+    const passesColumn = (key: string, level: number) => (lastColumn.get(key) ?? -1) > level;
+
     let reader = inputReader;
     let from = start.from;
     let carrier = start.input;
     /** How each custom column computed so far reads where it was computed. */
     const known = new Map<number, Compiled>();
     for (let level = 0; level <= deepest; level++) {
-      const compiler = new ExprCompiler(this.statement, {
-        ...reader,
-        custom: (index) => known.get(index),
-      });
+      const compiler = new ExprCompiler(
+        this.statement,
+        { ...reader, custom: (index) => known.get(index) },
+        { perGroup: start.perGroup },
+      );
       const select: Sql[] = [];
       // Columns pass through as stored, so a later select reads them as a table's.
       for (const column of columns) {
+        if (!passesColumn(columnKey(column), level)) continue;
         const alias = columnAlias.get(columnKey(column)) as string;
         const value = reader.column(column);
         const stored =
@@ -894,13 +1203,14 @@ export class QueryCompiler {
         select.push(sql`${stored} AS ${raw(alias)}`);
       }
       for (const index of known.keys()) {
+        if ((lastCustom.get(index) ?? -1) <= level) continue;
         const value = known.get(index) as Compiled;
         select.push(sql`${value.sql} AS ${raw(customAlias(index))}`);
       }
       for (const name of carry) select.push(sql`${raw(carrier)}.${raw(name)} AS ${raw(name)}`);
       const computed = new Map<number, Compiled>();
       stage.custom.forEach((named, index) => {
-        if (levels[index] !== level) return;
+        if (levels[index] !== level || (lastCustom.get(index) ?? -1) <= level) return;
         const value = compiler.compile(named.expr);
         computed.set(index, value);
         select.push(sql`${value.sql} AS ${raw(customAlias(index))}`);
@@ -912,7 +1222,13 @@ export class QueryCompiler {
       const body = [sql`SELECT ${join(select, ", ")}`, sql`FROM ${from}`];
       if (where.length > 0) body.push(sql`WHERE ${join(where, " AND ")}`);
       const fence = this.statement.dialect.fence;
-      if (fence !== undefined) body.push(raw(fence));
+      if (level === 0 && start.limit !== undefined) {
+        // A limit keeps the planner from merging the select as a fence does.
+        if (start.limit.order.length > 0) {
+          body.push(sql`ORDER BY ${join([...start.limit.order], ", ")}`);
+        }
+        body.push(this.statement.dialect.limit(start.limit.rows));
+      } else if (fence !== undefined) body.push(raw(fence));
       from = sql`(${join(body, "\n")}) AS ${raw(alias)}`;
       carrier = alias;
       for (const [index, value] of computed) known.set(index, value);
@@ -920,12 +1236,21 @@ export class QueryCompiler {
       const kinds = new Map<number, Compiled>(known);
       known.clear();
       for (const [index, value] of kinds) {
-        known.set(index, { sql: sql`${raw(alias)}.${raw(customAlias(index))}`, ...carried(value) });
+        if ((lastCustom.get(index) ?? -1) <= level) continue;
+        const reference = sql`${raw(alias)}.${raw(customAlias(index))}`;
+        this.merged.set(reference, this.mergedSize(value.sql));
+        known.set(index, { sql: reference, ...carried(value) });
       }
+      const passedOn = level;
       reader = {
         column: (column) => {
           const passed = columnAlias.get(columnKey(column));
           if (passed === undefined) return { sql: raw("NULL"), type: column.baseType };
+          if (!passesColumn(columnKey(column), passedOn)) {
+            throw new Error(
+              `The column ${column.name} is read after the select that passed it on last.`,
+            );
+          }
           const reference = sql`${raw(alias)}.${raw(passed)}`;
           if (column.read.type === "table") return this.storedColumn(reference, column);
           const original = inputReader.column(column);
