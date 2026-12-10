@@ -343,7 +343,10 @@ export interface TimeDialect {
    * wall-clock times there. A filter on a time's bucket or day rewritten to
    * a range of the stored column keeps them as bounds on the column where
    * its range reaches outside `surely`, so it selects exactly the rows
-   * whose bucket is shown. Leave it out where every instant converts.
+   * whose bucket is shown; and a bucket that holds `surely`'s first
+   * instant but starts before it keeps the first moment core works out for
+   * it, where the engine would read it as missing. Leave it out where every
+   * instant converts.
    */
   zoneRange?:
     | {

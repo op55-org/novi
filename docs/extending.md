@@ -775,8 +775,9 @@ covers. What most often needs care:
 - **A conversion range** (`zoneRange`): where the engine converts with a
   zone only within a range of instants and reads a time outside it as
   missing, name the range, so a filter on a bucket or a day rewritten to a
-  range of the stored column keeps it as bounds. Leave it out where every
-  instant converts.
+  range of the stored column keeps it as bounds, and a bucket that starts
+  before the range but holds its first instant keeps its first moment.
+  Leave it out where every instant converts.
 - **Exact numbers never wrap or narrow silently.** An engine that keeps
   arithmetic in the operands' type fails where others give the number, or
   wraps; one that leaves whole numbers for doubles (SQLite past 64 bits,

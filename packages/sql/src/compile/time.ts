@@ -139,6 +139,45 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
   };
 
   /**
+   * The buckets that hold the first instant a dialect's conversions reach
+   * (`TimeDialect.zoneRange`) but start before it, one of each unit at most:
+   * each one's first reading, the reading its first moment shows, and that
+   * moment, as core works them out, since the engine cannot convert one into
+   * another there. So such a bucket keeps its first moment wherever it is
+   * used (R3), where it would be missing.
+   */
+  let straddles: { label: string; shown: string; at: number }[] | undefined;
+  const straddling = (): readonly { label: string; shown: string; at: number }[] => {
+    if (straddles !== undefined) return straddles;
+    straddles = [];
+    const first = t.zoneRange?.surely[0];
+    if (first === undefined || report === "UTC") return straddles;
+    const seen = new Set<string>();
+    for (const unit of ["hour", "day", "week", "month", "quarter", "year"] as const) {
+      const at = startOf(first, unit, report, weekStart);
+      const label = bucketReading(first, unit, report, weekStart);
+      if (at >= first || seen.has(label)) continue;
+      seen.add(label);
+      straddles.push({ label, shown: formatLocal(at, report), at });
+    }
+    return straddles;
+  };
+
+  /** `otherwise`, but where `label` is the first reading of a bucket that straddles the range's start (`straddling`), `known` of it. */
+  const unlessStraddling = (
+    label: Sql,
+    known: (bucket: { label: string; shown: string; at: number }) => Sql,
+    otherwise: Sql,
+  ): Sql => {
+    const buckets = straddling();
+    if (buckets.length === 0) return otherwise;
+    const cases = buckets.map(
+      (bucket) => sql`WHEN ${label} = ${param(bucket.label, "local")} THEN ${known(bucket)}`,
+    );
+    return sql`(CASE ${join(cases, " ")} ELSE ${otherwise} END)`;
+  };
+
+  /**
    * The first moment of the bucket whose first reading is `label` (R3): the
    * reading's instant (R2), or where the zone skips the reading part of the
    * way into a change, the change. Read with the offset before the change,
@@ -149,12 +188,18 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
   const firstMoment = (label: Sql): Sql => {
     const read = t.fromLocal(label, report);
     const known = report === "UTC" ? [] : labelDistances();
-    if (known.length === 0) return read;
+    if (known.length === 0) {
+      return unlessStraddling(label, (bucket) => param(bucket.at, "instant"), read);
+    }
     const steps = known.map((distance) => {
       const back = t.addMinutes(read, param(-distance / 60_000, "integer"));
       return sql`WHEN ${t.toLocal(back, report)} >= ${label} THEN ${back}`;
     });
-    return sql`(CASE ${join(steps, " ")} ELSE ${read} END)`;
+    return unlessStraddling(
+      label,
+      (bucket) => param(bucket.at, "instant"),
+      sql`(CASE ${join(steps, " ")} ELSE ${read} END)`,
+    );
   };
 
   const toInstant = (value: Compiled): Sql => {
@@ -189,9 +234,14 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
         // whose midnight it skips): read as the instant it stands for (R2),
         // and a bucket's first reading as its first moment (R3).
         if (report === "UTC" || value.reading === "shown") return value.sql;
-        return value.reading === "ordered" && labelDistances().length > 0
-          ? t.toLocal(firstMoment(value.sql), report)
-          : shown(value.sql);
+        if (value.reading !== "ordered") return shown(value.sql);
+        return unlessStraddling(
+          value.sql,
+          (bucket) => param(bucket.shown, "local"),
+          labelDistances().length > 0
+            ? t.toLocal(firstMoment(value.sql), report)
+            : shown(value.sql),
+        );
       case "source-local":
         // A reading the zone skips becomes the reading it stands for, so even
         // in the same zone a stored reading is read as an instant first.
