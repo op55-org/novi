@@ -23,8 +23,10 @@ import {
 import { account, PRIVATE_KEY, readText, specOf } from "./accounting.ts";
 import { crossBases, crossResults } from "./cross.ts";
 import { fixtureResults, render, staticContext } from "./helpers.ts";
+import { KNOWN, type KnownFault } from "./known.ts";
 import { NOTICES } from "./notices.ts";
 import { drawingFaults, MARKS_READ } from "./read.ts";
+import { roleFaults } from "./roles.ts";
 
 /** Said where a column a picker chose is gone, or cannot be used there. */
 const GONE = "{setting}: “{column}” is no longer in the results.";
@@ -71,6 +73,12 @@ export interface SuiteOptions {
    * drawing, each with why; the built-in ones' are `UNREAD`.
    */
   unread?: Readonly<Record<string, string>>;
+  /**
+   * Faults found and not mended yet, each named with why (`KNOWN` for the
+   * built-in ones): left out of a visualization's failures, and a failure
+   * themselves once nothing drawn shows them.
+   */
+  known?: readonly KnownFault[];
 }
 
 /**
@@ -366,6 +374,15 @@ export function faultsOf(
     }
   }
   failures.push(...colorFaults(drawn, settings));
+  failures.push(
+    ...roleFaults(implementation.panel, drawn, result, settings, (pinned) => {
+      try {
+        return drawWith(implementation, id, result, pinned, staticContext(), stats);
+      } catch {
+        return undefined;
+      }
+    }),
+  );
   failures.push(...drawingFaults(drawing, result, settings));
   return failures;
 }
@@ -417,6 +434,7 @@ export function describeEveryVisualization(
 ): void {
   const { only } = options;
   const unread = options.unread ?? UNREAD;
+  const known = options.known ?? (only === undefined ? KNOWN : []);
   const definitions = registry
     .list()
     .filter((definition) => only === undefined || only.includes(definition.id));
@@ -434,6 +452,8 @@ export function describeEveryVisualization(
         const failures: string[] = [];
         const tried: StoredSettings[] = [];
         const declared: StoredSettings[] = [];
+        const own = known.filter((entry) => entry.visualizations.includes(definition.id));
+        const shown = new Set<KnownFault>();
         let read = true;
         for (const { name, result } of results) {
           const stats = resultStats(result);
@@ -457,11 +477,18 @@ export function describeEveryVisualization(
             const label =
               Object.keys(settings).length === 0 ? name : `${name} ${JSON.stringify(settings)}`;
             for (const fault of faultsOf(implementation, definition.id, result, settings, stats)) {
-              failures.push(`${label}: ${fault}`);
+              const entry = own.find((one) => one.fault.test(fault));
+              if (entry === undefined) failures.push(`${label}: ${fault}`);
+              else shown.add(entry);
             }
           }
         }
         expect(failures).toEqual([]);
+        // A known fault nothing shows any more is mended: take it out of the list.
+        expect(
+          own.filter((entry) => !shown.has(entry)).map((entry) => entry.name),
+          "known faults no drawing shows",
+        ).toEqual([]);
         // Every control a person can set is tried; numbers and bands by its variations.
         const { panel } = implementation;
         expect(untriedControls(panel, tried), "controls of the panel no setting sets").toEqual([]);

@@ -1,0 +1,50 @@
+import type { ResultSet } from "@novi/core";
+import * as fixtures from "../src/fixtures.ts";
+import type { StoredSettings } from "../src/index.ts";
+
+/**
+ * Faults the suite finds in built-in visualizations that are not mended
+ * yet, each with why it is left and a case that shows it. The suite
+ * (`every.ts`) leaves a fault that one names out of a visualization's
+ * failures, and fails where an entry no longer matches anything it draws,
+ * so an entry goes once its fault is mended; `known.test.ts` keeps each
+ * case as a skipped test under its name.
+ */
+export interface KnownFault {
+  /** What is wrong, as a test's name. */
+  name: string;
+  /** Why it is left as it is, and whose it is to mend. */
+  reason: string;
+  visualizations: readonly string[];
+  /** The suite's words for it. */
+  fault: RegExp;
+  /** A case that shows it: drawn so, the suite finds the fault. */
+  example: { type: string; result: () => ResultSet; settings: StoredSettings };
+}
+
+export const KNOWN: readonly KnownFault[] = [
+  {
+    name: "a chart along an axis split by a grouping draws every measure chosen, or says it does not",
+    reason:
+      "Split by a grouping, line, area, bar, and row draw the first measure chosen and set the others aside without an issue; several measures split by a grouping are being built in the charts.",
+    visualizations: ["line", "area", "bar", "row"],
+    fault: /^(Y axis|Bar length) chose .*, which nothing drawn reads$/,
+    example: {
+      type: "bar",
+      result: () => fixtures.rawOrders(40),
+      settings: { x: "id", y: ["quantity", "total"], series: "status" },
+    },
+  },
+  {
+    name: "a histogram of values it bins itself says it does not use a saved height",
+    reason:
+      "Height is read only for bins the query made; over raw values a saved one is set aside without an issue. The pickers that offer only what a chart takes are being built in the charts.",
+    visualizations: ["histogram"],
+    fault: /^Height chose .*, which nothing drawn reads$/,
+    example: {
+      type: "histogram",
+      result: () => fixtures.rawOrders(40),
+      settings: { x: "quantity", value: "total" },
+    },
+  },
+];

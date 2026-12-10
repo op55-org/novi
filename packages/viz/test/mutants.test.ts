@@ -352,12 +352,16 @@ describe("the reviewer's charts made to be wrong", () => {
 });
 
 /** A column of names, for the third re-check's charts. */
-const named = (name: string) => ({ name, displayName: name.toUpperCase(), baseType: "string" });
+const named = (name: string) => ({
+  name,
+  displayName: name.toUpperCase(),
+  baseType: "string" as const,
+});
 /** A sum, for the third re-check's charts. */
 const summed = (name: string) => ({
   name,
   displayName: name.toUpperCase(),
-  baseType: "float",
+  baseType: "float" as const,
   kind: "aggregation" as const,
   additive: true,
 });
@@ -373,7 +377,58 @@ const cells = () =>
     ],
   );
 
+/** Revenue and cost by team: A 10 and 90, B 20 and 80, C 30 and 70. */
+const revenueAndCost = () =>
+  fixtures.makeResult(
+    [named("team"), summed("revenue"), summed("cost")],
+    [
+      ["A", 10, 90],
+      ["B", 20, 80],
+      ["C", 30, 70],
+    ],
+  );
+
 describe("the third re-check's charts made to be wrong", () => {
+  it("bars that read Cost where the settings choose Revenue fail: a mark reads a column no setting chose", async () => {
+    const result = revenueAndCost();
+    const mutant = await changed("bar", (input, build) => {
+      const drawing = chart(build(input));
+      const spec = specOf(drawing.options.marks[0]);
+      const info = drawing.marks.bar;
+      if (spec === undefined || info === undefined) throw new Error("no bar mark");
+      const mark = bar(info.table, {
+        ...(spec as unknown as Parameters<typeof bar>[1]),
+        y: "cost",
+      });
+      return { ...drawing, options: { ...drawing.options, marks: [mark] } };
+    });
+    expect(faultsOf(mutant, "bar", result, { x: "team", y: ["revenue"], labels: false })).toEqual([
+      "bar reads “COST”, which no setting chose",
+      "Y axis chose “REVENUE”, which nothing drawn reads",
+    ]);
+  });
+
+  it("a heatmap colored by another column than its settings choose fails: a mark reads a column no setting chose", async () => {
+    const result = cells();
+    const mutant = await changed("heatmap", (input, build) => {
+      const drawing = chart(build(input));
+      const spec = specOf(drawing.options.marks[0]);
+      const info = drawing.marks.heatmap;
+      if (spec === undefined || info === undefined) throw new Error("no heatmap mark");
+      const mark = heatmap(info.table, {
+        ...(spec as unknown as Parameters<typeof heatmap>[1]),
+        color: "other",
+      });
+      return { ...drawing, options: { ...drawing.options, marks: [mark] } };
+    });
+    expect(faultsOf(mutant, "heatmap", result, { x: "x", y: "y", color: "v" })).toEqual(
+      expect.arrayContaining([
+        "heatmap reads “OTHER”, which no setting chose",
+        "Color by chose “V”, which nothing drawn reads",
+      ]),
+    );
+  });
+
   it("a heatmap that declares one table and hands Herceg another fails: what Herceg was given is read", async () => {
     const result = cells();
     const tenfold = fixtures.makeResult(result.columns, [
