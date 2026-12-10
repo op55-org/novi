@@ -9,7 +9,13 @@ import { type Database, rowsOf } from "../src/db/database.ts";
 import { DATABASE_LIMITS } from "../src/db/limits.ts";
 import { executionWaiters, servers, sourceShares } from "../src/db/schema.ts";
 import { SHARES_LOCK_SPACE, SHARES_LOCK_TIMEOUT_MS } from "../src/pipeline/shares.ts";
-import { type Cluster, ON_POSTGRES, POSTGRES_URL, startCluster } from "./support/cluster.ts";
+import {
+  type Cluster,
+  type ClusterServer,
+  ON_POSTGRES,
+  POSTGRES_URL,
+  startCluster,
+} from "./support/cluster.ts";
 import { opening, run, sleep, waitFor } from "./support/cluster-runs.ts";
 import { TestClient } from "./support/server.ts";
 
@@ -155,92 +161,61 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
   it("changes a source's cache lifetime while a write replaces one of its entries", {
     timeout: 60_000,
   }, async () => {
-    cluster = await startCluster({
-      database: "postgres",
-      servers: 1,
-      statementLimit: 2,
-      delayMs: 10,
-      cacheTtlSeconds: 600,
-    });
-    const on = cluster;
-    const server = on.servers[0];
-    const query = on.native("select 'kept' as n");
+    const { on, server, query, held, change, cachedEntries } =
+      await lifetimeAgainstAWrite("before its insert");
+    // The entry is there first, so the write replaces it.
     expect((await run(on, 0, "analyst", query)).error).toBeNull();
-    // The write replacing its entry waits before its insert, as on a slow round trip.
-    const reached = opening();
-    const gate = opening();
-    type Work = (tx: unknown) => Promise<unknown>;
-    const db = server?.database.db as unknown as {
-      transaction: (work: Work, ...rest: unknown[]) => Promise<unknown>;
-    };
-    const original = db.transaction;
-    const dialect = new PgDialect();
-    const inserts = (statement: unknown) =>
-      statement instanceof SQL &&
-      dialect.sqlToQuery(statement).sql.startsWith('insert into "stored_results"');
-    db.transaction = (work: Work, ...rest: unknown[]) =>
-      original.call(
-        db,
-        (tx: unknown) =>
-          work(
-            new Proxy(tx as object, {
-              get(target, property, receiver) {
-                const value = Reflect.get(target, property, receiver);
-                if (property !== "execute" || typeof value !== "function") {
-                  return typeof value === "function" ? value.bind(target) : value;
-                }
-                return async (statement: unknown) => {
-                  if (inserts(statement)) {
-                    reached.open();
-                    await gate.promise;
-                  }
-                  return value.call(target, statement);
-                };
-              },
-            }),
-          ),
-        ...rest,
-      );
-    const again = run(on, 0, "analyst", query, true);
-    let changed: Awaited<ReturnType<ReturnType<Cluster["client"]>["call"]>>;
+    const write = held.start();
+    let changed: Awaited<ReturnType<typeof change>> | undefined;
     try {
-      await reached.promise;
+      await held.reached;
       // An administrator changes the source's cache lifetime meanwhile, and waits for the write.
-      const { revision } = await on
-        .client(0, "admin")
-        .ok(datasourceRoutes.get, { params: { id: on.datasourceId } });
-      const changing = on.client(0, "admin").call(datasourceRoutes.update, {
-        params: { id: on.datasourceId },
-        body: { cacheTtlSeconds: 300, revision },
-      });
-      await waitFor(async () => {
-        const waiting = rowsOf(
-          await on.db.execute(
-            sql`select count(*)::int as n from pg_stat_activity
-                where datname = current_database() and application_name = ${server?.name as string}
-                  and wait_event_type = 'Lock'`,
-          ),
-        );
-        return Number(waiting[0]?.n) >= 1;
-      }, 60_000);
-      gate.open();
+      const changing = change();
+      await waitFor(async () => (await lockWaiters(on, server)) >= 1, 60_000);
+      held.release();
       // Neither waits for the other for good: both are done, and the change removed the entry.
-      expect((await again).error).toBeNull();
+      expect((await write).error).toBeNull();
       changed = await changing;
     } finally {
-      gate.open();
-      db.transaction = original;
+      held.end();
     }
-    expect(changed.status).toBe(200);
+    expect(changed?.status).toBe(200);
+    expect(held.deadlocks()).toBe(0);
     expect(
-      server?.logs.lines.filter(
+      server.logs.lines.filter(
         (line) => line.level === "error" || String(line.msg).includes("stored"),
       ),
     ).toEqual([]);
-    const [left] = rowsOf(
-      await on.db.execute(sql`select count(*)::int as n from stored_results where kind = 'cache'`),
-    );
-    expect(Number(left?.n)).toBe(0);
+    expect(await cachedEntries()).toBe(0);
+  });
+
+  it("keeps no result a write made under the old lifetime, though it commits after the change began", {
+    timeout: 60_000,
+  }, async () => {
+    const { on, server, held, change, cachedEntries } =
+      await lifetimeAgainstAWrite("after its insert");
+    // The first entry of its statement: written under the lifetime of 600 seconds, not committed.
+    const write = held.start();
+    let changed: Awaited<ReturnType<typeof change>> | undefined;
+    try {
+      await held.reached;
+      const changing = change();
+      let settled = false;
+      void changing.finally(() => {
+        settled = true;
+      });
+      // The change either waits for the write, or is done before it commits.
+      await waitFor(async () => settled || (await lockWaiters(on, server)) >= 1, 60_000);
+      held.release();
+      expect((await write).error).toBeNull();
+      changed = await changing;
+    } finally {
+      held.end();
+    }
+    expect(changed?.status).toBe(200);
+    expect(held.deadlocks()).toBe(0);
+    // Nothing is kept under the lifetime the change ended: the write's entry went with it.
+    expect(await cachedEntries()).toBe(0);
   });
 
   it("waits out a server frozen inside a rebalance until the database ends its session", {
@@ -490,3 +465,130 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
     expect(on.servers[0]?.novi.services.membership?.current).toBe(true);
   });
 });
+
+/** Statements of `server`'s connections waiting for a lock. */
+async function lockWaiters(on: Cluster, server: ClusterServer): Promise<number> {
+  const waiting = rowsOf(
+    await on.db.execute(
+      sql`select count(*)::int as n from pg_stat_activity
+          where datname = current_database() and application_name = ${server.name}
+            and wait_event_type = 'Lock'`,
+    ),
+  );
+  return Number(waiting[0]?.n);
+}
+
+/**
+ * One server whose source keeps results for 600 seconds, a write of a
+ * result held `at` a point of its transaction, and a change of the
+ * source's lifetime to 300 seconds by an administrator. Every try of a
+ * transaction the database gives up in a deadlock is counted before
+ * `transaction` runs it again: a retry would hide one from the outcome.
+ */
+async function lifetimeAgainstAWrite(at: "before its insert" | "after its insert") {
+  cluster = await startCluster({
+    database: "postgres",
+    servers: 1,
+    statementLimit: 2,
+    delayMs: 10,
+    cacheTtlSeconds: 600,
+  });
+  const on = cluster;
+  const server = on.servers[0] as ClusterServer;
+  const query = on.native("select 'kept' as n");
+  const reached = opening();
+  const gate = opening();
+  let holding = false;
+  let deadlocks = 0;
+  type Work = (tx: unknown) => Promise<unknown>;
+  const db = server.database.db as unknown as {
+    transaction: (work: Work, ...rest: unknown[]) => Promise<unknown>;
+  };
+  const original = db.transaction;
+  const dialect = new PgDialect();
+  const inserts = (statement: unknown) =>
+    statement instanceof SQL &&
+    dialect.sqlToQuery(statement).sql.startsWith('insert into "stored_results"');
+  db.transaction = (work: Work, ...rest: unknown[]) =>
+    original
+      .call(
+        db,
+        (tx: unknown) =>
+          work(
+            new Proxy(tx as object, {
+              get(target, property, receiver) {
+                const value = Reflect.get(target, property, receiver);
+                if (property !== "execute" || typeof value !== "function") {
+                  return typeof value === "function" ? value.bind(target) : value;
+                }
+                return async (statement: unknown) => {
+                  if (!holding || !inserts(statement)) return value.call(target, statement);
+                  if (at === "before its insert") {
+                    reached.open();
+                    await gate.promise;
+                    return value.call(target, statement);
+                  }
+                  const result = await value.call(target, statement);
+                  reached.open();
+                  await gate.promise;
+                  return result;
+                };
+              },
+            }),
+          ),
+        ...rest,
+      )
+      .catch((error: unknown) => {
+        if (sqlStateOf(error) === "40P01") deadlocks++;
+        throw error;
+      });
+  const admin = on.client(0, "admin");
+  return {
+    on,
+    server,
+    query,
+    held: {
+      /** Runs `query` fresh, its write held at the point. */
+      start() {
+        holding = true;
+        return run(on, 0, "analyst", query, true);
+      },
+      reached: reached.promise,
+      release: () => gate.open(),
+      /** Lets every write go, and holds none from now on. */
+      end() {
+        gate.open();
+        holding = false;
+        db.transaction = original;
+      },
+      deadlocks: () => deadlocks,
+    },
+    async change() {
+      const { revision } = await admin.ok(datasourceRoutes.get, {
+        params: { id: on.datasourceId },
+      });
+      return admin.call(datasourceRoutes.update, {
+        params: { id: on.datasourceId },
+        body: { cacheTtlSeconds: 300, revision },
+      });
+    },
+    async cachedEntries() {
+      const [left] = rowsOf(
+        await on.db.execute(
+          sql`select count(*)::int as n from stored_results where kind = 'cache'`,
+        ),
+      );
+      return Number(left?.n);
+    },
+  };
+}
+
+/** The SQLSTATE of an error or of what it wraps (Drizzle wraps the driver's in `cause`). */
+function sqlStateOf(error: unknown): string | undefined {
+  for (let current = error, depth = 0; current && depth < 4; depth++) {
+    if (typeof current !== "object") return undefined;
+    if ("code" in current && typeof current.code === "string") return current.code;
+    current = "cause" in current ? current.cause : undefined;
+  }
+  return undefined;
+}

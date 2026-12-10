@@ -210,7 +210,11 @@ The application database holds:
   row. People: the person's row (several in order of id), then their
   memberships, then the last administrator's lock. Rows whose keys do not
   change are held `FOR NO KEY UPDATE`, which rows referring to them do not
-  wait for. A transaction the database gives up
+  wait for, but for a change of a source's cache lifetime, which holds
+  the source's row `FOR UPDATE` so that a result being written under the
+  old lifetime (which holds the row `FOR KEY SHARE` before its entries)
+  is written before the change removes the source's entries, or reads the
+  new lifetime. A transaction the database gives up
   for another (a deadlock, `40P01`, or a serialization failure, `40001`)
   runs again from the start, up to four times in all, and is then
   answered `unavailable`, "Someone else was changing the same things at
@@ -1459,7 +1463,8 @@ server; it is authorized as any run.
 - An entry expires by its source's cache lifetime less a random part of
   up to 5% of it, so the cards of a dashboard computed together do not
   expire together. Changing a source's cache lifetime removes its
-  entries; a source that no longer caches keeps none.
+  entries, with any being written under the old lifetime as it changes;
+  a source that no longer caches keeps none.
 - An entry read in the last tenth of its lifetime (at least 1 second, at
   most 1 minute) is served, and computed again in the background once, by
   the one server that claims the statement; the new result replaces it

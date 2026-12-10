@@ -365,12 +365,15 @@ export async function updateDatasource(
   let lifetimeChanged = false;
   const connectionChanged = await transaction(services.db, async (tx) => {
     // The source first (`holdSource`'s order); no key of it changes, so runs recording
-    // executions on it do not wait.
+    // executions on it do not wait. A change that sets the cache lifetime holds it `for
+    // update`, which a write of a result holds `for key share` (`pipeline/store.ts`): the
+    // write ends before the change removes the results kept under the old lifetime, or reads
+    // the new one, and nothing is kept under a lifetime that has ended.
     const [current] = await tx
       .select()
       .from(dataSources)
       .where(eq(dataSources.id, id))
-      .for("no key update");
+      .for(fields.cacheTtlSeconds !== undefined ? "update" : "no key update");
     if (!current) throw new NoviError("not-found", NOT_FOUND);
     const timeZoneChanged = fields.timeZone !== undefined && fields.timeZone !== current.timeZone;
     lifetimeChanged =
