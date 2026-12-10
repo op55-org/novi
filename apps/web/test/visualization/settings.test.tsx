@@ -129,6 +129,22 @@ describe("the settings panel", () => {
     expect(books.dataset.changed).toBeUndefined();
   });
 
+  it("offers each pair of a number and a value a color, and no name of its own", async () => {
+    renderWithRegistry(<Page result={fixtures.revenueAndCostByMonthAndRegion()} type="bar" />);
+    const user = userEvent.setup();
+    const panel = within(screen.getByTestId("panel"));
+    await user.click(await panel.findByRole("button", { name: "Cost, North" }));
+    const pair = panel.getByRole("button", { name: "Cost, North" }).closest("li");
+    if (!(pair instanceof HTMLElement)) throw new Error("The pair has no entry.");
+    // A pair is named by its number and its value.
+    expect(within(pair).queryByLabelText("Name")).toBeNull();
+    const chosen = within(pair).getAllByRole("radio")[2];
+    if (chosen === undefined) throw new Error("No color to choose.");
+    await user.click(chosen);
+    const saved = stored().seriesSettings as Record<string, { color?: string }>;
+    expect(saved['["sum_cost","North"]']?.color).toMatch(/^#[0-9a-f]{6}$/i);
+  });
+
   it("says nothing can be set while there is no result yet", () => {
     renderWithRegistry(
       <VisualizationSettings result={undefined} type="auto" settings={{}} onChange={() => {}} />,

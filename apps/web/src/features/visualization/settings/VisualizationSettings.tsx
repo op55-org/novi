@@ -354,16 +354,18 @@ function PerSeries({ control, context }: { control: PerSeriesControl; context: P
               swatch={series.color}
               changed={isChanged(context.stored, base)}
             >
-              {control.controls.map((sub) => (
-                <Control
-                  key={sub.key}
-                  control={sub}
-                  path={[...base, sub.key]}
-                  context={context}
-                  placeholder={sub.key === "title" ? series.label : undefined}
-                  current={sub.kind === "color" ? series.color : undefined}
-                />
-              ))}
+              {control.controls
+                .filter((sub) => series.controls === undefined || series.controls.includes(sub.key))
+                .map((sub) => (
+                  <Control
+                    key={sub.key}
+                    control={sub}
+                    path={[...base, sub.key]}
+                    context={context}
+                    placeholder={sub.key === "title" ? series.label : undefined}
+                    current={sub.kind === "color" ? series.color : undefined}
+                  />
+                ))}
             </Entry>
           );
         })}
