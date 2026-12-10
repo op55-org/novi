@@ -260,9 +260,37 @@ A question is shown, and edited, as a sentence of parts:
 - The result is drawn under the sentence and updates as the sentence
   changes. A visualization is suggested from the result; a picker beside
   it offers the others, best fit first.
-- Joins ("with Products"), custom columns, and further stages read as
-  part of the sentence and can be removed there. Adding them, from a
-  "More" menu, is planned.
+- **Add**, at the end, offers every kind of part in one list: filter,
+  summary, grouping, sort, row limit, data from another table, a column
+  of your own, which columns to show, and, once the question is
+  summarized, a filter on the result. Prompts stay where there is room.
+- Under 720 CSS pixels wide or 480 high (a phone, a laptop at 200% zoom)
+  the prompts fold into Add, the sentence is set at title size, and a
+  sentence longer than three lines shows them, fading, with **Show all**.
+- **Data from another table** is a table or a saved question of the same
+  data source. Through a foreign key the pair is the key's and the join
+  is added at once; otherwise a column of each is paired, the second
+  offered by the first's type. Which rows stay is asked in words: "Every
+  row of Orders" (the default), "Only rows that match in both", and
+  "Every row of both" where the engine can. It reads "with Products",
+  "with matching Products", "with all Products". Where a row can match
+  several, one line at the join says sums and counts may count it more
+  than once.
+- **A column of your own** is a name and a formula; it reads ", adding
+  Net". A formula names columns in brackets and calls functions by name:
+  `[Total] - coalesce([Discount], 0)`, `sum([Net]) / count()`. Typing
+  offers the columns and the functions the engine has; once typing
+  stops, each problem is marked where it is and said under the field,
+  with the type the formula gives. The same field writes a summary by
+  formula (Summary, then Formula).
+- **Which columns to show** chooses and orders them; it reads "showing 5
+  columns". All columns adds nothing to the question.
+- **A filter on the result** filters what a summary returns: ", keeping
+  months where Count is more than 10" (the grouping's unit of time, or
+  "rows"). The person never hears of steps.
+- **Saved questions** are offered beside tables wherever data is chosen.
+  One in SQL whose columns are not known until it runs says so, and opens
+  to be run first.
 - **View the SQL** shows what the sentence compiles to. Planned: **Convert
   to SQL** turns the question into a SQL question; that cannot be turned
   back.
