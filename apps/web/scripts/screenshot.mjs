@@ -35,8 +35,8 @@
 //          goto=<path> (opens another page of the app),
 //          fill=<selector>::<text> (replaces what a field holds; \n is a new line),
 //          eval=<javascript> (runs in the page, awaited),
-//          drag-start=<selector> (presses the mouse in it, halfway across and
-//            near its top, and holds), drag-by=<dx>,<dy> (moves the held mouse by that many
+//          drag-start=<selector> (scrolls it into view, presses the mouse in it,
+//            halfway across and near its top, and holds), drag-by=<dx>,<dy> (moves the held mouse by that many
 //            pixels, in steps, so a shot can show a drag under way),
 //          drag-end (lets go),
 //          api-fail=<glob> (requests whose URL matches fail as if the server
@@ -282,7 +282,10 @@ async function runSteps(page, steps, { base, shoot, expected }) {
     else if (name === "element") element = value;
     else if (name === "eval") await page.evaluate(value);
     else if (name === "drag-start") {
-      const box = await page.locator(value).first().boundingBox();
+      // In view first: a press outside the window reaches nothing, and nothing is dragged.
+      const target = page.locator(value).first();
+      await target.scrollIntoViewIfNeeded();
+      const box = await target.boundingBox();
       if (box === null) throw new Error(`${value} is not on the page.`);
       const at = { x: box.x + box.width / 2, y: box.y + Math.min(box.height / 2, 20) };
       await page.mouse.move(at.x, at.y);
