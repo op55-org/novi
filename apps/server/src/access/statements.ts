@@ -1,3 +1,4 @@
+import { QUERY_VERSION } from "@novi/core";
 import { type SQL, sql } from "drizzle-orm";
 import { readsCurrent } from "../db/question-reads.ts";
 
@@ -178,6 +179,17 @@ function ownWork(owner: string | null, q: QuestionColumns): SQL {
     where oc.id = ${q.collectionId} and oc.personal_owner_id = ${owner}::uuid))`;
 }
 
+/**
+ * Whether this release can read a question's query: its document is of
+ * this release's version (`QUERY_VERSION`). One of another version is
+ * read by no one here (a list leaves it out for everyone, and a question
+ * built on it reads nothing), so a list's statement leaves it out rather
+ * than its judge. `query` is the stored document. Never null.
+ */
+export function queryReadable(query: SQL): SQL {
+  return sql`coalesce((${query} ->> 'version') = ${String(QUERY_VERSION)}, false)`;
+}
+
 /** How deep a list follows the questions one is built on; deeper ones are judged after reading. */
 const BUILT_ON_DEPTH = 9;
 
@@ -222,10 +234,11 @@ export function builtOnUnreadStatement(data: DataReach, content: ContentReach): 
     path: sql`xc.path`,
     personalOwnerId: sql`xc.personal_owner_id`,
   });
-  // Unread for anyone: gone, of another source, where the subject may not see it, or
-  // reading what they may not, as its row tells when it tells it.
+  // Unread for anyone: gone, of another source, of a version this release cannot read, where
+  // the subject may not see it, or reading what they may not, as its row tells when it tells it.
   const unread = sql`(x.id is null
     or x.datasource_id is distinct from d.datasource_id
+    or not ${queryReadable(sql`x.query`)}
     or xc.id is null
     or not ${baseSeen}
     or (${readsKnown(x)} and not ${readsAllowed(data, x)}))`;

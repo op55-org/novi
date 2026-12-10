@@ -375,6 +375,20 @@ describe.each(DATABASES)("what a part of a list says, on %s", (database) => {
     await db.execute(sql`update questions
       set reads_basis = jsonb_set(reads_basis, '{generation}', '-5'::jsonb)
       where name like 'e stale key %'`);
+    // Questions on orders, which both may read, saved by a newer release in a document of a
+    // version this one cannot read: no one here may open them, nor one built on them.
+    await copy(world.ids.shared, names("Report e newer", 200), world.ids.ordersQuestion);
+    await copy(box, names("e newer", 200), world.ids.ordersQuestion);
+    await db.execute(sql`update questions set query = jsonb_set(query, '{version}', '2'::jsonb)
+      where name like 'Report e newer %' or name like 'e newer %'`);
+    await db.execute(sql`
+      insert into questions (id, collection_id, name, sort_key, datasource_id, query_type, query,
+        read_tables, built_on, visualization, result_columns, revision, created_at, updated_at)
+      select ${newId()}::uuid, ${box}::uuid, 'Report e on newer', ${nameSortKey("Report e on newer")}, q.datasource_id,
+        'structured', jsonb_build_object('type', 'structured', 'version', 1, 'datasourceId', q.datasource_id,
+          'source', jsonb_build_object('type', 'question', 'questionId', q.id), 'stages', jsonb_build_array('{}'::jsonb)),
+        '[]'::jsonb, array[q.id], q.visualization, '[]'::jsonb, 1, q.created_at, q.updated_at
+      from questions q where q.name = 'e newer 0000'`);
     // Questions built on that one: what they read is hidden too.
     await db.execute(sql`
       insert into questions (id, collection_id, name, sort_key, datasource_id, query_type, query,

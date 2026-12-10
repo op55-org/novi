@@ -3215,18 +3215,25 @@ answered to that).
   of those questions, leaves the row stale until a job works it out again
   (`question-reads`, `content/reads.ts`), queued by the change, and every
   five minutes for any source with a stale row a change did not queue.
-- **A row that does not tell what a question reads** (stale, not written,
-  or a query this release cannot read), or one built on such a question,
-  hides the question from everyone but its own person: who made it, or
-  whose own items hold it. Their list lets it through and judges it after
-  reading, so a stale row never hides a person's own work from them, and
-  never lets anyone else's be read to be left out.
-- **A chain deeper than nine** is the one thing a list's statements let
-  through that the judgment refuses for everyone but administrators (a
-  run follows questions eight deep). Everything the judgment reads of it
-  is within nine steps, where the statements already decided each
-  question visible to the person, so its answer and its work depend on
-  nothing hidden from them.
+- **A row that does not tell what a question reads** (stale, or not
+  written), or one built on such a question, hides the question from
+  everyone but its own person: who made it, or whose own items hold it.
+  Their list lets it through and judges it after reading, so a stale row
+  never hides a person's own work from them, and never lets anyone else's
+  be read to be left out.
+- **A query this release cannot read** (a document of another version,
+  saved by a newer release) is left out by the statement for everyone, as
+  its judgment leaves it out, and so is a question built on one. A
+  document of this version that does not parse is still left out after
+  reading.
+- **A chain deeper than a run follows** (eight questions) is the one thing
+  a list's statements let through that the judgment refuses for everyone
+  but administrators. It is let through only to someone who may see where
+  it is and read every question within nine steps of it; nothing hidden
+  from them beyond those decides it, but the work of judging it is there
+  because the question is, though they may not open it. A run decides
+  depth in the order it follows a question's sources, so a statement
+  cannot yet decide it the same way.
 - **What is not hidden:** the database still finds, and rejects in the
   statement, what matches a search's words and is hidden, and reads every
   row a part's order passes over: at 4,000 questions matching a search's

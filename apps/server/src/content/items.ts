@@ -3,7 +3,7 @@ import { and, desc, eq, isNotNull, isNull, type SQL, sql } from "drizzle-orm";
 import { actionsOf, type ContentFacts, isTrashed } from "../access/actions.ts";
 import { type AccessChecker, contentAllows } from "../access/checker.ts";
 import { canSeeData, queryAccess } from "../access/query-access.ts";
-import { collectionAllows, questionDataAllows } from "../access/statements.ts";
+import { collectionAllows, queryReadable, questionDataAllows } from "../access/statements.ts";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import {
@@ -303,12 +303,13 @@ export async function placeAllows(
 }
 
 /**
- * The condition, decided in a list's statement, that the subject has
- * `need` on what a question reads, as far as its row tells
- * (`access/statements.ts`, `questionDataAllows`).
+ * The condition, decided in a list's statement, that this release can read
+ * a question's query and the subject has `need` on what it reads, as far
+ * as its row tells (`access/statements.ts`, `queryReadable` and
+ * `questionDataAllows`).
  */
 export async function readsAllow(checker: AccessChecker, need: "view" | "query"): Promise<SQL> {
-  return questionDataAllows(
+  const allows = questionDataAllows(
     await checker.dataReach(need),
     await checker.questionsBuiltOnUnread(need),
     checker.person,
@@ -323,6 +324,7 @@ export async function readsAllow(checker: AccessChecker, need: "view" | "query")
       collectionId: sql`${questions.collectionId}`,
     },
   );
+  return sql`(${queryReadable(sql`${questions.query}`)} and ${allows})`;
 }
 
 /** Every collection put in the trash, for a list that leaves out what is in one. */
