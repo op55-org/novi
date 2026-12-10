@@ -5,7 +5,6 @@ import { displayOf, type FieldRule } from "herceg/fields";
 import { createGridModel } from "herceg/grid/model";
 import { createPivotGridModel } from "herceg/grid/pivot";
 import {
-  chartToSVG,
   columnNamed,
   type Drawing,
   gridModelOptions,
