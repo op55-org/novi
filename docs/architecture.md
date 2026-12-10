@@ -558,7 +558,15 @@ bare columns). A group or a sort by such a column is by the column made
 missing where it is not finite, which merges the infinities with the
 missing: no index order or sort key serves it, so SQLite and PostgreSQL
 sort or hash those rows themselves and ClickHouse does not read in its
-sort key's order. Aggregates read the column as stored, so they cost what the
+sort key's order. On three million rows with an index on the double,
+PostgreSQL 17 takes 71 to 74 ms for the first or last 100 rows by it and
+596 ms for its first 100 groups, where the plain statement reads the
+index and takes 0.3 ms; with the double as ClickHouse's sort key, the
+first 100 rows or groups take 3.5 times the plain statement's time, and
+all the groups the same. Planned: a limited sort or grouping by such a
+column reads the finite values in the column's stored order (a range the
+index or sort key serves) and the others apart, and a final step puts
+them together as the rule says. Aggregates read the column as stored, so they cost what the
 plain aggregate does: each is missing over such a value, or the answer
 over the finite values, as the table above says. A hand-written question run on its own returns what the database
 holds, and its driver reports a value that is not finite as missing
