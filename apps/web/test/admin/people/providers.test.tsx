@@ -87,7 +87,7 @@ describe("disconnecting someone from a provider", () => {
     });
     expect(
       within(dialog).getByText(
-        "They are signed out of sessions begun through Okta, and lose the groups and attributes it gave them. Their next sign-in through it is decided as a first one.",
+        "They are signed out of sessions begun through Okta, and lose the groups and attributes it gave them. Their next sign-in through it is treated as their first.",
       ),
     ).toBeTruthy();
     await user.click(within(dialog).getByRole("button", { name: "Disconnect" }));

@@ -147,7 +147,14 @@ export class FakeSignInNovi {
       sessionHours: DEFAULT_SESSION_HOURS,
       revision: 1,
       people: 0,
-      impact: { signedOut: 0, loseWayIn: 0, memberships: 0, groups: [], attributes: 0 },
+      impact: {
+        signedOut: 0,
+        endsYourSession: false,
+        loseWayIn: 0,
+        memberships: 0,
+        groups: [],
+        attributes: 0,
+      },
       strandsAdministrators: { turnOff: false, delete: false },
       ...changes,
     };
@@ -488,7 +495,7 @@ export class FakeSignInNovi {
       const refused = this.refused(provider, "turnOff");
       if (refused) return refused;
       // Its sessions end with it.
-      provider.impact = { ...provider.impact, signedOut: 0 };
+      provider.impact = { ...provider.impact, signedOut: 0, endsYourSession: false };
     }
     provider.enabled = parsed.data.enabled;
     return ok(this.detail(provider));

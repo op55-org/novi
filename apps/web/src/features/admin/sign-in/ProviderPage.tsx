@@ -182,7 +182,11 @@ function impactWords(
   const said: string[] = [];
   if (impact.signedOut > 0) {
     said.push(
-      t("{count} people signed in through it are signed out.", { count: impact.signedOut }),
+      impact.endsYourSession
+        ? t("{count} people signed in through it are signed out, you among them.", {
+            count: impact.signedOut,
+          })
+        : t("{count} people signed in through it are signed out.", { count: impact.signedOut }),
     );
   }
   if (impact.loseWayIn > 0) {

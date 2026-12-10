@@ -2170,12 +2170,13 @@ already open, a password's included, go on until they end.
 | --- | --- |
 | Turning a provider off | The sessions begun through it. |
 | Deleting a provider | Its identities, attempts, and sessions, the memberships it gave (each audited as one removed by hand is), and the attributes it gave. |
-| Disconnecting a person from a provider (their page) | Their identity there, with the memberships, attributes, and sessions it gave them; their next sign-in through it is decided as a first one. Audited. |
+| Disconnecting a person from a provider (their page) | Their identity there, with the memberships, attributes, and sessions it gave them; their next sign-in through it is treated as their first, and the provider's rules of who gets in decide again. Audited. |
 | Mapping nothing to Administrators from a provider | Nothing at once; the Administrators it gave go at each person's next sign-in. |
 
 Each asks first, saying what it does now
-(`GET /api/v1/sign-in-providers/:id/impact`: who is signed out, who has
-no other way in, which memberships and attributes go, and in which
+(`GET /api/v1/sign-in-providers/:id/impact`: who is signed out, the
+administrator asking included when their session began through it, who
+has no other way in, which memberships and attributes go, and in which
 groups). Each is **refused when it would leave no active administrator
 who can sign in**, under the lock every change that can remove an
 administrator takes. An administrator counts when they are active, in

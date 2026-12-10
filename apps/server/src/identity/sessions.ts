@@ -139,6 +139,19 @@ export async function countProviderSessions(
   return row?.count ?? 0;
 }
 
+/** Whether a session was begun through a provider. */
+export async function isProviderSession(
+  executor: Executor,
+  providerId: string,
+  sessionId: string,
+): Promise<boolean> {
+  const [row] = await executor
+    .select({ id: sessions.id })
+    .from(sessions)
+    .where(and(eq(sessions.id, sessionId), eq(sessions.method, providerId)));
+  return row !== undefined;
+}
+
 /**
  * Shortens the sessions begun through a provider to end at most
  * `lifetimeMs` after they began: a provider's lifetime lowered applies to

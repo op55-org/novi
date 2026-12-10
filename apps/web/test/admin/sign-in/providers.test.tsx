@@ -246,7 +246,14 @@ describe("a provider's page", () => {
     const api = new FakeSignInNovi();
     const okta = api.addProvider({
       name: "Okta",
-      impact: { signedOut: 3, loseWayIn: 2, memberships: 0, groups: [], attributes: 0 },
+      impact: {
+        signedOut: 3,
+        endsYourSession: false,
+        loseWayIn: 2,
+        memberships: 0,
+        groups: [],
+        attributes: 0,
+      },
     });
     openApp(`/admin/sign-in/${okta.id}`, api);
     await user.click(await screen.findByRole("button", { name: "Turn on" }));
@@ -284,7 +291,7 @@ describe("a provider's page", () => {
     expect(api.callsTo("PUT", /\/enabled$/)).toHaveLength(0);
   });
 
-  it("asks before deleting, saying what goes with it", async () => {
+  it("asks before deleting, saying what goes with it, the administrator's own session included", async () => {
     const user = userEvent.setup();
     const api = new FakeSignInNovi();
     const okta = api.addProvider({
@@ -292,6 +299,7 @@ describe("a provider's page", () => {
       people: 3,
       impact: {
         signedOut: 1,
+        endsYourSession: true,
         loseWayIn: 3,
         memberships: 4,
         groups: [
@@ -307,7 +315,7 @@ describe("a provider's page", () => {
     const dialog = await screen.findByRole("alertdialog", { name: "Delete Okta?" });
     expect(
       await within(dialog).findByText(
-        "The person signed in through it is signed out. 3 people have no other way to sign in. 4 memberships it gave end, in Sales, Support. 2 attributes it gave are removed. This cannot be undone.",
+        "You are signed in through it, so you are signed out. 3 people have no other way to sign in. 4 memberships it gave end, in Sales, Support. 2 attributes it gave are removed. This cannot be undone.",
       ),
     ).toBeTruthy();
     await user.click(within(dialog).getByRole("button", { name: "Delete provider" }));

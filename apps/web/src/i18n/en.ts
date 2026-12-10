@@ -57,6 +57,10 @@ export const en: Catalog = {
     one: "The person signed in through it is signed out.",
     other: "{count} people signed in through it are signed out.",
   },
+  "{count} people signed in through it are signed out, you among them.": {
+    one: "You are signed in through it, so you are signed out.",
+    other: "{count} people signed in through it are signed out, you among them.",
+  },
   "{count} people have no other way to sign in.": {
     one: "One person has no other way to sign in.",
     other: "{count} people have no other way to sign in.",

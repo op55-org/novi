@@ -215,7 +215,7 @@ function useDisconnect(person: UserDetail) {
         provider: chosen.providerName,
       })}
       description={t(
-        "They are signed out of sessions begun through {provider}, and lose the groups and attributes it gave them. Their next sign-in through it is decided as a first one.",
+        "They are signed out of sessions begun through {provider}, and lose the groups and attributes it gave them. Their next sign-in through it is treated as their first.",
         { provider: chosen.providerName },
       )}
       confirmLabel={t("Disconnect")}

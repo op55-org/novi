@@ -34,7 +34,12 @@ import { readSignInRequired } from "../services/settings.ts";
 import type { Actor, Services } from "../services.ts";
 import { administratorsWhoCanSignIn, assertAdministratorRemains } from "./administrators.ts";
 import type { RedirectProvider, RedirectProviderConfig } from "./providers.ts";
-import { capProviderSessions, countProviderSessions, endProviderSessions } from "./sessions.ts";
+import {
+  capProviderSessions,
+  countProviderSessions,
+  endProviderSessions,
+  isProviderSession,
+} from "./sessions.ts";
 
 /**
  * Sign-in providers that redirect, for administrators: their rows, their
@@ -632,8 +637,15 @@ export async function deleteProvider(services: Services, actor: Actor, id: strin
   });
 }
 
-/** What turning a provider off or deleting it would do now, for its confirmation. */
-export async function providerImpact(services: Services, id: string): Promise<ProviderImpact> {
+/**
+ * What turning a provider off or deleting it would do now, for its
+ * confirmation. `sessionId` is the asking administrator's session, if any.
+ */
+export async function providerImpact(
+  services: Services,
+  id: string,
+  sessionId: string | null,
+): Promise<ProviderImpact> {
   return services.db.transaction(
     async (tx) => {
       const current = await loadProvider(tx, id);
@@ -673,6 +685,7 @@ export async function providerImpact(services: Services, id: string): Promise<Pr
         last ? "required" : (await strands(memberships)) ? "last-administrator" : null;
       return {
         signedOut: await countProviderSessions(tx, id),
+        endsYourSession: sessionId !== null && (await isProviderSession(tx, id, sessionId)),
         loseWayIn: lose?.count ?? 0,
         memberships: given.reduce((sum, group) => sum + group.count, 0),
         groups: given.map((group) => ({ id: group.id, name: group.name })),

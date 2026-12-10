@@ -156,6 +156,8 @@ describe("the last administrator who can sign in", () => {
       });
       expect(impact.refused.delete).toBe("required");
       expect(impact.loseWayIn).toBe(1);
+      // Ada asks from the session she began through it, which either would end.
+      expect(impact.endsYourSession).toBe(true);
     } finally {
       await world.stop();
     }
@@ -213,9 +215,10 @@ describe("sessions and identities end with what granted them", () => {
         person("cy-1", { email: "cy@example.com", email_verified: true }),
       );
       const id = world.provider.id;
-      expect(
-        (await world.admin.ok(signInProviderRoutes.impact, { params: { id } })).signedOut,
-      ).toBe(1);
+      expect(await world.admin.ok(signInProviderRoutes.impact, { params: { id } })).toMatchObject({
+        signedOut: 1,
+        endsYourSession: false,
+      });
       await world.admin.ok(signInProviderRoutes.setEnabled, {
         params: { id },
         body: { enabled: false },

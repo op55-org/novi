@@ -480,6 +480,8 @@ export type ProviderRefusal = z.infer<typeof providerRefusalSchema>;
 export const providerImpactSchema = z.strictObject({
   /** People with a session begun through it, which either ends. */
   signedOut: z.number().int().min(0),
+  /** Whether the session asking is one of them: confirming signs the administrator out too. */
+  endsYourSession: z.boolean(),
   /** People with an identity there and no other way in: no password they may use, no other enabled provider. */
   loseWayIn: z.number().int().min(0),
   /** Memberships it gave, which deleting it removes, and the groups they are in. */

@@ -45,8 +45,8 @@ export function registerProviderRoutes(router: Router, services: Services): void
   router.route(signInProviderRoutes.update, async ({ params, body, actor }) =>
     updateProvider(services, actor, params.id, body),
   );
-  router.route(signInProviderRoutes.impact, async ({ params }) =>
-    providerImpact(services, params.id),
+  router.route(signInProviderRoutes.impact, async ({ params, subject }) =>
+    providerImpact(services, params.id, subject.type === "user" ? subject.sessionId : null),
   );
   router.route(signInProviderRoutes.setEnabled, async ({ params, body, actor }) =>
     setProviderEnabled(services, actor, params.id, body.enabled),

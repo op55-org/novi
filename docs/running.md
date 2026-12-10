@@ -614,10 +614,11 @@ Signing out of Novi does not sign anyone out of the provider.
 - **Turning a provider off** signs out everyone who signed in through it.
   **Deleting** it does too, and removes their identities there and the
   groups and attributes it gave. Each says first how many people that
-  touches and which groups.
+  touches and which groups, and whether it signs you out too.
 - **Disconnect from** a provider, on a person's page, undoes a wrong
   join: their identity there goes, with what it gave them, and their next
-  sign-in through it is decided as a first one.
+  sign-in through it is treated as their first: the provider's rules of who
+  gets in decide again.
 - Novi refuses any of these that would leave no administrator who can
   sign in, and says what to do first.
 - A provider's **issuer and client ID** do not change while anyone signs
