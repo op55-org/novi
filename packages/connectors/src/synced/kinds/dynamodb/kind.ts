@@ -18,7 +18,9 @@ import {
   type AwsPlace,
   awsError,
   credentialsFor,
+  domainOf,
   dynamoClient,
+  isDynamoEndpoint,
   REGION,
   ROLE_ARN,
   regionEndpoint,
@@ -41,6 +43,11 @@ import { BYTES_PER_UNIT, planScan, type ScanOptions, scanTable } from "./scan.ts
 export interface DynamoDbOptions {
   /** Where STS is asked for a role's credentials; the region's. A test points it at a stand-in. */
   stsEndpoint?: string | undefined;
+  /**
+   * Where DynamoDB is for a source whose form sets no endpoint, in place of
+   * the region's own. A test points it at a stand-in; no form reaches it.
+   */
+  dynamoEndpoint?: string | undefined;
   /** The clock, in epoch milliseconds. */
   now?: (() => number) | undefined;
   /** Waiting, for tests. */
@@ -238,7 +245,8 @@ function endpointOf(value: unknown): URL | null {
   return url;
 }
 
-function settings(config: FormValue): Settings {
+/** A form's value, read and checked; `dynamoEndpoint` stands for the region's endpoint (`DynamoDbOptions`). */
+function settings(config: FormValue, dynamoEndpoint?: string): Settings {
   const region = text(config.region);
   if (!REGION.test(region)) {
     throw invalid("Write the region as AWS names it, such as eu-west-1.", "region");
@@ -301,10 +309,29 @@ function settings(config: FormValue): Settings {
       throw invalid(`${table} is split twice. Split it by one attribute.`, "splits");
     splits.set(table, attribute);
   }
+  const set = endpointOf(config.endpoint);
+  const endpoint =
+    set ?? (dynamoEndpoint === undefined ? regionEndpoint(region) : new URL(dynamoEndpoint));
+  if (endpoint === null) {
+    throw invalid(
+      `Novi knows DynamoDB's address in AWS's commercial, GovCloud, and China regions. For ${region}, set the endpoint, under Advanced options.`,
+      "region",
+    );
+  }
+  // The server's role signs for its own account: its requests and session token go to AWS alone.
+  if (signIn.kind === "server" && set !== null && !isDynamoEndpoint(set, region)) {
+    const domain = domainOf(region);
+    throw invalid(
+      domain === null
+        ? `With this server's AWS role, Novi sends requests only to DynamoDB's own endpoints, and knows none in ${region}. Sign in with an access key.`
+        : `With this server's AWS role, the endpoint must be DynamoDB's own in ${region}: https://dynamodb.${region}.${domain}, its FIPS endpoint, an account endpoint, or a VPC endpoint of DynamoDB. Leave it empty for the region's.`,
+      "endpoint",
+    );
+  }
   const ceiling = typeof config.readCeiling === "number" ? Math.round(config.readCeiling) : null;
   return {
     region,
-    endpoint: endpointOf(config.endpoint) ?? regionEndpoint(region),
+    endpoint,
     signIn,
     chosen,
     splits,
@@ -599,7 +626,7 @@ export function amazonDynamoDb(options: DynamoDbOptions = {}): SyncedKind {
       };
     },
     async connect(config, context: SyncedContext) {
-      const read = settings(config);
+      const read = settings(config, options.dynamoEndpoint);
       // The connection's own signal: a call that gives none is stopped when the connection closes.
       const closing = new AbortController();
       const credentials = credentialsFor(read, context, closing.signal, {

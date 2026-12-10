@@ -146,7 +146,7 @@ async function runServer(
   if (config.syncServerCredentials) {
     // Said at every start: whoever may add a data source reads what the server's own role can.
     logger.warn(
-      "NOVI_SYNC_SERVER_CREDENTIALS lets synced sources sign in as this server: anyone who may add a data source can read whatever the server's cloud role or environment's credentials can.",
+      "NOVI_SYNC_SERVER_CREDENTIALS lets synced sources sign in as this server: anyone who may add a data source can read whatever the server's cloud role or environment's credentials can, and the AWS SDK finds those credentials its own way, outside Novi's host rules.",
     );
   }
   let signals: Signals | null = null;

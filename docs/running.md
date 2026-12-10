@@ -182,7 +182,7 @@ as it was given, never the address a name resolved to.
 | Setting | Effect |
 | --- | --- |
 | `NOVI_SYNC_LOOPBACK_HTTP` | Places on this machine a synced source's service may be at, reached there over plain `http` too: `127.0.0.1:3241`, `localhost:8080`, `[::1]:9000`, separated by commas. It is for trying Novi against a stand-in for the service, never for use: the server warns at every start that it is set, and a synced source's form says which places it opens. Unset, it opens none. |
-| `NOVI_SYNC_SERVER_CREDENTIALS` | `true` lets a synced source sign in as the server itself: with the cloud role it runs under (an EC2 instance profile, an ECS task role, a web identity) or the credentials in its environment, chosen in the source's form ("This server's AWS role"). Anyone who may add a data source can then read whatever those credentials can, so the server warns at every start that it is set. Only the SDK's credential chain reaches the metadata service for it; nothing a form holds does. Unset, a form that chooses it is refused. |
+| `NOVI_SYNC_SERVER_CREDENTIALS` | `true` lets a synced source sign in as the server itself: with the cloud role it runs under (an EC2 instance profile, an ECS task role, a web identity) or the credentials in its environment, chosen in the source's form ("This server's AWS role"). Anyone who may add a data source can then read whatever those credentials can, so the server warns at every start that it is set. The AWS SDK finds those credentials its own way, outside the host rules above: it reaches the instance metadata service, the container credentials address, or STS for a web identity, as the server's environment says ([Amazon DynamoDB](#amazon-dynamodb)); nothing a form holds reaches them. Unset, a form that chooses it is refused. |
 
 - Give each data source a database user that can only read.
 - Set `NOVI_ALLOWED_HOSTS` to the databases people analyze. Left empty, it
@@ -930,7 +930,7 @@ its last sync, and every answer says so.
 
 | Setting | Default | Means |
 | --- | --- | --- |
-| Region | | The tables' region: `eu-west-1`. |
+| Region | | The tables' region: `eu-west-1`. Novi knows DynamoDB's address in AWS's commercial, GovCloud, and China regions; in another partition (`us-iso-east-1`), set the endpoint. |
 | Sign in with | Access key | Or this server's AWS role, when the operator allows it (below). |
 | Access key ID, Secret access key | | An IAM user's, with the policy below and nothing more. |
 | Role to assume | | With the server's role: optionally, a role (`arn:aws:iam::123456789012:role/novi-reader`) that Novi assumes through STS, to read as that role. |
@@ -938,7 +938,7 @@ its last sync, and every answer says so.
 | Tables | Every table in the region | Or chosen tables, typed one per line as DynamoDB names them. At most 500. Testing the connection (and so connecting, or saving a change) refuses a name DynamoDB cannot describe, beside the field. |
 | Split tables | | A table and the attribute that tells its kinds of item apart, one per line: `AppData: type` (below). |
 | Read units a second (advanced) | Automatic | The most a sync reads each second: a fifth of a provisioned table's read capacity, at most 100; 100 for an on-demand table. At most 40,000. |
-| Endpoint (advanced) | The region's | Only for a VPC endpoint, or DynamoDB Local. It is held to the same host rules as any other. |
+| Endpoint (advanced) | The region's | Only for a VPC endpoint, or DynamoDB Local. It is held to the same host rules as any other. With the server's role, it must be DynamoDB's own in the region (below). |
 | Sync (advanced) | Every hour | At most every 15 minutes. |
 | Largest copy (GB) (advanced) | 20 | A sync whose copy would grow past it stops, saying so; the copy before is kept. |
 
@@ -972,13 +972,36 @@ for an hour, asking again five minutes before they expire.
 
 **The server's own role.** With `NOVI_SYNC_SERVER_CREDENTIALS=true`
 ([Who may reach what](#who-may-reach-what)), a source may sign in as the
-server: with the role it runs under or the credentials in its
-environment, as the AWS SDK finds them, and through it any role it may
-assume. Whoever may add a data source can then read whatever those roles
-can read, so leave it off unless they may read only what everyone adding
-sources may. Off, a form that
-chooses it is refused. An access key left empty never falls back to the
-server's credentials.
+server, and through it as any role it may assume. Whoever may add a data
+source can then read whatever those roles can read, so leave it off
+unless they may read only what everyone adding sources may. Off, a form
+that chooses it is refused. An access key left empty never falls back to
+the server's credentials.
+
+- *Where the credentials come from.* The AWS SDK looks, in order, for
+  keys in the server's environment (`AWS_ACCESS_KEY_ID`), a web identity
+  token (`AWS_WEB_IDENTITY_TOKEN_FILE` with `AWS_ROLE_ARN`, a pod's or a
+  task's role), the container credentials address (ECS, EKS Pod
+  Identity), and the instance metadata service (unless
+  `AWS_EC2_METADATA_DISABLED`). It finds them its own way, outside
+  Novi's host rules: it asks STS for a web identity, and reaches the
+  container's address or the metadata service at the address the
+  environment gives (`AWS_EC2_METADATA_SERVICE_ENDPOINT`, or the
+  profile's `ec2_metadata_service_endpoint`).
+- *No profile is used.* Novi does not take credentials from `~/.aws`:
+  no `credential_process` program runs, and no SSO session, profile
+  role, or keys in the credentials file are used. Only the metadata
+  service's own settings are read from the profile.
+- *Only to DynamoDB.* With the server's role, the endpoint is empty (the
+  region's) or DynamoDB's own in the region, in a form AWS documents:
+  `https://dynamodb.<region>.amazonaws.com` (`amazonaws.com.cn` in
+  China), its FIPS endpoint (`dynamodb-fips.<region>`), an account's
+  (`<account>.ddb.<region>`), or a VPC endpoint of DynamoDB
+  (`vpce-<id>.dynamodb.<region>.vpce.amazonaws.com`, regional or zonal),
+  over `https` on its own port. Any other is refused on the endpoint's
+  field, so the role's signed requests and session token go to AWS
+  alone. In a partition whose endpoints Novi does not know, sign in with
+  an access key.
 
 **Who sees what.** Novi reads every item of every table read, and
 everyone Novi lets see this data source sees all of it. IAM's
@@ -1056,6 +1079,15 @@ assume a role, over HTTPS; add them to `NOVI_ALLOWED_HOSTS` where the
 operator limits hosts. A VPC endpoint is a private address, so it must
 be named there too. Only the SDK's credential chain reaches the
 metadata service, and only with the server's own role.
+
+**The server's AWS settings do not change Novi's requests.** The region,
+the endpoint, the credentials, retries, the signing, and the user agent
+come from the source's form and Novi alone: whatever the server's
+environment or `~/.aws` set (`AWS_REGION`, `AWS_ENDPOINT_URL`,
+`AWS_PROFILE`, `AWS_SDK_UA_APP_ID`, `AWS_MAX_ATTEMPTS`,
+`auth_scheme_preference`, FIPS or dual-stack endpoints, a Lambda trace
+id, and the rest), a request is the same, header for header. With an
+access key, no file of `~/.aws` is opened.
 
 **Memory.** A sync holds at most a page of each segment (DynamoDB's
 pages are at most 1 MB), and its copy's writer uses at most 64 MB, more
