@@ -74,7 +74,8 @@ export function copyNames(
     group.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
     group.forEach((name, index) => {
       const clean = allowedName(name);
-      let chosen = index === 0 && !used.has(folded) ? clean : withSuffix(clean, `_${hash(name, 6)}`);
+      let chosen =
+        index === 0 && !used.has(folded) ? clean : withSuffix(clean, `_${hash(name, 6)}`);
       // A suffix that meets another name still: longer hashes until it does not.
       for (let length = 10; used.has(chosen.toLowerCase()) && length <= 64; length += 4) {
         chosen = withSuffix(clean, `_${hash(name, length)}`);

@@ -1,14 +1,5 @@
 import { randomBytes } from "node:crypto";
-import {
-  mkdir,
-  readdir,
-  readFile,
-  rename,
-  rm,
-  stat,
-  statfs,
-  writeFile,
-} from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, stat, statfs, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   isOtherWorkingCopy,
@@ -522,10 +513,10 @@ async function syncHeld(
             .update(dataSources)
             .set({ syncProgress: progressOf(latest, "time-limit") })
             .where(eq(dataSources.id, datasourceId));
-          return current.stopJobId;
+          return { stopJobId: current.stopJobId };
         });
         if (state === null) stop.abort(lostClaim());
-        else if (state === options.jobId) stop.abort();
+        else if (state.stopJobId === options.jobId) stop.abort();
       })
       .catch(() => undefined);
   }, PROGRESS_EVERY_MS);
@@ -546,7 +537,9 @@ async function syncHeld(
   try {
     connection = await kind.connect(
       config,
-      services.connections.service({ onRequest: () => counted({ rows: copy.rows, requests: ++requests }) }),
+      services.connections.service({
+        onRequest: () => counted({ rows: copy.rows, requests: ++requests }),
+      }),
     );
   } catch (error) {
     await closeAll();
@@ -567,6 +560,8 @@ async function syncHeld(
   } catch (error) {
     await closeAll();
     await connection.close().catch(() => undefined);
+    // A sync that lost its claim stops however its pull ended, and records nothing.
+    if (stop.signal.aborted && stop.signal.reason === lostReason) return lost(run);
     throw new SyncFailure({ error, discard: discards(error) });
   }
   await unwatch();
@@ -591,13 +586,17 @@ async function syncHeld(
     copy.close();
     // A pass that wrote nothing and ended no pull, for no reason but its time: the round is stuck.
     if (end.stoppedBy === "time-limit" && end.batches === 0 && end.pullsEnded === 0) {
-      return endRound(run, { ...ours, requests: ours.requests + requests }, row.asOf, "no-progress", requests);
+      return endRound(
+        run,
+        { ...ours, requests: ours.requests + requests },
+        row.asOf,
+        "no-progress",
+        requests,
+      );
     }
     const requested = end.stoppedBy === "stopped" && stop.signal.aborted;
     const waitUntil =
-      end.stoppedBy === "throttled"
-        ? new Date(now.getTime() + (end.retryAfterMs ?? 60_000))
-        : null;
+      end.stoppedBy === "throttled" ? new Date(now.getTime() + (end.retryAfterMs ?? 60_000)) : null;
     const recorded = await held(services, datasourceId, claim, async (tx) => {
       await tx
         .update(syncedCopies)
@@ -922,7 +921,9 @@ async function fail(run: Run, rows: number, requests: number, failure: Failure):
   const { error } = failure;
   const now = services.clock.now();
   const message = withoutSecrets(
-    isNoviError(error) ? error.message : "The sync failed unexpectedly; the server log has details.",
+    isNoviError(error)
+      ? error.message
+      : "The sync failed unexpectedly; the server log has details.",
     run.secrets,
   );
   if (!isNoviError(error)) {
@@ -968,9 +969,7 @@ async function fail(run: Run, rows: number, requests: number, failure: Failure):
   if (discarded !== null) await removeCopy(folder, discarded).catch(() => undefined);
   if (!isNoviError(error)) return error;
   // What is thrown says what was recorded, never a secret.
-  return message === error.message
-    ? error
-    : new NoviError(error.code, message, { cause: error });
+  return message === error.message ? error : new NoviError(error.code, message, { cause: error });
 }
 
 /**

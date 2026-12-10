@@ -53,7 +53,10 @@ export const MAX_SERVICE_TEXT = 1000;
  * controls) and at most `MAX_SERVICE_TEXT` characters. Used wherever a
  * sync's or a test's words are stored or answered, whatever the kind.
  */
-export function withoutSecrets(text: string, secrets: readonly (string | null | undefined)[]): string {
+export function withoutSecrets(
+  text: string,
+  secrets: readonly (string | null | undefined)[],
+): string {
   let out = text;
   // Longest first, so a secret that holds another is taken out whole.
   const known = secrets
@@ -62,10 +65,15 @@ export function withoutSecrets(text: string, secrets: readonly (string | null | 
   for (const secret of known) {
     out = out.split(secret).join("[hidden]");
     // As a service may echo it: encoded for a URL, or in Basic authentication's base64.
-    for (const form of [encodeURIComponent(secret), Buffer.from(`:${secret}`, "utf8").toString("base64")]) {
+    for (const form of [
+      encodeURIComponent(secret),
+      Buffer.from(`:${secret}`, "utf8").toString("base64"),
+    ]) {
       if (form !== secret && form.length >= 4) out = out.split(form).join("[hidden]");
     }
   }
   const chars = Array.from(out);
-  return chars.length <= MAX_SERVICE_TEXT ? out : `${chars.slice(0, MAX_SERVICE_TEXT - 1).join("")}…`;
+  return chars.length <= MAX_SERVICE_TEXT
+    ? out
+    : `${chars.slice(0, MAX_SERVICE_TEXT - 1).join("")}…`;
 }

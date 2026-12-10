@@ -212,7 +212,7 @@ describe("a synced source", () => {
     const early = await runError(admin, runRoutes.adHoc, {
       body: { query: native(id, "SELECT * FROM entries") },
     });
-    expect(early.message).toContain("has not finished its first sync");
+    expect(early.message).toContain("making this data source's copy");
 
     const syncedAt = server.clock.now();
     await runJobs();

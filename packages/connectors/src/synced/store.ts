@@ -481,10 +481,11 @@ function inCopy(
             ? {
                 lookup: {
                   via: col(column.lookup.via),
-                  column: columnsOf(
-                    (declared.relations ?? []).find((each) => each.column === column.lookup?.via)
-                      ?.table ?? "",
-                  ).get(column.lookup.column) ?? column.lookup.column,
+                  column:
+                    columnsOf(
+                      (declared.relations ?? []).find((each) => each.column === column.lookup?.via)
+                        ?.table ?? "",
+                    ).get(column.lookup.column) ?? column.lookup.column,
                 },
               }
             : {}),
@@ -959,7 +960,12 @@ export class WorkingCopy {
     );
     for (const raw of given) {
       const index = byGiven.get(raw.name);
-      const column = named(raw, index === undefined ? (fresh.get(raw.name) ?? raw.name) : (list[index] as SyncedColumn).name);
+      const column = named(
+        raw,
+        index === undefined
+          ? (fresh.get(raw.name) ?? raw.name)
+          : (list[index] as SyncedColumn).name,
+      );
       if (index !== undefined && sameType(list[index] as SyncedColumn, column)) continue;
       for (const target of targets) {
         await this.#run(
@@ -1040,7 +1046,8 @@ export class WorkingCopy {
     }
     checkPlace(given, batch.resume, "resume");
     const values =
-      batch.rows.length * Math.max(1, pulledColumns(state.table).length + (batch.columns?.length ?? 0)) +
+      batch.rows.length *
+        Math.max(1, pulledColumns(state.table).length + (batch.columns?.length ?? 0)) +
       ((batch.deletes?.length ?? 0) + (batch.keys?.length ?? 0)) * state.table.key.length;
     if (values > MAX_BATCH_VALUES) {
       throw new NoviError(

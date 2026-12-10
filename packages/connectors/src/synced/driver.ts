@@ -85,7 +85,7 @@ export function syncedDriver(kind: SyncedKind): Driver {
 const notYet = () =>
   new NoviError(
     "datasource-unavailable",
-    "This data source has not finished its first sync yet. Its questions run once it has.",
+    "Novi is making this data source's copy from its service. Its questions run once the copy is made.",
   );
 
 class SyncedSource implements Connection {

@@ -100,7 +100,10 @@ function checkInterval(engine: EngineDefinition | undefined, minutes: number | u
 }
 
 /** Refuses a largest copy for a database, which keeps no copy. */
-function checkCopyLimit(engine: EngineDefinition | undefined, limit: number | null | undefined): void {
+function checkCopyLimit(
+  engine: EngineDefinition | undefined,
+  limit: number | null | undefined,
+): void {
   if (limit === undefined || limit === null || engine?.synced !== undefined) return;
   throw new NoviError(
     "invalid-request",
