@@ -83,6 +83,22 @@ export interface Engine {
   declaresKeys?: boolean;
   /** Columns of `types_demo` the engine has no type for, left out of its fixture. */
   lacks?: readonly string[];
+  /**
+   * A statement that returns the rows of `types_demo`, run in its place
+   * where the engine's tables cannot hold its types but its SQL can make
+   * them (InfluxDB's tables hold no dates, decimals, binary values, or
+   * JSON). Absent: `SELECT * FROM types_demo ORDER BY id`.
+   */
+  typesDemo?: string;
+  /**
+   * Checks the listing of the fixture's tables where its tables cannot
+   * have the fixture's shape (InfluxDB's: every table has a `time`, and
+   * there are no views, keys, decimals, or columns that cannot be
+   * missing). The suite's checks of what every listing must be (schemas
+   * together, keys of known columns, no foreign keys where the engine has
+   * none, no system catalogs) still run.
+   */
+  listing?: (tables: readonly IntrospectedTable[]) => void;
   /** Settings that fail, with the error code and words the message must hold. */
   failures: {
     name: string;
@@ -302,6 +318,46 @@ export function checkCapabilities(driver: Driver): void {
   }
 }
 
+/** The listing of the fixture's tables as the fixture describes them (`Engine.listing`). */
+function fixtureListing(engine: Engine, tables: readonly IntrospectedTable[]): void {
+  const byName = new Map(tables.map((table) => [table.name, table]));
+  const customers = byName.get("customers");
+  const orders = byName.get("orders");
+  const view = byName.get("big_orders");
+  expect(customers?.schema).toBe(engine.schema);
+  expect(customers?.kind).toBe("table");
+  expect(view?.kind).toBe("view");
+  expect(customers?.columns.map((column) => column.name)).toEqual(["id", "name"]);
+  expect(customers?.columns[0]).toMatchObject({ baseType: "integer", position: 0 });
+  expect(customers?.columns[1]).toMatchObject({
+    primaryKey: false,
+    declaredPrimaryKey: false,
+    nullable: false,
+    baseType: "string",
+  });
+  // `id` is the key: enforced where the engine has unique keys, else what it sorts by.
+  const id = customers?.columns[0];
+  expect(id?.primaryKey === true || customers?.sortKey[0] === "id").toBe(true);
+  if (id?.primaryKey !== true) {
+    expect(id?.declaredPrimaryKey).toBe(engine.declaresKeys === true);
+  }
+  const created = orders?.columns.find((column) => column.name === "created_at");
+  expect(created?.baseType).toBe("datetime");
+  expect(created?.temporalStorage).toBe(engine.createdAt);
+  const total = orders?.columns.find((column) => column.name === "total");
+  expect(total?.baseType).toBe("decimal");
+  if (engine.comments) {
+    expect(customers?.description).toBe("People who buy");
+    expect(customers?.columns[1]?.description).toBe("Full name");
+  }
+  expect(view?.columns.map((column) => column.name)).toEqual([
+    "id",
+    "customer_id",
+    "total",
+    "created_at",
+  ]);
+}
+
 export function describeConformance(name: string, start: () => Promise<Engine>): void {
   describe(`${name} conformance`, { timeout: 60_000 }, () => {
     let engine: Engine;
@@ -333,7 +389,10 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
     });
 
     it("hands over every base type, and nulls, alike", async () => {
-      const handle = await run(connection, "SELECT * FROM types_demo ORDER BY id");
+      const handle = await run(
+        connection,
+        engine.typesDemo ?? "SELECT * FROM types_demo ORDER BY id",
+      );
       const result = await rowsOf(handle, NY);
       expect(result.rowCount).toBe(2);
       const column = (columnName: string) => {
@@ -384,7 +443,10 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
         context.skip();
         return;
       }
-      const handle = await run(connection, "SELECT * FROM types_demo ORDER BY id");
+      const handle = await run(
+        connection,
+        engine.typesDemo ?? "SELECT * FROM types_demo ORDER BY id",
+      );
       const index = handle.columns.findIndex((column) => column.name === "bytes");
       const values: DriverValue[] = [];
       for await (const batch of handle.batches) {
@@ -508,27 +570,6 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
           again: false,
         });
       });
-      const byName = new Map(tables.map((table) => [table.name, table]));
-      const customers = byName.get("customers");
-      const orders = byName.get("orders");
-      const view = byName.get("big_orders");
-      expect(customers?.schema).toBe(engine.schema);
-      expect(customers?.kind).toBe("table");
-      expect(view?.kind).toBe("view");
-      expect(customers?.columns.map((column) => column.name)).toEqual(["id", "name"]);
-      expect(customers?.columns[0]).toMatchObject({ baseType: "integer", position: 0 });
-      expect(customers?.columns[1]).toMatchObject({
-        primaryKey: false,
-        declaredPrimaryKey: false,
-        nullable: false,
-        baseType: "string",
-      });
-      // `id` is the key: enforced where the engine has unique keys, else what it sorts by.
-      const id = customers?.columns[0];
-      expect(id?.primaryKey === true || customers?.sortKey[0] === "id").toBe(true);
-      if (id?.primaryKey !== true) {
-        expect(id?.declaredPrimaryKey).toBe(engine.declaresKeys === true);
-      }
       for (const table of tables) {
         expect(Array.isArray(table.partitionKey) && Array.isArray(table.sortKey)).toBe(true);
         const names = new Set(table.columns.map((column) => column.name));
@@ -539,6 +580,7 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
         }
       }
       if (engine.driver.capabilities.foreignKeys) {
+        const orders = tables.find((table) => table.name === "orders");
         expect(orders?.foreignKeys).toEqual([
           {
             column: "customer_id",
@@ -549,21 +591,8 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
       } else {
         expect(tables.flatMap((table) => table.foreignKeys)).toEqual([]);
       }
-      const created = orders?.columns.find((column) => column.name === "created_at");
-      expect(created?.baseType).toBe("datetime");
-      expect(created?.temporalStorage).toBe(engine.createdAt);
-      const total = orders?.columns.find((column) => column.name === "total");
-      expect(total?.baseType).toBe("decimal");
-      if (engine.comments) {
-        expect(customers?.description).toBe("People who buy");
-        expect(customers?.columns[1]?.description).toBe("Full name");
-      }
-      expect(view?.columns.map((column) => column.name)).toEqual([
-        "id",
-        "customer_id",
-        "total",
-        "created_at",
-      ]);
+      if (engine.listing !== undefined) engine.listing(tables);
+      else fixtureListing(engine, tables);
       // System catalogs are left out.
       expect(
         tables.every(

@@ -44,9 +44,10 @@ import type {
  *   caller is answered as soon as it cancels; every stop the driver sends
  *   the engine is handed to `RunOptions.lingering`, which settles once the
  *   engine confirmed the statement ended or a stated bound passed, and says
- *   which (`StopOutcome`). The request that stops a statement has capacity
- *   of its own, apart from the connections statements hold, and a fixed
- *   size.
+ *   which (`StopOutcome`): the engine's own time limit for the statement,
+ *   or, for an engine that has none, the run's own with its margin. The
+ *   request that stops a statement has capacity of its own, apart from the
+ *   connections statements hold, and a fixed size.
  * - **What a run may still read bounds what the driver holds.** A driver
  *   holds at most the batch it builds (`BATCH_BYTES`), plus what the run
  *   may still read (`RunOptions.maxBytes`), plus `READ_SLACK`, plus a
@@ -94,7 +95,11 @@ export type Cancellation = "confirmed" | "disconnect" | "abandon";
  * tell: confirmed (the engine said it ended, or nothing of it was running),
  * or not, with why in words for an administrator (the request to stop it
  * failed, or went unanswered and the engine's own time limit for the
- * statement was waited out).
+ * statement was waited out). An engine with no time limit of its own
+ * (`limits.time` false) that cannot confirm a stop settles it, not
+ * confirmed, once the run's own time limit with its margin has passed
+ * (`RunControl.engineLimit`): the longest Novi would have let the
+ * statement run. The run's place is held until then.
  */
 export type StopOutcome = { confirmed: true } | { confirmed: false; reason: string };
 
