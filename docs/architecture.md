@@ -214,7 +214,22 @@ The application database holds:
   for another (a deadlock, `40P01`, or a serialization failure, `40001`)
   runs again from the start, up to four times in all, and is then
   answered `unavailable`, "Someone else was changing the same things at
-  the same moment. Try again."; it is never a failure of the server. A collection above one the
+  the same moment. Try again."; it is never a failure of the server.
+- A passing moment of the application database is answered `unavailable`
+  (which a page offers to try again), never as a failure of the server,
+  decided in one place (`db/errors.ts`, `momentaryFailure`):
+
+  | The database | The person reads |
+  | --- | --- |
+  | gave a transaction up for another (`40P01`, `40001`, after the tries above), ended a lock wait at `lock_timeout` (`55P03`), or cancelled a statement (`57014`) | Someone else was changing the same things at the same moment. Try again. |
+  | lost the connection the request ran on (ended by an administrator, a restart, a failover, a proxy, or the idle-in-transaction limit; class `08`; a reset socket) | The server lost its connection to its database for a moment, and nothing was changed. Try again. |
+  | lost it as the request's transaction committed, its work done | The server lost its connection to its database while saving, so it cannot tell whether your change was saved. Reload to see, and make it again if it was not. |
+
+  Every connection a pool opens listens for its own loss for its whole
+  life, idle or held, so a lost connection fails the work that held it
+  and nothing else: the process goes on, and the pool opens another. The
+  log says a connection was lost, without statements' values or rows.
+- A collection above one the
   person may see, but that they may not see themselves, is in its path
   without its name: the web app shows it as a restricted collection.
 

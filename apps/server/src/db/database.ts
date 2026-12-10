@@ -9,6 +9,7 @@ import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
 import pg from "pg";
 import type { Logger } from "../platform/logger.ts";
+import { CommitUnknown, isConnectionLost } from "./errors.ts";
 import { DATABASE_LIMITS } from "./limits.ts";
 import * as schema from "./schema.ts";
 import { noSignals, postgresSignals, type Signals } from "./signals.ts";
@@ -271,6 +272,10 @@ export function databaseFailure(error: unknown): string {
       "the database has no connections left. Raise its max_connections, or lower what other clients use.",
     ],
     ["57P03", "the database is starting up or shutting down. Start Novi again once it is up."],
+    [
+      "57P01",
+      "the database ended the connection (an administrator, a restart, or a failover). Start Novi again once it is up.",
+    ],
   ];
   for (const [code, said] of words) if (codes.has(code)) return said;
   const message = innermost instanceof Error ? innermost.message : String(innermost);
@@ -354,32 +359,43 @@ async function migrateChecked(db: Database): Promise<void> {
  * waits for it, then sees the release it made. A transaction of a server
  * whose release is older than that is refused (`unavailable`), so a server
  * whose database moved ahead writes nothing more in a transaction, from
- * the moment the migration commits.
+ * the moment the migration commits. A transaction whose connection is lost
+ * once its work is done was lost committing, and fails as `CommitUnknown`.
  */
 function fenced(db: Database): Database {
   const begin = db.transaction.bind(db);
   const expected = expectedMigration().tag;
-  const transaction: Database["transaction"] = (work, config) =>
-    begin(async (tx) => {
-      if (config?.accessMode !== "read only") {
-        const [row] = rowsOf(
-          await tx.execute(
-            sql`select value from settings where key = ${SCHEMA_RELEASE_KEY} for share`,
-          ),
-        );
-        const value = row?.value;
-        if (typeof value === "object" && value !== null) {
-          const { release, migration } = value as Record<string, unknown>;
-          if (typeof migration === "string" && migration !== expected) {
-            throw new NoviError(
-              "unavailable",
-              olderServerMessage({ release: typeof release === "string" ? release : null }),
-            );
+  const transaction: Database["transaction"] = async (work, config) => {
+    // Set once the work is done: a connection lost after it was lost committing.
+    let done = false;
+    try {
+      return await begin(async (tx) => {
+        if (config?.accessMode !== "read only") {
+          const [row] = rowsOf(
+            await tx.execute(
+              sql`select value from settings where key = ${SCHEMA_RELEASE_KEY} for share`,
+            ),
+          );
+          const value = row?.value;
+          if (typeof value === "object" && value !== null) {
+            const { release, migration } = value as Record<string, unknown>;
+            if (typeof migration === "string" && migration !== expected) {
+              throw new NoviError(
+                "unavailable",
+                olderServerMessage({ release: typeof release === "string" ? release : null }),
+              );
+            }
           }
         }
-      }
-      return work(tx);
-    }, config);
+        const result = await work(tx);
+        done = true;
+        return result;
+      }, config);
+    } catch (error) {
+      if (done && isConnectionLost(error)) throw new CommitUnknown(error);
+      throw error;
+    }
+  };
   return Object.assign(db, { transaction });
 }
 
@@ -460,16 +476,22 @@ function limitedPool(url: string, options: PoolOptions): pg.Pool {
       );
     },
   });
-  // A connection the pool holds idle is still open to the database, and says so when the
-  // database goes away (a restart, a failover, a proxy that ends idle connections). The pool
-  // drops it and opens another when one is next needed; with nobody listening, the event
-  // would end the process, and every statement it runs at the warehouses with it.
-  pool.on("error", (error) => {
-    options.logger?.warn(
-      "A connection to the application database was lost while idle. Another is opened when one is needed.",
-      { error },
-    );
+  // A connection says so when the database ends it (a restart, a failover, a proxy, the
+  // idle-in-transaction limit), idle in the pool or held by a statement or a transaction.
+  // The pool listens only while it is idle, so each listens for its own whole life: the work
+  // on it fails as its statement does, and the pool drops it and opens another when one is
+  // next needed. With nobody listening, the event would end the process, and every
+  // statement it runs at the warehouses with it.
+  pool.on("connect", (client) => {
+    client.on("error", (error) => {
+      options.logger?.warn(
+        "A connection to the application database was lost. What ran on it failed; another is opened when one is needed.",
+        { pool: options.name, error },
+      );
+    });
   });
+  // The pool's own report of an idle one that was lost, once it has dropped it: logged above.
+  pool.on("error", () => {});
   return pool;
 }
 

@@ -8,6 +8,7 @@ import type { Config } from "./config.ts";
 import { type ConnectContextFactory, createConnectionManager } from "./datasources/connections.ts";
 import { SYNC_JOB_TIMEOUT_MS } from "./datasources/sync.ts";
 import { type Database, olderServerMessage, type Readiness } from "./db/database.ts";
+import { momentaryFailure } from "./db/errors.ts";
 import { createSchemaWatch } from "./db/schema-watch.ts";
 import type { Signals } from "./db/signals.ts";
 import { createEngineRegistry, type EngineDefinition } from "./engines.ts";
@@ -236,11 +237,22 @@ export function createApp(deps: AppDependencies): NoviApp {
       failure = new NoviError("invalid-request", "The request could not be read.");
     } else {
       const requestId = c.get("request")?.requestId;
-      services.logger.error("A request failed.", { requestId, path: c.req.path, error });
-      failure = new NoviError(
-        "internal",
-        `Something went wrong on the server. The error was logged${requestId ? ` with request id ${requestId}` : ""}.`,
-      );
+      // A passing moment of the application database (a lost connection, a wait that ran
+      // out) is answered "try again", not as a fault of the server.
+      const momentary = momentaryFailure(error);
+      if (momentary !== null) {
+        services.logger.warn(
+          "A request could not finish: the application database was busy, or a connection to it was lost.",
+          { requestId, path: c.req.path, error },
+        );
+        failure = momentary;
+      } else {
+        services.logger.error("A request failed.", { requestId, path: c.req.path, error });
+        failure = new NoviError(
+          "internal",
+          `Something went wrong on the server. The error was logged${requestId ? ` with request id ${requestId}` : ""}.`,
+        );
+      }
     }
     return c.json(failure.toBody(), failure.status as ContentfulStatusCode);
   });

@@ -1,6 +1,6 @@
 import { NoviError } from "@novi/core";
 import type { Database, Executor } from "./database.ts";
-import { isTransientConflict } from "./errors.ts";
+import { BUSY_MESSAGE, isTransientConflict } from "./errors.ts";
 
 /**
  * Changes run in transactions that take their locks in one order
@@ -36,11 +36,7 @@ export async function transaction<T>(
     } catch (error) {
       if (!isTransientConflict(error)) throw error;
       if (attempt >= tries) {
-        throw new NoviError(
-          "unavailable",
-          "Someone else was changing the same things at the same moment. Try again.",
-          { cause: error },
-        );
+        throw new NoviError("unavailable", BUSY_MESSAGE, { cause: error });
       }
       await pause(attempt);
     }

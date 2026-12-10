@@ -550,3 +550,89 @@ describe.skipIf(!hasPostgres)(`migrations ${ON_REAL_SESSIONS}`, () => {
     }
   });
 });
+
+describe.skipIf(!hasPostgres)(`waits that run out ${ON_REAL_SESSIONS}`, () => {
+  let database: FreshDatabase;
+  let server: TestServer;
+  let session: TestSession;
+  let admin: TestClient;
+  let sourceId: string;
+  beforeAll(async () => {
+    database = await freshDatabase();
+    session = await testSession(database.url);
+    server = await createTestServer({ database: await database.open({ poolSize: 4 }) });
+    admin = await server.setupAdmin();
+    server.fake.password = "pw";
+    const source = await admin.ok(datasourceRoutes.create, {
+      body: {
+        name: "Shop",
+        engine: "fake",
+        settings: { host: "h", database: "d", password: "pw" },
+        access: "query",
+      },
+    });
+    sourceId = source.id;
+  });
+  afterAll(async () => {
+    await session?.end();
+    await server?.stop();
+    await database?.drop();
+  });
+
+  /** A rename made while the test holds the source's row. */
+  async function renameWhileHeld(during: (pid: number) => Promise<void>) {
+    const { revision } = await admin.ok(datasourceRoutes.get, { params: { id: sourceId } });
+    await session.query("begin");
+    await session.query("select 1 from data_sources where id = $1 for update", [sourceId]);
+    try {
+      const renaming = watch(
+        admin.call(datasourceRoutes.update, {
+          params: { id: sourceId },
+          body: { name: "Renamed", revision },
+        }),
+      );
+      expect(await session.settledOrWaiting(renaming.settled, 1)).toBe(false);
+      const [waiter] = await session.query(
+        "select pid from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and pid <> pg_backend_pid()",
+      );
+      await during(Number(waiter?.pid));
+      return await renaming.promise;
+    } finally {
+      await session.query("rollback");
+    }
+  }
+
+  const tryAgain = {
+    status: 503,
+    body: {
+      error: {
+        code: "unavailable",
+        message: "Someone else was changing the same things at the same moment. Try again.",
+      },
+    },
+  };
+
+  it("answers a statement cancelled while it waited with try again", async () => {
+    // As the statement limit cancels one (`57014`).
+    const answer = await renameWhileHeld(async (pid) => {
+      await session.query("select pg_cancel_backend($1)", [pid]);
+    });
+    expect(answer).toMatchObject(tryAgain);
+    expect((await admin.ok(datasourceRoutes.get, { params: { id: sourceId } })).name).toBe("Shop");
+  });
+
+  it("answers a wait that lock_timeout ended with try again", async () => {
+    // A wait for a lock ends here as a content route's `lock_timeout` would end it (`55P03`):
+    // set for the database, and taken up by the connections the server opens next.
+    const name = new URL(database.url).pathname.slice(1);
+    await session.query(`alter database "${name}" set lock_timeout = '1s'`);
+    await session.query(
+      "select pg_terminate_backend(pid) from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid() and state = 'idle'",
+    );
+    // Until the server sees them closed, a request may be given one and be told to try again.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const answer = await renameWhileHeld(async () => {});
+    expect(answer).toMatchObject(tryAgain);
+    expect((await admin.ok(datasourceRoutes.get, { params: { id: sourceId } })).name).toBe("Shop");
+  });
+});
