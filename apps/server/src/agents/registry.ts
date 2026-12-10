@@ -10,6 +10,7 @@ import {
 } from "@novi/core";
 import { z } from "zod";
 import { type AccessChecker, accessFor } from "../access/checker.ts";
+import { momentaryFailure } from "../db/errors.ts";
 import { callingTool, type Invocation } from "../identity/invocation.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { inOwnWords, isInOwnWords } from "../pipeline/words.ts";
@@ -407,9 +408,16 @@ function withheldNote(withheld: Withheld<unknown>): unknown {
   return { ...answer, note: answer.note === "" ? said : `${answer.note} ${said}` };
 }
 
-/** Any error as a refusal; one that is not Novi's is logged (never its input) and is `internal`. */
+/**
+ * Any error as a refusal: a momentary failure of the application database
+ * as `unavailable` ("try again"); any other that is not Novi's is logged
+ * (never its input) and is `internal`.
+ */
 function toNoviError(services: Services, caught: unknown, tool: string): NoviError {
   if (isNoviError(caught)) return caught;
+  // A wait that ran out, two changes that met, a lost connection: try again, as the app says.
+  const momentary = momentaryFailure(caught);
+  if (momentary) return refuse(momentary.code, momentary.message);
   services.logger.error("A tool failed.", { tool, error: caught });
   return refuse("internal", SAID.internal);
 }

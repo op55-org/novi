@@ -3306,15 +3306,17 @@ may hold rows and the person may write SQL) under `data`.
   more widely: a place everyone sees (the root collection of a new
   installation, where everyone may save) is chosen by the person, by
   limiting a token to it or by saving the draft from its link. The rule is
-  the checker's (above), not the tool's; a refusal says to hand over the
-  draft's link, with the save's own reason under `data.reason`.
+  the checker's (above), not the tool's; a refusal about where it writes,
+  or about something there it may not see, says to hand over the draft's
+  link, with the save's own reason under `data.reason`. Any other refusal
+  (a card's question in the trash, a name taken) is said as the save says
+  it, and a wait that ran out or a lost connection is `unavailable`.
 - Publishing is idempotent: the draft is marked published inside the
   transaction of the save it makes, so a publish called twice, or twice
-  at once, saves once and answers the same. A new dashboard is made in two
-  steps (made empty, then its document saved) with the draft naming the
-  dashboard after the first, so a publish called again after a failed
-  second step finishes it rather than making another; an empty dashboard
-  can stay if it is never called again.
+  at once, saves once and answers the same. A new dashboard is made with
+  its whole document in that one transaction, so a publish refused or
+  failed at any point leaves no dashboard, and publishing again makes
+  one.
 - Nothing is deleted by a tool. Publishing a dashboard puts the dashboard's
   own questions its draft no longer shows in the trash, as the editor's
   save does; they can be restored.
