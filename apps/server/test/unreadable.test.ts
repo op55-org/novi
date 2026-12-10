@@ -12,10 +12,11 @@ import { buildWorld, type World } from "./support/world.ts";
 
 /**
  * A question or dashboard whose stored documents this version of Novi
- * cannot read (here, a query of a version it does not know, as a newer
- * release would save it) fails only what reads it whole. Listings leave it
- * out and log it once; its page and its card say what is wrong to whoever
- * may see it; and it can still be put away.
+ * cannot read fails only what reads it whole. A query of a version it does
+ * not know, as a newer release would save it, is left out of listings by
+ * their statements, so nothing reads it; a query of its own version that
+ * does not parse is read, left out, and logged once. Its page and its card
+ * say what is wrong to whoever may see it; and it can still be put away.
  */
 
 const NEWER_QUESTION = {
@@ -39,7 +40,7 @@ describe("a question saved by a newer version", () => {
   });
   afterAll(() => world.server.stop());
 
-  it("is left out of every list, and logged once", async () => {
+  it("is left out of every list by the list's own statement, which reads and logs nothing of it", async () => {
     const before = world.server.logs.lines.length;
     for (const client of [world.admin, world.viewer, world.analyst]) {
       const items = await client.ok(collectionRoutes.items, {
@@ -58,9 +59,8 @@ describe("a question saved by a newer version", () => {
       .filter(
         (line) => line.msg === "A listing left out something this version of Novi cannot read.",
       );
-    expect(logged.filter((line) => line.id === world.ids.ordersQuestion)).toEqual([
-      expect.objectContaining({ level: "warn", kind: "question", id: world.ids.ordersQuestion }),
-    ]);
+    // Nothing was read to be left out: a listing has no word to log of it.
+    expect(logged.filter((line) => line.id === world.ids.ordersQuestion)).toEqual([]);
   });
 
   it("says so when opened, and on its card, only to someone who may see where it is", async () => {
@@ -124,6 +124,41 @@ describe("a question saved by a newer version", () => {
       { revision: revision + 1, collectionId: world.ids.finance, archived: "false" },
       { revision: revision + 2, collectionId: world.ids.finance, archived: "true" },
       { revision: revision + 3, collectionId: world.ids.finance, archived: "false" },
+    ]);
+  });
+});
+
+describe("a question whose query is of this version and does not parse", () => {
+  let world: World;
+  beforeAll(async () => {
+    world = await buildWorld();
+    // The version this release writes, with a source no query has.
+    await world.server.services.db.execute(
+      sql`update questions set query = jsonb_set(query, '{source}', '"nowhere"')
+        where id = ${world.ids.ordersQuestion}::uuid`,
+    );
+  });
+  afterAll(() => world.server.stop());
+
+  it("is read by a listing, left out, and logged once", async () => {
+    const before = world.server.logs.lines.length;
+    for (const client of [world.admin, world.viewer, world.analyst]) {
+      for (let again = 0; again < 2; again++) {
+        const items = await client.ok(collectionRoutes.items, {
+          params: { id: world.ids.shared },
+          query: { limit: 100 },
+        });
+        expect(items.items.map((item) => item.id)).not.toContain(world.ids.ordersQuestion);
+        expect(items.items.length).toBeGreaterThan(0);
+      }
+    }
+    const logged = world.server.logs.lines
+      .slice(before)
+      .filter(
+        (line) => line.msg === "A listing left out something this version of Novi cannot read.",
+      );
+    expect(logged.filter((line) => line.id === world.ids.ordersQuestion)).toEqual([
+      expect.objectContaining({ level: "warn", kind: "question", id: world.ids.ordersQuestion }),
     ]);
   });
 });

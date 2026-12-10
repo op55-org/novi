@@ -201,8 +201,10 @@ The application database holds:
   filters and cards; settings; snapshots) are checked by their schemas
   when read, and one of a version this release does not know is refused,
   never guessed at. The refusal fails only what reads that one thing
-  (`content/unreadable.ts`): listings leave it out and log its kind and
-  id once; opening it, running it, or a card showing it says "This
+  (`content/unreadable.ts`): listings leave it out (a query of another
+  version in their statement, reading nothing of it; a document they read
+  and cannot parse with its kind and id logged once); opening it, running
+  it, or a card showing it says "This
   question was saved by a newer version of Novi. Update Novi to open it."
   to whoever may see where it is, and answers as a thing that does not
   exist to anyone else; moving it, trashing it, and restoring it read
