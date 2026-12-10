@@ -106,7 +106,7 @@ describe("configuration", () => {
       loadConfig({ NOVI_SYNC_SERVER_CREDENTIALS: "true" }, "/srv/novi").syncServerCredentials,
     ).toBe(true);
     expect(problems({ NOVI_SYNC_SERVER_CREDENTIALS: "yes" })).toEqual([
-      "NOVI_SYNC_SERVER_CREDENTIALS is \"yes\"; it must be true or false.",
+      'NOVI_SYNC_SERVER_CREDENTIALS is "yes"; it must be true or false.',
     ]);
   });
 
