@@ -14,16 +14,17 @@ import { type Executor, rowsOf } from "./database.ts";
  */
 export interface QuestionReads {
   namedTables: { schema: string | null; table: string }[];
-  builtOn: string[];
+  /** Null for a question built on none, so a statement finds those built on others by its index. */
+  builtOn: string[] | null;
 }
 
 /** What a query names, for its question's row. */
 export function questionReads(query: Query): QuestionReads {
-  if (query.type === "native") return { namedTables: [], builtOn: [] };
+  if (query.type === "native") return { namedTables: [], builtOn: null };
   const required = requiredMetadata(query);
   return {
     namedTables: required.tables.map((ref) => ({ schema: ref.schema, table: ref.table })),
-    builtOn: required.questions,
+    builtOn: required.questions.length > 0 ? required.questions : null,
   };
 }
 
@@ -51,7 +52,7 @@ export async function fillQuestionReads(executor: Executor): Promise<number> {
     after = String(rows.at(-1)?.id);
     const ids: string[] = [];
     const tables: string[] = [];
-    const built: string[] = [];
+    const built: (string | null)[] = [];
     for (const row of rows) {
       const query = querySchema.safeParse(row.query);
       if (!query.success) continue;
@@ -59,7 +60,7 @@ export async function fillQuestionReads(executor: Executor): Promise<number> {
       ids.push(String(row.id));
       tables.push(JSON.stringify(reads.namedTables));
       // A uuid[] as its text form, one parameter per batch whatever its size.
-      built.push(`{${reads.builtOn.join(",")}}`);
+      built.push(reads.builtOn === null ? null : `{${reads.builtOn.join(",")}}`);
     }
     if (ids.length === 0) continue;
     await executor.execute(sql`

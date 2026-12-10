@@ -5,13 +5,19 @@ import {
   dataLevels,
   EVERYONE_GROUP_ID,
   newId,
+  type Query,
+  querySchema,
   ROOT_COLLECTION_ID,
 } from "@novi/core";
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type AccessChecker, accessFor, contentAllows } from "../src/access/checker.ts";
+import { queryAccess } from "../src/access/query-access.ts";
 import { collectionAllows, tableAllows } from "../src/access/statements.ts";
+import { judgeRows, listedColumns, placeAllows, readsAllow } from "../src/content/items.ts";
 import { rowsOf } from "../src/db/database.ts";
+import { questionReads } from "../src/db/question-reads.ts";
+import { questions } from "../src/db/schema.ts";
 import { loadUserSubject, type UserSubject } from "../src/identity/subject.ts";
 import { type FreshDatabase, freshDatabase, hasPostgres } from "./support/postgres.ts";
 import { insertCollections } from "./support/rows.ts";
@@ -52,6 +58,7 @@ describe.each(DATABASES)("a list's statement, on %s", (database) => {
   let world: World;
   let people: UserSubject[];
   let shared: string[];
+  let made: { id: string; depth: number }[] = [];
 
   beforeAll(async () => {
     if (database === "PostgreSQL") fresh = await freshDatabase();
@@ -128,6 +135,12 @@ describe.each(DATABASES)("a list's statement, on %s", (database) => {
         insert into tables (id, datasource_id, schema, name, display_name, kind, edited, created_at, updated_at)
         values (${newId()}::uuid, ${world.ids.source}::uuid, ${schema}, ${`t${index}`}, ${`T${index}`}, 'table', '[]'::jsonb, ${at}, ${at})`);
     }
+    // Each with a column, so what is built on it resolves.
+    await db.execute(sql`
+      insert into fields (id, table_id, name, display_name, database_type, base_type, position,
+        nullable, primary_key, edited, created_at, updated_at)
+      select gen_random_uuid(), t.id, 'id', 'ID', 'integer', 'integer', 0, false, true, '[]'::jsonb, ${at}, ${at}
+      from tables t where t.name like 't%' and t.datasource_id = ${world.ids.source}::uuid`);
     const tableIds = rowsOf(
       await db.execute(
         sql`select id::text as id from tables where datasource_id = ${world.ids.source}::uuid`,
@@ -148,6 +161,56 @@ describe.each(DATABASES)("a list's statement, on %s", (database) => {
       await db.execute(sql`
         insert into data_grants (id, group_id, datasource_id, scope, schema, table_id, level)
         values (${newId()}::uuid, ${groupId}::uuid, ${world.ids.source}::uuid, ${kind}, ${schema}, ${tableId}::uuid, ${level})`);
+    }
+
+    // Questions on those tables, a third of them in chains as deep as twelve, some on a
+    // question that is gone, some in SQL, in collections of every kind.
+    made = [];
+    const tableRows = rowsOf(
+      await db.execute(
+        sql`select schema, name from tables where datasource_id = ${world.ids.source}::uuid`,
+      ),
+    );
+    const places = [...placed, ...rows.map((row) => row.id)];
+    for (let index = 0; index < 240; index++) {
+      const id = newId();
+      // The last thirty in one chain on the question before, so it is deeper than a list follows.
+      const below =
+        index >= 210
+          ? (made.at(-1) ?? null)
+          : made.length > 0 && rng.chance(0.45)
+            ? rng.pick(made)
+            : null;
+      const gone = below === null && rng.chance(0.03);
+      const native = below === null && !gone && rng.chance(0.1);
+      const table = rng.pick(tableRows);
+      const query: Query = native
+        ? { type: "native", version: 1, datasourceId: world.ids.source, text: "select 1", tags: [] }
+        : ({
+            type: "structured",
+            version: 1,
+            datasourceId: world.ids.source,
+            source:
+              below !== null || gone
+                ? { type: "question", questionId: below?.id ?? newId() }
+                : {
+                    type: "table",
+                    schema: table.schema === null ? null : String(table.schema),
+                    table: String(table.name),
+                  },
+            stages: [{}],
+          } as Query);
+      const reads = questionReads(query);
+      await db.execute(sql`
+        insert into questions (id, collection_id, name, sort_key, datasource_id, query_type, query,
+          named_tables, built_on, visualization, result_columns, revision, created_at, updated_at)
+        values (${id}::uuid, ${rng.pick(places)}::uuid, ${`Q${index}`}, ${`q${index}`},
+          ${world.ids.source}::uuid, ${query.type}, ${JSON.stringify(query)}::jsonb,
+          ${JSON.stringify(reads.namedTables)}::jsonb,
+          ${reads.builtOn === null ? null : `{${reads.builtOn.join(",")}}`}::uuid[],
+          (select visualization from questions where id = ${world.ids.ordersQuestion}::uuid),
+          '[]'::jsonb, 1, ${at}, ${at})`);
+      made.push({ id, depth: below === null ? 0 : below.depth + 1 });
     }
   }, 300_000);
 
@@ -213,6 +276,13 @@ describe.each(DATABASES)("a list's statement, on %s", (database) => {
             await db.execute(sql`select c.id::text as id from collections c where ${condition}`),
           ).map((row) => String(row.id)),
         );
+        // True or false, never null: a condition that holds its `not` decides as well.
+        const undecided = rowsOf(
+          await db.execute(
+            sql`select count(*)::int as n from collections c where (${condition}) is null`,
+          ),
+        );
+        expect({ who, need, undecided: undecided[0]?.n }).toEqual({ who, need, undecided: 0 });
         const expected = all.filter((id) => contentAllows(levels.get(id) ?? "none", need));
         if (expected.length > 0 && expected.length < all.length) partial++;
         expect({ who, need, ids: [...decided].sort() }).toEqual({
@@ -262,5 +332,58 @@ describe.each(DATABASES)("a list's statement, on %s", (database) => {
         });
       }
     }
+  });
+
+  it("decides every question as the access module does, to the depth a list follows what it is built on", async () => {
+    const db = world.server.services.db;
+    const services = world.server.services;
+    const all = await db.select(listedColumns.question).from(questions);
+    const depthOf = new Map(made.map((each) => [each.id, each.depth]));
+    let refusedForBases = 0;
+    for (const { who, checker } of checkers()) {
+      for (const need of ["view", "query"] as const) {
+        const where = sql`${await placeAllows(checker, "question", "view")} and ${await readsAllow(checker, need)}`;
+        const decided = new Set(
+          rowsOf(
+            await db.execute(
+              sql`select ${questions.id}::text as id from ${questions} where ${where}`,
+            ),
+          ).map((row) => String(row.id)),
+        );
+        // The module's judgment: where it is, and what it reads at `need`, at any depth.
+        const seen = await judgeRows(
+          services,
+          checker,
+          all.map((row) => ({ type: "question" as const, row })),
+        );
+        const expected = new Set<string>();
+        for (const [index, item] of seen.entries()) {
+          const row = all[index];
+          if (item === null || row === undefined) continue;
+          const query = querySchema.parse(row.query);
+          if (need === "query" && (await queryAccess(services, checker, query)).level !== "query")
+            continue;
+          expected.add(row.id);
+        }
+        // Everything the module allows is decided so; what the statement lets through besides is
+        // built on more than it follows, and is judged after reading.
+        expect({ who, need, missing: [...expected].filter((id) => !decided.has(id)) }).toEqual({
+          who,
+          need,
+          missing: [],
+        });
+        const extra = [...decided].filter((id) => !expected.has(id));
+        expect({ who, need, shallow: extra.filter((id) => (depthOf.get(id) ?? 0) <= 9) }).toEqual({
+          who,
+          need,
+          shallow: [],
+        });
+        refusedForBases += all.filter(
+          (row) => (depthOf.get(row.id) ?? 0) > 0 && !decided.has(row.id),
+        ).length;
+      }
+    }
+    expect(Math.max(...made.map((each) => each.depth))).toBeGreaterThan(9);
+    expect(refusedForBases).toBeGreaterThan(100);
   });
 });

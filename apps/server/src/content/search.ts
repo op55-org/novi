@@ -28,7 +28,12 @@ import {
  * in one order across collections, dashboards, and questions; what the
  * person may not see, and what is in a collection in the trash, is left
  * out in the same statement, and what is read is judged again
- * (`db/pages.ts`). A search without words lists the most recently changed,
+ * (`db/pages.ts`). A substring has no index to use in either database
+ * without an extension an administrator would have to install, so a
+ * search with words reads every row of each kind not in the trash, one
+ * statement per kind for each part: its time grows with the installation
+ * (docs/architecture.md, "Lists are read in parts", gives a measure). A
+ * search without words lists the most recently changed, from an index,
  * judged the same way.
  */
 

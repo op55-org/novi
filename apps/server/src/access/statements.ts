@@ -58,7 +58,11 @@ export function collectionAllows(reach: ContentReach, at: CollectionColumns): SQ
   const whole = sql`cardinality(${at.path}) > 0`;
   const within = reach.within === null ? sql`true` : sql`${at.path} && ${uuids(reach.within)}`;
   if (reach.every) return sql`(${whole} and ${within})`;
-  const own = reach.owner === null ? sql`false` : sql`${at.personalOwnerId} = ${reach.owner}::uuid`;
+  // Never null, so a condition that holds `not` of this one decides too.
+  const own =
+    reach.owner === null
+      ? sql`false`
+      : sql`${at.personalOwnerId} is not distinct from ${reach.owner}::uuid`;
   // The nearest collection on the path that carries a grant of theirs decides.
   const shared =
     reach.granted.length === 0
@@ -127,6 +131,7 @@ function nativeAllows(reach: DataReach, datasourceId: SQL): SQL {
 
 /** A question's columns, as a condition reads them. */
 export interface QuestionColumns {
+  id: SQL;
   datasourceId: SQL;
   queryType: SQL;
   namedTables: SQL;
@@ -149,24 +154,21 @@ function readsAllowed(reach: DataReach, q: QuestionColumns): SQL {
 const BUILT_ON_DEPTH = 9;
 
 /**
- * Whether the subject has the level of `data` on what a question reads, as
- * far as its row tells: the tables it names (or its whole source, for
- * SQL), and the same of each question it is built on, at any depth, each
- * of which they must also see where it is (`view`, as `content` decides)
- * and which must be of the same source. A question whose reads are not
- * written yet is let through, to be judged after reading.
+ * A statement for the questions the subject may not read for what they are
+ * built on: those built, up to `BUILT_ON_DEPTH` steps down, on a question
+ * that is gone, is of another data source, is where the subject may not see
+ * it (`content`, as `collectionAllows` decides), or names tables the
+ * subject lacks the level of `data` on. It walks up from each question that
+ * is built on another (`built_on` is null for one that is not) through the
+ * index on `built_on`, so it costs what the questions built on others cost,
+ * whatever else there is. Its answer is a list's for every part
+ * (`AccessChecker.questionsBuiltOnUnread`); null when the subject reads
+ * every table, so nothing is built on what they may not read. Rows `id`.
  */
-export function questionDataAllows(
-  data: DataReach,
-  content: ContentReach,
-  q: QuestionColumns,
-): SQL {
-  if (data.kind === "every" && data.within === null) return sql`true`;
-  const reachable =
-    data.kind === "every"
-      ? sql`${q.datasourceId} = any(${uuids(data.within ?? [])})`
-      : sql`${q.datasourceId} = any(${uuids(data.reachable)})`;
+export function builtOnUnreadStatement(data: DataReach, content: ContentReach): SQL | null {
+  if (data.kind === "every" && data.within === null) return null;
   const x: QuestionColumns = {
+    id: sql`x.id`,
     datasourceId: sql`x.datasource_id`,
     queryType: sql`x.query_type`,
     namedTables: sql`x.named_tables`,
@@ -176,25 +178,48 @@ export function questionDataAllows(
     path: sql`xc.path`,
     personalOwnerId: sql`xc.personal_owner_id`,
   });
-  const bases = sql`not exists (
-    with recursive chain(id, depth) as (
-      select b.id, 1 from unnest(${q.builtOn}) as b(id)
+  return sql`
+    with recursive unread(id, depth) as (
+      select d.id, 1
+      from questions d
+        cross join lateral unnest(d.built_on) as b(id)
+        left join questions x on x.id = b.id
+        left join collections xc on xc.id = coalesce(x.collection_id,
+          (select o.collection_id from dashboards o where o.id = x.dashboard_id))
+      where d.built_on is not null
+        and (x.id is null
+          or x.datasource_id is distinct from d.datasource_id
+          or xc.id is null
+          or not ${baseSeen}
+          or (x.named_tables is not null and not ${readsAllowed(data, x)}))
       union
-      select b.id, c.depth + 1 from chain c
-        join questions x on x.id = c.id
-        cross join lateral unnest(coalesce(x.built_on, '{}'::uuid[])) as b(id)
-        where c.depth < ${BUILT_ON_DEPTH}
+      select d.id, u.depth + 1
+      from unread u join questions d on d.built_on @> array[u.id]
+      where u.depth < ${BUILT_ON_DEPTH}
     )
-    select 1 from chain c
-      left join questions x on x.id = c.id
-      left join collections xc on xc.id = coalesce(x.collection_id,
-        (select d.collection_id from dashboards d where d.id = x.dashboard_id))
-    where x.id is null
-      or x.datasource_id is distinct from ${q.datasourceId}
-      or xc.id is null
-      or not ${baseSeen}
-      or (x.named_tables is not null and not ${readsAllowed(data, x)}))`;
+    select distinct id::text as id from unread`;
+}
+
+/**
+ * Whether the subject has the level of `data` on what a question reads, as
+ * far as its row tells: the tables it names (or its whole source, for
+ * SQL), and that it is not among `builtOnUnread`, the questions built on
+ * one they may not read (`builtOnUnreadStatement`'s answer). A question
+ * whose reads are not written yet is let through, to be judged after
+ * reading.
+ */
+export function questionDataAllows(
+  data: DataReach,
+  builtOnUnread: readonly string[],
+  q: QuestionColumns,
+): SQL {
+  if (data.kind === "every" && data.within === null) return sql`true`;
+  const reachable =
+    data.kind === "every"
+      ? sql`${q.datasourceId} = any(${uuids(data.within ?? [])})`
+      : sql`${q.datasourceId} = any(${uuids(data.reachable)})`;
+  // Only a question built on another is looked for among those built on what is not read.
   return sql`(${q.namedTables} is null or (
     ${reachable} and ${readsAllowed(data, q)}
-    and (${q.builtOn} is null or cardinality(${q.builtOn}) = 0 or ${bases})))`;
+    and (${q.builtOn} is null or not (${q.id} = any(${uuids(builtOnUnread)})))))`;
 }

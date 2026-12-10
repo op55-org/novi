@@ -308,12 +308,17 @@ export async function placeAllows(
  * (`access/statements.ts`, `questionDataAllows`).
  */
 export async function readsAllow(checker: AccessChecker, need: "view" | "query"): Promise<SQL> {
-  return questionDataAllows(await checker.dataReach(need), await checker.contentReach("view"), {
-    datasourceId: sql`${questions.datasourceId}`,
-    queryType: sql`${questions.queryType}`,
-    namedTables: sql`${questions.namedTables}`,
-    builtOn: sql`${questions.builtOn}`,
-  });
+  return questionDataAllows(
+    await checker.dataReach(need),
+    await checker.questionsBuiltOnUnread(need),
+    {
+      id: sql`${questions.id}`,
+      datasourceId: sql`${questions.datasourceId}`,
+      queryType: sql`${questions.queryType}`,
+      namedTables: sql`${questions.namedTables}`,
+      builtOn: sql`${questions.builtOn}`,
+    },
+  );
 }
 
 /** Every collection put in the trash, for a list that leaves out what is in one. */

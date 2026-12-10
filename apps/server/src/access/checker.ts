@@ -25,7 +25,7 @@ import { rowsOf } from "../db/database.ts";
 import { contentGrants, dashboards, dataGrants, groups, tables } from "../db/schema.ts";
 import type { Invocation } from "../identity/invocation.ts";
 import { isAdministrator, type Subject } from "../identity/subject.ts";
-import type { ContentReach, DataReach } from "./statements.ts";
+import { builtOnUnreadStatement, type ContentReach, type DataReach } from "./statements.ts";
 
 /**
  * The access module: the one place that decides what a subject may do.
@@ -158,6 +158,7 @@ export class AccessChecker {
   readonly #namedTables = new Map<string, Promise<TableAccess>>();
   readonly #contentReach = new Map<string, Promise<ContentReach>>();
   readonly #dataReach = new Map<string, Promise<DataReach>>();
+  readonly #builtOnUnread = new Map<string, Promise<string[]>>();
 
   constructor(services: CheckerServices, subject: Subject) {
     this.#services = services;
@@ -372,6 +373,29 @@ export class AccessChecker {
       this.#dataReach.set(need, reach);
     }
     return reach;
+  }
+
+  /**
+   * The questions built, as deep as a list follows, on one the subject may
+   * not read at `need` (`statements.ts`, `builtOnUnreadStatement`), which a
+   * list's statement leaves out: read once for this checker and level.
+   */
+  questionsBuiltOnUnread(need: "view" | "query"): Promise<string[]> {
+    let unread = this.#builtOnUnread.get(need);
+    if (!unread) {
+      unread = this.#readBuiltOnUnread(need);
+      this.#builtOnUnread.set(need, unread);
+    }
+    return unread;
+  }
+
+  async #readBuiltOnUnread(need: "view" | "query"): Promise<string[]> {
+    const statement = builtOnUnreadStatement(
+      await this.dataReach(need),
+      await this.contentReach("view"),
+    );
+    if (statement === null) return [];
+    return rowsOf(await this.#services.db.execute(statement)).map((row) => String(row.id));
   }
 
   async #decideDataReach(need: "view" | "query"): Promise<DataReach> {

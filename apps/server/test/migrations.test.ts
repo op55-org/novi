@@ -532,9 +532,9 @@ describe("collections, questions, and history saved before lists decided access 
     expect(
       Object.fromEntries(reads.rows.map((row) => [row.id, [row.named_tables, row.built_on]])),
     ).toEqual({
-      [base]: [[{ schema: "public", table: "orders" }], []],
+      [base]: [[{ schema: "public", table: "orders" }], null],
       [built]: [[], [base]],
-      [native]: [[], []],
+      [native]: [[], null],
       // A query this release cannot read is left for lists to decide after reading.
       [newer]: [null, null],
     });
