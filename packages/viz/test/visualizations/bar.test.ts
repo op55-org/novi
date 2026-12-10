@@ -1,11 +1,12 @@
+import { renderToSVG } from "herceg";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../../src/fixtures.ts";
-import { clickedValues, noticeTexts, type StoredSettings } from "../../src/index.ts";
+import { clickedValues, drawPicture, noticeTexts, type StoredSettings } from "../../src/index.ts";
 import { bar } from "../../src/visualizations/bar/definition.ts";
 import { specOf } from "../accounting.ts";
 import { describeVisualization, GONE } from "../conformance.ts";
 import { axisMap, beyond, readDrawing } from "../drawn.ts";
-import { draw, itemClick, render } from "../helpers.ts";
+import { draw, itemClick, registry, render } from "../helpers.ts";
 
 describeVisualization(bar, {
   fits: fixtures.revenueByCategory,
@@ -210,17 +211,33 @@ describe("several numbers split by a grouping", () => {
       { label: "Costs, Nord", color: "#7a3fb2" },
       { label: "Costs, South", color: "#2b8a3e" },
     ]);
-    expect(drawing.series.every((one) => one.controls?.join() === "color")).toBe(true);
+    // A pair takes a name and a color of its own, as any series does.
+    expect(drawing.series.every((one) => one.controls === undefined)).toBe(true);
   });
 
-  it("says a name saved for a pair is not used: a pair is named by its number and value", async () => {
-    const { drawn, drawing } = await chart({
-      seriesSettings: { '["sum_cost","North"]': { title: "Northern costs" } },
+  it("names a pair as set for it, in its legend, tooltips, description, and picture", async () => {
+    const settings = { seriesSettings: { '["sum_cost","North"]': { title: "Northern costs" } } };
+    const { drawn, drawing, read } = await chart(settings);
+    const named = ["Revenue, North", "Revenue, South", "Northern costs", "Cost, South"];
+    expect(drawing.series.map((one) => one.label)).toEqual(named);
+    expect(read.legend.map((entry) => entry.text)).toEqual(named);
+    expect(read.description).toContain("Northern costs: 6 points");
+    expect(read.description).not.toContain("Cost, North");
+    expect(drawn.notices).toEqual([]);
+    const titled = renderToSVG(
+      { ...drawing.options, width: 640, height: 360 },
+      { tooltip: "title" },
+    );
+    const tooltips = [...titled.matchAll(/<title>([^<]*)<\/title>/g)].map((match) => match[1]);
+    expect(tooltips.filter((tip) => tip?.includes("Northern costs"))).toHaveLength(6);
+    expect(tooltips.some((tip) => tip?.includes("Cost, North"))).toBe(false);
+    const own = await registry.load("bar");
+    const { svg } = drawPicture(own, "bar", result(), settings, {
+      title: "Costs",
+      theme: "light",
+      locale: "en-US",
     });
-    expect(drawing.series.map((one) => one.label)).toEqual(PAIRS);
-    expect(noticeTexts(drawn.notices)).toEqual([
-      "Name of Cost, North could not be used as saved; it is named by its number and its value.",
-    ]);
+    expect(readDrawing(svg).legend.map((entry) => entry.text)).toEqual(named);
   });
 
   it("colors pairs by their values past the palette, and says a pair's own color is not used", async () => {

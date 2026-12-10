@@ -474,7 +474,7 @@ export function tooltipFaults(
     const measures = colors === undefined || colors === position;
     const labelOf = (field: string, key: string) =>
       paired && series !== undefined
-        ? `${naming.measure(field)}, ${naming.value(series, key, true)}`
+        ? naming.pair(field, series, key)
         : split && series !== undefined
           ? naming.value(series, key, true)
           : naming.measure(field, measures);

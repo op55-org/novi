@@ -38,7 +38,7 @@ import type {
 } from "../contracts.ts";
 import { labelOf } from "../fields.ts";
 import { IssueList, keptRows, type Needed, rowsMeeting } from "../issues.ts";
-import { pairKey, pairLookup, pairOf } from "../pairs.ts";
+import { PAIR_LABEL, pairKey, pairName, pairOf, seriesPair } from "../pairs.ts";
 import type { PanelControl, PanelSection, SettingsPanel } from "../panel.ts";
 import {
   type AxesSettings,
@@ -286,15 +286,7 @@ export function resolveCartesian(
     paired && yDrawn.length * valueCount > PALETTE_SIZE ? ("value" as const) : ("pair" as const);
   if (paired) {
     for (const [key, own] of Object.entries(seriesSettings)) {
-      const pair = pairOf(key);
-      if (pair !== undefined && own.title !== undefined) {
-        reader.issues.push({
-          key: "seriesSettings",
-          entry: { name: key, key: "title" },
-          message: "{setting} could not be used as saved; it is named by its number and its value.",
-        });
-      }
-      const asPair = pair !== undefined || yDrawn.includes(key);
+      const asPair = pairOf(key) !== undefined || yDrawn.includes(key);
       if (pairsColoredBy === "value" && asPair && own.color !== undefined) {
         reader.issues.push({
           key: "seriesSettings",
@@ -868,23 +860,24 @@ export function buildCartesian(
   const single = !seriesColumn && measures.length === 1;
   const overrides: Record<string, string | undefined> = {};
   let scale: { type: "ordinal"; domain: string[]; map: Record<string, string> };
-  if (paired && !byValue) {
+  // Pairs are colored and named by their parts (`seriesPair`), never by
+  // their written names, which two pairs may share ("a" with "b, c").
+  const pairs =
+    paired && !byValue
+      ? measureNames.flatMap((measure) =>
+          values.map((value) => ({
+            key: pairKey(measure, value),
+            pair: seriesPair(measure, value),
+          })),
+        )
+      : [];
+  if (pairs.length > 0) {
     // A pair's color, else its value's, else its measure's, as set before it was a pair.
-    for (const measure of measureNames) {
-      for (const value of values) {
-        const key = pairKey(measure, value);
-        overrides[key] = own(key)?.color ?? own(value)?.color ?? own(measure)?.color;
-      }
+    for (const { key, pair } of pairs) {
+      overrides[key] = own(key)?.color ?? own(pair.value)?.color ?? own(pair.field)?.color;
     }
     const colors = pairColors(measureNames, values, context.theme, overrides);
-    const lookups = measureNames.flatMap((measure) =>
-      values.map((value) => ({ lookup: pairLookup(measure, value), key: pairKey(measure, value) })),
-    );
-    scale = {
-      type: "ordinal",
-      domain: lookups.map((each) => each.lookup),
-      map: Object.fromEntries(lookups.map((each) => [each.lookup, colors[each.key] ?? ""])),
-    };
+    scale = { type: "ordinal", domain: [], map: colors };
   } else {
     for (const key of seriesKeys) overrides[key] = own(key)?.color;
     scale = colorScale(seriesKeys, context.theme, overrides);
@@ -892,17 +885,20 @@ export function buildCartesian(
   const seriesName = seriesColumn ? valueNames(fields, seriesColumn.name) : undefined;
   const measureName = (name: string) =>
     labelOf(fields, columnNamed(columns, name) ?? measures[0] ?? x);
+  // A pair's own title names it over its parts' names, wherever Herceg names it.
+  const pairNames = pairs.flatMap(({ key, pair }) => {
+    const title = own(key)?.title;
+    return title === undefined ? [] : [{ ...pair, name: title }];
+  });
   const seriesInfo: SeriesInfo[] =
-    paired && !byValue
-      ? measureNames.flatMap((measure) =>
-          values.map((value) => ({
-            key: pairKey(measure, value),
-            label: `${measureName(measure)}, ${seriesName?.(value) ?? value}`,
-            color: scale.map[pairLookup(measure, value)] ?? "",
-            // Named by its parts: a pair takes no name of its own.
-            controls: ["color"],
-          })),
-        )
+    pairs.length > 0
+      ? pairs.map(({ key, pair }) => ({
+          key,
+          label:
+            own(key)?.title ??
+            pairName(measureName(pair.field), seriesName?.(pair.value) ?? pair.value),
+          color: scale.map[key] ?? "",
+        }))
       : seriesKeys.map((key) => ({
           key,
           label: seriesName?.(key) ?? measureName(key),
@@ -988,8 +984,18 @@ export function buildCartesian(
     ? colorOnly
       ? { series: false as const, encode: { color: { field: seriesColumn.name } } }
       : byValue
-        ? { series: seriesColumn.name, encode: { color: { seriesPart: "series" as const } } }
-        : { series: seriesColumn.name }
+        ? {
+            series: seriesColumn.name,
+            encode: { color: { seriesPart: "series" as const } },
+            label: [...PAIR_LABEL],
+          }
+        : paired
+          ? {
+              series: seriesColumn.name,
+              label: [...PAIR_LABEL],
+              ...(pairNames.length > 0 ? { pairNames } : {}),
+            }
+          : { series: seriesColumn.name }
     : {};
   // One measure and no split: the palette's first color, the chart's accent.
   const singleKey = seriesKeys[0] ?? "";
@@ -1264,7 +1270,16 @@ export function buildCartesian(
     ...baseOptions(input, settings),
     fields,
     marks: drawn.marks,
-    scales: { color: scale },
+    scales: {
+      color:
+        pairs.length > 0
+          ? {
+              type: "ordinal",
+              domain: pairs.map(({ pair }) => pair),
+              map: pairs.map(({ key, pair }) => [pair, scale.map[key] ?? ""] as const),
+            }
+          : scale,
+    },
     // Bars colored by a grouping list the colors, not the measure as a series.
     legend: colorOnly && legend !== false ? { ...legend, include: [{ scale: "color" }] } : legend,
   };
@@ -1448,10 +1463,15 @@ function drawCombo(
   const displayOf = (column: VizColumn, index: number) =>
     settings.seriesSettings[column.name]?.display ?? (index === 0 ? "bar" : "line");
   const axisOf = (column: VizColumn) => settings.seriesSettings[column.name]?.axis ?? "left";
-  for (const side of ["left", "right"] as const) {
-    const bars = measures.filter(
+  const barsOn = (side: "left" | "right") =>
+    measures.filter(
       (column, index) => displayOf(column, index) === "bar" && axisOf(column) === side,
     );
+  // Bars on both axes stand side by side at each place: Herceg does so in
+  // bands of names, and along times and numbers where each mark asks.
+  const both = barsOn("left").length > 0 && barsOn("right").length > 0;
+  for (const side of ["left", "right"] as const) {
+    const bars = barsOn(side);
     if (bars.length > 0) {
       const id = `bar-${side}`;
       drawn.marks.push(
@@ -1460,6 +1480,7 @@ function drawCombo(
           x: x.name,
           y: bars.length === 1 ? (bars[0]?.name ?? "") : bars.map((column) => column.name),
           axis: side,
+          ...(both ? { dodge: true } : {}),
           ...(bars.length === 1 ? { color: colors[bars[0]?.name ?? ""] ?? "" } : {}),
         }),
       );

@@ -138,7 +138,7 @@ export {
   rowsMeeting,
 } from "./issues.ts";
 export { noticesOf, noticeTexts } from "./notices.ts";
-export { pairKey, pairLookup, pairOf } from "./pairs.ts";
+export { PAIR_LABEL, pairKey, pairName, pairOf, seriesPair } from "./pairs.ts";
 export type {
   BandsControl,
   ColorControl,

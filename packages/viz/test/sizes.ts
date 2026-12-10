@@ -168,7 +168,7 @@ function seriesNames(drawing: ChartDrawing, result: ResultSet, stored: StoredSet
       for (const field of fields) {
         for (const key of keysInOrder(result, series)) {
           if (drawn(field, key)) {
-            names.add(`${naming.measure(field)}, ${naming.value(series, key, true)}`);
+            names.add(naming.pair(field, series, key));
           }
         }
       }

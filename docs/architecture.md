@@ -2261,14 +2261,18 @@ says how.
   value ("Revenue, North"); stacked, each number stacks apart. Lines and
   areas are drawn in the axis's order whatever the rows' order. Bars along
   times need times grouped by a unit: Herceg makes bars as wide as the two
-  closest times allow. A combo's bars on both axes stand side by side
-  along names; along times or numbers Herceg would draw them over each
-  other, so its right axis' bars are drawn as a line, and the settings say
-  so. Bars and areas start at zero, which a logarithmic axis does not
-  have: an axis with either on it stays linear, and the settings say so.
+  closest times allow. A combo's bars on both axes stand side by side,
+  along names, times, and numbers alike. Bars and areas start at zero,
+  which a logarithmic axis does not have: an axis with either on it stays
+  linear, and the settings say so.
 - **A pair of a number and a value** is a series of its own: its key is
-  `pairKey(measure, value)` (`["sum_cost","North"]`), and it takes a color
-  and no name (Herceg names it by its parts). Up to the palette's eight
+  `pairKey(measure, value)` (`["sum_cost","North"]`), and it takes a name
+  and a color of its own. Herceg's scale and names take it by its parts
+  (`seriesPair`: `{ field, value }`), never by its written name, which two
+  pairs may share. Unnamed, it is its number's name and its value's,
+  number first ("Revenue, North", `pairName`): pairs are listed, colored,
+  and stacked number by number, so a legend reads in runs of one number.
+  Up to the palette's eight
   pairs each has its own color, the first number's pairs those of their
   values; past it, each value's color, the numbers told apart by the
   legend and their stacks (a color saved for a pair or a number, which

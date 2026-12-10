@@ -174,6 +174,25 @@ describe("charts made to be wrong", () => {
     );
   });
 
+  it("one whose crowded bars cover their neighbours fails: only stacks may", async () => {
+    const settings = { x: "created_at_hour_of_day", series: "created_at_day_of_week" };
+    const result = fixtures.ordersByWeekdayAndHour();
+    const mutant = await changed("row", (input, build) => {
+      const drawing = chart(build(input));
+      const spec = specOf(drawing.options.marks[0]);
+      if (spec === undefined) throw new Error("no bar mark");
+      // Bars wider than their places' gaps, which Herceg draws as asked.
+      const wide = bar(drawing.marks.bar?.table ?? input.table, {
+        ...(spec as unknown as Parameters<typeof bar>[1]),
+        width: { px: 8 },
+      });
+      return { ...drawing, options: { ...drawing.options, marks: [wide] } };
+    });
+    expect(faultsOf(mutant, "row", result, settings)).toContain(
+      "two bars are drawn over each other",
+    );
+  });
+
   it("one that draws the rows in another order fails: the line follows another order", async () => {
     const result = byMonth();
     const months = fixtures.periods({ year: 2026, month: 1 }, 3, "month");
@@ -928,9 +947,10 @@ describe("the new kinds of drawing made to be wrong", () => {
   });
 });
 
-describe("pairs Herceg names alike", () => {
-  it("fail: Sum by “Total, North” and Sum, Total by North are colored by one name", async () => {
-    const result = fixtures.makeResult(
+describe("pairs whose written names are one", () => {
+  // Sum by “total, North” and “Sum, total” by North are both written “sum, total, North”.
+  const result = () =>
+    fixtures.makeResult(
       [named("team"), named("region"), summed("sum"), summed("sum, total")],
       [
         ["A", "total, North", 1, 2],
@@ -939,9 +959,30 @@ describe("pairs Herceg names alike", () => {
         ["B", "North", 7, 8],
       ],
     );
-    const settings = { x: "team", y: ["sum", "sum, total"], series: "region" };
-    expect(faultsOf(await registry.load("bar"), "bar", result, settings)).toContain(
-      "two pairs of bar are both named “sum, total, North” where Herceg colors them",
+  const settings = { x: "team", y: ["sum", "sum, total"], series: "region" };
+
+  it("pass: the color scale names each pair by its parts", async () => {
+    expect(faultsOf(await registry.load("bar"), "bar", result(), settings)).toEqual([]);
+  });
+
+  it("fail where the scale names them by their written names, which color no pair", async () => {
+    const mutant = await changed("bar", (input, build) => {
+      const drawing = chart(build(input));
+      const scale = drawing.options.scales?.color;
+      if (scale === undefined || !("map" in scale) || !Array.isArray(scale.map)) {
+        throw new Error("no scale of pairs");
+      }
+      const written = (value: unknown) =>
+        typeof value === "object" && value !== null && "field" in value && "value" in value
+          ? `${String(value.field)}, ${String(value.value)}`
+          : String(value);
+      const map: Record<string, string> = {};
+      for (const [value, color] of scale.map) map[written(value)] = String(color);
+      const color = { type: "ordinal" as const, domain: Object.keys(map), map };
+      return { ...drawing, options: { ...drawing.options, scales: { color } } };
+    });
+    expect(faultsOf(mutant, "bar", result(), settings)).toContain(
+      "4 pairs of bar are not in its color scale by their parts",
     );
   });
 });

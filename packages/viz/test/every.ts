@@ -31,6 +31,7 @@ import { fixtureResults, render, staticContext } from "./helpers.ts";
 import { KNOWN, type KnownFault } from "./known.ts";
 import { NOTICES } from "./notices.ts";
 import { decoded, reported } from "./omissions.ts";
+import { colorScaleOf } from "./placed.ts";
 import { drawingFaults, MARKS_READ, SIZE } from "./read.ts";
 import { columnsRead, roleFaults } from "./roles.ts";
 
@@ -811,8 +812,7 @@ function colorFaults(drawn: Drawn, stored: StoredSettings): string[] {
   const saved = stored.seriesSettings;
   if (drawing.kind !== "chart" || saved === null || typeof saved !== "object") return [];
   if (Array.isArray(saved)) return [];
-  const scale = drawing.options.scales?.color;
-  const map: Record<string, unknown> = scale && "map" in scale && scale.map ? scale.map : {};
+  const { map } = colorScaleOf(drawing.options);
   const said = noticeTexts(drawn.notices).join(" ");
   const faults: string[] = [];
   for (const series of drawing.series) {
@@ -820,7 +820,7 @@ function colorFaults(drawn: Drawn, stored: StoredSettings): string[] {
     const color =
       own !== null && typeof own === "object" && !Array.isArray(own) ? own.color : undefined;
     if (typeof color !== "string") continue;
-    const shown = String(map[series.key] ?? series.color).toLowerCase();
+    const shown = (map.get(series.key) ?? series.color).toLowerCase();
     if (shown !== color.toLowerCase() && !said.includes(`Color of ${series.label}`)) {
       faults.push(`${series.label} is drawn in ${shown}, not the ${color} saved for it`);
     }
