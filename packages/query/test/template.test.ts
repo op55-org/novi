@@ -1,0 +1,180 @@
+import type { NativeSyntax } from "@novi/core";
+import { describe, expect, it } from "vitest";
+import {
+  extraStatement,
+  lex,
+  sqlName,
+  sqlTableName,
+  templateFromStatement,
+  templateTags,
+  textPlace,
+} from "../src/index.ts";
+
+/**
+ * Reading native text: each lexical rule a syntax may declare, alone, and
+ * what the editor and the renderer read from it. The engines' own
+ * declarations are checked with the same lexer in `@novi/sql`'s tests.
+ */
+
+/** Single-quoted strings, double-quoted names, `--` and block comments, `?` placeholders. */
+const plain: NativeSyntax = {
+  strings: [{ quote: "'", backslash: false }],
+  escapeStrings: false,
+  dollarQuotes: false,
+  identifiers: ['"'],
+  dashCommentNeedsSpace: false,
+  hashComments: false,
+  nestedBlockComments: false,
+  placeholders: { question: true, dollarNumber: false, named: [] },
+};
+
+const names = (text: string, syntax: NativeSyntax = plain) => templateTags(text, syntax).names;
+
+describe("templateTags", () => {
+  it("finds tags in the text, and none in strings, names, or comments", () => {
+    expect(
+      names("select {{a}}, '{{b}}', \"{{c}}\" -- {{d}}\n /* {{e}} */ from t where x = {{f}}"),
+    ).toEqual(["a", "f"]);
+  });
+
+  it("follows each rule a syntax declares", () => {
+    expect(names("select 'x\\', {{a}} --'\n, {{b}}", plain)).toEqual(["a", "b"]);
+    expect(
+      names("select 'x\\', {{a}} --'\n, {{b}}", {
+        ...plain,
+        strings: [{ quote: "'", backslash: true }],
+      }),
+    ).toEqual(["b"]);
+    expect(names("select E'\\' {{a}}', {{b}}", { ...plain, escapeStrings: true })).toEqual(["b"]);
+    expect(names("select $q$ {{a}} $q$, {{b}}", { ...plain, dollarQuotes: true })).toEqual(["b"]);
+    expect(names('select "{{a}}", {{b}}', { ...plain, identifiers: ["`"] })).toEqual(["a", "b"]);
+    expect(
+      names('select "{{a}}", {{b}}', {
+        ...plain,
+        strings: [{ quote: '"', backslash: false }],
+        identifiers: ["`"],
+      }),
+    ).toEqual(["b"]);
+    expect(names("select [{{a}}], {{b}}", { ...plain, identifiers: ['"', "["] })).toEqual(["b"]);
+    expect(
+      names("select 5--{{a}}\n, {{b}} -- {{c}}", { ...plain, dashCommentNeedsSpace: true }),
+    ).toEqual(["a", "b"]);
+    expect(names("select {{a}} # {{b}}", { ...plain, hashComments: true })).toEqual(["a"]);
+    expect(
+      names("/* a /* {{a}} */ {{b}} */ {{c}}", { ...plain, nestedBlockComments: true }),
+    ).toEqual(["c"]);
+    expect(names("/* a /* {{a}} */ {{b}} */ {{c}}", plain)).toEqual(["b", "c"]);
+  });
+
+  it("says which uses are in an optional clause, and where each is", () => {
+    const { uses } = templateTags("select * from t where 1 = 1 [[and x = {{x}}]] and {{y}}", plain);
+    expect(uses).toEqual([
+      { name: "x", optional: true, start: 38, end: 43 },
+      { name: "y", optional: false, start: 50, end: 55 },
+    ]);
+  });
+
+  it("names a tag once, in the order tags first appear", () => {
+    expect(names("{{b}} {{a}} {{ b }}")).toEqual(["b", "a"]);
+  });
+
+  it("refuses the engine's own placeholders, malformed tags, and clauses, at their place", () => {
+    const { diagnostics } = templateTags("select ? from t where {{ 1 }} [[ [[ ]]", plain);
+    expect(diagnostics.map((each) => [textPlace(each.path), each.message])).toEqual([
+      [22, "`{{` must start a tag such as {{name}}."],
+      [7, "Write a tag such as {{value}} instead of the placeholder ?."],
+      [33, "Optional clauses `[[ … ]]` cannot be nested."],
+    ]);
+    expect(
+      templateTags("select :name, x::int, $1, @v", {
+        ...plain,
+        placeholders: { question: false, dollarNumber: true, named: [":", "@"] },
+      }).diagnostics,
+    ).toHaveLength(3);
+  });
+});
+
+describe("extraStatement", () => {
+  const extra = (text: string) => extraStatement(lex(text, plain).tokens);
+
+  it("allows one statement, with or without its separator and a comment after", () => {
+    expect(extra("select 1")).toBeUndefined();
+    expect(extra("select 1; -- done\n")).toBeUndefined();
+    expect(extra("select ';'")).toBeUndefined();
+  });
+
+  it("finds a second statement", () => {
+    expect(extra("select 1; select 2")).toBe(8);
+    expect(extra("select 1;;")).toBe(9);
+  });
+});
+
+describe("sqlName", () => {
+  it("writes a plain lower-case name bare", () => {
+    expect(sqlName("created_at", plain)).toBe("created_at");
+  });
+
+  it("quotes names with capitals, spaces, or a reserved word, in the syntax's first quote", () => {
+    expect(sqlName("Created At", plain)).toBe('"Created At"');
+    expect(sqlName("order", plain)).toBe('"order"');
+    expect(sqlName("Total", { ...plain, identifiers: ["`", '"'] })).toBe("`Total`");
+    expect(sqlName("Total", { ...plain, identifiers: ["["] })).toBe("[Total]");
+  });
+
+  it("escapes the quote inside a name as the syntax does", () => {
+    expect(sqlName('say "hi"', plain)).toBe('"say ""hi"""');
+    expect(sqlName("a`b\\c", { ...plain, identifiers: ["`"], identifierBackslash: true })).toBe(
+      "`a\\`b\\\\c`",
+    );
+    expect(sqlName("a]b", { ...plain, identifiers: ["["] })).toBe("[a]]b]");
+  });
+
+  it("names a table in its schema", () => {
+    expect(sqlTableName({ schema: "Sales", name: "orders" }, plain)).toBe('"Sales".orders');
+    expect(sqlTableName({ schema: null, name: "orders" }, plain)).toBe("orders");
+  });
+});
+
+describe("templateFromStatement", () => {
+  it("binds each placeholder's value through a tag of its type, with the value as its default", () => {
+    expect(
+      templateFromStatement(
+        {
+          text: "select * from t where a = ? and b > ? and c = ? and d is ? and e = 'x?'",
+          params: ["Paid", 10, true, null],
+        },
+        plain,
+      ),
+    ).toEqual({
+      text: "select * from t where a = {{value1}} and b > {{value2}} and c = {{value3}} and d is NULL and e = 'x?'",
+      tags: [
+        { name: "value1", kind: "value", type: "text", default: "Paid" },
+        { name: "value2", kind: "value", type: "number", default: 10 },
+        { name: "value3", kind: "value", type: "boolean", default: true },
+      ],
+    });
+  });
+
+  it("reads numbered placeholders by their number, one tag for each", () => {
+    const syntax: NativeSyntax = {
+      ...plain,
+      placeholders: { question: false, dollarNumber: true, named: [] },
+    };
+    expect(
+      templateFromStatement({ text: "select $2, $1, $2", params: ["a", "b"] }, syntax),
+    ).toEqual({
+      text: "select {{value1}}, {{value2}}, {{value1}}",
+      tags: [
+        { name: "value1", kind: "value", type: "text", default: "b" },
+        { name: "value2", kind: "value", type: "text", default: "a" },
+      ],
+    });
+    const braces: NativeSyntax = {
+      ...plain,
+      placeholders: { question: false, dollarNumber: false, named: [], braces: true },
+    };
+    expect(
+      templateFromStatement({ text: "select {p1:Int64} + {p1:Int64}", params: [5] }, braces).text,
+    ).toBe("select {{value1}} + {{value1}}");
+  });
+});

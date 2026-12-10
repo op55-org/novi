@@ -27,4 +27,5 @@ export * from "./resolve.ts";
 export type * from "./resolved.ts";
 export * from "./scope.ts";
 export * from "./sentence.ts";
+export * from "./template.ts";
 export * from "./types.ts";

@@ -34,15 +34,9 @@ import {
   type ResolveOptions,
   rawRole,
   resolveRelativeTimes,
-} from "@novi/query";
-import {
-  compile,
-  type Dialect,
-  type NestedQuestion,
-  renderNative,
-  type SqlParam,
   templateTags,
-} from "@novi/sql";
+} from "@novi/query";
+import { compile, type Dialect, type NestedQuestion, renderNative, type SqlParam } from "@novi/sql";
 import { and, eq } from "drizzle-orm";
 import { unseen } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
@@ -615,7 +609,7 @@ async function load(context: RunContext): Promise<void> {
         "This data source's engine takes a query only as text, without values apart from it, so Novi cannot run questions built without SQL on it: they compare columns with values. Write the question in the engine's own language instead.",
       );
     }
-    if (templateTags(query.text, dialect).names.length > 0) {
+    if (templateTags(query.text, dialect.syntax).names.length > 0) {
       throw new NoviError(
         "unsupported",
         "This data source's engine takes a query only as text, without values apart from it, so the question's variables ({{…}}) cannot be filled in: Novi never writes a value into a query's text. Remove the variables, or write their values in the query.",

@@ -1,7 +1,8 @@
 import type { NativeQuery, ParameterValues, TemplateTag } from "@novi/core";
 import { isNoviError } from "@novi/core";
+import { lex, templateTags } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { lex, mysql, postgres, renderNative, sqlite, templateTags } from "../src/index.ts";
+import { mysql, postgres, renderNative, sqlite } from "../src/index.ts";
 import { type Engine, openEngines } from "./engines.ts";
 import { DATASOURCE, nativeTable, relations, SCHEMAS } from "./fixtures.ts";
 
@@ -30,13 +31,15 @@ describe("lexer", () => {
   it("finds tags outside strings, identifiers, and comments only", () => {
     const text = `select '{{a}}', "{{b}}", $x$ {{c}} $x$, E'\\' {{d}}', {{e}} -- {{f}}
       /* {{g}} /* nested {{h}} */ {{i}} */ from t [[ where x = {{j}} ]]`;
-    expect(templateTags(text, postgres).names).toEqual(["e", "j"]);
+    expect(templateTags(text, postgres.syntax).names).toEqual(["e", "j"]);
     expect(
-      templateTags("select '{{a}}' || \"{{b}}\" || {{c}} # {{d}}\n, `{{e}}`", mysql).names,
+      templateTags("select '{{a}}' || \"{{b}}\" || {{c}} # {{d}}\n, `{{e}}`", mysql.syntax).names,
     ).toEqual(["c"]);
     // In MySQL `--` starts a comment only before a space; backslashes escape quotes.
-    expect(templateTags("select 5--{{a}}\n, 'it\\'s {{b}}' -- {{c}}", mysql).names).toEqual(["a"]);
-    expect(templateTags("select [{{a}}], {{b}} from t", sqlite).names).toEqual(["b"]);
+    expect(templateTags("select 5--{{a}}\n, 'it\\'s {{b}}' -- {{c}}", mysql.syntax).names).toEqual([
+      "a",
+    ]);
+    expect(templateTags("select [{{a}}], {{b}} from t", sqlite.syntax).names).toEqual(["b"]);
   });
 
   it("marks optional clauses and placeholders", () => {
@@ -51,17 +54,17 @@ describe("lexer", () => {
       "text",
       "placeholder",
     ]);
-    expect(templateTags("select ? from t", sqlite).diagnostics[0]?.message).toBe(
+    expect(templateTags("select ? from t", sqlite.syntax).diagnostics[0]?.message).toBe(
       "Write a tag such as {{value}} instead of the placeholder ?.",
     );
-    expect(templateTags("select :name, x::int from t", sqlite).diagnostics).toHaveLength(1);
-    expect(templateTags("select x::int, '?' from t", postgres).diagnostics).toEqual([]);
-    expect(templateTags("select $1 from t", postgres).diagnostics).toHaveLength(1);
+    expect(templateTags("select :name, x::int from t", sqlite.syntax).diagnostics).toHaveLength(1);
+    expect(templateTags("select x::int, '?' from t", postgres.syntax).diagnostics).toEqual([]);
+    expect(templateTags("select $1 from t", postgres.syntax).diagnostics).toHaveLength(1);
   });
 
   it("reports malformed tags and clauses", () => {
     const messages = (text: string) =>
-      templateTags(text, postgres).diagnostics.map((d) => d.message);
+      templateTags(text, postgres.syntax).diagnostics.map((d) => d.message);
     expect(messages("select {{ 1 }}")).toEqual(["`{{` must start a tag such as {{name}}."]);
     expect(messages("[[ a [[ b ]] ]]")).toEqual([
       "Optional clauses `[[ … ]]` cannot be nested.",

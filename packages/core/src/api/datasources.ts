@@ -2,6 +2,7 @@ import { z } from "zod";
 import { dataLevelSchema } from "../access.ts";
 import { formSpecSchema, formValueSchema } from "../form.ts";
 import { idSchema } from "../ids.ts";
+import { nativeSyntaxSchema } from "../query.ts";
 import { defineRoute } from "../route.ts";
 import { timeZoneSchema } from "../types.ts";
 import {
@@ -158,6 +159,12 @@ export const datasourceSummarySchema = z.strictObject({
    * available on this server or does not take SQL.
    */
   functions: z.array(z.string()).optional(),
+  /**
+   * How its engine's SQL writes strings, quoted names, and comments, for
+   * reading the tags of SQL written on it. Absent when its engine is not
+   * available on this server or does not take SQL.
+   */
+  syntax: nativeSyntaxSchema.optional(),
   /**
    * How many tables sync found that are still there. Sent to administrators
    * only: other people see the tables their grants allow, in the metadata.

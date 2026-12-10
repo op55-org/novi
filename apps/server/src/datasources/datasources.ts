@@ -115,7 +115,10 @@ async function summarize(
     sync: syncState(row),
     capabilities: driver?.capabilities ?? null,
     ...(engine?.dialect
-      ? { functions: [...services.pipeline.supported(engine.dialect)].sort() }
+      ? {
+          functions: [...services.pipeline.supported(engine.dialect)].sort(),
+          syntax: engine.dialect.syntax,
+        }
       : {}),
     ...(checker.isAdmin ? { tableCount: counts.get(row.id) ?? 0 } : {}),
   };
