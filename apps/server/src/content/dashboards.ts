@@ -30,12 +30,12 @@ import type { Executor } from "../db/database.ts";
 import { isUnreadableDocument } from "../db/documents.ts";
 import { questionReads } from "../db/question-reads.ts";
 import { dashboardCards, dashboards, dashboardTabs, questions, users } from "../db/schema.ts";
-import { transaction } from "../db/transactions.ts";
+import { treeChange } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { targetKey } from "../pipeline/parameters.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
-import { lockCollectionTree, requireWritableCollection } from "./collections.ts";
+import { requireWritableCollection } from "./collections.ts";
 import { type QuestionRow, recordView } from "./items.ts";
 import { dashboardFacts, ownerDashboards, questionTrash, trashWords } from "./placement.ts";
 import {
@@ -485,8 +485,7 @@ export async function createDashboard(
   await requireWritableCollection(checker, input.collectionId);
   const now = services.clock.now();
   const id = newId(now.getTime());
-  const row = await transaction(services.db, async (tx) => {
-    await lockCollectionTree(tx, "shared");
+  const row = await treeChange(services.db, "shared", async (tx) => {
     await requireWritableCollection(accessFor({ db: tx }, checker.subject), input.collectionId);
     const [inserted] = await tx
       .insert(dashboards)
@@ -896,9 +895,8 @@ export async function saveDashboard(
     document,
   );
 
-  const row = await transaction(services.db, async (tx) => {
+  const row = await treeChange(services.db, "shared", async (tx) => {
     // Decided again on the dashboard's place as this transaction sees it.
-    await lockCollectionTree(tx, "shared");
     await requireCurrent(
       accessFor({ db: tx }, checker.subject),
       await lockDashboard(tx, id),
@@ -1166,8 +1164,7 @@ async function changeDashboard(
     current: PlacedDashboard,
   ) => Promise<Partial<typeof dashboards.$inferInsert>>,
 ): Promise<ChangedDashboard> {
-  const placed = await transaction(services.db, async (tx) => {
-    await lockCollectionTree(tx, "shared");
+  const placed = await treeChange(services.db, "shared", async (tx) => {
     // Only where it is: one whose documents this version cannot read can still be put away.
     const [current] = await tx
       .select(placeColumns)

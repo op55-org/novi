@@ -18,7 +18,7 @@ import { collectionAllows } from "../access/statements.ts";
 import { type Executor, rowsOf } from "../db/database.ts";
 import { cursorSeal, judgedPart, type KeyPart, type Part, readKeyed } from "../db/pages.ts";
 import { byBytes, collections, dashboards, questions } from "../db/schema.ts";
-import { transaction } from "../db/transactions.ts";
+import { treeChange } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
@@ -56,31 +56,6 @@ const STALE =
  * a personal collection). The top is at depth 0.
  */
 export const MAX_COLLECTION_DEPTH = 30;
-
-/**
- * The advisory lock that serializes changes to the collection tree, across
- * servers; an arbitrary constant. Any other user of advisory locks must
- * avoid it.
- */
-const COLLECTION_TREE_LOCK = 7_366_840_131;
-
-/**
- * Takes the collection tree's lock for the rest of a transaction:
- * `exclusive` for a change to where a collection is or whether it is in
- * the trash, `shared` for a change that depends on those (anything put in,
- * changed in, or moved between collections). PGlite serves one process and
- * runs one transaction at a time, so the same code is safe there.
- */
-export async function lockCollectionTree(
-  tx: Executor,
-  mode: "shared" | "exclusive",
-): Promise<void> {
-  await tx.execute(
-    mode === "exclusive"
-      ? sql`select pg_advisory_xact_lock(${COLLECTION_TREE_LOCK})`
-      : sql`select pg_advisory_xact_lock_shared(${COLLECTION_TREE_LOCK})`,
-  );
-}
 
 /** Refuses a nesting deeper than `MAX_COLLECTION_DEPTH`. */
 function tooDeep(): NoviError {
@@ -453,8 +428,7 @@ export async function createCollection(
 ): Promise<Collection> {
   const now = services.clock.now();
   const id = newId(now.getTime());
-  await transaction(services.db, async (tx) => {
-    await lockCollectionTree(tx, "shared");
+  await treeChange(services.db, "shared", async (tx) => {
     const decide = accessFor({ db: tx }, checker.subject);
     await requireWritableCollection(decide, input.parentId);
     // The parent's path holds the top (depth 0) and the parent: its length is the new depth.
@@ -504,8 +478,7 @@ async function changeCollection(
     current: { parentId: string | null },
   ) => Promise<Record<string, unknown>>,
 ): Promise<Collection> {
-  await transaction(services.db, async (tx) => {
-    await lockCollectionTree(tx, tree);
+  await treeChange(services.db, tree, async (tx) => {
     const [current] = await tx
       .select({ revision: collections.revision, parentId: collections.parentId })
       .from(collections)

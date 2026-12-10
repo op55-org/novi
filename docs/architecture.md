@@ -181,7 +181,9 @@ The application database holds:
   anything of it.
 - Changes to where a collection is are decided inside their own
   transaction under one lock on the collection tree, so moves made at once
-  cannot leave a cycle. A collection whose path does not reach the root or
+  cannot leave a cycle; the content grants are saved under it too, so a
+  grant and a move into a personal collection made at once cannot both be
+  kept. A collection whose path does not reach the root or
   a personal collection is refused to everyone. Moving a collection, or
   putting it in the trash or taking it out, hands over or takes away
   everything in it, so it needs `edit` on every collection inside it at
@@ -204,8 +206,14 @@ The application database holds:
   answer its outline. Instance settings a release cannot read fall back
   to the defaults.
 - Changes take their locks in one order (`db/transactions.ts`). Content:
-  the collection tree's lock, then a dashboard's row, then its questions'
-  rows, then collections' own rows. A data source's metadata: the source's
+  the collection tree's lock, then the content grants' revision, then a
+  dashboard's row, then its questions' rows, then collections' own rows.
+  A change waits for the tree's lock at most four seconds
+  (`lock_timeout`, which then bounds every lock it takes), and a server
+  lets at most four of its changes hold a connection for that lock at
+  once, the others waiting for their turn as long without one, so changes
+  held up by it never take the connections reads and sessions need;
+  either wait past its bound is answered "try again". A data source's metadata: the source's
   row, then its tables, then their fields; a save of the source holds its
   row. People: the person's row (several in order of id), then their
   memberships, then the last administrator's lock. Rows whose keys do not

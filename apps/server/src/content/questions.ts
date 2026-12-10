@@ -26,11 +26,11 @@ import { type Executor, rowsOf } from "../db/database.ts";
 import { isUnreadableDocument } from "../db/documents.ts";
 import { questionReads } from "../db/question-reads.ts";
 import { dataSources, questions, users } from "../db/schema.ts";
-import { transaction } from "../db/transactions.ts";
+import { treeChange } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
-import { lockCollectionTree, requireWritableCollection } from "./collections.ts";
+import { requireWritableCollection } from "./collections.ts";
 import { type QuestionRow, recordView } from "./items.ts";
 import { ownerDashboards, questionFacts } from "./placement.ts";
 import { writePlacedRevision, writeQuestionRevision } from "./revisions.ts";
@@ -300,8 +300,7 @@ export async function createQuestion(
   const { resultColumns } = await authorizeQueryChange(services, checker, input.query);
   const now = services.clock.now();
   const id = newId(now.getTime());
-  const row = await transaction(services.db, async (tx) => {
-    await lockCollectionTree(tx, "shared");
+  const row = await treeChange(services.db, "shared", async (tx) => {
     await requireWritableCollection(accessFor({ db: tx }, checker.subject), collectionId);
     const [inserted] = await tx
       .insert(questions)
@@ -400,8 +399,7 @@ async function changeQuestion(
   ) => Promise<Partial<typeof questions.$inferInsert>>,
   within?: WithinChange,
 ): Promise<ChangedQuestion> {
-  const placed = await transaction(services.db, async (tx) => {
-    await lockCollectionTree(tx, "shared");
+  const placed = await treeChange(services.db, "shared", async (tx) => {
     // Locks in the one order (`db/transactions.ts`): its dashboard's row before its own. Which
     // dashboard a question belongs to never changes, so it is read before either is locked.
     const [placed] = await tx
