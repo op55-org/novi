@@ -11,16 +11,25 @@ import {
 import { byBytes, collections, dashboards, questions } from "../db/schema.ts";
 import type { Services } from "../services.ts";
 import { collectionCrumbs, treeNodes } from "./collections.ts";
-import { DEFAULT_PART, type ItemType, inReadersTrees, judgeRows, listedSource } from "./items.ts";
+import {
+  DEFAULT_PART,
+  type ItemType,
+  inReadersTrees,
+  judgeRows,
+  listedSource,
+  placeAllows,
+  readsAllow,
+  trashedCollections,
+} from "./items.ts";
 
 /**
  * Search over names and descriptions of what a person may see, a part at
  * a time. Matching is a case-insensitive substring match in the database,
- * in one order across collections, dashboards, and questions; access is
- * then judged on bounded batches of candidates (`db/pages.ts`), so a search
- * costs the same whatever the size of the installation, and a part never
- * says nothing was found while candidates remain. A search without words
- * lists the most recently changed, judged the same way.
+ * in one order across collections, dashboards, and questions; what the
+ * person may not see, and what is in a collection in the trash, is left
+ * out in the same statement, and what is read is judged again
+ * (`db/pages.ts`). A search without words lists the most recently changed,
+ * judged the same way.
  */
 
 type Table = typeof collections | typeof dashboards | typeof questions;
@@ -64,10 +73,15 @@ export async function search(
   const pattern = q === undefined ? undefined : `%${literal(q)}%`;
   const inDescriptions = input.inDescriptions ?? true;
   const wants = (type: ItemType) => input.type === undefined || input.type === type;
-  const where = (type: ItemType, table: Table): SQL | undefined =>
+  // What the person may not see, and what is in a collection in the trash, is never read.
+  const untrashed = { trashed: await trashedCollections(services.db) };
+  const reads = wants("question") ? await readsAllow(checker, "view") : undefined;
+  const where = async (type: ItemType, table: Table): Promise<SQL | undefined> =>
     and(
       isNull(table.archivedAt),
       inReadersTrees(type, checker.subject),
+      await placeAllows(checker, type, "view", untrashed),
+      type === "question" ? reads : undefined,
       pattern === undefined
         ? undefined
         : inDescriptions
@@ -80,7 +94,7 @@ export async function search(
           listedSource(
             services,
             "collection",
-            where("collection", collections),
+            await where("collection", collections),
             searchKey(collections, q),
           ),
         ]
@@ -90,13 +104,20 @@ export async function search(
           listedSource(
             services,
             "dashboard",
-            where("dashboard", dashboards),
+            await where("dashboard", dashboards),
             searchKey(dashboards, q),
           ),
         ]
       : []),
     ...(wants("question")
-      ? [listedSource(services, "question", where("question", questions), searchKey(questions, q))]
+      ? [
+          listedSource(
+            services,
+            "question",
+            await where("question", questions),
+            searchKey(questions, q),
+          ),
+        ]
       : []),
   ];
   return judgedPart({

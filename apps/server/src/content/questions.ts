@@ -24,6 +24,7 @@ import { authorizeQuery, canChangeQuery, canSeeData, queryAccess } from "../acce
 import { inIds } from "../db/arrays.ts";
 import { type Executor, rowsOf } from "../db/database.ts";
 import { isUnreadableDocument } from "../db/documents.ts";
+import { questionReads } from "../db/question-reads.ts";
 import { dataSources, questions, users } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
@@ -305,6 +306,7 @@ export async function createQuestion(
         datasourceId: input.query.datasourceId,
         queryType: input.query.type,
         query: input.query,
+        ...questionReads(input.query),
         visualization: input.visualization ?? AUTO_VISUALIZATION,
         resultColumns: resultColumns ?? [],
         revision: 1,
@@ -525,6 +527,7 @@ export async function updateQuestion(
         ...(writes && sent !== undefined
           ? {
               query: sent,
+              ...questionReads(sent),
               queryType: sent.type,
               datasourceId: sent.datasourceId,
               resultColumns: described ?? [],

@@ -24,6 +24,7 @@ import { rowsOf } from "../db/database.ts";
 import { contentGrants, dashboards, dataGrants, groups, tables } from "../db/schema.ts";
 import type { Invocation } from "../identity/invocation.ts";
 import { isAdministrator, type Subject } from "../identity/subject.ts";
+import type { ContentReach, DataReach } from "./statements.ts";
 
 /**
  * The access module: the one place that decides what a subject may do.
@@ -154,6 +155,8 @@ export class AccessChecker {
   readonly #dataGrants = new Map<string, Promise<DataGrant[]>>();
   readonly #nodes = new Map<string, CollectionNode>();
   readonly #namedTables = new Map<string, Promise<TableAccess>>();
+  readonly #contentReach = new Map<string, Promise<ContentReach>>();
+  readonly #dataReach = new Map<string, Promise<DataReach>>();
 
   constructor(services: CheckerServices, subject: Subject) {
     this.#services = services;
@@ -308,6 +311,126 @@ export class AccessChecker {
       this.#dataGrants.set(datasourceId, grants);
     }
     return grants;
+  }
+
+  /**
+   * What a list's statement needs to decide which collections the subject
+   * has `need` on (`statements.ts`, `collectionAllows`): each collection
+   * carrying a grant of their groups, with whether they have it there as
+   * `collectionLevels` decides, their own tree, and an agent's narrowing.
+   * As many collections as there are grants, whatever the tree.
+   */
+  contentReach(need: "view" | "edit"): Promise<ContentReach> {
+    let reach = this.#contentReach.get(need);
+    if (!reach) {
+      reach = this.#decideContentReach(need);
+      this.#contentReach.set(need, reach);
+    }
+    return reach;
+  }
+
+  async #decideContentReach(need: "view" | "edit"): Promise<ContentReach> {
+    const invocation = this.invocation;
+    if (invocation) {
+      if (!invocation.scopes.has("content:read")) return { kind: "none" };
+      if (need === "edit" && !invocation.scopes.has("content:publish")) return { kind: "none" };
+    }
+    const within = invocation?.collectionIds ? [...invocation.collectionIds] : null;
+    if (this.#personIsAdmin) {
+      return { kind: "some", every: true, owner: null, granted: [], allowed: [], within };
+    }
+    const grants = await this.#loadContentGrants();
+    const granted = [...new Set(grants.map((grant) => grant.collectionId))];
+    await this.#ensureNodes(granted);
+    const allowed = granted.filter((id) => {
+      const path = pathOf(this.#nodes, id);
+      return isWholePath(path) && contentAllows(this.#personLevel(path, grants), need);
+    });
+    const owner = this.subject.type === "user" ? this.subject.userId : null;
+    return { kind: "some", every: false, owner, granted, allowed, within };
+  }
+
+  /**
+   * What a list's statement needs to decide which tables the subject has
+   * `need` on, and which data sources' SQL questions (`statements.ts`):
+   * each data source, schema, and table a grant of their groups names, with
+   * whether they have it there as `tableAccess` and `sourceAccess` decide.
+   * As many as there are grants, whatever the sources hold.
+   */
+  dataReach(need: "view" | "query"): Promise<DataReach> {
+    let reach = this.#dataReach.get(need);
+    if (!reach) {
+      reach = this.#decideDataReach(need);
+      this.#dataReach.set(need, reach);
+    }
+    return reach;
+  }
+
+  async #decideDataReach(need: "view" | "query"): Promise<DataReach> {
+    const within = this.invocation?.dataSourceIds ? [...this.invocation.dataSourceIds] : null;
+    if (this.#personIsAdmin) return { kind: "every", within };
+    const groupIds = [...this.#groupIds];
+    const rows =
+      groupIds.length === 0
+        ? []
+        : await this.#services.db
+            .select()
+            .from(dataGrants)
+            .where(inIds(dataGrants.groupId, groupIds));
+    const sources = [...new Set(rows.map((row) => row.datasourceId))].filter((id) =>
+      this.#withinSources(id),
+    );
+    const tableIds = [...new Set(rows.flatMap((row) => (row.tableId ? [row.tableId] : [])))];
+    const granted =
+      tableIds.length === 0
+        ? []
+        : await this.#services.db
+            .select({ id: tables.id, datasourceId: tables.datasourceId, schema: tables.schema })
+            .from(tables)
+            .where(inIds(tables.id, tableIds));
+    const reach = {
+      kind: "some" as const,
+      reachable: [] as string[],
+      tablesAllowed: [] as string[],
+      tablesRefused: [] as string[],
+      schemasAllowed: [] as string[],
+      schemasRefused: [] as string[],
+      sourcesAllowed: [] as string[],
+      native: [] as string[],
+    };
+    // A place no grant names: the source's own grants decide it, as for any table without one.
+    const elsewhere = "00000000-0000-0000-0000-000000000000";
+    for (const datasourceId of sources) {
+      if (await this.hasAnyDataAccess(datasourceId)) reach.reachable.push(datasourceId);
+      const at = (place: { tableId: string; schema: string | null }) =>
+        this.tableAccess(datasourceId, place).then((access) => dataAllows(access.level, need));
+      if (await at({ tableId: elsewhere, schema: null })) reach.sourcesAllowed.push(datasourceId);
+      const schemas = new Set(
+        rows.flatMap((row) =>
+          row.datasourceId === datasourceId && row.schema !== null ? [row.schema] : [],
+        ),
+      );
+      for (const schema of schemas) {
+        const key = `${datasourceId}/${schema}`;
+        ((await at({ tableId: elsewhere, schema }))
+          ? reach.schemasAllowed
+          : reach.schemasRefused
+        ).push(key);
+      }
+      for (const table of granted.filter((each) => each.datasourceId === datasourceId)) {
+        ((await at({ tableId: table.id, schema: table.schema }))
+          ? reach.tablesAllowed
+          : reach.tablesRefused
+        ).push(table.id);
+      }
+      const whole = await this.sourceAccess(datasourceId);
+      if (
+        need === "view" ? dataAllows(whole.level, "view") : whole.level === "query" && whole.native
+      ) {
+        reach.native.push(datasourceId);
+      }
+    }
+    return reach;
   }
 
   /** Loads the nodes of these collections and their ancestors, keeping those already loaded. */

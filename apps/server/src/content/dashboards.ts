@@ -28,6 +28,7 @@ import { authorizeWire } from "../access/query-access.ts";
 import { inIds, notInIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { isUnreadableDocument } from "../db/documents.ts";
+import { questionReads } from "../db/question-reads.ts";
 import { dashboardCards, dashboards, dashboardTabs, questions, users } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
@@ -720,6 +721,7 @@ function asSaved(dashboardId: string, change: OwnedChange, now: Date): QuestionR
     datasourceId: input.query.datasourceId,
     queryType: input.query.type,
     query: input.query,
+    ...questionReads(input.query),
     visualization: input.visualization,
     archivedAt: null,
     updatedBy: stored?.updatedBy ?? null,
@@ -1058,6 +1060,7 @@ async function writeOwned(
           datasourceId: input.query.datasourceId,
           queryType: input.query.type,
           query: input.query,
+          ...questionReads(input.query),
           visualization: input.visualization,
           resultColumns: columns([]),
           revision: 1,
@@ -1099,6 +1102,7 @@ async function writeOwned(
         datasourceId: input.query.datasourceId,
         queryType: input.query.type,
         query: input.query,
+        ...questionReads(input.query),
         visualization: input.visualization,
         resultColumns: columns(locked.resultColumns),
         archivedAt: null,

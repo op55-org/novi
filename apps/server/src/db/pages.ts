@@ -17,16 +17,18 @@ import type { Executor } from "./database.ts";
  * a list goes on only from a cursor it gave to that person, and its length
  * says nothing of the key.
  *
- * Lists of what a person may see judge access after reading: candidates
- * are read in batches in the key's order and judged. A part ends when it
- * holds `limit` things and one more visible thing was found after them
- * (then the cursor is the last thing given), when candidates run out (no
- * cursor), or when it has judged `HIDDEN_BUDGET` candidates beyond the
- * things it gives (the cursor is the last candidate judged). So a cursor
- * says that something visible follows, or that the server stopped reading
- * after a thousand candidates the person may not see; a part may then hold
- * fewer things than asked, none even, and the list ends only when
- * `nextCursor` is null.
+ * Lists of what a person may see decide access in their statements, so
+ * that what the person may not see is not read (`access/statements.ts`),
+ * and judge what they read again with the access module: candidates are
+ * read in batches in the key's order and judged. A part ends when it holds
+ * `limit` things and one more visible thing was found after them (then the
+ * cursor is the last thing given), or when candidates run out (no cursor).
+ * So what a part holds and where it stops depend only on what the person
+ * may see: it holds the next `limit` of those, and its cursor says that
+ * another follows. What a statement lets through and the judge leaves out
+ * (a question reaching, through a foreign key, a table the person may not
+ * see; one whose query this release cannot read) costs reading, and is
+ * never a reason to stop.
  */
 
 /** One value of a sort key: text (in byte order, as `COLLATE "C"` sorts) or a number. */
@@ -57,11 +59,6 @@ export function likeLiteral(text: string): string {
 
 /** Candidates read at a time once a part's first read has not filled it. */
 const BATCH = 200;
-/**
- * Candidates a part judges beyond the things it gives before it stops: a
- * part stops early only after this many candidates the person may not see.
- */
-export const HIDDEN_BUDGET = 1000;
 
 /** The ORDER BY terms of a key; constant parts order nothing within one source. */
 export function orderOf(parts: readonly KeyPart[]): SQL[] {
@@ -238,10 +235,11 @@ export interface Part<I> {
 
 /**
  * One part of a list of what the person may see, from several sources in
- * one order: up to `limit` things `judge` lets through, after `cursor`.
+ * one order: the next `limit` things `judge` lets through, after `cursor`.
  * `judge` answers, for each row, what to show of it, or null to leave it
- * out. See the module comment for when a part ends and what its cursor
- * says.
+ * out; each source's statement leaves out what it can decide the person
+ * may not see, so that the judge reads little else. See the module
+ * comment for when a part ends and what its cursor says.
  */
 export async function judgedPart<R, I>(input: {
   parts: readonly KeyPart[];
@@ -255,12 +253,9 @@ export async function judgedPart<R, I>(input: {
   let cursor = decodeCursor(parts, input.cursor, seal);
   const items: I[] = [];
   let lastGiven: KeyValue[] | null = null;
-  let judged = 0;
-  const budget = limit + HIDDEN_BUDGET;
   // The first read is what the part needs if everything is visible: its things and one more.
   let size = limit + 1;
-  while (judged < budget) {
-    size = Math.min(size, budget - judged);
+  for (;;) {
     const read = (await Promise.all(sources.map((source) => source(cursor, size)))).flat();
     const batch = read.sort((a, b) => compareKeys(parts, a.key, b.key)).slice(0, size);
     if (batch.length === 0) return { items, nextCursor: null };
@@ -278,13 +273,10 @@ export async function judgedPart<R, I>(input: {
         lastGiven = candidate.key;
       }
       cursor = candidate.key;
-      judged++;
     }
     if (exhausted) return { items, nextCursor: null };
     size = BATCH;
   }
-  // The server stopped reading: the next part goes on after the last candidate judged.
-  return { items, nextCursor: cursor === null ? null : encodeCursor(cursor, seal) };
 }
 
 /** A key part's value as the database gives it: numbers may come as text (a bigint). */

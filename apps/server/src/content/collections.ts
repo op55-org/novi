@@ -14,6 +14,7 @@ import {
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { actionsOf, type ContentAction, isTrashed, requireAction } from "../access/actions.ts";
 import { type AccessChecker, accessFor, contentAllows, unseen } from "../access/checker.ts";
+import { collectionAllows } from "../access/statements.ts";
 import { type Executor, rowsOf } from "../db/database.ts";
 import { cursorSeal, judgedPart, type KeyPart, type Part, readKeyed } from "../db/pages.ts";
 import { byBytes, collections, dashboards, questions } from "../db/schema.ts";
@@ -21,7 +22,14 @@ import { transaction } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
-import { DEFAULT_PART, judgeRows, listedSource, recordView } from "./items.ts";
+import {
+  DEFAULT_PART,
+  judgeRows,
+  listedSource,
+  placeAllows,
+  readsAllow,
+  recordView,
+} from "./items.ts";
 import { collectionFacts, collectionTrash } from "./placement.ts";
 
 /**
@@ -96,17 +104,26 @@ async function heightBelow(tx: Executor, id: string): Promise<number> {
 }
 
 /**
- * Records whose personal tree a collection and everything below it are in,
- * after a move into or out of one. Run under the tree's exclusive lock.
+ * Records the place of a collection that moved, and of everything below
+ * it: each one's path, now under `parentPath`, and whose personal tree it
+ * is in, when that changed. Run under the tree's exclusive lock.
  */
-async function setPersonalOwner(tx: Executor, id: string, owner: string | null): Promise<void> {
+async function setPlace(
+  tx: Executor,
+  id: string,
+  parentPath: readonly string[],
+  owner: { from: string | null; to: string | null },
+): Promise<void> {
+  // Each path below keeps its part from the moved collection down, after its new parent's.
   await tx.execute(sql`
     with recursive below as (
       select id from collections where id = ${id}::uuid
       union
       select c.id from collections c join below b on c.parent_id = b.id
     )
-    update collections set personal_owner_id = ${owner}::uuid
+    update collections
+    set path = ${sql.param([...parentPath])}::uuid[] || path[array_position(path, ${id}::uuid):]
+    ${owner.from === owner.to ? sql`` : sql`, personal_owner_id = ${owner.to}::uuid`}
     where id in (select id from below)`);
 }
 
@@ -180,10 +197,8 @@ export async function getCollection(
 
 /**
  * The tree's nodes for collections the subject may see, each saying whether
- * it holds one they may see that is not in the trash. A collection in one
- * they may see has its level unless a grant of their groups is on it, so
- * only those with such a grant are decided one by one: as many as there
- * are grants, whatever the size of the tree.
+ * it holds one they may see that is not in the trash, decided in one
+ * statement from the access module's reach (`access/statements.ts`).
  */
 export async function treeNodes(
   services: Pick<Services, "db">,
@@ -192,28 +207,21 @@ export async function treeNodes(
 ): Promise<CollectionTreeNode[]> {
   if (rows.length === 0) return [];
   const ids = rows.map((row) => row.id);
-  const groupIds = checker.subject.type === "user" ? [...checker.subject.groupIds] : [];
-  const theirs = sql`exists (select 1 from content_grants g
-    where g.collection_id = c.id and g.group_id = any(${sql.param(groupIds)}::uuid[]))`;
-  const inheriting = rowsOf(
-    await services.db.execute(sql`
-      select p.id::text as id from unnest(${sql.param(ids)}::uuid[]) as p(id)
-      where exists (
-        select 1 from collections c
-        where c.parent_id = p.id and c.archived_at is null and not ${theirs})`),
+  const seen = collectionAllows(await checker.contentReach("view"), {
+    path: sql`c.path`,
+    personalOwnerId: sql`c.personal_owner_id`,
+  });
+  // Whether each holds one the person may see, decided in the statement: one they may not see
+  // is not counted.
+  const holding = new Set(
+    rowsOf(
+      await services.db.execute(sql`
+        select p.id::text as id from unnest(${sql.param(ids)}::uuid[]) as p(id)
+        where exists (
+          select 1 from collections c
+          where c.parent_id = p.id and c.archived_at is null and ${seen})`),
+    ).map((row) => String(row.id)),
   );
-  const granted = rowsOf(
-    await services.db.execute(sql`
-      select c.id::text as id, c.parent_id::text as parent_id from collections c
-      where c.parent_id = any(${sql.param(ids)}::uuid[]) and c.archived_at is null and ${theirs}`),
-  );
-  const holding = new Set(inheriting.map((row) => String(row.id)));
-  const grantedLevels = await checker.collectionLevels(granted.map((row) => String(row.id)));
-  for (const row of granted) {
-    if (contentAllows(grantedLevels.get(String(row.id)) ?? "none", "view")) {
-      holding.add(String(row.parent_id));
-    }
-  }
   const levels = await checker.collectionLevels(ids);
   const audiences = await checker.collectionAudiences(ids);
   return Promise.all(
@@ -305,6 +313,7 @@ export async function collectionChildren(
     { expr: sql`${collections.id}`, kind: "text", direction: "asc" },
   ];
   type Row = { id: string; name: string; parentId: string | null };
+  const seen = await placeAllows(checker, "collection", "view");
   return judgedPart<Row, CollectionTreeNode>({
     parts,
     sources: [
@@ -314,7 +323,7 @@ export async function collectionChildren(
           collections,
           { id: collections.id, name: collections.name, parentId: collections.parentId },
           parts,
-          and(eq(collections.parentId, id), isNull(collections.archivedAt)),
+          and(eq(collections.parentId, id), isNull(collections.archivedAt), seen),
           cursor,
           limit,
         ),
@@ -385,13 +394,19 @@ export async function collectionItems(
         ];
     }
   };
+  // What the person may not see is not read: a collection with grants of its own, and a
+  // question on data they may not see. Dashboards are seen as the collection is.
   return judgedPart({
     parts: keyOf("collection"),
     sources: [
       listedSource(
         services,
         "collection",
-        and(eq(collections.parentId, id), isNull(collections.archivedAt)),
+        and(
+          eq(collections.parentId, id),
+          isNull(collections.archivedAt),
+          await placeAllows(checker, "collection", "view"),
+        ),
         keyOf("collection"),
       ),
       listedSource(
@@ -403,7 +418,11 @@ export async function collectionItems(
       listedSource(
         services,
         "question",
-        and(eq(questions.collectionId, id), isNull(questions.archivedAt)),
+        and(
+          eq(questions.collectionId, id),
+          isNull(questions.archivedAt),
+          await readsAllow(checker, "view"),
+        ),
         keyOf("question"),
       ),
     ],
@@ -446,6 +465,7 @@ export async function createCollection(
       parentId: input.parentId,
       ownerId: null,
       personalOwnerId: path.at(-1)?.ownerId ?? null,
+      path: [...path.map((node) => node.id).reverse(), id],
       name: input.name,
       sortKey: nameSortKey(input.name),
       description: input.description ?? null,
@@ -581,10 +601,10 @@ export function moveCollection(
         throw tooDeep();
       }
       // What it holds goes with it into the tree it now is in.
-      const personalOwner = destination.at(-1)?.ownerId ?? null;
-      if (personalOwner !== ((await decide.collectionPath(id)).at(-1)?.ownerId ?? null)) {
-        await setPersonalOwner(tx, id, personalOwner);
-      }
+      await setPlace(tx, id, destination.map((node) => node.id).reverse(), {
+        from: (await decide.collectionPath(id)).at(-1)?.ownerId ?? null,
+        to: destination.at(-1)?.ownerId ?? null,
+      });
       await audit(services, tx, actor, {
         action: "collection.move",
         entityType: "collection",
