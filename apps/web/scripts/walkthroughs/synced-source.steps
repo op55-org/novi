@@ -2,7 +2,7 @@
 # this machine (packages/connectors/test/support/analytics-serve.ts, which
 # scripts/walkthroughs.mjs starts, giving its address as
 # NOVI_WALKTHROUGH_ADO_URL), served as an Azure DevOps Server collection.
-# The server must allow a service on this machine (NOVI_SYNC_LOOPBACK_HTTP).
+# The server must open the stand-in's ports to synced sources (NOVI_SYNC_LOOPBACK_HTTP=127.0.0.1:3241,...).
 # It is added, synced, asked a question that says how old its data is, and
 # removed again, so it can run once per size and theme.
 

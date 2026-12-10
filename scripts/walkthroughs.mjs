@@ -300,8 +300,11 @@ async function startServer(dataDir, log) {
       NOVI_SITE_URL: base,
       // The sign-in walkthrough's test provider listens on a loopback address over plain http.
       NOVI_SIGN_IN_LOOPBACK_HTTP: "true",
-      // So does the synced-source walkthrough's stand-in for Azure DevOps.
-      NOVI_SYNC_LOOPBACK_HTTP: "true",
+      // So does the synced-source walkthrough's stand-in for Azure DevOps, on a port from 3241 to 3249.
+      NOVI_SYNC_LOOPBACK_HTTP: Array.from(
+        { length: 9 },
+        (_, index) => `127.0.0.1:${3241 + index}`,
+      ).join(","),
     },
     stdio: ["ignore", "pipe", "pipe"],
   });

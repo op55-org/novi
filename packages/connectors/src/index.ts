@@ -14,6 +14,25 @@ export { mysqlDriver } from "./drivers/mysql/driver.ts";
 export { postgresDriver } from "./drivers/postgres/driver.ts";
 export { redshiftDriver } from "./drivers/redshift/driver.ts";
 export { sqliteDriver } from "./drivers/sqlite/driver.ts";
+export {
+  isLoopbackAddress,
+  isLoopbackName,
+  type LoopbackHttp,
+  type LoopbackPlace,
+  type OutboundAnswer,
+  type OutboundCaller,
+  OutboundError,
+  type OutboundProblem,
+  type OutboundRules,
+  type OutboundSend,
+  type OutboundTarget,
+  outboundCause,
+  parseLoopbackPlaces,
+  prepareOutbound,
+  SERVICE_CALLER,
+  SIGN_IN_CALLER,
+  sendOutbound,
+} from "./outbound.ts";
 export { runLabel, type StopReason, stoppedError } from "./run-control.ts";
 export { createSampleDatabase, type SampleDatabaseOptions } from "./sample/sample.ts";
 export { type SyncedCopy, type SyncedSourceContext, syncedDriver } from "./synced/driver.ts";

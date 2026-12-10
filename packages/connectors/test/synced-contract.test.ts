@@ -169,7 +169,7 @@ describe("a kind's network", () => {
   const context = (): SyncedContext =>
     throughFetch({
       fetch: createServiceFetch(createConnectContext({ allowedHosts: ["127.0.0.1"] }), {
-        loopbackHttp: true,
+        loopbackHttp: "any",
       }),
     });
 

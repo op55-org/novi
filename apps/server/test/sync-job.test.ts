@@ -32,7 +32,7 @@ const kind: SyncedKind = {
   displayName: "Ledger",
   form: { sections: [{ controls: [{ key: "book", kind: "text", label: "Book" }] }] },
   limits: { defaultIntervalMinutes: 30, minIntervalMinutes: 10 },
-  scope: () => ({}),
+  scope: (config) => ({ book: config.book ?? null }),
   connect: async () => {
     throw new Error("Not reached.");
   },

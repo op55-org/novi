@@ -39,7 +39,7 @@ let clock = 0;
 function service(): SyncedContext {
   return throughFetch({
     fetch: createServiceFetch(createConnectContext({ allowedHosts: ["127.0.0.1"] }), {
-      loopbackHttp: true,
+      loopbackHttp: "any",
       now: () => clock,
       sleep: async (ms) => {
         waits.push(ms);

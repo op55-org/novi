@@ -108,6 +108,13 @@ async function runServer(
 ): Promise<void> {
   const runtime = await openRuntime(config, logger);
   logger.info(`Novi is starting. ${runtime.description}`, { mode: config.mode });
+  if (config.syncLoopbackHttp.length > 0) {
+    // Said at every start: it opens ports of this machine to requests an administrator's address sends.
+    logger.warn(
+      "NOVI_SYNC_LOOPBACK_HTTP opens places on this machine to synced sources' services, over plain http. It is for trying Novi against a stand-in; leave it unset otherwise.",
+      { places: config.syncLoopbackHttp.map((place) => `${place.host}:${place.port}`) },
+    );
+  }
   let signals: Signals | null = null;
   let begun: NoviApp | null = null;
   let novi: NoviApp;

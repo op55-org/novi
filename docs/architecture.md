@@ -1282,7 +1282,13 @@ folder's path knowing that it shows.
 **Hosts.** Connections, tests, sync, and provider discovery refuse
 link-local and cloud metadata addresses, checked on the resolved address.
 An operator may list the hosts and networks sources may use
-(`NOVI_ALLOWED_HOSTS`).
+(`NOVI_ALLOWED_HOSTS`). Requests over HTTP (a sign-in provider's, a synced
+source's service's) go through one module, `packages/connectors/src/outbound.ts`,
+which states each caller's rules in one table: what it reaches by default,
+what the operator adds, where plain `http` may go, and whether answers are
+decompressed and waits honoured. Each reaches this machine only by
+`localhost` or a loopback address as written, never by a name that
+resolves to one ([running.md](running.md#who-may-reach-what)).
 
 **Sample data.** A new installation starts with one data source, "Sample
 data": a SQLite database of a made-up online shop, written to the data
@@ -3506,7 +3512,7 @@ startup.
 | `NOVI_SESSION_IDLE_DAYS`, `NOVI_SESSION_MAX_DAYS` | `7`, `30` | Session lifetimes. |
 | `NOVI_SIGN_IN_LOOPBACK_HTTP` | `false` | `true` lets a sign-in provider be reached over plain `http` at a loopback address (a provider on the same machine, for trying and testing). |
 | `NOVI_SYNC_DIR` | `<NOVI_DATA_DIR>/synced` | Where synced sources keep their copies. Several servers must share it. |
-| `NOVI_SYNC_LOOPBACK_HTTP` | `false` | `true` lets a synced source's service be reached at a loopback address, over plain `http` too (a stand-in, for trying and testing). Other private addresses still need `NOVI_ALLOWED_HOSTS`. |
+| `NOVI_SYNC_LOOPBACK_HTTP` | none | The places on this machine (`127.0.0.1:3241`, separated by commas) a synced source's service may be at, over plain `http` too (a stand-in, for trying and testing); the server warns at every start that it is set. Other private addresses still need `NOVI_ALLOWED_HOSTS`. See [running.md](running.md#who-may-reach-what). |
 | `NOVI_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. Logs are JSON lines. |
 | `NOVI_QUERY_TIMEOUT_SECONDS` | `300` | The time limit of one run. |
 | `NOVI_QUERY_MAX_RESULT_MB` | `64` | The size limit of one result. |

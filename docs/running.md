@@ -161,6 +161,28 @@ in the app cannot widen it.
 Cloud metadata addresses and link-local ranges are never connected to,
 whatever is allowed.
 
+### Who may reach what
+
+The server reaches three kinds of place for people, each held to the
+same host rules, checked on the address a name resolves to, and sent to
+that address only:
+
+| Who | By default | Private networks | This machine | Plain `http` |
+| --- | --- | --- | --- | --- |
+| A database data source | Any host | Yes | Yes | (not HTTP) |
+| A synced source's service (Azure DevOps) | Public addresses | Only hosts and networks named in `NOVI_ALLOWED_HOSTS` | Only the places named in `NOVI_SYNC_LOOPBACK_HTTP`, or in `NOVI_ALLOWED_HOSTS` | Only to the places named in `NOVI_SYNC_LOOPBACK_HTTP` |
+| A sign-in provider | Any host | Yes (a provider is often internal) | Yes | Only to this machine, with `NOVI_SIGN_IN_LOOPBACK_HTTP=true` |
+
+`NOVI_ALLOWED_HOSTS`, when set, narrows every row to its list. A
+service or a provider reaches this machine only by `localhost` or a
+loopback address written as such: a name that resolves to a loopback
+address is refused. No redirect is followed, and a refusal names the host
+as it was given, never the address a name resolved to.
+
+| Setting | Effect |
+| --- | --- |
+| `NOVI_SYNC_LOOPBACK_HTTP` | Places on this machine a synced source's service may be at, reached there over plain `http` too: `127.0.0.1:3241`, `localhost:8080`, `[::1]:9000`, separated by commas. It is for trying Novi against a stand-in for the service, never for use: the server warns at every start that it is set, and a synced source's form says which places it opens. Unset, it opens none. |
+
 - Give each data source a database user that can only read.
 - Set `NOVI_ALLOWED_HOSTS` to the databases people analyze. Left empty, it
   also allows Novi's own application database; never give that database's
@@ -918,7 +940,7 @@ its keys, and its token and user information endpoints.
 | Setting | Effect |
 | --- | --- |
 | `NOVI_ALLOWED_HOSTS` | When set, list the provider's hosts too (the issuer's, and its token endpoint's when it is elsewhere). **Check** names a host the rules refuse. |
-| `NOVI_SIGN_IN_LOOPBACK_HTTP` | `true` allows a provider at a loopback address over plain `http`, for trying a provider on the same machine. Anywhere else the issuer is `https`. |
+| `NOVI_SIGN_IN_LOOPBACK_HTTP` | `true` allows a provider at `localhost` or a loopback address over plain `http`, for trying a provider on the same machine; a name that resolves to a loopback address is refused. Anywhere else the issuer is `https`. |
 
 A provider that redirects its discovery document elsewhere is refused:
 enter the issuer it names in that document.

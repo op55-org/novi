@@ -366,6 +366,12 @@ export const datasourceRoutes = {
        * shows.
        */
       fileRoots: z.array(z.string()),
+      /**
+       * The places on the server's own machine (`127.0.0.1:3241`) a synced
+       * source's service may be at, over plain `http` too, as its operator
+       * opened them for trying Novi against a stand-in; empty almost always.
+       */
+      syncLoopback: z.array(z.string().max(80)).max(64),
     }),
     summary:
       "The engines this server can connect to, with their connection forms, and the folders file data sources may open files from.",

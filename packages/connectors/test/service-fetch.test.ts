@@ -40,24 +40,34 @@ const loopback = createConnectContext({ allowedHosts: ["127.0.0.1"] });
 const signal = () => new AbortController().signal;
 
 describe("requests to a service", () => {
-  it("reach a private or loopback address only where the operator names it or allows a service on this machine, and http only to loopback when allowed", async () => {
+  it("reach a private or loopback address only where the operator names it or opens a port on this machine, and http only there", async () => {
     handlers.set("/ok", (_request, response) => response.end("fine"));
+    const port = Number(new URL(base).port);
     const anyHost = createServiceFetch(createConnectContext());
     await expect(anyHost(`${base}/ok`, { signal: signal() })).rejects.toMatchObject({
       code: "forbidden",
       message: expect.stringContaining("private network"),
     });
-    // Allowing a service on this machine allows loopback, and no other private address.
-    const onThisMachine = createServiceFetch(createConnectContext(), { loopbackHttp: true });
+    // Opening one port on this machine opens that port, and no other place.
+    const onThisMachine = createServiceFetch(createConnectContext(), {
+      loopbackHttp: [{ host: "127.0.0.1", port }],
+    });
     await expect(onThisMachine(`${base}/ok`, { signal: signal() })).resolves.toMatchObject({
       text: "fine",
     });
-    await expect(onThisMachine("https://10.1.2.3/ok", { signal: signal() })).rejects.toMatchObject({
-      code: "forbidden",
-    });
+    for (const elsewhere of [
+      `http://127.0.0.1:${port + 1}/ok`,
+      `http://localhost:${port}/ok`,
+      `https://127.0.0.2:${port}/ok`,
+      "https://10.1.2.3/ok",
+    ]) {
+      await expect(onThisMachine(elsewhere, { signal: signal() })).rejects.toMatchObject({
+        code: "forbidden",
+      });
+    }
     const noHttp = createServiceFetch(loopback);
     await expect(noHttp(`${base}/ok`, { signal: signal() })).rejects.toThrow(/https only/);
-    const allowed = createServiceFetch(loopback, { loopbackHttp: true });
+    const allowed = createServiceFetch(loopback, { loopbackHttp: "any" });
     await expect(allowed(`${base}/ok`, { signal: signal() })).resolves.toMatchObject({
       status: 200,
       text: "fine",
@@ -66,6 +76,58 @@ describe("requests to a service", () => {
     await expect(
       metadata("https://169.254.169.254/latest", { signal: signal() }),
     ).rejects.toMatchObject({ code: "forbidden" });
+  });
+
+  it("never reach this machine by a name, and never say what a name resolved to", async () => {
+    const port = Number(new URL(base).port);
+    const resolvingTo = (address: string) =>
+      createConnectContext({
+        allowedHosts: ["internal.example", "127.0.0.1", "10.0.0.0/8"],
+        lookup: async () => [{ address, family: 4 }],
+      });
+    // Named in the host rules and opened, yet a name that leads here is refused.
+    const here = createServiceFetch(resolvingTo("127.0.0.1"), {
+      loopbackHttp: [{ host: "127.0.0.1", port }],
+    });
+    for (const target of [
+      `http://internal.example:${port}/ok`,
+      `https://internal.example:${port}/ok`,
+    ]) {
+      await expect(here(target, { signal: signal() })).rejects.toThrow(/leads to this machine/);
+    }
+    const quiet = createServiceFetch(
+      createConnectContext({ lookup: async () => [{ address: "10.20.30.40", family: 4 }] }),
+    );
+    const refused = await quiet("https://db.corp.example/ok", { signal: signal() }).catch(
+      (error: unknown) => error as Error,
+    );
+    expect(refused).toMatchObject({ code: "forbidden" });
+    expect((refused as Error).message).not.toContain("10.20.30.40");
+    const metadata = createServiceFetch(
+      createConnectContext({ lookup: async () => [{ address: "169.254.169.254", family: 4 }] }),
+    );
+    const never = await metadata("https://metadata.example/ok", { signal: signal() }).catch(
+      (error: unknown) => error as Error,
+    );
+    expect((never as Error).message).toMatch(/leads to a link-local address/);
+    expect((never as Error).message).not.toContain("169.254");
+  });
+
+  it("fails a compressed answer cut off part way at once, without waiting out its time", async () => {
+    const zipped = gzipSync(JSON.stringify({ value: "z".repeat(200_000) }));
+    handlers.set("/cut", (request, response) => {
+      response.writeHead(200, {
+        "content-encoding": "gzip",
+        "content-length": String(zipped.length),
+      });
+      response.write(zipped.subarray(0, Math.floor(zipped.length / 2)), () =>
+        request.socket.destroy(),
+      );
+    });
+    const fetch = createServiceFetch(loopback, { loopbackHttp: "any", timeoutMs: 600_000 });
+    await expect(fetch(`${base}/cut`, { signal: signal() })).rejects.toThrow(
+      /The connection to 127.0.0.1 broke/,
+    );
   });
 
   it("never follows a redirect, and bounds what it reads", async () => {
@@ -78,15 +140,15 @@ describe("requests to a service", () => {
         .writeHead(200, { "content-encoding": "gzip" })
         .end(gzipSync(JSON.stringify({ value: "y".repeat(20_000) }))),
     );
-    const fetch = createServiceFetch(loopback, { loopbackHttp: true });
+    const fetch = createServiceFetch(loopback, { loopbackHttp: "any" });
     await expect(fetch(`${base}/away`, { signal: signal() })).rejects.toThrow(/redirect/);
     await expect(fetch(`${base}/big`, { signal: signal(), maxBytes: 1000 })).rejects.toThrow(
-      /larger than Novi reads/,
+      /sent more than Novi reads/,
     );
     const zipped = await fetch(`${base}/zipped`, { signal: signal() });
     expect(JSON.parse(zipped.text).value).toHaveLength(20_000);
     await expect(fetch(`${base}/zipped`, { signal: signal(), maxBytes: 5000 })).rejects.toThrow(
-      /larger than Novi reads/,
+      /sent more than Novi reads/,
     );
   });
 
@@ -99,7 +161,7 @@ describe("requests to a service", () => {
     });
     const time = fakeTime();
     const fetch = createServiceFetch(loopback, {
-      loopbackHttp: true,
+      loopbackHttp: "any",
       sleep: time.sleep,
       now: time.now,
     });
@@ -124,7 +186,7 @@ describe("requests to a service", () => {
     );
     const time = fakeTime();
     const fetch = createServiceFetch(loopback, {
-      loopbackHttp: true,
+      loopbackHttp: "any",
       sleep: time.sleep,
       now: time.now,
     });
