@@ -2467,6 +2467,13 @@ too, for scheduled reports.
   rehashed at sign-in when parameters change. Administrators invite people
   with a one-time link; no email server is needed. A command on the server
   makes a recovery link for a locked-out administrator.
+  - Inviting says what the person will be able to do in the shared root
+    collection before any group gives them more: Everyone's level there,
+    worked out by the rule that will decide their own reads
+    (`GET /api/v1/invitations/access`, `access/invitations.ts`;
+    administrators only). The dialog says "They will be able to open and
+    change what is in Our analytics." for edit, "…open what is in…" for
+    view, nothing for none, with a link to the permissions on collections.
   - A sign-in starts its session, and writes a rehash, only if the password
     it checked is still the person's and they are still active, read under
     a lock on their row; a password change is written only over the one it

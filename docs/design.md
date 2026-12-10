@@ -382,6 +382,9 @@ A question is shown, and edited, as a sentence of parts:
 - What a group may do is written as a sentence where it is set: "People in
   Sales can see saved questions that use this data, but cannot build new
   ones."
+- Inviting someone says, in one line, what they will be able to do in the
+  shared collection before any group gives them more, with "Change"
+  leading to that permission; no line when they could do nothing there.
 
 ### How much to say
 
