@@ -148,20 +148,22 @@ export function zoneClock(): ZoneClock {
   const formattedOffset = (epochMs: number, timeZone: string): number =>
     wallClock(formattedParts(epochMs, timeZone)) - epochMs;
 
-  // For an hour asked about more than once, the zone's offset at its two
+  // For an hour asked about more than twice, the zone's offset at its two
   // ends and the instant of a change between them, found once: so an offset
   // is a lookup rather than a formatting of the instant (`Intl` takes
-  // microseconds, and SQLite asks for one for each row), and an hour asked
-  // about once costs what it did. A change is found between an hour's ends
-  // by halving, to the millisecond; two changes within one hour that undo
-  // each other are not seen, and the zone database has none.
+  // microseconds, and SQLite asks for one for each row). Finding the ends
+  // costs two formattings, so an hour asked about once or twice (a scan
+  // over the years asks for an offset and a reading) is formatted as it is
+  // asked. A change is found between an hour's ends by halving, to the
+  // millisecond; two changes within one hour that undo each other are not
+  // seen, and the zone database has none.
   const HOUR = 3_600_000;
   const CACHE_LIMIT = 1_000_000;
   /** The farthest instant from 1970 a `Date` holds, either way. */
   const LAST_INSTANT = 8.64e15;
   interface Hours {
-    /** Hours asked about once. */
-    asked: Set<number>;
+    /** How many times each hour not yet kept was asked about. */
+    asked: Map<number, number>;
     /** The offset at the start of an hour. */
     starts: Map<number, number>;
     /** The instant of the change within an hour. */
@@ -171,7 +173,7 @@ export function zoneClock(): ZoneClock {
   const hoursOf = (timeZone: string): Hours => {
     let hours = zones.get(timeZone);
     if (hours === undefined || hours.starts.size + hours.asked.size >= CACHE_LIMIT) {
-      hours = { asked: new Set(), starts: new Map(), changes: new Map() };
+      hours = { asked: new Map(), starts: new Map(), changes: new Map() };
       zones.set(timeZone, hours);
     }
     return hours;
@@ -208,8 +210,9 @@ export function zoneClock(): ZoneClock {
       return formattedOffset(epochMs, timeZone);
     }
     const hours = hoursOf(timeZone);
-    if (!hours.asked.has(hour)) {
-      hours.asked.add(hour);
+    const asked = hours.asked.get(hour) ?? 0;
+    if (asked < 2) {
+      hours.asked.set(hour, asked + 1);
       return formattedOffset(epochMs, timeZone);
     }
     const before = hourStart(hours, hour, timeZone);
