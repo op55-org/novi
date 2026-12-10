@@ -2555,7 +2555,8 @@ answers any request. In order:
    live token of a person who may sign in: `401` with
    `error="invalid_token"`, the same whether it is not a token, revoked,
    expired, or its person may not act through one (see the token's
-   **Ends** below); these are limited per address.
+   **Ends** below); these are limited per address (an IPv6 address by its
+   /64), and a live token is never refused by that limit.
 4. The SDK answers the protocol, offering only the tools the token's
    scopes and the results' choice allow, each with its input and output
    schemas, annotations, and an answer both as structured content and as

@@ -26,7 +26,7 @@ import {
   verifyAccessToken,
 } from "../identity/access-tokens.ts";
 import type { Invocation } from "../identity/invocation.ts";
-import { type RateLimit, takeAttempt } from "../identity/rate-limit.ts";
+import { addressKey, type RateLimit, takeAttempt } from "../identity/rate-limit.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import type { RequestInfo, Services } from "../services.ts";
 import { callTool } from "./registry.ts";
@@ -63,7 +63,11 @@ import { readAgentSettings } from "./settings.ts";
 /** The largest request body the endpoint reads. */
 export const MCP_BODY_LIMIT_BYTES = 1024 * 1024;
 
-/** Requests with a bearer token that is not a live token, per client address: 100 in 15 minutes. */
+/**
+ * Requests with a bearer token that is not a live token, per client address
+ * (an IPv6 address by its /64): 100 in 15 minutes. A live token is never
+ * counted or refused by it.
+ */
 export const AGENT_TOKEN_PER_ADDRESS: RateLimit = {
   name: "agent-token-address",
   max: 100,
@@ -254,7 +258,7 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
     const address = c.get("request").ipAddress;
     if (address !== null) {
       try {
-        await takeAttempt(services, AGENT_TOKEN_PER_ADDRESS, address);
+        await takeAttempt(services, AGENT_TOKEN_PER_ADDRESS, addressKey(address));
       } catch (error) {
         if (error instanceof NoviError && error.code === "rate-limited") {
           return c.text("Too many requests with tokens that are not valid.", 429);

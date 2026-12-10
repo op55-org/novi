@@ -9,6 +9,7 @@ import {
 } from "@novi/core";
 import { and, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
+import { AGENT_TOKEN_PER_ADDRESS } from "../src/agents/mcp.ts";
 import {
   accessTokens,
   auditEvents,
@@ -774,6 +775,31 @@ describe("tokens for agents", () => {
     };
     return { client, id, signInAgain };
   }
+
+  it("are refused by address when not valid, an IPv6 address as its /64, and a live one never", async () => {
+    const world = await ssoWorld();
+    try {
+      await turnOnAgents(world.admin);
+      const ann = await withPassword(world, "ann@example.com");
+      const token = await makeToken(ann.client, []);
+      const from = (ip: string, secret: string) =>
+        rawMcp(world.server, {
+          body: initializeMessage(),
+          headers: { authorization: `Bearer ${secret}` },
+          ip,
+        });
+      for (let i = 0; i < AGENT_TOKEN_PER_ADDRESS.max; i++) {
+        expect((await from(`2001:db8:1:2::${(i + 1).toString(16)}`, "novi_pat_junk")).status).toBe(
+          401,
+        );
+      }
+      expect((await from("2001:db8:1:2:ffff::1", "novi_pat_junk")).status).toBe(429);
+      expect((await from("2001:db8:1:2:ffff::1", token.secret)).status).toBe(200);
+      expect((await from("2001:db8:1:3::1", "novi_pat_junk")).status).toBe(401);
+    } finally {
+      await world.stop();
+    }
+  }, 120_000);
 
   it("die with their person's deactivation, and stay dead after reactivation", async () => {
     const world = await ssoWorld();
