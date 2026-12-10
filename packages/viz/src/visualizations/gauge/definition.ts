@@ -5,6 +5,7 @@ import {
   type VisualizationDefinition,
   type VisualizationImplementation,
 } from "../../contracts.ts";
+import { shopExample } from "../../examples.ts";
 import type { ResultStats } from "../../stats.ts";
 import { fit, misfit, shapeOf } from "../../suitability.ts";
 
@@ -28,4 +29,13 @@ export const gauge: VisualizationDefinition = {
   suitability: fits,
   load: async () =>
     (await import("./implementation.ts")).implementation as VisualizationImplementation,
+  example: shopExample((shop) => shop.onTimeShare(), "Delivered on time", {
+    min: 0,
+    max: 1,
+    bands: [
+      { to: 0.8, color: "#e0464f" },
+      { to: 0.9, color: "#c18300" },
+      { to: 1, color: "#109e7f" },
+    ],
+  }),
 };

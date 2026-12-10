@@ -7,33 +7,36 @@ import type { AppEnv } from "./router.ts";
 /**
  * Security headers and the cross-site request check.
  *
- * The content security policy allows scripts and styles from the site
- * itself only, with two exceptions for styles:
- *
- * - A page Novi serves names a nonce made for that response alone
- *   (`styleNonce` in the context, set by the page's handler). Libraries the
- *   app uses add `<style>` elements as it runs (the scroll lock of dialogs
- *   and menus, a select's list); the app gives them the nonce, and the
- *   policy admits only `<style>` elements that carry it.
- * - Herceg and the app set inline `style` attributes, which
- *   `style-src-attr 'unsafe-inline'` allows.
- *
- * Inline scripts stay forbidden, and scripts take no nonce.
+ * The content security policy allows scripts, styles, fonts, images, and
+ * workers from the site itself only, and no inline script or style, with
+ * one exception for images and one for styles. Images may also come from
+ * a `blob:` address, which only the page's own scripts can make: a chart
+ * is saved as a PNG by drawing its SVG picture, as an image from such an
+ * address, on a canvas. For styles, a page Novi serves names a nonce made
+ * for that response alone (`styleNonce` in the context, set by the page's
+ * handler), and the policy admits a `<style>` element only if it carries
+ * it.
+ * Libraries the app uses add `<style>` elements as it runs (the scroll lock
+ * of dialogs and menus, a select's list, a dashboard card being dragged);
+ * the app gives them the nonce. No `style` attribute is admitted: the app
+ * and Herceg size and place elements through the CSSOM, which the policy
+ * does not govern. Scripts take no nonce.
  */
 const POLICY: readonly (readonly [string, readonly string[]])[] = [
   ["default-src", ["'self'"]],
   ["base-uri", ["'self'"]],
   ["connect-src", ["'self'"]],
-  ["font-src", ["'self'", "data:"]],
+  ["font-src", ["'self'"]],
   ["form-action", ["'self'"]],
   ["frame-ancestors", ["'none'"]],
-  ["img-src", ["'self'", "data:", "blob:"]],
+  // The chart's picture is drawn from an image the page made (a `blob:` address) to save it as PNG.
+  ["img-src", ["'self'", "blob:"]],
   ["object-src", ["'none'"]],
   ["script-src", ["'self'"]],
   ["script-src-attr", ["'none'"]],
   ["style-src", ["'self'"]],
-  ["style-src-attr", ["'unsafe-inline'"]],
-  ["worker-src", ["'self'", "blob:"]],
+  ["style-src-attr", ["'none'"]],
+  ["worker-src", ["'self'"]],
 ];
 
 /**

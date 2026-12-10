@@ -66,6 +66,7 @@ export function createNoviApp(options: NoviAppOptions = {}): NoviAppInstance {
       forgetRecentTables();
     },
     claim: (person) => keep.claim(person),
+    wait: (work) => keep.wait(work),
     start: (owner) => {
       const queryClient = createQueryClient();
       if (options.retry === false) {

@@ -1,11 +1,13 @@
-import type { FormControl, Json, ResultColumn } from "@novi/core";
+import type { Json, ResultColumn } from "@novi/core";
 import {
   accepts,
   type ColumnControl,
   type ColumnFilter,
   family,
   isAdditive,
+  offeredColumns,
   PALETTE_SIZE,
+  type PanelControl,
   paletteColor,
   SERIES_PALETTE,
 } from "@novi/viz";
@@ -38,7 +40,7 @@ export interface ControlProps<C> {
   context: PanelContext;
 }
 
-type Basic<K extends FormControl["kind"]> = Extract<FormControl, { kind: K }>;
+type Basic<K extends PanelControl["kind"]> = Extract<PanelControl, { kind: K }>;
 
 /** A definition's words, translated as the app's own are; none where it gives none. */
 function translated(text: string | undefined): string | undefined {
@@ -237,7 +239,7 @@ export function ColumnSetting({ control, path, current, context }: ControlProps<
         : typeof current === "string"
           ? current
           : null;
-  const columns = fittingColumns(context.result.columns, control.accepts);
+  const columns = offeredColumns(context.panel, control, context.result.columns, context.stored);
   const options = [
     ...(control.min === 0 ? [{ value: NONE, label: t("None") }] : []),
     ...columns.map((column) => ({ value: column.name, label: column.displayName })),
@@ -283,7 +285,7 @@ export function ColumnListSetting({
   const names = (Array.isArray(stored) ? stored : Array.isArray(current) ? current : []).filter(
     (name): name is string => typeof name === "string",
   );
-  const columns = fittingColumns(context.result.columns, control.accepts);
+  const columns = offeredColumns(context.panel, control, context.result.columns, context.stored);
   const byName = new Map(context.result.columns.map((column) => [column.name, column]));
   const chosen = names.filter((name) => byName.has(name));
   const rest = columns.filter((column) => !chosen.includes(column.name));
@@ -304,30 +306,36 @@ export function ColumnListSetting({
             <ol className="viz-columns__list">
               {chosen.map((name, index) => {
                 const label = byName.get(name)?.displayName ?? name;
+                // What cannot act is not shown: no order for one column, no way out below the least.
                 return (
                   <li key={name} className="viz-columns__item">
                     <span className="viz-columns__name">{label}</span>
-                    <IconButton
-                      size="compact"
-                      icon={<ArrowUp />}
-                      label={t("Move {name} up", { name: label })}
-                      disabled={index === 0}
-                      onClick={() => move(index, index - 1)}
-                    />
-                    <IconButton
-                      size="compact"
-                      icon={<ArrowDown />}
-                      label={t("Move {name} down", { name: label })}
-                      disabled={index === chosen.length - 1}
-                      onClick={() => move(index, index + 1)}
-                    />
-                    <IconButton
-                      size="compact"
-                      icon={<X />}
-                      label={t("Take {name} out", { name: label })}
-                      disabled={chosen.length <= control.min}
-                      onClick={() => put(chosen.filter((other) => other !== name))}
-                    />
+                    {chosen.length > 1 ? (
+                      <>
+                        <IconButton
+                          size="compact"
+                          icon={<ArrowUp />}
+                          label={t("Move {name} up", { name: label })}
+                          disabled={index === 0}
+                          onClick={() => move(index, index - 1)}
+                        />
+                        <IconButton
+                          size="compact"
+                          icon={<ArrowDown />}
+                          label={t("Move {name} down", { name: label })}
+                          disabled={index === chosen.length - 1}
+                          onClick={() => move(index, index + 1)}
+                        />
+                      </>
+                    ) : null}
+                    {chosen.length > control.min ? (
+                      <IconButton
+                        size="compact"
+                        icon={<X />}
+                        label={t("Take {name} out", { name: label })}
+                        onClick={() => put(chosen.filter((other) => other !== name))}
+                      />
+                    ) : null}
                   </li>
                 );
               })}

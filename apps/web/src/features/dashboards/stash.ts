@@ -13,13 +13,14 @@ import type { DashboardDraft } from "./document.ts";
 
 /**
  * A dashboard being edited, kept while the person builds a new question
- * for it, so they come back to their changes with the question placed, or
+ * for it, so they come back to their changes with the question placed;
  * when their session ended without their asking, so their next sign-in
- * brings the changes back: in memory first, and in session storage so a
- * reload survives (see `KeptWork`). Kept for an hour at most while a
- * question is built, until the person signs in again when their session
- * ended, and read as any outside input is: checked against the document's
- * schemas.
+ * brings the changes back; and while a save of them is on its way or
+ * waits for the person's choice, so a reload brings them back as they
+ * were. In memory first, and in session storage so a reload survives (see
+ * `KeptWork`). Kept for an hour at most while a question is built, and
+ * until the person signs in again or chooses otherwise; read as any
+ * outside input is: checked against the document's schemas.
  */
 export interface StashedEdit {
   /** The revision the changes were made on. */
@@ -30,6 +31,12 @@ export interface StashedEdit {
   tabId: string | null;
   /** Kept because the session ended: kept however long the person takes to sign in again. */
   forSignIn?: boolean | undefined;
+  /**
+   * Kept because a save of the changes was sent and not answered yet
+   * (`sent`), or was refused because someone else saved first and waits
+   * for the person's choice (`asked`): kept until it is saved or chosen.
+   */
+  saving?: "sent" | "asked" | undefined;
   at: number;
 }
 
@@ -61,23 +68,34 @@ export function peekStashedEdit(keep: KeptWork, dashboardId: string): StashedEdi
   const kept = json as Record<string, unknown>;
   if (typeof kept.revision !== "number" || typeof kept.at !== "number") return null;
   const forSignIn = kept.forSignIn === true;
-  if (!forSignIn && Date.now() - kept.at > HOUR) return null;
+  const saving = kept.saving === "sent" || kept.saving === "asked" ? kept.saving : undefined;
+  if (!forSignIn && saving === undefined && Date.now() - kept.at > HOUR) return null;
   if (kept.tabId !== null && typeof kept.tabId !== "string") return null;
   const base = readDraft(kept.base);
   const draft = readDraft(kept.draft);
   if (!base || !draft) return null;
-  return { revision: kept.revision, at: kept.at, tabId: kept.tabId, forSignIn, base, draft };
+  return {
+    revision: kept.revision,
+    at: kept.at,
+    tabId: kept.tabId,
+    forSignIn,
+    ...(saving ? { saving } : {}),
+    base,
+    draft,
+  };
 }
 
 /**
  * The session ended unasked while the person builds a question for a
  * dashboard: its kept changes wait for their next sign-in, however long.
+ * Whether there are any.
  */
-export function keepStashedEditForSignIn(keep: KeptWork, dashboardId: string): void {
+export function keepStashedEditForSignIn(keep: KeptWork, dashboardId: string): boolean {
   const kept = peekStashedEdit(keep, dashboardId);
-  if (!kept || kept.forSignIn) return;
+  if (!kept) return false;
+  if (kept.forSignIn) return true;
   const { at: _at, ...edit } = kept;
-  stashEdit(keep, dashboardId, { ...edit, forSignIn: true });
+  return stashEdit(keep, dashboardId, { ...edit, forSignIn: true }) !== null;
 }
 
 /** Forgets the changes kept for a dashboard, once they are back in its page. */

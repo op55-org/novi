@@ -4,12 +4,14 @@ import { defineRoute } from "../route.ts";
 import {
   emailSchema,
   entityNameSchema,
+  idParamsSchema,
   instantSchema,
   linkTokenSchema,
   newPasswordSchema,
   okSchema,
   userAttributesSchema,
 } from "./common.ts";
+import { MAX_RETURN_PATH, redirectSchema } from "./sign-in.ts";
 
 /**
  * Health, setup, sign-in, and the signed-in person.
@@ -72,6 +74,17 @@ export const meSchema = z.strictObject({
   }),
   /** When this session ends at the latest, whatever activity there is. */
   sessionExpiresAt: instantSchema,
+  /** How they sign in. */
+  signIn: z.strictObject({
+    /** Whether they have a password of their own, and may change it here. */
+    canChangePassword: z.boolean(),
+    /** Whether they have a password they may sign in with now. */
+    password: z.boolean(),
+    /** The providers they sign in through. */
+    providers: z.array(z.strictObject({ id: idSchema, name: z.string() })),
+    /** The provider this session began through; null for a password or a one-time link. */
+    sessionProvider: z.strictObject({ id: idSchema, name: z.string() }).nullable(),
+  }),
 });
 export type Me = z.infer<typeof meSchema>;
 
@@ -146,12 +159,26 @@ export const authRoutes = {
     summary:
       "Signs in with an email and password and sets a new session cookie. Limited per account and per address.",
   }),
+  startProvider: defineRoute({
+    method: "POST",
+    path: "/api/v1/auth/providers/:id/start",
+    access: "public",
+    params: idParamsSchema,
+    body: z.strictObject({
+      /** The path to return to once signed in; anything that is not a path of this site is ignored. */
+      next: z.string().max(MAX_RETURN_PATH).optional(),
+    }),
+    response: redirectSchema,
+    summary:
+      "Begins a sign-in through an enabled provider: answers with where to send the browser, and binds the attempt to this browser with a cookie. Limited per address.",
+  }),
   signOut: defineRoute({
     method: "POST",
     path: "/api/v1/auth/sign-out",
     access: "public",
     response: okSchema,
-    summary: "Ends this browser's session, if it has one.",
+    summary:
+      "Ends this browser's session, if it has one. A session begun through a provider ends here only, not at the provider.",
   }),
   signOutEverywhere: defineRoute({
     method: "POST",

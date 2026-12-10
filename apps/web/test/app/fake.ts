@@ -1,5 +1,8 @@
 import {
+  AUDIENCE_NAMES,
+  authRoutes,
   type Collection,
+  type CollectionAudience,
   type CollectionNode,
   type ContentActions,
   compareSortKeys,
@@ -9,6 +12,7 @@ import {
   nameSortKey,
   type Question,
   ROOT_COLLECTION_ID,
+  safeReturnPath,
 } from "@novi/core";
 import { type Answer, type Call, ok, partOf, refuse, Wire } from "../wire.ts";
 
@@ -19,7 +23,11 @@ import { type Answer, type Call, ok, partOf, refuse, Wire } from "../wire.ts";
  * changed by the nearest grant on its path; personal collections are their
  * owner's; moving and trashing a collection needs `edit` on it and on the
  * collection it is in; the root and personal collections stay in place.
- * Every answer passes the real contracts (the client checks each one).
+ * Sign-in through a provider starts only at one that is on, keeps where to
+ * return only when it is a path of this site, and is limited per address;
+ * while single sign-on is required, the password form is not offered and
+ * password sign-in is refused. Every answer passes the real contracts (the
+ * client checks each one).
  */
 
 const NOW = "2026-12-05T10:00:00.000Z";
@@ -33,6 +41,11 @@ export function newId(): string {
 }
 
 type Level = "none" | "view" | "edit";
+
+const RANK: Record<Level, number> = { none: 0, view: 1, edit: 2 };
+
+/** Who an everyone grant is held for in `grants`: every person has it besides their own. */
+const EVERYONE = "everyone";
 
 export interface Person {
   id: string;
@@ -96,6 +109,16 @@ export class FakeBrowserNovi {
   signedIn: string | null = null;
   /** What each person opened, newest first. */
   recents = new Map<string, string[]>();
+  /** The sign-in providers, by name. */
+  providers: { id: string; name: string; enabled: boolean }[] = [];
+  /** Whether single sign-on is required: the sign-in page offers providers only. */
+  ssoRequired = false;
+  /** Sign-ins begun through a provider, oldest first: whose, and where they return to. */
+  starts: { providerId: string; returnTo: string }[] = [];
+  /** How many more starts this address may make before it is refused for a while. */
+  startsLeft = Number.POSITIVE_INFINITY;
+  /** How each person signs in, where it is not their password alone. */
+  signInWays = new Map<string, Me["signIn"]>();
   readonly wire = new Wire((call) => this.answer(call));
   readonly fetch = this.wire.fetch;
 
@@ -153,6 +176,11 @@ export class FakeBrowserNovi {
     return id;
   }
 
+  /** Gives everyone a level on a collection, as the server's Everyone group: each person has the higher of it and their own. */
+  grantEveryone(collectionId: string, level: Level): void {
+    this.grant(EVERYONE, collectionId, level);
+  }
+
   /** Gives a person a level on a collection, which what is inside it inherits. */
   grant(personId: string, collectionId: string, level: Level): void {
     const held = this.grants.get(collectionId) ?? new Map<string, Level>();
@@ -184,11 +212,39 @@ export class FakeBrowserNovi {
     if (person.isAdmin) return "edit";
     const owner = path.at(-1)?.ownerId ?? null;
     if (owner !== null) return owner === personId ? "edit" : "none";
+    // As the server: the nearest grant of each of their groups (their own, and everyone's), the higher.
+    const own = this.nearest(personId, path);
+    const everyone = this.nearest(EVERYONE, path);
+    return RANK[own] >= RANK[everyone] ? own : everyone;
+  }
+
+  /** The level the nearest grant to `holder` on a path gives; none without one. */
+  private nearest(holder: string, path: readonly StoredCollection[]): Level {
     for (const step of path) {
-      const level = this.grants.get(step.id)?.get(personId);
+      const level = this.grants.get(step.id)?.get(holder);
       if (level !== undefined) return level;
     }
     return "none";
+  }
+
+  /**
+   * Who can open what is in a collection, as the server says it: its
+   * owner for a personal one, everyone when everyone's grant lets them,
+   * otherwise each person whose own grant does, as a group of their name.
+   */
+  audience(id: string): CollectionAudience {
+    const path = this.path(id);
+    if ((path.at(-1)?.ownerId ?? null) !== null) return { kind: "personal" };
+    if (this.nearest(EVERYONE, path) !== "none") return { kind: "everyone" };
+    const can = [...this.people.values()]
+      .filter((person) => !person.isAdmin && this.nearest(person.id, path) !== "none")
+      .map((person) => ({ id: person.id, name: person.name }))
+      .sort((a, b) => byName(a.name, b.name));
+    return {
+      kind: "groups",
+      groups: can.slice(0, AUDIENCE_NAMES),
+      more: Math.max(0, can.length - AUDIENCE_NAMES),
+    };
   }
 
   private inTrash(collectionId: string): boolean {
@@ -286,6 +342,12 @@ export class FakeBrowserNovi {
         manageSettings: person.isAdmin,
       },
       sessionExpiresAt: "2026-12-12T10:00:00.000Z",
+      signIn: this.signInWays.get(person.id) ?? {
+        canChangePassword: true,
+        password: true,
+        providers: [],
+        sessionProvider: null,
+      },
     };
   }
 
@@ -310,6 +372,7 @@ export class FakeBrowserNovi {
       archived: path.some((step) => step.archived),
       revision: node.revision,
       actions: this.collectionActions(personId, node),
+      audience: this.audience(id),
     };
   }
 
@@ -321,6 +384,7 @@ export class FakeBrowserNovi {
       personalOwnerId: this.path(row.id).at(-1)?.ownerId ?? null,
       canEdit: this.level(personId, row.id) === "edit",
       hasChildren: this.visibleChildren(personId, row.id).length > 0,
+      audience: this.audience(row.id),
     };
   }
 
@@ -381,6 +445,7 @@ export class FakeBrowserNovi {
       createdAt: NOW,
       updatedAt: NOW,
       actions: this.thingActions(personId, row),
+      audience: this.audience(row.collectionId),
     };
   }
 
@@ -404,6 +469,7 @@ export class FakeBrowserNovi {
       actions: this.thingActions(personId, row),
       canEditQuery: false,
       dependents: 0,
+      audience: this.audience(row.collectionId),
     };
   }
 
@@ -415,6 +481,18 @@ export class FakeBrowserNovi {
       : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
   }
 
+  /**
+   * The provider signed `person` in, as the server's callback does: the
+   * browser's session is theirs, and it is sent to where the last start
+   * said to return.
+   */
+  providerSignedIn(person: Person): string {
+    const start = this.starts.at(-1);
+    if (!start) throw new Error("No sign-in through a provider was begun");
+    this.signedIn = person.id;
+    return start.returnTo;
+  }
+
   private answer({ method, path, query, body = {} }: Call): Answer {
     const route = `${method} ${path}`;
     if (route === "GET /api/v1/auth/status") {
@@ -422,10 +500,54 @@ export class FakeBrowserNovi {
         setupRequired: false,
         signedIn: this.signedIn !== null,
         siteName: "Novi",
-        methods: [{ id: "password", name: "Password", shape: "credentials" }],
+        methods: [
+          ...(this.ssoRequired
+            ? []
+            : [{ id: "password", name: "Password", shape: "credentials" as const }]),
+          ...this.providers
+            .filter((provider) => provider.enabled)
+            .map((provider) => ({
+              id: provider.id,
+              name: provider.name,
+              shape: "redirect" as const,
+            })),
+        ],
+      });
+    }
+    const start = /^\/api\/v1\/auth\/providers\/([^/]+)\/start$/.exec(path);
+    if (method === "POST" && start) {
+      const parsed = authRoutes.startProvider.body?.safeParse(body);
+      if (!parsed?.success) return refuse(400, "invalid-request", "That request is not valid.");
+      if (this.startsLeft <= 0) {
+        return refuse(429, "rate-limited", "Too many attempts to sign in. Try again later.", {
+          retryAfterSeconds: 600,
+        });
+      }
+      this.startsLeft--;
+      const provider = this.providers.find((each) => each.id === start[1] && each.enabled);
+      if (!provider) {
+        return refuse(
+          404,
+          "not-found",
+          "This way of signing in is not available. Reload the page to see the ways there are.",
+        );
+      }
+      this.starts.push({
+        providerId: provider.id,
+        returnTo: safeReturnPath(parsed.data.next) ?? "/",
+      });
+      return ok({
+        redirectUrl: `https://login.example.com/authorize?client_id=novi&state=s${this.starts.length}`,
       });
     }
     if (route === "POST /api/v1/auth/sign-in") {
+      if (this.ssoRequired) {
+        return refuse(
+          403,
+          "forbidden",
+          "Single sign-on is required here: sign in through your organization's provider instead.",
+        );
+      }
       const person = [...this.people.values()].find(
         (each) => each.email === String(body.email).trim().toLowerCase(),
       );
@@ -474,6 +596,20 @@ export class FakeBrowserNovi {
       return ok({ items });
     }
     if (route === "GET /api/v1/search") return this.part([], query);
+    if (route === "GET /api/v1/search/collections") {
+      const words = query?.get("q")?.trim().toLowerCase() ?? "";
+      if (words === "") return refuse(400, "invalid-request", "Say what to search for.");
+      const found = [...this.collections.values()]
+        .filter((row) => !this.inTrash(row.id) && this.level(who, row.id) !== "none")
+        .filter((row) => (this.path(row.id).at(-1)?.ownerId ?? who) === who)
+        .filter((row) => row.name.toLowerCase().includes(words))
+        .sort((a, b) => byName(a.name, b.name))
+        .map((row) => ({ ...this.node(who, row), path: this.describe(who, row.id).path }));
+      const part = partOf(found, query, `search:${words}`);
+      return part
+        ? ok({ collections: part.items, nextCursor: part.nextCursor })
+        : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
+    }
     if (route === "GET /api/v1/datasources") return ok({ datasources: [] });
     if (route === "GET /api/v1/trash") {
       const collections = [...this.collections.values()]
@@ -504,7 +640,14 @@ export class FakeBrowserNovi {
         );
       const own = [...this.collections.values()].find((row) => row.ownerId === who);
       const collections = [...tops, ...(own ? [own] : [])].map((row) => this.node(who, row));
-      return ok({ collections });
+      // As the server: somewhere not personal and not in the trash that they may add to.
+      const canAddShared = [...this.collections.values()].some(
+        (row) =>
+          (this.path(row.id).at(-1)?.ownerId ?? null) === null &&
+          !this.inTrash(row.id) &&
+          this.level(who, row.id) === "edit",
+      );
+      return ok({ collections, canAddShared });
     }
     if (route === "POST /api/v1/collections") return this.create(who, body);
     if (route === "POST /api/v1/dashboards") {

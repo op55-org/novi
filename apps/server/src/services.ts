@@ -1,3 +1,5 @@
+import type { SyncedKindRegistry } from "@novi/connectors";
+import type { ToolRegistry } from "./agents/registry.ts";
 import type { Config } from "./config.ts";
 import type { ConnectionManager } from "./datasources/connections.ts";
 import type { Database } from "./db/database.ts";
@@ -26,6 +28,8 @@ export interface Services {
   passwords: PasswordHasher;
   /** The engines data sources may use: each one's driver and, for SQL, its dialect. */
   engines: EngineRegistry;
+  /** The kinds of synced source among them (each also an engine), by id. */
+  syncedKinds: SyncedKindRegistry;
   connections: ConnectionManager;
   /** What every query run shares: limits, places at data sources, the result cache, hooks. */
   pipeline: Pipeline;
@@ -33,6 +37,8 @@ export interface Services {
   /** This server among the others on its database; null for a server alone (embedded mode). */
   membership: Membership | null;
   signIn: SignInRegistry;
+  /** The tools agents may call (`agents/registry.ts`): `builtinTools()`, and any a build adds. */
+  tools: ToolRegistry;
   /** Whether the database answers and has this release's schema. */
   ready: () => Promise<{ ok: true } | { ok: false; reason: string }>;
   /** Check every response against its route's contract; on in tests. */

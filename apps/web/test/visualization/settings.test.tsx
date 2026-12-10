@@ -56,6 +56,7 @@ describe("the settings panel", () => {
 
   it("shows what the visualization draws with now, while nothing is stored", async () => {
     renderWithRegistry(<Page result={fixtures.revenueByMonth()} type="line" />);
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Data" }));
     const x = await screen.findByLabelText("X axis");
     expect(x.textContent).toContain("Created at: Month");
     const shape = screen.getByRole("radiogroup", { name: "Line shape" });
@@ -129,6 +130,22 @@ describe("the settings panel", () => {
     expect(books.dataset.changed).toBeUndefined();
   });
 
+  it("offers each pair of a number and a value a color, and no name of its own", async () => {
+    renderWithRegistry(<Page result={fixtures.revenueAndCostByMonthAndRegion()} type="bar" />);
+    const user = userEvent.setup();
+    const panel = within(screen.getByTestId("panel"));
+    await user.click(await panel.findByRole("button", { name: "Cost, North" }));
+    const pair = panel.getByRole("button", { name: "Cost, North" }).closest("li");
+    if (!(pair instanceof HTMLElement)) throw new Error("The pair has no entry.");
+    // A pair is named by its number and its value.
+    expect(within(pair).queryByLabelText("Name")).toBeNull();
+    const chosen = within(pair).getAllByRole("radio")[2];
+    if (chosen === undefined) throw new Error("No color to choose.");
+    await user.click(chosen);
+    const saved = stored().seriesSettings as Record<string, { color?: string }>;
+    expect(saved['["sum_cost","North"]']?.color).toMatch(/^#[0-9a-f]{6}$/i);
+  });
+
   it("says nothing can be set while there is no result yet", () => {
     renderWithRegistry(
       <VisualizationSettings result={undefined} type="auto" settings={{}} onChange={() => {}} />,
@@ -184,5 +201,32 @@ describe("what is set for a series", () => {
     if (!(entry instanceof HTMLElement)) throw new Error("A has no entry.");
     await user.type(within(entry).getByLabelText("Name"), "Team Alpha");
     expect(stored()).toEqual({ seriesSettings: { A: { title: "Team Alpha" } }, color: "team" });
+  });
+});
+
+describe("pickers that may not share a column", () => {
+  useBoxes();
+
+  it("offers for Split by no column the X axis holds as chosen", async () => {
+    renderWithRegistry(<Page result={teamsAndRegions()} type="bar" start={{ x: "team" }} />);
+    const user = userEvent.setup();
+    const panel = within(screen.getByTestId("panel"));
+    await user.click(await panel.findByLabelText(/^Split by/));
+    expect(await screen.findByRole("option", { name: "Region" })).toBeDefined();
+    expect(screen.queryByRole("option", { name: "Team" })).toBeNull();
+  });
+
+  it("moves an X axis chosen automatically off the column chosen for Split by", async () => {
+    renderWithRegistry(<Page result={teamsAndRegions()} type="bar" />);
+    const user = userEvent.setup();
+    const panel = within(screen.getByTestId("panel"));
+    // The data mapping is closed while the automatic mapping stands.
+    await user.click(await panel.findByRole("button", { name: "Data" }));
+    await waitFor(() => expect(panel.getByLabelText("X axis").textContent).toContain("Team"));
+    await user.click(await panel.findByLabelText(/^Split by/));
+    await user.click(await screen.findByRole("option", { name: "Team" }));
+    expect(stored()).toEqual({ series: "team" });
+    await waitFor(() => expect(panel.getByLabelText("X axis").textContent).toContain("Region"));
+    expect(panel.queryByRole("alert")).toBeNull();
   });
 });

@@ -4,7 +4,7 @@ import { ChartColumnBig, Search } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
 import { apiQuery, useListParts } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
-import { Dialog, LoadMore, SkeletonText, useListNavigation } from "../../ui/index.ts";
+import { Dialog, ErrorState, LoadMore, SkeletonText, useListNavigation } from "../../ui/index.ts";
 import { VisualizationIcon } from "../visualization/icons.tsx";
 import { useVisualizationRegistry } from "../visualization/index.ts";
 
@@ -104,8 +104,20 @@ export function QuestionPicker({
                 onChoose={() => onChoose(item)}
               />
             ))}
-            <LoadMore hasMore={found.hasMore} onMore={found.loadMore} loading={found.loadingMore} />
-            {items.length === 0 && !found.hasMore ? (
+            <LoadMore
+              hasMore={found.hasMore}
+              onMore={found.loadMore}
+              loading={found.loadingMore}
+              failed={found.moreFailed}
+            />
+            {found.error && found.items.length === 0 ? (
+              <ErrorState
+                size="small"
+                title={t("Novi could not load the questions")}
+                error={found.error}
+                onRetry={found.refetch}
+              />
+            ) : items.length === 0 && !found.hasMore ? (
               <p className="dash-picker__none">
                 {search === ""
                   ? t("No saved questions yet.")

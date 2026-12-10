@@ -3,6 +3,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { toastSaying } from "../../toast.ts";
 import { openApp, refuse } from "../harness.tsx";
 import { FakePeopleNovi } from "./fake.ts";
 import { choose, warehouse } from "./helpers.ts";
@@ -232,7 +233,7 @@ describe("one save at a time for each thing, each with its own answer", () => {
     expect(await screen.findByText("Novi could not remove Mia Horvat")).toBeTruthy();
     await waitFor(() => expect(removeMia().getAttribute("aria-busy")).toBeNull());
     await user.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByText("Removed Mia Horvat from Support")).toBeTruthy();
+    expect(await screen.findByText(toastSaying("Removed Mia Horvat from Support"))).toBeTruthy();
     expect(await screen.findByRole("heading", { name: "No one is in Support yet" })).toBeTruthy();
   });
 });

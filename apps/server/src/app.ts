@@ -1,9 +1,13 @@
 import { join } from "node:path";
+import { createSyncedKindRegistry } from "@novi/connectors";
 import { isNoviError, NoviError, newId } from "@novi/core";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
+import { builtinTools } from "./agents/builtin.ts";
+import { mountMcp } from "./agents/mcp.ts";
+import { createToolRegistry, type ToolRegistry } from "./agents/registry.ts";
 import type { Config } from "./config.ts";
 import { type ConnectContextFactory, createConnectionManager } from "./datasources/connections.ts";
 import { SYNC_JOB_TIMEOUT_MS } from "./datasources/sync.ts";
@@ -15,11 +19,9 @@ import { createAddressResolver, peerAddress } from "./http/client-address.ts";
 import { type AppEnv, createRouter } from "./http/router.ts";
 import { crossSiteCheck, securityHeaders } from "./http/security.ts";
 import { mountWebApp } from "./http/web.ts";
-import {
-  createSignInRegistry,
-  passwordProvider,
-  type SignInRegistry,
-} from "./identity/providers.ts";
+import { builtinSignInProviders } from "./identity/builtin.ts";
+import { createSignInRegistry, type SignInRegistry } from "./identity/providers.ts";
+import { mountSignInCallback } from "./identity/redirect.ts";
 import { registerIdentityRoutes } from "./identity/routes.ts";
 import { createJobQueue } from "./jobs/queue.ts";
 import { type ClusterTiming, createMembership } from "./jobs/servers.ts";
@@ -56,6 +58,8 @@ export interface AppDependencies {
   clock?: Clock;
   passwords?: PasswordHasher;
   signIn?: SignInRegistry;
+  /** The tools agents may call; Novi's own (`builtinTools()`) when absent. */
+  tools?: ToolRegistry;
   /** The built web app to serve; nothing is served when null or missing. */
   webDist?: string | null;
   /** Check each response against its contract (tests). */
@@ -109,7 +113,19 @@ export function createApp(deps: AppDependencies): NoviApp {
   const clock = deps.clock ?? systemClock;
   const signIn = deps.signIn ?? createSignInRegistry();
   const engines = createEngineRegistry(deps.engines);
-  if (!signIn.credentials(passwordProvider.id)) signIn.register(passwordProvider);
+  const syncedKinds = createSyncedKindRegistry(
+    engines.list().flatMap((engine) => (engine.synced ? [engine.synced] : [])),
+  );
+  // The built-in providers, where a registry given does not have its own of that kind.
+  for (const provider of builtinSignInProviders()) {
+    const present =
+      provider.shape === "credentials"
+        ? signIn.credentials(provider.id)
+        : provider.shape === "redirect"
+          ? signIn.redirect(provider.type)
+          : undefined;
+    if (!present) signIn.register(provider);
+  }
   const cluster = deps.cluster ?? null;
   const membership =
     cluster === null
@@ -147,6 +163,7 @@ export function createApp(deps: AppDependencies): NoviApp {
     secrets: deps.secrets,
     passwords: deps.passwords ?? createPasswordHasher(),
     engines,
+    syncedKinds,
     pipeline,
     connections: createConnectionManager({
       db: deps.db,
@@ -155,6 +172,7 @@ export function createApp(deps: AppDependencies): NoviApp {
       connectContext: deps.connectContext,
       logger: deps.logger,
       workRoot: join(deps.config.dataDir, "work"),
+      synced: { folder: deps.config.syncDir, loopbackHttp: deps.config.syncLoopbackHttp },
       // The longest a use of a pool may last: a run, a download, or a sync pass, with a margin.
       retireAfterMs:
         Math.max(
@@ -165,6 +183,7 @@ export function createApp(deps: AppDependencies): NoviApp {
     }),
     jobs: createJobQueue({ db: deps.db, clock, logger: deps.logger, ready: deps.ready }),
     signIn,
+    tools: deps.tools ?? createToolRegistry(builtinTools()),
     membership,
     ready: async () =>
       stopping ? { ok: false as const, reason: "This server is stopping." } : deps.ready(),
@@ -215,6 +234,9 @@ export function createApp(deps: AppDependencies): NoviApp {
   app.all("/api/*", () => {
     throw new NoviError("not-found", "There is no such API route.");
   });
+  // Before the web app, whose pages answer every other path.
+  const mcp = mountMcp(app, services);
+  mountSignInCallback(app, services);
   mountWebApp(app, deps.webDist ?? null);
 
   app.notFound((c) => c.text("Not found", 404));
@@ -264,6 +286,7 @@ export function createApp(deps: AppDependencies): NoviApp {
       await services.pipeline.stop();
       await membership?.stop();
       await services.connections.closeAll();
+      await mcp.close();
     },
   };
 }

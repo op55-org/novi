@@ -7,7 +7,7 @@ import {
   isNoviError,
   type RouteInput,
 } from "@novi/core";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { apiQuery, call } from "../../../api/index.ts";
@@ -33,7 +33,7 @@ import {
   useToast,
   validateForm,
 } from "../../../ui/index.ts";
-import { invalidateDatasources } from "./data.ts";
+import { enginesQuery, invalidateDatasources } from "./data.ts";
 import { accessChoices, type InitialAccess, syncIntervalChoices, timeZones } from "./words.ts";
 
 /**
@@ -108,7 +108,7 @@ function startDraft(engine: Engine, saved: DatasourceDetail | undefined): Draft 
     // the data read charges for: off by default there, as the server does.
     profiling: saved?.profiling ?? !engine.capabilities.billsByRead,
     timeZone: saved?.timeZone ?? null,
-    syncIntervalMinutes: saved?.syncIntervalMinutes ?? 60,
+    syncIntervalMinutes: saved?.syncIntervalMinutes ?? engine.synced?.defaultIntervalMinutes ?? 60,
     schemas: saved?.schemas ?? [],
     schemaTyping: "",
   };
@@ -275,6 +275,8 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
   const navigate = useNavigate();
   const toast = useToast();
   const adding = saved === undefined;
+  // The folders file sources may read, which the engines' answer carries (cached by the page).
+  const engines = useQuery(enginesQuery());
   const [held, setHeld] = useState<Held>(() => ({ base: saved, draft: startDraft(engine, saved) }));
   const latest = useRef(held);
   latest.current = held;
@@ -597,6 +599,7 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
           <AdvancedSettings engine={engine} draft={draft} change={change} errors={server.fields} />
         }
         advancedInvalid={ADVANCED_FIELDS.some((key) => server.fields[key] !== undefined)}
+        serverFolders={engines.data?.fileRoots}
       >
         {adding ? (
           <RadioGroup
@@ -618,7 +621,7 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
         />
       </div>
 
-      <div className="ds-form__actions">
+      <div className="ds-form__actions" data-toast-clear="">
         {cancel}
         <Button
           onClick={testNow}
@@ -699,20 +702,29 @@ function AdvancedSettings({
       <Switch checked={draft.profiling} onCheckedChange={(profiling) => change({ profiling })}>
         {t("Sample tables after each sync")}
       </Switch>
-      <Field label={t("Database time zone")} error={errors.timeZone}>
-        <Combobox
-          value={draft.timeZone ?? ""}
-          onValueChange={(zone) => change({ timeZone: zone === "" ? null : zone })}
-          options={zones}
-          searchLabel={t("Search time zones")}
-          emptyText={t("No time zone matches.")}
-        />
-      </Field>
-      <Field label={t("Sync tables and fields")} error={errors.syncIntervalMinutes}>
+      {/* A source Novi copies keeps its times as instants: there is no zone to read them in. */}
+      {engine.synced ? null : (
+        <Field label={t("Database time zone")} error={errors.timeZone}>
+          <Combobox
+            value={draft.timeZone ?? ""}
+            onValueChange={(zone) => change({ timeZone: zone === "" ? null : zone })}
+            options={zones}
+            searchLabel={t("Search time zones")}
+            emptyText={t("No time zone matches.")}
+          />
+        </Field>
+      )}
+      <Field
+        label={engine.synced ? t("Sync its data") : t("Sync tables and fields")}
+        error={errors.syncIntervalMinutes}
+      >
         <Select
           value={String(draft.syncIntervalMinutes)}
           onValueChange={(value) => change({ syncIntervalMinutes: Number(value) })}
-          options={syncIntervalChoices(draft.syncIntervalMinutes)}
+          options={syncIntervalChoices(
+            draft.syncIntervalMinutes,
+            engine.synced?.minIntervalMinutes,
+          )}
         />
       </Field>
       {engine.capabilities.schemas ? (

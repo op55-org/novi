@@ -124,7 +124,7 @@ export type StoredSettings = Readonly<Record<string, Json>>;
  * | Reason | The setting |
  * | --- | --- |
  * | `gone` | Named a column for a part of the drawing (an axis, the slices, a size) that the result no longer has. |
- * | `unfit` | Named a column the result has, but that cannot be used for that part. |
+ * | `unfit` | Named a column the result has, but that cannot be used for that part, or that a picker apart from it holds (`heldBy`). |
  * | `dropped` | Was one entry of a list that keeps the rest (a table's column order, a column's title or format) for a column the result no longer has. |
  * | `invalid` | Held a value of the wrong kind. |
  * | `unmet` | Asked for what the result cannot be drawn as (a stack of values that do not add up, a logarithmic axis over zero), and was drawn otherwise. The default. |
@@ -153,6 +153,11 @@ export interface SettingIssue {
   message: string;
   /** Values of the message's placeholders, other than `{column}`. */
   values?: MessageValues | undefined;
+  /**
+   * Where `unfit` because a picker apart from this one holds the column
+   * (`ColumnControl.apartFrom`): that picker's key.
+   */
+  heldBy?: string | undefined;
   /**
    * For a setting repeated per series or per column (`per-series`,
    * `per-column`): the series' key or the column's name, and the key of the
@@ -196,6 +201,7 @@ export interface BuildInput<S> {
  * | `infinite` | Have an infinite number there. |
  * | `negative` | Have a negative amount where only zero or more can be drawn (a slice, a rectangle of a treemap). |
  * | `not-positive` | Have zero or less where only more than zero can be drawn (a flow's width). |
+ * | `no-place` | Have a latitude or a longitude that no place has: beyond 90° or 180° either way. |
  * | `repeated` | Share their place with a later row, which is the one drawn (a radar's spoke, a heatmap's cell). |
  * | `cycle` | Flow back to where they came from (a Sankey diagram). |
  * | `outside-range` | Have an open or a close outside their low and high: a candle cannot be drawn of them. |
@@ -210,6 +216,7 @@ export type DrawingIssueReason =
   | "infinite"
   | "negative"
   | "not-positive"
+  | "no-place"
   | "repeated"
   | "cycle"
   | "outside-range"
@@ -255,10 +262,19 @@ export interface Notice {
 
 /** A series a chart draws, as its legend and its per-series settings name it. */
 export interface SeriesInfo {
-  /** Its key in per-series settings: the series value, or the measure's column name. */
+  /**
+   * Its key in per-series settings: the series value, the measure's column
+   * name, or a pair's key (`pairKey`).
+   */
   key: string;
   label: string;
   color: string;
+  /**
+   * The keys of the settings set for each series (`PerSeriesControl`) it
+   * takes; every one where left out. A pair of a measure and a value is
+   * named by its parts, and takes no name of its own.
+   */
+  controls?: readonly string[] | undefined;
 }
 
 /** What a chart's mark draws, so a click on one of its items can be read. */
@@ -320,10 +336,8 @@ export interface GridDrawing {
   totals: Record<string, "sum" | "count"> | null;
   /**
    * The measures shown under a totals row that do not add up: their
-   * totals cell is empty and says nothing on screen, and `name` (in the
-   * drawing's words, "Average is not totalled") is its accessible name.
-   * Herceg's grid writes "Total" in the first shown column without a
-   * total, and names no cell; the page empties and names these.
+   * totals cell is empty, and `name` (in the drawing's words, "Average is
+   * not totalled") is its accessible name, which the page gives it.
    */
   untotalled?: readonly { column: string; name: string }[] | undefined;
   rowCount: number;
@@ -340,29 +354,18 @@ export interface PivotDrawing {
   rows: string;
   /** The grouping whose values become columns. */
   pivot: string;
-  /** The measures in each cell, with their titles. */
-  measures: { column: string; title: string }[];
+  /** The measures in each cell, with their titles and their columns' CSS pixels. */
+  measures: { column: string; title: string; width?: number | undefined }[];
+  /** CSS pixels of the column of the rows' values. */
+  rowsWidth?: number | undefined;
   /**
-   * How a cell shows its rows' values: their sum (the default), or the
-   * value of its one row, none where that row has none. Sums write 0 for a
-   * cell whose rows have no value, so a pivot of one row per cell without
-   * totals shows the value.
-   */
-  cells?: "sum" | "value" | undefined;
-  /**
-   * Measures that do not add up whose cells hold several rows: such a cell
-   * is not added up but written `several` (its rows counted in the
-   * issues). A cell of one row with no value of it is blank, its row left
-   * out (`leftOut`); where that row could not be left out, `several` says
-   * both ("Several values or none").
+   * The measures that do not add up, whose cells are never added: a cell
+   * shows the one value its rows hold, the measure's missing text where
+   * they hold none, and `several` ("Several values") where they hold
+   * different values, its rows counted in the issues. The other measures'
+   * cells are the sums of their rows' values, no value where none has one.
    */
   apart?: { column: string; several: string }[] | undefined;
-  /**
-   * Rows of the result left out of the pivot's cells: rows of no value in
-   * any measure, each alone in its cell, whose row and column of the pivot
-   * other rows keep. Their cells are blank, as a cell with no rows is.
-   */
-  leftOut?: readonly number[] | undefined;
   /** A totals row and column; only for measures that add up. */
   totals: boolean;
   fields: FieldRule[];
@@ -531,8 +534,36 @@ export interface ElementDrawing {
  */
 export type Drawing = ChartDrawing | GridDrawing | PivotDrawing | TileDrawing | ElementDrawing;
 
+/**
+ * How settings stored at one version of a visualization's settings are
+ * brought to the next (see `VisualizationImplementation.upgrades`).
+ */
+export interface SettingsUpgrade {
+  /** The settings as the next version stores them. Pure: the stored ones are not changed. */
+  step(stored: StoredSettings): StoredSettings;
+  /**
+   * Settings stored at this version and what `step` makes of each: the
+   * tests every visualization is held to read each, so a step cannot
+   * drift from what was stored.
+   */
+  examples: readonly { stored: StoredSettings; upgraded: StoredSettings }[];
+}
+
 /** What is loaded when a visualization is used: its panel, how it resolves settings, and how it draws. */
 export interface VisualizationImplementation<S = unknown> {
+  /**
+   * The version of the shape its settings are stored in, 1 where left
+   * out, stored with them (`Visualization.version`, left out for 1).
+   * Changing what a stored key means raises it and adds an upgrade from
+   * the version before.
+   */
+  settingsVersion?: number | undefined;
+  /**
+   * Steps from each older version to the next, by the version they read:
+   * `{ 1: …, 2: … }` for settings at version 3. Settings stored at an older
+   * version are brought up step by step before they are read.
+   */
+  upgrades?: Readonly<Record<number, SettingsUpgrade>> | undefined;
   panel: SettingsPanel;
   /** Complete settings from the stored ones and the result; never throws for stale settings. */
   resolve(columns: readonly VizColumn[], stats: ResultStats, stored: StoredSettings): Resolved<S>;
@@ -552,6 +583,19 @@ export interface VisualizationImplementation<S = unknown> {
 }
 
 /**
+ * A result a visualization draws, with settings a person set: what the
+ * developer gallery shows it with, and what the tests that draw every
+ * registered visualization draw it with.
+ */
+export interface VisualizationExample {
+  /** What the result is, as a person would name it ("Revenue by category"). */
+  title: string;
+  result: ResultSet;
+  /** Settings a person set; none where left out. */
+  settings?: StoredSettings | undefined;
+}
+
+/**
  * A visualization: what the picker needs at once (light, synchronous), and
  * its implementation, loaded when it is used (a dynamic `import()`, so its
  * code is not loaded until then).
@@ -568,4 +612,11 @@ export interface VisualizationDefinition {
   skeleton?: SkeletonShape | undefined;
   suitability(columns: readonly VizColumn[], stats: ResultStats): Suitability;
   load(): Promise<VisualizationImplementation>;
+  /**
+   * Its example (`VisualizationExample`), loaded only when asked for (a
+   * dynamic `import()`), so the picker loads none of it. Every
+   * visualization brings one: the gallery and the web app's tests draw it
+   * on its own, so no shared sample changes when one is added.
+   */
+  example?(): Promise<VisualizationExample>;
 }

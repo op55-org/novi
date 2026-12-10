@@ -1,5 +1,5 @@
 import { formatLocal, NoviError } from "@novi/core";
-import { roundDigits, roundLarge, STANDARD_FUNCTIONS } from "../compile/functions.ts";
+import { quantileOf, roundDigits, roundLarge, STANDARD_FUNCTIONS } from "../compile/functions.ts";
 import type {
   ClockPart,
   Compiled,
@@ -8,10 +8,11 @@ import type {
   StoredText,
   TextMatch,
 } from "../dialect.ts";
-import { join, param, raw, type Sql, sql, word } from "../sql.ts";
+import { join, listParam, type ParamKind, param, raw, type Sql, sql, word } from "../sql.ts";
 import { upperTable } from "./case.ts";
 import { exactWriters } from "./clickhouse-exact.ts";
 import {
+  divisionOperands,
   engineError,
   errorField,
   FOLD_FROM,
@@ -24,6 +25,7 @@ import {
   NUMBER_GRAMMAR,
   nullsLast,
   quoted,
+  quotientOf,
   scaleOf,
   spaced,
 } from "./common.ts";
@@ -276,10 +278,12 @@ const variance =
 /** A quantile between values (as `PERCENTILE_CONT`); missing over no rows. */
 const quantile =
   (fraction: Sql): FunctionWriter =>
-  (context) => ({
-    sql: sql`quantileExactInclusiveOrNull(${fraction})(toFloat64(${first(context).sql}))`,
-    type: "float",
-  });
+  (context) =>
+    quantileOf(
+      context,
+      (value) => sql`quantileExactInclusiveOrNull(${fraction})(${value})`,
+      (value) => sql`toFloat64(${value})`,
+    );
 
 const functions: Record<string, FunctionWriter> = {
   ...STANDARD_FUNCTIONS,
@@ -314,7 +318,10 @@ const functions: Record<string, FunctionWriter> = {
   "count-distinct": (context) => ({ sql: sql`uniqExact(${first(context).sql})`, type: "integer" }),
   "approx-distinct": (context) => ({ sql: sql`uniq(${first(context).sql})`, type: "integer" }),
   ...exactWriters({
-    sum: (value) => sql`sumOrNull(${value})`,
+    // Over a group of the step's groupings, which holds a row, `sum` is
+    // missing exactly where the values are (a column that can hold none
+    // has a value in each row); over a whole step it is 0 for no rows.
+    sum: (value, context) => (context.inGroups ? sql`sum(${value})` : sql`sumOrNull(${value})`),
     min: orNull("min", true),
     max: orNull("max", true),
     roundDouble: (context) => {
@@ -362,8 +369,14 @@ const functions: Record<string, FunctionWriter> = {
 };
 
 /** The ClickHouse type of a parameter of `kind`, for a value that is present. */
-function paramType(kind: Parameters<Dialect["bind"]>[2], value: unknown): string {
+function paramType(
+  kind: Parameters<Dialect["bind"]>[2],
+  value: unknown,
+  element?: Parameters<Dialect["bind"]>[2],
+): string {
   switch (kind) {
+    case "list":
+      return `Array(${paramType(element ?? "text", undefined)})`;
     case "text":
     case "zone":
       return "String";
@@ -384,6 +397,33 @@ function paramType(kind: Parameters<Dialect["bind"]>[2], value: unknown): string
   }
 }
 
+/** Text as ClickHouse quotes it inside a list: `'` and `\` and control characters escaped. */
+const quotedInList = (value: string | number | boolean): string =>
+  `'${String(value).replace(/[\\'\n\r\t\0]/g, (char) =>
+    char === "\n"
+      ? "\\n"
+      : char === "\r"
+        ? "\\r"
+        : char === "\t"
+          ? "\\t"
+          : char === "\0"
+            ? "\\0"
+            : `\\${char}`,
+  )}'`;
+
+/**
+ * How each kind of constant is written in a list ClickHouse reads as an
+ * `Array` parameter; a kind not here is bound a value at a time.
+ */
+const LIST_ELEMENTS: Partial<Record<ParamKind, (value: string | number | boolean) => string>> = {
+  integer: (value) => String(value),
+  number: (value) => String(value),
+  boolean: (value) => (value === true ? "true" : "false"),
+  text: quotedInList,
+  zone: quotedInList,
+  date: quotedInList,
+};
+
 /** ClickHouse error codes, by what they mean for a person. */
 const TIMEOUT = new Set([159, 160]);
 const CANCELLED = new Set([394]);
@@ -402,6 +442,18 @@ export const clickhouse: Dialect = {
   // And each field, the statement's text included, of up to 128 KiB
   // (`http_max_field_value_size`).
   maxStatementBytes: 131_072,
+  // A list of choices is one `Array` parameter: `x IN {p1:Array(Int64)}`.
+  bindList(values, kind) {
+    const write = LIST_ELEMENTS[kind];
+    if (write === undefined) return undefined;
+    const text = `[${values.map(write).join(",")}]`;
+    if (new TextEncoder().encode(text).length > 131_072) {
+      return {
+        refused: `This question compares a value with ${values.length} choices, more than ClickHouse takes in one list (128 KiB of text). Use fewer choices, or shorter ones.`,
+      };
+    }
+    return listParam(text, kind);
+  },
   joinStrategies: new Set(["left", "inner", "right", "full"]),
   functions,
   quoteIdentifier(name) {
@@ -415,12 +467,12 @@ export const clickhouse: Dialect = {
     return `\`${name.replaceAll("\\", "\\\\").replaceAll("`", "\\`")}\``;
   },
   namesParams: true,
-  bind(index, value, type) {
+  bind(index, value, type, element) {
     // Typed query parameters: `{p1:Int64}`. The driver sends the value of
     // `{pN:…}` as the statement's parameter `pN`; a missing value needs a
     // `Nullable` type.
     const name = `p${index}`;
-    const typed = paramType(type, value);
+    const typed = paramType(type, value, element);
     const text = `{${name}:${value === null ? `Nullable(${typed})` : typed}}`;
     if (value === null) return { text, value };
     switch (type) {
@@ -497,20 +549,24 @@ export const clickhouse: Dialect = {
   // number a double holds is bound as one.
   storedRead: (column, stored) =>
     stored.baseType === "float"
-      ? finiteRead(
-          column,
-          sql`ifNotFinite(${column}, NULL)`,
-          raw("-inf"),
-          raw("inf"),
-          (constant) =>
-            typeof constant.literal?.value === "number" &&
-            Number.isSafeInteger(constant.literal.value)
-              ? param(constant.literal.value, "number")
-              : constant.sql,
+      ? finiteRead(column, raw("-inf"), raw("inf"), (constant) =>
+          typeof constant.literal?.value === "number" &&
+          Number.isSafeInteger(constant.literal.value)
+            ? param(constant.literal.value, "number")
+            : constant.sql,
         )
       : undefined,
   finite: (value) => sql`ifNotFinite(${value}, NULL)`,
-  divide: (a, b) => sql`(toFloat64(${a}) / nullIf(toFloat64(${b}), 0))`,
+  overflow: "infinity",
+  divide: (a, b) => {
+    const [dividend, divisor] = divisionOperands(
+      clickhouse,
+      (value) => sql`toFloat64(${value})`,
+      a,
+      b,
+    );
+    return quotientOf(dividend, divisor, b, (value) => sql`nullIf(${value}, 0)`);
+  },
   intDivide: (a, b) => sql`intDiv(${a}, ${b})`,
   truncate: (value) => sql`trunc(${value})`,
   toInteger: (value) => sql`toInt64(${value})`,

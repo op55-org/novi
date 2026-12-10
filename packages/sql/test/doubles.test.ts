@@ -1,20 +1,26 @@
 import type { ColumnInfo, Expr, RelationInfo, Stage, StructuredQuery } from "@novi/core";
-import { call, col, metadataFrom } from "@novi/core";
+import { call, col, lit, metadataFrom } from "@novi/core";
 import { resolve } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { compile, type SqlParam } from "../src/index.ts";
-import { type Engine, keepingRange, openEngines, run, type Value } from "./engines.ts";
+import { NUMBER_OVERFLOW, NUMBER_UNDERFLOW } from "../src/dialects/common.ts";
+import { compile, type SqlParam, tryCompile } from "../src/index.ts";
+import { type Engine, openEngines, run, type Value } from "./engines.ts";
 import { DATASOURCE, type EngineId, SCHEMAS } from "./fixtures.ts";
 import { between, mulberry32, pick } from "./random.ts";
 
 /**
  * Double arithmetic at the edges of a double's range, on every engine,
  * against IEEE 754 itself (JavaScript's arithmetic, not the code under
- * test): a result past the largest double is missing, one too small to hold
- * is zero, and every other result is the double IEEE 754 rounds to. Sums and
- * averages are checked against their exact value (doubles summed as whole
- * multiples of 2^-1074): missing where it is past the range, and within a
- * rounding of it otherwise, however large the values on the way.
+ * test). For each row the arithmetic is the engine's own: where it holds
+ * infinity, a result past the largest double is missing, one too small to
+ * hold is zero, and every other result is the double IEEE 754 rounds to;
+ * where it fails, a result in range is that double, and one past it fails
+ * the question with the message for a number too large (or too near zero).
+ * Computed once for each group, the arithmetic is exact on every engine:
+ * missing past the range, zero below it. Sums and averages are the
+ * engine's: checked against their exact value (doubles summed as whole
+ * multiples of 2^-1074), within a bound of rounding, and never missing,
+ * infinite, or an error where no running total can leave the range.
  */
 
 const MAX = Number.MAX_VALUE;
@@ -107,6 +113,8 @@ const GROUPS: (number | null)[][] = [
   [MAX, -MAX, MAX, -MAX, MAX],
   [-MAX, -MAX, MAX],
   [MAX, Number.MIN_VALUE, -MAX],
+  [MAX, 2 ** 960, -MAX],
+  [MAX / 4, MAX / 4, -MAX / 8, 2 ** 960],
   [Number.MIN_VALUE, Number.MIN_VALUE, 1e-320],
   [Number.MIN_VALUE, 0],
   [2 ** -1000, -(2 ** -1000), 2 ** -1074],
@@ -132,7 +140,25 @@ function units(value: number): bigint {
 /** The largest double in units of 2^-1074. */
 const MAX_UNITS = units(MAX);
 
-/** An exact value in units, as a double near it: `units / count` scaled. */
+/** `value × 2^power`, without passing through a power of two a double cannot hold. */
+function scaled(value: number, power: number): number {
+  let result = value;
+  let left = power;
+  while (left > 1000) {
+    result *= 2 ** 1000;
+    left -= 1000;
+  }
+  while (left < -1000) {
+    result *= 2 ** -1000;
+    left += 1000;
+  }
+  return result * 2 ** left;
+}
+
+/**
+ * An exact value in units, as the double nearest `units / count`, within a
+ * rounding; infinite only where the value itself is past the range.
+ */
 function approximate(exact: bigint, count: bigint): number {
   const negative = exact < 0n;
   let magnitude = negative ? -exact : exact;
@@ -147,33 +173,63 @@ function approximate(exact: bigint, count: bigint): number {
     magnitude <<= 1n;
     up += 1;
   }
-  const value = Number(magnitude / count) * 2 ** (shift - up) * 2 ** -1074;
+  const value = scaled(Number(magnitude / count), shift - up - 1074);
   return negative ? -value : value;
 }
 
+/** The sum of the magnitudes of `values` in units: no running total, in any order, is larger. */
+const magnitudes = (values: number[]): bigint =>
+  values.reduce((sum, value) => sum + (units(value) < 0n ? -units(value) : units(value)), 0n);
+
 /**
- * The sum or average a group should have: missing where none is present
- * or where its exact value is past the range, and near it otherwise;
- * undefined within a rounding of the range's edge, where either is right.
+ * What a group's sum or average may be. `exact` is its exact value (missing
+ * where no value is present; infinite where it is past the range); `bound`
+ * how far from it the engine's rounding may take it (each addition rounds
+ * by at most half a unit of the running total, which is at most the sum of
+ * the magnitudes); `inRange` whether no running total can leave the range,
+ * in any order the engine adds in.
  */
 function expected(
   values: (number | null)[],
   average: boolean,
-): { value: number | null } | undefined {
+): { exact: number | null; bound: number; inRange: boolean } {
   const present = values.filter((value): value is number => value !== null);
-  if (present.length === 0) return { value: null };
-  const exact = present.reduce((sum, value) => sum + units(value), 0n);
-  const count = average ? BigInt(present.length) : 1n;
-  const size = (exact < 0n ? -exact : exact) / count;
-  const margin = MAX_UNITS >> 40n;
-  if (size > MAX_UNITS + margin) return { value: null };
-  if (size >= MAX_UNITS - margin) return undefined;
-  return { value: approximate(exact, count) };
+  if (present.length === 0) return { exact: null, bound: 0, inRange: true };
+  const count = BigInt(average ? present.length : 1);
+  const exactUnits = present.reduce((sum, value) => sum + units(value), 0n);
+  const size = (exactUnits < 0n ? -exactUnits : exactUnits) / count;
+  // Within the range, the nearest double; past it, none (the 64 bits kept may round up to it).
+  const exact =
+    size > MAX_UNITS
+      ? (exactUnits < 0n ? -1 : 1) * Number.POSITIVE_INFINITY
+      : Math.max(-MAX, Math.min(MAX, approximate(exactUnits, count)));
+  const total = magnitudes(present);
+  // A running total that does not leave the range is at most the largest double.
+  const largest = Math.min(approximate(total, count), MAX / Number(count));
+  const bound = largest * 2 ** -52 * present.length + 4 * Number.MIN_VALUE;
+  return { exact, bound, inRange: total <= MAX_UNITS };
 }
 
-/** Whether an engine's answer is a double's rounding of `want` away, or so. */
-function near(got: number, want: number): boolean {
-  return Math.abs(got - want) <= 1e-12 * Math.abs(want) + 4 * Number.MIN_VALUE;
+/**
+ * Whether an engine's sum or average (`got`, or the message it failed with)
+ * is one it may give: within `bound` of the exact value where no running
+ * total can leave the range, and never missing there; elsewhere that, or
+ * missing, or the message for a number too large where the engine fails
+ * past the range. Never a number past the range or far from the exact one.
+ */
+function allowed(
+  want: ReturnType<typeof expected>,
+  got: number | null | { failed: string },
+): boolean {
+  // An oracle past the range would call every number near it.
+  if (!Number.isFinite(want.bound)) throw new Error("The bound must be a finite number.");
+  if (want.exact === null) return got === null;
+  const near = (value: number) =>
+    Number.isFinite(want.exact) && Math.abs(value - (want.exact as number)) <= want.bound;
+  if (typeof got === "object" && got !== null)
+    return !want.inRange && got.failed === NUMBER_OVERFLOW;
+  if (got === null) return !want.inRange;
+  return near(got);
 }
 
 // ---------------------------------------------------------------------------
@@ -325,21 +381,175 @@ async function rowsOf(engine: Engine, table: string, stage: Stage): Promise<Valu
 
 const answer = (value: Value): number | null => (value === null ? null : ieee(Number(value)));
 
+/** Why a stage is refused before it runs, if it is. */
+function refusal(engine: Engine, table: string, stage: Stage): string | undefined {
+  const query: StructuredQuery = {
+    type: "structured",
+    version: 1,
+    datasourceId: DATASOURCE,
+    source: { type: "table", schema: SCHEMAS[engine.id], table },
+    stages: [stage],
+  };
+  const result = tryCompile(resolve(query, metadataOf(engine.id)), engine.dialect, {
+    reportTimeZone: "UTC",
+    weekStart: 1,
+  });
+  return result.ok ? undefined : result.diagnostics.map((each) => each.message).join(" ");
+}
+
+/** A stage's rows, or the message of the error the engine failed it with, as a person reads it. */
+async function outcomeOf(engine: Engine, table: string, stage: Stage): Promise<Value[][] | string> {
+  try {
+    return await rowsOf(engine, table, stage);
+  } catch (error) {
+    return engine.dialect.mapError(error).message;
+  }
+}
+
+/** A stage computing `expr` of `a` and `b` for each pair, by id. */
+const perRow = (expr: Expr): Stage => ({
+  custom: [{ name: "c", expr }],
+  fields: [col("id"), { type: "custom", name: "c" }],
+  orderBy: [{ by: col("id"), direction: "asc" }],
+});
+
+/** `expr` with `a` and `b` read as their largest in each pair's group: computed once for each group. */
+function perGroup(expr: Expr): Stage {
+  const over = (part: Expr): Expr =>
+    part.type === "column"
+      ? call("max", [part])
+      : part.type === "call"
+        ? { ...part, args: part.args.map(over) }
+        : part;
+  return {
+    breakouts: [{ name: "id", expr: col("id") }],
+    aggregations: [{ name: "c", expr: over(expr) }],
+  };
+}
+
+/** `((a op b) op a) op b …`, each step's other operand `b` then `a` in turn. */
+function chain(steps: readonly string[]): Expr {
+  let expr: Expr = col("a");
+  for (const [index, name] of steps.entries()) {
+    expr = call(name, [expr, col(index % 2 === 0 ? "b" : "a")]);
+  }
+  return expr;
+}
+
+/** IEEE 754's answer for a chain, as Novi gives it: missing from the first step that is. */
+function chained(steps: readonly string[], a: number, b: number): number | null {
+  let value: number | null = a;
+  for (const [step, name] of steps.entries()) {
+    const operation = OPERATIONS.find(([op]) => op === name)?.[1];
+    if (value === null || operation === undefined) return null;
+    value = ieee(operation(value, step % 2 === 0 ? b : a));
+  }
+  return value;
+}
+
+/** The pairs whose answer differs from IEEE 754's (as Novi gives it), by id. */
+function differing(
+  rows: Value[][],
+  want: (pair: [number, number]) => number | null,
+  ids?: ReadonlySet<number>,
+): unknown[] {
+  const got = new Map(rows.map((row) => [Number(row[0]), answer(row[1] ?? null)]));
+  return PAIRS.flatMap(([a, b], index) => {
+    if (ids !== undefined && !ids.has(index + 1)) return [];
+    const expected = want([a, b]);
+    const found = got.get(index + 1) ?? null;
+    return Object.is(found, expected) ? [] : [{ a, b, want: expected, got: found }];
+  });
+}
+
+/** Whether IEEE 754 rounds an operation's result past the range or to zero from operands that are not. */
+const leaves = (a: number, b: number, operation: (a: number, b: number) => number): boolean => {
+  const result = operation(a, b);
+  if (b === 0 && operation(1, 1) === 1) return false;
+  return !Number.isFinite(result) || (result === 0 && a !== 0 && b !== 0 && operation(1, 1) !== 2);
+};
+
+describe("the oracle of sums", () => {
+  it("is exact within the range and never calls a number past it near", () => {
+    // In range though its values are not: the average of MAX, MAX, -MAX is MAX / 3.
+    const third = expected([MAX, MAX, -MAX], true);
+    expect(third.exact).toBe(MAX / 3);
+    expect(third.inRange).toBe(false);
+    expect(allowed(third, MAX / 3)).toBe(true);
+    expect(allowed(third, 0)).toBe(false);
+    // Past the range: missing, or the engine's overflow message; a number never.
+    const past = expected([1e308, 1e308], false);
+    expect(past.exact).toBe(Number.POSITIVE_INFINITY);
+    expect(allowed(past, null)).toBe(true);
+    expect(allowed(past, MAX)).toBe(false);
+    expect(allowed(past, { failed: NUMBER_OVERFLOW })).toBe(true);
+    // Where no running total can leave the range, never missing and never far.
+    const near = expected([MAX / 4, MAX / 4, -MAX / 8], false);
+    expect(near.inRange).toBe(true);
+    expect(allowed(near, null)).toBe(false);
+    expect(allowed(near, (MAX / 8) * 3)).toBe(true);
+    expect(allowed(near, MAX / 4)).toBe(false);
+  });
+});
+
 describe("doubles at the edges of their range", () => {
-  it("add, subtract, multiply, and divide as IEEE 754 rounds, missing past the range", async () => {
-    for (const engine of keepingRange(engines)) {
+  it("add, subtract, multiply, and divide for each row as the engine does", async () => {
+    for (const engine of engines) {
       for (const [name, operation] of OPERATIONS) {
         const expr: Expr = call(name, [col("a"), col("b")]);
+        if (engine.dialect.overflow === "infinity") {
+          // IEEE 754's answer, with a result past the range missing.
+          const rows = await rowsOf(engine, "pairs", perRow(expr));
+          const differ = differing(rows, ([a, b]) => ieee(operation(a, b)));
+          expect({ engine: engine.name, name, differ }).toEqual({
+            engine: engine.name,
+            name,
+            differ: [],
+          });
+          continue;
+        }
+        // In range, IEEE 754's answer; past it, the question fails with one message.
+        const inRange = new Set(
+          PAIRS.flatMap(([a, b], index) => (leaves(a, b, operation) ? [] : [index + 1])),
+        );
         const rows = await rowsOf(engine, "pairs", {
-          custom: [{ name: "c", expr }],
-          fields: [col("id"), { type: "custom", name: "c" }],
-          orderBy: [{ by: col("id"), direction: "asc" }],
+          ...perRow(expr),
+          filters: [call("in", [col("id"), ...[...inRange].map((id) => lit(id))])],
         });
-        const differ = PAIRS.flatMap(([a, b], index) => {
-          const want = ieee(operation(a, b));
-          const got = answer(rows[index]?.[1] ?? null);
-          return Object.is(got, want) ? [] : [{ a, b, want, got }];
+        const differ = differing(rows, ([a, b]) => ieee(operation(a, b)), inRange);
+        expect({ engine: engine.name, name, differ }).toEqual({
+          engine: engine.name,
+          name,
+          differ: [],
         });
+        const failing: unknown[] = [];
+        for (const [index, [a, b]] of PAIRS.entries()) {
+          if (inRange.has(index + 1)) continue;
+          const outcome = await outcomeOf(engine, "pairs", {
+            ...perRow(expr),
+            filters: [call("=", [col("id"), lit(index + 1)])],
+          });
+          const result = operation(a, b);
+          const fine = Number.isFinite(result)
+            ? outcome === NUMBER_UNDERFLOW ||
+              (Array.isArray(outcome) && answer(outcome[0]?.[1] ?? null) === 0)
+            : outcome === NUMBER_OVERFLOW;
+          if (!fine) failing.push({ a, b, outcome });
+        }
+        expect({ engine: engine.name, name, failing }).toEqual({
+          engine: engine.name,
+          name,
+          failing: [],
+        });
+      }
+    }
+  }, 300_000);
+
+  it("add, subtract, multiply, and divide once for each group exactly: missing past the range", async () => {
+    for (const engine of engines) {
+      for (const [name, operation] of OPERATIONS) {
+        const rows = await rowsOf(engine, "pairs", perGroup(call(name, [col("a"), col("b")])));
+        const differ = differing(rows, ([a, b]) => ieee(operation(a, b)));
         expect({ engine: engine.name, name, differ }).toEqual({
           engine: engine.name,
           name,
@@ -352,63 +562,55 @@ describe("doubles at the edges of their range", () => {
   it("compute the same through a chain of operations, each pair computed once", async () => {
     const pickFrom = mulberry32(11);
     const names = OPERATIONS.map(([name]) => name);
-    for (let chain = 0; chain < 4; chain++) {
-      // ((a op b) op a) op b …, twelve deep: each step's guard repeats the one before.
-      const all = Array.from({ length: 12 }, () => pick(pickFrom, names));
-      for (const engine of keepingRange(engines)) {
-        // Without a fence (Redshift), a planner may merge the selects the
-        // shared parts are computed in, and copy each into its uses: the
-        // stand-in's does, and runs out of memory at four guarded products.
-        const fenced = engine.dialect.fence !== undefined || engine.dialect.finite !== undefined;
-        const steps = fenced ? all : all.slice(0, 3);
-        let expr: Expr = col("a");
-        for (const [index, name] of steps.entries()) {
-          expr = call(name, [expr, col(index % 2 === 0 ? "b" : "a")]);
+    for (let round = 0; round < 4; round++) {
+      // Twelve deep: each step's guard, once for each group, repeats the one before.
+      const steps = Array.from({ length: 12 }, () => pick(pickFrom, names));
+      for (const engine of engines) {
+        // A dialect without a fence may refuse a chain its planner would copy out (`MAX_MERGED_SIZE`).
+        const refused = refusal(engine, "pairs", perGroup(chain(steps)));
+        if (refused !== undefined && engine.dialect.fence === undefined) {
+          expect(refused).toMatch(/too deeply for .* Use fewer steps in one formula/);
+          continue;
         }
-        const rows = await rowsOf(engine, "pairs", {
-          custom: [{ name: "c", expr }],
-          fields: [col("id"), { type: "custom", name: "c" }],
-          orderBy: [{ by: col("id"), direction: "asc" }],
-        });
-        const differ = PAIRS.flatMap(([a, b], index) => {
-          let value: number | null = a;
-          for (const [step, name] of steps.entries()) {
-            const operation = OPERATIONS.find(([op]) => op === name)?.[1];
-            if (value === null || operation === undefined) break;
-            value = ieee(operation(value, step % 2 === 0 ? b : a));
-          }
-          const got = answer(rows[index]?.[1] ?? null);
-          return Object.is(got, value) ? [] : [{ a, b, want: value, got }];
-        });
+        const grouped = await rowsOf(engine, "pairs", perGroup(chain(steps)));
+        const differ = differing(grouped, ([a, b]) => chained(steps, a, b));
         expect({ engine: engine.name, steps, differ }).toEqual({
           engine: engine.name,
           steps,
           differ: [],
         });
+        // For each row, where the engine holds infinity: missing from the step past the range.
+        if (engine.dialect.overflow !== "infinity") continue;
+        const rows = await rowsOf(engine, "pairs", perRow(chain(steps)));
+        const each = differing(rows, ([a, b]) => chained(steps, a, b));
+        expect({ engine: engine.name, steps, each }).toEqual({
+          engine: engine.name,
+          steps,
+          each: [],
+        });
       }
     }
   }, 300_000);
 
-  it("sum and average to their exact value, missing only where it is past the range", async () => {
-    for (const engine of keepingRange(engines)) {
-      const rows = await rowsOf(engine, "summed", {
-        breakouts: [{ name: "g", expr: col("g") }],
-        aggregations: [
-          { name: "sum", expr: call("sum", [col("x")]) },
-          { name: "avg", expr: call("avg", [col("x")]) },
-        ],
-      });
-      const differ = GROUPS.flatMap((values, group) => {
-        const row = rows.find((found) => Number(found[0]) === group);
-        return (["sum", "avg"] as const).flatMap((name, index) => {
-          const want = expected(values, name === "avg");
-          if (want === undefined) return [];
-          const got = answer(row?.[index + 1] ?? null);
-          const right =
-            want.value === null || got === null ? got === want.value : near(got, want.value);
-          return right ? [] : [{ group, name, want: want.value, got }];
+  it("sum and average as the engine does: near their exact value, and never missing or failing where no running total leaves the range", async () => {
+    for (const engine of engines) {
+      const differ: unknown[] = [];
+      for (const [group, values] of GROUPS.entries()) {
+        const outcome = await outcomeOf(engine, "summed", {
+          filters: [call("=", [col("g"), lit(group)])],
+          aggregations: [
+            { name: "sum", expr: call("sum", [col("x")]) },
+            { name: "avg", expr: call("avg", [col("x")]) },
+          ],
         });
-      });
+        (["sum", "avg"] as const).forEach((name, index) => {
+          const want = expected(values, name === "avg");
+          const got = Array.isArray(outcome)
+            ? answer(outcome[0]?.[index] ?? null)
+            : { failed: outcome };
+          if (!allowed(want, got)) differ.push({ group, name, want, got });
+        });
+      }
       expect({ engine: engine.name, differ }).toEqual({ engine: engine.name, differ: [] });
     }
   }, 300_000);

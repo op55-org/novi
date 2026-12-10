@@ -29,6 +29,8 @@ export interface FormProps {
   advanced?: ReactNode;
   /** Whether one of the host's advanced controls has an error, which opens "Advanced options". */
   advancedInvalid?: boolean;
+  /** The folders a `serverPath` control's files may be in, shown under it. */
+  serverFolders?: readonly string[] | undefined;
 }
 
 /** A choice's options as the strings selects and radio buttons hold. */
@@ -60,6 +62,7 @@ export function Form({
   children,
   advanced,
   advancedInvalid = false,
+  serverFolders,
 }: FormProps) {
   const set = (key: string, next: Json | undefined) => {
     const copy: Record<string, Json> = { ...value };
@@ -71,6 +74,7 @@ export function Form({
   const render = (control: FormControl) => (
     <FormControlField
       key={control.key}
+      serverFolders={serverFolders}
       control={control}
       value={value[control.key]}
       stored={secrets[control.key]?.set === true}
@@ -105,18 +109,28 @@ export function Form({
       })}
       {children}
       {hidden.length > 0 || advanced ? (
-        <Advanced
+        <AdvancedOptions
           hasError={advancedInvalid || hidden.some((control) => errors[control.key] !== undefined)}
         >
           {hidden.map(render)}
           {advanced}
-        </Advanced>
+        </AdvancedOptions>
       ) : null}
     </div>
   );
 }
 
-function Advanced({ hasError, children }: { hasError: boolean; children: ReactNode }) {
+/**
+ * A form's one "Advanced options": closed, at the form's end, holding what
+ * most people never change. An error in it opens it.
+ */
+export function AdvancedOptions({
+  hasError = false,
+  children,
+}: {
+  hasError?: boolean;
+  children: ReactNode;
+}) {
   const [open, setOpen] = useState(false);
   return (
     <Collapsible.Root open={open || hasError} onOpenChange={setOpen} className="ui-form__advanced">
@@ -137,9 +151,39 @@ interface ControlProps {
   error: string | undefined;
   disabled: boolean | undefined;
   onChange: (value: Json | undefined) => void;
+  serverFolders: readonly string[] | undefined;
 }
 
-function FormControlField({ control, value, stored, error, disabled, onChange }: ControlProps) {
+/** A control's sentence, and for a path on the server, the folders it may be in. */
+function helpOf(control: FormControl, folders: readonly string[] | undefined): ReactNode {
+  if (control.kind !== "text" || !control.serverPath || !folders || folders.length === 0) {
+    return control.help;
+  }
+  return (
+    <>
+      {control.help ? <span>{control.help} </span> : null}
+      <span className="ui-form__folders">
+        {t("Folders Novi may open files from:")}{" "}
+        {folders.map((folder, index) => (
+          <span key={folder}>
+            {index > 0 ? ", " : null}
+            <code>{folder}</code>
+          </span>
+        ))}
+      </span>
+    </>
+  );
+}
+
+function FormControlField({
+  control,
+  value,
+  stored,
+  error,
+  disabled,
+  onChange,
+  serverFolders,
+}: ControlProps) {
   const id = useId();
   // "Optional" only where the control can be left empty: one with a default always has a value.
   const optional =
@@ -251,7 +295,7 @@ function FormControlField({ control, value, stored, error, disabled, onChange }:
         <Field
           id={id}
           label={control.label}
-          help={control.help}
+          help={helpOf(control, serverFolders)}
           error={error}
           optional={optional}
           required={control.required}

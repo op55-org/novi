@@ -48,6 +48,7 @@ import { unseen } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
 import type { PoolLease } from "../datasources/connections.ts";
 import { dataSources, queryExecutions, questions } from "../db/schema.ts";
+import { invocationRecord } from "../identity/invocation.ts";
 import type { Subject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
 import { type GraphAccess, inspectAccess, requireAccess, requireFound } from "./authorize.ts";
@@ -259,6 +260,8 @@ export interface RunContext {
   /** Whether the run's record is written: a final read reported later updates it. */
   recorded: boolean;
   error: NoviError | null;
+  /** A check (`checkOnly`): it compiles its statement and runs nothing. */
+  checking?: boolean;
 }
 
 type PhaseName =
@@ -400,6 +403,22 @@ export async function compileOnly(
   }
 }
 
+/**
+ * Checks a query as running it would, and runs nothing: every phase up to
+ * `compile` (its authorization, row policies, and hooks to `afterCompile`
+ * included), so a refusal the compiler makes for the engine is told before
+ * anything runs. The statement is not given out, and nothing is recorded.
+ */
+export async function checkOnly(env: RunEnvironment, spec: RunSpec): Promise<SourceGraph> {
+  const context: RunContext = { ...newContext(env, spec), checking: true };
+  try {
+    await runPhases(context, "load", "compile");
+    return need(context.graph, "resolve");
+  } catch (error) {
+    throw await publicError(context, error);
+  }
+}
+
 /** One column of a download: its names, and how its values are written. */
 export interface DownloadColumn {
   /** As queries name it (structured), or as the engine reported it (SQL). */
@@ -418,6 +437,10 @@ export interface OpenDownload {
   maxRows: number;
   /** The rows, a batch at a time, as the driver hands them over, and how they ended. */
   batches: AsyncIterator<DriverValue[][], RunEnd>;
+  /** For a synced source: when the copy the file is read from was taken. Null otherwise. */
+  asOf: Date | null;
+  /** The zone the run reports times in (the instance's report zone). */
+  timeZone: string;
   /** Stops the statement. */
   stop(): void;
   /**
@@ -502,6 +525,8 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
     return {
       columns,
       maxRows: statement.maxRows,
+      asOf: (pool as PoolLease | null)?.asOf ?? null,
+      timeZone: need(context.zones, "load").report,
       batches: handle.batches[Symbol.asyncIterator](),
       stop: () => stopper.abort(),
       async finish(rows, error) {
@@ -712,6 +737,9 @@ function invalidQuery(graph: SourceGraph, bound: Bound): NoviError | null {
 
 async function prepare(context: RunContext): Promise<void> {
   const { env, spec } = context;
+  // Everything prepared here is run, but for a check, which compiles and runs nothing: an agent
+  // reads rows only when its person allowed it.
+  if (!context.checking) env.scope.checker.requireRows();
   const access = need(context.access, "authorize");
   const graph = need(context.graph, "resolve");
   const bound = need(context.bound, "load");
@@ -1367,10 +1395,13 @@ async function executeStatement(
       deadline: context.deadline,
     });
     hold.shrink(collected.bytes);
+    const asOf = (pool as PoolLease | undefined)?.asOf ?? null;
     const result: CachedResult = {
       collected,
       durationMs: Math.round(performance.now() - started),
       computedAt: services.clock.now().getTime(),
+      // A property of the copy the statement read, whatever engine reads it.
+      ...(asOf === null ? {} : { asOf: asOf.getTime() }),
     };
     return { result, hold };
   } catch (error) {
@@ -1432,6 +1463,7 @@ async function normalize(context: RunContext): Promise<void> {
     truncated: collected.truncated,
     durationMs: executed.durationMs,
     cachedAt: context.cacheHit ? new Date(executed.computedAt).toISOString() : null,
+    ...(executed.asOf === undefined ? {} : { asOf: new Date(executed.asOf).toISOString() }),
   };
 }
 
@@ -1495,6 +1527,7 @@ async function record(context: RunContext): Promise<void> {
       cacheHit: context.cacheHit,
       errorCode: context.error?.code ?? null,
       ...readTotals(read),
+      ...invocationRecord(subject.type === "user" ? subject.invocation : null),
     });
     context.recorded = true;
     // Totals reported while the record was written.

@@ -1,5 +1,6 @@
 import { datasourceRoutes, metadataRoutes } from "@novi/core";
 import { accessFor } from "../access/checker.ts";
+import { questionSources } from "../content/sources.ts";
 import type { Router } from "../http/router.ts";
 import type { Services } from "../services.ts";
 import {
@@ -9,6 +10,7 @@ import {
   listDatasources,
   listEngines,
   requestSync,
+  stopSync,
   testSaved,
   testSettings,
   updateDatasource,
@@ -24,7 +26,10 @@ import {
 
 /** Engines, data sources, connection tests, sync, and metadata. */
 export function registerDatasourceRoutes(router: Router, services: Services): void {
-  router.route(datasourceRoutes.engines, async () => ({ engines: listEngines(services) }));
+  router.route(datasourceRoutes.engines, async () => ({
+    engines: listEngines(services),
+    fileRoots: [services.config.filesDir, ...services.config.fileRoots],
+  }));
   router.route(datasourceRoutes.list, async ({ subject }) => ({
     datasources: await listDatasources(services, accessFor(services, subject)),
   }));
@@ -46,6 +51,10 @@ export function registerDatasourceRoutes(router: Router, services: Services): vo
   router.route(datasourceRoutes.sync, async ({ actor, params }) =>
     requestSync(services, actor, params.id),
   );
+  router.route(datasourceRoutes.stopSync, async ({ actor, params }) => {
+    await stopSync(services, actor, params.id);
+    return { ok: true as const };
+  });
 
   router.route(metadataRoutes.tables, async ({ subject, params }) => ({
     datasourceId: params.id,
@@ -53,6 +62,9 @@ export function registerDatasourceRoutes(router: Router, services: Services): vo
   }));
   router.route(metadataRoutes.tableList, async ({ subject, params, query }) =>
     tableList(services, accessFor(services, subject), params.id, query),
+  );
+  router.route(metadataRoutes.questions, async ({ subject, params, query }) =>
+    questionSources(services, accessFor(services, subject), params.id, query),
   );
   router.route(metadataRoutes.table, async ({ subject, params }) =>
     tableWithFields(services, accessFor(services, subject), params.id),

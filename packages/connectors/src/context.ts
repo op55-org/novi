@@ -6,6 +6,7 @@ import {
   type AddressBlock,
   formatAddress,
   inBlock,
+  isPrivate,
   parseAddress,
   parseBlock,
   refusedReason,
@@ -118,6 +119,7 @@ export function createConnectContext(options: ConnectContextOptions = {}): Conne
   async function resolveHost(
     host: string,
     port: number,
+    options: { privateAllowed?: boolean } = {},
   ): Promise<{ address: string; family: 4 | 6 }> {
     if (!Number.isInteger(port) || port < 1 || port > 65_535) {
       throw new NoviError(
@@ -169,6 +171,12 @@ export function createConnectContext(options: ConnectContextOptions = {}): Conne
         firstRefusal ??= `The host "${host}" is not one this server's operator allows data sources to reach. They can add it to NOVI_ALLOWED_HOSTS.`;
         continue;
       }
+      // A service is reached on a private network only where the operator names it.
+      const named = (literal === null && nameAllowed(name, rules)) || addressAllowed(plain, rules);
+      if (options.privateAllowed === false && isPrivate(plain) && !named) {
+        firstRefusal ??= `"${host}" is on a private network (${formatAddress(plain)}), which Novi reaches for a service only where this server's operator allows it. They can add it to NOVI_ALLOWED_HOSTS.`;
+        continue;
+      }
       return { address: formatAddress(plain), family: plain.length === 4 ? 4 : 6 };
     }
     throw new NoviError("forbidden", firstRefusal ?? `Novi does not connect to "${host}".`);
@@ -198,14 +206,14 @@ export function createConnectContext(options: ConnectContextOptions = {}): Conne
         "datasource-unavailable",
         code === "EACCES"
           ? `Novi's server is not allowed to read "${given}". Check the file's permissions.`
-          : `There is no file at "${given}". Check the path.`,
+          : `Novi looked for "${given}" on the server that runs it, and there is no file there. The file must be on that server, or mounted into its container, in one of these folders: ${fileRoots.join(", ")}.`,
       );
     }
     const roots = await Promise.all(fileRoots.map(realOrResolved));
     if (!roots.some((root) => isInside(real, root))) {
       throw new NoviError(
         "forbidden",
-        `"${given}" is outside the folders this server may open files from. Its operator lists them in NOVI_FILE_ROOTS.`,
+        `"${given}" is outside the folders this server may open files from: ${fileRoots.join(", ")}. Its operator lists more in NOVI_FILE_ROOTS.`,
       );
     }
     // A root the operator placed inside a denied directory is the more

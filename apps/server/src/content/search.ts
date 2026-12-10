@@ -1,4 +1,4 @@
-import type { Item } from "@novi/core";
+import type { CollectionMatch, Item } from "@novi/core";
 import { and, ilike, isNull, or, type SQL, sql } from "drizzle-orm";
 import type { AccessChecker } from "../access/checker.ts";
 import {
@@ -10,6 +10,7 @@ import {
 } from "../db/pages.ts";
 import { byBytes, collections, dashboards, questions } from "../db/schema.ts";
 import type { Services } from "../services.ts";
+import { collectionCrumbs, treeNodes } from "./collections.ts";
 import { DEFAULT_PART, type ItemType, inReadersTrees, judgeRows, listedSource } from "./items.ts";
 
 /**
@@ -55,10 +56,13 @@ export async function search(
     type?: ItemType | undefined;
     cursor?: string | undefined;
     limit?: number | undefined;
+    /** Whether words are looked for in descriptions as well as names; true when absent. */
+    inDescriptions?: boolean | undefined;
   },
 ): Promise<Part<Item>> {
   const q = input.q;
   const pattern = q === undefined ? undefined : `%${literal(q)}%`;
+  const inDescriptions = input.inDescriptions ?? true;
   const wants = (type: ItemType) => input.type === undefined || input.type === type;
   const where = (type: ItemType, table: Table): SQL | undefined =>
     and(
@@ -66,7 +70,9 @@ export async function search(
       inReadersTrees(type, checker.subject),
       pattern === undefined
         ? undefined
-        : or(ilike(table.name, pattern), ilike(table.description, pattern)),
+        : inDescriptions
+          ? or(ilike(table.name, pattern), ilike(table.description, pattern))
+          : ilike(table.name, pattern),
     );
   const sources = [
     ...(wants("collection")
@@ -101,6 +107,34 @@ export async function search(
     // What is in a trashed collection, or belongs to a trashed dashboard, is not found.
     judge: (rows) => judgeRows(services, checker, rows, (entry) => !entry.item.archived),
     // The ranking reads the words, so a cursor goes on only under the words that gave it.
-    seal: cursorSeal(services.secrets, checker.subject, `search:${q ?? ""}`),
+    seal: cursorSeal(
+      services.secrets,
+      checker.subject,
+      `search${inDescriptions ? "" : "-names"}:${q ?? ""}`,
+    ),
   });
+}
+
+/**
+ * Collections whose name or description holds the words, as `search`
+ * finds and orders them, each as the tree lists it, with where it is: what
+ * the collection picker offers when someone types.
+ */
+export async function searchCollections(
+  services: Pick<Services, "db" | "secrets" | "logger">,
+  checker: AccessChecker,
+  input: { q: string; cursor?: string | undefined; limit?: number | undefined },
+): Promise<Part<CollectionMatch>> {
+  const part = await search(services, checker, { ...input, type: "collection" });
+  const nodes = await treeNodes(
+    services,
+    checker,
+    part.items.map((item) => ({ id: item.id, name: item.name, parentId: item.collectionId })),
+  );
+  return {
+    items: await Promise.all(
+      nodes.map(async (node) => ({ ...node, path: await collectionCrumbs(checker, node.id) })),
+    ),
+    nextCursor: part.nextCursor,
+  };
 }

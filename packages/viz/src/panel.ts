@@ -1,4 +1,5 @@
-import type { FormControl, TypeFamily } from "@novi/core";
+import type { FormControl, Json, TypeFamily } from "@novi/core";
+import { family, isAdditive, isBinned, type VizColumn } from "./columns.ts";
 
 /**
  * The settings panel vocabulary: sections of controls, as `core`'s forms
@@ -6,6 +7,30 @@ import type { FormControl, TypeFamily } from "@novi/core";
  * control's `key` is the setting it edits; what it stores is exactly the
  * setting's value, so a panel saves only what a person changed.
  */
+
+/**
+ * When a control shows: while another setting has one of some values
+ * (`in`), or while it has any value at all (`set`: a goal's label once
+ * there is a goal).
+ */
+export type PanelVisibility =
+  | NonNullable<FormControl["visibleWhen"]>
+  | { key: string; set: true; in?: undefined };
+
+/**
+ * Whether a control shown by `when` shows, given the value its key's
+ * setting resolved to: always without `when`.
+ */
+export function shownWhen(when: PanelVisibility | undefined, value: unknown): boolean {
+  if (when === undefined) return true;
+  if ("set" in when && when.set) return value !== undefined && value !== null && value !== "";
+  return (when.in ?? []).some((allowed) => allowed === value);
+}
+
+/** A form's control as a panel takes it: shown by a `PanelVisibility`. */
+type PanelFormControl<C> = C extends unknown
+  ? Omit<C, "visibleWhen"> & { visibleWhen?: PanelVisibility | undefined }
+  : never;
 
 /** Which columns a column picker offers. */
 export interface ColumnFilter {
@@ -22,6 +47,11 @@ export interface ColumnFilter {
    * what a visualization adds, stacks, or takes shares of.
    */
   additive?: boolean | undefined;
+  /**
+   * Only what can be put in bins: measures, and groupings the query put
+   * in bins already; not a grouping's single values (`isBinned`).
+   */
+  binnable?: boolean | undefined;
 }
 
 /** Choosing columns of the result: one (stores a name) or several (stores a list of names). */
@@ -44,7 +74,16 @@ export interface ColumnControl {
    * for it (settings saved so belong to the column it chooses).
    */
   owns?: readonly string[] | undefined;
-  visibleWhen?: FormControl["visibleWhen"];
+  /**
+   * Pickers, by key, that may not hold a column this one holds: a column
+   * is on one of them at most. Declared on either picker of a pair, it
+   * holds both ways (`apartKeys`), for the panel (`offeredColumns`) and
+   * for `resolve` (`SettingsReader`) alike. A picker's automatic choice
+   * avoids a column another holds or stores; where two stored one column,
+   * the picker read first keeps it and the other is refused.
+   */
+  apartFrom?: readonly string[] | undefined;
+  visibleWhen?: PanelVisibility | undefined;
   advanced?: boolean | undefined;
 }
 
@@ -54,7 +93,7 @@ export interface ColorControl {
   key: string;
   label: string;
   help?: string | undefined;
-  visibleWhen?: FormControl["visibleWhen"];
+  visibleWhen?: PanelVisibility | undefined;
   advanced?: boolean | undefined;
 }
 
@@ -68,7 +107,7 @@ export interface FormatControl {
   key: string;
   label: string;
   help?: string | undefined;
-  visibleWhen?: FormControl["visibleWhen"];
+  visibleWhen?: PanelVisibility | undefined;
   advanced?: boolean | undefined;
 }
 
@@ -78,7 +117,7 @@ export interface BandsControl {
   key: string;
   label: string;
   help?: string | undefined;
-  visibleWhen?: FormControl["visibleWhen"];
+  visibleWhen?: PanelVisibility | undefined;
   advanced?: boolean | undefined;
 }
 
@@ -108,7 +147,7 @@ export interface PerColumnControl {
 
 /** One control of a settings panel. Secrets have no place in a chart. */
 export type PanelControl =
-  | Exclude<FormControl, { kind: "secret" }>
+  | PanelFormControl<Exclude<FormControl, { kind: "secret" }>>
   | ColumnControl
   | ColorControl
   | FormatControl
@@ -127,6 +166,35 @@ export interface SettingsPanel {
   sections: readonly PanelSection[];
 }
 
+/**
+ * What a section of a panel is for, read from what it holds: the names
+ * and colors of what is drawn (settings per series), the data mapping (a
+ * section more of column pickers than of anything else), or the rest.
+ */
+export type SectionPurpose = "names" | "mapping" | "other";
+
+/** What a section is for (`SectionPurpose`). */
+export function sectionPurpose(section: PanelSection): SectionPurpose {
+  if (section.controls.some((control) => control.kind === "per-series")) return "names";
+  const pickers = section.controls.filter((control) => control.kind === "column").length;
+  return pickers > section.controls.length - pickers ? "mapping" : "other";
+}
+
+/**
+ * The order every visualization's panel shows its sections in, by what
+ * people change most: the names and colors of what is drawn, then the
+ * data mapping (which the panel keeps closed while the automatic mapping
+ * stands), then the rest in the order the visualization declares them.
+ */
+export const SECTION_ORDER: readonly SectionPurpose[] = ["names", "mapping", "other"];
+
+/** A panel's sections in the order it shows them (`SECTION_ORDER`). */
+export function orderedSections(panel: SettingsPanel): PanelSection[] {
+  return SECTION_ORDER.flatMap((purpose) =>
+    panel.sections.filter((section) => sectionPurpose(section) === purpose),
+  );
+}
+
 /** Whether a column fits a picker's filter. */
 export function accepts(
   filter: ColumnFilter,
@@ -136,9 +204,14 @@ export function accepts(
     semanticType?: string | undefined;
     /** Whether its values add up (`isAdditive`). */
     additive?: boolean | undefined;
+    /** Whether the query put its values in bins (`isBinned`). */
+    binned?: boolean | undefined;
   },
 ): boolean {
   if (filter.role !== undefined && filter.role !== column.role) return false;
+  if (filter.binnable === true && column.role === "dimension" && column.binned !== true) {
+    return false;
+  }
   if (filter.additive === true && column.additive !== true) return false;
   if (filter.families !== undefined && !filter.families.includes(column.family)) return false;
   if (
@@ -154,4 +227,55 @@ export function accepts(
     return false;
   }
   return true;
+}
+
+/** The column pickers of a panel, in its order. */
+export function columnPickers(panel: SettingsPanel): ColumnControl[] {
+  return panel.sections.flatMap((section) =>
+    section.controls.filter((control): control is ColumnControl => control.kind === "column"),
+  );
+}
+
+/** The keys of the pickers that may not hold a column the picker `key` holds, both ways. */
+export function apartKeys(panel: SettingsPanel, key: string): string[] {
+  const keys = new Set<string>();
+  for (const picker of columnPickers(panel)) {
+    if (picker.key === key) for (const other of picker.apartFrom ?? []) keys.add(other);
+    else if (picker.apartFrom?.includes(key) === true) keys.add(picker.key);
+  }
+  keys.delete(key);
+  return [...keys];
+}
+
+/** The column names a picker's stored value holds: one name, a list of names, or none. */
+export function storedColumns(value: Json | undefined): string[] {
+  if (typeof value === "string") return [value];
+  if (!Array.isArray(value)) return [];
+  return value.filter((name): name is string => typeof name === "string");
+}
+
+/**
+ * The columns a picker offers: those its filter takes (`accepts`), less
+ * those a picker apart from it (`apartKeys`) stores. Choosing one of these
+ * is never refused by `resolve`; a picker whose column is only chosen
+ * automatically moves off a column chosen here.
+ */
+export function offeredColumns<C extends VizColumn>(
+  panel: SettingsPanel,
+  control: ColumnControl,
+  columns: readonly C[],
+  stored: Readonly<Record<string, Json>>,
+): C[] {
+  const taken = new Set(apartKeys(panel, control.key).flatMap((key) => storedColumns(stored[key])));
+  return columns.filter(
+    (column) =>
+      !taken.has(column.name) &&
+      accepts(control.accepts, {
+        role: column.role,
+        family: family(column),
+        semanticType: column.semanticType,
+        additive: isAdditive(column),
+        binned: isBinned(column),
+      }),
+  );
 }

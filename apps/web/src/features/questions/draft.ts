@@ -1,6 +1,8 @@
 import {
   AUTO_VISUALIZATION,
+  idSchema,
   type Question,
+  type Source,
   type StructuredQuery,
   structuredQuerySchema,
   type TableMetadata,
@@ -36,6 +38,12 @@ export interface QuestionDraft {
    * server's conflict. Absent for a question not saved yet.
    */
   revision?: number | undefined;
+  /**
+   * What someone proposed it be saved as, where it went: an agent's draft
+   * names it, and saving suggests the name and the place. Not part of
+   * what it asks.
+   */
+  proposed?: { name: string; collectionId: string | null } | undefined;
 }
 
 /** The version of the kept draft documents this release writes. */
@@ -70,6 +78,7 @@ function documentOf(draft: QuestionDraft): Record<string, unknown> {
     query: draft.query,
     visualization: draft.visualization,
     ...(draft.revision === undefined ? {} : { revision: draft.revision }),
+    ...(draft.proposed === undefined ? {} : { proposed: draft.proposed }),
   };
 }
 
@@ -96,11 +105,23 @@ export function readDraftDocument(json: unknown): QuestionDraft | { error: strin
   if (revision !== undefined && !(Number.isInteger(revision) && Number(revision) >= 1)) {
     return broken;
   }
+  const proposed = record.proposed === undefined ? undefined : readProposed(record.proposed);
+  if (proposed === null) return broken;
   return {
     query: query.data,
     visualization: visualization.data,
     ...(typeof revision === "number" ? { revision } : {}),
+    ...(proposed === undefined ? {} : { proposed }),
   };
+}
+
+/** A kept draft's proposed name and place; null when it does not read as one. */
+function readProposed(value: unknown): QuestionDraft["proposed"] | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { name, collectionId } = value as Record<string, unknown>;
+  if (typeof name !== "string" || name.trim() === "" || name.length > 255) return null;
+  if (collectionId !== null && !idSchema.safeParse(collectionId).success) return null;
+  return { name, collectionId: collectionId as string | null };
 }
 
 /**
@@ -194,6 +215,55 @@ export function keptSavedVersion(
   };
 }
 
+/** Where a question's rename, submitted and not saved yet, is kept in the tab. */
+export const keptRenameKey = (questionId: string) => `question-rename.${questionId}`;
+
+/** A rename submitted and not saved yet: the name, and the revision it was typed on. */
+export interface KeptRename {
+  name: string;
+  from: number;
+}
+
+/**
+ * Keeps a rename the person submitted until it is saved or given up, with
+ * the revision it was typed on, so that a reload sends it again from there
+ * and someone else's save in between is asked about, not overwritten.
+ */
+export function keepRename(keep: KeptWork, questionId: string, rename: KeptRename): void {
+  keep.put(keptRenameKey(questionId), { version: VERSION_DOCUMENT, ...rename });
+}
+
+/** The rename kept for a question, read as outside input; undefined when none is, or it does not read. */
+export function keptRename(keep: KeptWork, questionId: string): KeptRename | undefined {
+  const json = keep.get(keptRenameKey(questionId));
+  if (typeof json !== "object" || json === null) return undefined;
+  const { version, name, from } = json as Record<string, unknown>;
+  if (version !== VERSION_DOCUMENT || typeof name !== "string" || name.trim() === "") {
+    return undefined;
+  }
+  if (typeof from !== "number" || !Number.isSafeInteger(from) || from < 1) return undefined;
+  return { name, from };
+}
+
+/** Where the revision of a save waiting for the person's choice is kept in the tab. */
+export const keptAskingKey = (questionId: string) => `question-asking.${questionId}`;
+
+/**
+ * Keeps that a save of the draft started from `revision` was refused and
+ * waits for the person's choice, so that a reload asks it again.
+ */
+export function keepAsking(keep: KeptWork, questionId: string, revision: number): void {
+  keep.put(keptAskingKey(questionId), { version: VERSION_DOCUMENT, revision });
+}
+
+/** The revision of the save kept as waiting for the person's choice; undefined when none is. */
+export function keptAsking(keep: KeptWork, questionId: string): number | undefined {
+  const json = keep.get(keptAskingKey(questionId));
+  if (typeof json !== "object" || json === null) return undefined;
+  const { version, revision } = json as Record<string, unknown>;
+  return version === VERSION_DOCUMENT && typeof revision === "number" ? revision : undefined;
+}
+
 /** What starts a `q` that names a draft kept in the tab. */
 const KEPT = "~";
 /** What starts a `q` that names the table a new question starts from. */
@@ -224,15 +294,19 @@ export function draftAddress(keep: KeptWork, draft: QuestionDraft): string {
 }
 
 /**
- * The `q` of a new question on a table: the table's first rows, as a
- * table. It holds nothing of anyone's work, so it opens in any tab, for
- * anyone who may see the table.
+ * The `q` of a new question on a table or a saved question: its first
+ * rows, as a table. It holds nothing of anyone's work, so it opens in any
+ * tab, for anyone who may see the data.
  */
 export function startAddress(
   datasourceId: string,
-  table: Pick<TableMetadata, "schema" | "name">,
+  data: Pick<TableMetadata, "schema" | "name"> | { questionId: string },
 ): string {
-  const json = JSON.stringify({ datasourceId, schema: table.schema, table: table.name });
+  const json = JSON.stringify(
+    "questionId" in data
+      ? { datasourceId, questionId: data.questionId }
+      : { datasourceId, schema: data.schema, table: data.name },
+  );
   const bytes = new TextEncoder().encode(json);
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
@@ -284,7 +358,7 @@ function readStart(text: string): DraftRead {
   const broken: DraftRead = {
     kind: "broken",
     error: t(
-      "This link does not name a whole table. It may have been cut short when it was copied.",
+      "This link does not name the data a question starts from. It may have been cut short when it was copied.",
     ),
   };
   let json: unknown;
@@ -296,17 +370,14 @@ function readStart(text: string): DraftRead {
     return broken;
   }
   if (typeof json !== "object" || json === null) return broken;
-  const { datasourceId, schema, table } = json as Record<string, unknown>;
-  if (
-    typeof datasourceId !== "string" ||
-    typeof table !== "string" ||
-    (schema !== null && typeof schema !== "string")
-  ) {
-    return broken;
-  }
-  const query = structuredQuerySchema.safeParse(
-    newQuery(datasourceId, { type: "table", schema, table }),
-  );
+  const { datasourceId, schema, table, questionId } = json as Record<string, unknown>;
+  if (typeof datasourceId !== "string") return broken;
+  let source: Source;
+  if (typeof questionId === "string") source = { type: "question", questionId };
+  else if (typeof table === "string" && (schema === null || typeof schema === "string")) {
+    source = { type: "table", schema, table };
+  } else return broken;
+  const query = structuredQuerySchema.safeParse(newQuery(datasourceId, source));
   return query.success ? { kind: "draft", draft: draftOf(query.data) } : broken;
 }
 

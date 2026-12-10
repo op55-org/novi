@@ -401,11 +401,18 @@ async function openClickhouse(): Promise<Engine | null> {
   const url = server.url;
   const database = SCHEMAS.clickhouse as string;
   const settings = { ...clickhouse.session?.settings, ...CLICKHOUSE_OUTPUT };
-  const post = async (text: string, params: readonly SqlParam[], format = true) => {
+  const post = async (
+    text: string,
+    params: readonly SqlParam[],
+    format = true,
+    kinds: readonly ParamKind[] = [],
+  ) => {
     const body = new FormData();
     body.set("query", text);
+    // A list is sent as the dialect wrote it, as the driver sends one.
     params.forEach((value, index) => {
-      body.set(`param_p${index + 1}`, clickhouseParam(value));
+      const list = kinds[index] === "list" && typeof value === "string";
+      body.set(`param_p${index + 1}`, list ? value : clickhouseParam(value));
     });
     const query = new URLSearchParams(
       Object.entries({
@@ -443,7 +450,8 @@ async function openClickhouse(): Promise<Engine | null> {
       false,
     );
     // ISO 8601 instants as ClickHouse's parameters read them: UTC readings.
-    const instant = /^(\d{4}-\d\d-\d\d)T([0-9:]{8})(?:\.0+)?Z$/;
+    // A fraction that is not zero is kept, for a \`DateTime64\`.
+    const instant = /^(\d{4}-\d\d-\d\d)T([0-9:]{8})(?:\.0+|(\.\d+))?Z$/;
     // One statement, so the table is one part, as a loaded table is.
     if (rows.length === 0) return;
     // Past the thousand values ClickHouse takes as parameters, the rows go in the body.
@@ -464,7 +472,7 @@ async function openClickhouse(): Promise<Engine | null> {
     const params = rows.flatMap((row) =>
       row.map((value, index) =>
         typeof value === "string" && String(typed[index]?.[1]).includes("DateTime")
-          ? value.replace(instant, "$1 $2")
+          ? value.replace(instant, "$1 $2$3")
           : value,
       ),
     );
@@ -483,8 +491,8 @@ async function openClickhouse(): Promise<Engine | null> {
     dialect: clickhouse,
     standIn: false,
     create,
-    async raw(text, params) {
-      const output = await post(text, params);
+    async raw(text, params, kinds) {
+      const output = await post(text, params, true, kinds);
       return output
         .split("\n")
         .filter((line) => line !== "")
@@ -728,19 +736,6 @@ async function openRedshift(): Promise<Engine> {
       await session.close();
     },
   };
-}
-
-/**
- * Engines whose dialect does not keep doubles in range (R6): a sum, a
- * difference, a product, or an aggregate of doubles past a double's range
- * fails on MySQL and MariaDB, where the other engines give missing. The
- * tests of that rule ask the engines that keep it (`keepingRange`).
- */
-const FAILS_PAST_RANGE: ReadonlySet<EngineId> = new Set(["mariadb", "mysql"]);
-
-/** The engines that keep double arithmetic in range. */
-export function keepingRange(engines: readonly Engine[]): Engine[] {
-  return engines.filter((engine) => !FAILS_PAST_RANGE.has(engine.id));
 }
 
 /**

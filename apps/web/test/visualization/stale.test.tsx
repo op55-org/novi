@@ -105,7 +105,7 @@ describe("what a visualization draws otherwise than set", () => {
     await waitFor(() => expect(container.querySelector("[role=figure]")).not.toBeNull());
     const note = within(container).getByRole("note");
     expect(note.textContent).toContain(
-      "A logarithmic axis needs values above zero on lines; the axis is linear.",
+      "Bars start at zero, which a logarithmic axis cannot show; the axis is linear.",
     );
   });
 });

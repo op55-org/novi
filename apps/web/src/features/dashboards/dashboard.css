@@ -697,3 +697,43 @@
     transition: none;
   }
 }
+
+/* A card's answer at the window's size: its view, download, and question above, the answer filling the rest. */
+.dash-expanded {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+}
+
+.dash-expanded__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* How old a copied source's data is: a fact at the bar's end, not an action. */
+.dash-expanded__as-of {
+  margin-left: auto;
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
+.dash-expanded__answer {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.dash-expanded__answer > .viz {
+  flex: 1;
+  min-height: 0;
+}
+
+.dash-expanded__answer[data-stale] .viz__body {
+  opacity: 0.55;
+}

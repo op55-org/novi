@@ -1,0 +1,173 @@
+/* Sign-in administration: the providers, one provider's form and rules, and a trial. */
+
+.signin-gap {
+  height: var(--space-4);
+}
+
+.signin-page {
+  display: grid;
+  gap: var(--space-7);
+}
+
+.signin-requirement {
+  display: grid;
+  gap: var(--space-4);
+  max-width: 640px;
+}
+
+.signin-head {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.signin-kinds {
+  max-width: 640px;
+}
+
+/* -- The form -------------------------------------------------------------- */
+
+.signin-form {
+  display: grid;
+  gap: var(--space-6);
+  max-width: 640px;
+}
+
+.signin-form .ui-form {
+  max-width: none;
+}
+
+.signin-callback__row {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.signin-callback__row > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.signin-form__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.signin-form__actions > :first-child:not(:only-child):not(:nth-last-child(2)) {
+  margin-right: auto;
+}
+
+/* What a check found, in place under the settings. */
+.signin-form__result:has(> [role="status"]:empty) {
+  display: none;
+}
+
+.signin-checking {
+  color: var(--ink-2);
+}
+
+/* -- Rules ----------------------------------------------------------------- */
+
+.signin-rules {
+  display: grid;
+  gap: var(--space-5);
+}
+
+.signin-rules__more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.signin-rows {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.signin-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.signin-rows .signin-row:has(> :nth-child(4)) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+}
+
+.signin-rows__add {
+  justify-self: start;
+}
+
+@media (max-width: 640px) {
+  .signin-row,
+  .signin-rows .signin-row:has(> :nth-child(4)) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}
+
+/* -- A trial --------------------------------------------------------------- */
+
+.signin-trial {
+  display: grid;
+  gap: var(--space-4);
+  max-width: 800px;
+  margin-top: var(--space-7);
+}
+
+.signin-trial__start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.signin-trial__why {
+  color: var(--ink-2);
+}
+
+.signin-trial__result {
+  display: grid;
+  gap: var(--space-5);
+}
+
+.signin-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-2) var(--space-5);
+  margin: 0;
+}
+
+.signin-facts dt {
+  color: var(--ink-2);
+}
+
+.signin-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* A claim's values: text as written, blanks and all. */
+.signin-value {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.signin-values {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.signin-values__one {
+  padding: 0 var(--space-2);
+  background: var(--stone-2);
+  border-radius: var(--radius-chip);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

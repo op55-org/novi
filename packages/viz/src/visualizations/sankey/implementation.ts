@@ -1,19 +1,29 @@
 import { type ChartConfig, type ColumnInput, encodedCategory, sankey, table } from "herceg";
 import { displayOf, type FieldRule } from "herceg/fields";
-import { baseOptions, requireColumn, withSeriesTitles } from "../../charts/common.ts";
+import {
+  baseOptions,
+  categoryValues,
+  requireColumn,
+  valueNames,
+  withSeriesTitles,
+} from "../../charts/common.ts";
 import {
   defaultMeasure,
   isNameGrouping,
   isPartMeasure,
   requireAdditive,
 } from "../../charts/parts.ts";
-import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
+import { colorScale, emptyColor } from "../../colors.ts";
+import type { ChartDrawing, SeriesInfo, VisualizationImplementation } from "../../contracts.ts";
 import { IssueList, keptRows, rowsMeeting } from "../../issues.ts";
 import {
   type CommonSettings,
   columnsSection,
   readCommon,
+  readSeriesSettings,
+  type SeriesSettings,
   SettingsReader,
+  seriesSection,
   titleSection,
 } from "../../settings.ts";
 import { EMPTY, type HercegTable } from "../../table.ts";
@@ -30,6 +40,8 @@ export interface SankeySettings extends CommonSettings {
   target: string | null;
   value: string | null;
   labels: boolean;
+  /** Each node's name and color, by its value. */
+  seriesSettings: Record<string, SeriesSettings>;
 }
 
 export const implementation: VisualizationImplementation<SankeySettings> = {
@@ -45,6 +57,8 @@ export const implementation: VisualizationImplementation<SankeySettings> = {
             accepts: { role: "dimension", families: ["string", "boolean"] },
             min: 1,
             max: 1,
+            // The nodes are the values of both ends: what is set for each goes with them.
+            owns: ["seriesSettings"],
           },
           {
             kind: "column",
@@ -53,6 +67,8 @@ export const implementation: VisualizationImplementation<SankeySettings> = {
             accepts: { role: "dimension", families: ["string", "boolean"] },
             min: 1,
             max: 1,
+            owns: ["seriesSettings"],
+            apartFrom: ["source"],
           },
           {
             kind: "column",
@@ -65,19 +81,24 @@ export const implementation: VisualizationImplementation<SankeySettings> = {
           { kind: "toggle", key: "labels", label: "Names and values" },
         ],
       },
+      seriesSection(),
       titleSection(),
       columnsSection(),
     ],
   },
 
   resolve(columns, _stats, stored) {
-    const reader = new SettingsReader(columns, stored);
+    const reader = new SettingsReader(columns, stored, implementation.panel);
     const names = columns.filter(isNameGrouping);
-    const source = reader.column("source", isNameGrouping, () => names[0]?.name ?? null);
+    const source = reader.column(
+      "source",
+      isNameGrouping,
+      (free) => names.find(free)?.name ?? null,
+    );
     const target = reader.column(
       "target",
-      (column) => isNameGrouping(column) && column.name !== source,
-      () => names.find((column) => column.name !== source)?.name ?? null,
+      isNameGrouping,
+      (free) => names.find(free)?.name ?? null,
     );
     const value = reader.column("value", isPartMeasure, () => defaultMeasure(columns));
     return {
@@ -87,6 +108,7 @@ export const implementation: VisualizationImplementation<SankeySettings> = {
         target,
         value,
         labels: reader.boolean("labels", true),
+        seriesSettings: readSeriesSettings(reader),
       },
       issues: reader.issues,
     };
@@ -109,10 +131,40 @@ export const implementation: VisualizationImplementation<SankeySettings> = {
     const ends = withEmptyTarget(input.table, source.name, target.name, value.name);
     leaveOutCycles(ends, source.name, target.name, kept, issues);
     const rows = keptRows(ends, kept, [source.name, target.name, value.name]);
-    const fields = emptyTargetNamed(input.fields, target.name);
+    // Nodes are named and colored by value, as series are elsewhere:
+    // sources' names first, as Herceg reads them, then targets'.
+    const keys = [
+      ...new Set([...categoryValues(rows, source.name), ...categoryValues(rows, target.name)]),
+    ];
+    const overrides: Record<string, string> = {};
+    const titles: Record<string, string> = {};
+    for (const key of keys) {
+      const own = settings.seriesSettings[key];
+      if (own?.color) overrides[key] = own.color;
+      if (own?.title) titles[key] = own.title;
+    }
+    const scale = colorScale(keys, input.context.theme, overrides);
+    // The empty target is the empty group too: neutral, as the empty source is.
+    if (keys.includes(EMPTY_TARGET) && overrides[EMPTY_TARGET] === undefined) {
+      scale.map[EMPTY_TARGET] = emptyColor(input.context.theme);
+    }
+    const fields = withSeriesTitles(
+      withSeriesTitles(emptyTargetNamed(input.fields, target.name), source.name, titles),
+      target.name,
+      titles,
+    );
+    const sources = new Set(categoryValues(rows, source.name));
+    const nameFrom = valueNames(fields, source.name);
+    const nameTo = valueNames(fields, target.name);
+    const series: SeriesInfo[] = keys.map((key) => ({
+      key,
+      label: sources.has(key) ? nameFrom(key) : nameTo(key),
+      color: scale.map[key] ?? "",
+    }));
     const options: ChartConfig = {
       ...baseOptions(input, settings),
       fields,
+      scales: { color: scale },
       legend: false,
       marks: [
         sankey(rows, {
@@ -127,7 +179,7 @@ export const implementation: VisualizationImplementation<SankeySettings> = {
     return {
       kind: "chart",
       options,
-      series: [],
+      series,
       marks: {
         sankey: { table: rows, dimensions: [source.name, target.name], measures: [value.name] },
       },

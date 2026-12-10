@@ -16,12 +16,14 @@ import {
 import { postgres } from "@novi/sql";
 import { eq } from "drizzle-orm";
 import { expect } from "vitest";
+import type { ToolRegistry } from "../../src/agents/registry.ts";
 import { createApp, type NoviApp } from "../../src/app.ts";
 import { loadConfig } from "../../src/config.ts";
 import { type DatabaseHandle, openEmbeddedDatabase } from "../../src/db/database.ts";
 import { collections, dashboards, questions } from "../../src/db/schema.ts";
 import type { EngineDefinition } from "../../src/engines.ts";
 import { ensureSetupLink } from "../../src/identity/accounts.ts";
+import type { SignInRegistry } from "../../src/identity/providers.ts";
 import type { RunLimits } from "../../src/pipeline/limits.ts";
 import type { Clock } from "../../src/platform/clock.ts";
 import { memoryLogger } from "../../src/platform/logger.ts";
@@ -85,6 +87,12 @@ export interface TestServerOptions {
   database?: DatabaseHandle;
   /** How passwords are hashed; a cheap scrypt when absent. */
   passwords?: PasswordHasher;
+  /** The sign-in providers; the built-in ones when absent. */
+  signIn?: SignInRegistry;
+  /** The tools agents may call; Novi's own when absent. */
+  tools?: ToolRegistry;
+  /** The clock; one of its own, set by hand, when absent. */
+  clock?: ManualClock;
 }
 
 export async function createTestServer(options: TestServerOptions = {}): Promise<TestServer> {
@@ -95,7 +103,7 @@ export async function createTestServer(options: TestServerOptions = {}): Promise
     NOVI_SECRET_KEY: TEST_KEY.toString("base64"),
     ...options.env,
   });
-  const clock = manualClock();
+  const clock = options.clock ?? manualClock();
   const logs = memoryLogger("debug");
   const fake = fakeState();
   const novi = createApp({
@@ -111,6 +119,8 @@ export async function createTestServer(options: TestServerOptions = {}): Promise
     validateResponses: true,
     webDist: options.webDist ?? null,
     ...(options.runLimits ? { runLimits: options.runLimits } : {}),
+    ...(options.signIn ? { signIn: options.signIn } : {}),
+    ...(options.tools ? { tools: options.tools } : {}),
   });
 
   const server: TestServer = {
@@ -133,7 +143,7 @@ export async function createTestServer(options: TestServerOptions = {}): Promise
     },
     async addUser(admin, input) {
       const created = await admin.ok(userRoutes.create, { body: input });
-      const token = created.invitation.url.split("#token=")[1]!;
+      const token = created.invitation?.url.split("#token=")[1] ?? "";
       const client = server.client();
       await client.ok(authRoutes.completeLink, { body: { token, password: "a good password" } });
       return client;

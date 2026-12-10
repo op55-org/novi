@@ -9,6 +9,7 @@ modes and lists every setting.
 - [With PostgreSQL](#with-postgresql)
 - [What data sources may reach](#what-data-sources-may-reach)
 - [Connecting data sources](#connecting-data-sources)
+- [Single sign-on](#single-sign-on)
 - [Behind a proxy](#behind-a-proxy)
 - [New versions](#new-versions)
 - [Backups](#backups)
@@ -58,6 +59,10 @@ from the admin screens.
 
 - Whoever opens the link first becomes the administrator: until setup is
   done, treat the log as a secret.
+- A new installation lets everyone save in the shared collections: Everyone
+  may edit the root collection, so what one person saves there their
+  colleagues can open. Narrow it in Admin, Permissions, Collections. Seeing
+  a question still needs access to its data.
 - The link is not printed when `NOVI_LOG_LEVEL` is `error`.
 
 ## With PostgreSQL
@@ -85,7 +90,9 @@ docker compose -f deploy/compose.yaml logs novi   # the setup link
 - With your own PostgreSQL (15 or later), set `NOVI_DATABASE_URL` and
   `NOVI_SECRET_KEY` on the `novi` container and leave the `db` service out.
   Give Novi a database of its own; it creates its tables at startup.
-- Any number of Novi containers may share one database.
+- Any number of Novi containers may share one database. Give them one
+  shared folder for `NOVI_SYNC_DIR` (a shared volume) if they serve
+  [synced sources](#azure-devops-boards): each copy is a file there.
 
 **What several servers share.** Servers on one database share nothing but
 it, and through it they act as one installation:
@@ -219,7 +226,7 @@ their own time limit.
 
 | Setting | Default | Means |
 | --- | --- | --- |
-| Database file | | The full path of the file on Novi's server, such as `/data/files/shop.db`. It must be in a folder [the operator allows](#what-data-sources-may-reach). |
+| File on the server that runs Novi | | The full path of the file on Novi's server, such as `/data/files/shop.db`. It must be in a folder [the operator allows](#what-data-sources-may-reach), which the form lists under it; a file on someone's own computer must be copied there, or mounted into Novi's container. |
 | Queries at once (advanced) | 2 | How many queries may read the file at the same time. Each runs in a background thread of its own. |
 
 Novi opens the file read-only, with extensions off.
@@ -231,8 +238,8 @@ read-only, and queries cannot read any other file.
 
 | Setting | Default | Means |
 | --- | --- | --- |
-| Database file | | The full path of a DuckDB file on Novi's server, such as `/data/files/analytics.duckdb`. Leave it empty to query only data files. |
-| Data files | | CSV, Parquet, or JSON files to query as tables, one full path per line. Each becomes a table named after its file: `/data/files/sales.csv` becomes `sales`. |
+| File on the server that runs Novi | | The full path of a DuckDB file on Novi's server, such as `/data/files/analytics.duckdb`. Leave it empty to query only data files. |
+| Data files on the server that runs Novi | | CSV, Parquet, or JSON files to query as tables, one full path per line. Each becomes a table named after its file: `/data/files/sales.csv` becomes `sales`. |
 | Queries at once (advanced) | 2 | How many queries may run at the same time. |
 | Memory limit (MB) (advanced) | 2048 | The most memory the source's queries may use together. A query that needs more fails instead of slowing the server. |
 | Use disk when memory runs out (advanced) | Off | Lets a query that needs more memory than the limit (a top 10 by a column with many values, an exact distinct count over a very large table) finish by writing its work to a folder Novi makes for this source in its data directory. The source's data is then on the server's disk while the query runs. The folder is emptied when the source opens and closes. |
@@ -355,9 +362,11 @@ against one.
 - `TINYINT(1)` and `BIT(1)` are true or false, and any number but 0 is
   true: a column holding -1, 1, and 2 is one group of true, and a filter
   for true finds all three.
-- A product of two decimals with many digits on both sides of the point
-  can be wrong: the server multiplies in 81 digits and drops digits it
-  has no room for without saying so.
+- A product, sum, or total of decimals whose declared digits are more
+  than the server computes exactly (a `DECIMAL(38, 10)` squared, a total
+  of a `DECIMAL(65, 30)`) is refused, whatever its values: the server
+  would drop digits without saying so. A hand-written question's decimal
+  column the server reports no digits for is not computed with.
 - Median and percentiles are not offered: neither server has them as an
   aggregate.
 - Row counts are not shown in the data model: reading them makes the
@@ -396,11 +405,15 @@ each was written from its documentation.
 | --- | --- |
 | A double's shortest text, and `round` over the whole range, halves included | Typed-column vectors (`packages/sql/test/typed-vectors.test.ts`) |
 | Arithmetic on unsigned columns, `BIGINT UNSIGNED` at its ends | The same |
-| Decimals at their limits: `DECIMAL(65, 30)` at its ends, and `12345678901234567890.12345678901234567891` squared in a `DECIMAL(40, 20)`, which MariaDB gets wrong in its whole part | The same, and by hand: is MySQL's product exact or wrong in the same way |
+| Decimals at their limits: `DECIMAL(65, 30)` at its ends; products, sums, differences, and totals of generated decimal types are exact or refused, never near (`dialects/mysql-exact.ts`, MySQL's places 30 where MariaDB's are 38); a hand-written question's decimal column carries the digits the protocol reports | The same, `decimals.test.ts`, and `packages/connectors/test/mysql-family.test.ts`; by hand: MySQL multiplies and adds in nine words as MariaDB does |
 | A `TIMESTAMP` is an instant and a `DATETIME` a wall-clock time, through a table, a hand-written question, a saved question, and a join of the two | `time.test.ts`, `clock.test.ts`; the join by hand |
 | `TINYINT(1)` and `BIT(1)` holding 0, 1, 2, -1, and missing: one group of true, a filter for true finds all three, and its plan is a range of the index | Typed-column vectors (booleans stored as numbers); the plan by `EXPLAIN` |
 | The zero date, `2024-00-10`, `2024-02-31` (`ALLOW_INVALID_DATES`), and year 0 are missing through a table, a hand-written question, a saved question, and a field filter; `LAST_DAY` gives missing for a month it cannot read | `time.test.ts` (times the server holds that name no day) |
 | Times within two days of each end of the converted range (to 3001-01-18), east and west of UTC; `CONVERT_TZ` returns its input past the end | `zones.test.ts` (times near the ends of the range a server converts) |
+| A filter on a bucket or a day, and a click on a bucket's bar, within two days of each end of the converted range, east and west of UTC, select exactly the rows whose bucket is shown, for instants and for wall-clock times | `zones.test.ts` (days near each end, and the generated property) |
+| The upper end of the range against the guard: the manual gives `CONVERT_TZ`'s end as 3001-01-18 23:59:59 UTC in one place and 3001-01-19 03:14:07.999999 in another. Which instants the server converts, and that `lastConvertible` (`dialects/mysql.ts`) names the last of them | `zones.test.ts` at that end; by hand with `CONVERT_TZ` either side of both |
+| An unsigned `TINYINT(1)` holding 0, 1, 2, 255, and missing: offered as true or false, one group of true, and a filter for true finds 1, 2, and 255 | Typed-column vectors (booleans stored as numbers), with the unsigned type added |
+| The cost of chains of moved times: one, two, five, and ten moves over a million rows, each layer a derived table that carries one column (`EXPLAIN FORMAT=JSON`), against the same moves in UTC; and of a `DATETIME` read in a named zone, which MariaDB takes 12 s to move once | `NOVI_COST_REPORT=… NOVI_COST_ONLY='moved' NOVI_COST_ENGINES=mysql pnpm --filter @novi/sql exec vitest run test/cost.test.ts`; the `DATETIME` by hand |
 | Chains of five and ten moved times answer, and the `LIMIT` fence materializes each step (`EXPLAIN` shows a derived table) | `zones.test.ts`; the plan by hand |
 | Table names are read a page at a time, under `lower_case_table_names` 0, 1, and 2; a cancelled catalog read stops waiting for a connection | `packages/connectors/test/mariadb.test.ts`, MySQL's part |
 | The connection test's probes: `ICU_VERSION()`, `REGEXP_LIKE('a', 'A', 'c')`, and `CONVERT_TZ` in 2999 answer as recorded, and an 8.0.27 is refused as too old | `mysql-family.test.ts` (recorded answers) against the server's own |
@@ -581,7 +594,12 @@ a cluster shows:
   data;
 - whether filters written as ranges of a stored column skip blocks by
   their zone maps;
-- how custom columns are planned without a fence;
+- how custom columns are planned without a fence: whether the planner
+  merges each select of parts computed once into the selects that read it,
+  and how many moved times, guarded sums, products, and quotients of
+  aggregates a question may chain before it runs out of memory, against the
+  limit the compiler refuses past (`MAX_MERGED_SIZE`: three moved times in
+  a zone, five sums, two products, three quotients on the stand-in);
 - cancelling over the protocol;
 - the type OIDs of Redshift's own types;
 - the catalog on a serverless workgroup;
@@ -593,6 +611,258 @@ a cluster shows:
 - a median refused beside an approximate distinct count, as beside an
   exact one;
 - external tables of the current database only.
+
+### Azure DevOps Boards
+
+Experimental: built against Microsoft's documentation and a stand-in
+serving its shapes, not yet against a real organization
+([Trying it against an organization](#trying-it-against-an-organization)).
+
+Novi copies work items, their history, and the boards' cumulative flow
+from Azure DevOps Analytics (its OData feed, version 2.0) into a store of
+its own, and asks questions there; nothing a dashboard shows spends the
+organization's allowance of requests. It is a
+[synced source](architecture.md#synced-sources): the copy is as old as
+its last sync, and every answer says so ("Data as of 14:05").
+
+| Setting | Default | Means |
+| --- | --- | --- |
+| Organization | | The name in `dev.azure.com/fabrikam`. |
+| Projects | Every project the account can read | Or chosen projects, by name, one per line. An account that cannot read every project must choose. |
+| Sign in with | Personal access token | Or a Microsoft Entra service principal. |
+| Token | | A personal access token with the **Analytics (Read)** scope (`vso.analytics`), and no other. |
+| Tenant ID, Client ID, Client secret | | A service principal's (below). |
+| Service (advanced) | Azure DevOps Services | Or Azure DevOps Server 2020 or later, with its collection address (`https://devops.example.com/tfs/DefaultCollection`). Server takes a personal access token only. |
+| Days of board history (advanced) | 365 | How far back `board_days` goes. Changing it reads `board_days` again. |
+| Sync (advanced) | Every hour | At most every 15 minutes. |
+
+**The account.** A personal access token acts as the person who made it,
+who needs Basic access or higher and the **View analytics** permission in
+each project read (members of a project's Contributors have it). Tokens
+expire; make one for as long as your organization allows and put a
+reminder where you keep such things. A service principal:
+
+1. Register an application in Microsoft Entra ID and make it a client
+   secret.
+2. In Azure DevOps, Organization settings, Users: add the application
+   with Basic access, and to each project's Readers group (or another
+   with View analytics).
+3. Put the directory (tenant) ID, the application (client) ID, and the
+   secret in the form. Novi asks Entra for a token for Azure DevOps
+   (`499b84ac-1321-427f-aa17-267ca6975798`) itself, and keeps it until
+   shortly before it expires.
+
+Azure DevOps' own OAuth apps are not offered: Microsoft is retiring them.
+
+**Who sees what.** Novi reads everything the token or service principal
+can read, and everyone Novi lets see this data source sees all of it.
+Azure DevOps' area path permissions do not carry over. Decide who sees
+what with Novi's grants and row policies: a row policy on `area_path`,
+for example.
+
+**The tables.**
+
+| Table | Holds | Key |
+| --- | --- | --- |
+| `work_items` | Each work item as it is now: the common fields by the names people know (`title`, `state`, `assigned_to`, `story_points`, `area_path`, `iteration_path`, `parent_id`), and every other field, custom ones included, under its display name (`Risk Level` is `risk_level`) | `id` |
+| `work_item_revisions` | Every revision: who changed what and when, `revised_date` (when the next replaced it), `is_current` | `work_item_id`, `revision` |
+| `work_item_links` | Links between work items as they are now, with their type | `link_key` |
+| `board_days` | How many work items were in each column and lane of each board at the end of each day, by type: a cumulative flow | `day`, `board_id`, `column`, `lane`, `done`, `work_item_type` |
+| `projects`, `teams`, `areas`, `team_areas`, `iterations`, `tags`, `users` | What work items refer to | Their `*_key` |
+
+Each table's keys and the columns that refer to other tables are
+declared, so the query builder offers the joins. A new custom field
+arrives as a column at the next sync; one removed goes.
+
+**Times and days.** Times are instants: Analytics writes them in the
+organization's time zone (Organization settings, Overview), with its
+offset, and Novi keeps the instant they stand for. Days (an iteration's
+`start_date` and `end_date`, `board_days.day`) are days in the
+organization's time zone.
+
+**What a sync reads.** The first reads everything; later ones read what
+Analytics changed since, from five minutes before the last change
+copied, and the IDs of every work item still there: an item deleted, or
+moved to a project not copied, is gone from the copy, with its revisions
+and links. Once a week each table is read in full again. Analytics takes
+in changes within a few minutes, so a copy is that much behind the
+service at least. When Azure DevOps asks Novi to wait, it waits; a long
+wait stops the sync, and the next starts when the wait is over. "Stop
+sync" on the data source's page stops one within a batch; the next goes
+on from there.
+
+**Reaching it.** Novi's server must reach `analytics.dev.azure.com`
+(and `login.microsoftonline.com` for a service principal) over HTTPS;
+add them to `NOVI_ALLOWED_HOSTS` where the operator limits hosts
+([What data sources may reach](#what-data-sources-may-reach)).
+
+**Memory.** A sync holds one page from Analytics at a time, of at most
+1,000 work items or revisions (Novi asks for pages that size), and its
+copy's writer uses at most 64 MB, spilling to the copy's folder beyond
+it. On an organization of 30,000 work items and 300,000 revisions, a
+first sync held about 250 MB more than the server holds otherwise; a
+sync of a day's changes, about 10 MB more. Should Analytics not take the
+preference for pages of 1,000, a sync holds more while it reads one of
+its own pages.
+
+**Its copy on disk.** Copies are kept in `NOVI_SYNC_DIR` (the data
+directory's `synced` folder by default), one folder per data source,
+removed with it. Several servers on one database must share that folder
+(a shared volume); a server that cannot find a copy refuses its
+questions and its syncs, saying so.
+
+#### Trying it against an organization
+
+With a read-only token (Analytics (Read)) of an organization you may
+read:
+
+```sh
+NOVI_TEST_AZURE_DEVOPS_ORG=fabrikam \
+NOVI_TEST_AZURE_DEVOPS_TOKEN=... \
+NOVI_TEST_AZURE_DEVOPS_PROJECTS="Fabrikam Fiber" \
+pnpm --filter @novi/connectors exec vitest run test/azure-devops.live.test.ts
+```
+
+`NOVI_TEST_AZURE_DEVOPS_PROJECTS` (optional, one per line or by commas)
+limits it to chosen projects. It signs in, copies every table into a
+temporary folder, syncs again to read only the changes, checks what it
+copied, and prints how long each took, how many requests it sent, and
+the copy's size. It changes nothing in the organization.
+
+## Single sign-on
+
+People can sign in through an OpenID Connect provider (Okta, Microsoft
+Entra ID, Google, Keycloak, Auth0, and any other that follows the
+standard). [Architecture: Sign-in](architecture.md#sign-in) says what Novi
+checks and who gets in.
+
+### Setting up a provider
+
+1. In Novi: **Admin → Sign-in → Add a provider**. Copy the **callback
+   address** at the top (`<NOVI_SITE_URL>/auth/oidc/callback`; later
+   providers get `oidc-2` and on).
+2. At the provider: register a web application (a confidential client,
+   with a secret) whose redirect address is exactly that callback address.
+3. In Novi: a name people will recognize ("Continue with Acme ID"), the
+   **issuer**, the **client ID**, and the **client secret**. The scopes,
+   under Advanced options, are `openid email profile` unless the provider
+   needs another (Okta's `groups`). **Check** reads what the provider
+   publishes and says what is wrong. **Add provider**.
+4. **Who gets an account**: no one new, people with a verified address at
+   the domains you name, or anyone the provider signs in. **People who
+   have an account here sign in to it** joins existing accounts by a
+   verified address at those domains: turn it on to move people who began
+   with passwords or invitations.
+5. **Try it**: sign in at the provider; Novi shows who it said you are,
+   every claim it sent, and what it would do, and changes nothing. Map a
+   claim's value to a group, or a claim to an attribute, from there, and
+   **Save changes**.
+6. **Turn on**. The sign-in page now offers "Continue with" the provider.
+
+Signing out of Novi does not sign anyone out of the provider.
+
+### What the server must reach
+
+Novi's server, not the browser, reads the provider's discovery document,
+its keys, and its token and user information endpoints.
+
+| Setting | Effect |
+| --- | --- |
+| `NOVI_ALLOWED_HOSTS` | When set, list the provider's hosts too (the issuer's, and its token endpoint's when it is elsewhere). **Check** names a host the rules refuse. |
+| `NOVI_SIGN_IN_LOOPBACK_HTTP` | `true` allows a provider at a loopback address over plain `http`, for trying a provider on the same machine. Anywhere else the issuer is `https`. |
+
+A provider that redirects its discovery document elsewhere is refused:
+enter the issuer it names in that document.
+
+### Common providers
+
+| Provider | Issuer | Register the callback as | Groups |
+| --- | --- | --- | --- |
+| Okta | `https://<org>.okta.com`, or a custom authorization server's (`https://<org>.okta.com/oauth2/default`) | An OIDC web app's sign-in redirect URI | Add a groups claim to the app (the org server, with the `groups` scope added to Novi's scopes) or to the authorization server's claims; it holds group names, in `groups` unless you name it otherwise. |
+| Microsoft Entra ID | `https://login.microsoftonline.com/<tenant-id>/v2.0` | An app registration's redirect URI, platform "Web"; the secret under "Certificates & secrets" | Token configuration → "Add groups claim": `groups` holds group object IDs, not names; app roles arrive in `roles`. |
+| Google | `https://accounts.google.com` | An OAuth client of type "Web application", authorized redirect URI | None in the token. Workspace accounts carry `hd`, their domain: require the claim `hd` with your domain. |
+| Keycloak | `https://<host>/realms/<realm>` | A client with client authentication on; valid redirect URI | Add a "Group Membership" mapper to the client's dedicated scope with the claim name `groups` and "Full group path" off; realm roles are under `realm_access`, so map them with a "User Realm Role" mapper to a top-level claim such as `roles`. |
+| Auth0 | `https://<your Auth0 domain>/`, with its trailing slash, as its discovery document names it | A "Regular Web Application"'s allowed callback URL | Add them in an Action as a namespaced claim (`https://example.com/roles`); Novi takes any claim name. |
+
+- Novi reads **top-level claims** only. A value nested in an object (as
+  Keycloak's `realm_access.roles`) is shown by **Try it** but cannot be
+  mapped: have the provider put it in a claim of its own.
+- **Verified addresses.** Joining existing accounts and "people with a
+  verified address at these domains" need the provider to say an address
+  is verified (`email_verified`). Entra ID does not, so with it use
+  "anyone the provider signs in", limited at Entra ID (assignment required
+  on the enterprise app) or by a required claim such as `tid`.
+- Group mappings name a value exactly as the claim holds it: Entra ID's
+  group object IDs, Keycloak's names without a leading `/`.
+
+### Requiring single sign-on
+
+**Admin → Sign-in → Require single sign-on** turns off password sign-in,
+invitation links, and reset links for everyone. It is offered to an
+administrator who signed in through a provider that is on, in that
+session, so they know it works; before it turns on, it names the people
+who could not sign in. Sessions already open go on until they end. If the
+provider breaks while it is required, the recovery command still works:
+see [Locked out](#locked-out).
+
+## Agents
+
+Agents (a chat app, an editor, a script) can use Novi through the Model
+Context Protocol at `<NOVI_SITE_URL>/mcp`, acting for one person with what
+that person may see and do, narrowed to what they allowed the token.
+[Architecture: Agents](architecture.md#agents) says what they can do and
+how it is decided.
+
+### Turning them on
+
+**Admin → Agents**. Off by default.
+
+| Setting | Means |
+| --- | --- |
+| Agents may connect | Off: `/mcp` answers as a path that does not exist, and no one can make tokens. Tokens already made are kept and work again when it is on. |
+| What agents may read | **Names and structure**: names, types, keys, and the shape of questions and dashboards; no rows, sample values, stored SQL, or descriptions. **Rows too**: query results as well, within the rows per answer and the budgets. What an agent reads leaves Novi. |
+| Rows per answer | The most rows one answer holds (100 by default, at most 2,000). |
+| Each token, per day; each person, per day | Tool calls, queries, rows, and data returned. A person's budget counts all their tokens together, on every server. |
+| Tokens last; at most | A new token's lifetime unless its maker chooses (30 days), and the longest they may choose (90). |
+
+The same page lists everyone's tokens, with whose each is and when it was
+last used, and revokes any of them.
+
+### Making a token
+
+**Account → New token**: a name, and what it may do beyond reading:
+
+| Choice | Scope |
+| --- | --- |
+| Run queries and see rows | `data:read` (offered where agents may read rows) |
+| Write SQL | `data:sql`, with the one before; only where the person may write SQL |
+| Save drafts for me to open | `drafts:write` |
+| Publish its drafts | `content:publish`, with the one before: into your own collection, or into the collection the token is limited to |
+
+Under **Advanced options**: one data source, one collection (and what it
+holds), and how long it lasts. The token is shown once, with the server's
+address; copy it then. **Revoke** ends it at the agent's next request.
+
+### Connecting a client
+
+Any client that speaks the protocol over Streamable HTTP and can send a
+header works: the address, and the token as a bearer token.
+
+```sh
+# Claude Code
+claude mcp add --transport http novi https://novi.example.com/mcp \
+  --header "Authorization: Bearer novi_pat_..."
+```
+
+| Need | Detail |
+| --- | --- |
+| Protocol revisions | 2026-07-28, 2025-11-25, 2025-06-18. |
+| Sessions | None: every request stands alone, so no proxy stickiness is needed. |
+| Origin | A request from a web page must come from the site's own origin; other clients send none. |
+| Drafts | An agent with **Save drafts** answers with a link; opening it shows the question or dashboard as unsaved changes, for the person to look over and save. A draft expires after a week. |
+
+Clients that only sign in with OAuth, and cannot send a header, cannot
+connect yet.
 
 ## Behind a proxy
 
@@ -675,7 +945,9 @@ When no administrator can sign in, the server's own command writes a link
 that sets a new password. It works for an hour. It takes the address of
 any person, not only an administrator's, and makes a deactivated account
 active again: whoever can run commands on the server can sign in as
-anyone.
+anyone. It works while single sign-on is required, which stops every
+other link and password sign-in: it signs the person in once, to fix the
+provider or stop requiring single sign-on.
 
 ```sh
 # PostgreSQL mode: beside the running server

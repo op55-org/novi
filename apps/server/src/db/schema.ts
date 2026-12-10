@@ -1,4 +1,6 @@
 import {
+  admissionSchema,
+  attributeMappingSchema,
   cardOverridesSchema,
   cardWiringSchema,
   EVERYONE_GROUP_ID,
@@ -7,6 +9,7 @@ import {
   fieldForeignKeySchema,
   fingerprintSchema,
   formValueSchema,
+  groupMappingSchema,
   jsonSchema,
   parameterSchema,
   querySchema,
@@ -100,6 +103,22 @@ export const users = pgTable(
   (t) => [index("users_name_idx").on(byBytes(t.sortKey), t.id)],
 );
 
+/** A sign-in provider's admission rules as stored, with the version of their shape. */
+export const storedAdmissionSchema = z.strictObject({
+  version: z.literal(1),
+  rules: admissionSchema,
+});
+/** A sign-in provider's group mappings as stored. */
+export const storedGroupMappingsSchema = z.strictObject({
+  version: z.literal(1),
+  mappings: z.array(groupMappingSchema),
+});
+/** A sign-in provider's attribute mappings as stored. */
+export const storedAttributeMappingsSchema = z.strictObject({
+  version: z.literal(1),
+  mappings: z.array(attributeMappingSchema),
+});
+
 export const signInProviders = pgTable(
   "sign_in_providers",
   {
@@ -110,25 +129,31 @@ export const signInProviders = pgTable(
     /** In the callback path: `/auth/<slug>/callback`. */
     slug: text("slug").notNull().unique("sign_in_providers_slug_key"),
     enabled: boolean("enabled").notNull().default(false),
-    /** The provider type's own settings (issuer, client id, scopes). */
+    /** The provider type's own settings (issuer, client ID, scopes). */
     settings: document(jsonObjectSchema, "sign-in provider's settings")("settings").notNull(),
     /** The client secret, sealed by the secret box. */
     secret: text("secret"),
     /** Who may get an account by signing in through it (allowed domains, a required claim). */
     admission: document(
-      jsonObjectSchema,
+      storedAdmissionSchema,
       "sign-in provider's admission rules",
     )("admission").notNull(),
     /** Claim values mapped to existing groups. */
     groupMappings: document(
-      jsonObjectSchema,
+      storedGroupMappingsSchema,
       "sign-in provider's group mappings",
     )("group_mappings").notNull(),
     /** Claims mapped to user attributes. */
     attributeMappings: document(
-      jsonObjectSchema,
+      storedAttributeMappingsSchema,
       "sign-in provider's attribute mappings",
     )("attribute_mappings").notNull(),
+    /**
+     * Raised by every saved change (not by enabling or disabling it). A
+     * change names the revision it read; a sign-in begun at another
+     * revision is refused at its callback.
+     */
+    revision: integer("revision").notNull().default(1),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -156,6 +181,9 @@ export const identities = pgTable(
   ],
 );
 
+export const SIGN_IN_PURPOSES = ["sign-in", "trial"] as const;
+export type SignInPurpose = (typeof SIGN_IN_PURPOSES)[number];
+
 /** One redirect sign-in attempt: single use, short-lived, bound to the browser that began it. */
 export const signInTransactions = pgTable(
   "sign_in_transactions",
@@ -164,6 +192,12 @@ export const signInTransactions = pgTable(
     providerId: uuid("provider_id")
       .notNull()
       .references(() => signInProviders.id, { onDelete: "cascade" }),
+    /** `sign-in`, or `trial`: an administrator's try of the provider, which signs no one in. */
+    purpose: text("purpose", { enum: SIGN_IN_PURPOSES }).notNull().default("sign-in"),
+    /** The administrator who began a trial; none for a sign-in. */
+    userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
+    /** The provider's revision when it began; its callback is refused at any other. */
+    providerRevision: integer("provider_revision").notNull(),
     /** Hash of the `state` sent to the provider. */
     stateHash: text("state_hash").notNull().unique("sign_in_transactions_state_key"),
     nonce: text("nonce").notNull(),
@@ -175,9 +209,39 @@ export const signInTransactions = pgTable(
     bindingHash: text("binding_hash").notNull(),
     createdAt: createdAt(),
     expiresAt: at("expires_at").notNull(),
+    /** When its callback came: from then on it is used, and a second callback is refused. */
     consumedAt: at("consumed_at"),
   },
-  (t) => [index("sign_in_transactions_expires_idx").on(t.expiresAt)],
+  (t) => [
+    index("sign_in_transactions_expires_idx").on(t.expiresAt),
+    check("sign_in_transactions_purpose_check", sql`${t.purpose} in (${oneOf(SIGN_IN_PURPOSES)})`),
+    check(
+      "sign_in_transactions_trial_check",
+      sql`(${t.purpose} = 'trial') = (${t.userId} is not null)`,
+    ),
+  ],
+);
+
+/**
+ * Which of a person's attributes a sign-in provider gives: replaced at each
+ * sign-in through it, and not changed by hand. One provider gives a name;
+ * the provider whose sign-in last mapped it.
+ */
+export const providedAttributes = pgTable(
+  "provided_attributes",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    providerId: uuid("provider_id")
+      .notNull()
+      .references(() => signInProviders.id, { onDelete: "cascade" }),
+  },
+  (t) => [
+    primaryKey({ name: "provided_attributes_pkey", columns: [t.userId, t.name] }),
+    index("provided_attributes_provider_idx").on(t.providerId),
+  ],
 );
 
 export const sessions = pgTable(
@@ -202,10 +266,14 @@ export const sessions = pgTable(
   (t) => [index("sessions_user_idx").on(t.userId), index("sessions_expires_idx").on(t.expiresAt)],
 );
 
-export const USER_TOKEN_KINDS = ["setup", "invitation", "password-reset"] as const;
+/**
+ * `recovery` is a reset made by the server's recovery command, which works
+ * while single sign-on is required.
+ */
+export const USER_TOKEN_KINDS = ["setup", "invitation", "password-reset", "recovery"] as const;
 export type UserTokenKind = (typeof USER_TOKEN_KINDS)[number];
 
-/** One-time links: the setup link, invitations, and password resets. Only hashes are kept. */
+/** One-time links: the setup link, invitations, password resets, and recovery. Only hashes are kept. */
 export const userTokens = pgTable(
   "user_tokens",
   {
@@ -343,6 +411,76 @@ export const dataSources = pgTable(
     check("data_sources_sync_status_check", sql`${t.syncStatus} in (${oneOf(SYNC_STATUSES)})`),
   ],
 );
+
+/** Where each table's next pull starts: the mark each pull of a published copy ended with, by table. */
+export const copyMarksSchema = z.strictObject({
+  version: z.literal(1),
+  tables: z.record(z.string(), jsonSchema),
+});
+
+/** The working copy a synced source's sync writes, until it is published. */
+export const workingCopySchema = z.strictObject({
+  version: z.literal(1),
+  /** Its file in the source's folder. */
+  file: z.string().min(1).max(200),
+  /** What the copy's data depends on (`SyncedKind.scope`) when it was begun. */
+  scope: jsonSchema,
+  /** When its first pass began reading: the earliest the copy's data can be from. */
+  startedAt: z.iso.datetime({ offset: true }),
+  /** Requests its passes have sent so far. */
+  requests: z.number().int().min(0),
+});
+
+/** Files of copies no longer published, kept until no question can still be reading them. */
+export const supersededCopiesSchema = z.strictObject({
+  version: z.literal(1),
+  files: z
+    .array(
+      z.strictObject({ file: z.string().min(1).max(200), at: z.iso.datetime({ offset: true }) }),
+    )
+    .max(1000),
+});
+
+/** The last sync of a copy that ended. */
+export const copyRunSchema = z.strictObject({
+  version: z.literal(1),
+  startedAt: z.iso.datetime({ offset: true }),
+  endedAt: z.iso.datetime({ offset: true }),
+  rows: z.number().int().min(0),
+  requests: z.number().int().min(0),
+  outcome: z.enum(["published", "stopped", "waiting", "failed"]),
+});
+
+/**
+ * A synced source's copy: the generation its questions read (a DuckDB file
+ * in the source's folder, with its declaration beside it), and the state of
+ * the sync that writes the next. One row per synced source, made by its
+ * first sync.
+ */
+export const syncedCopies = pgTable("synced_copies", {
+  datasourceId: uuid("datasource_id")
+    .primaryKey()
+    .references(() => dataSources.id, { onDelete: "cascade" }),
+  /** Raised by each copy published; 0 before the first. Pools are opened for one generation. */
+  generation: integer("generation").notNull().default(0),
+  /** The published copy's file in the source's folder; null before the first. */
+  file: text("file"),
+  /** When the published copy's data was taken from the service. */
+  asOf: at("as_of"),
+  /** The published copy's size, in bytes. */
+  bytes: bigint("bytes", { mode: "number" }),
+  /** What the published copy's data depends on (`SyncedKind.scope`). */
+  scope: document(jsonSchema.nullable(), "copy's scope")("scope"),
+  marks: document(copyMarksSchema, "copy's marks")("marks").notNull(),
+  working: document(workingCopySchema.nullable(), "working copy")("working"),
+  superseded: document(supersededCopiesSchema, "superseded copies")("superseded").notNull(),
+  lastRun: document(copyRunSchema.nullable(), "copy's last sync")("last_run"),
+  /** The sync job an administrator asked to stop; it stops within a batch, keeping what it wrote. */
+  stopJobId: uuid("stop_job_id"),
+  /** While the service has asked Novi to wait: when its sync may go on. */
+  waitUntil: at("wait_until"),
+  updatedAt: updatedAt(),
+});
 
 export const TABLE_KINDS = ["table", "view", "materialized-view", "external"] as const;
 
@@ -674,6 +812,10 @@ export const revisions = pgTable(
     snapshot: document(jsonSchema, "revision")("snapshot").notNull(),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
+    /** What the change was, as an agent that published it said. */
+    note: text("note"),
+    /** The token of the agent that published it; null for a person's own save. */
+    agentTokenId: uuid("agent_token_id"),
   },
   (t) => [
     unique("revisions_entity_revision_key").on(t.entityType, t.entityId, t.revision),
@@ -817,9 +959,15 @@ export const auditEvents = pgTable(
     details: document(jsonObjectSchema, "audit event's details")("details").notNull(),
     ipAddress: text("ip_address"),
     requestId: text("request_id"),
+    /** The token an agent acting for the person came with; null for the person themselves. */
+    agentTokenId: uuid("agent_token_id"),
+    /** The client that agent named itself, and the tool it called. */
+    agentClient: text("agent_client"),
+    agentTool: text("agent_tool"),
   },
   (t) => [
     index("audit_events_at_idx").on(t.at),
+    index("audit_events_agent_token_idx").on(t.agentTokenId),
     index("audit_events_entity_idx").on(t.entityType, t.entityId),
     index("audit_events_actor_idx").on(t.actorId),
   ],
@@ -855,11 +1003,146 @@ export const queryExecutions = pgTable(
      * than what it had read when the run ended; null where nothing was said.
      */
     readFinal: boolean("read_final"),
+    /** The token, client, and tool of an agent that ran it for the person; null for the person. */
+    agentTokenId: uuid("agent_token_id"),
+    agentClient: text("agent_client"),
+    agentTool: text("agent_tool"),
   },
   (t) => [
     index("query_executions_started_idx").on(t.startedAt),
     index("query_executions_user_idx").on(t.userId),
   ],
+);
+
+// ---------------------------------------------------------------------------
+// Agents
+// ---------------------------------------------------------------------------
+
+export const AGENT_CLIENT_KINDS = ["personal"] as const;
+
+/**
+ * A client agents connect through. Every token belongs to one. `personal`
+ * is the one built-in client every personal access token belongs to;
+ * clients registered through an authorization flow are planned as kinds of
+ * their own.
+ */
+export const agentClients = pgTable(
+  "agent_clients",
+  {
+    id: uuid("id").primaryKey(),
+    kind: text("kind", { enum: AGENT_CLIENT_KINDS }).notNull(),
+    name: text("name").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [check("agent_clients_kind_check", sql`${t.kind} in (${oneOf(AGENT_CLIENT_KINDS)})`)],
+);
+
+/**
+ * A token an agent comes with: whose it is, what it may do, and what it is
+ * limited to. Only its hash is kept. Nothing about the person's access is
+ * copied here: each request reads the person as they are then.
+ */
+export const accessTokens = pgTable(
+  "access_tokens",
+  {
+    id: uuid("id").primaryKey(),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => agentClients.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    /** SHA-256 of the token's text, as hex. */
+    tokenHash: text("token_hash").notNull().unique("access_tokens_token_hash_key"),
+    /** `core`'s agent scopes, in their order. */
+    scopes: text("scopes").array().notNull(),
+    /** The data sources it may read; null for every one the person may. Never empty. */
+    datasourceIds: uuid("datasource_ids").array(),
+    /** The collections it may read and write; null for every one the person may. Never empty. */
+    collectionIds: uuid("collection_ids").array(),
+    createdAt: createdAt(),
+    expiresAt: at("expires_at").notNull(),
+    /** Written at most once a minute. */
+    lastUsedAt: at("last_used_at"),
+    /** The client it was last used from, as that client named itself. */
+    lastClient: text("last_client"),
+    revokedAt: at("revoked_at"),
+    revokedBy: uuid("revoked_by").references(() => users.id, { onDelete: "set null" }),
+  },
+  (t) => [
+    index("access_tokens_user_idx").on(t.userId, t.createdAt),
+    index("access_tokens_created_idx").on(t.createdAt, t.id),
+    check(
+      "access_tokens_limits_check",
+      sql`coalesce(cardinality(${t.datasourceIds}), 1) > 0 and coalesce(cardinality(${t.collectionIds}), 1) > 0`,
+    ),
+  ],
+);
+
+export const DRAFT_KINDS = ["question", "dashboard"] as const;
+
+/**
+ * A question or dashboard an agent proposes: its owner's alone, shown on no
+ * list and to no one else, opened from its link as unsaved changes, and
+ * gone after its expiry. Not content.
+ */
+export const drafts = pgTable(
+  "drafts",
+  {
+    id: uuid("id").primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    kind: text("kind", { enum: DRAFT_KINDS }).notNull(),
+    /** The draft as the tool took it, with the version of its shape (`agents/drafts.ts`). */
+    document: document(jsonObjectSchema, "draft")("document").notNull(),
+    /** The question or dashboard it would replace, and the revision it was made from. */
+    replacesId: uuid("replaces_id"),
+    replacesRevision: integer("replaces_revision"),
+    /** Where a new item would go; null for the person's own collection. */
+    collectionId: uuid("collection_id"),
+    /** The token, client, and tool that made it. */
+    tokenId: uuid("token_id").references(() => accessTokens.id, { onDelete: "set null" }),
+    client: text("client"),
+    tool: text("tool").notNull(),
+    createdAt: createdAt(),
+    expiresAt: at("expires_at").notNull(),
+    /** Set by the publish that saved it, in that save's transaction. */
+    publishedAt: at("published_at"),
+    /** What publishing made or replaced: set first for a dashboard it makes. */
+    publishedId: uuid("published_id"),
+    publishedRevision: integer("published_revision"),
+  },
+  (t) => [
+    index("drafts_user_idx").on(t.userId),
+    index("drafts_expires_idx").on(t.expiresAt),
+    check("drafts_kind_check", sql`${t.kind} in (${oneOf(DRAFT_KINDS)})`),
+    check(
+      "drafts_replaces_check",
+      sql`(${t.replacesId} is null) = (${t.replacesRevision} is null)`,
+    ),
+  ],
+);
+
+/**
+ * What agents used in the current day, per token and per person, so every
+ * server counts the same: each row a fixed window, started by its first
+ * call, as rate limits are kept.
+ */
+export const agentUsage = pgTable(
+  "agent_usage",
+  {
+    /** `token:<id>` or `person:<id>`. */
+    key: text("key").primaryKey(),
+    windowStart: at("window_start").notNull(),
+    calls: integer("calls").notNull().default(0),
+    statements: integer("statements").notNull().default(0),
+    rows: bigint("rows", { mode: "number" }).notNull().default(0),
+    bytes: bigint("bytes", { mode: "number" }).notNull().default(0),
+    bytesRead: bigint("bytes_read", { mode: "number" }).notNull().default(0),
+  },
+  (t) => [index("agent_usage_window_idx").on(t.windowStart)],
 );
 
 /** Fixed-window counters for rate limits, kept here so every server shares them. */

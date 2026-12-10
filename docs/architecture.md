@@ -59,7 +59,7 @@ exploration are outside its scope. One installation serves one organization.
 | Charts and tables | `herceg`, `@herceg/react` | See [Visualizations](#visualizations). |
 | Dashboard layout | `react-grid-layout`, behind Novi's own layout schema | Drag and resize on a grid. |
 | SQL editor (planned) | CodeMirror 6, loaded on demand | Light, with schema-aware completion. |
-| Sign-in | Sessions in the application database; OpenID Connect through `openid-client` (planned) | See [Sign-in](#sign-in). |
+| Sign-in | Sessions in the application database; OpenID Connect through `openid-client` | See [Sign-in](#sign-in). |
 
 Herceg is consumed as packed tarballs in `vendor/` until it is published to
 npm (`pnpm vendor:herceg` rebuilds them from a checkout).
@@ -107,7 +107,9 @@ The application database holds:
 | Identity | A user's subject at a sign-in provider: (provider, subject), unique. |
 | Session | Hashed token, created, last seen, expiry. |
 | Group, membership | Built in: *Everyone* (every user, implicit) and *Administrators*. A membership has an origin: an administrator, or a sign-in provider. A person can be in a group for several origins at once, each kept and removed apart, and is a member while any holds. |
-| Sign-in provider | Type, settings, encrypted secret, admission rules, claim-to-group and claim-to-attribute mappings. |
+| Sign-in provider | Type, name, the address of its callback (`slug`), settings, sealed secrets, whether it is on, admission rules, claim-to-group and claim-to-attribute mappings (each a versioned document), and a revision. |
+| Sign-in transaction | One attempt to sign in or try a provider: hashed state, nonce, sealed verifier, return path, hash of the browser's binding, the provider's revision, used and expiry times. |
+| Provided attribute | Which of a person's attributes a provider gives. |
 | Data source | Driver id, connection settings, encrypted secrets, options (time zone, cache lifetime, statements at once, sync schedule, the schemas to read). |
 | Table, field | Synced metadata and what admins say about it (see [Sync](#sync)). |
 | Collection | A folder of questions and dashboards; nested under one root, at most 30 levels deep; each user has a personal one. |
@@ -153,7 +155,10 @@ The application database holds:
   question's answer says how many questions not put in the trash are
   built directly on it (`dependents`), as does the card of a dashboard's
   own question, so trashing it, or removing its card, can say what stops
-  running.
+  running: the removal's toast, which offers Undo for that card, adds how
+  many stop running once the dashboard is saved, when any do (read through
+  `stopsRunning` in the dashboard's `questions.ts`, the one place that
+  changes when the count gets a route of its own).
 - Every change to a collection, question, or dashboard (a save, a rename,
   a move, the trash, a restore) sends the revision it read, raises it, and
   answers with the thing. It is decided inside its own transaction, on the
@@ -296,10 +301,15 @@ unique; a query whose output would repeat one is invalid.
 
 **Stages** make "filter on an aggregate", "average of daily sums", and
 "question built on a question" one mechanism. The compiler handles any
-number. The builder makes one stage (summaries, groupings, filters,
-sorting, a limit) and shows the parts of any query it is given; adding a
-second stage, a join, a custom column, or a saved question as the data is
-planned in the builder and exists in the query library.
+number. The builder makes a stage's summaries, groupings, filters,
+sorting, limit, joins, custom columns, and listed columns, and a second
+stage that only filters what a summary returns (a filter on the result);
+it shows and removes the parts of any query it is given. A saved question
+is offered as the data, or to join, beside the tables: `GET
+/api/v1/datasources/:id/questions` lists, a part at a time and by name,
+the source's questions the person may build on (`query` on every table
+each reads; for one in SQL, SQL on the source), and says of one in SQL
+whose columns are not known until it runs again (`columnsKnown: false`).
 
 **Defaults the compiler applies.** A stage that groups and has no sort is
 sorted by its groupings. A stage that neither groups nor sorts keeps the
@@ -354,7 +364,7 @@ engine Novi supports, or it is refused. R1 to R4 are about times and are in
 | Rule | Says |
 | --- | --- |
 | R5. A missing value is not anything | Comparisons with a missing value are false and their negations true (truth table below). `= null` asks whether a value is missing and `!= null` whether it is present. A list that holds a missing value matches a missing value in `in` and `not-in`. |
-| R6. A function means the same everywhere | A function a dialect cannot write with the same meaning is not offered for it (`supportedFunctions`). `round` halves away from zero and takes negative digits; `variance` and `stddev` are the sample statistics, computed without cancelling; `to-number` reads one grammar; matching that ignores case uses Unicode's simple case folding; `lower` and `upper` map each character to one; `substring` counts a start before the first character as positions before it, as SQL does, and takes no characters for a length below none. |
+| R6. A function means the same everywhere | A function a dialect cannot write with the same meaning is not offered for it (`supportedFunctions`). `round` halves away from zero and takes negative digits; `variance` and `stddev` are the sample statistics, computed without cancelling; `to-number` reads one grammar; matching that ignores case uses Unicode's simple case folding; `lower` and `upper` map each character to one; `substring` counts a start before the first character as positions before it, as SQL does, and takes no characters for a length below none. What may differ between engines is stated, and nothing else: the last places of a sum or an average of doubles (each within `n · 2^-53 · Σ\|x\|` of the exact one); where a double leaves the range in arithmetic for each row or in a running sum, an engine that fails there fails the question with the one message for a number too large, where the others give missing, since guarding it would cost past the budget (Numbers past what an engine holds, below); which of missing or the answer over the finite values an aggregate gives for a group holding an infinity (the table there); the order of text; and the few clock changes ClickHouse reads by its own clock ([Data sources](#data-sources)). |
 | R7. Nothing makes the compiler do unbounded work | Limits below, each refused with a message the person can act on. |
 
 R5, for a condition `c` on a value that may be missing:
@@ -390,48 +400,118 @@ is offered only where the engine has an approximate distinct count
 (DuckDB, ClickHouse, Redshift); it is not additive.
 
 **Numbers past what an engine holds.** A double past a double's range is
-missing inside the statement, not infinite or not a number, so it is
-missing to every later step, and a result too small to hold is zero.
-Engines that hold infinity (DuckDB, ClickHouse, SQLite) pass
-each double that can leave the range through `Dialect.finite`. On engines
-that fail instead (PostgreSQL, Redshift), each sum, difference, product,
-and quotient is guarded before the engine computes it (`guardedSum`,
-`guardedProduct`, `exactDivide` in `dialects/common.ts`), and no step of a
-guard can fail whatever the values. The edge is where IEEE 754 rounding
-puts it: a result past the range is one that rounds to infinity, and a
-product too small to hold is one of at most 2^-1075, decided exactly (by
-Dekker's product where its 53 bits round to 2^-1075 itself). Powers and
-exponentials are within a few units in the last place of the exact value,
-as engines' math libraries give them, so a result within that of the
-largest double may be it or missing. `exp`'s edges are decided by its
-argument; a power's by its logarithm, and within 10^-9 of an edge by the
-product of its square root with itself (`powerWriter`).
+never infinite or not a number in an answer, and never so to a later step:
+it is missing, or the question fails with the message for a number too
+large. Which, depends on where it is computed:
 
-MySQL and MariaDB do not keep this yet: reading text, division, powers,
-and exponentials give missing there as everywhere, and a sum, a difference,
-a product, or an aggregate of doubles past the range fails. Planned: their
-dialect writes the same guards.
+| Computed | Engines that hold infinity (SQLite, DuckDB, ClickHouse) | Engines that fail (PostgreSQL, Redshift, MySQL, MariaDB) |
+| --- | --- | --- |
+| For each row: `+`, `-`, `*`, `/` of doubles | The engine's own operator; past the range, missing; too near zero, zero | The engine's own operator; past the range, the question fails (`NUMBER_OVERFLOW`); too near zero, it fails on PostgreSQL and Redshift (`NUMBER_UNDERFLOW`) and is zero on MySQL and MariaDB |
+| For each row: `to-number`, `power`, `exp`, `log`, `sqrt` | Missing past the range, zero below it | The same, never failing |
+| Once for each group: arithmetic on aggregates (a ratio, a margin, growth) | Missing past the range, zero below it | The same, never failing: guarded exactly (`guardedSum`, `guardedProduct`, `exactDivide` in `dialects/doubles.ts`) |
+| `sum`, `avg` of doubles | The engine's own; missing where a running total leaves the range | The engine's own; where a running total leaves the range, the question fails on PostgreSQL and Redshift, and the answer is missing on MySQL and MariaDB |
 
-A sum or an average of doubles is computed in two parts that never leave
-the range on the way: values of at least 2^-900 scaled by 2^-64 (exactly),
-and the rest as they are (`doubleSum`, `doubleAverage`). So it is missing
-only where its value is past the range: the average of four 1e308 is 1e308
-on every engine, and their sum is missing.
+Dividing by zero, or by a divisor that is not finite, is missing. The
+edge of the per-group guards is where IEEE 754 rounding puts it: a result
+past the range is one that rounds to infinity, and a product too small to
+hold is one of at most 2^-1075, decided exactly (by Dekker's product where
+its 53 bits round to 2^-1075 itself). Powers and exponentials are within a
+few units in the last place of the exact value, as engines' math libraries
+give them, so a result within that of the largest double may be it or
+missing. `exp`'s edges are decided by its argument; a power's by its
+logarithm, and within 10^-9 of an edge by the product of its square root
+with itself (`powerWriter`).
+
+The compiler marks each value that may not be finite (a stored double, a
+result of arithmetic on an engine that holds infinity, a sum, an average,
+a variance, a smallest or largest of doubles: `Compiled.nonFinite`) and
+makes it missing through `Dialect.finite` only where something would tell
+it apart: a comparison, a function that would make it finite, a grouping,
+a sort, a step after. An answer's own columns are read as the engine gives
+them, and the driver turns a value that is not finite into missing
+(`nonFinite`), so a plain sum is the engine's `SUM` and nothing more.
+
+That is an edge, stated: for each row, arithmetic of doubles is left to
+the engine, because guarding it costs past the budget below: guarded on
+each row, a weighted average of a million rows took three times the plain
+statement's time on PostgreSQL and four on SQLite.
+
+**What the rules cost (`packages/sql/test/cost.test.ts`).** On a million
+rows of ordinary values, on every engine the tests run, a ratio of two
+sums, a margin, growth, a weighted average, and a sum for each group take
+at most 1.15 times the plain statement a person would write, and their
+text is at most 30 times the plain text. A step that groups is written as
+two selects where something combines its aggregates: the inner one groups
+and computes each grouping and each distinct aggregate once, as the
+engine's own aggregate of the column as stored, so an index, a sort key,
+or a projection that serves the plain aggregate still serves it; the one
+around it computes what combines them once for each group, sorts, and
+limits (`compile/groups.ts`).
+
+**Aggregates of doubles.** No aggregate is infinite or not a number inside
+a statement or in an answer, and none fails for the size of its values but
+where an engine's own sum fails a running total past the range (below).
+Over finite values each is near its exact value:
+
+- `sum` is the engine's own `SUM`: within `n · 2^-53 · Σ|x|` of the exact
+  sum of `n` values. `avg` is the engine's own `AVG`, except on PostgreSQL
+  and Redshift, whose `AVG` fails on values far apart, where it is `sum`
+  over `count`.
+- `median` and `percentile` interpolate between halves of the values,
+  doubled after (`quantileOf`), so the value between two finite values
+  near the largest double is finite.
+- `variance` and `stddev` are the engine's own sample statistics, missing
+  where the variance leaves the range; on MySQL and MariaDB `stddev` is the
+  root of the variance (MariaDB's own gives the largest double there).
+  Where the engine computes the squares of the values (PostgreSQL), a value
+  of more than 2^440 makes them missing: the variance of four 1e308 is
+  missing there and 0 elsewhere.
+- On MySQL and MariaDB a derived table holds a sum, an average, or a
+  variance past the range as the largest double, so one of exactly the
+  largest double is read as past the range (`Dialect.finite`), as is the
+  negative of it, which a variance that is not a number becomes.
+
+`packages/sql/test/aggregates.test.ts` holds every aggregate of the
+registry to this, on every engine, over values that are not finite placed
+first, last, and apart among 300,000 rows read by several threads, shown
+and passed to a step after. Where a group holds a stored infinity or not a
+number, or its running total leaves the range, an aggregate is missing or
+the answer over the group's finite values, as each engine gives it; that
+is an edge, stated:
+
+| Aggregate | SQLite | DuckDB | PostgreSQL | Redshift | ClickHouse | MySQL, MariaDB |
+| --- | --- | --- | --- | --- | --- | --- |
+| `count`, `count-distinct`, `approx-distinct` of the column | Count an infinity (not a number is stored as missing) | Count them | Count them | Count them | Count them | Store neither |
+| `sum`, `avg` with an infinity or not a number | Missing; not a number is left out | Missing | Missing | Missing | Missing | |
+| `sum`, `avg` whose running total leaves the range | Missing | Missing | Fails (`NUMBER_OVERFLOW`) | Fails | Missing | Missing |
+| `min` | Missing with minus infinity | The same | The same | The same | The same | |
+| `max` | Missing with infinity | Missing with infinity or not a number | The same as DuckDB | The same | Missing with infinity; not a number is left out | |
+| `variance`, `stddev` with an infinity or not a number | Over the finite values | Missing | Missing | Not offered | Missing | |
+| `median`, `percentile` | Not offered | Over the finite values | The same | The same | The same | Not offered |
+| `count-if`, `sum-if`, `share` | Over the finite values | The same | The same | The same | The same | |
 
 **Stored values read as missing.** A dialect may read a stored column
 through an expression (`Dialect.storedRead`), on every path a column is
 read: a table's, a hand-written question's, a saved question's, a field
 filter's, and each subquery that passes the column on. A double stored as
-an infinity or as not a number is read as missing on every engine that
-stores one (PostgreSQL, Redshift, DuckDB, ClickHouse; SQLite stores not a
-number as missing): counted as missing, found by "is missing", left out of
-sums and comparisons, and grouped with the missing. A comparison with a
-constant compares the column as stored, bounded by the infinity on the far
-side (`x > 0` is `x > 0 AND x < +∞`), so indexes, sort keys, and zone maps
-still apply. Every double a statement computes from stored columns is
-therefore finite or missing; only a hand-written question run on its own
-returns what the database holds, and its driver reports a value that is
-not finite as missing (`nonFinite`).
+an infinity or as not a number (PostgreSQL, Redshift, DuckDB, ClickHouse;
+SQLite stores not a number as missing) is missing wherever a statement
+would tell it apart: found by "is missing", false in comparisons, grouped
+with the missing, and missing in an answer. A comparison with a constant
+compares the column as stored, bounded by the infinity on the far side
+(`x > 0` is `x > 0 AND x < +∞`), so indexes, sort keys, and zone maps
+still apply. Two such columns compared for equality (a join's key)
+compare as stored, with one bounded by the infinities beside it, so an
+index serves the join (SQLite looks each key up; PostgreSQL joins on the
+bare columns). A group or a sort by such a column is by the column made
+missing where it is not finite, which merges the infinities with the
+missing: no index order or sort key serves it, so SQLite and PostgreSQL
+sort or hash those rows themselves and ClickHouse does not read in its
+sort key's order. Aggregates read the column as stored, so they cost what the
+plain aggregate does: each is missing over such a value, or the answer
+over the finite values, as the table above says. A hand-written question run on its own returns what the database
+holds, and its driver reports a value that is not finite as missing
+(`nonFinite`).
 
 The same hook reads MySQL's and MariaDB's other stored values as they
 are shown:
@@ -472,29 +552,58 @@ Custom columns built on each other are computed once each, one subquery
 per level of dependency, so a chain in which each uses the one before twice
 grows the statement linearly. A dialect whose planner would merge those
 subqueries back, copying each definition into its uses, names a `fence`
-that stops it (`OFFSET 0` on PostgreSQL). The query library's walks over
-custom columns visit each once.
+that stops it (`OFFSET 0` on PostgreSQL). Each subquery passes on only
+the columns and custom columns a later one reads, so a chain carries one
+value from level to level, not every one before it. Where rows pass one
+for one from the first subquery to the step's own select (the step
+neither groups nor filters on a custom column, and keeps the table's key
+order or none), the step's row limit picks its rows in the first, so the
+levels after it are computed for those rows only. The query library's
+walks over custom columns visit each once.
 
 A dialect's writer may also write an argument more than once: a guard
 tests a double before computing with it, a reading is converted through
 the offsets either side of it. An argument it repeats whose SQL is 500
-characters or more is computed once, as a custom column of the step in a
-subquery before the step's own (`compile/share.ts`), found by compiling the
-step once on trial. So a chain of guarded arithmetic, or of moved times,
-grows linearly too: ten moves of a time, by a day and an hour in turn, are
-1 to 4 KB on SQLite, DuckDB, and PostgreSQL, 7 KB on ClickHouse, 13 KB
-on Redshift, and 26 KB on MariaDB (whose conversions from UTC alone check
-a reading's offsets either side and the range of the server's zones). A value bound more than once in a statement (a zone, an
-amount) is sent once where the dialect's placeholders number their
-parameters (`RenderTarget.namesParams`: all but MySQL's `?`). Only a part that reads a column and holds no aggregate
-is taken out; a chain over an aggregate still multiplies, and is refused
-past the budget. Redshift names no fence (the ones its planner is known to
-respect gather a subquery's rows in one place), so its planner may merge
-such subqueries back; the PostgreSQL stand-in for it does, and runs out of
-memory on a chain of eight guarded sums, five quotients, or four products
-of doubles, or of five moved times. DuckDB expands `NULLIF` into a
-`CASE` that copies its argument where the compiler cannot see it, so its
-dialect writes no `NULLIF` around a computed value.
+characters or more (64 in the select around a step that groups, where
+each part is computed once for each group) is computed once, as a custom
+column of the step in a subquery before the step's own
+(`compile/share.ts`), found by compiling the step once on trial. So a
+chain of guarded arithmetic, or of moved times, grows linearly too: ten
+moves of a time, by a day and an hour in turn, are 1 to 3 KB on SQLite,
+DuckDB, and PostgreSQL, 7 KB on ClickHouse, 26 KB on MariaDB, and 31 KB on
+MySQL (whose conversions from UTC alone check a reading's offsets either
+side and the range of the server's zones). Its cost grows by about a move's
+each move, so no chain is refused for its length on these engines: over a
+million instants, the latest moved one, five, and ten times in a zone takes
+27, 124, and 243 ms on DuckDB, 0.5, 3.6, and 6.3 s on PostgreSQL (PGlite),
+6, 22, and 39 ms on ClickHouse, and 2.4, 8.3, and 15 s on MariaDB; SQLite,
+whose zones are functions Novi gives it, takes 19 s for one move and 157 s
+for five. A wall-clock column read in a named zone starts higher on
+MariaDB, whose conversions of a reading repeat it: one move is 34 KB and
+12 s over a million rows, and each further move adds about 0.8 s
+(`running.md`, "Before MySQL's status changes", has how to time them). A value bound more than once in
+a statement (a zone, an amount) is sent once where the dialect's
+placeholders number their parameters (`RenderTarget.namesParams`: all but
+MySQL's `?`).
+
+Redshift names no fence (the ones its planner is known to respect gather
+a subquery's rows in one place), so its planner may merge such subqueries
+back, copying each part into each of its uses
+(`Dialect.mergesSubqueries`). The compiler works out the size of the
+statement so copied, and refuses one past 1,000,000 characters
+(`MAX_MERGED_SIZE`) before it runs: "This question's formulas build on
+each other too deeply for Amazon Redshift to compute. Use fewer steps in
+one formula, or compute part of it in a custom column of a step before."
+On the PostgreSQL stand-in for Redshift, that allows three moved times in
+a zone, five guarded sums of aggregates, two products, and three
+quotients; without the refusal, the stand-in ran out of memory on eight
+sums, four products, five quotients, or four moved times. Over a million
+rows the stand-in takes 5.8 s for the latest time moved once in a zone and
+47 s for twice, where PostgreSQL takes 0.5 and 2.1, since its planner
+copies each move into each of its uses. What a cluster's planner merges, and how
+far, is not known until one is run (`running.md`). DuckDB expands
+`NULLIF` into a `CASE` that copies its argument where the compiler cannot
+see it, so its dialect writes no `NULLIF` around a computed value.
 
 ### Native queries
 
@@ -587,10 +696,12 @@ every edit on generated queries broken in each of these ways.
 | Edits (`newQuery`, `addFilter`, `addJoin`, `replacePart`, `removePart`, `addField`, `useDefaultFields`, `sortByColumns`, ...) | An `EditResult`: the new query, with names assigned to the parts added and the parts the edit broke dropped and listed (the base of undo); or the query unchanged with `refused`, the reason in words. A stage or part index out of range, a value its clause cannot hold, and removing a stage's last column are refused, never thrown; with `buildableOnly`, so is an edit that would make the query read a table the person may not build on that it did not read before. Edits never change the query given, and their result always parses. |
 | `resultSort(query, metadata)` | The last stage's sorts as columns of the result, as a table's headers show them; `sortByColumns` sets them from a header click. |
 | `joinCondition(query, stage, source, context)` | The condition linking a stage's input to a table or question through the one foreign key between them, in either direction; nothing when there is no single key. `addJoin` uses it when given no condition, and passes the alias it allocates to a condition given as a function. |
+| `joinSides(query, stage, join, context)`, `joinPairs(on, alias)`, `pairsCondition(pairs)`, `joinRepeatsRows(query, stage, index, context)` | For a join added by pairing a column of each side: the columns each side may pair (the stage's input and its joins; the joined table's or question's), the pairs a condition is made of and back, and whether a row of the input can match several joined rows (`matchesAtMostOne`: the condition equates the joined table's single-column primary key, or a saved question's one grouping, or the question returns one row). |
+| `parseFormula(text, columns)`, `printFormula(expr, columns)`, `readFormula(query, target, text, context)`, `formulaOf(query, target, expr, context)`, `formulaCompletions(query, target, text, cursor, context)` | Formulas for a custom column or a summary: `[Column]`, numbers, `"text"`, operators, and functions by name (`coalesce([Discount], 0)`). The reader and the printer round-trip every expression the schema accepts, checked on generated ones. `readFormula` reads a formula in its place in the query and gives its type and each problem as a span of the text, from `resolve`'s diagnostics; completions are the columns at that point and the functions the engine has. |
 | `filterTargets(query, metadata)` | The columns a dashboard parameter can be wired to, with the field each comes from (custom columns that are a field included). |
 | `applyParameters(query, wiring, values)`, `parameterFilter(parameter, column, value)` | The query with parameter filters added, each made by `buildFilter`, and the values for a native question's tags. A value that does not fit, a required parameter without one, and a wiring to a target the query does not have are diagnostics, never dropped silently (see [Parameters](#parameters)). |
-| `resolveRelativeTimes(query, now, timeZone, weekStart)` | The query with relative periods turned into half-open ranges of instants. It never turns an invalid constant into a valid one; comparisons of buckets and days with constants are left to the compiler (R3, R4). |
-| `drills(query, clicked, metadata)` | The questions a click on a result can lead to: filter by the value, see the rows, zoom into a time bucket, break out by a field. A click on a custom column that is a field filters the field. Only drills whose question has no errors are offered, so a partly broken question offers what still applies. |
+| `resolveRelativeTimes(query, now, timeZone, weekStart)` | The query with relative periods turned into half-open ranges of instants, and an end a change of the clock crosses back into a comparison of the bucket (R3). It never turns an invalid constant into a valid one; comparisons of buckets and days with constants are left to the compiler (R3, R4). |
+| `drills(query, clicked, metadata)` | The questions a click on a result can lead to: filter by the value, see the rows, zoom into a time bucket, split by a field. A click on a custom column that is a field filters the field. Only drills whose question has no errors are offered, so a partly broken question offers what still applies. Where the range a click adds and a fixed range the stage holds on the same column (`time-range` with fixed ends; a day read in the report's zone) are one inside the other, the narrower alone stays, in the wider one's place (`narrowedFilters`); ranges neither of which holds the other, relative periods, and a click written as the bucket itself rather than a range (a bucket that is not a span of instants, or, outside UTC, one reaching beyond the instants every engine reads in a zone), all stay. |
 
 **Errors and warnings.** A diagnostic is an error (the query cannot run)
 or a warning (it runs, and the answer may surprise). One warning exists: a
@@ -638,7 +749,9 @@ parameter casts (an `exact` number is bound as text and cast to an exact
 type); each registry function it supports (and a `supports` list the
 builder reads: a data source's description carries it as `functions`, and
 the builder offers and accepts only those, while a question that uses
-another says which function the data source cannot run); how it reads each way of storing time (R1), which of them
+another says which function the data source cannot run); the joins it
+can make (`joinStrategies`, carried the same way: MySQL and MariaDB have
+no full join, so the builder does not offer "Every row of both"); how it reads each way of storing time (R1), which of them
 sort as their times do (`time.ordered`), and time truncation and
 arithmetic in a zone (R2, R3); null ordering; true division; boolean
 results, and how a condition is made true or false for every row where
@@ -669,8 +782,8 @@ Engine requirements the dialects rely on:
 | --- | --- |
 | SQLite | Functions registered on every connection, implemented in `@novi/core`'s `sqlite-functions.ts` from the same code as `time.ts`: `novi_to_zone`, `novi_from_zone`, `novi_iso_instant`, `novi_iso_day` (times in a zone and ISO text), `novi_fold`, `novi_lower`, `novi_upper` (case), `novi_to_number`, `novi_round`, `novi_add`, `novi_sub`, `novi_mul`, `novi_neg` (whole-number arithmetic that fails past 64 bits, where SQLite's turns the result into a double), and the aggregates `novi_var_samp` and `novi_stddev_samp`. The driver binds whole-number parameters as integers. The dialect declares the list (`session.functions`, from `SQLITE_FUNCTIONS`) and the driver registers exactly that list. SQLite has no exact decimals: an exact number with a fraction is a double there, as its own values are. |
 | PostgreSQL | Nothing beyond the server. `lower`, `upper`, and case folding follow the database's character tables, but for `ß`, which `upper` makes `ẞ` on every database (databases differ on it), and text is ordered by the database's collation: the tests run on a database of PostgreSQL 17's built-in `C.UTF-8` (code point order, Unicode's simple case mappings), where both agree with the other engines; on one of `en_US.UTF-8` text orders as that locale does, and macOS's tables also map titlecase letters and some Greek ones otherwise. Whole-number arithmetic and bins are computed as `bigint`s, so a narrow column's result fails only past 64 bits; a `real` is read as the double that is exactly its value. A type offered as text that is not one of PostgreSQL's text types (an enum, `uuid`, `inet`, `citext`, `xml`) is read as `text`, and `character(n)` without its padding; a `citext` column therefore compares with case. A filter for one value compares a `uuid` or `character(n)` column as stored, and an enum as text, since text naming no value of the enum would fail. |
-| MySQL, MariaDB | One family module writes both dialects (`dialects/mysql-family.ts`), and one the drivers (`drivers/mysql-family/`); each product's own file says what differs. MySQL 8.0.28 or later on a 64-bit server, MariaDB 10.6 or later, and the server's time zone tables; `test()` tells the products apart by what each answers, not by its version string: probes only one answers (MySQL's `ICU_VERSION()`, `REGEXP_LIKE` with `c`, and `CONVERT_TZ` past 2038, which needs 8.0.28 on 64 bits; MariaDB's dynamic columns and `utf8mb4_nopad_bin`), with the version as a second opinion where it names MariaDB. It refuses the other product's server (naming the engine to choose), a server neither vouches for (saying the version it reported), an older version, and a server without the tables (with the command that loads them). Each run sets the session to UTC, the SQL mode `ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION` (backslash escapes and double-quoted strings are as the statement gate reads them; a mode that changes them is refused), and a binary collation that keeps trailing spaces (`utf8mb4_0900_bin`, `utf8mb4_nopad_bin`). Comments the server runs (`/*! … */`, `/*M! … */`) are refused. Text is read as `utf8mb4` under that collation whatever the column's character set and collation, so comparison, grouping, sorting, and distinct counts are by code point with trailing spaces, as on the other engines; `ENUM` and `SET` sort by their text, not their number. A filter for one value compares the stored column first, so its index serves it, then the text exactly; for a column in another character set the value is converted to it. Case is mapped with the tables of a collation fixed by name, plus `ß` to `ẞ` and the fold's exceptions, so it does not depend on a column's collation or the server's version: neither product has `TRANSLATE`, and a chain of `REPLACE` the size of the shared tables overflows MariaDB's stack. That is a difference from the other engines, accepted: MySQL's case follows Unicode 9.0 (`utf8mb4_0900_bin`), so a letter given a case later keeps its own (`upper('ა')` is `ა`, where the others give `Ა`); MariaDB's follows Unicode 5.2 (`utf8mb4_unicode_520_ci`), so `contains('Ɦ', 'ɦ')` ignoring case is false there and true elsewhere. `packages/sql/test/text.test.ts` lists every such letter of the shared tables (`CASE_DIFFERENCES`). A regular expression's `$` is written so it matches only at the end (both products' match before a final newline). Exact numbers are bound as `DECIMAL(65, s)` up to the product's scale (30, 38) and refused past it. A product of decimals is not guarded yet: the server multiplies in 81 digits and, where the operands' digits do not fit, drops digits of their fractions without an error, so `12345678901234567890.12345678901234567891` squared in a `DECIMAL(40, 20)` is wrong in its whole part, and the typed-column vectors leave these engines' decimal products out (`INEXACT_DECIMAL_PRODUCTS`); whole-number arithmetic on unsigned columns is computed as `DECIMAL(20, 0)`; doubles are rounded through their shortest text as a decimal below 1e35, and kept as they are above it. `CONVERT_TZ` converts with a named zone only within a range (MariaDB 10.6: 1970 to 2038-01-19; MySQL 8.0.28 on 64 bits: 1970 to 3000) and returns its input unchanged outside it: there, a time read in a zone is missing (the instant is checked with `UNIX_TIMESTAMP` and `FROM_UNIXTIME` once, so a moved time grows the statement by a step). A wall-clock reading is read as an instant from the offset a day before and a day after (R2), since neither product documents what a conversion from a zone gives at a clock change; a day before or after past an end of the range is probed at that end, so a reading is missing only where its own instant is outside the range. `TIMESTAMP` is an instant and `DATETIME` a wall clock, through hand-written questions too (`nativeTime`). `ORDER BY` refers to outputs by their expressions (`orderByOutputs`): MariaDB reads an alias inside an expression as the input's column. Median and percentiles are not offered: MySQL has no such aggregate, and MariaDB's are window functions only. MariaDB's dialect runs against a server in the tests; MySQL's is written from its documentation and has not. |
-| ClickHouse | 24.3 or later, with the analyzer; `test()` checks the version. Each statement is sent with the settings the meaning of the dialect's SQL depends on (its `session.settings`: missing join sides are `NULL`, `ALL` join strictness, `NULL` never matches in `IN`, an empty aggregate is `NULL`, positional `ORDER BY`, the session zone UTC, and an error rather than a partial answer when reading, grouping, sorting, or joining outgrows a limit, and text read as the nearest double), and with `readonly = 2`; the user's settings profile must allow changing them ([Connecting ClickHouse](running.md#clickhouse)). Values are typed query parameters (`{p1:String}`), sent apart from the text, each as a field of the request's form beside the statement's; ClickHouse's HTTP interface takes 1,000 values and fields of 128 KiB (its server settings `http_max_fields` and `http_max_field_value_size`, which a request cannot raise), so the dialect states those limits (`maxParams`, `maxStatementBytes`) and the driver refuses past them before sending; a whole number compared with a double column is bound as a `Float64`, since ClickHouse uses a `Float64` sort key only against one. Aggregates use the `-OrNull` forms; whole-number and decimal arithmetic, sums, rounding, and bins are computed in a type that holds every result they can have (from `Int64` to `Int256`, `Decimal64` to `Decimal256`, by the operands' digits), and refused past 76 digits, since ClickHouse's own wraps; floats are rounded half away from zero through `Decimal128`, where ClickHouse rounds half to even; text matching is `position`, `startsWith`, and `endsWith`, so no pattern escaping is involved; variance is the stable form, median and percentiles `quantileExactInclusive`, an exact distinct count `uniqExact`, an approximate one `uniq`. `DateTime` and `DateTime64` are instants whatever their zone; there is no type for a local date and time, so a column marked as one is read as its wall clock in UTC. Converting to a zone corrects ClickHouse's reading of wall-clock times a clock change skips. |
+| MySQL, MariaDB | One family module writes both dialects (`dialects/mysql-family.ts`), and one the drivers (`drivers/mysql-family/`); each product's own file says what differs. MySQL 8.0.28 or later on a 64-bit server, MariaDB 10.6 or later, and the server's time zone tables; `test()` tells the products apart by what each answers, not by its version string: probes only one answers (MySQL's `ICU_VERSION()`, `REGEXP_LIKE` with `c`, and `CONVERT_TZ` past 2038, which needs 8.0.28 on 64 bits; MariaDB's dynamic columns and `utf8mb4_nopad_bin`), with the version as a second opinion where it names MariaDB. It refuses the other product's server (naming the engine to choose), a server neither vouches for (saying the version it reported), an older version, and a server without the tables (with the command that loads them). Each run sets the session to UTC, the SQL mode `ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION` (backslash escapes and double-quoted strings are as the statement gate reads them; a mode that changes them is refused), and a binary collation that keeps trailing spaces (`utf8mb4_0900_bin`, `utf8mb4_nopad_bin`). Comments the server runs (`/*! … */`, `/*M! … */`) are refused. Text is read as `utf8mb4` under that collation whatever the column's character set and collation, so comparison, grouping, sorting, and distinct counts are by code point with trailing spaces, as on the other engines; `ENUM` and `SET` sort by their text, not their number. A filter for one value compares the stored column first, so its index serves it, then the text exactly; for a column in another character set the value is converted to it. Case is mapped with the tables of a collation fixed by name, plus `ß` to `ẞ` and the fold's exceptions, so it does not depend on a column's collation or the server's version: neither product has `TRANSLATE`, and a chain of `REPLACE` the size of the shared tables overflows MariaDB's stack. That is a difference from the other engines, accepted: MySQL's case follows Unicode 9.0 (`utf8mb4_0900_bin`), so a letter given a case later keeps its own (`upper('ა')` is `ა`, where the others give `Ა`); MariaDB's follows Unicode 5.2 (`utf8mb4_unicode_520_ci`), so `contains('Ɦ', 'ɦ')` ignoring case is false there and true elsewhere. `packages/sql/test/text.test.ts` lists every such letter of the shared tables (`CASE_DIFFERENCES`). A regular expression's `$` is written so it matches only at the end (both products' match before a final newline). Exact numbers are bound as a `DECIMAL` of their own digits up to the product's scale (30, 38) and refused past it. Both servers multiply decimals in nine words of nine digits counted from each operand's declared digits, and where a product needs more words, or more than 65 digits or the product's places, they drop digits without an error (`12345678901234567890.12345678901234567891` squared in a `DECIMAL(40, 20)` is wrong in its whole part). A sum or a difference is computed in words too (the larger whole part's, one for a carry, and the places'), and drops places past nine without an error: `0.9999999999` plus 65 nines loses its last place. A result past 65 digits is given whole, but a select that passes it on keeps the type's largest value instead, without an error (the largest `DECIMAL(65, 30)` doubled in a subquery comes back unchanged). So the dialect works out the digits each product, sum, difference, and total of decimals needs from its operands' declared precision and scale (`dialects/mysql-exact.ts`: a product's whole digits in words and each operand's places in words, a sum's larger whole part, a carry, and its places, at most nine words, 65 digits, and the product's places; a total with 15 more whole digits, for up to 10^15 rows) and refuses before it runs one it cannot compute exactly, with the message for a number past what the engine holds: a `DECIMAL(38, 10)` squared, and a `DECIMAL(65, 30)` doubled or totalled, are refused whatever their values. The servers count the digits of the type they declare for a value, which for a computed one (a total, a rounded or floored value, a choice between values) may be more than it can hold, so such a value is cast to the digits the dialect worked out for it before it is multiplied or added. On MariaDB the rule was held against the server for every pair of 116 types (`decimals.test.ts` keeps a generated sample): it never allowed a near number; of the products it refuses, 1,284 of 7,535 were exact for the values tried, and of the sums 2,322 of 3,420. A hand-written question's decimal column has the digits the protocol reports for it; one whose digits are not reported is not computed with; whole-number arithmetic on unsigned columns is computed as `DECIMAL(20, 0)`; doubles are rounded through their shortest text as a decimal below 1e35, and kept as they are above it. `CONVERT_TZ` converts with a named zone only within a range (MariaDB 10.6: 1970 to 2038-01-19; MySQL 8.0.28 on 64 bits: 1970 to 3000) and returns its input unchanged outside it: there, a time read in a zone is missing (the instant is checked with `UNIX_TIMESTAMP` and `FROM_UNIXTIME` once, so a moved time grows the statement by a step), and so is its bucket. A filter on a bucket or a day that reaches outside the span every server converts (`ZONED_EVERYWHERE`, 1970 to 2038-01-19) keeps the server's range as bounds on the stored column (`TimeDialect.zoneRange`), and a click on such a bucket filters the bucket, so both select exactly the rows whose bucket is shown. A wall-clock reading is read as an instant from the offset a day before and a day after (R2), since neither product documents what a conversion from a zone gives at a clock change; a day before or after past an end of the range is probed at that end, so a reading is missing only where its own instant is outside the range. `TIMESTAMP` is an instant and `DATETIME` a wall clock, through hand-written questions too (`nativeTime`). `ORDER BY` refers to outputs by their expressions (`orderByOutputs`): MariaDB reads an alias inside an expression as the input's column. Median and percentiles are not offered: MySQL has no such aggregate, and MariaDB's are window functions only. MariaDB's dialect runs against a server in the tests; MySQL's is written from its documentation and has not. |
+| ClickHouse | 24.3 or later, with the analyzer; `test()` checks the version. Each statement is sent with the settings the meaning of the dialect's SQL depends on (its `session.settings`: missing join sides are `NULL`, `ALL` join strictness, `NULL` never matches in `IN`, an empty aggregate is `NULL`, positional `ORDER BY`, the session zone UTC, and an error rather than a partial answer when reading, grouping, sorting, or joining outgrows a limit, and text read as the nearest double), and with `readonly = 2`; the user's settings profile must allow changing them ([Connecting ClickHouse](running.md#clickhouse)). Values are typed query parameters (`{p1:String}`), sent apart from the text, each as a field of the request's form beside the statement's; ClickHouse's HTTP interface takes 1,000 values and fields of 128 KiB (its server settings `http_max_fields` and `http_max_field_value_size`, which a request cannot raise), so the dialect states those limits (`maxParams`, `maxStatementBytes`) and the driver refuses past them before sending; the choices of a list (`in`, `not-in`) are one `Array` value (`x IN {p1:Array(Int64)}`), so a list of any length is one of the 1,000, and one longer than 128 KiB of text is refused in the person's words; a whole number compared with a double column is bound as a `Float64`, since ClickHouse uses a `Float64` sort key only against one. Aggregates use the `-OrNull` forms; whole-number and decimal arithmetic, sums, rounding, and bins are computed in a type that holds every result they can have (from `Int64` to `Int256`, `Decimal64` to `Decimal256`, by the operands' digits), and refused past 76 digits, since ClickHouse's own wraps; floats are rounded half away from zero through `Decimal128`, where ClickHouse rounds half to even; text matching is `position`, `startsWith`, and `endsWith`, so no pattern escaping is involved; variance is the stable form, median and percentiles `quantileExactInclusive`, an exact distinct count `uniqExact`, an approximate one `uniq`. `DateTime` and `DateTime64` are instants whatever their zone; there is no type for a local date and time, so a column marked as one is read as its wall clock in UTC. Converting to a zone corrects ClickHouse's reading of wall-clock times a clock change skips. |
 | Redshift | Provisioned clusters and serverless workgroups alike, over the PostgreSQL protocol; `test()` checks that the server is Redshift. Every run's transaction sets the session zone to UTC, `extra_float_digits` to 2 (a double arrives as it is stored; rounding and text work on its 15 significant digits, as Redshift shows it, apart from that setting), `enable_numeric_rounding` (a decimal cast to a whole number rounds rather than truncates), and `enable_case_sensitive_identifier` (a quoted name keeps its case). Functions that run only on the leader node (`SUBSTR`, `LOG`, `NOW`, `GENERATE_SERIES`) are not used, nor `IS TRUE`, which Redshift takes only in a `WHERE` clause. A wall-clock time is read as an instant with `CONVERT_TIMEZONE` from UTC only (the offset a day before and a day after, checked), since Redshift does not document what a conversion from a zone gives at a clock change. Case is mapped, and text matched ignoring case, with Unicode tables written into the statement (`TRANSLATE`), and text matched with case under the `case_sensitive` collation, so neither depends on the database's collation. Equality, grouping, and ordering of text follow Redshift's rules, which Novi does not override: trailing spaces are not significant, and a database or column created `CASE_INSENSITIVE` ignores case. Whole-number sums, differences, products, and bins are computed as `BIGINT`s; a result past that fails. Variance and standard deviation are not offered (Redshift promises no stable computation, and its results vary between clusters); medians and percentiles are `PERCENTILE_CONT` of doubles, and Redshift computes only those of one value in a statement, and none beside a distinct count, which is refused before it runs. Text is matched under one collation on both sides, with no length cast that could cut a pattern; a `CHAR` column is read as text without its padding. A `REAL` is sent as the double that is exactly its value, since its eight digits do not always identify it. An exact number is bound as a `DECIMAL` that holds it (20 digits where 19 exceed 64 bits). An approximate distinct count is `APPROXIMATE COUNT(DISTINCT …)`. The dialect is tested on PostgreSQL with stand-ins for Redshift's functions (`packages/sql/test/redshift-stand-ins.ts`) and has not run against a cluster. |
 
 Engines map the case of letters by the Unicode tables they were built
@@ -693,7 +806,11 @@ such tables for both directions.
   computed on that zone's calendar. The server turns relative periods into
   half-open ranges of instants before compiling, truncating "now" to the
   unit, so filters compare the stored column and cached results stay valid
-  until the unit turns.
+  until the unit turns. A relative period selects exactly the rows its
+  buckets count (R3): where a change of the clock sends readings back
+  across one of its ends (Chatham's going back from 03:45 to 02:45 crosses
+  the 03:00 hour), that end compares the bucket itself, and the other stays
+  a range of the column.
 - In results every time is an instant in epoch milliseconds. A calendar day
   and the start of a bucket are the first moment of that day or bucket in
   the report zone. The result carries the zone, and charts and tables write
@@ -719,7 +836,7 @@ engines are held to it by tests over instants around clock changes.
 | --- | --- |
 | R1. An instant stays that instant | ISO text with `Z` or an offset names that instant, value by value, on every engine, in a column that mixes offsets and forms too. Text without one is a reading of the data source's clock. Text outside the grammar below, or naming a day the calendar does not have, is missing. |
 | R2. A local time has one reading | A reading the clock shows twice (when clocks go back) is the first of the two instants. A reading it skips (when clocks go forward) is read with the offset before the change, which lands after the jump: 02:30 on the night New York springs forward is 03:30 EDT. This holds for a change of any size (Troll's two hours, Lord Howe's half hour, Apia's skipped day). Every path agrees: reading a column, comparing it with a constant on the stored column or on its value, and core's `parseTime`. A reading a calculation makes (a time moved by days, the start of a bucket) is read the same way before anything else reads it. Times sort, and their least and greatest are taken, by their instants: readings near a skipped hour are not in their instants' order (02:30 that night is after 03:15). |
-| R3. Buckets are clock buckets | A bucket of an hour or longer holds the instants whose reading on the report zone's clock falls in it: the two 01:00 hours of the night New York's clocks go back are one bucket, and an hour the clock skips holds nothing and is stepped over. A bucket is named by its first moment: the first instant the clock reads its first reading or later, which where a change skips that reading is the change (Chatham's clock goes from 02:45 to 03:45, so its 03:00 hour that night starts at the change and holds 03:45 to 03:59). A bucket need not be one stretch of instants: where a change sends readings back across one of its edges, its readings come again after another bucket's (Chatham's clock going back from 03:45 to 02:45 crosses 03:00, so the 02:00 hour comes, then part of 03:00, then 02:00 again). A filter on a bucket, and a click on one, select exactly the rows the bucket holds. Minutes are exact spans of sixty seconds. `startOf`, `shiftBucket`, `bucketEnd`, `bucketIsSpan`, relative periods, bucket filters, and drills all use this one definition. |
+| R3. Buckets are clock buckets | A bucket of an hour or longer holds the instants whose reading on the report zone's clock falls in it: the two 01:00 hours of the night New York's clocks go back are one bucket, and an hour the clock skips holds nothing and is stepped over. A bucket is its first moment: the first instant the clock reads its first reading or later, which where a change skips that reading is the change (Chatham's clock goes from 02:45 to 03:45, so its 03:00 hour that night starts at the change and holds 03:45 to 03:59). It is that moment wherever it is used: shown, compared, moved, taken apart, joined on, and read in a later step. No engine names a zone's changes, so a statement finds the change from how far into one the zone's buckets can start (`skippedLabelDistances`: 15 minutes in Chatham, none in most zones), read once per zone over 1800 to 2100. A bucket need not be one stretch of instants: where a change sends readings back across one of its edges, its readings come again after another bucket's (Chatham's clock going back from 03:45 to 02:45 crosses 03:00, so the 02:00 hour comes, then part of 03:00, then 02:00 again). A filter on a bucket, and a click on one, select exactly the rows the bucket holds. Minutes are exact spans of sixty seconds. `startOf`, `shiftBucket`, `bucketEnd`, `bucketIsSpan`, relative periods, bucket filters, and drills all use this one definition. |
 | R4. A date and a time compare by day | A date and time compared with a date is compared with that day in the report zone: "created at is January 15" is the half-open range of instants of that day, "after January 15" starts at the next midnight. A date compared with an instant, a constant or one computed, is compared with the instant's day the same way: a day equals every instant in it. |
 
 `addUnits` and `time-add` move minutes and hours as exact spans of the
@@ -794,7 +911,7 @@ written in, registered with the server as one entry
 | Member | Does |
 | --- | --- |
 | `id`, `displayName` | Names it; the id is stored on each data source. |
-| `form` | The connection form, as a `FormSpec`: controls, which are secrets, defaults, and the rare short help (labels and placeholders say the rest). The admin form is rendered from it, with every advanced control under one "Advanced options". |
+| `form` | The connection form, as a `FormSpec`: controls, which are secrets, defaults, and the rare short help (labels and placeholders say the rest). The admin form is rendered from it, with every advanced control under one "Advanced options". A text control that takes paths of files on the server says so (`serverPath`): the form lists under it the folders the server may open files from, which `GET /api/v1/engines` sends beside the engines (`fileRoots`), in place of an example path. |
 | `capabilities` | What it supports and how firmly (below). |
 | `defaultStatementLimit` | Optional: how many statements a source of the engine runs at once, all servers together, unless an administrator sets another number (16 when absent). |
 | `connect(config, context)` | Opens a pool and returns a connection with the members below. The context checks hosts and files, gives the source's time zone, what the dialect needs of every session (`session`: functions to register, settings to send), and a work folder of the source's own where the driver lets the engine write temporary files. |
@@ -1046,6 +1163,80 @@ edits.
 Field visibility tidies what people see. It does not protect data: anyone
 who may query a table may read all of its fields. To keep columns from a
 group, give Novi a view without them.
+
+### Synced sources
+
+Some services hold data people want to chart but cannot answer Novi's
+questions: no joins, few functions, and an allowance of requests that
+every dashboard view would spend (Azure DevOps Boards; later DynamoDB).
+Novi copies such a service into a DuckDB file of the source's own and
+asks its questions there.
+
+- **A kind** (`packages/connectors/src/synced/types.ts`) declares its id,
+  connection form, how often it may sync, what its copy depends on
+  (`scope`: the account and what it reads, never the credentials), and
+  connects. A connection says which tables the service has now (columns,
+  types, key, relations, or `openColumns` for items of several shapes)
+  and pulls each one: batches of rows, keys that are gone, keys still
+  there (a sweep, for a service that does not say what it deleted), and a
+  mark to continue from. Each pull says what its rows replace: the whole
+  table, the rows of the keys it names, or every row from a value of one
+  column on. [Adding a synced source](extending.md#adding-a-synced-source)
+  walks through it.
+- **An engine like any other.** A kind is registered as an engine
+  (`syncedEngine` in `apps/server/src/engines.ts`): its driver is the
+  DuckDB driver over the copy, its dialect DuckDB's. Questions on it go
+  through the [pipeline](#running-a-query) unchanged: access rules, row
+  policies, limits, the cache, downloads. Its tables have no schema.
+- **The copy.** A sync writes a working copy (`work-*.duckdb`), never a
+  file a question reads. When it has read every table it publishes the
+  working copy under a new name (`copy-<generation>-*.duckdb`, with its
+  tables' declaration beside it) and, in one transaction, makes it the
+  copy questions read and raises the source's metadata generation, so no
+  result kept from the copy before is served as this one's. Pools open on
+  the new copy at their next lease; runs in flight finish on the one they
+  began on, which is kept until no run, download, or sync can still be
+  reading it (`tidy-copies`, every five minutes).
+- **Questions read only their copy.** The copy is opened read-only with
+  external access off and the configuration locked: another source's
+  file, a local file, an extension, or an attached database are refused
+  (`packages/connectors/test/synced.test.ts`). The folder is not served,
+  and is removed with the source.
+- **The sync.** The source's `sync` job reads the service into the
+  working copy, then, only when it published a copy, reads the copy's
+  tables as any sync does. A pass reads for at most 10 minutes and the
+  next goes on from the last batch written: each batch is written with
+  where its pull goes on from, in one transaction. Rows reach the file a
+  batch at a time, so a sync holds one batch whatever the size of the
+  service, and the working copy's writer uses at most 64 MB
+  (`WRITER_MEMORY_MB`), spilling to the copy's folder beyond it. A
+  failure keeps the copy before. A change of scope starts the copy over;
+  a new token does not.
+- **Columns change as the service's do.** A column a table newly declares
+  (a custom field) or declares with another type makes that table read in
+  full again; one it no longer declares is dropped. The metadata sync
+  then marks the field inactive, as for a database.
+- **Waiting.** Requests go through `SyncedContext.fetch`: the operator's
+  host rules on the address each name resolves to (no private address
+  unless allowed), `https` only, no redirects, bounded bodies. A
+  `Retry-After` delays the next request; a `429` or `503` is sent again
+  after the wait; a wait longer than a minute stops the pass, and the
+  next sync is not queued before the wait is over (`synced_copies.wait_until`).
+- **State** is in `synced_copies`: the published copy, its generation,
+  when its data was taken (`as_of`, the start of the sync that made it),
+  its size, the marks, the working copy, the last run (when, how long,
+  rows, requests, how it ended), and a stop asked for. An administrator's
+  stop names the sync job it stops, so it cannot stop a later one; the
+  pass stops within a batch, keeps what it wrote, and the next sync goes
+  on from there.
+- **How old an answer is.** A pool's lease carries its copy's `as_of`;
+  a result keeps it (`ResultSet.asOf`), the result's footer says "Data as
+  of 14:05", a dashboard card says it in its menu and when expanded, a
+  download's file name ends with it (`Orders (as of 2026-12-10 14.05).csv`,
+  on the report zone's clock), and `run_query` answers agents with it
+  (`asOf`). To agents' tools a synced source is a data source like any
+  other: they list it, describe its tables, and run queries on its copy;
+  nothing of its connection is in their answers.
 
 ## Running a query
 
@@ -1330,6 +1521,7 @@ query work is rows in that database.
 | The statements it runs for everyone | `shared_executions`, one claim per statement | Its row is, and the claim's lease lasts (renewed after each heartbeat, never past the run's deadline and a lease; the deadline moves with the run's as it waits for a place) |
 | Its runs waiting on another server's statement | `execution_waiters` | Its row is |
 | Results for every server | `stored_results` and their chunks ([Cache](#running-a-query)) | Until they expire or are evicted |
+| Synced sources' copies | Files in `NOVI_SYNC_DIR`, which every server must share ([Synced sources](#synced-sources)) | The source is; a server that cannot find a copy refuses its questions and syncs, saying so |
 
 A server learns that something changed by `LISTEN`, on a connection of its
 own, and also looks on its own: every second while it waits, five times a
@@ -1515,6 +1707,9 @@ whether its values add up (sums and counts do, averages do not; only such
 columns get totals), the field it came from, and how its values are
 written.
 
+A result from a [synced source](#synced-sources) says when its copy was
+taken (`asOf`).
+
 Downloads do not go through this: they stream the database's own text for
 exact values.
 
@@ -1622,15 +1817,23 @@ says how.
 | Member | Does |
 | --- | --- |
 | `id`, `name`, `icon`, `group`, `skeleton` | Shown in the picker: the icon as its shapes, the group a built-in one or its own; the skeleton while it loads. |
+| `example()` | A result it draws and settings a person set, loaded only when asked for: the developer gallery and the web app's tests draw every registered visualization on its own. |
 | `suitability(columns, stats)` | How well it fits a result (its columns' roles, row count, distinct counts), with a reason when it does not. |
-| `panel` | The settings panel as sections of controls: column pickers, choices, toggles, numbers, colors, formats, and settings repeated per series or per column. |
+| `panel` | The settings panel as sections of controls: column pickers, choices, toggles, numbers, colors, formats, and settings repeated per series or per column. Every panel shows its sections in one order, read from what each holds (`orderedSections`): names and colors, then the data mapping (closed while the automatic mapping stands), then the rest. |
+| `settingsVersion`, `upgrades` | The version of the shape its settings are stored in (1 where left out), and a step from each older version, with settings stored at it for the tests. |
 | `resolve(columns, stats, stored)` | Complete settings: what the person set, filled in from the result, with an issue for each stored setting it could not keep and why (`gone`, `dropped`, `unfit`, `invalid`, `unmet`). |
 | `build(input)` | What to draw, and how to read a click on it. A chart names each mark drawn of the result's rows, with its table, and each other mark (a goal, values written on marks, a total) as an annotation. |
 | `variations(columns, stats)` | Settings worth drawing a result with besides the panel's choices and toggles, for the suite every visualization is held to. |
 
 - **Settings are stored sparse.** A question stores only what someone
   changed, and its chart type stays "automatic" until someone picks one, so
-  a chart adapts when its query changes instead of breaking. "Automatic"
+  a chart adapts when its query changes instead of breaking. They are
+  stored with the version of their shape (`Visualization.version`, left
+  out for 1, so settings saved before there were versions read as 1):
+  older ones are brought up through the implementation's steps before
+  they are drawn or edited (`upgradeSettings`); newer ones are not drawn,
+  and the chart says a newer version of Novi made them and offers its
+  table, which draws without them. "Automatic"
   is a ranking over the registry: the fitting visualization that asks most
   strongly to draw the result ([The automatic choice](extending.md#the-definition)).
 - **`build` returns a drawing**: Herceg chart options, a grid, a pivot, a
@@ -1648,15 +1851,18 @@ says how.
   that name (its title, its series' title, or the title written for it
   on the part that chose it alone), and by its name in the database
   ("sum_total") only where they do not.
-  A column in a table's lists (its order, hidden columns, bars) is
-  dropped and the rest kept. What is written for a column a picker chose
+  Where two pickers that may not share a column were both saved with one
+  (`ColumnControl.apartFrom`), the one read later is not drawn either:
+  "Split by and X axis cannot both be Team.". A column in a table's
+  lists (its order, hidden columns, bars) is dropped and the rest kept. What is written for a column a picker chose
   (a title, the settings of each series its values name) goes with that
   column and is read only for it (`ColumnControl.owns`,
   [How settings are stored](extending.md#how-settings-are-stored)). Any
   other setting drawn otherwise than set is said.
 - **What changes the reading is said wherever the drawing is read**: beside
   it, in its accessible description (a chart's own, which ends with
-  them), and in its exports, in the same words, from one list
+  them), and in its pictures and exports (as text a reader sees under
+  the drawing), in the same words, from one list
   (`Drawn.notices`, `noticesOf`): the rows cut short, rows not drawn, rows
   drawn otherwise (cut off, gathered as "Other"), then the
   settings not used as saved. A notice names a setting by its label in the
@@ -1669,30 +1875,76 @@ says how.
   control for a stored key, "A saved setting could not be used.". Several
   settings of the wrong kind are one line with their count ("3 saved
   settings could not be used.") that opens to each. The settings panel
-  lists them in the same words (`resolveSettings`).
+  lists them in the same words (`resolveSettings`). No stored value is set
+  aside in silence: a number outside its control's range is brought into
+  it and said ("Most slices could not be used as saved; it is 50."), and
+  a gauge's bands are put in order of their ends (which changes nothing a
+  band covers), those that cover no part of the dial and colors that
+  cannot be used said. `test/silence.test.ts` stores every setting of
+  every panel as a wrong value of its kind and holds that it is drawn or
+  said.
+- **A picker offers only what its chart takes there.** What a picker
+  needs of a column is its filter (`ColumnFilter`); which pickers may not
+  share a column is declared once, on either of a pair
+  (`ColumnControl.apartFrom`: a chart's X axis and Split by, a pivot's
+  Rows and Columns, a Sankey's From and To, a scatter's bubble size and
+  coordinates). The panel (`offeredColumns`) and `resolve`
+  (`SettingsReader`) read the same declaration: a picker does not offer a
+  column a picker apart from it stores, and an automatic choice moves off
+  a column a person chose. A map takes any number a person chooses for its
+  latitude and longitude; only its automatic choice looks for coordinates.
 - **The browser never combines rows of a measure that does not add up:
   no sum, share of a whole, stack, "Other", or total.** Comparing two
   values of one measure combines nothing and is allowed for any measure:
   the change between two periods, a value against a goal. Measures that
   add up are sums and counts (`isAdditive`). Stacks, shares (pie, funnel,
   treemap, sunburst, Sankey), a pie's "Other", a histogram's bins, a
-  pivot's totals and its cells of several rows, a table's totals, and a
-  sort by total take only those. A measure that does not add up (an
+  pivot's totals and its cells of several rows, a heatmap's cell and a
+  radar's vertex of several rows (`reduce: "sum"`), a table's totals, and
+  a sort by total take only those. A measure that does not add up (an
   average, a distinct count) is drawn side by side instead of stacked,
   sorted by its largest value, and a part of a whole does not fit it
-  ("Needs a number that adds up"). Under such a measure a table's totals
-  cell is empty and says nothing on screen; its accessible name says the
-  measure is not totalled ("Average is not totalled").
+  ("Needs a number that adds up"). A funnel compares its steps and adds
+  nothing up: it takes any measure, with one row for each step where the
+  measure does not add up. Under such a measure a table's totals cell is
+  empty; its accessible name says the measure is not totalled ("Average
+  is not totalled"). "Total" stands under the first shown column that is
+  not a measure, wherever columns are moved or hidden, and under no
+  measure; with none shown, the row alone is named "Total".
 - **No mark covers another.** A chart along an axis fits where each row
   has a place of its own along it, or one place and one more grouping (not
-  a time) that splits one number into series; otherwise it does not fit,
-  says why, and the automatic choice draws a pivot or a table. Lines and
+  a time) that splits its numbers into series; otherwise it does not fit,
+  says why, and the automatic choice draws a pivot or a table. Several
+  numbers split by a grouping draw a series for each pair of number and
+  value ("Revenue, North"); stacked, each number stacks apart. Lines and
   areas are drawn in the axis's order whatever the rows' order. Bars along
   times need times grouped by a unit: Herceg makes bars as wide as the two
-  closest times allow. A combo's bars on its right axis would cover those
-  on its left: they are drawn as a line, and the settings say so. Bars and
-  areas start at zero, which a logarithmic axis does not have: an axis
-  with either on it stays linear, and the settings say so.
+  closest times allow. A combo's bars on both axes stand side by side
+  along names; along times or numbers Herceg would draw them over each
+  other, so its right axis' bars are drawn as a line, and the settings say
+  so. Bars and areas start at zero, which a logarithmic axis does not
+  have: an axis with either on it stays linear, and the settings say so.
+- **A pair of a number and a value** is a series of its own: its key is
+  `pairKey(measure, value)` (`["sum_cost","North"]`), and it takes a color
+  and no name (Herceg names it by its parts). Up to the palette's eight
+  pairs each has its own color, the first number's pairs those of their
+  values; past it, each value's color, the numbers told apart by the
+  legend and their stacks (a color saved for a pair or a number, which
+  is not shown then, is said). A color saved for a value or for a number
+  still applies to its pairs, a pair's own first.
+  Past twenty series the picker ranks such a chart low.
+- **Every series is named, at every size.** On a phone and in the
+  smallest card the legend stays, above or below the plot, its names
+  wrapped or shortened (`isSmall`); axis titles, a pie's names in place,
+  and a scatter's key of sizes give way first. Charts that name their
+  parts where they draw them (funnel, treemap, sunburst, Sankey) need no
+  legend. `test/small.test.ts` holds it for every visualization.
+- **A time axis names each bucket so it can be read alone** ("Jan 2026",
+  not "2026" under a lone January): its ticks take the field's format.
+- **Lines and a combo's lines and areas** draw a dot at each value ("Dots
+  at each value") by default where a series has at most 24 values; an area
+  only where it has one series, or series of one value each (an area of one
+  value is its dot). The edges of several areas show their values.
 - **Tables and field displays are made once per result**, outside the
   definitions: `toHercegTable(result)` and `fieldRules(columns, settings)`.
   Formats are Herceg's field displays, stored as they are, so one setting
@@ -1707,7 +1959,9 @@ says how.
   free one, so the series present always differ (up to the palette's
   eight). A series keeps its color when a filter changes which series are
   present, unless it had stepped aside for a series the filter removed. A
-  color chosen in a chart's settings never moves.
+  color chosen in a chart's settings never moves. A Sankey's nodes take
+  colors so too, and a funnel's steps one color; each node and step takes
+  a color and a name of its own, as a series does.
 - Charts take Herceg's `auto` theme with tokens bound to Novi's CSS
   variables, so they follow light and dark mode.
 - **Words a drawing writes itself** ("(empty)", "Other", what it says of
@@ -1730,8 +1984,9 @@ worse than no chart.
 | A row with no place: no time on a time axis, no number on a number axis, no coordinates, no size | Not drawn. The drawing's `issues` count it ("3 rows have no Created at and are not shown"), the page shows them under the drawing, and the drawing's text alternative says them in the same words: a chart's description, and for every other drawing the notice itself. |
 | A missing measure | Never zero (below). |
 | A number that cannot be drawn: infinite; negative where only zero or more can be (a slice, a rectangle, a size); a flow of zero or less | Counted as missing places are. |
-| Rows sharing one place where a mark keeps one (a radar's spoke, a heatmap's cell); a flow closing a cycle | Counted, saying which is shown ("2 rows have the same Month and Team as a later row; the later one is shown"). |
+| Rows sharing one place where a mark keeps one (a radar's spoke, a heatmap's cell); a flow closing a cycle | Summed where the measure adds up (the cell's color and the key read the sum, a click stands for the cell's groupings). Otherwise counted, saying which is shown ("2 rows have the same Month and Team as a later row; the later one is shown"). |
 | Rows sharing a pivot's cell, of a measure that does not add up | The cell says "Several values" and is counted ("2 rows share a cell, and values of Average cannot be combined"). |
+| A latitude or a longitude that no place has (beyond 90° or 180°) | Not drawn, and counted ("1 row has a Latitude that no place has and is not shown"). |
 | Rows past an end a person set for a value axis (a chart's, a scatter's), or for a dial | Drawn to the edge and cut off, or not drawn where a mark has no length (a point), and counted in the same words everywhere ("go past the ends set for the axis"; a dial's ends are its own: "set for the dial"). An end left open comes from what is drawn: the stacks' extents for a stack, the values above zero on a logarithmic axis. An end the scale cannot have (zero or below on a logarithmic axis, ends that do not rise) is not used, and the chart says so beside it. |
 
 How each visualization draws a missing measure:
@@ -1746,17 +2001,22 @@ How each visualization draws a missing measure:
 | Scatter, map | No point (a missing size too), counted |
 | Heatmap | An empty cell |
 | Radar | No vertex: the outline breaks |
-| Histogram | A row with no number is in no bin, counted; a bin of the query with no height has no bar, counted. Bins start at the smallest bin's edge, aligned to the binning's origin |
+| Histogram | A row with no number is in no bin, counted; a bin of the query with no height has no bar, counted; a row's height, where a measure is chosen for rows binned here, of none or below zero is counted. Bins start at the smallest bin's edge, aligned to the binning's origin |
 | Box plot | Not in its box's spread, counted |
 | Candlestick | No candle without all four prices, or with an open or close outside its low and high, counted |
 | Number, progress, gauge | "–"; rows after the first, which is the one shown, are counted |
 | Trend | A gap in its line; a row with no period is counted. With its line off, the periods before the two it compares are counted |
 | Table | The column's missing text ("–") |
-| Pivot | An empty cell, where totals are shown (cells are sums) as where they are not; a total of no values is empty too. A cell of several rows of a measure that does not add up says "Several values", cell by cell: a cell of one row with no value beside it is blank. Herceg writes a measure's empty cells alike unless a cell has no rows, so such a row is left out of the pivot where its row and column keep other rows and it holds no other value; where it cannot be, the measure's empty cells say "Several values or none" |
+| Pivot | An empty cell, where totals are shown (cells are sums) as where they are not; a total of no values is empty too. A measure that does not add up, a text, or a time is written as its one value (Herceg's `only`): a cell of several values says "Several values", one of none the empty text |
 
 `chartTable(result)` is the result's table for charts, where a text or
 boolean column's missing value is the empty group's key (`EMPTY`); grids
 and pivots read `toHercegTable(result)`, which keeps it missing.
+What a chart leaves out it leaves out itself, before Herceg sees its
+rows: Herceg's own report of what a mark left out (`report: true`) is
+empty for every drawing, but for what Novi draws on purpose, a missing
+measure as a gap or an empty place and an infinite one beside the row's
+other measures (`test/report.test.ts`).
 `packages/viz/test/accounting.ts` reads what each mark hands Herceg by
 Herceg's own rules, `prepared.ts` that it holds the result's values
 exactly, and `read.ts` and `placed.ts` the SVG Herceg draws of it against
@@ -1774,9 +2034,37 @@ wrong, under every setting a person can set ([Tests](extending.md#tests)).
 | Distribution and relation | Scatter and bubble, histogram, box plot, heatmap |
 | Flow and other | Sankey, radar, candlestick, map of points |
 
-In Node, Herceg writes charts as SVG and PDF; that is what exports and
-scheduled reports will use. A drawing can be written as SVG
-(`drawingToSVG`); no screen offers a chart as a picture yet.
+**A chart as a picture.** "Download" on a question's answer, on a
+dashboard card, and on a card's expanded view offers the drawing on
+screen as SVG and PNG beside its rows, made in the browser from the same implementation, result, and
+settings, by the registry alone (`drawPicture`, `Visualization`'s
+`onPicture`):
+
+| Part | Is |
+| --- | --- |
+| Size | 960 by 540 CSS pixels, a 16:9 slide's size in points, so on a whole slide its text reads at the size it has on screen; taller where its words need room. PNG at twice that (1920 by 1080). |
+| Theme | The mode on screen, in literal colors on Novi's card surface. |
+| Title | The settings' title, else the question's or card's name; the settings' description under it. Wrapped to the width, three lines at most. |
+| Drawing | Drawn again at the room left, with no title of its own: a chart's Herceg static SVG (its legend among it), a tile written by Novi, or a self-drawn visualization's `toSVG`. |
+| Notices | Every notice the drawing says of itself (`Drawn.notices`), under it in its words, wrapped, in the quieter ink, which holds 4.5:1 on the surface in both modes. Herceg's own caption of what it left out (`omissionCaption`) is not drawn: Novi's notices say more. |
+| File | `<name>.svg` or `<name>.png`, the question's name without what file systems refuse. |
+
+The document says how it looks in presentation attributes alone: no
+style elements or attributes, no scripts, nothing that loads from
+elsewhere; text from a database or a person is escaped, and a picture
+that would run or load something is refused. The PNG is the SVG drawn
+as an image from a `blob:` address on a canvas, which the content
+security policy's `img-src` allows for this alone
+([Content security policy](#content-security-policy)); it is drawn in the fonts of the
+system it is made on, since an image cannot use the page's.
+
+Tables and pivot tables offer no picture: a picture holds the rows that
+fit in it, which for most results is a part of the answer that looks
+like the whole; their rows are downloaded as files instead. A
+self-drawn visualization without `toSVG` offers none either.
+
+In Node, Herceg writes charts as SVG and PDF; `drawPicture` runs there
+too, for scheduled reports.
 
 ## Dashboards
 
@@ -1858,7 +2146,12 @@ scheduled reports will use. A drawing can be written as SVG
   click and needs `query` on the data.
 - **Editing** works on the same page, on one draft of the dashboard, with
   undo, saved or discarded as a whole. Cards are moved and resized by
-  dragging or from the keyboard; the others move down to make room. A
+  dragging or from the keyboard; the others move down to make room. On a
+  phone the editor shows the phone's layout, cards in reading order, and a
+  card moves a step in that order from its menu (`step-card`): it trades
+  places with its neighbour, each keeping its size, or, where the sizes do
+  not allow that without reordering others, their whole boxes; a card
+  added there goes below every card. The grid library is not loaded there. A
   layout packed to the top stays packed, and one laid out with gaps keeps
   them. A save someone else got ahead of offers to keep the person's
   changes on top of theirs or to discard them. Keeping merges property by
@@ -1934,26 +2227,129 @@ scheduled reports will use. A drawing can be written as SVG
     checked. A reset in the middle of either wins.
   - Setting a password (accepting an invitation, a reset, a change) ends
     every other invitation and reset link the person has.
-- **OpenID Connect** (planned; its tables and the registry's redirect
-  shape exist, the provider, its routes, and its admin screen do not):
-  authorization code with PKCE, with any conforming provider. Each
-  attempt is a short-lived, single-use transaction holding
-  its state, nonce, verifier, and return path, bound to the browser. An
-  identity is (provider, subject); it is **never linked to an existing
-  account by email**. New users are created only if the provider's
-  admission rules allow (allowed domains, a required claim). Claims can map
-  to existing groups and to user attributes; provider-given memberships are
-  replaced at each sign-in.
 - **Sessions.** 32 random bytes in an `HttpOnly`, `SameSite=Lax`, host-only
   cookie (`Secure` when the site URL is HTTPS); only a hash is stored. A
   new token at each sign-in; an idle and an absolute lifetime (7 and 30
   days by default); all of a user's sessions end when their password
   changes, they are deactivated, or they choose "sign out everywhere".
-- **Enforced SSO** (planned, with OpenID Connect) turns off password
-  sign-in and recovery for everyone but the recovery command.
-- **Providers** come in three shapes behind one registry: redirect
-  (planned: OIDC; later SAML), credentials (passwords; later LDAP), and
-  per-request (later: API keys, a trusted proxy header).
+  Signing out of Novi ends Novi's session only, not the person's session
+  at their provider. A session records how it began: `password` (a
+  password or a one-time link), or the id of the provider it came through.
+- **Providers** come in three shapes behind one registry
+  (`identity/providers.ts`): redirect (OpenID Connect; later SAML),
+  credentials (passwords; later LDAP), and per-request (later: API keys, a
+  trusted proxy header). A redirect kind declares its settings form, which
+  the admin screen draws as it draws a database engine's, and four
+  operations: `normalize` (check settings, keep secrets apart), `check`
+  (read what the provider publishes), `begin` (where to send the browser),
+  and `complete` (who came back). Everything else below is the same for
+  every kind; only `identity/oidc/` names OpenID Connect.
+
+### Signing in through a provider
+
+An administrator adds a provider (`/admin/sign-in`): a name, the kind's
+settings (for OpenID Connect: the issuer, the client ID, the client
+secret, and the scopes, `openid email profile` by default), and the
+callback address to register there, `<site>/auth/<slug>/callback`, which
+is shown first. Secrets are sealed with the installation's key, never sent
+back, and kept when a change leaves them out. A provider starts turned
+off; turning it on and off is apart from saving its settings.
+
+A sign-in is the authorization code flow with PKCE (`S256`), state, and
+nonce; the client is confidential (`client_secret_basic`, or
+`client_secret_post` when that is all the provider takes) or public.
+
+1. **Start.** The sign-in page posts to
+   `/api/v1/auth/providers/:id/start` with the path the person was going
+   to. The server makes a transaction: the hash of the state, the nonce,
+   the PKCE verifier (sealed), the return path (only a path of this site,
+   never a sign-in page: `core`'s `safeReturnPath`), the provider's
+   revision, and the hash of a value in a cookie that binds it to this
+   browser (`HttpOnly`, `SameSite=Lax`, `Secure` on HTTPS, path `/auth`,
+   ten minutes). It answers with the provider's authorization address.
+2. **Callback.** `GET /auth/<slug>/callback` finds the transaction by its
+   state, requires the cookie, and marks it used in the same statement,
+   before the provider is contacted, so a callback replayed or raced
+   finds it used. A transaction older than ten minutes, from another
+   browser, or made before the provider's settings changed is refused.
+3. **Checks.** The response's `iss` (RFC 9207) where the provider
+   publishes it, the code exchanged with the verifier, and the ID token's
+   signature (asymmetric keys from the issuer's `jwks_uri`; none and
+   shared-secret algorithms refused), issuer, audience, expiry, and nonce.
+   User information, when fetched, must be about the same subject.
+4. **Who gets in** (below), in one transaction with the session it
+   starts. The browser goes to the return path, signed in; or to
+   `/auth/sign-in?failed=<kind>&provider=<id>`, where the page says in
+   Novi's words what happened and what to do (`SIGN_IN_FAILURES`).
+
+What a provider or a callback sends is never shown, logged, stored, or
+put in an error: not its `error_description`, a code, a token, or a
+claim's value. Failures are logged by Novi's own kind and problem names.
+
+Every request to a provider goes through the operator's host rules
+(`NOVI_ALLOWED_HOSTS`, as data sources do; cloud metadata addresses are
+never reached), to the address the rules checked, with a time limit (ten
+seconds) and a size limit (1 MiB), and follows no redirect. An issuer is
+`https`, except a loopback address over plain `http` where the operator
+allows it (`NOVI_SIGN_IN_LOOPBACK_HTTP`). Starts and callbacks are limited
+per address in the application database.
+
+### Who gets in
+
+An identity is (provider, subject). Someone with an identity signs in to
+its account, if the account is active. Without one:
+
+| Case | Rule |
+| --- | --- |
+| An account has the address | Refused by default, with words saying what to ask an administrator for: an address alone never opens an account. A provider's "people who have an account here sign in to it" joins them when the provider says the address is verified, its domain is one of the provider's named domains (the setting needs at least one), and the account has no identity at that provider yet. Each joining is an audit event. |
+| No account has it | A new account (no password, in Everyone) only as the provider's rules allow: anyone it signs in, people with a verified address at its named domains, or no one. Otherwise refused. |
+| A required claim | When set, must hold its value (equal it, or list it) at every sign-in through the provider. |
+
+People can be added before they first sign in (name, address, groups);
+with the joining setting, their first sign-in through the provider is
+that account.
+
+- **Groups.** A mapping is a claim, a value, and a group: the claim equals
+  the value or lists it. The memberships a provider gave are replaced at
+  each sign-in through it; those an administrator gave are kept. A
+  sign-in never takes Administrators from the last active administrator
+  (it is kept, and a warning logged).
+- **Attributes.** A mapping is a claim and an attribute. Each sign-in sets
+  every mapped attribute from its claim, and removes one the claims no
+  longer hold. Attributes a provider gives are shown on the person's page
+  and cannot be changed there; they are security data (row policies read
+  them).
+- A sign-in that changes groups or attributes raises the person's revision.
+
+### Trying a provider
+
+**Try it** on a saved provider, on or off, runs a sign-in that starts no
+session and changes nothing. The callback sends the administrator back to
+the provider's page with the provider's answer in the address's fragment
+(`#trial=`), which the page takes out of the address and posts to
+`/api/v1/sign-in-providers/:id/trial/complete`; the server completes it
+once, for the administrator who began it, and answers with who the
+provider said signed in, every claim, and what Novi would do with them.
+It is shown once and stored nowhere. From the claims shown, a value can be
+mapped to a group or a claim to an attribute, as a change to save.
+
+### Requiring single sign-on
+
+A setting, saved by revision, that turns off password sign-in, invitation
+links, and reset links for everyone; the server's recovery command still
+makes a link that works ([Running Novi](running.md#locked-out)). Sessions
+already open, a password's included, go on until they end.
+
+- Only an administrator whose session began through a provider that is on
+  may turn it on, so they know it works; at least one provider must be on.
+- Before it is turned on, the screen says who could not sign in: active
+  people without an identity at a provider that is on, whose address's
+  domain no such provider joins.
+- While it is on, the last provider that is on can be neither turned off
+  nor deleted.
+- Deleting a provider removes its people's identities there and the groups
+  and attributes it gave, after asking, with how many people sign in
+  through it.
 
 Who is asking is a *subject*: a user, or the system itself (profiling);
 later an API key, an embedded view, or a public link. Access rules take a
@@ -1981,8 +2377,15 @@ and by the admin screens to explain):
 - The rows a person sees of a table are the union of what each group that
   gives the table shows: its policy's rows, or all rows if that grant has
   no policy. A policy therefore has no effect on someone another group
-  gives the same table unrestricted; the admin screen says so beside the
-  policy and shows each person's effective access.
+  gives the same table unrestricted.
+- What a change to one group's data grants does is worked out by `core`'s
+  `grantChangeEffect` over the grants before and after it: nothing, when
+  a wider grant in a group that holds every member (Everyone, or one the
+  server's data permissions answer lists in `overlaps`) gives the same;
+  nothing for some members, when such a group holds only some of them; or
+  a change. The data permissions screen says it on each change it
+  confirms and beside a standing exception or policy, naming the grant
+  that decides and going to it, and shows each person's effective access.
 - A user attribute a policy reads that the user lacks matches no rows.
   An attribute with several values matches any of them where the policy
   compares it with `=` (or none of them, with `!=`) or lists it in `in`;
@@ -2029,8 +2432,24 @@ and by the admin screens to explain):
 - Seeing content never gives data: both grants are always needed.
 - Queries run as the person asking, never as their author.
 - Personal collections are their owner's (and administrators').
+- **A new installation** starts with one content grant: Everyone `edit` on
+  the root collection, so the first people invited can save where their
+  colleagues will see it. It is made in the transaction that creates the
+  first administrator, shows in Permissions like any grant, and can be
+  narrowed there. An installation set up before keeps the grants it has:
+  no migration widens anyone's access.
+- **Who can open a collection** is part of every collection the API
+  returns (`audience`): its owner alone for a personal collection,
+  everyone when Everyone may see it, or the groups that may (the first
+  three by name, and how many more), each decided by `core`'s
+  `groupsThatCanSee` over every group's grants. Screens say it wherever a
+  collection is offered or shown.
 - New data sources ask who may use them: everyone may build questions,
   everyone may see saved questions, or administrators only.
+
+An agent is decided as its person is, then narrowed by its token's scopes
+and limits ([Who an agent is](#who-an-agent-is)): it never gets what its
+person would be refused.
 
 All decisions go through one module in the server. Routes never test
 groups themselves, and API responses carry what the person may do
@@ -2041,25 +2460,25 @@ app offers exactly those and never recomputes them.
 
 ## Agents
 
-Novi can be used by software agents as well as by people: an assistant
-inside the app, and outside agents (a chat app, an editor, a script)
-through the Model Context Protocol. Both use one set of tools over the same
-services and the same access rules as the web app. The parts marked
-planned are not built; the design below is what the rest of the app is
-kept ready for.
+Novi can be used by software agents as well as by people: outside agents
+(a chat app, an editor, a script) through the Model Context Protocol now,
+and an assistant inside the app later. Both use one set of tools over the
+same services and the same access rules as the web app. Running agents is
+in [running.md](running.md#agents); adding a tool, in
+[extending.md](extending.md#adding-a-tool-for-agents).
 
 | Part | Design | Status |
 | --- | --- | --- |
-| Typed documents | Queries, visualization settings, parameters, and dashboard layouts are JSON documents with schemas in `core`. Every edit function of the query library is total: it returns the new query, what it had to drop, or a refusal, and `resolve` returns problems with paths and messages, so a model can correct itself. `sentence()` shows a person what an agent built in the product's words. | Exists |
-| Typed routes | Every route is a contract in `core`. A JSON Schema of each (for tools and an OpenAPI description) is derived from it. | Contracts exist; the derived descriptions are planned |
-| Who an agent is | The person who authorized it is the ceiling: an agent can do nothing that person cannot, and their row policies apply. Under that ceiling the agent has an identity of its own: the client, the token, the scopes the person approved (read content, read data, save drafts, publish), the data sources and collections it was limited to, and its budgets. Access rules take that invocation context with the subject; audit events and query executions record it; a person or an administrator can revoke it. | Subjects exist; the invocation context is planned |
-| Tools | A registry. A tool is a name, a description, input and output schemas, the scope it needs, and a handler over the server's services: find content, list data sources and tables, describe a table, check a query, run a query, read a question or dashboard, draft a question or dashboard. | Planned |
-| Proposing and committing | Tools make drafts. A draft becomes a saved question or dashboard, or replaces one, only by an act of the person in the app, or, for an outside client, by a separate tool that needs the publish scope, the revision being replaced, and a description of the change that is recorded. Saving is idempotent, nothing is deleted by a tool, and a draft goes to the person's own collection unless they chose another. | Planned |
-| What leaves Novi | Disclosure is decided apart from access. For each model provider, and for outside clients, an administrator chooses what tool results may hold: metadata only, or rows as well, with limits per call and in total. "Metadata only" covers every path: no rows, sample values, value lists, stored SQL, descriptions marked sensitive, or database error text. Once a result has left for an outside client, Novi no longer controls it; the consent screen says so. | Planned |
-| Budgets | Per invocation and per person: tool calls, statements and their warehouse work, rows and bytes returned in total, and model usage. | Planned |
-| MCP server | An adapter over the tool registry at `/mcp`, built on a maintained implementation of the protocol, speaking JSON-RPC over streamable HTTP (not the app's own run stream), for named protocol revisions and tested against named clients. Bearer tokens only, checked apart from the browser's cookie and cross-site rules. Novi is the resource server and its own authorization server: discovery of both, authorization code with PKCE, tokens bound to this resource, a person, and scopes, with expiry and revocation; client metadata fetched under the same host rules as data sources. Personal access tokens for scripts. Off until an administrator turns it on. | Planned |
+| Typed documents | Queries, visualization settings, parameters, and dashboard layouts are JSON documents with schemas in `core`. Every edit function of the query library is total, and `resolve` returns problems with paths and messages, so a model can correct itself. `sentence()` shows a person what an agent built in the product's words. | Exists |
+| Typed routes | Every route is a contract in `core`; each tool's input and output are zod schemas in `core` (`agent-tools.ts`), from which their JSON Schemas are derived. | Exists; an OpenAPI description of the routes is planned |
+| Who an agent is | An invocation travels with the person's subject (below). | Exists |
+| Tools | A registry in the services (`apps/server/src/agents`), eleven tools. | Exists |
+| Proposing and committing | Drafts, and a publish tool that needs its own scope. | Exists |
+| What leaves Novi | One choice per installation for outside clients: metadata only, or rows as well. | Exists; a choice per model provider is planned |
+| Budgets | Per token and per person, per day. | Exists for calls, statements, rows, bytes returned, bytes read; model usage is planned |
+| MCP server | `/mcp`, with personal access tokens. | Exists; Novi as its own authorization server (discovery, authorization code with PKCE, tokens bound to this resource, registered clients) is planned |
 | Assistant | A panel in the app. The person asks; a model calls the same tools, in a loop Novi runs; what it makes appears as a draft the person reviews and saves. | Planned |
-| Model providers | A registry, like sign-in providers. A provider declares who owns its credentials (each person, as when they sign in with ChatGPT to use their own plan; or the installation, as with a key an administrator sets), where its calls run, which models and tool use it supports, how a connection is refreshed and revoked, and how usage is reported. Connecting a provider is separate from signing in to Novi. Per-person credentials are stored encrypted. Whether a provider allows a shared server to hold people's own subscriptions is the provider's decision: such a provider is offered only for deployments it supports. | Planned |
+| Model providers | A registry, like sign-in providers: who owns the credentials (each person, or the installation), where calls run, which models and tool use it supports, how a connection is refreshed and revoked, how usage is reported. Per-person credentials are stored encrypted. | Planned |
 | Other MCP servers | An administrator may give the assistant tools from other MCP servers. | Later |
 
 Rules for every agent, whatever it runs on:
@@ -2068,13 +2487,181 @@ Rules for every agent, whatever it runs on:
   [pipeline](#running-a-query): the same authorization, row policies,
   limits, and records.
 - What a database or a person wrote (rows, names, descriptions, SQL) is
-  data, never instructions, and tool results mark it as such. That does
-  not make a model immune to it: text in a result can ask for something
-  the person is allowed to do. The defences are therefore in the server,
-  not the model: drafts instead of saves, scopes, limits on where an agent
-  may read and write, disclosure rules, and budgets.
+  data, never instructions: a tool's result holds it under `data`, and
+  Novi's own words (`note`, a refusal's `message`) hold none of it. That
+  does not make a model immune: text in a result can ask for something
+  the person is allowed to do. The defences are therefore in the server:
+  drafts instead of saves, scopes, limits on where an agent may read and
+  write, disclosure, and budgets.
 - No tool reads secrets, changes grants or sign-in settings, or adds a data
   source. Administration stays with people.
+
+### Who an agent is
+
+The person is the ceiling, decided as they are at each call: their groups,
+their row policies, whether they may sign in. Under it, the invocation
+(`identity/invocation.ts`) is the agent's own identity: the token, its
+client (as the client names itself), the scopes the person allowed, the
+data sources and collections it is limited to, and the tool being called.
+It is a field of the person's subject, so every rule takes it; the access
+checker decides as for the person, then narrows:
+
+| Scope | Lets an agent | Narrowing in the checker |
+| --- | --- | --- |
+| `content:read` | Find and read collections, questions, dashboards; list data sources and tables; describe a table; check a query. Every token has it. | Content is at most `view`. |
+| `data:read` | Run queries and see rows. | No statement is prepared without it (`requireRows` in the pipeline's prepare phase). |
+| `data:sql` | Send SQL, where the person may write SQL. | `native` only with it. |
+| `drafts:write` | Save drafts. | Drafts are judged by `draftingChecker`, as the person would save them, within the token's limits. |
+| `content:publish` | Publish its own drafts. | Content up to `edit`. |
+
+- Who can open a collection, question, or dashboard (the groups' names,
+  or everyone), which people see in the app, is told to no agent, whatever
+  results may hold: it is how the organization is arranged, not content
+  or data, and no tool acts on it.
+- A limit to data sources hides every other source; a limit to
+  collections hides every other collection and what it holds. The
+  person's own collection is not implied: a token limited to Finance does
+  not write to it.
+- A person who is an administrator keeps their access to content and
+  data through an agent, but an agent is never an administrator for
+  administration (`isAdministrator` is false), and no tool offers any.
+- Each call is recorded: an audit event `agent.call` with how it ended
+  (never its input or output), and each statement's execution, both with
+  the token, client, and tool. A revision an agent published records the
+  change it described and its token.
+
+### Tools
+
+| Tool | Scope | Results hold | Does |
+| --- | --- | --- | --- |
+| `find_content` | `content:read` | metadata | Questions, dashboards, collections by words, a part at a time. With metadata only it searches names alone. |
+| `read_question` | `content:read` | metadata | One question: its query document, columns, sentence, revision. Stored SQL only where results may hold rows. |
+| `read_dashboard` | `content:read` | metadata | Filters, tabs, cards, and its own questions. A text card's text only where results may hold rows. |
+| `list_data_sources` | `content:read` | metadata | What the agent may read, and whether it may send SQL there. |
+| `list_tables` | `content:read` | metadata | Tables of a source, a part at a time. |
+| `describe_table` | `content:read` | metadata | Fields, keys, and what the engine supports. Profiles and value lists only where results may hold rows. |
+| `check_query` | `content:read` | metadata | Resolves and compiles a query document for its engine as running it would, and says what the query library or the compiler refuses, where, in their words. Runs nothing. |
+| `run_query` | `data:read` | rows | A query document, or a saved question, through the pipeline: at most the rows per answer and 64 KB, saying what was left out, and, from a [synced source](#synced-sources), when its copy was taken (`asOf`). |
+| `draft_question`, `draft_dashboard` | `drafts:write` | metadata | Saves a draft and answers with its link. |
+| `publish_draft` | `content:publish` | metadata | Saves one of the token's own drafts, into the person's own collection or the collections the token is limited to. |
+
+A tool that holds rows is not offered where results may hold metadata
+alone. A call goes through `callTool`: the call is counted against the
+budgets (one refused for its name or its input too), the tool must be one
+the token is offered, its input is parsed, the handler runs with a checker for the call, its answer is checked against
+its output schema (one that does not match is a refusal, logged), and what
+it used is charged. Refusals come back as answers, never as protocol
+errors: the code and Novi's words, with any text someone else wrote (a
+name in an error, a query's problems, a database's message where results
+may hold rows and the person may write SQL) under `data`.
+
+### Drafts and publishing
+
+- A draft is the person's alone, made by one token, and listed nowhere. Its
+  link (`/drafts/:id`) opens the page the person knows holding it as
+  unsaved changes: a question's on the question page (a new one suggests
+  the agent's name when saved), a dashboard's in its editor (a new
+  dashboard is made first, named as the draft says). The person saves it
+  as they save anything. A draft of a dashboard that changed since it was
+  made does not open over the change.
+- A draft that replaces something names the revision it was read at.
+  `publish_draft` refuses with `conflict` when the item moved on, and
+  only the token that made a draft may publish it.
+- `publish_draft` writes only into the person's own collection, or into
+  the collections its token is limited to, though the person may write
+  more widely: a place everyone sees (the root collection of a new
+  installation, where everyone may save) is chosen by the person, by
+  limiting a token to it or by saving the draft from its link.
+- Publishing is idempotent: the draft is marked published inside the
+  transaction of the save it makes, so a publish called twice, or twice
+  at once, saves once and answers the same. A new dashboard is made in two
+  steps (made empty, then its document saved) with the draft naming the
+  dashboard after the first, so a publish called again after a failed
+  second step finishes it rather than making another; an empty dashboard
+  can stay if it is never called again.
+- Nothing is deleted by a tool. Publishing a dashboard puts the dashboard's
+  own questions its draft no longer shows in the trash, as the editor's
+  save does; they can be restored.
+- A draft expires a week after it is made; the pruning job deletes it.
+
+### What results hold
+
+An administrator chooses what tool results for outside clients may hold.
+Off by default; when turned on, metadata only.
+
+| Results may hold | Left out |
+| --- | --- |
+| Metadata only | Rows, `run_query`, profiles and value lists, stored SQL, descriptions (of sources, tables, fields, questions, dashboards, collections), text cards' text, database error text. Search reads names only. Filters' saved values are kept: they are part of a question's query. |
+| Rows | Nothing more than the limits: rows per answer (100 by default, at most 2,000), 64 KB of rows per answer, and the budgets. |
+
+Once a result has left for an outside client, Novi no longer controls it;
+making a token says so.
+
+### Budgets
+
+Each token and each person has a day's budget of tool calls, statements,
+rows returned, bytes returned, and bytes the data sources read (where they
+say). They are counted in the application database (`agent_usage`), so
+every server counts the same; a key's day begins at its first call.
+
+- A call is counted before it runs, in the statement that reads the
+  counters, and refused (`rate-limited`, with when to try again) when
+  either budget is spent; what it used is added when it ends. Calls
+  running at once when a budget runs out finish, so a budget can be passed
+  by what they return.
+- A spent budget of statements or rows leaves an agent its metadata.
+
+### The endpoint
+
+`/mcp` serves the registry on the maintained TypeScript SDK
+(`@modelcontextprotocol/server`), over Streamable HTTP, statelessly: each
+request builds a server for its own caller, so any server of a deployment
+answers any request. In order:
+
+1. Agents turned off: the path, and its metadata, answer as paths that do
+   not exist (`404`).
+2. A body over 1 MB: `413`. An `Origin` that is not the site's own: `403`.
+3. A bearer token, read apart from sessions: the session cookie is never
+   read here, and a bearer token is never read on `/api`. None: `401`
+   with `WWW-Authenticate: Bearer resource_metadata="…"`. One that is not a
+   live token of a person who may sign in: `401` with
+   `error="invalid_token"`, the same whether it is not a token, revoked,
+   expired, or its person deactivated; these are limited per address.
+4. The SDK answers the protocol, offering only the tools the token's
+   scopes and the results' choice allow, each with its input and output
+   schemas, annotations, and an answer both as structured content and as
+   the same JSON in text.
+
+| Protocol revision | Served |
+| --- | --- |
+| 2026-07-28 | Statelessly, its own way. A client ending the request cancels the call. |
+| 2025-11-25, 2025-06-18 | Statelessly. `notifications/cancelled` aborts a running call of that token and request id on the same server; one that reaches another server finds nothing, and the call runs to its end or its time limit. |
+| Any other named in a request | `400`. An older client is offered 2025-11-25 at `initialize`. |
+
+Every answer, refusals included, carries the site's security headers
+and its content security policy, with no style nonce: `/mcp` serves JSON
+and event streams, never a page, so nothing there needs the policy
+loosened.
+
+The resource's metadata (RFC 9728) is at
+`/.well-known/oauth-protected-resource/mcp`. It names no authorization
+server: tokens are personal, made in the app, until the authorization
+flow is built.
+
+The request log names the person, as for a session; logs never hold a
+token's text, a statement's values, or rows, and what the SDK reports is
+logged by its kind alone.
+
+### Tokens
+
+| Property | Value |
+| --- | --- |
+| Text | `novi_pat_`, 43 characters of base62 (256 random bits), and a 6-character base62 CRC-32 of them, so a leaked token is recognisable and a scanner can tell one from a look-alike. |
+| Kept | Its SHA-256 alone. Shown once, when made. |
+| Belongs to | A person and a client: personal tokens to the one built-in `personal` client, so tokens a registered client is issued later fit the same rows. |
+| Lifetime | 30 days unless the person chooses (at most the administrator's longest, 90 by default). |
+| At most | 50 live tokens per person, counted under a lock on the person. |
+| Ends | Revoked by its person or an administrator, at once on every server; expired; or its person deactivated. Revoked and expired tokens are deleted 30 days later. |
 
 ## Security
 
@@ -2084,7 +2671,9 @@ Rules for every agent, whatever it runs on:
 | Seeing data without a grant | One access module; separate operations for saved and ad-hoc runs; every table of the resolved query authorized; row policies applied where tables are read; field values, drills, and downloads through the same pipeline; authorization before every cache read. |
 | Learning of what one may not see from a list | Lists hold only what the person may see, judged on bounded batches of candidates; a part gives a cursor only when something visible follows or after a thousand candidates the person may not see; a cursor, which holds the place of the last candidate judged, is sealed with the installation's key, padded to one length, and bound to its list and its person. |
 | Writes to a data source | Read-only credentials asked for; read-only transactions rolled back; one prepared statement per run. |
-| Taking over an account through SSO (planned with OpenID Connect) | Identities keyed by provider and subject; no linking by email; single-use sign-in transactions with state, nonce, and PKCE. |
+| Taking over an account through SSO | Identities keyed by provider and subject; no joining by address unless an administrator turns it on for named domains and the provider says the address is verified; single-use sign-in transactions with state, nonce, and PKCE, bound to the browser, marked used before the provider is contacted; ID tokens checked for signature, issuer, audience, expiry, and nonce. |
+| Reaching internal hosts through a sign-in provider | Every request to a provider through the operator's host rules, to the checked address, with time and size limits and no redirects followed; `https` only, but loopback where the operator allows plain `http`. |
+| Provider text in pages and logs | What a provider or a callback sends is never shown, logged, or stored; failures are said in Novi's own words. |
 | Stolen or stale sessions | Hashed tokens, idle and absolute expiry, rotation at sign-in, revocation on password change and deactivation. |
 | Claiming a new installation | A one-time setup token, checked before any hashing, with attempts limited per address; setup closes atomically. |
 | Secrets at rest | AES-256-GCM with a key id, a fresh nonce, and the entity bound in; never returned by the API after saving; never logged. |
@@ -2096,6 +2685,11 @@ Rules for every agent, whatever it runs on:
 | Runaway queries | Time, row, and byte limits; cancellation that reaches the engine; bounded pools and queues; limits per user and per source. See [Large data](#large-data). |
 | Leaks through logs and errors | No SQL parameters, rows, or secrets in logs: a failed statement is logged by its SQLSTATE, constraint, and operation, and a driver's error by its code, never by their text; database error text only for people with native access. |
 | Formulas in exported files | Cells that start a formula are escaped in CSV. |
+| An agent doing more than its person may | Decided as the person at each call, then narrowed by the token ([Who an agent is](#who-an-agent-is)); a test checks for every person and question of a sample that an agent's runs answer as the person's own or are refused. |
+| Text in data steering an agent | Others' text only under `data`; drafts instead of saves; publishing a separate scope, of the token's own drafts, at the revision read; scopes and limits; budgets; nothing that administers. |
+| Stolen tokens | Shown once, kept as hashes, with a recognisable prefix and checksum; lifetimes; revocation that holds at the next request on every server; tokens that are not valid answered alike and limited per address. |
+| Other sites' pages calling `/mcp` | A bearer token only, never a cookie; an `Origin` other than the site's refused. |
+| Data leaving through agents | Off by default; metadata only until an administrator lets rows out; rows per answer, bytes per answer, and budgets. |
 
 ### Content security policy
 
@@ -2103,28 +2697,40 @@ Every response carries one (`apps/server/src/http/security.ts`).
 
 | Directive | Allows | Why |
 | --- | --- | --- |
-| `script-src 'self'`, `script-src-attr 'none'` | Scripts from the site; no inline scripts or event attributes | The theme script that runs before the first paint is a file. |
-| `style-src 'self' 'nonce-…'` | Stylesheets from the site, and `<style>` elements carrying the page's nonce | Libraries add `<style>` elements as the app runs: the scroll lock of dialogs and menus, a select's list. |
-| `style-src-attr 'unsafe-inline'` | Inline `style` attributes | Herceg and the app place and size elements with them. |
-| `img-src`, `worker-src` | The site, plus `data:` and `blob:` (`data:` also for fonts) | Generated images and workers. |
-| `frame-ancestors 'none'`, `object-src 'none'`, `base-uri`, `form-action`, `connect-src` | Nothing, or the site | No framing, plugins, or requests elsewhere. |
+| `script-src 'self'`, `script-src-attr 'none'` | Scripts from the site; no inline scripts, event attributes, or `eval` | The theme script that runs before the first paint is a file. |
+| `style-src 'self' 'nonce-…'` | Stylesheets from the site, and `<style>` elements carrying the page's nonce | Libraries add `<style>` elements as the app runs (below). |
+| `style-src-attr 'none'` | No `style` attribute | The app and Herceg size and place elements through the CSSOM (`element.style`), which no policy governs; nothing writes a `style` attribute as markup. |
+| `img-src 'self' blob:` | Images from the site, and `blob:` addresses the page's own scripts made | A chart is saved as PNG by drawing its SVG picture, as an image from such an address, on a canvas ([A chart as a picture](#visualizations)). Nothing loads a `data:` URL. |
+| `font-src`, `worker-src`, `connect-src`, `base-uri`, `form-action` | The site | Fonts and icons are files of the build; nothing loads a `data:` or `blob:` URL, and the app starts no worker. |
+| `frame-ancestors 'none'`, `object-src 'none'` | Nothing | No framing or plugins. |
 
 - **The nonce.** The server makes 128 random bits for each response of
-  the page and writes them where the build left a placeholder (Vite's
-  `html.cspNonce`, on the page's tags and in
-  `<meta property="csp-nonce">`). The page is sent `Cache-Control:
-  no-store`. Other responses name no nonce; scripts never take one.
-- **In the app.** `ui/styleNonce.ts` reads the nonce once at start and
-  gives it to the scroll lock (`get-nonce`) and to each Radix part that
-  takes a `nonce`. A part that adds a `<style>` element takes it from there.
-- **Styles a script makes.** Herceg's grid adds `<style>` elements and
-  takes no nonce (it is on Herceg's roadmap), and without its stylesheet
-  a table is one column of values. So from the start of the app, every
-  `<style>` element made with the page's `createElement` carries the
-  nonce (`ui/styleNonce.ts`). Only scripts can make one that way, and
-  only the site's scripts run; a `<style>` that arrives as markup, which
-  is what the policy guards against, is still refused. When Herceg takes
-  a nonce or adopts its stylesheets without `<style>` elements, this goes.
+  the page and writes them in `<meta name="novi-style-nonce">`, where the
+  page holds a placeholder (`apps/web/index.html`): the nonce's only place
+  in the page, on no script or link. The policy names it in `style-src`
+  alone. The page is sent `Cache-Control: no-store`, and is never served
+  as a file, under any spelling of `index.html`; the build's other files
+  are served by their exact names. Other responses name no nonce.
+- **Who takes it.** `ui/styleNonce.ts` reads the nonce once at start and
+  gives it to each library that adds a `<style>` element as the app runs:
+
+  | Library | Its `<style>` | Given the nonce through |
+  | --- | --- | --- |
+  | `react-remove-scroll-bar` (the scroll lock of Radix dialogs, menus, popovers, and selects) | Keeps the page from scrolling under them | `get-nonce` (`setNonce`) |
+  | `@radix-ui/react-select` | Hides the list's scroll bar | `nonce` on `Select.Viewport` (`ui/Select.tsx`) |
+  | `react-draggable` (under `react-grid-layout` and `react-resizable` in the dashboard editor) | Keeps text from being selected while a card is dragged or resized | The global `__webpack_nonce__`, which it reads by webpack's convention; `react-grid-layout` passes no nonce of its own |
+
+  A `<style>` element that arrives as markup, or that a script makes
+  without the nonce, is refused. Herceg adds none: its shared rules are
+  constructed stylesheets.
+- **No `eval`.** Zod tries `new Function` once, as it builds its first
+  object schema, to learn whether it may compile parsers; the policy
+  forbids it, so the app tells zod not to try (`noEval.ts`, imported
+  before anything else) and zod parses without compiling, as it would
+  anyway.
+- **Checked as it is served.** `pnpm walkthroughs` fails on any violation
+  of the policy, reported from before the page's own scripts run, with the
+  directive and what was refused.
 
 ## Web app
 
@@ -2135,7 +2741,7 @@ Every response carries one (`apps/server/src/http/security.ts`).
 | Collections | `/collection/:id` | Folders of questions and dashboards. |
 | Question | `/question/new`, `/question/:id` | The question sentence, the result as a chart or a table with its settings, drills, and saving. Planned: a SQL question's editor and its own page (one made through the API runs on a dashboard; its page shows a placeholder). |
 | Dashboard | `/dashboard/:id` | Viewing, filtering, and editing on one page. |
-| Admin | `/admin/*` | Data sources, data model, people, groups, permissions, settings. The sign-in area is a placeholder until OpenID Connect is built. |
+| Admin | `/admin/*` | Data sources, data model, people, groups, permissions, sign-in, settings. A data source whose tables are read offers "Ask a question" about it first (its tables on Browse data), then describing its tables. |
 | Sign-in | `/auth/*`, `/setup` | |
 
 - Features are folders (`features/questions`, `features/dashboards`, ...)
@@ -2160,8 +2766,12 @@ Every response carries one (`apps/server/src/http/security.ts`).
   elsewhere, and a request was answered `unauthenticated`), the tab's store
   keeps their drafts and whose they are; a page holding unsaved work
   outside the store (a dashboard being edited) puts it there first
-  (`useKeepOnEnd`), kept until they sign in again however long that takes.
-  Signing in again as them goes back to where they were, with the draft.
+  (`useKeepOnEnd`), kept until they sign in again however long that takes,
+  and says whether it held any. The sign-in page then says the session
+  ended, and, where a page held unsaved work, that it is kept; after the
+  person's own sign-out it says nothing. Signing in again as them, with a
+  password or through a provider's redirect, goes back to where they were,
+  with the draft.
   The first thing anyone else's sign-in does is forget the store, before
   anything reads it; the person's own sign-out, in any tab, forgets it
   too. Recent tables, kept in the browser beyond the tab, are forgotten
@@ -2226,9 +2836,32 @@ Every response carries one (`apps/server/src/http/security.ts`).
   started from is kept in the tab beside it (`question-saved.…`), so the
   page still knows what each side changed. Saves that waited in turn
   behind a refused one may be refused too: the page asks about each, one
-  at a time, in the order they came. On every screen, the choice opens
+  at a time, in the order they came.
+- An edit made in place (a question's name) is sent from the revision
+  shown when typing began, whatever the page reads in the background
+  since (`useEditBase`); only the page's own saves and the person's
+  choice move it. Once submitted and until it is saved or given up, it is
+  kept in the tab with that revision (`question-rename.…`), and a reload
+  sends it again from there. A save waiting for the person's choice is
+  kept too (`question-asking.…`; a dashboard's draft in
+  `dashboard-edit.…`, marked as sent or asked), and a reload, or the
+  person's sign-in after their session ended unasked, asks the choice
+  again; a rename sent and not saved counts as unsaved work the sign-in
+  page says is kept. A name still being typed ends with a reload, as with
+  Escape; a dialog's own edit ends with its dialog. On every screen, the choice opens
   with focus on keeping the person's changes, so Enter alone never
   discards them.
+- **Share**, on a saved question's page and in a dashboard's header,
+  says who can open it from the `audience` the server sends with it, and
+  copies its link. It never changes a grant: where only its owner can open
+  it, it moves it to a collection the person may add to and others can
+  open, through the routes Move uses; a dashboard's questions its new
+  readers could not open (each card's question carries its own
+  `audience`) move first, the dashboard last, so its readers never meet a
+  card left behind. The tree's answer says whether the person may add to
+  any shared collection (`canAddShared`), so Share can say whom to ask.
+  **Add to dashboard** on a saved question opens a dashboard the person
+  may edit, or a new one, in its editor with the question on a new card.
 - The browse, question, and dashboard pages, with the query library and
   the builder, load when first opened; they are not in the app's first
   bundle. So do the admin screens, area by area.
@@ -2315,21 +2948,30 @@ Every response carries one (`apps/server/src/http/security.ts`).
 - A table's headers sort the rows on screen when the result is complete.
   When it was cut short, a page may take header clicks itself
   (`headerSort`): the question page then changes the question's sort and
-  runs it again, since sorting the rows on screen would sort only some.
+  runs it again, since sorting the rows on screen would sort only some;
+  the arrows change when the answer, sorted, is shown, and while an answer
+  is out of date a header does nothing. A table's grid model sorts nothing
+  by itself (Herceg's `sortMode: "manual"`): a header click asks, and the
+  page or the table answers, so one model serves both through a change of
+  who decides, keeping its scroll. A pivot's headers sort its rows.
 - Development builds have galleries at `/dev/ui` (every component in every
   state) and `/dev/visualizations` (every visualization at card and page
   size, awkward results, every state, and timings of large results).
   `apps/web/scripts/screenshot.mjs` shoots them, a section at a time, in
   light and dark, at desktop and phone widths and in a window zoomed to
-  200% (`--sizes zoomed`), and `--strict` fails on console errors and
-  warnings. With `--script` it
+  200% (`--sizes zoomed`). It fails on page errors and on any violation
+  of the content security policy, and with `--strict` on console errors and
+  warnings too. With `--script` it
   walks through a flow against a running server: steps that click, fill
-  in, fail or hold requests, and shoot each state on the way.
+  in, fail or hold requests, save and check a file the page downloads, and
+  shoot each state on the way.
   `apps/web/scripts/walkthroughs/` holds the walkthroughs, with a script
-  that prepares the server where one is needed. `pnpm walkthroughs`
-  builds the app, starts the server on an empty data directory, and runs
-  them all with `--strict` on that one new installation, in the order that
-  lets each build on the last.
+  that prepares the server where one is needed, and a program one needs
+  running beside it (the sign-in walkthrough's provider), started first
+  and stopped when it ends. `pnpm walkthroughs` builds the app, starts the
+  server on an empty data directory, and runs them all with `--strict` on
+  that one new installation, in the order that lets each build on the
+  last.
 - Every string goes through one translation function, and every control is
   a native element or an accessible primitive.
 
@@ -2365,6 +3007,9 @@ startup.
 | `NOVI_FILE_ROOTS`, `NOVI_ALLOWED_HOSTS` | | Comma-separated directories and hosts or networks data sources may use. |
 | `NOVI_TRUSTED_PROXIES` | | Comma-separated addresses or networks whose `X-Forwarded-For` is believed. |
 | `NOVI_SESSION_IDLE_DAYS`, `NOVI_SESSION_MAX_DAYS` | `7`, `30` | Session lifetimes. |
+| `NOVI_SIGN_IN_LOOPBACK_HTTP` | `false` | `true` lets a sign-in provider be reached over plain `http` at a loopback address (a provider on the same machine, for trying and testing). |
+| `NOVI_SYNC_DIR` | `<NOVI_DATA_DIR>/synced` | Where synced sources keep their copies. Several servers must share it. |
+| `NOVI_SYNC_LOOPBACK_HTTP` | `false` | `true` lets a synced source's service be reached at a loopback address, over plain `http` too (a stand-in, for trying and testing). Other private addresses still need `NOVI_ALLOWED_HOSTS`. |
 | `NOVI_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. Logs are JSON lines. |
 | `NOVI_QUERY_TIMEOUT_SECONDS` | `300` | The time limit of one run. |
 | `NOVI_QUERY_MAX_RESULT_MB` | `64` | The size limit of one result. |
@@ -2412,10 +3057,10 @@ proxy in front, new versions, backups, and AWS.
 | A database engine | A driver, and a dialect if it speaks SQL ([Adding a data source engine](extending.md#adding-a-data-source-engine)) | The server's engine registry: one entry in `builtinEngines()`, or `startNovi({ engines })` for a build's own |
 | A function in the expression language | One `SqlFunction`: its definition (arguments, result type, `missing` rule) and each dialect's SQL, or an expansion into other functions | `registerFunction`, or `createFunctions([...])` for a registry of the built-in functions and yours; the built-in set is registered the same way. A dialect without SQL for it does not offer it. Window functions are not supported. |
 | A chart type | A visualization's definition and implementation ([Adding a chart type](extending.md#adding-a-chart-type)) | The visualization registry |
-| A sign-in method | A provider of one of the three shapes (the registry and the password provider exist; the routes that would use a redirect or a per-request provider are planned) | The provider registry |
+| A sign-in method | A provider of one of the three shapes; a redirect kind brings its settings form and four operations ([Adding a sign-in provider](extending.md#adding-a-sign-in-provider)); a per-request shape's routes are planned | The provider registry: one entry in `builtinSignInProviders()` |
 | Work around a query run | A hook | The pipeline's named hooks |
 | An API area | A server module: routes over services | The server's module list |
-| A tool for agents (planned) | A name, schemas, a scope, and a handler | The tool registry |
+| A tool for agents | A name, schemas, a scope, what its results hold, and a handler ([Adding a tool for agents](extending.md#adding-a-tool-for-agents)) | The tool registry: one entry in `builtinTools()`, or `createApp({ tools })` for a build's own |
 | A model provider for the assistant (planned) | How it is connected and how its model is called | The model provider registry |
 
 Registries are objects passed to what needs them; built-in parts use the
@@ -2446,10 +3091,15 @@ packages named in configuration is on the [roadmap](roadmap.md).
 - `server`: route tests through Hono's `app.request` against an in-memory
   PGlite; tables of who may do what, including what must be refused; runs
   through the real pipeline for row policies, nested questions, and cache
-  separation. Several servers on one database are tested on PGlite, with
-  statements held between a server's steps, and on a PostgreSQL server,
-  each with pools of their own; `pnpm several-servers` runs real server
-  processes on one PostgreSQL, stopped, killed, and suspended.
+  separation. Sign-in through providers runs against an OpenID Connect
+  provider of Novi's own (`test/support/oidc-provider.ts`), as strict as a
+  real one and able to misbehave in each way Novi must refuse; the
+  sign-in walkthrough runs the same provider (`oidc-serve.ts`) for a
+  browser.
+  Several servers on one database are tested on PGlite, with statements
+  held between a server's steps, and on a PostgreSQL server, each with
+  pools of their own; `pnpm several-servers` runs real server processes on
+  one PostgreSQL, stopped, killed, and suspended.
 - `viz`: every visualization runs the conformance tests from its own test
   file (it fits and misfits, resolves, keeps and drops settings, and draws
   as Herceg or its renderer accepts); a visualization defined in a test

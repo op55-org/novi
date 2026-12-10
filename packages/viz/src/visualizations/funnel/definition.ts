@@ -1,31 +1,36 @@
-import type { VizColumn } from "../../columns.ts";
-import { isAdditive } from "../../columns.ts";
+import { isAdditive, type VizColumn } from "../../columns.ts";
 import {
   GROUPS,
   type Suitability,
   type VisualizationDefinition,
   type VisualizationImplementation,
 } from "../../contracts.ts";
+import { shopExample } from "../../examples.ts";
 import type { ResultStats } from "../../stats.ts";
 import {
   fit,
   misfit,
-  NEEDS_ADDITIVE,
   NEEDS_NUMBER,
+  ONE_ROW_PER_STEP,
+  onePerPlace,
   shapeOf,
   zeroOrMore,
 } from "../../suitability.ts";
 
-/** How well it fits a result. */
+/**
+ * How well it fits a result. A funnel compares each step with the first
+ * and the one before it, and never adds its steps up, so any measure fits:
+ * unique people at each step as well as a count. Herceg adds up the rows
+ * of one step, which only a measure that adds up may be.
+ */
 function fits(columns: readonly VizColumn[], stats: ResultStats): Suitability {
   const shape = shapeOf(columns, stats);
-  if (shape.measures.length === 0) return misfit(NEEDS_NUMBER);
-  // Each step is written as a share of the first: the measure adds up.
-  const measure = shape.measures.find(isAdditive);
-  if (!measure) return misfit(NEEDS_ADDITIVE);
-  if (!shape.names[0])
-    return misfit("Needs a grouping of steps, such as the stages of a checkout.");
+  const measure = shape.measures.find(isAdditive) ?? shape.measures[0];
+  if (!measure) return misfit(NEEDS_NUMBER);
+  const steps = shape.names[0];
+  if (!steps) return misfit("Needs a grouping of steps, such as the stages of a checkout.");
   if (shape.dimensions.length > 1) return misfit("Needs one grouping: a step per value.");
+  if (!isAdditive(measure) && !onePerPlace(stats, steps)) return misfit(ONE_ROW_PER_STEP);
   if (!zeroOrMore(stats, measure)) return misfit("Needs numbers that are zero or more.");
   return fit(shape.rows <= 8 ? 0.35 : 0.1);
 }
@@ -47,4 +52,5 @@ export const funnel: VisualizationDefinition = {
   suitability: fits,
   load: async () =>
     (await import("./implementation.ts")).implementation as VisualizationImplementation,
+  example: shopExample((shop) => shop.checkoutFunnel(), "Checkout"),
 };

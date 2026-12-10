@@ -6,6 +6,7 @@ import {
   type VisualizationDefinition,
   type VisualizationImplementation,
 } from "../../contracts.ts";
+import { shopExample } from "../../examples.ts";
 import type { ResultStats } from "../../stats.ts";
 import { fit, misfit, shapeOf } from "../../suitability.ts";
 
@@ -35,4 +36,5 @@ export const number: VisualizationDefinition = {
   suitability: (columns, stats) => preferring(fits(columns, stats), ["one-number"], columns, stats),
   load: async () =>
     (await import("./implementation.ts")).implementation as VisualizationImplementation,
+  example: shopExample((shop) => shop.totalRevenue(), "Revenue this year"),
 };

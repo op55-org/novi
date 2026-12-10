@@ -1,0 +1,126 @@
+import { isNoviError } from "@novi/core";
+import { throttledFor } from "./errors.ts";
+import type { WorkingCopy } from "./store.ts";
+import type { PullBatch, PullEnd, SyncedConnection } from "./types.ts";
+
+/**
+ * One pass of a synced source's sync: reads every table the service has
+ * into a working copy, table after table, batch after batch, until every
+ * table is read or the pass has to stop. What it has written stays in the
+ * working copy, so the next pass goes on from the last batch written.
+ *
+ * A pass stops, keeping what it wrote:
+ *
+ * | Why | When |
+ * | --- | --- |
+ * | `time-limit` | Its time is up: checked between batches, so a pass ends within one batch of `until`. |
+ * | `stopped` | Its signal aborted: an administrator stopped it, or its server is stopping. |
+ * | `throttled` | The service asked Novi to wait longer than a sync waits in place (`retryAfterMs`). |
+ *
+ * Any other error ends the pass and is thrown.
+ */
+
+/** Where a pass has got, for the record while it runs. */
+export interface PassProgress {
+  /** The table it is reading, or null between tables. */
+  table: string | null;
+  /** Tables read by this working copy. */
+  tablesRead: number;
+  /** Rows written by this working copy. */
+  rows: number;
+}
+
+export type PassEnd =
+  | { finished: true; tablesRead: number; rows: number }
+  | {
+      finished: false;
+      stoppedBy: "time-limit" | "stopped" | "throttled";
+      /** For `throttled`: how long the service asked to wait, in milliseconds. */
+      retryAfterMs: number | null;
+      /** The table it was reading. */
+      table: string | null;
+      tablesRead: number;
+      rows: number;
+    };
+
+export interface PassOptions {
+  connection: SyncedConnection;
+  copy: WorkingCopy;
+  /** Aborts to stop the pass. */
+  signal: AbortSignal;
+  /** Epoch milliseconds after which no further batch is read. */
+  until: number;
+  /** Told after each batch and table. */
+  progress?: ((progress: PassProgress) => void) | undefined;
+  /** The clock, for tests. */
+  now?: (() => number) | undefined;
+}
+
+/** Reads what the service has into `copy`; see the module comment. */
+export async function runPass(options: PassOptions): Promise<PassEnd> {
+  const { connection, copy, signal } = options;
+  const now = options.now ?? Date.now;
+  let table: string | null = null;
+  const stop = (
+    stoppedBy: "time-limit" | "stopped" | "throttled",
+    retryAfterMs: number | null = null,
+  ): PassEnd => ({
+    finished: false,
+    stoppedBy,
+    retryAfterMs,
+    table,
+    tablesRead: copy.tablesDone,
+    rows: copy.rows,
+  });
+  const report = () => options.progress?.({ table, tablesRead: copy.tablesDone, rows: copy.rows });
+
+  try {
+    const tables = await connection.tables(signal);
+    await copy.keepOnly(tables.map((each) => each.name));
+    for (const declared of tables) {
+      table = declared.name;
+      if (signal.aborted) return stop("stopped");
+      if (now() >= options.until) return stop("time-limit");
+      const start = await copy.start(declared);
+      if (start.done) continue;
+      report();
+      const pull = await connection.pull(declared, {
+        mark: start.mark,
+        resume: start.resume,
+        resumes: start.resumes,
+        signal,
+      });
+      await copy.begin(declared.name, pull.replaces);
+      let ended: PullEnd | null = null;
+      try {
+        for (;;) {
+          const next: IteratorResult<PullBatch, PullEnd> = await pull.batches.next();
+          if (next.done) {
+            ended = next.value;
+            break;
+          }
+          await copy.write(declared.name, next.value);
+          report();
+          if (signal.aborted) return stop("stopped");
+          if (now() >= options.until) return stop("time-limit");
+        }
+      } finally {
+        // A pull left before its end lets go of what it holds.
+        if (ended === null && pull.batches.return) {
+          await pull.batches.return().catch(() => undefined);
+        }
+      }
+      await copy.end(declared.name, ended);
+      report();
+    }
+    table = null;
+    return { finished: true, tablesRead: copy.tablesDone, rows: copy.rows };
+  } catch (error) {
+    const wait = throttledFor(error);
+    if (wait !== null) return stop("throttled", wait);
+    if (signal.aborted && (!isNoviError(error) || error.code === "query-cancelled")) {
+      return stop("stopped");
+    }
+    throw error;
+  }
+}

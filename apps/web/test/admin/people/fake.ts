@@ -26,8 +26,10 @@ import { type Answer, type Call, field, ok, refuse, table } from "../harness.tsx
  * removed, built-in groups cannot be removed, grants, people, and the
  * settings carry a revision that a change must name (any change to a
  * person's groups raises theirs), and a person's access is worked out with the
- * same rules the server uses. Every answer passes the real contracts (the
- * client checks each one).
+ * same rules the server uses. Attributes Okta gives (`given`) are refused
+ * when a change would alter them, and while single sign-on is required
+ * (`ssoRequired`) adding someone makes no invitation and no one-time link is
+ * made. Every answer passes the real contracts (the client checks each one).
  */
 
 export const ME_ID = "01a24000-0000-7000-8000-00000000a001";
@@ -51,6 +53,10 @@ export interface Person {
   lastSignInAt: string | null;
   /** Raised by every change to what an administrator edits, as the server does. */
   revision: number;
+  /** Whether they sign in through Okta. */
+  throughOkta?: boolean;
+  /** The names of the attributes Okta gives them. */
+  given?: string[];
 }
 
 interface Group {
@@ -86,12 +92,15 @@ export class FakePeopleNovi {
       personalOwnerId: null,
       canEdit: true,
       hasChildren: false,
+      audience: { kind: "everyone" },
     },
   ];
   settings: InstanceSettings = { siteName: "Novi", reportTimeZone: "UTC", weekStart: 1 };
   settingsRevision = 0;
   /** One-time links made so far. */
   links = 0;
+  /** Whether single sign-on is required: no invitations and no one-time links. */
+  ssoRequired = false;
   calls: Call[] = [];
   /** Answers the next request to a route instead of the fake, once each. */
   interrupts: { method: string; path: RegExp; answer: () => Answer }[] = [];
@@ -309,6 +318,15 @@ export class FakePeopleNovi {
       createdAt: LAST_WEEK,
       lastSignInAt: person.lastSignInAt,
       canDeactivate: !lastAdmin,
+      identities: person.throughOkta
+        ? [{ providerId: PROVIDER_ID, providerName: "Okta", lastSignInAt: person.lastSignInAt }]
+        : [],
+      providedAttributes: Object.fromEntries(
+        (person.given ?? []).map((name) => [
+          name,
+          { providerId: PROVIDER_ID, providerName: "Okta" },
+        ]),
+      ),
     };
   }
 
@@ -407,6 +425,7 @@ export class FakePeopleNovi {
         manageSettings: true,
       },
       sessionExpiresAt: "2026-12-12T10:00:00.000Z",
+      signIn: { canChangePassword: true, password: true, providers: [], sessionProvider: null },
     };
   }
 
@@ -418,7 +437,30 @@ export class FakePeopleNovi {
       groups: this.summaries(),
       grants: held.grants,
       liftedPolicies: [],
+      overlaps: this.overlaps(),
     };
+  }
+
+  /** As the server counts them: for each group with members, the groups holding all of them, and some. */
+  private overlaps() {
+    const members = new Map<string, Set<string>>();
+    for (const row of this.memberships) {
+      if (row.groupId === ADMIN_GROUP_ID) continue;
+      members.set(row.groupId, (members.get(row.groupId) ?? new Set()).add(row.userId));
+    }
+    return [...members].flatMap(([groupId, mine]) => {
+      const within: string[] = [];
+      const sharing: string[] = [];
+      for (const [other, theirs] of members) {
+        if (other === groupId) continue;
+        const shared = [...mine].filter((userId) => theirs.has(userId)).length;
+        if (shared === mine.size) within.push(other);
+        else if (shared > 0) sharing.push(other);
+      }
+      return within.length + sharing.length > 0
+        ? [{ groupId, within: within.sort(), sharing: sharing.sort() }]
+        : [];
+    });
   }
 
   private explain(sourceId: string, userId: string): Answer {
@@ -529,6 +571,13 @@ export class FakePeopleNovi {
       if (method === "GET" && !user[2]) return ok(this.detail(person));
       if (method === "PATCH") return this.updatePerson(person, body);
       if (method === "POST" && (user[2] === "/invitation" || user[2] === "/password-reset")) {
+        if (this.ssoRequired) {
+          return refuse(
+            409,
+            "conflict",
+            "Single sign-on is required here, so Novi makes no invitation or reset links.",
+          );
+        }
         // Each link its own, naming whose it is, so a test can tell them apart.
         this.links++;
         return ok({
@@ -581,7 +630,10 @@ export class FakePeopleNovi {
       const tops = this.collections.filter(
         (node) => node.parentId === null || !ids.has(node.parentId),
       );
-      return ok({ collections: tops.map((node) => this.withChildren(node)) });
+      return ok({
+        collections: tops.map((node) => this.withChildren(node)),
+        canAddShared: this.collections.some((node) => node.canEdit && !node.personalOwnerId),
+      });
     }
     const children = /^\/api\/v1\/collections\/([^/]+)\/children$/.exec(path);
     if (method === "GET" && children?.[1]) {
@@ -662,10 +714,12 @@ export class FakePeopleNovi {
     }
     return ok({
       user: this.detail(person),
-      invitation: {
-        url: `http://novi.test/auth/invitation#token=${tokenFor(person.id, ++this.links)}`,
-        expiresAt: "2026-12-12T10:00:00.000Z",
-      },
+      invitation: this.ssoRequired
+        ? null
+        : {
+            url: `http://novi.test/auth/invitation#token=${tokenFor(person.id, ++this.links)}`,
+            expiresAt: "2026-12-12T10:00:00.000Z",
+          },
     });
   }
 
@@ -693,6 +747,19 @@ export class FakePeopleNovi {
         );
       if (leavesAdmin && this.isAdmin(person.id) && this.activeAdmins() === 1) {
         return refuse(409, "conflict", `${person.name} is the last active administrator.`);
+      }
+    }
+    if (body.attributes !== undefined) {
+      const after = body.attributes as Person["attributes"];
+      for (const name of person.given ?? []) {
+        if (!(name in person.attributes)) continue;
+        if (JSON.stringify(person.attributes[name]) !== JSON.stringify(after[name])) {
+          return refuse(
+            400,
+            "invalid-request",
+            `Okta gives the attribute ${name}; it changes when they sign in through it, not here.`,
+          );
+        }
       }
     }
     // Checked first, then done whole, as one transaction is.
@@ -811,5 +878,13 @@ export function collection(
   name: string,
   parentId = ROOT_COLLECTION_ID,
 ): CollectionNode {
-  return { id, name, parentId, personalOwnerId: null, canEdit: true, hasChildren: false };
+  return {
+    id,
+    name,
+    parentId,
+    personalOwnerId: null,
+    canEdit: true,
+    hasChildren: false,
+    audience: { kind: "everyone" },
+  };
 }

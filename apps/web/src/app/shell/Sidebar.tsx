@@ -43,11 +43,7 @@ export function Sidebar() {
             />
           ) : (
             <div className="app-nav__section">
-              <h2 className="app-nav__heading">
-                <Link to="/collection/$id" params={{ id: "root" }} data-quiet="">
-                  {t("Collections")}
-                </Link>
-              </h2>
+              <h2 className="app-nav__heading">{t("Collections")}</h2>
               <CollectionTree />
             </div>
           )}

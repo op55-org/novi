@@ -126,6 +126,12 @@ export const resultSetSchema = z.object({
   durationMs: z.number().min(0),
   /** When the result was computed, if it came from the cache (an ISO 8601 instant). */
   cachedAt: z.string().nullable(),
+  /**
+   * For a data source Novi copies from a service and queries in a store of
+   * its own: when the copy the statement read was taken (an ISO 8601
+   * instant). Absent for a database queried where it is.
+   */
+  asOf: z.string().optional(),
 });
 export type ResultSet = z.infer<typeof resultSetSchema>;
 

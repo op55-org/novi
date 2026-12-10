@@ -10,13 +10,11 @@ import {
 } from "@novi/core";
 import { asc, eq, sql } from "drizzle-orm";
 import type { Context } from "hono";
-import { deleteCookie, setCookie } from "hono/cookie";
-import type { Config } from "../config.ts";
 import { renamePersonalCollection } from "../content/personal.ts";
 import { signInProviders, users } from "../db/schema.ts";
 import type { AppEnv, Router } from "../http/router.ts";
 import { audit } from "../services/audit.ts";
-import { readInstanceSettings } from "../services/settings.ts";
+import { readInstanceSettings, readSignInRequired } from "../services/settings.ts";
 import type { Services } from "../services.ts";
 import {
   changePassword,
@@ -26,7 +24,9 @@ import {
   hasUsers,
   type SignedIn,
   signInWithPassword,
+  ssoRequired,
 } from "./accounts.ts";
+import { clearSessionCookie, setSessionCookie } from "./cookies.ts";
 import {
   addMember,
   createGroup,
@@ -47,29 +47,11 @@ import {
   signOutUserEverywhere,
   updateUser,
 } from "./people.ts";
-import { endSession, endUserSessions, sessionCookieName } from "./sessions.ts";
+import { registerProviderRoutes } from "./provider-routes.ts";
+import { endSession, endUserSessions } from "./sessions.ts";
 import { loadUserSubject } from "./subject.ts";
 
 /** Health, setup, sign-in, the signed-in person, people, and groups. */
-
-function setSessionCookie(c: Context<AppEnv>, services: Services, signedIn: SignedIn): void {
-  const secure = services.config.site.secure;
-  const remainingMs = signedIn.session.expiresAt.getTime() - services.clock.now().getTime();
-  setCookie(c, sessionCookieName(secure), signedIn.token, {
-    path: "/",
-    httpOnly: true,
-    sameSite: "Lax",
-    secure,
-    maxAge: Math.max(0, Math.floor(remainingMs / 1000)),
-  });
-}
-
-function clearSessionCookie(c: Context<AppEnv>, config: Config): void {
-  deleteCookie(c, sessionCookieName(config.site.secure), {
-    path: "/",
-    secure: config.site.secure,
-  });
-}
 
 /** The answer of a route that just signed someone in. */
 async function signedInMe(services: Services, c: Context<AppEnv>, signedIn: SignedIn) {
@@ -80,14 +62,18 @@ async function signedInMe(services: Services, c: Context<AppEnv>, signedIn: Sign
 }
 
 async function signInMethods(services: Services): Promise<SignInMethod[]> {
-  const methods: SignInMethod[] = services.signIn
-    .list()
-    .filter((provider) => provider.shape === "credentials")
-    .map((provider) => ({
-      id: provider.id,
-      name: provider.displayName,
-      shape: "credentials" as const,
-    }));
+  // While single sign-on is required, the sign-in page offers only providers.
+  const required = await readSignInRequired(services.db);
+  const methods: SignInMethod[] = required
+    ? []
+    : services.signIn
+        .list()
+        .filter((provider) => provider.shape === "credentials")
+        .map((provider) => ({
+          id: provider.id,
+          name: provider.displayName,
+          shape: "credentials" as const,
+        }));
   const configured = await services.db
     .select({ id: signInProviders.id, type: signInProviders.type, name: signInProviders.name })
     .from(signInProviders)
@@ -196,8 +182,10 @@ export function registerIdentityRoutes(router: Router, services: Services): void
 
   router.publicRoute(authRoutes.inspectLink, async ({ body }) => {
     const link = await findPersonLink(services, body.token);
+    if (link.kind !== "recovery" && (await readSignInRequired(services.db))) throw ssoRequired();
     return {
-      kind: link.kind,
+      // A recovery link is a reset to the person who opens it.
+      kind: link.kind === "recovery" ? ("password-reset" as const) : link.kind,
       email: link.email,
       name: link.name,
       expiresAt: link.expiresAt.toISOString(),
@@ -264,6 +252,10 @@ export function registerIdentityRoutes(router: Router, services: Services): void
     await signOutUserEverywhere(services, actor, params.id);
     return { ok: true as const };
   });
+
+  // -- Sign-in providers --------------------------------------------------------
+
+  registerProviderRoutes(router, services);
 
   // -- Groups (administrators) ------------------------------------------------
 

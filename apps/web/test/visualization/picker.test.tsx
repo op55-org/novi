@@ -2,7 +2,10 @@ import * as fixtures from "@novi/viz/fixtures";
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { VisualizationPicker } from "../../src/features/visualization/index.ts";
+import {
+  VisualizationPicker,
+  VisualizationPickerButton,
+} from "../../src/features/visualization/index.ts";
 import { en } from "../../src/i18n/en.ts";
 import { setLocale } from "../../src/i18n/index.ts";
 import { renderWithRegistry } from "./harness.tsx";
@@ -110,5 +113,27 @@ describe("the visualization picker", () => {
       const reason = document.getElementById(pie.getAttribute("aria-describedby") ?? "");
       expect(reason?.textContent).toBe("Passt nicht: Braucht eine Gruppierung nach Namen.");
     });
+  });
+});
+
+describe("the button that opens the picker", () => {
+  it("shows the type's own name and icon, and says it is the chart type", () => {
+    renderWithRegistry(<VisualizationPickerButton value="bar" result={byMonth} />);
+    const button = screen.getByRole("button", { name: "Chart type: Bar" });
+    expect(button.textContent).toBe("Bar");
+    expect(button.querySelector("svg")).not.toBeNull();
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("shows what Automatic draws now, and that it is automatic", () => {
+    renderWithRegistry(<VisualizationPickerButton value="auto" result={byMonth} pressed />);
+    const button = screen.getByRole("button", { name: "Chart type: Automatic, Line" });
+    expect(button.textContent).toBe("Line");
+    expect(button.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("says Automatic before there is a result to choose for", () => {
+    renderWithRegistry(<VisualizationPickerButton value="auto" result={undefined} />);
+    expect(screen.getByRole("button", { name: "Chart type: Automatic" })).toBeTruthy();
   });
 });

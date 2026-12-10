@@ -148,7 +148,7 @@ describe("a stack's period alone between periods with no rows", () => {
     const read = readDrawing(render(drawing, shown));
     const plot = read.plots[0];
     if (!plot) throw new Error("no plot");
-    const march = read.labels.find((label) => label.text === "Mar")?.x ?? Number.NaN;
+    const march = read.labels.find((label) => label.text === "Mar 2026")?.x ?? Number.NaN;
     const marks = read.runs.filter((run) => run.points.every(([x]) => Math.abs(x - march) < 1));
     // One for each layer: A's top at 30, B's at 70.
     expect(marks).toHaveLength(2);
@@ -241,5 +241,61 @@ describe("a stack of values of both signs", () => {
       [-35, -10],
       [-30, 0],
     ]);
+  });
+});
+
+describe("an area's period alone between periods with no rows", () => {
+  const MONTH = { name: "month", baseType: "datetime", unit: "month" } as const;
+  const COUNT = {
+    name: "count",
+    baseType: "integer",
+    kind: "aggregation",
+    additive: true,
+  } as const;
+  const months = fixtures.periods({ year: 2026, month: 1 }, 5, "month");
+  const result = () =>
+    fixtures.makeResult(
+      [MONTH, COUNT],
+      [0, 2, 4].map((index) => [months[index] ?? 0, 10 + index]),
+    );
+  /** The centers of the round markers Herceg draws as arcs: "M52 101.9a3 3 0 1 1 6 0…". */
+  const markers = (svg: string) =>
+    [...svg.matchAll(/M(-?[\d.]+) (-?[\d.]+)a(\d+(?:\.\d+)?) \3 0 1 1 /g)].map((match) => ({
+      x: Number(match[1]) + Number(match[3]),
+      r: Number(match[3]),
+    }));
+
+  it("is a dot, as each value is, where dots are drawn", async () => {
+    const shown = result();
+    const drawn = await draw("area", shown);
+    expect(drawn.settings).toMatchObject({ markers: true });
+    const svg = render(drawn.drawing, shown);
+    const march =
+      readDrawing(svg).labels.find((label) => label.text === "Mar 2026")?.x ?? Number.NaN;
+    const dots = markers(svg);
+    expect(dots).toHaveLength(3);
+    expect(dots.filter((dot) => Math.abs(dot.x - march) < 1 && dot.r >= 3)).toHaveLength(1);
+  });
+
+  it("draws no dots on areas of several series unless asked: their edges show each value", async () => {
+    const shown = teams([
+      [1, "A", 10],
+      [1, "B", 20],
+      [2, "A", 30],
+      [2, "B", 40],
+      [3, "A", 10],
+      [3, "B", 20],
+    ]);
+    const automatic = await draw("area", shown);
+    expect(automatic.settings).toMatchObject({ stack: "stacked", markers: false });
+    expect(markers(render(automatic.drawing, shown))).toEqual([]);
+    const asked = await draw("area", shown, { markers: true });
+    expect(markers(render(asked.drawing, shown))).toHaveLength(6);
+  });
+
+  it("draws no dots where they are turned off", async () => {
+    const shown = result();
+    const drawn = await draw("area", shown, { markers: false });
+    expect(markers(render(drawn.drawing, shown))).toEqual([]);
   });
 });

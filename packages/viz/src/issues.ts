@@ -23,8 +23,10 @@ import { type Translate, wordsOf } from "./words.ts";
  * | `finite` | A finite number or none: a measure, where none is a gap (a line's break, a bar's empty place). |
  * | `zero-or-more` | A finite number of zero or more: a part of a whole, a size, a weight. |
  * | `positive` | A finite number above zero: a flow's width. |
+ * | `latitude` | A finite number from −90 to 90: where a place is north or south. |
+ * | `longitude` | A finite number from −180 to 180: where a place is east or west. |
  */
-export type Need = "value" | "finite" | "zero-or-more" | "positive";
+export type Need = "value" | "finite" | "zero-or-more" | "positive" | "latitude" | "longitude";
 
 /** A column a drawing places, and what it needs of each row's value. */
 export interface Needed {
@@ -38,6 +40,8 @@ export function unmet(value: number, need: Need): DrawingIssueReason | undefined
   if (!Number.isFinite(value)) return "infinite";
   if (need === "zero-or-more" && value < 0) return "negative";
   if (need === "positive" && value <= 0) return "not-positive";
+  if (need === "latitude" && Math.abs(value) > 90) return "no-place";
+  if (need === "longitude" && Math.abs(value) > 180) return "no-place";
   return undefined;
 }
 
@@ -51,6 +55,7 @@ export const ISSUE_MESSAGES: Readonly<Record<DrawingIssueReason, string>> = {
   infinite: "{count} rows have an infinite {column} and are not shown.",
   negative: "{count} rows have a negative {column} and are not shown.",
   "not-positive": "{count} rows have a {column} of zero or less and are not shown.",
+  "no-place": "{count} rows have a {column} that no place has and are not shown.",
   repeated: "{count} rows have the same {place} as a later row; the later one is shown.",
   cycle: "{count} rows flow back to where they came from and are not shown.",
   "outside-range":
@@ -222,23 +227,6 @@ export function rowsOf(
   fields: readonly string[],
 ): HercegTable {
   return table(columnsOf(source, rows, fields), { origin: source });
-}
-
-/**
- * Every row of a table, as a table of `fields` derived from it with one
- * more category column, `name`, holding `value` in each row: a series of
- * one, for a mark that takes a color and a name by its series only.
- * `name` must not be one of `fields`.
- */
-export function asOneSeries(
-  source: HercegTable,
-  fields: readonly string[],
-  name: string,
-  value: string,
-): HercegTable {
-  const rows = Array.from({ length: source.length }, (_, row) => row);
-  const series = encodedCategory(new Int32Array(source.length), [value]);
-  return table({ ...columnsOf(source, rows, fields), [name]: series }, { origin: source });
 }
 
 /** The columns `fields` of some rows of a table, in the order given (see `rowsOf`). */

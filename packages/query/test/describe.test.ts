@@ -288,7 +288,7 @@ group("sentence", () => {
           { filters: [call(">", [col("count"), lit(1000)])] },
         ),
       ),
-    ).toBe("Count from Orders by Status , then where Count is more than 1,000");
+    ).toBe("Count from Orders by Status , keeping rows where Count is more than 1,000");
   });
 
   it("writes filters in words", () => {

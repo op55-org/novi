@@ -111,9 +111,34 @@
   font-weight: 650;
 }
 
-/* Quiet prompts where another part may go. */
-.question-sentence__prompt {
+/* Quiet prompts where another part may go, and Add at the end. */
+.question-sentence__prompt,
+.question-sentence__add {
   font-weight: 400;
+}
+
+/*
+ * At a phone's width and at 200% zoom (QuestionSentence's COMPACT_SENTENCE),
+ * a sentence longer than three lines shows them, fading out, with Show all
+ * under it beside Add.
+ */
+.question-sentence__fold[data-folded] .ui-sentence {
+  max-height: 3lh;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 0.75lh), transparent);
+}
+
+.question-sentence__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+.question-sentence__row .ui-phrase-add {
+  top: 0;
+  margin: 0;
 }
 
 .question-sentence__prompt:not(:has(> span)) {
@@ -204,7 +229,7 @@
   color: var(--ink);
 }
 
-.question-problems :where(li[data-severity="warning"]) {
+.question-problems li[data-severity="warning"] {
   background: var(--mimosa-wash);
 }
 
@@ -239,6 +264,187 @@
 
 .question-limit__custom > :first-child {
   flex: 1;
+}
+
+/* -- Data from another table, columns of one's own, columns to show ------------------- */
+
+/* Editors with two columns side by side or a formula take the popover's widest. */
+.ui-phrase__editor:has(.question-join, .question-formula, .question-fields) {
+  width: 420px;
+}
+
+.question-data__state {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 0;
+  padding: 0 var(--space-2);
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
+.question-join {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.question-join__pairs {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.question-join__pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.question-join__pairs > .ui-button {
+  justify-self: start;
+}
+
+/* Said once, where a join may repeat rows: a tint and a line of words. */
+.question-join__repeats {
+  margin: 0;
+  padding: var(--space-2);
+  background: var(--mimosa-wash);
+  border-radius: var(--radius-control);
+  color: var(--ink);
+}
+
+.question-formula-form {
+  display: grid;
+  gap: var(--space-3);
+}
+
+/* The field is a text area over a mirror of its text, where problems are marked in place. */
+.question-formula__box {
+  position: relative;
+}
+
+.question-formula__mirror,
+.question-formula__input {
+  min-height: 64px;
+  padding: var(--space-2);
+  font: var(--text-code);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+}
+
+.question-formula__mirror {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  color: transparent;
+  pointer-events: none;
+}
+
+.question-formula__input {
+  position: relative;
+  display: block;
+  width: 100%;
+  max-height: 200px;
+  resize: vertical;
+  background: transparent;
+  border-color: var(--line);
+  color: var(--ink);
+}
+
+.question-formula__input:focus-visible {
+  border-color: var(--ink-3);
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.question-formula__box:has(.question-formula__input:not(:focus)) .question-formula__mirror {
+  background: var(--stone-1);
+}
+
+/* A problem's place: a wavy danger line, so it is not color alone. */
+.question-formula__mark {
+  background: transparent;
+  color: transparent;
+  text-decoration-line: underline;
+  text-decoration-style: wavy;
+  text-decoration-color: var(--danger);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+
+.question-formula__mark--gap {
+  display: inline-block;
+  width: 1ch;
+  height: 1lh;
+  vertical-align: top;
+  border-bottom: 2px dotted var(--danger);
+}
+
+.question-formula__list {
+  max-height: 220px;
+  margin-top: var(--space-1);
+  padding: var(--space-1);
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+
+.question-formula__list[hidden] {
+  display: none;
+}
+
+.question-formula__type {
+  margin: calc(var(--space-2) * -1) 0 0;
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
+.question-formula .question-problems {
+  margin: var(--space-2) 0 0;
+}
+
+.question-problems__code {
+  font: var(--text-code);
+}
+
+.question-fields {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.question-fields__list {
+  display: grid;
+  max-height: min(360px, calc(var(--radix-popover-content-available-height, 480px) - 120px));
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.question-fields__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: 32px;
+}
+
+.question-fields__moves {
+  display: flex;
+  flex: none;
+}
+
+.question-fields__actions {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
 }
 
 /* -- Filters ------------------------------------------------------------------------ */

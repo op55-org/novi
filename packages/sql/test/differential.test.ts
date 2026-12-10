@@ -177,7 +177,11 @@ describe("describe() against the engines", () => {
           weekStart: 0,
         });
         expect(compiled.columns).toEqual(columns);
-        const raw = await engine.raw(compiled.request.text, compiled.request.params);
+        const raw = await engine.raw(
+          compiled.request.text,
+          compiled.request.params,
+          compiled.request.kinds,
+        );
         for (const row of raw) expect(row).toHaveLength(columns.length);
         const rows = tidy(
           await run(engine, compiled.request, compiled.decoding, {

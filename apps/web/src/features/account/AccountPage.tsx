@@ -1,5 +1,5 @@
 import "./account.css";
-import { isNoviError, meRoutes } from "@novi/core";
+import { isNoviError, type Me, meRoutes } from "@novi/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { LogOut } from "lucide-react";
 import { type FormEvent, useState } from "react";
@@ -9,7 +9,7 @@ import { Page } from "../../app/shell/Page.tsx";
 import { themeOptions } from "../../app/shell/UserMenu.tsx";
 import { type ThemePreference, useThemePreference } from "../../app/theme.ts";
 import { formatDateTime } from "../../i18n/format.ts";
-import { t } from "../../i18n/index.ts";
+import { locale, t } from "../../i18n/index.ts";
 import {
   Badge,
   Button,
@@ -24,10 +24,12 @@ import {
   useToast,
 } from "../../ui/index.ts";
 import { rememberMe, useSignOut } from "../auth/session.ts";
+import { Tokens } from "./Tokens.tsx";
 
 /**
- * The signed-in person's own settings: who they are and their name, their
- * password, the theme, and their sessions. Each group is told apart by the
+ * The signed-in person's own settings: who they are, how they sign in, and
+ * their name; their password, where they have one of their own; the theme;
+ * their sessions; and their tokens for agents. Each group is told apart by the
  * space around it; its labels and buttons say what it is.
  */
 export function AccountPage() {
@@ -51,6 +53,12 @@ export function AccountPage() {
                 </Badge>
               ))}
             </dd>
+            {signInWays(me) ? (
+              <>
+                <dt>{t("Signs in with")}</dt>
+                <dd>{signInWays(me)}</dd>
+              </>
+            ) : null}
             {me.user.lastSignInAt ? (
               <>
                 <dt>{t("Last signed in")}</dt>
@@ -60,18 +68,34 @@ export function AccountPage() {
           </dl>
           <NameForm />
         </section>
-        <section className="account__group" aria-label={t("Password")}>
-          <PasswordForm />
-        </section>
+        {me.signIn.canChangePassword ? (
+          <section className="account__group" aria-label={t("Password")}>
+            <PasswordForm />
+          </section>
+        ) : null}
         <section className="account__group" aria-label={t("Theme")}>
           <ThemeChoice />
         </section>
         <section className="account__group" aria-label={t("Sessions")}>
           <Sessions />
         </section>
+        <Tokens />
       </div>
     </Page>
   );
+}
+
+/**
+ * How the person signs in: their password, if they have one they may use,
+ * and their providers; null for neither (they came in by a recovery link).
+ */
+function signInWays(me: Me): string | null {
+  const ways = [
+    ...(me.signIn.password ? [t("Password")] : []),
+    ...me.signIn.providers.map((provider) => provider.name),
+  ];
+  if (ways.length === 0) return null;
+  return new Intl.ListFormat(locale(), { type: "conjunction" }).format(ways);
 }
 
 function NameForm() {
@@ -237,6 +261,7 @@ function ThemeChoice() {
 }
 
 function Sessions() {
+  const me = useMe();
   const signOut = useSignOut();
   const toast = useToast();
   const [confirming, setConfirming] = useState(false);
@@ -268,9 +293,15 @@ function Sessions() {
         onOpenChange={setConfirming}
         tone="danger"
         title={t("Sign out everywhere?")}
-        description={t(
-          "Every session of yours ends, on every device and browser, this one included. You will need your password to sign in again.",
-        )}
+        description={
+          me.signIn.password
+            ? t(
+                "Every session of yours ends, on every device and browser, this one included. You will need your password to sign in again.",
+              )
+            : t(
+                "Every session of yours in Novi ends, on every device and browser, this one included.",
+              )
+        }
         confirmLabel={t("Sign out everywhere")}
         onConfirm={() => signOut({ everywhere: true })}
       />

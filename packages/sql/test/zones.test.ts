@@ -1,19 +1,22 @@
-import type { ColumnInfo, Expr, RelationInfo, StructuredQuery, TimeUnit } from "@novi/core";
+import type { ColumnInfo, Expr, RelationInfo, Stage, StructuredQuery, TimeUnit } from "@novi/core";
 import {
   addUnits,
   bucketEnd,
   bucketIsSpan,
   call,
   col,
+  formatDay,
   formatLocal,
   lit,
   metadataFrom,
   parseTime,
+  resolveDateRange,
   startOf,
+  zonedParts,
 } from "@novi/core";
-import { drills, resolve } from "@novi/query";
+import { drills, resolve, resolveRelativeTimes } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { compile } from "../src/index.ts";
+import { compile, tryCompile } from "../src/index.ts";
 import { type Engine, openEngines, run, type Value } from "./engines.ts";
 import { DATASOURCE, type EngineId, relations, SCHEMAS } from "./fixtures.ts";
 import { between, mulberry32, pick } from "./random.ts";
@@ -123,6 +126,39 @@ const SPLIT_INSTANTS = [
   ),
 ].sort((a, b) => a - b);
 
+/**
+ * Changes that skip a bucket's first reading, and the units whose bucket
+ * holding the change starts at it (R3): Chatham's 03:00 hour lies 15
+ * minutes into the change from 02:45 to 03:45, Goose Bay's 02:00 hour 119
+ * minutes into the change from 00:01 to 02:01 in 1988, and Toronto's day
+ * and week of 31 March 1919 30 minutes into the change from 23:30 to 00:30;
+ * Kathmandu's year, quarter, month, and day of 1986 start with the change
+ * from 00:00 to 00:15. The zone database has no month, quarter, or year
+ * whose first reading lies part of the way into a change.
+ */
+const SKIPS: { zone: string; change: number; except: ReadonlySet<EngineId> }[] = [
+  { zone: CHATHAM, change: Date.parse("2026-09-26T14:00:00Z"), except: new Set() },
+  // ClickHouse reads this change, a minute past midnight like St John's of
+  // 2009, by its own clock: a minute early (`OWN_CLOCK`).
+  {
+    zone: "America/Goose_Bay",
+    change: Date.parse("1988-04-03T04:01:00Z"),
+    except: new Set(["clickhouse"]),
+  },
+  // Before 1970, which MySQL and MariaDB convert in a named zone; and a
+  // change across midnight, which ClickHouse reads by its own clock.
+  {
+    zone: "America/Toronto",
+    change: Date.parse("1919-03-31T04:30:00Z"),
+    except: new Set(["mariadb", "mysql", "clickhouse"]),
+  },
+  { zone: "Asia/Kathmandu", change: Date.parse("1985-12-31T18:30:00Z"), except: new Set() },
+];
+/** The change itself, and ten minutes either side of it. */
+const SKIP_INSTANTS = SKIPS.flatMap(({ change }) =>
+  [-10, 0, 10].map((minutes) => change + minutes * 60_000),
+);
+
 const iso = (epoch: number) => new Date(epoch).toISOString();
 const instant = (epoch: number) => lit(iso(epoch), "datetime");
 
@@ -194,13 +230,25 @@ beforeAll(async () => {
       ],
       SPLIT_INSTANTS.map((at, index) => [index + 1, iso(at)]),
     );
+    await engine.create(
+      "skips",
+      [
+        ["id", types.id],
+        ["at", types.at],
+      ],
+      // Missing where the engine cannot hold the instant (`except`).
+      SKIP_INSTANTS.map((at, index) => [
+        index + 1,
+        SKIPS[Math.floor(index / 3)]?.except.has(engine.id) ? null : iso(at),
+      ]),
+    );
   }
 });
 afterAll(async () => {
   for (const engine of engines) await engine.close();
 });
 
-type Table = "walls" | "moments" | "splits";
+type Table = "walls" | "moments" | "splits" | "skips" | "edgeat" | "edgewest" | "edgeeast";
 
 const metadataOn = (engine: EngineId) =>
   metadataFrom([
@@ -208,6 +256,10 @@ const metadataOn = (engine: EngineId) =>
     relation(engine, "walls", "wall"),
     relation(engine, "moments", "at"),
     relation(engine, "splits", "at"),
+    relation(engine, "skips", "at"),
+    relation(engine, "edgeat", "at"),
+    relation(engine, "edgewest", "wall"),
+    relation(engine, "edgeeast", "wall"),
   ]);
 
 /** Each engine's rows of a stage on `table`, with the wall clock on `zone` and the report on `report`. */
@@ -236,6 +288,26 @@ async function rowsOn(
   return run(engine, compiled.request, compiled.decoding, settings);
 }
 
+/** Why `engine` refuses a stage on `table` before it runs, or nothing when it compiles. */
+function refusedOn(
+  engine: Engine,
+  table: Table,
+  stage: StructuredQuery["stages"][number],
+  zone: string,
+): string[] {
+  const query: StructuredQuery = {
+    type: "structured",
+    version: 1,
+    datasourceId: DATASOURCE,
+    source: { type: "table", schema: SCHEMAS[engine.id], table },
+    stages: [stage],
+  };
+  const resolved = resolve(query, metadataOn(engine.id));
+  const settings = { reportTimeZone: zone, sourceTimeZone: zone, weekStart: 1 as const };
+  const result = tryCompile(resolved, engine.dialect, settings);
+  return result.ok ? [] : result.diagnostics.map((diagnostic) => diagnostic.message);
+}
+
 /** The same rows from every engine, numbers as numbers. Engines in `except` are not asked. */
 async function everywhere(
   table: Table,
@@ -258,8 +330,6 @@ async function everywhere(
 
 const byId = { fields: [col("id")], orderBy: [{ by: col("id"), direction: "asc" as const }] };
 
-/** Engines whose dialect names no fence (`Dialect.fence`). */
-const NO_FENCE: ReadonlySet<EngineId> = new Set(["redshift"]);
 const unchanged = (expr: Expr) => call("time-add", [expr, lit(0)], { unit: "minute" });
 
 describe("wall-clock readings in zones whose changes are not an hour (R2)", () => {
@@ -420,21 +490,32 @@ describe("time arithmetic in zones whose changes are not an hour", () => {
         );
       // A chain a statement, each move computed once in a subquery of its
       // own (`share.ts`) that the dialect's fence keeps apart, so no chain is
-      // too large to run. Redshift names no fence, and its stand-in's planner
-      // merges the subqueries back: it is asked chains of up to four moves.
+      // too large to run. Where the planner merges the subqueries back
+      // (`Dialect.mergesSubqueries`), a chain of three moves answers, and a
+      // longer one answers or is refused before it runs, in the person's words.
       for (const chain of chains) {
         const some = [chain];
-        const rows = await everywhere(
-          "moments",
-          {
-            custom: some.map((chain) => ({ name: chain.name, expr: expr(chain.steps) })),
-            fields: [col("id")],
-            orderBy: [{ by: col("id"), direction: "asc" }],
-          },
-          zone,
-          zone,
-          { except: chain.steps.length > 4 ? NO_FENCE : undefined },
-        );
+        const stage = {
+          custom: some.map((chain) => ({ name: chain.name, expr: expr(chain.steps) })),
+          fields: [col("id")],
+          orderBy: [{ by: col("id"), direction: "asc" as const }],
+        };
+        const refusing = new Set<EngineId>();
+        for (const engine of engines) {
+          const refused = refusedOn(engine, "moments", stage, zone);
+          if (refused.length === 0) continue;
+          refusing.add(engine.id);
+          expect({ engine: engine.id, steps: chain.steps.length, refused }).toEqual({
+            engine: engine.id,
+            steps: expect.toSatisfy(
+              (steps: number) => steps > 3 && engine.dialect.mergesSubqueries === true,
+            ),
+            refused: [
+              `This question's formulas build on each other too deeply for ${engine.dialect.displayName} to compute. Use fewer steps in one formula, or compute part of it in a custom column of a step before.`,
+            ],
+          });
+        }
+        const rows = await everywhere("moments", stage, zone, zone, { except: refusing });
         for (const [index, row] of rows.entries()) {
           const at = MOMENTS[index] as number;
           const differ = some.flatMap((chain, column) => {
@@ -717,6 +798,244 @@ describe("times near the ends of the range a server converts", () => {
       }
     }
   });
+
+  /** Instants stored as instants: a `DATETIME` on MySQL and MariaDB, whose `TIMESTAMP` ends in 2038. */
+  const instantType = (engine: EngineId) =>
+    engine === "mariadb" || engine === "mysql" ? TYPES[engine].wall : TYPES[engine].at;
+  const REPORTS = ["Europe/Berlin", NY, "Asia/Tokyo", "Pacific/Honolulu"];
+
+  /** The rows of a stage on `table`, its times read on `source`'s clock and reported on `report`'s. */
+  const edgeRows = async (
+    engine: Engine,
+    table: "edgeat" | "edgewest" | "edgeeast",
+    stage: Stage,
+    source: string,
+    report: string,
+  ) =>
+    (
+      await rowsOn(
+        engine,
+        table,
+        {
+          type: "structured",
+          version: 1,
+          datasourceId: DATASOURCE,
+          source: { type: "table", schema: SCHEMAS[engine.id], table },
+          stages: [stage],
+        },
+        source,
+        report,
+      )
+    ).map((row) => row.map((value) => (value === null ? null : Number(value))));
+
+  /**
+   * Days near the ends filtered, clicked, and joined on, against core's
+   * days with the times the engine does not convert missing: the column
+   * `column` of `table` holds `instants` (as instants, or as readings of
+   * `source`'s clock).
+   */
+  async function daysHold(
+    engine: Engine,
+    table: "edgeat" | "edgewest" | "edgeeast",
+    column: string,
+    instants: number[],
+    source: string,
+    report: string,
+  ): Promise<void> {
+    const range = RANGES[engine.id] ?? [-Infinity, Infinity];
+    const day = call("time-bucket", [col(column)], { unit: "day" });
+    const shown = instants.map((at) =>
+      at >= (range[0] as number) && at <= (range[1] as number)
+        ? startOf(at, "day", report, 1)
+        : null,
+    );
+    const ids = (holds: (bucket: number) => boolean) =>
+      shown.flatMap((bucket, index) => (bucket !== null && holds(bucket) ? [[index + 1]] : []));
+    const days = [...new Set(instants.map((at) => startOf(at, "day", report, 1)))];
+    for (const start of days) {
+      const context = { engine: engine.id, table, source, report, day: iso(start) };
+      for (const [op, constant, holds] of [
+        ["=", instant(start), (bucket: number) => bucket === start],
+        [">=", instant(start), (bucket: number) => bucket >= start],
+        ["<", instant(start), (bucket: number) => bucket < start],
+        ["=", lit(formatDay(start, report), "date"), (bucket: number) => bucket === start],
+      ] as const) {
+        const rows = await edgeRows(
+          engine,
+          table,
+          { ...byId, filters: [call(op, [day, constant])] },
+          source,
+          report,
+        );
+        expect({ ...context, op, constant, rows }).toEqual({
+          ...context,
+          op,
+          constant,
+          rows: ids(holds),
+        });
+      }
+      // A click on the day's bar, and the rows behind it.
+      const summary: StructuredQuery = {
+        type: "structured",
+        version: 1,
+        datasourceId: DATASOURCE,
+        source: { type: "table", schema: SCHEMAS[engine.id], table },
+        stages: [
+          {
+            breakouts: [{ name: "b", expr: day }],
+            aggregations: [{ name: "count", expr: call("count", []) }],
+          },
+        ],
+      };
+      const behind = drills(
+        summary,
+        [{ column: "b", from: start, to: bucketEnd(start, "day", report) }],
+        metadataOn(engine.id),
+        { timeZone: report },
+      ).find((drill) => drill.kind === "underlying")?.query as StructuredQuery;
+      const clicked = await edgeRows(
+        engine,
+        table,
+        { ...(behind.stages[0] as Stage), ...byId },
+        source,
+        report,
+      );
+      expect({ ...context, clicked }).toEqual({
+        ...context,
+        clicked: ids((bucket) => bucket === start),
+      });
+    }
+    // Each row joined to the rows of its day: never through a missing day.
+    const joined = await edgeRows(
+      engine,
+      table,
+      {
+        joins: [
+          {
+            alias: "o",
+            source: { type: "table", schema: SCHEMAS[engine.id], table },
+            strategy: "inner",
+            on: call("=", [
+              day,
+              call("time-bucket", [{ type: "column", name: column, join: "o" }], {
+                unit: "day",
+              }),
+            ]),
+          },
+        ],
+        fields: [col("id"), { type: "column", name: "id", join: "o" }],
+        orderBy: [
+          { by: col("id"), direction: "asc" },
+          { by: { type: "column", name: "id", join: "o" }, direction: "asc" },
+        ],
+      },
+      source,
+      report,
+    );
+    expect({ engine: engine.id, table, source, report, joined }).toEqual({
+      engine: engine.id,
+      table,
+      source,
+      report,
+      joined: shown.flatMap((bucket, index) =>
+        bucket === null
+          ? []
+          : shown.flatMap((other, o) => (other === bucket ? [[index + 1, o + 1]] : [])),
+      ),
+    });
+  }
+
+  it("filter, drill to, and join on days near each end exactly as they show them, east and west of UTC", async () => {
+    for (const engine of engines) {
+      const [first, last] = ends(engine.id);
+      const instants = [first, last].flatMap((end) => AROUND.map((step) => end + step));
+      await engine.create(
+        "edgeat",
+        [
+          ["id", TYPES[engine.id].id],
+          ["at", instantType(engine.id)],
+        ],
+        instants.map((at, index) => [index + 1, iso(at)]),
+      );
+      for (const report of REPORTS) await daysHold(engine, "edgeat", "at", instants, "UTC", report);
+      // Wall-clock times of a zone west and one east of UTC, read in the other.
+      for (const [table, source, report] of [
+        ["edgewest", NY, "Europe/Berlin"],
+        ["edgeeast", "Asia/Tokyo", "Pacific/Honolulu"],
+      ] as const) {
+        await engine.create(
+          table,
+          [
+            ["id", TYPES[engine.id].id],
+            ["wall", TYPES[engine.id].wall],
+          ],
+          instants.map((at, index) => [index + 1, formatLocal(at, source).replace("T", " ")]),
+        );
+        await daysHold(engine, table, "wall", instants, source, report);
+      }
+    }
+  }, 300_000);
+
+  it("select by a bucket the rows whose bucket the engine shows as it, for generated times, zones, and units", async () => {
+    const seed = 20261207;
+    const random = mulberry32(seed);
+    for (const engine of engines) {
+      const [first, last] = ends(engine.id);
+      // Times anywhere from 1960 to 2050, and within two days of each end.
+      const instants = Array.from({ length: 40 }, () =>
+        random() < 0.5
+          ? Date.parse("1960-01-01T00:00:00Z") + Math.floor(random() * 90 * 365.25 * 86_400_000)
+          : pick(random, [first, last]) + Math.floor((random() - 0.5) * 4 * 86_400_000),
+      );
+      await engine.create(
+        "generated",
+        [
+          ["id", TYPES[engine.id].id],
+          ["at", instantType(engine.id)],
+        ],
+        instants.map((at, index) => [index + 1, iso(at)]),
+      );
+      for (let round = 0; round < 4; round++) {
+        const report = pick(random, [...REPORTS, CHATHAM, ST_JOHNS, "UTC"]);
+        const unit = pick(random, ["hour", "day", "week", "month", "year"] as const);
+        const bucket = call("time-bucket", [col("at")], { unit });
+        const stage = (extra: Partial<Stage>): StructuredQuery => ({
+          type: "structured",
+          version: 1,
+          datasourceId: DATASOURCE,
+          source: { type: "table", schema: SCHEMAS[engine.id], table: "generated" },
+          stages: [{ ...byId, ...extra }],
+        });
+        const ask = async (query: StructuredQuery) => {
+          const metadata = metadataFrom([relation(engine.id, "generated", "at")]);
+          const resolved = resolve(query, metadata);
+          expect(resolved.diagnostics).toEqual([]);
+          const settings = { reportTimeZone: report, sourceTimeZone: "UTC", weekStart: 1 as const };
+          const compiled = compile(resolved, engine.dialect, settings);
+          return (await run(engine, compiled.request, compiled.decoding, settings)).map((row) =>
+            row.map((value) => (value === null ? null : Number(value))),
+          );
+        };
+        const shown = await ask(
+          stage({
+            custom: [{ name: "b", expr: bucket }],
+            fields: [col("id"), { type: "custom", name: "b" }],
+          }),
+        );
+        const values = [...new Set(shown.map((row) => row[1]).filter((v) => v !== null))];
+        for (const value of values.slice(0, 6)) {
+          const context = { seed, engine: engine.id, report, unit, value: iso(value as number) };
+          const selected = await ask(
+            stage({ filters: [call("=", [bucket, instant(value as number)])] }),
+          );
+          expect({ ...context, selected }).toEqual({
+            ...context,
+            selected: shown.filter((row) => row[1] === value).map((row) => [row[0]]),
+          });
+        }
+      }
+    }
+  }, 300_000);
 });
 
 describe("time buckets a change of the clock splits, or whose first reading it skips (R3)", () => {
@@ -796,6 +1115,216 @@ describe("time buckets a change of the clock splits, or whose first reading it s
             clicked: ids((other) => other === start),
           });
         }
+      }
+    }
+  }, 300_000);
+});
+
+describe("relative periods at a change of the clock", () => {
+  type Options = {
+    direction: "current" | "last" | "next";
+    amount: number;
+    unit: "hour" | "day";
+    includeCurrent: boolean;
+  };
+
+  /** The period's rows on every engine, against the rows whose bucket core counts in it. */
+  async function holds(zone: string, now: number, options: Options): Promise<void> {
+    const asked = (engine: EngineId): StructuredQuery =>
+      resolveRelativeTimes(
+        {
+          type: "structured",
+          version: 1,
+          datasourceId: DATASOURCE,
+          source: { type: "table", schema: SCHEMAS[engine], table: "splits" },
+          stages: [{ ...byId, filters: [call("time-relative", [col("at")], options)] }],
+        },
+        now,
+        zone,
+        1,
+      );
+    const { from, to } = resolveDateRange({ type: "relative", ...options }, now, zone, 1);
+    const context = { zone, now: iso(now), ...options };
+    const except = OWN_CLOCK[zone] ?? new Set<EngineId>();
+    const rows = await everywhere("splits", asked, zone, zone, { except });
+    const ids = SPLIT_INSTANTS.flatMap((at, index) => {
+      const start = startOf(at, options.unit, zone, 1);
+      return (from === null || start >= from) && (to === null || start < to) ? [[index + 1]] : [];
+    });
+    expect({ ...context, rows }).toEqual({ ...context, rows: ids });
+  }
+
+  it("select exactly the rows their buckets count, current, last, and next, with and without the current one", async () => {
+    for (const [zone, changes] of Object.entries(SPLITS)) {
+      for (const change of changes) {
+        for (const now of [change - 30 * 60_000, change + 10 * 60_000, change + 30 * 60_000]) {
+          for (const unit of ["hour", "day"] as const) {
+            for (const [direction, includeCurrent] of [
+              ["current", true],
+              ["last", false],
+              ["last", true],
+              ["next", false],
+              ["next", true],
+            ] as const) {
+              await holds(zone, now, { direction, amount: 1, unit, includeCurrent });
+            }
+          }
+        }
+      }
+    }
+    // Chatham's current hour as its clock goes back from 03:45 to 02:45, which
+    // was two clock hours; St John's last seven days after its clock went
+    // back from 00:01 to 23:01, which left out a row of 31 October.
+    await holds(CHATHAM, Date.parse("2026-04-04T13:30:00Z"), {
+      direction: "current",
+      amount: 1,
+      unit: "hour",
+      includeCurrent: true,
+    });
+    await holds(ST_JOHNS, Date.parse("2009-11-01T03:40:00Z"), {
+      direction: "last",
+      amount: 7,
+      unit: "day",
+      includeCurrent: false,
+    });
+  }, 300_000);
+});
+
+describe("a bucket whose first reading the clock skips (R3)", () => {
+  const HOUR = 3_600_000;
+  const units = ["hour", "day", "week", "month", "quarter", "year"] as const;
+  const at = col("at");
+
+  it("is its first moment shown, compared, moved, taken apart, joined on, and in a later step", async () => {
+    for (const [index, { zone, change, except }] of SKIPS.entries()) {
+      const ids = [1, 2, 3].map((n) => index * 3 + n);
+      const mine = call("in", [col("id"), ...ids.map((id) => lit(id))]);
+      const instants = ids.map((id) => SKIP_INSTANTS[id - 1] as number);
+      for (const unit of units) {
+        const context = { zone, change: iso(change), unit };
+        const b = call("time-bucket", [at], { unit });
+        const named = (name: string, expr: Expr) => ({ name, expr });
+        const custom = [
+          named("b", b),
+          named("same", call("time-add", [b, lit(0)], { unit: "minute" })),
+          named("hour_later", call("time-add", [b, lit(1)], { unit: "hour" })),
+          named("day_later", call("time-add", [b, lit(1)], { unit: "day" })),
+          named("hour", call("time-part", [b], { part: "hour-of-day" })),
+          named("minute", call("time-part", [b], { part: "minute-of-hour" })),
+          named("day", call("time-part", [b], { part: "day-of-month" })),
+          named("at_it", call("=", [b, at])),
+          named("before_it", call("<", [b, at])),
+        ];
+        const used = await everywhere(
+          "skips",
+          {
+            custom,
+            filters: [mine],
+            fields: [col("id"), ...custom.map(({ name }) => ({ type: "custom" as const, name }))],
+            orderBy: [{ by: col("id"), direction: "asc" }],
+          },
+          zone,
+          zone,
+          { except },
+        );
+        const starts = instants.map((when) => startOf(when, unit, zone, 1));
+        expect({ ...context, used }).toEqual({
+          ...context,
+          used: ids.map((id, n) => {
+            const start = starts[n] as number;
+            const parts = zonedParts(start, zone);
+            return [
+              id,
+              start,
+              start,
+              start + HOUR,
+              addUnits(start, 1, "day", zone),
+              parts.hour,
+              parts.minute,
+              parts.day,
+              start === instants[n] ? 1 : 0,
+              start < (instants[n] as number) ? 1 : 0,
+            ];
+          }),
+        });
+        // Each row joined to the rows at its bucket's first moment.
+        const joined = await everywhere(
+          "skips",
+          (engine) => ({
+            type: "structured",
+            version: 1,
+            datasourceId: DATASOURCE,
+            source: { type: "table", schema: SCHEMAS[engine], table: "skips" },
+            stages: [
+              {
+                joins: [
+                  {
+                    alias: "o",
+                    source: { type: "table", schema: SCHEMAS[engine], table: "skips" },
+                    strategy: "inner",
+                    on: call("=", [b, { type: "column", name: "at", join: "o" }]),
+                  },
+                ],
+                filters: [mine],
+                fields: [col("id"), { type: "column", name: "id", join: "o" }],
+                orderBy: [
+                  { by: col("id"), direction: "asc" },
+                  { by: { type: "column", name: "id", join: "o" }, direction: "asc" },
+                ],
+              },
+            ],
+          }),
+          zone,
+          zone,
+          { except },
+        );
+        expect({ ...context, joined }).toEqual({
+          ...context,
+          joined: ids.flatMap((id, n) =>
+            SKIP_INSTANTS.flatMap((other, o) => (other === starts[n] ? [[id, o + 1]] : [])),
+          ),
+        });
+        // Grouped in one step, and read in the next.
+        const later = await everywhere(
+          "skips",
+          (engine) => ({
+            type: "structured",
+            version: 1,
+            datasourceId: DATASOURCE,
+            source: { type: "table", schema: SCHEMAS[engine], table: "skips" },
+            stages: [
+              {
+                filters: [mine],
+                breakouts: [{ name: "b", expr: b }],
+                aggregations: [{ name: "count", expr: call("count", []) }],
+              },
+              {
+                custom: [
+                  named("same", call("time-add", [col("b"), lit(0)], { unit: "minute" })),
+                  named("minute", call("time-part", [col("b")], { part: "minute-of-hour" })),
+                ],
+                fields: [
+                  col("b"),
+                  col("count"),
+                  { type: "custom", name: "same" },
+                  { type: "custom", name: "minute" },
+                ],
+                orderBy: [{ by: col("b"), direction: "asc" }],
+              },
+            ],
+          }),
+          zone,
+          zone,
+          { except },
+        );
+        const counts = new Map<number, number>();
+        for (const start of starts) counts.set(start, (counts.get(start) ?? 0) + 1);
+        expect({ ...context, later }).toEqual({
+          ...context,
+          later: [...counts]
+            .sort(([a], [b]) => a - b)
+            .map(([start, count]) => [start, count, start, zonedParts(start, zone).minute]),
+        });
       }
     }
   }, 300_000);

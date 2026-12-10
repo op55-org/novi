@@ -2,6 +2,7 @@ import type {
   CollectionNode,
   DatasourceSummary,
   FilterValues,
+  Item,
   Me,
   Question,
   ResultSet,
@@ -9,7 +10,7 @@ import type {
   StructuredQuery,
   TableMetadata,
 } from "@novi/core";
-import { hasErrors, requiredMetadata, resolve } from "@novi/query";
+import { hasErrors, outputColumns, requiredMetadata, resolve } from "@novi/query";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { render } from "@testing-library/react";
 import { onTestFinished, vi } from "vitest";
@@ -66,6 +67,7 @@ export function savedQuestion(id: string, name: string, query: StructuredQuery):
     actions: { rename: true, edit: true, move: true, trash: true, restore: false },
     canEditQuery: true,
     dependents: 0,
+    audience: { kind: "personal" },
   };
 }
 
@@ -101,6 +103,8 @@ export class FakeQuestionApi {
   /** Who may sign in, each with `PASSWORD`. */
   people: Me[] = [ANA, BO];
   questions = new Map<string, Question>();
+  /** Dashboards search finds, with what the person may do to each. */
+  dashboards: Item[] = [];
   tables: TableMetadata[] = [orders, customers];
   datasource: DatasourceSummary = datasource;
   collections: CollectionNode[] = [
@@ -111,6 +115,7 @@ export class FakeQuestionApi {
       personalOwnerId: "01a24000-0000-7000-8000-000000000001",
       canEdit: true,
       hasChildren: false,
+      audience: { kind: "personal" },
     },
     {
       id: OTHER_COLLECTION_ID,
@@ -119,6 +124,7 @@ export class FakeQuestionApi {
       personalOwnerId: null,
       canEdit: true,
       hasChildren: false,
+      audience: { kind: "everyone" },
     },
   ];
   /** The values each field lists, by field id. */
@@ -295,15 +301,48 @@ export class FakeQuestionApi {
         tables: this.tables.filter((table) => table.access.level !== "none"),
       });
     }
+    if (route === `GET /api/v1/datasources/${DATASOURCE}/questions`) {
+      // As the server: the questions the person may build on, by name, those whose names hold
+      // the words; a part at a time, and a cursor it never gave is refused.
+      const words = call.query?.get("q")?.toLowerCase() ?? "";
+      const listed = [...this.questions.values()]
+        .filter((question) => !question.archived && question.dashboardId === null)
+        .filter((question) => question.name.toLowerCase().includes(words))
+        .filter((question) => this.mayBuildOn(question))
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map((question) => ({
+          id: question.id,
+          name: question.name,
+          description: question.description,
+          native: question.query.type === "native",
+          columnsKnown: question.query.type !== "native" || question.resultColumns.length > 0,
+        }));
+      const part = partOf(listed, call.query);
+      return part
+        ? ok({ questions: part.items, nextCursor: part.nextCursor })
+        : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
+    }
     if (route === "GET /api/v1/recents") return ok({ items: [] });
     if (route === "GET /api/v1/search") {
-      // Nothing to find here, in parts as the server gives them: a cursor it never gave is refused.
-      const part = partOf([], call.query);
+      // The dashboards it holds, in parts as the server gives them: a cursor it never gave is refused.
+      const words = call.query?.get("q")?.toLowerCase() ?? "";
+      const type = call.query?.get("type");
+      const found = this.dashboards.filter(
+        (item) =>
+          (type === null || type === undefined || type === item.type) &&
+          item.name.toLowerCase().includes(words),
+      );
+      const part = partOf(found, call.query);
       return part
         ? ok(part)
         : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
     }
-    if (route === "GET /api/v1/collections") return ok({ collections: this.collections });
+    if (route === "GET /api/v1/collections") {
+      return ok({
+        collections: this.collections,
+        canAddShared: this.collections.some((node) => node.canEdit && !node.personalOwnerId),
+      });
+    }
     const values = /^GET \/api\/v1\/fields\/([^/]+)\/values$/.exec(route);
     if (values?.[1]) {
       const list = this.fieldValues.get(values[1]);
@@ -375,6 +414,10 @@ export class FakeQuestionApi {
         ...found,
         collectionId: String(body.collectionId),
         revision: found.revision + 1,
+        // As the server: who can open it is who can open where it now is.
+        audience:
+          this.collections.find((each) => each.id === body.collectionId)?.audience ??
+          found.audience,
       };
       this.questions.set(next.id, next);
       return ok(next);
@@ -426,9 +469,29 @@ export class FakeQuestionApi {
           trash: node.canEdit && node.personalOwnerId === null,
           restore: false,
         },
+        audience: node.audience,
       });
     }
     return refuse(404, "not-found", `The fake has no ${route}.`);
+  }
+
+  /**
+   * Whether the person may build a question on a saved one, as the server
+   * decides it: `query` on every table it reads, and SQL on the source for
+   * one in SQL.
+   */
+  private mayBuildOn(question: Question): boolean {
+    if (question.query.type === "native") {
+      return this.datasource.access.canQuery && this.datasource.access.canWriteNative;
+    }
+    const known = questionMetadata(
+      this.datasource,
+      this.tables.filter((table) => table.access.level !== "none"),
+      {},
+    );
+    return requiredMetadata(question.query, known.provider).tables.every(
+      (ref) => known.table(ref)?.access.level === "query",
+    );
   }
 
   /**
@@ -478,8 +541,11 @@ export class FakeQuestionApi {
     const query = body.query as StructuredQuery;
     const refused = this.refusal({ questionId: null, query, fresh: false });
     if (refused) return refused;
+    // As the server: the columns it returns are stored with it, for questions built on it.
+    const known = questionMetadata(this.datasource, this.tables, {});
     const question: Question = {
       ...savedQuestion(newQuestionId(), String(body.name), query),
+      resultColumns: outputColumns(resolve(query, known.provider)),
       description: typeof body.description === "string" ? body.description : null,
       collectionId: typeof body.collectionId === "string" ? body.collectionId : null,
       dashboardId: typeof body.dashboardId === "string" ? body.dashboardId : null,

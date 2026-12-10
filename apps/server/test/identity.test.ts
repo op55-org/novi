@@ -1,6 +1,7 @@
 import {
   ADMIN_GROUP_ID,
   authRoutes,
+  DEFAULT_ADMISSION,
   EVERYONE_GROUP_ID,
   groupRoutes,
   healthRoutes,
@@ -32,9 +33,9 @@ function providerRow(name: string) {
     slug: name.toLowerCase().replace(/[^a-z]+/g, "-"),
     enabled: true,
     settings: {},
-    admission: {},
-    groupMappings: {},
-    attributeMappings: {},
+    admission: { version: 1 as const, rules: DEFAULT_ADMISSION },
+    groupMappings: { version: 1 as const, mappings: [] },
+    attributeMappings: { version: 1 as const, mappings: [] },
     createdAt: now,
     updatedAt: now,
   };
@@ -288,12 +289,24 @@ describe("cross-site requests", () => {
 });
 
 describe("security headers", () => {
-  it("sends a content security policy without inline scripts", async () => {
+  it("sends a content security policy without inline scripts or styles", async () => {
     const result = await server.client().call(healthRoutes.live, {});
     const csp = result.headers.get("content-security-policy")!;
     expect(csp).toContain("script-src 'self'");
-    expect(csp).toContain("style-src-attr 'unsafe-inline'");
-    expect(csp).not.toMatch(/script-src[^;]*unsafe-inline/);
+    expect(csp).toContain("style-src-attr 'none'");
+    expect(csp).not.toContain("unsafe-");
+    // Images alone may come from a blob: address the page made (a chart's picture); nothing from data:.
+    const directives = new Map(
+      csp.split("; ").map((part) => {
+        const [name = "", ...sources] = part.split(" ");
+        return [name, sources.join(" ")] as const;
+      }),
+    );
+    expect(directives.get("img-src")).toBe("'self' blob:");
+    for (const [name, sources] of directives) {
+      if (name !== "img-src") expect(sources, name).not.toMatch(/blob:/);
+    }
+    expect(csp).not.toMatch(/data:/);
     expect(result.headers.get("x-content-type-options")).toBe("nosniff");
     expect(result.headers.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/);
     expect(result.headers.get("cache-control")).toBe("no-store");
@@ -324,8 +337,8 @@ describe("people", () => {
       hasPassword: false,
       active: true,
     });
-    expect(created.invitation.url).toMatch(/^http:\/\/novi\.test\/auth\/invitation#token=/);
-    const token = created.invitation.url.split("#token=")[1]!;
+    expect(created.invitation?.url).toMatch(/^http:\/\/novi\.test\/auth\/invitation#token=/);
+    const token = created.invitation?.url.split("#token=")[1] ?? "";
     const info = await server.client().ok(authRoutes.inspectLink, { body: { token } });
     expect(info).toMatchObject({ kind: "invitation", email: "ivy@example.com", name: "Ivy" });
     const ivy = server.client();

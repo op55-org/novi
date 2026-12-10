@@ -25,12 +25,15 @@ import {
   byBytes,
   collections,
   groups,
+  identities,
   MANUAL_ORIGIN,
   memberships,
+  providedAttributes,
   signInProviders,
   users,
 } from "../db/schema.ts";
 import { audit } from "../services/audit.ts";
+import { readSignInRequired } from "../services/settings.ts";
 import type { Actor, Services } from "../services.ts";
 import { insertUser } from "./accounts.ts";
 import { issueLink } from "./links.ts";
@@ -52,6 +55,20 @@ const ADMIN_LOCK = 7_366_840_113;
  * changes at once cannot each see the other's administrator.
  */
 export async function assertAnotherAdmin(executor: Executor, userId: string): Promise<void> {
+  if (!(await anotherAdminExists(executor, userId))) {
+    throw new NoviError(
+      "conflict",
+      "Novi needs at least one active administrator. Make someone else an administrator first.",
+    );
+  }
+}
+
+/**
+ * Whether an active administrator other than `userId` exists, under the
+ * same transaction-scoped lock as `assertAnotherAdmin`: a sign-in that
+ * would take Administrators from the last one keeps it instead.
+ */
+export async function anotherAdminExists(executor: Executor, userId: string): Promise<boolean> {
   await executor.execute(sql`select pg_advisory_xact_lock(${ADMIN_LOCK})`);
   const [row] = await executor
     .select({ count: sql<number>`count(distinct ${users.id})::int` })
@@ -60,12 +77,7 @@ export async function assertAnotherAdmin(executor: Executor, userId: string): Pr
     .where(
       and(eq(memberships.groupId, ADMIN_GROUP_ID), eq(users.active, true), ne(users.id, userId)),
     );
-  if ((row?.count ?? 0) === 0) {
-    throw new NoviError(
-      "conflict",
-      "Novi needs at least one active administrator. Make someone else an administrator first.",
-    );
-  }
+  return (row?.count ?? 0) > 0;
 }
 
 /** Active administrators other than nobody: who cannot be removed or deactivated alone. */
@@ -116,6 +128,34 @@ async function describeUsers(executor: Executor, ids?: readonly string[]): Promi
             ),
           )
           .orderBy(asc(groups.name), asc(groups.id));
+  const userIds = rows.map((row) => row.id);
+  const identityRows =
+    userIds.length === 0
+      ? []
+      : await executor
+          .select({
+            userId: identities.userId,
+            providerId: signInProviders.id,
+            providerName: signInProviders.name,
+            lastSignInAt: identities.lastSignInAt,
+          })
+          .from(identities)
+          .innerJoin(signInProviders, eq(signInProviders.id, identities.providerId))
+          .where(inIds(identities.userId, userIds))
+          .orderBy(asc(signInProviders.name), asc(signInProviders.id));
+  const providedRows =
+    userIds.length === 0
+      ? []
+      : await executor
+          .select({
+            userId: providedAttributes.userId,
+            name: providedAttributes.name,
+            providerId: signInProviders.id,
+            providerName: signInProviders.name,
+          })
+          .from(providedAttributes)
+          .innerJoin(signInProviders, eq(signInProviders.id, providedAttributes.providerId))
+          .where(inIds(providedAttributes.userId, userIds));
   const admins = await activeAdminIds(executor);
   return rows.map((row) => {
     const own = groupRows.filter((group) => group.userId === row.id);
@@ -143,6 +183,21 @@ async function describeUsers(executor: Executor, ids?: readonly string[]): Promi
       createdAt: row.createdAt.toISOString(),
       lastSignInAt: row.lastSignInAt?.toISOString() ?? null,
       canDeactivate: !(row.active && isAdmin && admins.size <= 1),
+      identities: identityRows
+        .filter((identity) => identity.userId === row.id)
+        .map((identity) => ({
+          providerId: identity.providerId,
+          providerName: identity.providerName,
+          lastSignInAt: identity.lastSignInAt?.toISOString() ?? null,
+        })),
+      providedAttributes: Object.fromEntries(
+        providedRows
+          .filter((provided) => provided.userId === row.id && provided.name in row.attributes)
+          .map((provided) => [
+            provided.name,
+            { providerId: provided.providerId, providerName: provided.providerName },
+          ]),
+      ),
     };
   });
 }
@@ -215,6 +270,13 @@ export async function getUser(executor: Executor, id: string): Promise<UserDetai
   return user;
 }
 
+/** Why no invitation or reset link is made while single sign-on is required. */
+const linksOff = () =>
+  new NoviError(
+    "conflict",
+    "Single sign-on is required, so Novi makes no invitation or reset links: people sign in through the provider. The recovery command on the server still makes one.",
+  );
+
 const linkOf = (link: { url: string; expiresAt: Date }): OneTimeLink => ({
   url: link.url,
   expiresAt: link.expiresAt.toISOString(),
@@ -225,8 +287,10 @@ export async function inviteUser(
   services: Services,
   actor: Actor & { subject: { type: "user"; userId: string } },
   input: { email: string; name: string; groupIds?: string[]; attributes?: UserAttributes },
-): Promise<{ user: UserDetail; invitation: OneTimeLink }> {
+): Promise<{ user: UserDetail; invitation: OneTimeLink | null }> {
   return services.db.transaction(async (tx) => {
+    // While single sign-on is required they need no link: a provider that joins their address does.
+    const required = await readSignInRequired(tx);
     const { userId } = await insertUser(services, tx, {
       email: input.email,
       name: input.name,
@@ -235,18 +299,20 @@ export async function inviteUser(
       ...(input.groupIds ? { groupIds: input.groupIds } : {}),
       grantedBy: actor.subject.userId,
     });
-    const link = await issueLink(services, tx, {
-      kind: "invitation",
-      userId,
-      createdBy: actor.subject.userId,
-    });
+    const link = required
+      ? null
+      : await issueLink(services, tx, {
+          kind: "invitation",
+          userId,
+          createdBy: actor.subject.userId,
+        });
     await audit(services, tx, actor, {
       action: "user.invite",
       entityType: "user",
       entityId: userId,
-      details: { groups: input.groupIds ?? [] },
+      details: { groups: input.groupIds ?? [], link: link !== null },
     });
-    return { user: await getUser(tx, userId), invitation: linkOf(link) };
+    return { user: await getUser(tx, userId), invitation: link === null ? null : linkOf(link) };
   });
 }
 
@@ -369,6 +435,9 @@ export async function updateUser(
         `Someone changed ${current.name} while you were editing. Reload them and make your changes again.`,
       );
     }
+    if (changes.attributes !== undefined) {
+      await assertProvidedKept(tx, id, current.attributes, changes.attributes);
+    }
     const now = services.clock.now();
     const deactivating = changes.active === false && current.active;
     const reactivating = changes.active === true && !current.active;
@@ -418,6 +487,34 @@ export async function updateUser(
   });
 }
 
+/**
+ * Refuses a change of attributes that changes or removes one a sign-in
+ * provider gives: those are replaced at each sign-in through it, and row
+ * policies read them, so they are not edited by hand.
+ */
+async function assertProvidedKept(
+  executor: Executor,
+  userId: string,
+  before: UserAttributes,
+  after: UserAttributes,
+): Promise<void> {
+  const provided = await executor
+    .select({ name: providedAttributes.name, providerName: signInProviders.name })
+    .from(providedAttributes)
+    .innerJoin(signInProviders, eq(signInProviders.id, providedAttributes.providerId))
+    .where(eq(providedAttributes.userId, userId));
+  for (const { name, providerName } of provided) {
+    if (!(name in before)) continue;
+    if (JSON.stringify(before[name]) !== JSON.stringify(after[name])) {
+      throw new NoviError(
+        "invalid-request",
+        `${providerName} gives the attribute ${name}; it changes when they sign in through it, not here.`,
+        { details: { field: "attributes" } },
+      );
+    }
+  }
+}
+
 /** A new invitation link for someone who has not set a password yet. */
 export async function reinviteUser(
   services: Services,
@@ -436,6 +533,7 @@ export async function reinviteUser(
     if (!user.active) {
       throw new NoviError("conflict", `${user.name} is deactivated. Reactivate them first.`);
     }
+    if (await readSignInRequired(tx)) throw linksOff();
     const link = await issueLink(services, tx, {
       kind: "invitation",
       userId: id,
@@ -458,6 +556,7 @@ export async function passwordResetLink(
     if (!user.active) {
       throw new NoviError("conflict", `${user.name} is deactivated. Reactivate them first.`);
     }
+    if (await readSignInRequired(tx)) throw linksOff();
     const link = await issueLink(services, tx, {
       kind: "password-reset",
       userId: id,

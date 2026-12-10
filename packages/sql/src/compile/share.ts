@@ -24,6 +24,14 @@ import type { CallObserver } from "./expr.ts";
  */
 export const SHARED_SIZE = 500;
 
+/**
+ * The size from which a part repeated in a select computed once for each
+ * group (`CallContext.perGroup`) is shared: there a guard repeats its
+ * operands many times, and a select more over the groups costs nothing
+ * that matters.
+ */
+export const GROUP_SHARED_SIZE = 64;
+
 /** What a reference to a shared part adds to a statement, about: its select's alias and the column's. */
 const REFERENCE_SIZE = 8;
 
@@ -71,7 +79,10 @@ function separable(expr: ResolvedExpr): boolean {
  * An observer for a trial compile (`ExprCompiler`), and the arguments it
  * found to share once the compile is done.
  */
-export function shareFinder(): { observe: CallObserver; shared: Set<ResolvedExpr> } {
+export function shareFinder(threshold = SHARED_SIZE): {
+  observe: CallObserver;
+  shared: Set<ResolvedExpr>;
+} {
   const shared = new Set<ResolvedExpr>();
   /** What each stand-in would have written, shared parts written as references. */
   const sizes = new Map<Sql, number>();
@@ -85,7 +96,7 @@ export function shareFinder(): { observe: CallObserver; shared: Set<ResolvedExpr
       if (count === 0) return;
       const full = sizes.get(written) ?? written.size;
       let each = full;
-      if (count > 1 && full >= SHARED_SIZE && separable(arg)) {
+      if (count > 1 && full >= threshold && separable(arg)) {
         shared.add(arg);
         each = REFERENCE_SIZE;
       }

@@ -1,10 +1,16 @@
 import {
+  AUDIENCE_NAMES,
+  type CollectionAudience,
   type ContentGrant,
   type ContentLevel,
+  compareSortKeys,
   type DataGrant,
   type DataLevel,
   dataLevels,
+  EVERYONE_GROUP_ID,
+  groupsThatCanSee,
   NoviError,
+  nameSortKey,
   resolveContentLevel,
   resolveSourceAccess,
   resolveTableAccess,
@@ -15,7 +21,8 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { rowsOf } from "../db/database.ts";
-import { contentGrants, dashboards, dataGrants, tables } from "../db/schema.ts";
+import { contentGrants, dashboards, dataGrants, groups, tables } from "../db/schema.ts";
+import type { Invocation } from "../identity/invocation.ts";
 import { isAdministrator, type Subject } from "../identity/subject.ts";
 
 /**
@@ -27,6 +34,13 @@ import { isAdministrator, type Subject } from "../identity/subject.ts";
  *
  * A checker belongs to one subject and one request: it loads each grant
  * table once and remembers collection paths it has walked.
+ *
+ * **Agents.** For an agent (a subject with an invocation) every decision is
+ * first made as for its person, administrators included, and then narrowed
+ * by what the person allowed the agent (`#narrow*`): its scopes, and the
+ * data sources and collections it is limited to. A narrowing never widens,
+ * and what it cannot decide is `none`. `isAdmin`, which callers use to pass
+ * everything, is false for an agent, so every shortcut goes through here.
  */
 
 /** A collection's place in its tree. */
@@ -136,6 +150,7 @@ export class AccessChecker {
   readonly subject: Subject;
   readonly #services: CheckerServices;
   #contentGrants: Promise<ContentGrant[]> | undefined;
+  #everyContentGrant: Promise<ContentGrant[]> | undefined;
   readonly #dataGrants = new Map<string, Promise<DataGrant[]>>();
   readonly #nodes = new Map<string, CollectionNode>();
   readonly #namedTables = new Map<string, Promise<TableAccess>>();
@@ -145,9 +160,52 @@ export class AccessChecker {
     this.subject = subject;
   }
 
-  /** Administrators and the system pass every check. */
+  /** Administrators and the system pass every check; an agent never does. */
   get isAdmin(): boolean {
     return isAdministrator(this.subject);
+  }
+
+  /** The agent acting for the person, when one is. */
+  get invocation(): Invocation | null {
+    return this.subject.type === "user" ? this.subject.invocation : null;
+  }
+
+  /** Whether the person (or the system) would pass every check, before an agent's narrowing. */
+  get #personIsAdmin(): boolean {
+    return this.subject.type === "system" || this.subject.isAdmin;
+  }
+
+  /**
+   * Refuses unless the subject may see rows: every person may (their grants
+   * decide which), and an agent only with `data:read`. The pipeline asks
+   * before it prepares a statement to run, so no tool and no future path
+   * reads rows for an agent without it.
+   */
+  requireRows(): void {
+    const invocation = this.invocation;
+    if (invocation && !invocation.scopes.has("data:read")) {
+      throw new NoviError(
+        "forbidden",
+        "This token may not read data. Its owner can make one with the scope to read data.",
+      );
+    }
+  }
+
+  /** A content level as the agent may use it: within its collections, at most `view` without `content:publish`. */
+  #narrowContent(level: ContentLevel, path: readonly CollectionNode[]): ContentLevel {
+    const invocation = this.invocation;
+    if (!invocation) return level;
+    if (!invocation.scopes.has("content:read")) return "none";
+    const limit = invocation.collectionIds;
+    if (limit !== null && !path.some((node) => limit.has(node.id))) return "none";
+    const cap: ContentLevel = invocation.scopes.has("content:publish") ? "edit" : "view";
+    return contentAllows(cap, level) ? level : cap;
+  }
+
+  /** Whether the agent may read this data source at all; true for a person. */
+  #withinSources(datasourceId: string): boolean {
+    const limit = this.invocation?.dataSourceIds;
+    return limit === null || limit === undefined || limit.has(datasourceId);
   }
 
   get #groupIds(): ReadonlySet<string> {
@@ -166,8 +224,74 @@ export class AccessChecker {
     return this.#contentGrants;
   }
 
-  /** The data grants of the subject's groups on one data source. */
+  /** Every group's content grants, for saying who can open a collection. */
+  #loadEveryContentGrant(): Promise<ContentGrant[]> {
+    this.#everyContentGrant ??= this.#services.db.select().from(contentGrants);
+    return this.#everyContentGrant;
+  }
+
+  /**
+   * Who can open what is in each of these collections: its owner for a
+   * personal collection; otherwise every group `core`'s rules give `view`
+   * there (`groupsThatCanSee`), said as everyone when Everyone is among
+   * them. A collection whose path does not reach the top of its tree is
+   * open to administrators alone. It reads every group's grants, as many
+   * as there are, whatever the size of the tree.
+   */
+  async collectionAudiences(ids: readonly string[]): Promise<Map<string, CollectionAudience>> {
+    await this.#ensureNodes(ids);
+    const grants = await this.#loadEveryContentGrant();
+    const seeing = new Map<string, string[]>();
+    const audiences = new Map<string, CollectionAudience>();
+    for (const id of ids) {
+      const path = pathOf(this.#nodes, id);
+      if (isWholePath(path) && path.at(-1)?.ownerId != null) {
+        audiences.set(id, { kind: "personal" });
+      } else {
+        const can = isWholePath(path)
+          ? groupsThatCanSee(
+              grants,
+              path.map((node) => node.id),
+            )
+          : [];
+        if (can.includes(EVERYONE_GROUP_ID)) audiences.set(id, { kind: "everyone" });
+        else seeing.set(id, can);
+      }
+    }
+    const named = [...new Set([...seeing.values()].flat())];
+    const names = new Map(
+      named.length === 0
+        ? []
+        : (
+            await this.#services.db
+              .select({ id: groups.id, name: groups.name })
+              .from(groups)
+              .where(inIds(groups.id, named))
+          ).map((group) => [group.id, group.name]),
+    );
+    for (const [id, can] of seeing) {
+      const listed = can
+        .flatMap((groupId) => {
+          const name = names.get(groupId);
+          return name === undefined ? [] : [{ id: groupId, name }];
+        })
+        .sort(
+          (a, b) =>
+            compareSortKeys(nameSortKey(a.name), nameSortKey(b.name)) ||
+            (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+        );
+      audiences.set(id, {
+        kind: "groups",
+        groups: listed.slice(0, AUDIENCE_NAMES),
+        more: Math.max(0, listed.length - AUDIENCE_NAMES),
+      });
+    }
+    return audiences;
+  }
+
+  /** The data grants of the subject's groups on one data source; none outside an agent's data sources. */
   dataGrants(datasourceId: string): Promise<DataGrant[]> {
+    if (!this.#withinSources(datasourceId)) return Promise.resolve([]);
     let grants = this.#dataGrants.get(datasourceId);
     if (!grants) {
       grants = (async () => {
@@ -248,7 +372,7 @@ export class AccessChecker {
    */
   async collectionLevels(ids: readonly string[]): Promise<Map<string, ContentLevel>> {
     await this.#ensureNodes(ids);
-    const grants = this.isAdmin ? [] : await this.#loadContentGrants();
+    const grants = this.#personIsAdmin ? [] : await this.#loadContentGrants();
     const levels = new Map<string, ContentLevel>();
     for (const id of ids) {
       const path = pathOf(this.#nodes, id);
@@ -256,32 +380,45 @@ export class AccessChecker {
         levels.set(id, "none");
         continue;
       }
-      if (this.isAdmin) {
-        levels.set(id, "edit");
-        continue;
-      }
-      const owner = path.at(-1)?.ownerId ?? null;
-      if (owner !== null) {
-        levels.set(
-          id,
-          this.subject.type === "user" && owner === this.subject.userId ? "edit" : "none",
-        );
-        continue;
-      }
-      levels.set(
-        id,
-        resolveContentLevel(
-          grants,
-          this.#groupIds,
-          path.map((node) => node.id),
-        ),
-      );
+      levels.set(id, this.#narrowContent(this.#personLevel(path, grants), path));
     }
     return levels;
   }
 
+  /** The person's own level on a collection whose whole path is known. */
+  #personLevel(path: readonly CollectionNode[], grants: readonly ContentGrant[]): ContentLevel {
+    if (this.#personIsAdmin) return "edit";
+    const owner = path.at(-1)?.ownerId ?? null;
+    if (owner !== null) {
+      return this.subject.type === "user" && owner === this.subject.userId ? "edit" : "none";
+    }
+    return resolveContentLevel(
+      grants,
+      this.#groupIds,
+      path.map((node) => node.id),
+    );
+  }
+
   async collectionLevel(id: string): Promise<ContentLevel> {
     return (await this.collectionLevels([id])).get(id) ?? "none";
+  }
+
+  /**
+   * Whether an agent may publish into this collection: inside the
+   * collections its token is limited to, or, without such a limit, inside
+   * the person's own collection alone. True for a person. Whether they may
+   * write there is decided as always; this is the agent's narrowing on top.
+   */
+  async mayPublishIn(id: string): Promise<boolean> {
+    const invocation = this.invocation;
+    if (!invocation) return true;
+    await this.#ensureNodes([id]);
+    const path = pathOf(this.#nodes, id);
+    if (!isWholePath(path)) return false;
+    const limit = invocation.collectionIds;
+    if (limit !== null) return path.some((node) => limit.has(node.id));
+    const userId = this.subject.type === "user" ? this.subject.userId : null;
+    return path.some((node) => node.ownerId !== null && node.ownerId === userId);
   }
 
   /** The collection that decides a question's access: its own, or its dashboard's. */
@@ -295,6 +432,14 @@ export class AccessChecker {
     return dashboard?.collectionId ?? null;
   }
 
+  /** Who can open what is in one collection; administrators alone for one that does not exist. */
+  async collectionAudience(id: string | null): Promise<CollectionAudience> {
+    if (id === null) return { kind: "groups", groups: [], more: 0 };
+    return (
+      (await this.collectionAudiences([id])).get(id) ?? { kind: "groups", groups: [], more: 0 }
+    );
+  }
+
   /** The subject's content level on a question: its collection's, or its dashboard's collection's. */
   async questionContentLevel(place: QuestionPlace): Promise<ContentLevel> {
     const collectionId = await this.questionCollection(place);
@@ -306,7 +451,8 @@ export class AccessChecker {
     datasourceId: string,
     table: { tableId: string; schema: string | null },
   ): Promise<TableAccess> {
-    if (this.isAdmin) return { level: "query", rows: "all" };
+    if (!this.#withinSources(datasourceId)) return { level: "none", rows: [] };
+    if (this.#personIsAdmin) return { level: "query", rows: "all" };
     return resolveTableAccess(
       await this.dataGrants(datasourceId),
       this.#groupIds,
@@ -315,10 +461,18 @@ export class AccessChecker {
     );
   }
 
-  /** The subject's access to a whole data source, which native queries need. */
+  /**
+   * The subject's access to a whole data source, which native queries need.
+   * An agent writes SQL only with `data:sql`, and where its person may.
+   */
   async sourceAccess(datasourceId: string): Promise<SourceAccess> {
-    if (this.isAdmin) return { level: "query", native: true };
-    return resolveSourceAccess(await this.dataGrants(datasourceId), this.#groupIds, datasourceId);
+    if (!this.#withinSources(datasourceId)) return { level: "none", native: false };
+    const access: SourceAccess = this.#personIsAdmin
+      ? { level: "query", native: true }
+      : resolveSourceAccess(await this.dataGrants(datasourceId), this.#groupIds, datasourceId);
+    const invocation = this.invocation;
+    if (invocation && !invocation.scopes.has("data:sql")) return { ...access, native: false };
+    return access;
   }
 
   /**
@@ -344,6 +498,7 @@ export class AccessChecker {
     ref: { schema: string | null; table: string },
   ): Promise<TableAccess> {
     if (this.isAdmin) return { level: "query", rows: "all" };
+    if (!this.#withinSources(datasourceId)) return { level: "none", rows: [] };
     const [table] = await this.#services.db
       .select({ id: tables.id, schema: tables.schema })
       .from(tables)
@@ -361,7 +516,8 @@ export class AccessChecker {
 
   /** Whether the subject may see a data source at all: any table at `view` or more. */
   async hasAnyDataAccess(datasourceId: string): Promise<boolean> {
-    if (this.isAdmin) return true;
+    if (!this.#withinSources(datasourceId)) return false;
+    if (this.#personIsAdmin) return true;
     const grants = await this.dataGrants(datasourceId);
     return grants.some((grant) => grant.level !== "none");
   }
@@ -422,4 +578,27 @@ export function refusal(have: ContentLevel, need: ContentLevel, what: string): N
  */
 export function accessFor(services: CheckerServices, subject: Subject): AccessChecker {
   return new AccessChecker(services, subject);
+}
+
+/**
+ * The checker that judges what an agent drafts as its person will save it:
+ * the token's data sources and collections still limit it, but not the cap
+ * that `content:publish` lifts, since the person saves a draft themselves.
+ * Refused for an agent without `drafts:write`; a person's own checker is
+ * returned as it is.
+ */
+export function draftingChecker(services: CheckerServices, checker: AccessChecker): AccessChecker {
+  const invocation = checker.invocation;
+  const subject = checker.subject;
+  if (!invocation || subject.type !== "user") return checker;
+  if (!invocation.scopes.has("drafts:write")) {
+    throw new NoviError(
+      "forbidden",
+      "This token may not save drafts. Its owner can make one with the scope to save drafts.",
+    );
+  }
+  return accessFor(services, {
+    ...subject,
+    invocation: { ...invocation, scopes: new Set([...invocation.scopes, "content:publish"]) },
+  });
 }
