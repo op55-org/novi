@@ -112,6 +112,63 @@ describe("people", () => {
     expect(within(dialog).queryByRole("link", { name: /Change what everyone/ })).toBeNull();
   });
 
+  it("says what someone invited into the chosen groups may do, asking again as they change, and never an answer for groups since changed", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    const analysts = api.group("Analysts");
+    const readers = api.group("Readers");
+    api.content.grants = [
+      { groupId: EVERYONE_GROUP_ID, collectionId: ROOT_COLLECTION_ID, level: "none" },
+      { groupId: analysts.id, collectionId: ROOT_COLLECTION_ID, level: "edit" },
+      { groupId: readers.id, collectionId: ROOT_COLLECTION_ID, level: "view" },
+    ];
+    const OPEN = "They will be able to open what is in Our analytics.";
+    const CHANGE = "They will be able to open and change what is in Our analytics.";
+    const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    openApp("/admin/people", api);
+    await user.click(await screen.findByRole("button", { name: "Invite someone" }));
+    const dialog = await screen.findByRole("dialog", { name: "Invite someone" });
+    const choose = async (name: string) => {
+      await user.click(within(dialog).getByRole("button", { name: "Add to a group" }));
+      await user.click(await screen.findByRole("option", { name }));
+    };
+
+    // In Everyone alone they could open nothing there: nothing is said.
+    await waitFor(() => expect(api.invitationAsks).toEqual([[]]));
+    await settle();
+    expect(within(dialog).queryByText(/They will be able/)).toBeNull();
+
+    // A group that may open it: asked for it, and said once its answer comes.
+    let held = api.hold("GET", /^\/api\/v1\/invitations\/access$/);
+    await choose("Readers");
+    await waitFor(() => expect(held.count()).toBe(1));
+    expect(within(dialog).queryByText(/They will be able/)).toBeNull();
+    // Another chosen before it came: the first question is stopped, and only the second answered.
+    await choose("Analysts");
+    await waitFor(() => expect(api.invitationAsks).toHaveLength(3));
+    await waitFor(() => expect(held.count()).toBe(1));
+    expect(api.invitationAsks.at(-1)).toEqual([analysts.id, readers.id].sort());
+    held.end();
+    expect(await within(dialog).findByText(CHANGE)).toBeTruthy();
+
+    // An answer that arrives for groups since changed is not shown, even after it comes.
+    held = api.hold("GET", /^\/api\/v1\/invitations\/access$/, { afterAbort: true });
+    await user.click(within(dialog).getByRole("button", { name: "Remove from Analysts" }));
+    await waitFor(() => expect(held.count()).toBe(1));
+    // The line for both groups is gone while the answer for Readers alone is on its way.
+    expect(within(dialog).queryByText(CHANGE)).toBeNull();
+    await user.click(within(dialog).getByRole("button", { name: "Remove from Readers" }));
+    await waitFor(() => expect(held.count()).toBe(2));
+    // Readers' answer comes after it was left: Everyone alone says nothing, and nor does it.
+    held.release(0);
+    await settle();
+    expect(within(dialog).queryByText(OPEN)).toBeNull();
+    held.end();
+    await settle();
+    expect(within(dialog).queryByText(/They will be able/)).toBeNull();
+    expect(api.invitationAsks.slice(-2)).toEqual([[readers.id], []]);
+  });
+
   it("says an email already in use beside the email", async () => {
     const user = userEvent.setup();
     const api = new FakePeopleNovi();
