@@ -1867,7 +1867,8 @@ style elements or attributes, no scripts, nothing that loads from
 elsewhere; text from a database or a person is escaped, and a picture
 that would run or load something is refused. The PNG is the SVG drawn
 as an image from a `blob:` address on a canvas, which the content
-security policy's `img-src` allows; it is drawn in the fonts of the
+security policy's `img-src` allows for this alone
+([Content security policy](#content-security-policy)); it is drawn in the fonts of the
 system it is made on, since an image cannot use the page's.
 
 Tables and pivot tables offer no picture: a picture holds the rows that
@@ -2335,7 +2336,8 @@ Every response carries one (`apps/server/src/http/security.ts`).
 | `script-src 'self'`, `script-src-attr 'none'` | Scripts from the site; no inline scripts, event attributes, or `eval` | The theme script that runs before the first paint is a file. |
 | `style-src 'self' 'nonce-…'` | Stylesheets from the site, and `<style>` elements carrying the page's nonce | Libraries add `<style>` elements as the app runs (below). |
 | `style-src-attr 'none'` | No `style` attribute | The app and Herceg size and place elements through the CSSOM (`element.style`), which no policy governs; nothing writes a `style` attribute as markup. |
-| `font-src`, `img-src`, `worker-src`, `connect-src`, `base-uri`, `form-action` | The site | Fonts and icons are files of the build; nothing loads a `data:` or `blob:` URL, and the app starts no worker. |
+| `img-src 'self' blob:` | Images from the site, and `blob:` addresses the page's own scripts made | A chart is saved as PNG by drawing its SVG picture, as an image from such an address, on a canvas ([A chart as a picture](#visualizations)). Nothing loads a `data:` URL. |
+| `font-src`, `worker-src`, `connect-src`, `base-uri`, `form-action` | The site | Fonts and icons are files of the build; nothing loads a `data:` or `blob:` URL, and the app starts no worker. |
 | `frame-ancestors 'none'`, `object-src 'none'` | Nothing | No framing or plugins. |
 
 - **The nonce.** The server makes 128 random bits for each response of

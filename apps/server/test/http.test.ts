@@ -10,7 +10,7 @@ import { createTestServer, type TestServer } from "./support/server.ts";
 
 /** The policy of every response that is not a page. */
 const API_POLICY =
-  "default-src 'self'; base-uri 'self'; connect-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; img-src 'self'; object-src 'none'; script-src 'self'; script-src-attr 'none'; style-src 'self'; style-src-attr 'none'; worker-src 'self'";
+  "default-src 'self'; base-uri 'self'; connect-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; img-src 'self' blob:; object-src 'none'; script-src 'self'; script-src-attr 'none'; style-src 'self'; style-src-attr 'none'; worker-src 'self'";
 
 /** A built page as Vite writes it, with the style nonce's placeholder in its meta tag. */
 const BUILT_PAGE = [
