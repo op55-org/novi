@@ -18,6 +18,10 @@ export type {
 } from "./contracts.ts";
 export { preloadDrawing } from "./loading.ts";
 export { VisualizationPicker, type VisualizationPickerProps } from "./Picker.tsx";
+export {
+  VisualizationPickerButton,
+  type VisualizationPickerButtonProps,
+} from "./PickerButton.tsx";
 export { useVisualizationRegistry, VisualizationRegistryProvider } from "./registry.tsx";
 export {
   VisualizationSettings,

@@ -33,10 +33,10 @@ import { DOWNLOAD_ROWS, formatDuration, RunStatus } from "../../runs/index.ts";
 import {
   type ColumnSort,
   type HeaderSort,
-  useVisualizationRegistry,
   Visualization,
   type VisualizationClickEvent,
   VisualizationPicker,
+  VisualizationPickerButton,
   VisualizationSettings,
 } from "../../visualization/index.ts";
 import type { QuestionMetadata } from "../metadata.ts";
@@ -97,7 +97,6 @@ export function ResultArea({
   onDownload,
   notice,
 }: ResultAreaProps) {
-  const registry = useVisualizationRegistry();
   const [view, setView] = useState<"chart" | "table">("chart");
   const [panel, setPanel] = useState<"picker" | "settings" | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
@@ -254,20 +253,12 @@ export function ResultArea({
         />
         {onVisualizationChange ? (
           <>
-            <Button
-              size="compact"
-              variant={panel === "picker" ? "secondary" : "quiet"}
-              aria-pressed={panel === "picker"}
-              aria-expanded={panel === "picker"}
+            <VisualizationPickerButton
+              value={visualization.type}
+              result={result ?? undefined}
+              pressed={panel === "picker"}
               onClick={() => setPanel(panel === "picker" ? null : "picker")}
-            >
-              {t("Visualization: {name}", {
-                name:
-                  visualization.type === "auto"
-                    ? t("Automatic")
-                    : t(registry.get(visualization.type)?.name ?? visualization.type),
-              })}
-            </Button>
+            />
             <Button
               size="compact"
               variant={panel === "settings" ? "secondary" : "quiet"}
