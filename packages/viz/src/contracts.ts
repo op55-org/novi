@@ -124,7 +124,7 @@ export type StoredSettings = Readonly<Record<string, Json>>;
  * | Reason | The setting |
  * | --- | --- |
  * | `gone` | Named a column for a part of the drawing (an axis, the slices, a size) that the result no longer has. |
- * | `unfit` | Named a column the result has, but that cannot be used for that part. |
+ * | `unfit` | Named a column the result has, but that cannot be used for that part, or that a picker apart from it holds (`heldBy`). |
  * | `dropped` | Was one entry of a list that keeps the rest (a table's column order, a column's title or format) for a column the result no longer has. |
  * | `invalid` | Held a value of the wrong kind. |
  * | `unmet` | Asked for what the result cannot be drawn as (a stack of values that do not add up, a logarithmic axis over zero), and was drawn otherwise. The default. |
@@ -153,6 +153,11 @@ export interface SettingIssue {
   message: string;
   /** Values of the message's placeholders, other than `{column}`. */
   values?: MessageValues | undefined;
+  /**
+   * Where `unfit` because a picker apart from this one holds the column
+   * (`ColumnControl.apartFrom`): that picker's key.
+   */
+  heldBy?: string | undefined;
   /**
    * For a setting repeated per series or per column (`per-series`,
    * `per-column`): the series' key or the column's name, and the key of the
@@ -196,6 +201,7 @@ export interface BuildInput<S> {
  * | `infinite` | Have an infinite number there. |
  * | `negative` | Have a negative amount where only zero or more can be drawn (a slice, a rectangle of a treemap). |
  * | `not-positive` | Have zero or less where only more than zero can be drawn (a flow's width). |
+ * | `no-place` | Have a latitude or a longitude that no place has: beyond 90° or 180° either way. |
  * | `repeated` | Share their place with a later row, which is the one drawn (a radar's spoke, a heatmap's cell). |
  * | `cycle` | Flow back to where they came from (a Sankey diagram). |
  * | `outside-range` | Have an open or a close outside their low and high: a candle cannot be drawn of them. |
@@ -210,6 +216,7 @@ export type DrawingIssueReason =
   | "infinite"
   | "negative"
   | "not-positive"
+  | "no-place"
   | "repeated"
   | "cycle"
   | "outside-range"
@@ -255,10 +262,19 @@ export interface Notice {
 
 /** A series a chart draws, as its legend and its per-series settings name it. */
 export interface SeriesInfo {
-  /** Its key in per-series settings: the series value, or the measure's column name. */
+  /**
+   * Its key in per-series settings: the series value, the measure's column
+   * name, or a pair's key (`pairKey`).
+   */
   key: string;
   label: string;
   color: string;
+  /**
+   * The keys of the settings set for each series (`PerSeriesControl`) it
+   * takes; every one where left out. A pair of a measure and a value is
+   * named by its parts, and takes no name of its own.
+   */
+  controls?: readonly string[] | undefined;
 }
 
 /** What a chart's mark draws, so a click on one of its items can be read. */
@@ -341,26 +357,13 @@ export interface PivotDrawing {
   /** The measures in each cell, with their titles. */
   measures: { column: string; title: string }[];
   /**
-   * How a cell shows its rows' values: their sum (the default), or the
-   * value of its one row, none where that row has none. Sums write 0 for a
-   * cell whose rows have no value, so a pivot of one row per cell without
-   * totals shows the value.
-   */
-  cells?: "sum" | "value" | undefined;
-  /**
-   * Measures that do not add up whose cells hold several rows: such a cell
-   * is not added up but written `several` (its rows counted in the
-   * issues). A cell of one row with no value of it is blank, its row left
-   * out (`leftOut`); where that row could not be left out, `several` says
-   * both ("Several values or none").
+   * The measures that do not add up, whose cells are never added: a cell
+   * shows the one value its rows hold, the measure's missing text where
+   * they hold none, and `several` ("Several values") where they hold
+   * different values, its rows counted in the issues. The other measures'
+   * cells are the sums of their rows' values, no value where none has one.
    */
   apart?: { column: string; several: string }[] | undefined;
-  /**
-   * Rows of the result left out of the pivot's cells: rows of no value in
-   * any measure, each alone in its cell, whose row and column of the pivot
-   * other rows keep. Their cells are blank, as a cell with no rows is.
-   */
-  leftOut?: readonly number[] | undefined;
   /** A totals row and column; only for measures that add up. */
   totals: boolean;
   fields: FieldRule[];

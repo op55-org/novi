@@ -1,0 +1,169 @@
+import type { Json } from "@novi/core";
+import { describe, expect, it } from "vitest";
+import * as fixtures from "../src/fixtures.ts";
+import {
+  apartKeys,
+  type ColumnControl,
+  columnPickers,
+  drawWith,
+  offeredColumns,
+  resolveSettings,
+  resultStats,
+  type StoredSettings,
+  staleSettings,
+  storedColumns,
+  type VisualizationImplementation,
+} from "../src/index.ts";
+import { fixtureResults, registry, staticContext } from "./helpers.ts";
+
+/**
+ * A picker offers only what its chart takes: for every visualization and
+ * every result it fits, each column a picker offers (`offeredColumns`, as
+ * the panel reads it), once chosen, is drawn there, and no two pickers
+ * apart from each other (`apartKeys`) ever hold one column. What a chart
+ * cannot draw of its rows once a column is chosen (rows that share a
+ * place, single times as bars) it says in place of the drawing, and is
+ * not held here.
+ */
+
+/** What resolved settings hold for a picker, as names. */
+function held(settings: unknown, key: string): string[] {
+  if (settings === null || typeof settings !== "object") return [];
+  return storedColumns((settings as Record<string, Json | undefined>)[key]);
+}
+
+/** Whether a picker shows for these resolved settings. */
+function shown(control: ColumnControl, settings: unknown): boolean {
+  if (control.visibleWhen === undefined) return true;
+  const value =
+    settings !== null && typeof settings === "object"
+      ? (settings as Record<string, unknown>)[control.visibleWhen.key]
+      : undefined;
+  return control.visibleWhen.in.some((allowed) => allowed === value);
+}
+
+/** The settings a person makes by choosing `name` with a picker, from `stored` and what it holds now. */
+function choosing(
+  control: ColumnControl,
+  name: string,
+  stored: StoredSettings,
+  now: readonly string[],
+): StoredSettings[] {
+  if (control.max === 1) return [{ ...stored, [control.key]: name }];
+  const added = now.length < control.max ? [{ ...stored, [control.key]: [...now, name] }] : [];
+  return control.min <= 1 ? [...added, { ...stored, [control.key]: [name] }] : added;
+}
+
+/** Pairs of pickers apart from each other that hold one column. */
+function sharing(implementation: VisualizationImplementation, settings: unknown): string[] {
+  return columnPickers(implementation.panel).flatMap((picker) =>
+    apartKeys(implementation.panel, picker.key).flatMap((other) =>
+      held(settings, picker.key)
+        .filter((name) => held(settings, other).includes(name))
+        .map((name) => `${picker.key} and ${other} both hold ${name}`),
+    ),
+  );
+}
+
+describe("a picker offers only what its chart takes", () => {
+  for (const definition of registry.list()) {
+    it(`${definition.id}: each column offered is drawn where it was chosen`, async () => {
+      const implementation = await definition.load();
+      const faults: string[] = [];
+      for (const { name: fixture, result } of fixtureResults()) {
+        const stats = resultStats(result);
+        if (!definition.suitability(result.columns, stats).fits) continue;
+        // From no settings, and from each variation that chooses a column.
+        const keys = new Set(columnPickers(implementation.panel).map((picker) => picker.key));
+        const starts: StoredSettings[] = [
+          {},
+          ...(implementation.variations?.(result.columns, stats) ?? []).filter((variation) =>
+            Object.keys(variation).some((key) => keys.has(key)),
+          ),
+        ];
+        for (const start of starts) {
+          const before = resolveSettings(implementation, result.columns, stats, start);
+          for (const pair of sharing(implementation, before.settings)) {
+            faults.push(`${fixture} ${JSON.stringify(start)}: ${pair}`);
+          }
+          for (const picker of columnPickers(implementation.panel)) {
+            if (!shown(picker, before.settings)) continue;
+            const now = held(before.settings, picker.key);
+            for (const column of offeredColumns(
+              implementation.panel,
+              picker,
+              result.columns,
+              start,
+            )) {
+              if (now.includes(column.name)) continue;
+              for (const stored of choosing(picker, column.name, start, now)) {
+                const after = resolveSettings(implementation, result.columns, stats, stored);
+                const where = `${fixture} ${JSON.stringify(stored)}`;
+                const refused = after.issues.filter((issue) => issue.key === picker.key);
+                if (refused.length > 0) {
+                  faults.push(`${where}: ${refused.map((issue) => issue.message).join(" ")}`);
+                  continue;
+                }
+                if (!held(after.settings, picker.key).includes(column.name)) {
+                  faults.push(`${where}: ${picker.key} draws ${held(after.settings, picker.key)}`);
+                }
+                for (const pair of sharing(implementation, after.settings)) {
+                  faults.push(`${where}: ${pair}`);
+                }
+                // What a chart cannot draw of the rows it is given (rows sharing
+                // a place, single times as bars) it says in its place; a
+                // column it would not take there is refused as stale.
+                try {
+                  drawWith(implementation, definition.id, result, stored, staticContext(), stats);
+                } catch (error) {
+                  if (staleSettings(error) !== undefined) {
+                    faults.push(
+                      `${where}: ${error instanceof Error ? error.message : String(error)}`,
+                    );
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      expect(faults).toEqual([]);
+    }, 60_000);
+  }
+});
+
+describe("pickers that may not share a column", () => {
+  // Each pair of the panel, with a result of columns both take: what one
+  // stores, the other does not offer, either way round.
+  const pairs = [
+    { type: "bar", a: "x", b: "series", result: fixtures.revenueByCategoryAndStatus },
+    { type: "pivot", a: "rows", b: "pivot", result: fixtures.revenueByCategoryAndStatus },
+    { type: "heatmap", a: "x", b: "y", result: fixtures.ordersByWeekdayAndHour },
+    { type: "sankey", a: "source", b: "target", result: fixtures.revenueByCategoryAndStatus },
+    { type: "radar", a: "spokes", b: "series", result: fixtures.revenueByCategoryAndStatus },
+    { type: "scatter", a: "x", b: "size", result: fixtures.customersByCity },
+    { type: "scatter", a: "y", b: "size", result: fixtures.customersByCity },
+    { type: "map", a: "latitude", b: "longitude", result: fixtures.customersByCity },
+    { type: "map", a: "longitude", b: "size", result: fixtures.customersByCity },
+    { type: "histogram", a: "x", b: "value", result: fixtures.rawOrders },
+  ] as const;
+  for (const { type, a, b, result: make } of pairs) {
+    it(`${type}: ${a} and ${b} offer no column the other holds`, async () => {
+      const { panel } = await registry.load(type);
+      const result = make();
+      const pickers = columnPickers(panel);
+      const first = pickers.find((picker) => picker.key === a);
+      const second = pickers.find((picker) => picker.key === b);
+      if (first === undefined || second === undefined) throw new Error("no such picker");
+      // A column both take.
+      const offered = (control: ColumnControl, stored: StoredSettings) =>
+        offeredColumns(panel, control, result.columns, stored).map((column) => column.name);
+      const both = offered(first, {}).filter((name) => offered(second, {}).includes(name));
+      const name = both[0];
+      if (name === undefined) throw new Error("no column both take");
+      const value = (control: ColumnControl) => (control.max === 1 ? name : [name]);
+      expect(offered(second, { [a]: value(first) })).not.toContain(name);
+      expect(offered(first, { [b]: value(second) })).not.toContain(name);
+    });
+  }
+});

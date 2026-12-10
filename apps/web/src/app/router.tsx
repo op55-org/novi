@@ -198,6 +198,13 @@ const dashboardRoute = createRoute({
   component: lazyRouteComponent(() => import("../features/dashboards/index.tsx"), "DashboardPage"),
 });
 
+/** Where an agent's draft opens: the question page or the dashboard's editor takes it. */
+const draftRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "drafts/$id",
+  component: lazyRouteComponent(() => import("../features/drafts/DraftPage.tsx"), "DraftPage"),
+});
+
 const accountRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "account",
@@ -358,6 +365,12 @@ const adminSettingsRoute = createRoute({
   component: lazyRouteComponent(settings, "SettingsPage"),
 });
 
+const adminAgentsRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "agents",
+  component: lazyRouteComponent(() => import("../features/admin/agents/index.ts"), "AgentsPage"),
+});
+
 /** Any other path, shown inside the app so the way back is at hand. */
 const appNotFoundRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -405,6 +418,7 @@ const routeTree = rootRoute.addChildren([
     newQuestionRoute,
     questionRoute,
     dashboardRoute,
+    draftRoute,
     accountRoute,
     adminRoute.addChildren([
       adminHomeRoute,
@@ -424,6 +438,7 @@ const routeTree = rootRoute.addChildren([
       adminNewSignInProviderRoute,
       adminSignInProviderRoute,
       adminSettingsRoute,
+      adminAgentsRoute,
     ]),
     appNotFoundRoute,
   ]),

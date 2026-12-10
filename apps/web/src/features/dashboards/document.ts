@@ -42,8 +42,13 @@ export interface DashboardDraft {
   questions: OwnedQuestion[];
 }
 
-/** The draft of a dashboard as the server sent it. */
-export function draftOf(dashboard: Dashboard): DashboardDraft {
+/** The draft of a dashboard as the server sent it: a dashboard, or an agent's draft of one. */
+export function draftOf(
+  dashboard: Pick<
+    Dashboard,
+    "name" | "description" | "parameters" | "tabs" | "cards" | "questions"
+  >,
+): DashboardDraft {
   return {
     name: dashboard.name,
     description: dashboard.description,

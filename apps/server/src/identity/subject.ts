@@ -2,14 +2,16 @@ import { ADMIN_GROUP_ID, EVERYONE_GROUP_ID, type UserAttributes } from "@novi/co
 import { and, eq } from "drizzle-orm";
 import type { Executor } from "../db/database.ts";
 import { collections, memberships, users } from "../db/schema.ts";
+import type { Invocation } from "./invocation.ts";
 
 /**
  * Who is asking. Access rules take a subject, never a raw user id, so other
- * kinds of caller (an API key, an embedded view, a public link) can be
- * added as members of this union with their own rules.
+ * kinds of caller (an embedded view, a public link) can be added as members
+ * of this union with their own rules. An agent is not a kind of its own: it
+ * is the person it acts for, with an invocation that narrows every decision.
  */
 
-/** A signed-in person. */
+/** A signed-in person, or an agent acting for one. */
 export interface UserSubject {
   type: "user";
   userId: string;
@@ -20,8 +22,14 @@ export interface UserSubject {
   isAdmin: boolean;
   attributes: UserAttributes;
   personalCollectionId: string;
-  /** The session the request came with; null when acting outside a request. */
+  /** The session the request came with; null when acting outside a request or for an agent. */
   sessionId: string | null;
+  /**
+   * The agent acting for the person, when one is: what the person allowed
+   * it. Null for the person themselves. The access checker narrows every
+   * decision by it.
+   */
+  invocation: Invocation | null;
 }
 
 /** The server itself, running scheduled work. It passes every access check. */
@@ -35,9 +43,13 @@ export type Subject = UserSubject | SystemSubject;
 
 export const systemSubject = (purpose: string): SystemSubject => ({ type: "system", purpose });
 
-/** Whether a subject passes every check: administrators and the system. */
+/**
+ * Whether a subject passes every check: administrators and the system. An
+ * agent acting for an administrator does not: it is decided as its person
+ * is, then narrowed (`access/checker.ts`).
+ */
 export function isAdministrator(subject: Subject): boolean {
-  return subject.type === "system" || subject.isAdmin;
+  return subject.type === "system" || (subject.isAdmin && subject.invocation === null);
 }
 
 /**
@@ -77,5 +89,6 @@ export async function loadUserSubject(
     attributes: user.attributes,
     personalCollectionId: user.personalCollectionId,
     sessionId,
+    invocation: null,
   };
 }

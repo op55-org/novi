@@ -5,6 +5,7 @@ import {
   type ColumnFilter,
   family,
   isAdditive,
+  offeredColumns,
   PALETTE_SIZE,
   paletteColor,
   SERIES_PALETTE,
@@ -237,7 +238,7 @@ export function ColumnSetting({ control, path, current, context }: ControlProps<
         : typeof current === "string"
           ? current
           : null;
-  const columns = fittingColumns(context.result.columns, control.accepts);
+  const columns = offeredColumns(context.panel, control, context.result.columns, context.stored);
   const options = [
     ...(control.min === 0 ? [{ value: NONE, label: t("None") }] : []),
     ...columns.map((column) => ({ value: column.name, label: column.displayName })),
@@ -283,7 +284,7 @@ export function ColumnListSetting({
   const names = (Array.isArray(stored) ? stored : Array.isArray(current) ? current : []).filter(
     (name): name is string => typeof name === "string",
   );
-  const columns = fittingColumns(context.result.columns, control.accepts);
+  const columns = offeredColumns(context.panel, control, context.result.columns, context.stored);
   const byName = new Map(context.result.columns.map((column) => [column.name, column]));
   const chosen = names.filter((name) => byName.has(name));
   const rest = columns.filter((column) => !chosen.includes(column.name));

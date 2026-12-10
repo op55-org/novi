@@ -23,7 +23,7 @@ import {
   isLatitude,
   isLongitude,
   isMeasure,
-  type VizColumn,
+  isNumber,
 } from "../../columns.ts";
 import type {
   ChartDrawing,
@@ -31,7 +31,7 @@ import type {
   StoredSettings,
   VisualizationImplementation,
 } from "../../contracts.ts";
-import { IssueList, type Needed, rowsMeeting } from "../../issues.ts";
+import { IssueList, keptRows, type Needed, rowsMeeting } from "../../issues.ts";
 import world from "../../maps/world.json" with { type: "json" };
 import {
   type CommonSettings,
@@ -94,6 +94,7 @@ export const implementation: VisualizationImplementation<MapSettings> = {
             accepts: { families: ["number"] },
             min: 1,
             max: 1,
+            apartFrom: ["latitude"],
           },
           {
             kind: "column",
@@ -102,6 +103,7 @@ export const implementation: VisualizationImplementation<MapSettings> = {
             accepts: { role: "measure", families: ["number"] },
             min: 0,
             max: 1,
+            apartFrom: ["latitude", "longitude"],
           },
           {
             kind: "column",
@@ -130,29 +132,30 @@ export const implementation: VisualizationImplementation<MapSettings> = {
   },
 
   resolve(columns, stats, stored) {
-    const reader = new SettingsReader(columns, stored);
+    const reader = new SettingsReader(columns, stored, implementation.panel);
+    // Any number a person chooses places points; values no place has are
+    // left out and counted. Chosen automatically, only coordinates.
     const latitude = reader.column(
       "latitude",
-      isLatitude,
-      () => columns.find(isLatitude)?.name ?? null,
+      isNumber,
+      (free) => columns.find((column) => isLatitude(column) && free(column))?.name ?? null,
     );
     const longitude = reader.column(
       "longitude",
-      isLongitude,
-      () => columns.find(isLongitude)?.name ?? null,
+      isNumber,
+      (free) => columns.find((column) => isLongitude(column) && free(column))?.name ?? null,
     );
-    const placed = (column: VizColumn) => column.name !== latitude && column.name !== longitude;
     const size = reader.column(
       "size",
-      (column) => isMeasure(column) && placed(column),
-      () => columns.find((column) => isMeasure(column) && placed(column))?.name ?? null,
+      isMeasure,
+      (free) => columns.find((column) => isMeasure(column) && free(column))?.name ?? null,
       true,
     );
     const color = reader.column(
       "color",
-      (column) => isNameGrouping(column) && placed(column),
+      isNameGrouping,
       () => {
-        const candidate = columns.find((column) => isNameGrouping(column) && placed(column));
+        const candidate = columns.find(isNameGrouping);
         if (!candidate) return null;
         const { distinct } = statsOf(stats, candidate.name);
         return distinct <= 8 && distinct < stats.rowCount ? candidate.name : null;
@@ -223,11 +226,15 @@ export const implementation: VisualizationImplementation<MapSettings> = {
     // A point needs coordinates, and a size where points are sized.
     const issues = new IssueList(input);
     const needs: Needed[] = [
-      { column: latitude.name, need: "value" },
-      { column: longitude.name, need: "value" },
+      { column: latitude.name, need: "latitude" },
+      { column: longitude.name, need: "longitude" },
     ];
     if (size) needs.push({ column: size.name, need: "zero-or-more" });
-    rowsMeeting(table, needs, issues);
+    const points = keptRows(
+      table,
+      rowsMeeting(table, needs, issues),
+      [latitude, longitude, size, color, name].flatMap((column) => (column ? [column.name] : [])),
+    );
 
     const options: ChartConfig = {
       ...baseOptions(input, settings),
@@ -242,7 +249,7 @@ export const implementation: VisualizationImplementation<MapSettings> = {
           stroke: chrome.card,
           strokeWidth: 0.6,
         }),
-        geopoint(table, {
+        geopoint(points, {
           id: "points",
           latitude: latitude.name,
           longitude: longitude.name,
@@ -260,7 +267,7 @@ export const implementation: VisualizationImplementation<MapSettings> = {
       annotations: ["countries"],
       marks: {
         points: {
-          table,
+          table: points,
           dimensions: [name?.name, latitude.name, longitude.name].filter(
             (entry): entry is string => entry !== undefined,
           ),
