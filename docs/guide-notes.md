@@ -20,6 +20,7 @@ the screen they belong to.
 - [People](#people)
 - [Groups](#groups)
 - [Permissions](#permissions)
+- [Sign-in](#sign-in)
 - [Settings](#settings)
 - [Planned screens](#planned-screens)
 
@@ -239,7 +240,21 @@ sampled yet is sampled after the next sync, if sampling is on.
   starts; it ends in `#token=`. Opening the whole link creates the first
   administrator. It works once; after that, everyone signs in on the
   sign-in page ([Running Novi](running.md)).
-- People sign in with their email address and a password.
+- People sign in with their email address and a password, or with
+  "Continue with" a provider their organization set up, which takes them
+  to the provider and back to where they were going.
+- When a session ends without the person's asking (it expired, or was
+  ended elsewhere), the sign-in page says so; when the page they were on
+  held unsaved changes, it says those are kept, and signing in again as
+  the same person, with a password or through a provider, brings them back
+  to those changes. After signing out it says nothing, and the changes are
+  gone.
+- When single sign-on is required, the sign-in page offers the providers
+  only, and invitation and reset links do not work.
+- When a sign-in through a provider does not sign someone in, the page
+  says why and what to ask for: an account that has the address but is not
+  connected to the provider, an address the provider did not say is
+  verified, a domain the provider does not take, and so on.
 - An invitation link lets the person invited choose a password; they then
   sign in with their email and that password.
 - A password reset link sets a new password for one person; their other
@@ -364,6 +379,52 @@ sampled yet is sampled after the next sync, if sampling is on.
   row and so lift another group's policy). For someone deactivated it says
   first that what follows is what their groups give, which they can use
   only once reactivated. It reads what is saved, not changes being made.
+
+## Sign-in
+
+- A **provider** is a service people already sign in with at work (Okta,
+  Microsoft Entra ID, Google, Keycloak, Auth0) that Novi lets them use.
+  Setting one up starts at the provider: register Novi there with the
+  **callback address** the page shows first, and enter what it gives back
+  ([Running Novi](running.md#single-sign-on) has each provider's steps).
+- **Check** reads what the provider publishes about itself and says what
+  is wrong; it does not sign anyone in.
+- The **client secret** is never shown again once saved. Leave it alone to
+  keep it, **Replace** it to change it.
+- **Who gets an account.** *No one new*: only people who already sign in
+  through the provider, and those it joins. *People with a verified
+  address at these domains*: new accounts for addresses at the domains
+  named, when the provider says the address is verified. *Anyone it signs
+  in*: everyone the provider lets through; limit that at the provider.
+- **People who have an account here sign in to it** joins someone to the
+  account with their address, the first time they sign in through the
+  provider, when the provider says the address is verified, its domain is
+  one of those named, and the account is not connected to the provider
+  yet. Without it, such a sign-in is refused, so that an address alone
+  never opens someone's account. Use it to move people who were invited
+  or began with passwords.
+- **Require a claim**: only people whose token holds that value sign in
+  through the provider, at every sign-in.
+- **Groups from claims** put people in a group when a claim holds a value
+  (a `groups` claim listing `sales`). Groups a provider gives are set again
+  at every sign-in through it and cannot be removed on the person's page;
+  groups an administrator gives are kept. The last administrator is never
+  taken out of Administrators by a sign-in.
+- **Attributes from claims** set a person's attribute from a claim at
+  every sign-in, and remove it when the claim is gone. Row policies read
+  attributes, so these decide what rows people see.
+- **Try it** signs you in at the provider and shows who it said you are,
+  every claim it sent, and what Novi would do, without signing you in to
+  Novi or changing anything. What it shows is gone when you leave the
+  page. Map a claim to a group or an attribute from there, then save.
+- A provider starts **off**: **Turn on** offers it on the sign-in page.
+  Deleting one disconnects everyone who signs in through it and takes away
+  the groups and attributes it gave; the confirmation says how many people.
+- **Require single sign-on** stops passwords, invitation links, and reset
+  links for everyone. It is offered after you have signed in through a
+  provider that is on, in this session, so you know it works, and it
+  names who could not sign in first. Whoever runs the server can still
+  make a recovery link if the provider stops working.
 
 ## Settings
 

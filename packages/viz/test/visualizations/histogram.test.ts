@@ -28,3 +28,24 @@ describe("histogram of bins the query made", () => {
     expect(drawn.drawing.issues).toEqual([]);
   });
 });
+
+describe("histogram of rows", () => {
+  it("adds up a measure chosen for its height in each bin, where it counts rows by itself", async () => {
+    // Most orders are of one item, while orders of many items bring in the most.
+    const result = fixtures.rawOrders(60);
+    const heights = async (settings: Record<string, string | number>) => {
+      const drawn = await draw("histogram", result, settings);
+      const read = readDrawing(render(drawn.drawing, result));
+      return {
+        drawn,
+        bars: [...read.boxes].sort((a, b) => a.x0 - b.x0).map((bar) => bar.y1 - bar.y0),
+      };
+    };
+    const counted = await heights({ x: "quantity", bins: 5 });
+    const summed = await heights({ x: "quantity", value: "total", bins: 5 });
+    expect(Math.max(...counted.bars)).toBe(counted.bars[0]);
+    expect(Math.max(...summed.bars)).toBe(summed.bars.at(-1));
+    expect(summed.drawn.settings).toMatchObject({ value: "total", yTitle: "Total" });
+    expect(summed.drawn.issues).toEqual([]);
+  });
+});

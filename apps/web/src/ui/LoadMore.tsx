@@ -12,6 +12,11 @@ export interface LoadMoreProps {
   loading?: boolean;
   /** What is shown so far, said to assistive technology as the list grows: "50 of 1,200 people". */
   status?: string;
+  /**
+   * The last part asked for could not be read: the list says so, offers
+   * Retry, and does not ask again by itself as it scrolls.
+   */
+  failed?: boolean;
 }
 
 /**
@@ -20,7 +25,13 @@ export interface LoadMoreProps {
  * the same from the keyboard, and where the browser cannot tell what is in
  * view. Every row shown so far stays drawn, so each is reachable by Tab.
  */
-export function LoadMore({ hasMore, onMore, loading = false, status }: LoadMoreProps) {
+export function LoadMore({
+  hasMore,
+  onMore,
+  loading = false,
+  status,
+  failed = false,
+}: LoadMoreProps) {
   const sentinel = useRef<HTMLDivElement>(null);
   const latest = useRef(onMore);
   latest.current = onMore;
@@ -36,7 +47,8 @@ export function LoadMore({ hasMore, onMore, loading = false, status }: LoadMoreP
   }, [hasMore]);
   useEffect(() => {
     const element = sentinel.current;
-    if (!hasMore || loading || !element || typeof IntersectionObserver === "undefined") return;
+    if (!hasMore || loading || failed || !element || typeof IntersectionObserver === "undefined")
+      return;
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) latest.current();
@@ -45,12 +57,17 @@ export function LoadMore({ hasMore, onMore, loading = false, status }: LoadMoreP
     );
     observer.observe(element);
     return () => observer.disconnect();
-  }, [hasMore, loading]);
+  }, [hasMore, loading, failed]);
   return (
     <div className="ui-load-more" ref={sentinel} tabIndex={-1}>
       {status ? (
         <span className="visually-hidden" role="status">
           {status}
+        </span>
+      ) : null}
+      {hasMore && failed ? (
+        <span className="ui-load-more__error" role="alert">
+          {t("The rest of the list could not be loaded.")}
         </span>
       ) : null}
       {hasMore ? (
@@ -63,7 +80,7 @@ export function LoadMore({ hasMore, onMore, loading = false, status }: LoadMoreP
             onMore();
           }}
         >
-          {t("Show more")}
+          {failed ? t("Retry") : t("Show more")}
         </Button>
       ) : null}
     </div>

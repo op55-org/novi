@@ -74,7 +74,7 @@ export const implementation: VisualizationImplementation<BoxPlotSettings> = {
   },
 
   resolve(columns, stats, stored) {
-    const reader = new SettingsReader(columns, stored);
+    const reader = new SettingsReader(columns, stored, implementation.panel);
     const common = readCommon(reader);
     // A box for each category: a grouping of a few values, categories first, then the one with most values.
     const x = reader.column("x", groupable, () => {

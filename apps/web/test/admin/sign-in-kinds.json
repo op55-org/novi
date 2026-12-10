@@ -1,0 +1,30 @@
+[
+  {
+    "type": "oidc",
+    "displayName": "OpenID Connect",
+    "form": {
+      "sections": [
+        {
+          "controls": [
+            {
+              "kind": "text",
+              "key": "issuer",
+              "label": "Issuer",
+              "placeholder": "https://login.example.com",
+              "required": true
+            },
+            { "kind": "text", "key": "clientId", "label": "Client ID", "required": true },
+            { "kind": "secret", "key": "clientSecret", "label": "Client secret" },
+            {
+              "kind": "text",
+              "key": "scopes",
+              "label": "Scopes",
+              "default": "openid email profile",
+              "advanced": true
+            }
+          ]
+        }
+      ]
+    }
+  }
+]

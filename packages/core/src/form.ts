@@ -30,6 +30,12 @@ export const formControlSchema = z.discriminatedUnion("kind", [
     placeholder: z.string().max(200).optional(),
     default: z.string().optional(),
     multiline: z.boolean().optional(),
+    /**
+     * Paths of files on the server that runs Novi (one a line, when
+     * `multiline`): the form shows, under it, the folders the server may
+     * open files from, which the server sends with its engines.
+     */
+    serverPath: z.boolean().optional(),
   }),
   /**
    * A secret: a password, a key, a certificate. Stored encrypted, never sent

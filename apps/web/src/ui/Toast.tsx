@@ -6,6 +6,7 @@ import {
   type ReactNode,
   useCallback,
   useContext,
+  useEffect,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -27,10 +28,15 @@ interface ToastItem extends ToastOptions {
   id: number;
   open: boolean;
   scope: number;
+  /** When it was shown (`Date.now()`). */
+  at: number;
 }
 
 /** How many failures show at once; an older one gives way to a newer. */
 const FAILURES_SHOWN = 3;
+
+/** Confirmations this close together arrived together, and say so in one toast. */
+const TOGETHER_MS = 1500;
 
 /**
  * Where an app's toasts are kept. Every toast belongs to the scope it was
@@ -42,8 +48,10 @@ const FAILURES_SHOWN = 3;
  * One confirmation shows at a time: a newer one takes the place of the one
  * before it, so several quick changes never stack up over the page (at
  * 200% zoom two cover what was changed). Its action goes with it; the
- * latest change is the one that can be undone from a toast. Failures stay
- * beside it until dismissed or timed out, since each must be read.
+ * latest change is the one that can be undone from a toast. Confirmations
+ * without an action that arrive together ("Renamed", then "Saved") are one
+ * toast that says both. Failures stay beside it until dismissed or timed
+ * out, since each must be read.
  */
 export interface Toaster {
   /** The scope toasts are shown in now. */
@@ -79,8 +87,25 @@ export function createToaster(): Toaster {
     show(options, from) {
       if (from !== scope) return;
       made++;
+      const at = Date.now();
       const failure = (item: ToastOptions) => item.tone === "error";
       const failures = items.filter(failure);
+      // A confirmation that arrived with the one before it says both, once each.
+      const together = failure(options)
+        ? undefined
+        : items.findLast(
+            (item) =>
+              !failure(item) &&
+              item.open &&
+              !item.action &&
+              !options.action &&
+              at - item.at < TOGETHER_MS,
+          );
+      const title = !together
+        ? options.title
+        : together.title.split(". ").includes(options.title)
+          ? together.title
+          : `${together.title}. ${options.title}`;
       // What gives way: to a failure, the oldest failures past the number shown; to a
       // confirmation, the confirmation before it.
       const gone = new Set(
@@ -90,7 +115,7 @@ export function createToaster(): Toaster {
       );
       set([
         ...items.filter((item) => !gone.has(item)),
-        { ...options, id: made, open: true, scope: from },
+        { ...options, title, id: made, open: true, scope: from, at },
       ]);
     },
     items: () => items,
@@ -112,6 +137,44 @@ export function createToaster(): Toaster {
 }
 
 const ToastContext = createContext<Toaster | null>(null);
+
+/**
+ * What a toast must not cover: the page's primary action (its one filled
+ * button, wherever the page has scrolled it to), and what marks itself
+ * `data-toast-clear`, such as a bar at the bottom of the window with Save
+ * changes or a sheet a phone shows there. While toasts show, they rise
+ * above whichever of these sits low in the window under the column they
+ * stand in, at any size. A dialog's buttons are not counted: toasts sit
+ * under its overlay. The height to rise by, in pixels.
+ */
+const KEEP_CLEAR = "[data-toast-clear], .ui-button[data-variant='primary']";
+
+function useClearance(showing: boolean): number {
+  const [lift, setLift] = useState(0);
+  useEffect(() => {
+    if (!showing) return;
+    let frame = 0;
+    const measure = () => {
+      const height = window.innerHeight;
+      // The column toasts stand in: the window's middle, at most 420 pixels wide.
+      const width = Math.min(420, window.innerWidth);
+      const left = (window.innerWidth - width) / 2;
+      let clear = 0;
+      for (const element of document.querySelectorAll<HTMLElement>(KEEP_CLEAR)) {
+        if (element.closest(".ui-toast__viewport, [role='dialog']")) continue;
+        const box = element.getBoundingClientRect();
+        if (box.height === 0 || box.top >= height || box.top < height * 0.4) continue;
+        if (box.right <= left || box.left >= left + width) continue;
+        clear = Math.max(clear, height - box.top);
+      }
+      setLift((before) => (before === clear ? before : clear));
+      frame = requestAnimationFrame(measure);
+    };
+    measure();
+    return () => cancelAnimationFrame(frame);
+  }, [showing]);
+  return lift;
+}
 
 /**
  * Shows a toast: `const toast = useToast(); toast({ title: t("Saved") })`.
@@ -137,7 +200,13 @@ export function ToastProvider({ toaster, children }: { toaster?: Toaster; childr
   const store = toaster ?? own;
   const items = useSyncExternalStore(store.subscribe, store.items);
   const fullScreen = useFullScreenElement();
-  const viewport = <Primitive.Viewport className="ui-toast__viewport" />;
+  const lift = useClearance(items.some((item) => item.open));
+  const viewport = (
+    <Primitive.Viewport
+      className="ui-toast__viewport"
+      style={lift > 0 ? { bottom: lift } : undefined}
+    />
+  );
   return (
     <ToastContext.Provider value={store}>
       <Primitive.Provider swipeDirection="right" label={t("Notifications ({hotkey})")}>

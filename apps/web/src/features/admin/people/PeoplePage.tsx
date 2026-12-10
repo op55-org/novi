@@ -266,7 +266,8 @@ function InviteDialog({
   const [email, setEmail] = useState("");
   const [chosen, setChosen] = useState<string[]>([]);
   const [tried, setTried] = useState(false);
-  const [made, setMade] = useState<{ name: string; link: OneTimeLink } | null>(null);
+  // The link is null where single sign-on is required: the person signs in through a provider.
+  const [made, setMade] = useState<{ name: string; link: OneTimeLink | null } | null>(null);
   const [error, setError] = useState<unknown>(null);
 
   const leaving = useLeaveSignal();
@@ -315,10 +316,29 @@ function InviteDialog({
     <Dialog
       open={open}
       onOpenChange={(next) => (inviting ? undefined : onOpenChange(next))}
-      title={made ? t("Invitation for {name}", { name: made.name }) : t("Invite someone")}
+      title={
+        made?.link
+          ? t("Invitation for {name}", { name: made.name })
+          : made
+            ? t("{name} is added", { name: made.name })
+            : t("Invite someone")
+      }
     >
-      {made ? (
+      {made?.link ? (
         <LinkView link={made.link} kind="invitation" onDone={() => onOpenChange(false)} />
+      ) : made ? (
+        <div className="app-dialog-form">
+          <p>
+            {t(
+              "Single sign-on is required here, so there is no invitation link. They sign in through your organization's provider.",
+            )}
+          </p>
+          <DialogFooter>
+            <Button variant="primary" onClick={() => onOpenChange(false)} autoFocus>
+              {t("Done")}
+            </Button>
+          </DialogFooter>
+        </div>
       ) : (
         <form className="app-dialog-form" onSubmit={submit} noValidate>
           <Field label={t("Name")} error={nameError}>

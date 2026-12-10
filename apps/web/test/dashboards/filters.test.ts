@@ -153,6 +153,7 @@ const question = (query: Question["query"]): Question => ({
   actions: { rename: true, edit: true, move: true, trash: true, restore: false },
   canEditQuery: true,
   dependents: 0,
+  audience: { kind: "everyone" },
 });
 
 describe("wiring a filter", () => {

@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../../src/fixtures.ts";
-import type { StoredSettings } from "../../src/index.ts";
+import { clickedValues, noticeTexts, type StoredSettings } from "../../src/index.ts";
 import { bar } from "../../src/visualizations/bar/definition.ts";
+import { specOf } from "../accounting.ts";
 import { describeVisualization, GONE } from "../conformance.ts";
 import { axisMap, beyond, readDrawing } from "../drawn.ts";
-import { draw, render } from "../helpers.ts";
+import { draw, itemClick, render } from "../helpers.ts";
 
 describeVisualization(bar, {
   fits: fixtures.revenueByCategory,
@@ -109,5 +110,164 @@ describe("a stack of values of both signs", () => {
       [0, 20],
       [0, 30],
     ]);
+  });
+});
+
+describe("a time axis", () => {
+  const MONTH = {
+    name: "month",
+    displayName: "Month",
+    baseType: "datetime",
+    unit: "month",
+  } as const;
+  const COUNT = {
+    name: "count",
+    baseType: "integer",
+    kind: "aggregation",
+    additive: true,
+  } as const;
+  const names = async (months: number, settings: StoredSettings = {}) => {
+    const times = fixtures.periods({ year: 2026, month: 1 }, months, "month");
+    const result = fixtures.makeResult(
+      [MONTH, COUNT],
+      times.map((at, index) => [at, index + 3]),
+    );
+    const drawn = await draw("bar", result, settings);
+    const read = readDrawing(render(drawn.drawing, result));
+    const plot = read.plots[0];
+    return read.labels
+      .filter((label) => plot !== undefined && label.y > plot.y1)
+      .map((label) => label.text);
+  };
+
+  it("names a lone period so that it reads by itself", async () => {
+    expect(await names(1)).toEqual(["Jan 2026"]);
+  });
+
+  it("names each period it labels as its column writes it", async () => {
+    expect(await names(3)).toEqual(["Jan 2026", "Feb 2026", "Mar 2026"]);
+  });
+
+  it("names periods in the format a person chose for the column", async () => {
+    expect(
+      await names(1, { columns: { month: { display: { format: { time: "%B %Y" } } } } }),
+    ).toEqual(["January 2026"]);
+  });
+});
+
+describe("several numbers split by a grouping", () => {
+  const result = fixtures.revenueAndCostByMonthAndRegion;
+  const chart = async (settings: StoredSettings = {}, type = "bar") => {
+    const shown = result();
+    const drawn = await draw(type, shown, settings);
+    if (drawn.drawing.kind !== "chart") throw new Error("not a chart");
+    return { drawn, drawing: drawn.drawing, read: readDrawing(render(drawn.drawing, shown)) };
+  };
+  const PAIRS = ["Revenue, North", "Revenue, South", "Cost, North", "Cost, South"];
+
+  it("draws a series for each number and value, named by both", async () => {
+    const { drawn, drawing, read } = await chart();
+    expect(drawn.settings).toMatchObject({ y: ["sum_total", "sum_cost"], series: "region" });
+    expect(drawing.series.map((one) => one.label)).toEqual(PAIRS);
+    expect(read.legend.map((entry) => entry.text)).toEqual(PAIRS);
+    for (const name of PAIRS) expect(read.description).toContain(`${name}: 6 points`);
+    // Six months of four bars, side by side.
+    expect(read.boxes).toHaveLength(24);
+    expect(drawn.notices).toEqual([]);
+  });
+
+  it("colors each pair, the first number's as its values are colored alone", async () => {
+    const { drawing } = await chart();
+    const alone = await chart({ y: ["sum_total"], series: "region" });
+    const colors = drawing.series.map((one) => one.color);
+    expect(new Set(colors).size).toBe(4);
+    expect(colors.slice(0, 2)).toEqual(alone.drawing.series.map((one) => one.color));
+  });
+
+  it("stacks each number's values in a stack of its own, beside the other number's", async () => {
+    const { drawing, read } = await chart({ stack: "stacked" });
+    expect(specOf(drawing.options.marks[0])?.stack).toEqual({
+      offset: "zero",
+      groupBy: "field",
+    });
+    // In each month, two stacks of two: revenue's regions beside cost's.
+    const places = new Set(read.boxes.map((box) => Math.round(box.x0)));
+    expect(read.boxes).toHaveLength(24);
+    expect(places.size).toBe(12);
+  });
+
+  it("keeps what was set for a value or a number before it was a pair", async () => {
+    const { drawing } = await chart({
+      seriesSettings: {
+        North: { color: "#7a3fb2", title: "Nord" },
+        sum_cost: { title: "Costs" },
+        '["sum_cost","South"]': { color: "#2b8a3e" },
+      },
+    });
+    expect(drawing.series.map(({ label, color }) => ({ label, color }))).toEqual([
+      { label: "Revenue, Nord", color: "#7a3fb2" },
+      { label: "Revenue, South", color: expect.any(String) },
+      { label: "Costs, Nord", color: "#7a3fb2" },
+      { label: "Costs, South", color: "#2b8a3e" },
+    ]);
+    expect(drawing.series.every((one) => one.controls?.join() === "color")).toBe(true);
+  });
+
+  it("says a name saved for a pair is not used: a pair is named by its number and value", async () => {
+    const { drawn, drawing } = await chart({
+      seriesSettings: { '["sum_cost","North"]': { title: "Northern costs" } },
+    });
+    expect(drawing.series.map((one) => one.label)).toEqual(PAIRS);
+    expect(noticeTexts(drawn.notices)).toEqual([
+      "Name of Cost, North could not be used as saved; it is named by its number and its value.",
+    ]);
+  });
+
+  it("colors pairs by their values past the palette, and says a pair's own color is not used", async () => {
+    const shown = fixtures.revenueAndOrdersByMonthAndCategory();
+    const drawn = await draw("bar", shown, {
+      seriesSettings: { '["count","Books"]': { color: "#2b8a3e" } },
+    });
+    if (drawn.drawing.kind !== "chart") throw new Error("not a chart");
+    expect(drawn.settings).toMatchObject({ pairsColoredBy: "value" });
+    expect(drawn.drawing.series.map((one) => one.label)).toEqual([
+      "Kitchen",
+      "Outdoor",
+      "Books",
+      "Toys",
+      "Garden",
+    ]);
+    const read = readDrawing(render(drawn.drawing, shown));
+    expect(read.legend.map((entry) => entry.text)).toEqual(
+      drawn.drawing.series.map((one) => one.label),
+    );
+    expect(read.description).toContain("Count, Books:");
+    expect(noticeTexts(drawn.notices)).toEqual([
+      "Color of Count, Books could not be used as saved; with this many series, each value's color is shown.",
+    ]);
+  });
+
+  it("reads a click on a pair's bar as its month, its value, and its number", async () => {
+    const shown = result();
+    const { drawing } = await chart();
+    const info = drawing.marks.bar;
+    if (info === undefined) throw new Error("no bars");
+    const click = itemClick(info.table, {
+      markId: "bar",
+      row: 1,
+      series: JSON.stringify(["bar", { field: "sum_cost", value: "South" }]),
+      groups: [],
+    });
+    const values = clickedValues(click, { result: shown, drawing });
+    expect(values.map((value) => value.column)).toEqual(["created_at_month", "region", "sum_cost"]);
+    expect(values[1]).toEqual({ column: "region", value: "South" });
+  });
+
+  it("draws a line for each pair", async () => {
+    const { drawing, read } = await chart({}, "line");
+    expect(drawing.series.map((one) => one.label)).toEqual(PAIRS);
+    expect(new Set(read.runs.map((run) => run.stroke.toLowerCase()))).toEqual(
+      new Set(drawing.series.map((one) => one.color.toLowerCase())),
+    );
   });
 });

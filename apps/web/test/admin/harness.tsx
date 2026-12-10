@@ -53,6 +53,7 @@ export function me(isAdmin = true): Me {
       manageSettings: isAdmin,
     },
     sessionExpiresAt: "2026-12-12T10:00:00.000Z",
+    signIn: { canChangePassword: true, password: true, providers: [], sessionProvider: null },
   };
 }
 
@@ -117,6 +118,8 @@ export function table(
 export class FakeNovi {
   isAdmin = true;
   engines: Engine[] = ENGINES;
+  /** The folders file sources may open files from, as the server's operator set them. */
+  fileRoots: string[] = ["/data/files", "/mnt/shared"];
   sources = new Map<string, DatasourceDetail>();
   tables = new Map<string, TableMetadata[]>();
   /** What sync found, by table or field id, for putting values back. */
@@ -168,7 +171,7 @@ export class FakeNovi {
     if (route === "GET /api/v1/me") return ok(me(this.isAdmin));
     const adminOnly = () => refuse(403, "forbidden", "Only administrators can do this.");
     if (route === "GET /api/v1/engines")
-      return this.isAdmin ? ok({ engines: this.engines }) : adminOnly();
+      return this.isAdmin ? ok({ engines: this.engines, fileRoots: this.fileRoots }) : adminOnly();
     if (route === "GET /api/v1/datasources") {
       return ok({
         datasources: [...this.sources.values()].map((detail) => summary(detail, this.isAdmin)),

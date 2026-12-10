@@ -21,6 +21,7 @@
  * | `local` | `YYYY-MM-DDTHH:MM:SS.sss` | A wall-clock date and time without a zone. |
  * | `instant` | epoch milliseconds | A point in time. |
  * | `zone` | string | An IANA time zone name. |
+ * | `list` | the engine's text of a list (`[1, 2]`, `['a', 'b']`) | Several values of one kind (its `element`), bound as one where the dialect takes a list as one value (`Dialect.bindList`). |
  *
  * A dialect may bind the value in another form (an instant as ISO text);
  * the kind stays what it stands for. A missing value of any kind is null.
@@ -34,7 +35,8 @@ export type ParamKind =
   | "date"
   | "local"
   | "instant"
-  | "zone";
+  | "zone"
+  | "list";
 
 export const PARAM_KINDS: readonly ParamKind[] = [
   "text",
@@ -46,6 +48,7 @@ export const PARAM_KINDS: readonly ParamKind[] = [
   "local",
   "instant",
   "zone",
+  "list",
 ];
 
 /**

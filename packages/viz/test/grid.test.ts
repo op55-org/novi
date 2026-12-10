@@ -46,6 +46,55 @@ describe("grid models of drawings", () => {
     expect(model.columnLayout.map((column) => column.id)).not.toContain("count");
   });
 
+  it("puts the totals label under the first shown column that is not a measure", async () => {
+    const result = fixtures.makeResult(
+      [
+        {
+          name: "average",
+          displayName: "Average",
+          baseType: "float",
+          kind: "aggregation",
+          additive: false,
+        },
+        { name: "region", displayName: "Region", baseType: "string" },
+        { name: "team", displayName: "Team", baseType: "string" },
+        {
+          name: "count",
+          displayName: "Count",
+          baseType: "integer",
+          kind: "aggregation",
+          additive: true,
+        },
+      ],
+      [
+        [1.5, "North", "A", 3],
+        [2.5, "South", "B", 4],
+      ],
+    );
+    const drawing = grid((await draw("table", result, { totals: true })).drawing);
+    const options = gridModelOptions(drawing, toHercegTable(result));
+    expect(options.totalsLabel).toEqual({ column: ["region", "team"] });
+    const model = createGridModel(options);
+    const row = () => {
+      const totals = model.totalsRow;
+      if (totals === null) throw new Error("no totals row");
+      return model.columnLayout.map((_, index) => totals.textAt(index));
+    };
+    expect(row()).toEqual(["", "Total", "", "7"]);
+    // Herceg's own moving, hiding, and pinning: the word follows the first shown grouping.
+    model.moveColumn("team", "region");
+    expect(row()).toEqual(["", "Total", "", "7"]);
+    expect(model.columnLayout[1]?.id).toBe("team");
+    model.setColumnVisible("team", false);
+    expect(row()).toEqual(["", "Total", "7"]);
+    model.pinColumn("count", "left");
+    expect(row()).toEqual(["7", "", "Total"]);
+    model.setColumnVisible("region", false);
+    expect(row()).toEqual(["7", ""]);
+    expect(model.totalsRow?.label).toBe(-1);
+    expect(model.totalsRow?.name).toBe("Total");
+  });
+
   it("reads a grid's cell click as the result's row and column, however it is sorted", async () => {
     const result = fixtures.revenueByMonth();
     const drawing = grid((await draw("table", result)).drawing);

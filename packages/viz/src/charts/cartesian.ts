@@ -16,7 +16,7 @@ import {
   text,
   time,
 } from "herceg";
-import { chosenColor, colorScale, emptyColor } from "../colors.ts";
+import { chosenColor, colorScale, emptyColor, pairColors } from "../colors.ts";
 import {
   columnNamed,
   family,
@@ -38,6 +38,7 @@ import type {
 } from "../contracts.ts";
 import { labelOf } from "../fields.ts";
 import { IssueList, keptRows, type Needed, rowsMeeting } from "../issues.ts";
+import { pairKey, pairLookup, pairOf } from "../pairs.ts";
 import type { PanelControl, PanelSection, SettingsPanel } from "../panel.ts";
 import {
   type AxesSettings,
@@ -64,11 +65,12 @@ import {
   axisGrouping,
   barsAlong,
   covering,
+  MAX_SERIES,
   nestedNames,
   ONE_ROW_PER_PLACE,
 } from "../suitability.ts";
 import { EMPTY, type HercegTable } from "../table.ts";
-import { paletteColor } from "../theme.ts";
+import { PALETTE_SIZE, paletteColor } from "../theme.ts";
 import { endsToTry, firstMeasure, spanOf } from "../variations.ts";
 import { boundedDomain, passes, usableBounds } from "./bounds.ts";
 import {
@@ -78,6 +80,7 @@ import {
   isSmall,
   legendOption,
   requireColumn,
+  timeAxisFormat,
   valueAxisFormat,
   valueNames,
   withMeasureTitles,
@@ -100,8 +103,14 @@ export interface CartesianSettings extends CommonSettings, AxesSettings, GoalSet
   x: string | null;
   /** The measures drawn. */
   y: string[];
-  /** A second grouping, a series per value. */
+  /** A second grouping, a series per value; with several measures, per pair of measure and value. */
   series: string | null;
+  /**
+   * With several measures split by a grouping: each pair its own color
+   * while the palette has one for each, else each value's color for its
+   * pairs, which share its legend entry.
+   */
+  pairsColoredBy: "pair" | "value";
   stack: Stack;
   /** Periods a time grouping lacks: a gap in the line, zero, or a line across. */
   missing: MissingPeriods;
@@ -115,9 +124,6 @@ export interface CartesianSettings extends CommonSettings, AxesSettings, GoalSet
   seriesSettings: Record<string, SeriesSettings>;
 }
 
-/** A series split by a grouping reads best with at most this many values. */
-export const MAX_SERIES = 20;
-
 const xCandidate = (column: VizColumn) => isDimension(column) || isTemporal(column);
 const yCandidate = (column: VizColumn) => isNumber(column) && !isDimension(column);
 
@@ -126,7 +132,7 @@ const yCandidate = (column: VizColumn) => isNumber(column) && !isDimension(colum
  * `seriesDefaults` gives each measure drawn what is not stored for it (a
  * combo's display and axis), saying in `issues` what it could not keep,
  * before the value axis is settled: a measure drawn from zero, as bars or
- * an area, keeps that axis linear.
+ * an area, keeps that axis linear. It is told the grouping along the axis.
  */
 export function resolveCartesian(
   kind: CartesianKind,
@@ -137,34 +143,41 @@ export function resolveCartesian(
     y: readonly string[],
     own: Record<string, SeriesSettings>,
     issues: SettingIssue[],
+    x: VizColumn | undefined,
   ) => Record<string, SeriesSettings>,
 ): Resolved<CartesianSettings> {
-  const reader = new SettingsReader(columns, stored);
+  const reader = new SettingsReader(columns, stored, cartesianPanel(kind));
   const common = readCommon(reader);
-  const x = reader.column("x", xCandidate, () => axisGrouping(columns, stats, kind)?.name ?? null);
-  const measures = columns.filter((column) => yCandidate(column) && column.name !== x);
+  const x = reader.column(
+    "x",
+    xCandidate,
+    (free) => axisGrouping(columns.filter(free), stats, kind)?.name ?? null,
+  );
   const y = reader.columnList(
     "y",
-    (column) => yCandidate(column) && column.name !== x,
-    () => {
+    yCandidate,
+    (free) => {
+      const measures = columns.filter((column) => yCandidate(column) && free(column));
       const preferred = measures.filter(isMeasure);
       return (preferred.length > 0 ? preferred : measures).map((column) => column.name);
     },
     kind === "combo" ? 2 : 1,
   );
-  const seriesCandidate = (column: VizColumn) =>
-    isDimension(column) && column.name !== x && !isTemporal(column);
+  const seriesCandidate = (column: VizColumn) => isDimension(column) && !isTemporal(column);
   const series =
     kind === "combo"
       ? null
       : reader.column(
           "series",
           seriesCandidate,
-          () => {
-            if (y.length !== 1 || x === null) return null;
-            // Bars of the values inside another grouping take its colors.
+          (free) => {
+            if (x === null) return null;
+            // Bars of the values inside another grouping take its colors:
+            // of one measure, since bars of several need their own colors.
             const nested =
-              kind === "bar" || kind === "row" ? nestedNames(columns, stats) : undefined;
+              y.length === 1 && (kind === "bar" || kind === "row")
+                ? nestedNames(columns, stats)
+                : undefined;
             if (
               nested?.inner.name === x &&
               statsOf(stats, nested.outer.name).distinct <= MAX_SERIES
@@ -177,12 +190,13 @@ export function resolveCartesian(
             // unsplit, a line zigzags through every row at each x and bars
             // overlap. Past the palette, colors repeat; the picker ranks such
             // charts low.
-            return columns.find(seriesCandidate)?.name ?? null;
+            return columns.find((column) => seriesCandidate(column) && free(column))?.name ?? null;
           },
           true,
         );
-  // A series split draws one measure; several measures are series of their own.
-  const yDrawn = series !== null ? y.slice(0, 1) : y;
+  // Every measure is drawn: split by a grouping, a series for each pair
+  // of measure and value.
+  const yDrawn = y;
   const xColumn = columnNamed(columns, x);
   const timeX = xColumn !== undefined && isTemporal(xColumn);
   const several = series !== null || yDrawn.length > 1;
@@ -232,38 +246,74 @@ export function resolveCartesian(
       : readAxes(reader, { xTitle, yTitle });
   const ownSeries = readSeriesSettings(reader);
   const seriesSettings = seriesDefaults
-    ? seriesDefaults(yDrawn, ownSeries, reader.issues)
+    ? seriesDefaults(yDrawn, ownSeries, reader.issues, xColumn)
     : ownSeries;
   if (axes.yScale === "log") {
     // The log axis is the left one; a measure on the right is drawn on a linear axis.
     const onLog = yDrawn.filter((name) => seriesSettings[name]?.axis !== "right");
-    const nonPositive = onLog.some((name) => {
-      const { min } = statsOf(stats, name);
-      return typeof min === "number" && min <= 0;
-    });
-    // Bars and areas are drawn from zero, which a logarithmic axis does not have.
-    const fromZero =
-      kind === "bar" ||
-      kind === "row" ||
-      kind === "area" ||
-      onLog.some((name) => {
-        const display = seriesSettings[name]?.display;
-        return display === "bar" || display === "area";
-      });
-    if (nonPositive || stack !== "none" || fromZero) {
-      reader.issues.push({
-        key: "yScale",
-        message: "A logarithmic axis needs values above zero on lines; the axis is linear.",
-      });
+    const displays = new Set(
+      onLog.map((name) => seriesSettings[name]?.display ?? (kind === "combo" ? "line" : kind)),
+    );
+    // Bars and areas (stacks among them) are drawn from zero, which a
+    // logarithmic axis does not have; lines need their values above zero.
+    const message =
+      kind === "bar" || kind === "row" || displays.has("bar")
+        ? "Bars start at zero, which a logarithmic axis cannot show; the axis is linear."
+        : kind === "area" || displays.has("area")
+          ? "Areas start at zero, which a logarithmic axis cannot show; the axis is linear."
+          : onLog.some((name) => {
+                const { min } = statsOf(stats, name);
+                return typeof min === "number" && min <= 0;
+              })
+            ? "A logarithmic axis cannot show values of zero or less; the axis is linear."
+            : undefined;
+    if (message !== undefined) {
+      reader.issues.push({ key: "yScale", message });
       axes.yScale = "linear";
     }
   }
   usableBounds(reader, axes);
 
+  // Split with several measures, a series is a pair of a measure and a
+  // value: in its own color while the palette has one for each pair, else
+  // in its value's. A pair is named by its parts, never on its own.
+  const paired = series !== null && yDrawn.length > 1;
+  const valueCount =
+    series === null
+      ? 0
+      : statsOf(stats, series).distinct + (statsOf(stats, series).missing > 0 ? 1 : 0);
+  const pairsColoredBy =
+    paired && yDrawn.length * valueCount > PALETTE_SIZE ? ("value" as const) : ("pair" as const);
+  if (paired) {
+    for (const [key, own] of Object.entries(seriesSettings)) {
+      const pair = pairOf(key);
+      if (pair !== undefined && own.title !== undefined) {
+        reader.issues.push({
+          key: "seriesSettings",
+          entry: { name: key, key: "title" },
+          message: "{setting} could not be used as saved; it is named by its number and its value.",
+        });
+      }
+      const asPair = pair !== undefined || yDrawn.includes(key);
+      if (pairsColoredBy === "value" && asPair && own.color !== undefined) {
+        reader.issues.push({
+          key: "seriesSettings",
+          entry: { name: key, key: "color" },
+          message:
+            "{setting} could not be used as saved; with this many series, each value's color is shown.",
+        });
+      }
+    }
+  }
+
   const rowsPerSeries =
     series === null
       ? stats.rowCount
       : stats.rowCount / Math.max(1, statsOf(stats, series).distinct);
+  // Dots at each value where they read: up to two dozen values a series; on
+  // an area only for one series, or series of one value each, which an area
+  // draws as its dot alone. The edges of several areas show their values.
+  const dots = rowsPerSeries <= 24 && (kind !== "area" || !several || rowsPerSeries <= 1);
   const bars = stats.rowCount * (series === null ? yDrawn.length : 1);
   const labelsDefault =
     (kind === "bar" || kind === "row") && !several && bars > 0 && bars <= 12 && stack === "none";
@@ -283,10 +333,11 @@ export function resolveCartesian(
     x,
     y: yDrawn,
     series,
+    pairsColoredBy,
     stack,
     missing: reader.choice("missing", ["gap", "zero", "connect"] as const, "gap"),
     curve: reader.choice("curve", ["linear", "monotone", "step"] as const, "linear"),
-    markers: reader.boolean("markers", rowsPerSeries <= 24),
+    markers: reader.boolean("markers", dots),
     labels,
     legend: reader.choice("legend", LEGEND_PLACES, several ? "top" : "none"),
     sort: reader.choice(
@@ -370,6 +421,7 @@ export function cartesianPanel(kind: CartesianKind): SettingsPanel {
       min: kind === "combo" ? 2 : 1,
       max: 12,
       owns: [kind === "row" ? "xTitle" : "yTitle"],
+      apartFrom: ["x"],
     },
   ];
   if (kind !== "combo") {
@@ -382,6 +434,7 @@ export function cartesianPanel(kind: CartesianKind): SettingsPanel {
       max: 1,
       // Its values are the series: what is set for each is set for them.
       owns: ["seriesSettings"],
+      apartFrom: ["x"],
     });
   }
   const display: PanelControl[] = [];
@@ -410,19 +463,21 @@ export function cartesianPanel(kind: CartesianKind): SettingsPanel {
     });
   }
   if (kind === "line" || kind === "combo") {
-    display.push(
-      {
-        kind: "choice",
-        key: "curve",
-        label: "Line shape",
-        options: [
-          { value: "linear", label: "Straight" },
-          { value: "monotone", label: "Smooth" },
-          { value: "step", label: "Steps" },
-        ],
-      },
-      { kind: "toggle", key: "markers", label: "Dots at each value" },
-    );
+    display.push({
+      kind: "choice",
+      key: "curve",
+      label: "Line shape",
+      options: [
+        { value: "linear", label: "Straight" },
+        { value: "monotone", label: "Smooth" },
+        { value: "step", label: "Steps" },
+      ],
+    });
+  }
+  // A dot at each value of a line or an area's edge: a period alone between
+  // gaps, which no line or area joins, is a dot like the others.
+  if (kind === "line" || kind === "area" || kind === "combo") {
+    display.push({ kind: "toggle", key: "markers", label: "Dots at each value" });
   }
   if (kind === "row" || kind === "bar") {
     display.push({
@@ -774,69 +829,123 @@ export function buildCartesian(
   const thin = barred ? barsAlong(x) : undefined;
   if (thin) throw new NoviError("unsupported", thin);
 
-  // Series: a grouping's values (a number's or a time's as names), or the
-  // measures themselves.
+  // Series: a grouping's values (a number's or a time's as names), the
+  // measures themselves, or, split with several measures, a pair of each
+  // measure and value ("Revenue, North", `pairs.ts`).
   const named = seriesColumn
     ? withNames(input, input.table, seriesColumn)
     : { table: input.table, fields: input.fields, titles: {} };
   const source = named.table;
-  const seriesKeys = seriesColumn
-    ? categoryValues(source, seriesColumn.name)
-    : measures.map((column) => column.name);
-  const overrides: Record<string, string | undefined> = {};
-  const titles: Record<string, string> = {};
-  for (const key of seriesKeys) {
-    const own = settings.seriesSettings[key];
-    if (own?.color) overrides[key] = own.color;
-    const title = own?.title ?? named.titles[key];
-    if (title !== undefined) titles[key] = title;
+  const measureNames = measures.map((column) => column.name);
+  const values = seriesColumn ? categoryValues(source, seriesColumn.name) : [];
+  const paired = seriesColumn !== undefined && measures.length > 1;
+  // Past the palette, pairs take their values' colors (`pairsColoredBy`).
+  const byValue = paired && settings.pairsColoredBy === "value";
+  const seriesKeys =
+    paired && !byValue
+      ? measureNames.flatMap((measure) => values.map((value) => pairKey(measure, value)))
+      : seriesColumn
+        ? values
+        : measureNames;
+  const own = (key: string) => settings.seriesSettings[key];
+  // A pair is named by its measure and its value, each as set for it.
+  const valueTitles: Record<string, string> = {};
+  for (const value of values) {
+    const title = own(value)?.title ?? named.titles[value];
+    if (title !== undefined) valueTitles[value] = title;
   }
-  const fields = seriesColumn
-    ? withSeriesTitles(named.fields, seriesColumn.name, titles)
-    : withMeasureTitles(input.fields, titles);
+  const measureTitles: Record<string, string> = {};
+  if (!seriesColumn || paired) {
+    for (const measure of measureNames) {
+      const title = own(measure)?.title;
+      if (title !== undefined) measureTitles[measure] = title;
+    }
+  }
+  const fields = withMeasureTitles(
+    seriesColumn ? withSeriesTitles(named.fields, seriesColumn.name, valueTitles) : input.fields,
+    measureTitles,
+  );
   const single = !seriesColumn && measures.length === 1;
-  const scale = colorScale(seriesKeys, context.theme, overrides);
+  const overrides: Record<string, string | undefined> = {};
+  let scale: { type: "ordinal"; domain: string[]; map: Record<string, string> };
+  if (paired && !byValue) {
+    // A pair's color, else its value's, else its measure's, as set before it was a pair.
+    for (const measure of measureNames) {
+      for (const value of values) {
+        const key = pairKey(measure, value);
+        overrides[key] = own(key)?.color ?? own(value)?.color ?? own(measure)?.color;
+      }
+    }
+    const colors = pairColors(measureNames, values, context.theme, overrides);
+    const lookups = measureNames.flatMap((measure) =>
+      values.map((value) => ({ lookup: pairLookup(measure, value), key: pairKey(measure, value) })),
+    );
+    scale = {
+      type: "ordinal",
+      domain: lookups.map((each) => each.lookup),
+      map: Object.fromEntries(lookups.map((each) => [each.lookup, colors[each.key] ?? ""])),
+    };
+  } else {
+    for (const key of seriesKeys) overrides[key] = own(key)?.color;
+    scale = colorScale(seriesKeys, context.theme, overrides);
+  }
   const seriesName = seriesColumn ? valueNames(fields, seriesColumn.name) : undefined;
-  const seriesInfo: SeriesInfo[] = seriesKeys.map((key) => ({
-    key,
-    label:
-      seriesName?.(key) ??
-      titles[key] ??
-      labelOf(fields, columnNamed(columns, key) ?? measures[0] ?? x),
-    color: scale.map[key] ?? "",
-  }));
+  const measureName = (name: string) =>
+    labelOf(fields, columnNamed(columns, name) ?? measures[0] ?? x);
+  const seriesInfo: SeriesInfo[] =
+    paired && !byValue
+      ? measureNames.flatMap((measure) =>
+          values.map((value) => ({
+            key: pairKey(measure, value),
+            label: `${measureName(measure)}, ${seriesName?.(value) ?? value}`,
+            color: scale.map[pairLookup(measure, value)] ?? "",
+            // Named by its parts: a pair takes no name of its own.
+            controls: ["color"],
+          })),
+        )
+      : seriesKeys.map((key) => ({
+          key,
+          label: seriesName?.(key) ?? measureName(key),
+          color: scale.map[key] ?? "",
+        }));
 
-  // Rows a time or number axis cannot place are counted; a missing measure
-  // is a gap (a line's break, a bar's empty place), never zero.
+  // Rows a time or number axis cannot place are counted and left out here:
+  // Herceg is handed no row it has no place for. A missing measure is a gap
+  // (a line's break, a bar's empty place), never zero; an infinite one is
+  // counted, and Herceg leaves it out as it does a missing one, drawing the
+  // row's other measures.
   const issues = new IssueList(input);
   const needs: Needed[] = [];
   if (!categoryX) needs.push({ column: x.name, need: "value" });
   for (const column of measures) needs.push({ column: column.name, need: "finite" });
   rowsMeeting(source, needs, issues);
+  const onAxis = categoryX
+    ? new Uint8Array(source.length).fill(1)
+    : Uint8Array.from(source.numbers(x.name), (value) => (Number.isFinite(value) ? 1 : 0));
+  const placed = keptRows(source, onAxis, source.fields());
 
   // Rows: a stack of series holds every series at every position any row
   // has; elsewhere, missing periods are filled with zero where asked. The
   // bounds, what is counted, and the drawing all read this one table.
-  let data = source;
+  let data = placed;
   let filled: Uint8Array | undefined;
-  const measureNames = measures.map((column) => column.name);
   const zero = timeX && settings.missing === "zero";
   if (kind === "area" && settings.stack !== "none" && seriesColumn) {
     ({ table: data, filled } = stackTable(
-      source,
+      placed,
       x,
       seriesColumn.name,
-      seriesKeys,
+      values,
       measureNames,
       zero,
       result.timeZone,
     ));
   } else if (zero && (kind === "line" || kind === "area" || kind === "combo")) {
     const made = zeroPeriods(
-      source,
+      placed,
       x,
       seriesColumn?.name ?? null,
-      seriesColumn ? seriesKeys : [],
+      values,
       measureNames,
       result.timeZone,
     );
@@ -866,14 +975,21 @@ export function buildCartesian(
       : undefined;
   const curve = settings.curve === "step" ? ("step" as const) : settings.curve;
   // Bars whose groupings never repeat take the whole band, colored by the second grouping.
+  // Pairs need a color each, which one bar per band cannot show.
   const colorOnly =
-    seriesColumn !== undefined && (kind === "bar" || kind === "row") && !repeats(data, x.name);
+    seriesColumn !== undefined &&
+    !paired &&
+    (kind === "bar" || kind === "row") &&
+    !repeats(data, x.name);
   // Series and colors name their field as a field, never by a bare `color`
   // name, which Herceg would refuse for a column named like a CSS color.
+  // Pairs colored by their values share their value's color and entry.
   const seriesOption = seriesColumn
     ? colorOnly
       ? { series: false as const, encode: { color: { field: seriesColumn.name } } }
-      : { series: seriesColumn.name }
+      : byValue
+        ? { series: seriesColumn.name, encode: { color: { seriesPart: "series" as const } } }
+        : { series: seriesColumn.name }
     : {};
   // One measure and no split: the palette's first color, the chart's accent.
   const singleKey = seriesKeys[0] ?? "";
@@ -896,7 +1012,9 @@ export function buildCartesian(
       scale.map[band] = band === EMPTY ? emptyColor(context.theme) : (scale.map[singleKey] ?? "");
     }
   }
-  for (const info of seriesInfo) info.color = scale.map[info.key] ?? info.color;
+  if (!paired || byValue) {
+    for (const info of seriesInfo) info.color = scale.map[info.key] ?? info.color;
+  }
   const dimensions = seriesColumn ? [x.name, seriesColumn.name] : [x.name];
   const yNames = measures.map((column) => column.name);
   const yField = yNames.length === 1 ? (yNames[0] ?? "") : yNames;
@@ -915,8 +1033,9 @@ export function buildCartesian(
     data,
     x.name,
     seriesColumn?.name,
-    seriesKeys,
+    values,
     left.map((column) => column.name),
+    paired,
   );
   const span = extentOf(extents);
   const valueFormat =
@@ -957,9 +1076,14 @@ export function buildCartesian(
     const stack =
       settings.stack === "none"
         ? undefined
-        : settings.stack === "normalized"
-          ? ("fill" as const)
-          : true;
+        : paired
+          ? {
+              offset: settings.stack === "normalized" ? ("fill" as const) : ("zero" as const),
+              groupBy: "field" as const,
+            }
+          : settings.stack === "normalized"
+            ? ("fill" as const)
+            : true;
     drawn.marks.push(
       area(data, {
         id: "area",
@@ -968,18 +1092,26 @@ export function buildCartesian(
         ...seriesOption,
         ...singleColor,
         curve,
+        markers: settings.markers,
         ...(stack !== undefined ? { stack } : {}),
         ...(continuity ? { continuity } : {}),
       }),
     );
     drawn.info.area = markInfo(data, yNames);
   } else if (kind === "bar" || kind === "row") {
+    // Pairs stack each measure's values in a stack of its own, the
+    // measures' stacks side by side.
     const stack =
-      settings.stack === "normalized"
-        ? ("fill" as const)
-        : settings.stack === "stacked"
-          ? true
-          : undefined;
+      settings.stack === "none"
+        ? undefined
+        : paired
+          ? {
+              offset: settings.stack === "normalized" ? ("fill" as const) : ("zero" as const),
+              groupBy: "field" as const,
+            }
+          : settings.stack === "normalized"
+            ? ("fill" as const)
+            : true;
     // Values on bars are written as their axis writes them ("1.5M" beside
     // an axis of "1M", "2M"); tooltips and the table give them in full.
     const labels = settings.labels
@@ -1119,6 +1251,7 @@ export function buildCartesian(
   const groupAxis: AxisOptions = {
     show: kind === "row" ? settings.showYAxis : settings.showXAxis,
     ...axisTitle(kind === "row" ? settings.yTitle : settings.xTitle, context),
+    ...timeAxisFormat(input.fields, x),
   };
   if (categoryX && settings.sort !== "data" && (kind === "bar" || kind === "row") && measures[0]) {
     groupAxis.domain = sortedCategories(data, x.name, measures[0], settings.sort);
@@ -1126,7 +1259,7 @@ export function buildCartesian(
     groupAxis.domain = bands;
   }
 
-  const legend = legendOption(settings.legend, seriesKeys.length, context);
+  const legend = legendOption(settings.legend, seriesInfo.length, context);
   const options: ChartConfig = {
     ...baseOptions(input, settings),
     fields,
@@ -1200,6 +1333,7 @@ function valueExtents(
   series: string | undefined,
   seriesOrder: readonly string[],
   measures: readonly string[],
+  paired = false,
 ): Extents {
   const low = new Float64Array(data.length).fill(Number.NaN);
   const high = new Float64Array(data.length).fill(Number.NaN);
@@ -1226,7 +1360,9 @@ function valueExtents(
     });
     return { low, high };
   }
-  const position = (row: number) => String(data.value(x, row));
+  // Pairs stack each measure apart: a stack per position and measure.
+  const position = (row: number, measure: number) =>
+    paired ? JSON.stringify([data.value(x, row), measure]) : String(data.value(x, row));
   const rank = new Map(seriesOrder.map((key, index) => [key, index]));
   const layer = (row: number) =>
     series === undefined ? 0 : (rank.get(String(data.value(series, row))) ?? seriesOrder.length);
@@ -1236,20 +1372,21 @@ function valueExtents(
   const wholes = new Map<string, number>();
   if (settings.stack === "normalized") {
     for (const row of rows) {
-      for (const own of values) {
+      values.forEach((own, measure) => {
         const value = own[row] ?? Number.NaN;
         if (Number.isFinite(value) && value > 0) {
-          wholes.set(position(row), (wholes.get(position(row)) ?? 0) + value);
+          const at = position(row, measure);
+          wholes.set(at, (wholes.get(at) ?? 0) + value);
         }
-      }
+      });
     }
   }
   const up = new Map<string, number>();
   const down = new Map<string, number>();
   for (const row of rows) {
-    const at = position(row);
-    const whole = settings.stack === "normalized" ? wholes.get(at) || 1 : 1;
-    for (const own of values) {
+    for (const [measure, own] of values.entries()) {
+      const at = position(row, measure);
+      const whole = settings.stack === "normalized" ? wholes.get(at) || 1 : 1;
       const value = (own[row] ?? Number.NaN) / whole;
       if (!Number.isFinite(value)) continue;
       if (value >= 0) {
@@ -1343,7 +1480,7 @@ function drawCombo(
     };
     drawn.marks.push(
       display === "area"
-        ? area(data, { ...common, curve })
+        ? area(data, { ...common, curve, markers: settings.markers })
         : line(data, { ...common, curve, markers: settings.markers }),
     );
     drawn.info[id] = { table: data, dimensions, measures: [column.name] };

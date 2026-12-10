@@ -1,3 +1,4 @@
+import { pairKey } from "./pairs.ts";
 import { EMPTY } from "./table.ts";
 import {
   type Appearance,
@@ -87,6 +88,53 @@ export function seriesColors(
   };
   for (const [value, slot] of slots) color(value, paletteColor(slot, appearance));
   if (values.includes(EMPTY)) color(EMPTY, emptyColor(appearance));
+  return colors;
+}
+
+/**
+ * Colors of the pairs of measures and values a chart split by a grouping
+ * draws for several measures, by `pairKey`. The first measure's pairs take
+ * their values' colors (`seriesColors`), as a split of that measure alone
+ * draws them, so its series look as they did and as "North" does on every
+ * chart; every other pair takes the palette slot its key hashes to, or the
+ * next free one while any is free. Past the palette, colors repeat. The
+ * empty group's pairs take neutral colors of the chrome, the first
+ * measure's the empty group's own. `overrides`, by pair key, win.
+ */
+export function pairColors(
+  measures: readonly string[],
+  values: readonly string[],
+  appearance: Appearance,
+  overrides?: Readonly<Record<string, string | undefined>>,
+): Record<string, string> {
+  const [first, ...others] = measures;
+  const named = values.filter((value) => value !== EMPTY);
+  const slots = seriesSlots(named);
+  const taken = new Set(slots.values());
+  const colors: Record<string, string> = {};
+  const put = (key: string, own: string) => {
+    const chosen = overrides?.[key];
+    colors[key] = chosen === undefined ? own : chosenColor(chosen, appearance);
+  };
+  if (first !== undefined) {
+    for (const value of named)
+      put(pairKey(first, value), paletteColor(slots.get(value) ?? 0, appearance));
+  }
+  const rest = others.flatMap((measure) => named.map((value) => pairKey(measure, value))).sort();
+  for (const key of rest) {
+    let slot = hash(key) % PALETTE_SIZE;
+    if (taken.size < PALETTE_SIZE) {
+      while (taken.has(slot)) slot = (slot + 1) % PALETTE_SIZE;
+    }
+    taken.add(slot);
+    put(key, paletteColor(slot, appearance));
+  }
+  if (values.includes(EMPTY)) {
+    const chrome = chromeColors(appearance);
+    measures.forEach((measure, index) => {
+      put(pairKey(measure, EMPTY), index === 0 ? chrome.muted : chrome.faint);
+    });
+  }
   return colors;
 }
 

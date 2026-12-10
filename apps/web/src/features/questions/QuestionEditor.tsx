@@ -25,7 +25,18 @@ import {
 } from "@novi/query";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate, useSearch } from "@tanstack/react-router";
-import { ArrowLeft, Code, Ellipsis, FolderInput, Redo2, Trash2, Undo2, X } from "lucide-react";
+import {
+  ArrowLeft,
+  Code,
+  Ellipsis,
+  FolderInput,
+  LayoutDashboard,
+  Redo2,
+  Share2,
+  Trash2,
+  Undo2,
+  X,
+} from "lucide-react";
 import {
   type ReactNode,
   useCallback,
@@ -59,6 +70,8 @@ import {
 } from "../../ui/index.ts";
 import { invalidateContent, MoveDialog } from "../collections/dialogs.tsx";
 import { CollectionCrumbLink, collectionName, collectionParam } from "../collections/items.tsx";
+import { ShareDialog } from "../collections/ShareDialog.tsx";
+import { AddToDashboardDialog } from "../dashboards/AddToDashboard.tsx";
 import { keepStashedEditForSignIn, returnQuestion, stashedEditKey } from "../dashboards/stash.ts";
 import { useReportZone } from "../filters/index.ts";
 import { downloadRun } from "../runs/index.ts";
@@ -75,8 +88,14 @@ import {
 import {
   draftAddress,
   draftOf,
+  keepAsking,
+  keepRename,
   keepSavedVersion,
+  keptAsking,
+  keptAskingKey,
   keptKeyOf,
+  keptRename,
+  keptRenameKey,
   keptSavedVersion,
   type QuestionDraft,
   readDraftAddress,
@@ -192,7 +211,22 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     question !== null && changed && savedVersionNow
       ? savedVersionKey(question.id, savedVersionNow.revision)
       : null;
-  useShownKept([baseKey]);
+  // A rename submitted and not saved, and a save waiting for the person's choice, are kept in the
+  // tab with the revision each was made on, so a reload brings them back as they were.
+  useShownKept([
+    baseKey,
+    question ? keptRenameKey(question.id) : null,
+    question ? keptAskingKey(question.id) : null,
+  ]);
+  const [resumedRename] = useState(() => {
+    if (!question) return null;
+    const kept = keptRename(keep, question.id);
+    // Saved by the time the page was loaded again, or not this question's history: nothing to send.
+    return kept && kept.from <= question.revision && kept.name !== question.name ? kept : null;
+  });
+  useEffect(() => {
+    if (question && !resumedRename) keep.remove(keptRenameKey(question.id));
+  }, []);
   useEffect(() => {
     if (question && savedVersionNow && baseKey && keep.where(baseKey) === undefined) {
       keepSavedVersion(keep, question.id, savedVersionNow);
@@ -279,10 +313,17 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     enableBeforeUnload: changed,
     withResolver: true,
   });
-  // The draft is in the tab's store already. When the session ends unasked, so is the dashboard's
-  // draft it is built for, for as long as the person takes to sign in again.
+  // The draft, and a rename sent and not saved, are in the tab's store already. When the session
+  // ends unasked, so is the dashboard's draft it is built for, for as long as the person takes to
+  // sign in again.
   useKeepOnEnd(() => {
-    if (forDashboard) keepStashedEditForSignIn(keep, forDashboard);
+    const forIt = forDashboard ? keepStashedEditForSignIn(keep, forDashboard) : false;
+    return (
+      forIt ||
+      changed ||
+      (question === null && keptKeyOf(keep, search.q) !== null) ||
+      (question !== null && keptRename(keep, question.id) !== undefined)
+    );
   });
 
   // -- Editing --
@@ -404,7 +445,15 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     [request, name, toast],
   );
   const [dialog, setDialog] = useState<
-    "save" | "save-as" | "dashboard" | "sql" | "move" | "trash" | null
+    | "save"
+    | "save-as"
+    | "dashboard"
+    | "sql"
+    | "move"
+    | "trash"
+    | "share"
+    | "add-to-dashboard"
+    | null
   >(null);
   covered.current = dialog !== null || blocker.status === "blocked";
   const leaving = useLeaveSignal();
@@ -413,10 +462,19 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   // from the revision it was sent at moves onto the revision it made, and what changed since it
   // was sent stays a change.
   const inTurn = useInTurn();
+  // The revision each refused save was sent at, which an earlier save of the page's in the same
+  // turn may have moved on from the one it was asked from: a choice carries the draft from there.
+  const refusedAt = useRef(new WeakMap<object, number>());
   const sendChange = useCallback(
     (from: number, change: (revision: number) => Promise<ChangedQuestion>, sent?: QuestionDraft) =>
       inTurn.run(from, async (revision) => {
-        const answer = await change(revision);
+        let answer: ChangedQuestion;
+        try {
+          answer = await change(revision);
+        } catch (error) {
+          if (typeof error === "object" && error !== null) refusedAt.current.set(error, revision);
+          throw error;
+        }
         const next = takeChangedQuestion(queryClient, answer);
         const version = next ? savedVersion(next) : null;
         if (next && version) {
@@ -438,8 +496,13 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   // -- Someone else saved first: the person chooses, and the page acts --
   // One choice at a time, in the order the refusals came: a save that waited behind a refused one
   // in turn may be refused too, and each keeps its own question until the person answers it.
-  const [conflicts, setConflicts] = useState<readonly PageConflict[]>([]);
-  const conflict = conflicts[0] ?? null;
+  // A refusal takes its place in line when it comes, while their version is read (`reading`), so
+  // the choices are asked in the order the refusals came, whichever read answers first.
+  const [conflicts, setConflicts] = useState<
+    readonly (PageConflict | { id: number; reading: true })[]
+  >([]);
+  const first = conflicts[0];
+  const conflict = first && !("reading" in first) ? first : null;
   const asking = useRef(0);
   /**
    * Reads the question as someone else saved it and asks the person, over
@@ -453,25 +516,30 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     choice: Omit<PageConflict, "id" | "theirs" | "changed" | "mine">,
   ): Promise<SavedVersion | null> => {
     if (!question) return null;
+    asking.current += 1;
+    const id = asking.current;
+    setConflicts((waiting) => [...waiting, { id, reading: true }]);
     const read = apiQuery(questionRoutes.get, { params: { id: question.id } });
     const theirs = await queryClient
       .invalidateQueries({ queryKey: read.queryKey })
       .then(() => queryClient.fetchQuery(read))
       .catch(() => null);
     const version = theirs ? savedVersion(theirs) : null;
-    if (!version) return null;
+    if (!version) {
+      setConflicts((waiting) => waiting.filter((each) => each.id !== id));
+      return null;
+    }
     known.current.set(version.revision, version);
-    asking.current += 1;
     const next: PageConflict = {
       ...choice,
-      id: asking.current,
+      id,
       theirs: version,
       changed: from
         ? changedParts(from, version).map((part) => partLabel(part, version))
         : undefined,
       mine: mine.map(partWords),
     };
-    setConflicts((waiting) => [...waiting, next]);
+    setConflicts((waiting) => waiting.map((each) => (each.id === id ? next : each)));
     return version;
   };
   /** The choice as the conflict dialog and the dialogs that take it in their place ask it. */
@@ -490,9 +558,16 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
       await asked.takeTheirs(asked.theirs);
     },
   });
-  /** A save of the draft someone else got ahead of: keep mine on top of theirs, or take theirs. */
-  const askAboutSave = async (sent: QuestionDraft) => {
-    const from = sent.revision === undefined ? undefined : versionAt(sent.revision);
+  /**
+   * A save of the draft someone else got ahead of: keep mine on top of theirs, or take theirs.
+   * `refusal` is the server's answer, which says the revision the save was sent at.
+   */
+  const askAboutSave = async (sent: QuestionDraft, refusal?: unknown) => {
+    const sentAt =
+      (typeof refusal === "object" && refusal !== null
+        ? refusedAt.current.get(refusal)
+        : undefined) ?? sent.revision;
+    const from = sentAt === undefined ? undefined : versionAt(sentAt);
     const base = from ? versionDraft(from) : undefined;
     // Without the version it was sent on, all of the draft counts as the person's.
     const mine: QuestionPart[] = base
@@ -506,7 +581,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
         replaceNext.current = false;
         dispatch({
           type: "carried",
-          from: sent.revision ?? theirs.revision,
+          from: sentAt ?? theirs.revision,
           sent: sentFrom,
           saved: onto,
         });
@@ -529,7 +604,15 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
         replaceNext.current = false;
         dispatch({ type: "replace", draft: versionDraft(theirs) });
       },
+      putAside: () => {
+        if (question) keep.remove(keptAskingKey(question.id));
+      },
     });
+    // Waiting for the person's choice: a reload asks it again.
+    if (asked && question && sentAt !== undefined) {
+      keepAsking(keep, question.id, sentAt);
+      if (from) keepSavedVersion(keep, question.id, from);
+    }
     if (!asked) {
       toast({
         title: t("Novi could not save your changes"),
@@ -541,6 +624,16 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   const saveChanges = useSaveChanges(question, sendChange, () =>
     toast({ title: t("Saved"), tone: "success" }),
   );
+  // A save that waited for the person's choice when the page was loaded again is asked again,
+  // while the draft is still the one on the revision it was sent from and someone else's is newer.
+  useEffect(() => {
+    if (!question) return;
+    const waiting = keptAsking(keep, question.id);
+    if (waiting === undefined) return;
+    if (present.revision === waiting && question.revision > waiting && dirty) {
+      void askAboutSave(present);
+    } else keep.remove(keptAskingKey(question.id));
+  }, []);
   const renameFrom = (from: number, name: string) => {
     if (!question) return Promise.reject(new Error("There is no saved question."));
     const id = question.id;
@@ -554,11 +647,19 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
    * theirs; taking theirs drops it; putting the choice aside leaves the
    * refusal on the field, with Retry.
    */
-  const rename = (name: string): Promise<Renamed> => {
+  const rename = (name: string, base: number): Promise<Renamed> => {
     if (!question) return Promise.reject(new Error("There is no saved question."));
-    const from = versionAt(question.revision);
-    return renameFrom(question.revision, name).then(
-      (): Renamed => "renamed",
+    const id = question.id;
+    const from = versionAt(base);
+    // Kept until it is saved or given up, with the version it was typed on.
+    keepRename(keep, id, { name, from: base });
+    if (from) keepSavedVersion(keep, id, from);
+    const forget = () => keep.remove(keptRenameKey(id));
+    return renameFrom(base, name).then(
+      (): Renamed => {
+        forget();
+        return "renamed";
+      },
       (error: unknown) => {
         if (!(isNoviError(error) && error.code === "conflict")) throw error;
         const refused = new NoviError(
@@ -569,10 +670,15 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
           void askAboutTheirs(from, ["name"], {
             at: "page",
             keepMine: async (theirs) => {
+              keepRename(keep, id, { name, from: theirs.revision });
               await renameFrom(theirs.revision, name);
+              forget();
               resolve("renamed");
             },
-            takeTheirs: (theirs) => resolve({ theirs: theirs.name }),
+            takeTheirs: (theirs) => {
+              forget();
+              resolve({ theirs: theirs.name });
+            },
             putAside: () => reject(refused),
           }).then((asked) => {
             if (!asked) reject(refused);
@@ -654,7 +760,17 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   const mayEditSaved = question?.actions.edit === true && (!queryChanged || question.canEditQuery);
   const canWriteNative = metadata?.datasource?.access.canWriteNative === true;
 
+  // A saved question in a collection can be shared and put on a dashboard; one of a dashboard's
+  // own is shared with its dashboard.
+  const placed = question !== null && question.collectionId !== null && !forDashboard;
   const moreEntries: MenuEntry[] = [];
+  if (placed && !question.archived) {
+    moreEntries.push({
+      label: t("Add to dashboard"),
+      icon: <LayoutDashboard aria-hidden />,
+      onSelect: () => setDialog("add-to-dashboard"),
+    });
+  }
   if (canWriteNative && metadata && !broken) {
     moreEntries.push({
       label: t("View the SQL"),
@@ -714,6 +830,11 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
           />
         </>
       ) : null}
+      {placed && !question.archived ? (
+        <Button variant="quiet" icon={<Share2 aria-hidden />} onClick={() => setDialog("share")}>
+          {t("Share")}
+        </Button>
+      ) : null}
       {moreEntries.length > 0 ? (
         <Menu
           align="end"
@@ -753,7 +874,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
                   {
                     onError: (error, sent) => {
                       if (isNoviError(error) && error.code === "conflict") {
-                        void askAboutSave(sent.draft);
+                        void askAboutSave(sent.draft, error);
                         return;
                       }
                       toast({
@@ -844,7 +965,12 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
             <header className="question-page__header">
               <div className="question-page__titles">
                 {question.actions.rename ? (
-                  <TitleField question={question} rename={rename} />
+                  <TitleField
+                    question={question}
+                    rename={rename}
+                    resumed={resumedRename}
+                    onDrop={() => keep.remove(keptRenameKey(question.id))}
+                  />
                 ) : (
                   <h1 className="question-title">{question.name}</h1>
                 )}
@@ -973,6 +1099,27 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
             void queryClient.invalidateQueries({ queryKey: apiKey(questionRoutes.get) });
             toast({ title: t("Moved"), tone: "success" });
           }}
+        />
+      ) : null}
+      {question?.collectionId ? (
+        <ShareDialog
+          open={dialog === "share"}
+          onOpenChange={(open) => setDialog(open ? "share" : null)}
+          kind="question"
+          name={question.name}
+          collectionId={question.collectionId}
+          path={`/question/${question.id}`}
+          canMove={question.actions.move}
+          move={(to) => moveTo(to)}
+          conflict={conflict?.at === "move" ? choiceOf(conflict) : null}
+        />
+      ) : null}
+      {question ? (
+        <AddToDashboardDialog
+          open={dialog === "add-to-dashboard"}
+          onOpenChange={(open) => setDialog(open ? "add-to-dashboard" : null)}
+          questionId={question.id}
+          collectionId={question.collectionId}
         />
       ) : null}
       {question ? (

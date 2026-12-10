@@ -8,7 +8,8 @@ import { draw, registry } from "./helpers.ts";
  * A visualization adds, takes shares, stacks to a whole, gathers groups
  * into "Other", or totals only measures that add up (sums and counts).
  * Each case is a result such a visualization fits, and the same result
- * with its measures as averages, which it must not fit.
+ * with its measures as averages, which it must not fit. A funnel compares
+ * each step with the first and adds none up, so it fits averages too.
  */
 
 /** The result with every aggregation an average: the same numbers, which no longer add up. */
@@ -24,7 +25,6 @@ function asAverages(result: ResultSet): ResultSet {
 
 const ADDS_UP: { type: string; result: () => ResultSet }[] = [
   { type: "pie", result: fixtures.revenueByCategory },
-  { type: "funnel", result: fixtures.checkoutFunnel },
   { type: "treemap", result: fixtures.revenueByProduct },
   { type: "sunburst", result: fixtures.revenueByProduct },
   { type: "sankey", result: fixtures.ordersByChannelAndCategory },
@@ -59,12 +59,20 @@ describe("what adds a measure up fits only measures that add up", () => {
       .map((definition) => definition.id);
     expect(parts).toEqual(["pie", "funnel", "treemap", "sunburst"]);
     expect(parts).not.toContain(registry.automatic(result.columns, stats));
-    for (const id of parts) {
+    for (const id of parts.filter((part) => part !== "funnel")) {
       expect(registry.get(id)?.suitability(result.columns, stats)).toEqual({
         fits: false,
         reason: NEEDS_ADDITIVE,
       });
     }
+  });
+
+  it("draws a funnel of averages: its steps are compared, never added", async () => {
+    const result = asAverages(fixtures.checkoutFunnel());
+    expect(registry.get("funnel")?.suitability(result.columns, resultStats(result)).fits).toBe(
+      true,
+    );
+    await expect(draw("funnel", result)).resolves.toMatchObject({ notices: [] });
   });
 
   it("does not stack averages by default", async () => {

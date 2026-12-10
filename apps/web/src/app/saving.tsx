@@ -273,6 +273,48 @@ export function useInTurn(): InTurn {
   return useMemo(() => ({ run }), [run]);
 }
 
+/** The revision an edit made in place started from (`useEditBase`). */
+export interface EditBase {
+  /** The edit begins: it is on the revision shown now, unless it already has a base. */
+  begin(): void;
+  /** The revision to send the edit from: its base, or the one shown when it has none. */
+  from(): number;
+  /** The person's choice in a conflict put the edit on `revision`. */
+  moveTo(revision: number): void;
+  /** The edit ended: saved, dropped, or given up for someone else's. */
+  end(): void;
+}
+
+/**
+ * The base of an edit made in place, such as a name typed where it is
+ * shown: the revision shown when the edit began, kept through every
+ * background read of a newer one, so that saving it meets the server's
+ * conflict instead of overwriting someone else's change. Only the person's
+ * choice in a conflict moves it, and the page's own saves, which
+ * `useInTurn` follows from it. `kept` is the base of an edit that was
+ * submitted before the page was loaded again.
+ */
+export function useEditBase(shown: number, kept?: number): EditBase {
+  const base = useRef<number | null>(kept ?? null);
+  const latest = useRef(shown);
+  latest.current = shown;
+  return useMemo(
+    () => ({
+      begin: () => {
+        if (base.current === null) base.current = latest.current;
+      },
+      from: () => base.current ?? latest.current,
+      moveTo: (revision) => {
+        base.current = revision;
+      },
+      end: () => {
+        base.current = null;
+      },
+    }),
+    [],
+  );
+}
+
 /** Someone else saved first: what to ask the person, and what each choice does. */
 export interface Conflict {
   /** "Someone else saved these permissions". */

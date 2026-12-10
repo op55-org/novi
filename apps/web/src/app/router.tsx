@@ -1,3 +1,4 @@
+import { type SignInFailure, signInFailureSchema } from "@novi/core";
 import type { QueryClient } from "@tanstack/react-query";
 import {
   createRootRouteWithContext,
@@ -18,7 +19,7 @@ import { SignInPage } from "../features/auth/SignInPage.tsx";
 import { CollectionPage } from "../features/collections/CollectionPage.tsx";
 import { TrashPage } from "../features/collections/TrashPage.tsx";
 import { HomePage } from "../features/home/HomePage.tsx";
-import { AdminAreaPage, AdminHomePage } from "../features/placeholders/Placeholders.tsx";
+import { AdminHomePage } from "../features/placeholders/Placeholders.tsx";
 import { guardSignedIn, guardSignedOut } from "./guard.ts";
 import type { KeptWork } from "./keep.ts";
 import { NotFoundPage } from "./NotFound.tsx";
@@ -63,11 +64,22 @@ const authRoute = createRoute({
   component: AuthLayout,
 });
 
+/** A sign-in failure the server names in the address, or undefined for anything else. */
+const signInFailureOf = (failed: unknown): SignInFailure | undefined => {
+  const parsed = signInFailureSchema.safeParse(failed);
+  return parsed.success ? parsed.data : undefined;
+};
+
 const signInRoute = createRoute({
   getParentRoute: () => authRoute,
   path: "sign-in",
-  validateSearch: (search: { next?: string } & SearchSchemaInput) => ({
+  validateSearch: (
+    search: { next?: string; failed?: string; provider?: string } & SearchSchemaInput,
+  ) => ({
     next: safeNext(search.next),
+    // Why a sign-in through a provider came back here; anything else in the address is no answer.
+    failed: signInFailureOf(search.failed),
+    provider: idSearch(search.provider),
   }),
   beforeLoad: ({ context, search }) => guardSignedOut(context, search.next),
   component: SignInPage,
@@ -309,10 +321,35 @@ const adminAccessRoute = createRoute({
   component: lazyRouteComponent(permissions, "AccessPage"),
 });
 
+/** The sign-in screens, loaded when one of their routes is opened. */
+const signIn = () => import("../features/admin/sign-in/index.ts");
+
 const adminSignInRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "sign-in",
-  component: () => <AdminAreaPage area="sign-in" />,
+  component: lazyRouteComponent(signIn, "ProvidersPage"),
+});
+
+const adminNewSignInProviderRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "sign-in/new",
+  validateSearch: (search: { type?: string } & SearchSchemaInput) => ({
+    type:
+      typeof search.type === "string" && /^[a-z0-9-]{1,64}$/.test(search.type)
+        ? search.type
+        : undefined,
+  }),
+  component: lazyRouteComponent(signIn, "NewProviderPage"),
+});
+
+const adminSignInProviderRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "sign-in/$id",
+  validateSearch: (search: { "trial-failed"?: string } & SearchSchemaInput) => ({
+    // Why a trial came back without the provider's answer; anything else is no answer.
+    "trial-failed": signInFailureOf(search["trial-failed"]),
+  }),
+  component: lazyRouteComponent(signIn, "ProviderPage"),
 });
 
 const adminSettingsRoute = createRoute({
@@ -384,6 +421,8 @@ const routeTree = rootRoute.addChildren([
       adminCollectionPermissionsRoute,
       adminAccessRoute,
       adminSignInRoute,
+      adminNewSignInProviderRoute,
+      adminSignInProviderRoute,
       adminSettingsRoute,
     ]),
     appNotFoundRoute,
