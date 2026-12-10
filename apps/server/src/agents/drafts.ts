@@ -8,7 +8,7 @@ import {
   newId,
   ownedQuestionSchema,
   parameterSchema,
-  structuredQuerySchema,
+  querySchema,
   tabSchema,
   visualizationSchema,
 } from "@novi/core";
@@ -40,7 +40,7 @@ const questionDocumentSchema = z.strictObject({
   version: z.literal(1),
   name: z.string(),
   description: z.string().nullable(),
-  query: structuredQuerySchema,
+  query: querySchema,
   visualization: visualizationSchema,
 });
 export type QuestionDraftDocument = z.infer<typeof questionDocumentSchema>;

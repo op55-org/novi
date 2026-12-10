@@ -1,9 +1,10 @@
 import {
   AUTO_VISUALIZATION,
   idSchema,
+  type Query,
   type Question,
+  querySchema,
   type Source,
-  type StructuredQuery,
   structuredQuerySchema,
   type TableMetadata,
   type Visualization,
@@ -29,7 +30,8 @@ import { t } from "../../i18n/index.ts";
  * (`startAddress`) that opens anywhere.
  */
 export interface QuestionDraft {
-  query: StructuredQuery;
+  /** What it asks: a query built in the sentence, or SQL with its tags. */
+  query: Query;
   /** The stored visualization: a type ("auto" until someone picks one) and sparse settings. */
   visualization: Visualization;
   /**
@@ -50,15 +52,17 @@ export interface QuestionDraft {
 const DRAFT_VERSION = 1;
 
 /** A new draft of a query, drawn as the visualization that fits. */
-export function draftOf(query: StructuredQuery): QuestionDraft {
+export function draftOf(query: Query): QuestionDraft {
   return { query, visualization: AUTO_VISUALIZATION };
 }
 
 /** The draft a saved question is, as saved, at its revision. */
-export function savedDraft(question: Question): QuestionDraft | null {
-  return question.query.type === "structured"
-    ? { query: question.query, visualization: question.visualization, revision: question.revision }
-    : null;
+export function savedDraft(question: Question): QuestionDraft {
+  return {
+    query: question.query,
+    visualization: question.visualization,
+    revision: question.revision,
+  };
 }
 
 /** Whether two drafts ask the same and are drawn the same, whatever they were started from. */
@@ -98,7 +102,7 @@ export function readDraftDocument(json: unknown): QuestionDraft | { error: strin
       ),
     };
   }
-  const query = structuredQuerySchema.safeParse(record.query);
+  const query = querySchema.safeParse(record.query);
   const visualization = visualizationSchema.safeParse(record.visualization ?? AUTO_VISUALIZATION);
   if (!query.success || !visualization.success) return broken;
   const revision = record.revision;
@@ -135,13 +139,12 @@ export interface SavedVersion {
   description: string | null;
   collectionId: string | null;
   archived: boolean;
-  query: StructuredQuery;
+  query: Query;
   visualization: Visualization;
 }
 
-/** A saved question's version as read; null for one written in SQL, which has no draft. */
-export function savedVersion(question: Question): SavedVersion | null {
-  if (question.query.type !== "structured") return null;
+/** A saved question's version as read. */
+export function savedVersion(question: Question): SavedVersion {
   return {
     revision: question.revision,
     name: question.name,
@@ -191,7 +194,7 @@ export function keptSavedVersion(
   if (typeof json !== "object" || json === null) return undefined;
   const kept = json as Record<string, unknown>;
   if (kept.version !== VERSION_DOCUMENT || kept.revision !== revision) return undefined;
-  const query = structuredQuerySchema.safeParse(kept.query);
+  const query = querySchema.safeParse(kept.query);
   const visualization = visualizationSchema.safeParse(kept.visualization);
   const { name, description, collectionId, archived } = kept;
   if (

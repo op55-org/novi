@@ -8,13 +8,19 @@ import {
   SquareCode,
 } from "lucide-react";
 import { t } from "../../i18n/index.ts";
-import { Button, Menu, Tooltip } from "../../ui/index.ts";
+import { Button, Menu, type MenuEntry, Tooltip } from "../../ui/index.ts";
+import { useCanWriteSql } from "../sql.ts";
 import { useShell } from "./context.ts";
 
-/** The one filled button in the sidebar: a question, a SQL query, a dashboard, or a collection. */
+/**
+ * The one filled button in the sidebar: a question, a SQL query (for
+ * someone who may write SQL on a data source), a dashboard, or a
+ * collection.
+ */
 export function NewMenu() {
   const navigate = useNavigate();
   const shell = useShell();
+  const sql = useCanWriteSql();
   const button = (
     <Button
       variant="primary"
@@ -44,11 +50,15 @@ export function NewMenu() {
           icon: <ChartColumnBig aria-hidden />,
           onSelect: () => void navigate({ to: "/question/new", search: {} }),
         },
-        {
-          label: t("SQL query"),
-          icon: <SquareCode aria-hidden />,
-          onSelect: () => void navigate({ to: "/question/new", search: { mode: "sql" } }),
-        },
+        ...(sql
+          ? [
+              {
+                label: t("SQL query"),
+                icon: <SquareCode aria-hidden />,
+                onSelect: () => void navigate({ to: "/question/new", search: { mode: "sql" } }),
+              } satisfies MenuEntry,
+            ]
+          : []),
         {
           label: t("Dashboard"),
           icon: <LayoutDashboard aria-hidden />,

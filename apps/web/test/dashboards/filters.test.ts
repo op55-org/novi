@@ -186,6 +186,36 @@ describe("wiring a filter", () => {
     ]);
   });
 
+  it("wires a filter on a field to a SQL field filter on that field, as to its column", () => {
+    const created = { schema: null, table: "orders", column: "created_at" };
+    const sql: Question["query"] = {
+      type: "native",
+      version: ordersQuery().version,
+      datasourceId: DATASOURCE,
+      text: "select count(*) from orders where {{when}}",
+      tags: [{ name: "when", kind: "field-filter", type: "date-range", field: created }],
+    };
+    const choices = targetsFor(question(sql), undefined, "date-range");
+    expect(choices).toEqual([
+      { target: { type: "tag", name: "when" }, label: "{{when}}", field: created, rank: 1 },
+    ]);
+    const cards: CardTargets[] = [
+      {
+        cardId: "built",
+        targets: [
+          { target: columnTarget("created_at"), label: "Created at", field: created, rank: 1 },
+        ],
+      },
+      { cardId: "sql", targets: choices },
+    ];
+    const wired = autoWire(cards, "Date range");
+    expect(wired.name).toBe("Created at");
+    expect([...wired.wiring]).toEqual([
+      ["built", columnTarget("created_at")],
+      ["sql", { type: "tag", name: "when" }],
+    ]);
+  });
+
   it("wires a new filter to the column most questions have of their own, named after it", () => {
     const status = { schema: null, table: "orders", column: "status" };
     const name = { schema: null, table: "customers", column: "name", via: ["customer_id"] };
