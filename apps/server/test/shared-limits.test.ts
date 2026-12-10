@@ -153,6 +153,67 @@ describe("a server giving back a place", () => {
   });
 });
 
+describe("a statement ending where another server waits", () => {
+  it("starts nothing on its place until the source is divided again", {
+    timeout: 60_000,
+  }, async () => {
+    const LIMIT = 3;
+    cluster = await startCluster({
+      servers: 2,
+      statementLimit: LIMIT,
+      delayMs: 10,
+      signals: "bus",
+      // Long heartbeats, so only the rounds this test causes happen.
+      timing: { heartbeatMs: 5_000, leaseMs: 60_000, pollMs: 50, fastPollMs: 50 },
+      runLimits: { perUser: 50, queueWaitMs: 30_000 },
+    });
+    const on = cluster;
+    const gates = gated(on);
+    const stage = on.servers[0]?.stage as Stage;
+    const gate = on.servers[0]?.novi.services.pipeline.gate;
+    const key = `source:${on.datasourceId}`;
+    // Server 1 runs 'd1'; server 0 runs 'a' and 'b', and 'c' waits there, before server 1's
+    // 'd2': the division gives server 0 two places, the third being owed to 'c', the older.
+    const d1 = run(on, 1, "analyst", on.native("select 'd1' as n"));
+    await waitFor(() => on.source.running === 1);
+    const a = run(on, 0, "analyst", on.native("select 'a' as n"));
+    const b = run(on, 0, "analyst", on.native("select 'b' as n"));
+    await waitFor(() => on.source.running === 3);
+    const c = await open(on, 0, "analyst", on.native("select 'c' as n"));
+    await waitFor(async () => (await wantedBy(on, 0)) === 3);
+    const d2 = run(on, 1, "analyst", on.native("select 'd2' as n"));
+    await waitFor(async () => (await wantedBy(on, 1)) === 2);
+    // A round of server 0 that read both rows: it begins after server 1's was committed.
+    const reading = stage.hold(writesShares);
+    await on.servers[1]?.signals.publish("novi_shares", on.datasourceId);
+    await reading.reached;
+    // Its next rounds are held as they begin: what it holds stays as that round divided it.
+    const next = stage.hold(
+      (text, where) => rebalanceBegins(text, where) && !where.includes("#beat"),
+    );
+    reading.release();
+    // 'c' leaves, and 'c2' asks after 'd2': by the division the third place is now 'd2''s.
+    await c.cancel();
+    await next.reached;
+    const c2 = run(on, 0, "analyst", on.native("select 'c2' as n"));
+    await waitFor(() => gate?.waiting(key) === 1);
+    // 'a' ends. Server 0 is not over its part as last divided, but server 1 waits: the place
+    // is not started on until the source is divided again.
+    gates.open("select 'a' as n");
+    await waitFor(() => gate?.waiting(key) === 0 || gate?.running(key) === 1);
+    expect(gate?.waiting(key)).toBe(1);
+    expect(on.source.running).toBe(2);
+    // Divided again, the place goes to the run waiting longest.
+    next.release();
+    await waitFor(() => on.source.received.some((statement) => statement.text.includes("'d2'")));
+    expect(on.source.received.some((statement) => statement.text.includes("'c2'"))).toBe(false);
+    gates.openAll();
+    const answers = await Promise.all([a, b, c2, d1, d2]);
+    for (const answer of answers) expect(answer.error).toBeNull();
+    expect(on.source.peak).toBeLessThanOrEqual(LIMIT);
+  });
+});
+
 describe("the source's lock", () => {
   it("keeps two servers' rebalances from both taking the last place", {
     timeout: 30_000,
@@ -550,7 +611,7 @@ for (const { kind, title, skip } of ON) {
       { signals: "none" as const, latencyMs: 5 },
       { signals: "bus" as const, latencyMs: 5 },
     ])(
-      "keeps the limit at every sample under light, bursty load ($signals, a rebalance's transaction $latencyMs ms late)",
+      "keeps the limit at every sample under light, bursty load ($signals, a rebalance committing $latencyMs ms late)",
       { timeout: 60_000 },
       async ({ signals, latencyMs }) => {
         const LIMIT = 3;
@@ -565,13 +626,28 @@ for (const { kind, title, skip } of ON) {
           runLimits: { perUser: 50, userQueueLength: 200, queueLength: 200, queueWaitMs: 30_000 },
         });
         const on = cluster;
+        // The window the cap is for: from the snapshot of what runs, taken holding the source's
+        // lock, until the row that says what is held is committed. A rebalance's transaction is
+        // late there, after its writes and before its commit.
+        let late = 0;
         if (latencyMs > 0) {
           for (const server of on.servers) {
-            const db = server.database.db as unknown as { transaction: (...a: never[]) => unknown };
+            type Work = (tx: unknown) => Promise<unknown>;
+            const db = server.database.db as unknown as {
+              transaction: (work: Work, ...rest: unknown[]) => Promise<unknown>;
+            };
             const original = db.transaction;
-            db.transaction = async (...args: never[]) => {
-              if ((new Error().stack ?? "").includes("pipeline/shares.ts")) await sleep(latencyMs);
-              return (original as (...a: never[]) => unknown).apply(db, args);
+            db.transaction = (work: Work, ...rest: unknown[]) => {
+              if (!(new Error().stack ?? "").includes("pipeline/shares.ts")) {
+                return original.call(db, work, ...rest);
+              }
+              const delayed: Work = async (tx) => {
+                const result = await work(tx);
+                late++;
+                await sleep(latencyMs);
+                return result;
+              };
+              return original.call(db, delayed, ...rest);
             };
           }
         }
@@ -598,8 +674,9 @@ for (const { kind, title, skip } of ON) {
         await Promise.all([worker(0), worker(1), worker(2), worker(0), worker(1), worker(2)]);
         clearInterval(sampler);
         console.info(
-          `Bursty load, ${signals}, rebalance ${latencyMs} ms late: ${on.source.received.length} statements; at most ${on.source.peak} at once (limit ${LIMIT}); over the limit in ${over} of ${samples} samples.`,
+          `Bursty load, ${signals}, rebalance committing ${latencyMs} ms late (${late} rebalances): ${on.source.received.length} statements; at most ${on.source.peak} at once (limit ${LIMIT}); over the limit in ${over} of ${samples} samples.`,
         );
+        if (latencyMs > 0) expect(late).toBeGreaterThan(0);
         expect(over).toBe(0);
         expect(on.source.peak).toBeLessThanOrEqual(LIMIT);
       },

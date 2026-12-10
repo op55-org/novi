@@ -292,13 +292,31 @@ const noStage: Stage = {
   },
 };
 
-/** A database of its own on the PostgreSQL server at `url`, dropped when the cluster stops. */
-async function postgresDatabase(url: string): Promise<ClusterDatabase> {
+/**
+ * A database of its own on the PostgreSQL server at `url`, dropped when the
+ * cluster stops. Servers listen for each other's signals unless `signals` is
+ * `none`: then they only poll, as behind a pooler that does not let
+ * `LISTEN` through.
+ */
+async function postgresDatabase(
+  url: string,
+  signals?: "bus" | "none",
+  defaultIsolation?: ClusterOptions["defaultIsolation"],
+): Promise<ClusterDatabase> {
   const admin = new pg.Client({ connectionString: url });
   await admin.connect();
   const name = `novi_test_${randomBytes(6).toString("hex")}`;
   // The name is made here of letters and digits; quoted as an identifier all the same.
   await admin.query(`create database "${name}"`);
+  if (defaultIsolation !== undefined) {
+    // One of three fixed words, checked here: a setting's value cannot be a bound parameter.
+    if (!["read committed", "repeatable read", "serializable"].includes(defaultIsolation)) {
+      throw new Error("Not an isolation level.");
+    }
+    await admin.query(
+      `alter database "${name}" set default_transaction_isolation = '${defaultIsolation}'`,
+    );
+  }
   const target = new URL(url);
   target.pathname = `/${name}`;
   const own = await openPostgresDatabase(target.toString(), { poolSize: 2, name: `${name}-test` });
@@ -320,18 +338,18 @@ async function postgresDatabase(url: string): Promise<ClusterDatabase> {
         logger,
         name: serverName,
       });
-      const signals = database.signals(logger);
+      const listening = signals === "none" ? noSignals : database.signals(logger);
       let closed = false;
       const close = async () => {
         if (closed) return;
         closed = true;
-        await signals.close();
+        await listening.close();
         await database.close();
       };
       return {
         database,
         name: serverName,
-        signals,
+        signals: listening,
         stage: noStage,
         async cut() {
           await terminate(serverName);
@@ -393,12 +411,20 @@ export interface ClusterOptions {
    * other statement; `interleaved`, as under read committed (`stage.ts`).
    */
   transactions?: "serial" | "interleaved";
+  /**
+   * On PostgreSQL: the database's `default_transaction_isolation`, for every
+   * server's sessions; the server's own default unless given.
+   */
+  defaultIsolation?: "read committed" | "repeatable read" | "serializable";
   /** The data source's statement limit. */
   statementLimit: number;
   delayMs?: number;
   timing?: Partial<ClusterTiming>;
   runLimits?: Partial<RunLimits>;
-  /** `bus`: signals reach every server, as `LISTEN` would; `none`: servers only poll. */
+  /**
+   * `bus`: signals reach every server, as `LISTEN` would; `none`: servers
+   * only poll. On PostgreSQL servers listen unless this is `none`.
+   */
   signals?: "bus" | "none";
   /** Seconds the source caches results; none when absent. */
   cacheTtlSeconds?: number;
@@ -444,7 +470,7 @@ export async function startCluster(options: ClusterOptions): Promise<Cluster> {
   }
   const shared =
     kind === "postgres"
-      ? await postgresDatabase(POSTGRES_URL as string)
+      ? await postgresDatabase(POSTGRES_URL as string, options.signals, options.defaultIsolation)
       : await pgliteDatabase(options.signals ?? "none", options.transactions ?? "serial");
   await shared.migrate();
   const config = loadConfig({

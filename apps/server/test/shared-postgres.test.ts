@@ -6,8 +6,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { NoviApp } from "../src/app.ts";
 import { rowsOf } from "../src/db/database.ts";
 import { DATABASE_LIMITS } from "../src/db/limits.ts";
-import { servers } from "../src/db/schema.ts";
-import { SHARES_LOCK_TIMEOUT_MS } from "../src/pipeline/shares.ts";
+import { executionWaiters, servers, sourceShares } from "../src/db/schema.ts";
+import { SHARES_LOCK_SPACE, SHARES_LOCK_TIMEOUT_MS } from "../src/pipeline/shares.ts";
 import { type Cluster, ON_POSTGRES, POSTGRES_URL, startCluster } from "./support/cluster.ts";
 import { opening, run, sleep, waitFor } from "./support/cluster-runs.ts";
 import { TestClient } from "./support/server.ts";
@@ -104,15 +104,28 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
   it("waits out a server frozen inside a rebalance until the database ends its session", {
     timeout: 60_000,
   }, async () => {
+    // A lease shorter than the freeze: the claim of a statement running meanwhile is renewed
+    // only because a round waiting for the frozen lock gives up after a while.
+    const timing = { heartbeatMs: 200, leaseMs: 4_000, pollMs: 200, fastPollMs: 50 };
+    expect(timing.leaseMs).toBeLessThan(DATABASE_LIMITS.idleInTransactionMs);
+    expect(timing.leaseMs).toBeGreaterThan(SHARES_LOCK_TIMEOUT_MS + 3 * timing.heartbeatMs);
     cluster = await startCluster({
       database: "postgres",
       servers: 2,
       statementLimit: 2,
       delayMs: 20,
-      timing: { heartbeatMs: 200, leaseMs: 3_000, pollMs: 200, fastPollMs: 50 },
+      timing,
       runLimits: { perUser: 50, queueWaitMs: 30_000 },
     });
     const on = cluster;
+    // Server 0 runs a statement through the freeze, and server 1 waits on it.
+    const gate = opening();
+    on.source.hold = (text) => (text.includes("'through'") ? gate.promise : null);
+    const through = on.native("select 'through' as n");
+    const first = run(on, 0, "analyst", through);
+    await waitFor(() => on.source.running === 1);
+    const second = run(on, 1, "analyst", through);
+    await waitFor(async () => (await on.db.select().from(executionWaiters)).length === 1);
     const child = spawn(
       process.execPath,
       [
@@ -140,7 +153,7 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
       }
       // Both servers stayed up meanwhile, and nothing ran on a place nobody could divide.
       expect(Math.min(...samples)).toBe(2);
-      expect(on.source.running).toBe(0);
+      expect(on.source.running).toBe(1);
       // The database ends the frozen session, and the lock with it.
       const answer = await waiting;
       const waited = Date.now() - frozenAt;
@@ -152,9 +165,76 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
         `A server frozen holding a source's lock: the others stayed current, and a run waiting for a place there got it ${waited} ms after the freeze (the database ends an idle transaction after ${DATABASE_LIMITS.idleInTransactionMs} ms).`,
       );
       await waitFor(async () => (await live(on)) === 2);
+      // Server 0 kept its claim through the freeze: the statement ran once, for both.
+      gate.open();
+      for (const answer of await Promise.all([first, second])) expect(answer.error).toBeNull();
+      expect(on.source.received.filter((s) => s.text.includes("'through'"))).toHaveLength(1);
     } finally {
+      gate.open();
       child.kill("SIGKILL");
     }
+  });
+
+  it("divides places by what is committed, on a database whose default isolation is repeatable read", {
+    timeout: 60_000,
+  }, async () => {
+    cluster = await startCluster({
+      database: "postgres",
+      defaultIsolation: "repeatable read",
+      servers: 2,
+      statementLimit: 1,
+      delayMs: 10,
+      timing: { heartbeatMs: 5_000, leaseMs: 60_000, pollMs: 100, fastPollMs: 50 },
+      runLimits: { perUser: 50, queueWaitMs: 30_000 },
+    });
+    const on = cluster;
+    const isolation = rowsOf(
+      await on.servers[0]?.database.db.execute(sql`show default_transaction_isolation`),
+    );
+    expect(isolation[0]?.default_transaction_isolation).toBe("repeatable read");
+    const gate = opening();
+    on.source.hold = () => gate.promise;
+    // The test holds the source's lock, so both servers' rounds for the one place queue
+    // behind it, each having begun its transaction; then it lets go.
+    const letGo = opening();
+    let locked = () => {};
+    const holding = on.db.transaction(async (tx) => {
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(${SHARES_LOCK_SPACE}, hashtext(${on.datasourceId}))`,
+      );
+      locked();
+      await letGo.promise;
+    });
+    await new Promise<void>((resolve) => {
+      locked = resolve;
+    });
+    const a = run(on, 0, "analyst", on.native("select 'a' as n"));
+    const b = run(on, 1, "analyst", on.native("select 'b' as n"));
+    await waitFor(async () => {
+      const waiting = rowsOf(
+        await on.db.execute(
+          sql`select count(*)::int as n from pg_stat_activity
+              where datname = current_database() and wait_event_type = 'Lock'
+                and query like '%pg_advisory_xact_lock%'`,
+        ),
+      );
+      return Number(waiting[0]?.n) === 2;
+    });
+    letGo.open();
+    await holding;
+    // One round takes the place; the other, after it, reads that it is taken. Once both
+    // rows are written, what they say the servers hold is within the limit.
+    const rows = async () =>
+      on.db
+        .select({ held: sourceShares.held })
+        .from(sourceShares)
+        .where(eq(sourceShares.datasourceId, on.datasourceId));
+    await waitFor(async () => (await rows()).length === 2);
+    const held = (await rows()).reduce((sum, row) => sum + row.held, 0);
+    gate.open();
+    for (const answer of await Promise.all([a, b])) expect(answer.error).toBeNull();
+    expect(held).toBe(1);
+    expect(on.source.peak).toBe(1);
   });
 
   it("gives up what a server holds while its pool cannot serve, and takes it again after", {
