@@ -2965,7 +2965,10 @@ startup.
   migration's commit on. Each server also looks at the schema every 5
   seconds (`SCHEMA_POLL_MS`) and, once a newer release has upgraded it,
   answers every API request but health with 503 and a message naming the
-  release, and pauses its background work. A single statement written
+  release, and pauses its background work: it claims no job, and a job
+  under way stops at its next lease renewal (every 30 seconds) and renews
+  no more, so a newer server takes it once its lease runs out. A single
+  statement written
   outside a transaction is not fenced: in those 5 seconds an older server
   may still write one (a run's record, a sign-in's state, a sync's
   status). A release whose migration changes what such a row means must

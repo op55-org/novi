@@ -1,7 +1,7 @@
 import { NoviError } from "@novi/core";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { Database } from "../src/db/database.ts";
+import type { Database, Readiness } from "../src/db/database.ts";
 import { jobs } from "../src/db/schema.ts";
 import { createJobQueue, type JobHandler } from "../src/jobs/queue.ts";
 import type { Clock } from "../src/platform/clock.ts";
@@ -46,6 +46,7 @@ function queue(
     stopGraceMs?: number;
     clock?: Clock;
     db?: Database;
+    ready?: () => Promise<Readiness>;
   } = {},
 ) {
   const logger = memoryLogger();
@@ -53,6 +54,7 @@ function queue(
     db: options.db ?? server.services.db,
     clock: options.clock ?? server.clock,
     logger,
+    ...(options.ready ? { ready: options.ready } : {}),
     leaseMs: options.leaseMs ?? LONG_LEASE_MS,
     // Renewal runs on real time; by default it does not come round during a test.
     renewMs: options.renewMs ?? 60_000,
@@ -207,6 +209,45 @@ describe("job leases", () => {
       claimToken: "another-server",
       lockedBy: "another",
     });
+  });
+
+  it("stops a run whose database a newer release upgraded, and renews its lease no more", async () => {
+    const name = kind();
+    let schema: Readiness = { ok: true };
+    const first = queue({ renewMs: 20, ready: async () => schema });
+    let reason: unknown = null;
+    let started!: () => void;
+    const running = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    first.register(name, async (_payload, run) => {
+      started();
+      await new Promise<void>((resolve) => run.signal.addEventListener("abort", () => resolve()));
+      reason = run.signal.reason;
+    });
+    const id = await server.services.jobs.enqueue(server.services.db, { kind: name });
+    const firstRun = first.runNext();
+    await running;
+    const [held] = await server.services.db
+      .select({ lease: jobs.leaseExpiresAt })
+      .from(jobs)
+      .where(eq(jobs.id, id ?? ""));
+    schema = { ok: false, reason: "Upgraded.", needs: { release: "9.9.9" } };
+    await firstRun;
+    expect(String((reason as Error | null)?.message)).toMatch(/newer release of Novi upgraded/);
+    // Its lease is where the last renewal left it, for a newer server to take once it runs out.
+    const [after] = await server.services.db
+      .select({ lease: jobs.leaseExpiresAt, status: jobs.status })
+      .from(jobs)
+      .where(eq(jobs.id, id ?? ""));
+    expect(after?.status).toBe("running");
+    expect(after?.lease?.getTime()).toBeGreaterThanOrEqual(held?.lease?.getTime() ?? 0);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const [later] = await server.services.db
+      .select({ lease: jobs.leaseExpiresAt })
+      .from(jobs)
+      .where(eq(jobs.id, id ?? ""));
+    expect(later?.lease?.getTime()).toBe(after?.lease?.getTime());
   });
 
   it("counts an attempt at each claim, so a job whose server died runs out of them", async () => {

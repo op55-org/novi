@@ -22,8 +22,11 @@ import type { Logger } from "../platform/logger.ts";
  * then run it while the first, if it was only stalled, is still working.
  * Only the run holding the claim token may renew the lease or record how
  * the job ended, so a run that lost its lease is told (its signal aborts)
- * and changes nothing. Handlers must therefore be safe to repeat, and
- * should stop when their signal aborts.
+ * and changes nothing. A run whose database a newer release upgraded while
+ * it ran is told the same way at its next renewal, and renews no more, so
+ * a server of that release takes the job once its lease runs out. Handlers
+ * must therefore be safe to repeat, and should stop when their signal
+ * aborts.
  *
  * **Every handler has a deadline** (`timeoutMs` when registered). At the
  * deadline its signal aborts; the job fails (and is retried while it has
@@ -93,9 +96,12 @@ export interface JobQueueOptions {
   logger: Logger;
   /**
    * Whether the database has the schema this release expects. While it does
-   * not (a newer release has upgraded it), nothing is scheduled or claimed.
+   * not (a newer release has upgraded it: `needs`), nothing is scheduled or
+   * claimed, and a run under way stops at its next renewal.
    */
-  ready?: () => Promise<{ ok: true } | { ok: false; reason: string }>;
+  ready?: () => Promise<
+    { ok: true } | { ok: false; reason: string; needs?: { release: string | null } }
+  >;
   /** The lease, its renewal, and the grace after a deadline, in milliseconds; tests shorten them. */
   leaseMs?: number;
   renewMs?: number;
@@ -282,6 +288,17 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
       renewing = renewing.then(async () => {
         if (lost) return;
         try {
+          const schema = await deps.ready?.();
+          if (schema && !schema.ok && schema.needs !== undefined) {
+            lost = true;
+            controller.abort(
+              new RunEnded(
+                "lease",
+                "A newer release of Novi upgraded the database; a server of that release runs it again.",
+              ),
+            );
+            return;
+          }
           const renewed = await db
             .update(jobs)
             .set({ leaseExpiresAt: leaseEnd() })
