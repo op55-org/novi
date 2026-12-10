@@ -102,7 +102,9 @@ const cases: [string, string, (source: string, table: string) => Record<string, 
       const id = `${source.slice(0, 24)}aaaaaaaaaaaa`;
       return {
         name: "x",
-        cards: [{ id: newId(), tabId: null, kind: "question", questionId: id, x: 0, y: 0, w: 6, h: 4 }],
+        cards: [
+          { id: newId(), tabId: null, kind: "question", questionId: id, x: 0, y: 0, w: 6, h: 4 },
+        ],
         questions: [
           {
             id,

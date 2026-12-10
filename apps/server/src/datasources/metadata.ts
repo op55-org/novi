@@ -70,6 +70,12 @@ export function describeFieldForAdmin(row: FieldRow): Field {
   return { ...describeField(row), edited: knownEdits(row.edited, fieldEditSchema.options) };
 }
 
+/**
+ * A table as `access` lets it be told. What is learnt from all its rows
+ * (how many there are, and each field's profile of values) is told only to
+ * someone who sees all its rows: under a row policy, neither, whatever the
+ * list or tool asking. The one place a table's metadata is given out from.
+ */
 function describeTable(
   row: TableRow,
   fieldRows: FieldRow[],
@@ -77,6 +83,7 @@ function describeTable(
   forAdmin: boolean,
 ): TableMetadata {
   const describe = forAdmin ? describeFieldForAdmin : describeField;
+  const limited = access.rowsLimited;
   return {
     id: row.id,
     datasourceId: row.datasourceId,
@@ -87,10 +94,12 @@ function describeTable(
     kind: row.kind,
     visible: row.visible,
     active: row.active,
-    rowEstimate: row.rowEstimate,
+    rowEstimate: limited ? null : row.rowEstimate,
     partitionKey: row.partitionKey,
     sortKey: row.sortKey,
-    fields: fieldRows.sort((a, b) => a.position - b.position).map((field) => describe(field)),
+    fields: fieldRows
+      .sort((a, b) => a.position - b.position)
+      .map((field) => ({ ...describe(field), ...(limited ? { fingerprint: null } : {}) })),
     access,
     ...(forAdmin ? { edited: knownEdits(row.edited, tableEditSchema.options) } : {}),
   };
@@ -323,10 +332,9 @@ export async function tableWithFields(
 }
 
 /**
- * A table as a person may see it. Its fields' profiles are made from all
- * rows, so someone whose rows of it are limited gets none (no smallest,
- * largest, or distinct values); a foreign key to a table they may not see
- * is left out, so it does not name that table.
+ * A table as a person may see it: a foreign key to a table they may not
+ * see is left out, so it does not name that table. (What all its rows tell
+ * is left out where their rows are limited, by `describeTable`.)
  */
 function shownTo(table: TableMetadata, visible: ReadonlySet<string>): TableMetadata {
   return {
@@ -335,11 +343,7 @@ function shownTo(table: TableMetadata, visible: ReadonlySet<string>): TableMetad
       const reference = field.foreignKey;
       const hidden =
         reference !== null && !visible.has(JSON.stringify([reference.schema, reference.table]));
-      return {
-        ...field,
-        ...(table.access.rowsLimited ? { fingerprint: null } : {}),
-        ...(hidden ? { foreignKey: null } : {}),
-      };
+      return hidden ? { ...field, foreignKey: null } : field;
     }),
   };
 }

@@ -1331,11 +1331,15 @@ After a source is added, and on a schedule, Novi:
    - Each pass profiles at most 200 tables within 10 minutes, the least
      recently profiled first, so the next pass continues where one
      stopped. A table that fails or runs out of time is skipped.
-   - Someone whose rows of a table are limited by a row policy is given no
-     profile of its fields (the metadata API leaves them out, and
-     automatic bins for them are made without one: they give a bin
-     width). The metadata API also leaves out a foreign key to a table the
-     person may not see.
+   - Someone whose rows of a table are limited by a row policy is given
+     nothing learnt from all its rows: no row estimate of the table and no
+     profile of its fields (decided where a table's metadata is given out,
+     for the app's routes and the agents' tools alike; automatic bins for
+     them are made without a profile: they give a bin width). A foreign
+     key to a table the person may not see is left out, by the metadata
+     API and in what the query library resolves their queries against, so
+     no problem a query reports tells such a key from a column that is
+     none.
 
 Admins can edit display names, descriptions, semantic types, visibility,
 displays, how a column stores times, and foreign keys the database does not
