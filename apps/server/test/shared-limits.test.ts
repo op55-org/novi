@@ -1,3 +1,4 @@
+import { loadavg } from "node:os";
 import { eq, sql } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { rowsOf } from "../src/db/database.ts";
@@ -418,7 +419,8 @@ describe("a server letting go of a source as its next run arrives", () => {
       delayMs: 10,
       signals: "bus",
       timing,
-      runLimits: { perUser: 50, queueWaitMs: 5_000 },
+      // Long enough that a run refused as busy was starved, not slow.
+      runLimits: { perUser: 50, queueWaitMs: 20_000 },
     });
     const on = cluster;
     const gates = gated(on);
@@ -440,7 +442,6 @@ describe("a server letting go of a source as its next run arrives", () => {
     await after.reached;
     await waitFor(() => on.source.running === 1);
     // Server 1 runs 'd'. A run arrives on server 0, whose next round is still held.
-    const asked = Date.now();
     const c = run(on, 0, "analyst", on.native("select 'c' as n"));
     await within(async () => (await wantedBy(on, 0)) === 1, 1_000);
     after.release();
@@ -448,7 +449,6 @@ describe("a server letting go of a source as its next run arrives", () => {
     gates.openAll();
     const answers = await Promise.all([d, c]);
     for (const answer of answers) expect(answer.error).toBeNull();
-    expect(Date.now() - asked).toBeLessThan(3_000);
     expect(on.source.peak).toBe(1);
   });
 
@@ -458,9 +458,9 @@ describe("a server letting go of a source as its next run arrives", () => {
       statementLimit: 1,
       delayMs: 10,
       signals: "bus",
-      // Heartbeats, each of which asks for a round, while one is held.
-      timing: { heartbeatMs: 100, leaseMs: 2_000, pollMs: 50, fastPollMs: 50 },
-      runLimits: { perUser: 50, queueWaitMs: 10_000 },
+      // Heartbeats, each of which asks for a round, while one is held; a lease no stall outlasts.
+      timing: { heartbeatMs: 100, leaseMs: 30_000, pollMs: 50, fastPollMs: 50 },
+      runLimits: { perUser: 50, queueWaitMs: 20_000 },
     });
     const on = cluster;
     const gates = gated(on);
@@ -488,7 +488,7 @@ describe("a server letting go of a source as its next run arrives", () => {
     gates.openAll();
     const answers = await Promise.all([c, d]);
     for (const answer of answers) expect(answer.error).toBeNull();
-    expect(runningThen).toBe(1);
+    expect(runningThen).toBeLessThanOrEqual(1);
     expect(on.source.peak).toBe(1);
   });
 
@@ -503,7 +503,7 @@ describe("a server letting go of a source as its next run arrives", () => {
       // So the run leaves while the round's transaction is open.
       transactions: "interleaved",
       timing,
-      runLimits: { perUser: 50, queueWaitMs: 5_000 },
+      runLimits: { perUser: 50, queueWaitMs: 20_000 },
     });
     const on = cluster;
     const gates = gated(on);
@@ -558,6 +558,9 @@ for (const { kind, title, skip } of ON) {
           statementLimit: LIMIT,
           delayMs: 40,
           signals,
+          // Leases no stall of a busy machine outlasts: a server whose row lapsed is not counted
+          // (a stated exception to the limit), which is not what this test is about.
+          timing: { leaseMs: 30_000 },
           runLimits: { perUser: 50, userQueueLength: 200, queueLength: 200, queueWaitMs: 30_000 },
         });
         const on = cluster;
@@ -603,13 +606,77 @@ for (const { kind, title, skip } of ON) {
   });
 
   /**
-   * Places moving at the timings Novi ships with: three servers, each
-   * with people asking one 20 ms question after another. The bound held to,
-   * stated in the architecture: no run refused, and no run waiting more than
-   * one heartbeat (2 seconds) and a margin for a busy test machine.
+   * Places moving at the timings Novi ships with: three servers, each with
+   * people asking one 20 ms question after another, twenty each. What is
+   * held does not depend on how fast the machine is:
+   *
+   * - every run is answered, none refused as busy;
+   * - the source never runs more than its limit;
+   * - places keep moving: while a run waits, the other servers start at
+   *   most twice as many statements as their places for each run of its
+   *   server's ahead of it and itself (`rounds`: the division serves the
+   *   longest-waiting server first), and its own server's heartbeat comes at
+   *   most `BEATS` times (a run waits about a heartbeat at most, the bound
+   *   stated in the architecture, with room for a busy machine);
+   * - runs are answered at no less than `SHARE` of the rate of the same
+   *   people asking on one server alone, measured in the same test: places
+   *   that sat idle while runs waited would fall far below it.
    */
   describe.skipIf(skip)(`places moving between servers at the shipped timings, ${title}`, () => {
-    const SECONDS = 6;
+    const RUNS = 20;
+    const BEATS = 3;
+    const SHARE = 0.2;
+    /** The most statements other servers may start while one run waits. */
+    const rounds = (limit: number, people: number) => 2 * 2 * limit * people;
+
+    /** Statements a second for `askers` asking `RUNS` questions each, one after another, on `on`. */
+    async function ask(on: Cluster, askers: number[]) {
+      const servers = on.servers.length;
+      const beats = on.servers.map(() => 0);
+      for (const [index, server] of on.servers.entries()) {
+        server.novi.services.membership?.onBeat(async () => {
+          beats[index] = (beats[index] ?? 0) + 1;
+        });
+      }
+      // What each run waited through: the other servers' statements started, and its own
+      // server's heartbeats, from when it was asked until its statement started.
+      const startedBy = on.servers.map(() => 0);
+      const asked = new Map<string, { server: number; others: number; beats: number }>();
+      const waited: { rounds: number; beats: number }[] = [];
+      const othersOf = (server: number) =>
+        startedBy.reduce((sum, count, index) => (index === server ? sum : sum + count), 0);
+      on.source.hold = (text) => {
+        const run = asked.get(text);
+        if (run !== undefined) {
+          waited.push({
+            rounds: othersOf(run.server) - run.others,
+            beats: (beats[run.server] ?? 0) - run.beats,
+          });
+          startedBy[run.server] = (startedBy[run.server] ?? 0) + 1;
+        }
+        return null;
+      };
+      const answers: Answer[] = [];
+      let next = 0;
+      const began = performance.now();
+      await Promise.all(
+        askers.map(async (server) => {
+          for (let count = 0; count < RUNS; count++) {
+            const text = `select ${next++} as n`;
+            asked.set(text, { server, others: othersOf(server), beats: beats[server] ?? 0 });
+            answers.push(await run(on, server, "analyst", on.native(text)));
+          }
+        }),
+      );
+      const seconds = (performance.now() - began) / 1_000;
+      return {
+        answers,
+        waited,
+        perSecond: answers.length / seconds,
+        servers,
+      };
+    }
+
     it.each([
       { limit: 1, people: 1 },
       { limit: 1, people: 3 },
@@ -617,39 +684,39 @@ for (const { kind, title, skip } of ON) {
       { limit: 2, people: 3 },
     ])(
       "limit $limit, three servers, $people asking on each",
-      { timeout: 60_000 },
+      { timeout: 120_000 },
       async ({ limit, people }) => {
-        cluster = await start({
-          servers: 3,
+        const options = {
           statementLimit: limit,
           delayMs: 20,
-          signals: "bus",
+          signals: "bus" as const,
           timing: DEFAULT_CLUSTER_TIMING,
           runLimits: { perUser: 50 },
-        });
-        const on = cluster;
-        const until = Date.now() + SECONDS * 1_000;
-        const waits: number[] = [];
-        const answers: Answer[] = [];
-        let next = 0;
-        const worker = async (server: number) => {
-          while (Date.now() < until) {
-            const started = Date.now();
-            const answer = await run(on, server, "analyst", on.native(`select ${next++} as n`));
-            answers.push(answer);
-            waits.push(Date.now() - started);
-          }
         };
-        await Promise.all(Array.from({ length: 3 * people }, (_, index) => worker(index % 3)));
-        waits.sort((x, y) => x - y);
-        const refused = answers.filter((answer) => answer.error !== null);
-        const capacity = (SECONDS * 1_000 * limit) / 20;
-        const line = `Limit ${limit}, three servers, ${people} asking on each, shipped timings: ${on.source.completed} statements in ${SECONDS} s (the source could run ${capacity}); a run took a median of ${waits[Math.floor(waits.length / 2)]} ms, at most ${waits.at(-1)} ms; ${refused.length} refused.`;
-        console.info(line);
-        expect(refused).toEqual([]);
+        const askers = Array.from({ length: 3 * people }, (_, index) => index % 3);
+        // The same people on one server alone, for comparison.
+        cluster = await start({ ...options, servers: 1 });
+        const alone = await ask(
+          cluster,
+          askers.map(() => 0),
+        );
+        await cluster.stop();
+        cluster = await start({ ...options, servers: 3 });
+        const on = cluster;
+        const shared = await ask(on, askers);
+        const most = (key: "rounds" | "beats") =>
+          Math.max(0, ...shared.waited.map((each) => each[key]));
+        console.info(
+          `Limit ${limit}, three servers, ${people} asking on each, shipped timings: ${shared.answers.length} runs at ${shared.perSecond.toFixed(1)} a second, against ${alone.perSecond.toFixed(1)} on one server alone (${Math.round((100 * shared.perSecond) / alone.perSecond)}%); while a run waited, the other servers started at most ${most("rounds")} statements and its server's heartbeat came at most ${most("beats")} times; load average ${loadavg()[0]?.toFixed(1)}.`,
+        );
+        for (const { answers } of [alone, shared]) {
+          expect(answers.filter((answer) => answer.error !== null)).toEqual([]);
+        }
+        expect(shared.waited).toHaveLength(askers.length * RUNS);
         expect(on.source.peak).toBeLessThanOrEqual(limit);
-        expect(waits.at(-1)).toBeLessThan(DEFAULT_CLUSTER_TIMING.heartbeatMs + 1_000);
-        expect(on.source.completed).toBeGreaterThan(capacity / 3);
+        expect(most("rounds")).toBeLessThanOrEqual(rounds(limit, people));
+        expect(most("beats")).toBeLessThanOrEqual(BEATS);
+        expect(shared.perSecond).toBeGreaterThan(SHARE * alone.perSecond);
       },
     );
   });

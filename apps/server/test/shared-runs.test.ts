@@ -2,6 +2,7 @@ import { type ResultSet, resultRows } from "@novi/core";
 import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 import { rowsOf } from "../src/db/database.ts";
+import { executionWaiters } from "../src/db/schema.ts";
 import { STOP_DRAIN_MS } from "../src/pipeline/pipeline.ts";
 import {
   type Cluster,
@@ -57,7 +58,7 @@ for (const { kind, title } of ON) {
       ])(
         "runs 30 distinct statements once for 200 runs, never more than its limit at a time, $how",
         {
-          timeout: 60_000,
+          timeout: 300_000,
         },
         async ({ signals }) => {
           const LIMIT = 5;
@@ -66,7 +67,15 @@ for (const { kind, title } of ON) {
             statementLimit: LIMIT,
             delayMs: 150,
             signals,
-            runLimits: { perUser: 50, userQueueLength: 100, queueLength: 100, queueWaitMs: 30_000 },
+            // However long a busy machine takes to gather the 200 runs, no claim's lease lapses
+            // and no run waits out its turn meanwhile: each statement then runs once.
+            timing: { leaseMs: 120_000 },
+            runLimits: {
+              perUser: 50,
+              userQueueLength: 100,
+              queueLength: 100,
+              queueWaitMs: 240_000,
+            },
           });
           const on = cluster;
           const executedBy = on.servers.map(() => 0);
@@ -95,7 +104,7 @@ for (const { kind, title } of ON) {
             );
           let settled = 0;
           for (const answer of runs) void answer.finally(() => settled++);
-          await waitFor(() => waiting() + settled >= 200, 30_000);
+          await waitFor(() => waiting() + settled >= 200, 240_000);
           gate.open();
           const answers = await Promise.all(runs);
           expect(
@@ -127,13 +136,14 @@ for (const { kind, title } of ON) {
         },
       );
 
-      it("keeps the limit while servers join and leave", { timeout: 60_000 }, async () => {
+      it("keeps the limit while servers join and leave", { timeout: 300_000 }, async () => {
         const LIMIT = 4;
         cluster = await start({
           servers: 2,
           statementLimit: LIMIT,
           delayMs: 60,
-          runLimits: { perUser: 50, userQueueLength: 200, queueLength: 200, queueWaitMs: 30_000 },
+          timing: { leaseMs: 60_000 },
+          runLimits: { perUser: 50, userQueueLength: 200, queueLength: 200, queueWaitMs: 60_000 },
         });
         const on = cluster;
         let next = 0;
@@ -156,19 +166,24 @@ for (const { kind, title } of ON) {
           }
         };
         const workers = Array.from({ length: 24 }, load);
-        await new Promise((resolve) => setTimeout(resolve, 500));
+        // Each change once ten more statements ran, however fast the machine runs them.
+        const tenMore = async () => {
+          const at = on.source.received.length;
+          await waitFor(() => on.source.received.length >= at + 10, 120_000);
+        };
+        await tenMore();
         const third = await on.add();
-        await new Promise((resolve) => setTimeout(resolve, 500));
+        await tenMore();
         await on.retire(0);
-        await new Promise((resolve) => setTimeout(resolve, 500));
+        await tenMore();
         await on.add();
-        await new Promise((resolve) => setTimeout(resolve, 500));
+        await tenMore();
         await on.retire(third);
-        await new Promise((resolve) => setTimeout(resolve, 500));
+        await tenMore();
         stopping = true;
         await Promise.all(workers);
         expect(on.source.peak).toBeLessThanOrEqual(LIMIT);
-        expect(on.source.received.length).toBeGreaterThan(40);
+        expect(on.source.received.length).toBeGreaterThanOrEqual(50);
         // Runs on a server that stopped while they ran end with it; every other run is answered.
         const failed = answered.filter((entry) => !entry.ok);
         for (const entry of failed) expect(on.servers[entry.server]?.dead).toBe(true);
@@ -272,8 +287,11 @@ for (const { kind, title } of ON) {
           const starter = await open(on, 0, "analyst", query);
           await waitFor(() => on.source.running === 1);
           const elsewhere = await open(on, 1, "admin", query);
+          // Waiting where the runner's server looks: in the database, not only in its server.
           await waitFor(
-            () => (on.servers[1]?.novi.services.pipeline.executions.waiters ?? 0) === 1,
+            async () =>
+              (on.servers[1]?.novi.services.pipeline.executions.waiters ?? 0) === 1 &&
+              (await on.db.select().from(executionWaiters)).length === 1,
           );
           // The run that started it leaves: a run on the other server still waits.
           await starter.cancel();
