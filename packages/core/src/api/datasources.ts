@@ -2,7 +2,7 @@ import { z } from "zod";
 import { dataLevelSchema } from "../access.ts";
 import { formSpecSchema, formValueSchema } from "../form.ts";
 import { idSchema } from "../ids.ts";
-import { languageIdSchema, nativeSyntaxSchema } from "../query.ts";
+import { JOIN_STRATEGIES, languageIdSchema, nativeSyntaxSchema } from "../query.ts";
 import { defineRoute } from "../route.ts";
 import { timeZoneSchema } from "../types.ts";
 import {
@@ -187,6 +187,12 @@ export const datasourceSummarySchema = z.strictObject({
    * available on this server.
    */
   languages: z.array(sourceLanguageSchema).max(16).optional(),
+  /**
+   * Which rows of a join its engine can keep (`left`, `inner`, `right`,
+   * `full`): the builder offers only these. Absent when its engine is not
+   * available on this server or does not take SQL.
+   */
+  joinStrategies: z.array(z.enum(JOIN_STRATEGIES)).optional(),
   /**
    * How many tables sync found that are still there. Sent to administrators
    * only: other people see the tables their grants allow, in the metadata.

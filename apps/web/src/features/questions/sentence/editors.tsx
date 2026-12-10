@@ -1,4 +1,4 @@
-import type { Expr, NamedExpr, OrderBy } from "@novi/core";
+import type { Expr, NamedExpr, OrderBy, StructuredQuery } from "@novi/core";
 import {
   addAggregation,
   addBreakout,
@@ -20,18 +20,22 @@ import {
   underlyingColumn,
 } from "@novi/query";
 import { useNavigate } from "@tanstack/react-router";
+import { ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronLeft, ChevronRight } from "lucide-react";
 import {
-  ArrowDownWideNarrow,
-  ArrowUpNarrowWide,
-  ChevronLeft,
-  ChevronRight,
-  Table2,
-} from "lucide-react";
-import { type FormEvent, useMemo, useState } from "react";
+  createContext,
+  type FormEvent,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useState,
+} from "react";
 import { t } from "../../../i18n/index.ts";
-import { Button, IconButton, NumberField, SegmentedControl } from "../../../ui/index.ts";
+import { Button, IconButton, Link, NumberField, SegmentedControl } from "../../../ui/index.ts";
+import { DataList, type DataOption } from "../DataList.tsx";
+import { useReadQuestion, withQuestion } from "../sources.ts";
 import { type Choice, ChoiceList } from "./ChoiceList.tsx";
 import { columnChoices, entryOf, useSentenceEnvironment } from "./environment.tsx";
+import { MeasureFormula } from "./formulas.tsx";
 
 /**
  * The editors of the sentence's parts: each edits its part alone, with the
@@ -67,8 +71,17 @@ export function Problems({ diagnostics }: { diagnostics: readonly Diagnostic[] }
   );
 }
 
+/**
+ * Lets the step headers of an editor shown inside another's step (one of
+ * Add's) take the place of that one's header, so one way back shows at a
+ * time.
+ */
+export const StepNesting = createContext<{ claim: () => () => void } | null>(null);
+
 /** The top of a second step: what was chosen, and the way back. */
 export function StepHeader({ title, onBack }: { title: string; onBack: () => void }) {
+  const nesting = useContext(StepNesting);
+  useLayoutEffect(() => nesting?.claim(), [nesting]);
   return (
     <div className="question-step">
       <IconButton
@@ -88,6 +101,25 @@ const asExpr = (ref: ScopeEntry["ref"]): Expr | undefined =>
 
 // -- Measures -----------------------------------------------------------------
 
+/** The id of the list's last summary, which is written as a formula. */
+const FORMULA = "\u0000formula";
+
+/** Whether a measure is one the list of summaries makes: a summary of the rows, or of one column. */
+export function simpleMeasure(
+  query: StructuredQuery,
+  at: PartRef | undefined,
+  supports: ReadonlySet<string> | undefined,
+): boolean {
+  if (!at) return true;
+  const expr = (partAt(query, at) as NamedExpr | undefined)?.expr;
+  if (expr?.type !== "call" || expr.options !== undefined) return false;
+  const choice = measuresFor(undefined, { supports }).find((measure) => measure.fn === expr.fn);
+  if (!choice) return false;
+  if (!choice.needsColumn) return expr.args.length === 0;
+  const [arg, ...rest] = expr.args;
+  return rest.length === 0 && (arg?.type === "column" || arg?.type === "custom");
+}
+
 /**
  * A measure: "Count of rows", or a summary and then the column it
  * summarizes. Two choices make "Sum of Total".
@@ -103,6 +135,8 @@ export function MeasureEditor({ stage, at, close }: EditorProps) {
   const [summary, setSummary] = useState<MeasureChoice | null>(null);
   const supports = env.metadata.supports;
   const measures = useMemo(() => measuresFor(undefined, { supports }), [supports]);
+  // A measure the list does not make ("Sum of Total / Count") is changed as its formula.
+  const [formula, setFormula] = useState(() => !simpleMeasure(env.query, at, supports));
 
   const commit = (expr: Expr) => {
     env.apply((query) =>
@@ -113,6 +147,17 @@ export function MeasureEditor({ stage, at, close }: EditorProps) {
     close();
   };
 
+  if (formula) {
+    return (
+      <MeasureFormula
+        stage={stage}
+        at={at}
+        close={close}
+        onBack={simpleMeasure(env.query, at, supports) ? () => setFormula(false) : undefined}
+      />
+    );
+  }
+
   if (summary === null) {
     const choices: Choice[] = measures.map((measure) => ({
       id: measure.fn,
@@ -122,12 +167,22 @@ export function MeasureEditor({ stage, at, close }: EditorProps) {
         (measure.needsColumn ? currentCall.args.length > 0 : currentCall.args.length === 0),
       end: measure.needsColumn ? <ChevronRight aria-hidden /> : undefined,
     }));
+    choices.push({
+      id: FORMULA,
+      label: t("Formula"),
+      keywords: t("custom expression calculated"),
+      end: <ChevronRight aria-hidden />,
+    });
     return (
       <ChoiceList
         choices={choices}
         label={t("Summaries")}
         searchLabel={t("Search summaries")}
         onChoose={(choice) => {
+          if (choice.id === FORMULA) {
+            setFormula(true);
+            return;
+          }
           const measure = measures.find((candidate) => candidate.fn === choice.id);
           if (!measure) return;
           if (measure.needsColumn) setSummary(measure);
@@ -392,43 +447,93 @@ export function LimitEditor({ stage, close }: EditorProps) {
 
 // -- The source -------------------------------------------------------------------
 
-/** The table the question reads: another of the data source's, or other data altogether. */
+/**
+ * The data the question reads: another of the data source's tables, a
+ * saved question of it, or other data altogether.
+ */
 export function SourceEditor({ close }: { close: () => void }) {
   const env = useSentenceEnvironment();
   const navigate = useNavigate();
+  const readQuestion = useReadQuestion();
   const source = env.query.source;
-  const choices: Choice[] = env.metadata.tables
-    .filter((table) => table.visible && table.access.level === "query")
-    .map((table) => ({
-      id: JSON.stringify([table.schema, table.name]),
-      label: table.displayName,
-      description: table.description ?? undefined,
-      keywords: `${table.schema ?? ""} ${table.name}`,
-      icon: <Table2 aria-hidden />,
-      selected:
-        source.type === "table" && source.schema === table.schema && source.table === table.name,
-    }));
+  const [runFirst, setRunFirst] = useState<{ id: string; name: string } | null>(null);
+  const [problem, setProblem] = useState<string | undefined>();
+
+  const choose = async (option: DataOption) => {
+    setProblem(undefined);
+    if (option.kind === "table") {
+      const table = option.table;
+      env.apply((query) =>
+        setSource(query, { type: "table", schema: table.schema, table: table.name }, env.context),
+      );
+      close();
+      return;
+    }
+    if (!option.question.columnsKnown) {
+      setRunFirst({ id: option.question.id, name: option.question.name });
+      return;
+    }
+    let context = env.context;
+    try {
+      const question = await readQuestion(option.question.id);
+      // What no longer fits is dropped as the question's own columns say.
+      context = { ...env.context, metadata: withQuestion(env.context.metadata, question) };
+    } catch {
+      setProblem(t("Novi could not read “{name}”. Try again.", { name: option.question.name }));
+      return;
+    }
+    const edit = (query: typeof env.query) =>
+      setSource(query, { type: "question", questionId: option.question.id }, context);
+    const result = edit(env.query);
+    if (result.refused !== undefined) {
+      setProblem(result.refused);
+      return;
+    }
+    env.apply(edit);
+    close();
+  };
+
+  if (runFirst) {
+    return (
+      <>
+        <StepHeader title={runFirst.name} onBack={() => setRunFirst(null)} />
+        <p className="question-editor__note">
+          {t(
+            "“{name}” is written in SQL and has not been run since its SQL changed. Run it, then choose it here.",
+            { name: runFirst.name },
+          )}
+        </p>
+        <Link to="/question/$id" params={{ id: runFirst.id }}>
+          {t("Open “{name}”", { name: runFirst.name })}
+        </Link>
+      </>
+    );
+  }
   return (
     <>
-      <ChoiceList
-        choices={choices}
-        label={t("Tables")}
-        searchLabel={t("Search tables")}
-        onChoose={(choice) => {
-          const table = env.metadata.tables.find(
-            (candidate) => JSON.stringify([candidate.schema, candidate.name]) === choice.id,
-          );
-          if (!table) return;
-          env.apply((query) =>
-            setSource(
-              query,
-              { type: "table", schema: table.schema, table: table.name },
-              env.context,
-            ),
-          );
-          close();
-        }}
+      <DataList
+        sources={[
+          {
+            id: env.query.datasourceId,
+            name: env.metadata.datasource?.name ?? "",
+            tables: env.metadata.tables,
+          },
+        ]}
+        selected={(option) =>
+          option.kind === "table"
+            ? source.type === "table" &&
+              source.schema === option.table.schema &&
+              source.table === option.table.name
+            : source.type === "question" && source.questionId === option.question.id
+        }
+        emptyText={t("No table or saved question matches.")}
+        onChoose={(option) => void choose(option)}
       />
+      {problem ? (
+        <p className="question-filter__error" role="alert">
+          {problem}
+        </p>
+      ) : null}
       <div className="question-editor__aside">
         <Button
           size="compact"
@@ -442,16 +547,5 @@ export function SourceEditor({ close }: { close: () => void }) {
         </Button>
       </div>
     </>
-  );
-}
-
-/** A part this page reads but does not edit yet (a join, a custom column, the listed columns). */
-export function ReadOnlyPart({ text, removable }: { text: string; removable: boolean }) {
-  return (
-    <p className="question-editor__note">
-      {removable
-        ? t("“{part}” cannot be changed here yet. It can be removed.", { part: text })
-        : t("“{part}” cannot be changed here yet.", { part: text })}
-    </p>
   );
 }

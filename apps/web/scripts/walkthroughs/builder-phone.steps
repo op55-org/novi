@@ -1,0 +1,60 @@
+# The question builder on a phone: the prompts fold into Add, the sentence
+# is set smaller, and a long one shows its first lines until Show all.
+#
+#   node scripts/screenshot.mjs --base <url> --viewport-only \
+#     --sizes phone --script scripts/walkthroughs/builder-phone.steps
+
+/question/new
+  click=role=option[name="Orders"]
+  expect=css=.viz-grid
+  wait=300
+  shot=01-orders
+  click=role=button[name="Add to the question"]
+  expect=role=option[name="Data from another table"]
+  shot=02-add
+  click=role=option[name="Data from another table"]
+  click=role=option[name="Reviews"]
+  click=role=button[name="Column of Orders"]
+  click=role=option[name="Customer ID"]
+  click=role=button[name="Column of Reviews"]
+  click=role=option[name="Customer ID"]
+  expect=text=A row of Orders can match several rows of Reviews
+  wait=300
+  shot=03-join-paired
+  click=role=button[name="Add Reviews"]
+  expect=role=button[name="Data from another table: Reviews"]
+  click=role=button[name="Add to the question"]
+  click=role=option[name="Column of your own"]
+  fill=role=textbox[name="Name"]::Net
+  fill=role=combobox[name="Formula"]::[Total] - coalesce([Discount], 0)
+  expect=text=Gives a number
+  shot=04-formula
+  click=role=button[name="Add column"]
+  expect=role=button[name="Column of your own: Net"]
+  click=role=button[name="Add to the question"]
+  click=role=option[name="Summary"]
+  click=role=option[name="Formula"]
+  type=sum([Net]) / count()
+  expect=text=Gives a number
+  click=role=button[name="Add summary"]
+  expect=role=button[name=/^Measure: Sum of Net ÷ Count/]
+  click=role=button[name="Add to the question"]
+  click=role=option[name="Grouping"]
+  click=role=option[name=/^Created at/]
+  click=role=option[name=/^Month/]
+  expect=css=.viz-chart
+  click=role=button[name="Add to the question"]
+  click=role=option[name="Filter on the result"]
+  click=role=option[name=/^Sum of Net/]
+  click=role=combobox >> text=is between
+  click=role=option[name="is more than"]
+  fill=role=dialog >> role=textbox::140
+  press=Enter
+  expect=role=button[name="Show all"]
+  expect=css=.viz-chart
+  wait=600
+  shot=05-folded
+  click=role=button[name="Show all"]
+  expect=role=button[name="Show less"]
+  wait=300
+  shot=06-whole

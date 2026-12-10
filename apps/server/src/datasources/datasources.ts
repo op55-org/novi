@@ -5,6 +5,7 @@ import {
   type Engine,
   type FormValue,
   isNoviError,
+  JOIN_STRATEGIES,
   NoviError,
   newId,
   type SyncRequest,
@@ -129,6 +130,9 @@ async function summarize(
                 },
               ]
             : [],
+          joinStrategies: JOIN_STRATEGIES.filter((strategy) =>
+            engine.dialect?.joinStrategies.has(strategy),
+          ),
         }
       : {}),
     ...(checker.isAdmin ? { tableCount: counts.get(row.id) ?? 0 } : {}),

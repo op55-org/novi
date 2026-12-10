@@ -41,11 +41,18 @@ import {
   drills,
   type EditContext,
   type EditResult,
+  type FormulaTarget,
   filterTargets,
+  formulaCompletions,
+  formulaOf,
   hasErrors,
   joinCondition,
+  joinPairs,
+  joinRepeatsRows,
+  joinSides,
   type PartRef,
   readFilter,
+  readFormula,
   removeField,
   removePart,
   removeStage,
@@ -173,6 +180,22 @@ const AGGREGATES = builtinFunctions()
   .list()
   .filter((def) => def.kind === "aggregate")
   .map((def) => def.name);
+
+/** Formulas a person may be half way through typing. */
+const FORMULAS = [
+  "",
+  "[Total] * 2",
+  "sum([Total]) / count()",
+  "[Gone] + ",
+  '[Total] + "x"',
+  "round([Total], [Quantity])",
+  "timeBucket([Created at], unit:",
+  "not (",
+  "[",
+  '"open',
+  "frobnicate(1, 2",
+  "1 < 2 < 3",
+];
 
 const SOURCES: Source[] = [
   { type: "table", schema: "public", table: "orders" },
@@ -572,6 +595,30 @@ function checkCase(seed: number): boolean {
   for (let stage = -1; stage <= q.stages.length; stage++) {
     for (const point of points) attempt(seed, label("scope"), () => scope(q, stage, point, md));
     attempt(seed, label("joinCondition"), () => joinCondition(q, stage, r.pick(SOURCES), context));
+    attempt(seed, label("joinSides"), () =>
+      joinSides(q, stage, r.chance(0.5) ? { source: r.pick(SOURCES) } : { index: r.int(-1, 2) }, {
+        ...context,
+        buildableOnly: r.chance(0.5),
+      }),
+    );
+    attempt(seed, label("joinRepeatsRows"), () => joinRepeatsRows(q, stage, r.int(-1, 2), context));
+    for (const clause of ["custom", "aggregations"] as const) {
+      const target: FormulaTarget = {
+        stage,
+        clause,
+        index: r.chance(0.5) ? undefined : r.int(-1, 2),
+      };
+      const text = r.pick(FORMULAS);
+      attempt(seed, label("readFormula"), () => readFormula(q, target, text, context));
+      attempt(seed, label("formulaCompletions"), () =>
+        formulaCompletions(q, target, text, r.int(0, text.length), context),
+      );
+      const part = q.stages[stage]?.[clause]?.[0];
+      if (part) attempt(seed, label("formulaOf"), () => formulaOf(q, target, part.expr, context));
+    }
+  }
+  for (const join of q.stages.flatMap((stage) => stage.joins ?? [])) {
+    attempt(seed, "joinPairs", () => joinPairs(join.on, join.alias));
   }
   q.stages.forEach((stage, s) => {
     (stage.filters ?? []).forEach((_, index) => {
@@ -750,5 +797,6 @@ group("every function on generated queries", () => {
       expect(clean).toBeGreaterThan(seeds.length * 0.15);
       expect(seeds.length - clean).toBeGreaterThan(seeds.length * 0.5);
     }
-  });
+    // Hundreds of cases, each running every function: a busy machine takes several seconds.
+  }, 120_000);
 });

@@ -4,6 +4,7 @@ import {
   type Query,
   type Question,
   querySchema,
+  type Source,
   structuredQuerySchema,
   type TableMetadata,
   type Visualization,
@@ -296,15 +297,19 @@ export function draftAddress(keep: KeptWork, draft: QuestionDraft): string {
 }
 
 /**
- * The `q` of a new question on a table: the table's first rows, as a
- * table. It holds nothing of anyone's work, so it opens in any tab, for
- * anyone who may see the table.
+ * The `q` of a new question on a table or a saved question: its first
+ * rows, as a table. It holds nothing of anyone's work, so it opens in any
+ * tab, for anyone who may see the data.
  */
 export function startAddress(
   datasourceId: string,
-  table: Pick<TableMetadata, "schema" | "name">,
+  data: Pick<TableMetadata, "schema" | "name"> | { questionId: string },
 ): string {
-  const json = JSON.stringify({ datasourceId, schema: table.schema, table: table.name });
+  const json = JSON.stringify(
+    "questionId" in data
+      ? { datasourceId, questionId: data.questionId }
+      : { datasourceId, schema: data.schema, table: data.name },
+  );
   const bytes = new TextEncoder().encode(json);
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
@@ -356,7 +361,7 @@ function readStart(text: string): DraftRead {
   const broken: DraftRead = {
     kind: "broken",
     error: t(
-      "This link does not name a whole table. It may have been cut short when it was copied.",
+      "This link does not name the data a question starts from. It may have been cut short when it was copied.",
     ),
   };
   let json: unknown;
@@ -368,17 +373,14 @@ function readStart(text: string): DraftRead {
     return broken;
   }
   if (typeof json !== "object" || json === null) return broken;
-  const { datasourceId, schema, table } = json as Record<string, unknown>;
-  if (
-    typeof datasourceId !== "string" ||
-    typeof table !== "string" ||
-    (schema !== null && typeof schema !== "string")
-  ) {
-    return broken;
-  }
-  const query = structuredQuerySchema.safeParse(
-    newQuery(datasourceId, { type: "table", schema, table }),
-  );
+  const { datasourceId, schema, table, questionId } = json as Record<string, unknown>;
+  if (typeof datasourceId !== "string") return broken;
+  let source: Source;
+  if (typeof questionId === "string") source = { type: "question", questionId };
+  else if (typeof table === "string" && (schema === null || typeof schema === "string")) {
+    source = { type: "table", schema, table };
+  } else return broken;
+  const query = structuredQuerySchema.safeParse(newQuery(datasourceId, source));
   return query.success ? { kind: "draft", draft: draftOf(query.data) } : broken;
 }
 

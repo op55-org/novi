@@ -59,6 +59,19 @@
   wait=600
   shot=10-question-saved
 
+# A question an agent drafted with the parts the builder adds opens with each
+# as the builder shows it: the joined table, the column of its own, the
+# summary by formula, and the filter on the result.
+/drafts/${AGENTS_DRAFT_BUILT}
+  expect=role=button[name="Data from another table: Reviews"]
+  expect=role=button[name="Column of your own: Net"]
+  expect=role=button[name=/^Measure: Sum of Net ÷ Count/]
+  expect=role=button[name="Filter: Sum of Net ÷ Count is more than 140"]
+  expect=text=keeping months where
+  expect=css=.viz-chart
+  wait=600
+  shot=10b-builder-draft
+
 # A question an agent wrote in SQL opens in the SQL editor, unsaved, with
 # its variable as the editor shows it, and runs when the person asks.
 /drafts/${AGENTS_DRAFT_SQL}
@@ -69,7 +82,7 @@
   click=role=button[name="Run" s]
   expect=role=grid
   wait=600
-  shot=10a-sql-draft
+  shot=10c-sql-draft
   click=role=button[name="Save" s]
   expect=role=dialog[name="Save question"]
   expect=css=input[value="Orders by status in SQL, from an agent"]
@@ -77,7 +90,7 @@
   expect-none=role=dialog[name="Save question"]
   expect=role=textbox[name="Question name"]
   wait=300
-  shot=10b-sql-saved
+  shot=10d-sql-saved
 
 # A new dashboard an agent drafted: the person makes it, named as the draft
 # says, and its editor opens with the draft's cards, unsaved.

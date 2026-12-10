@@ -19,6 +19,7 @@ import {
   hasErrors,
   hasValue,
   lex,
+  outputColumns,
   requiredMetadata,
   resolve,
   templateTags,
@@ -241,6 +242,14 @@ export class FakeQuestionApi {
         if ("code" in answered) return [{ type: "error", error: answered }];
         // A saved question's answer says which revision of it ran, as the server's does.
         const saved = run.questionId === null ? undefined : this.questions.get(run.questionId);
+        // As the server: a run of a SQL question as saved, with no values, stores its columns.
+        if (
+          saved?.query.type === "native" &&
+          Object.keys(run.parameters ?? {}).length === 0 &&
+          JSON.stringify(saved.resultColumns) !== JSON.stringify(answered.columns)
+        ) {
+          this.questions.set(saved.id, { ...saved, resultColumns: answered.columns });
+        }
         return [
           { type: "result", result: answered, ...(saved ? { revision: saved.revision } : {}) },
         ];
@@ -473,6 +482,27 @@ export class FakeQuestionApi {
         ),
       });
     }
+    if (route === `GET /api/v1/datasources/${DATASOURCE}/questions`) {
+      // As the server: the questions the person may build on, by name, those whose names hold
+      // the words; a part at a time, and a cursor it never gave is refused.
+      const words = call.query?.get("q")?.toLowerCase() ?? "";
+      const listed = [...this.questions.values()]
+        .filter((question) => !question.archived && question.dashboardId === null)
+        .filter((question) => question.name.toLowerCase().includes(words))
+        .filter((question) => this.mayBuildOn(question))
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map((question) => ({
+          id: question.id,
+          name: question.name,
+          description: question.description,
+          native: question.query.type === "native",
+          columnsKnown: question.query.type !== "native" || question.resultColumns.length > 0,
+        }));
+      const part = partOf(listed, call.query);
+      return part
+        ? ok({ questions: part.items, nextCursor: part.nextCursor })
+        : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
+    }
     if (route === "GET /api/v1/recents") return ok({ items: [] });
     if (route === "GET /api/v1/search") {
       // The dashboards it holds, in parts as the server gives them: a cursor it never gave is refused.
@@ -634,6 +664,25 @@ export class FakeQuestionApi {
   }
 
   /**
+   * Whether the person may build a question on a saved one, as the server
+   * decides it: `query` on every table it reads, and SQL on the source for
+   * one in SQL.
+   */
+  private mayBuildOn(question: Question): boolean {
+    if (question.query.type === "native") {
+      return this.datasource.access.canQuery && this.datasource.access.canWriteNative;
+    }
+    const known = questionMetadata(
+      this.datasource,
+      this.tables.filter((table) => table.access.level !== "none"),
+      {},
+    );
+    return requiredMetadata(question.query, known.provider).tables.every(
+      (ref) => known.table(ref)?.access.level === "query",
+    );
+  }
+
+  /**
    * Why the person may not change a question, in the server's words: one
    * that belongs to a dashboard is changed there; otherwise they may see it
    * but not change it.
@@ -680,8 +729,13 @@ export class FakeQuestionApi {
     const query = body.query as Query;
     const refused = this.refusal(runOf(query));
     if (refused) return refused;
+    // As the server: a built question's columns are stored with it, for questions built on it;
+    // a SQL question's once a run of it as saved, with no values, has answered.
+    const known = questionMetadata(this.datasource, this.tables, {});
     const question: Question = {
       ...savedQuestion(newQuestionId(), String(body.name), query),
+      resultColumns:
+        query.type === "structured" ? outputColumns(resolve(query, known.provider)) : [],
       description: typeof body.description === "string" ? body.description : null,
       collectionId: typeof body.collectionId === "string" ? body.collectionId : null,
       dashboardId: typeof body.dashboardId === "string" ? body.dashboardId : null,
