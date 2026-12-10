@@ -53,6 +53,36 @@ export interface Sector {
   plot: Rect;
 }
 
+/** The symbols Herceg draws a point as (its guide "Marks", Points: `symbol`). */
+export const SYMBOLS = [
+  "circle",
+  "square",
+  "triangle",
+  "diamond",
+  "cross",
+  "star",
+  "wye",
+  "triangle-down",
+  "x",
+] as const;
+
+/**
+ * A point as Herceg draws it: a circle (an SVG circle, or a path of two
+ * half circles), or one of its other symbols, a closed outline of straight
+ * sides centered on the point at the mean of its corners. A small closed
+ * outline in a plot that is none of them is a shape the reader cannot
+ * read (`symbol` undefined), never no point.
+ */
+export interface Glyph {
+  x: number;
+  y: number;
+  /** Half its width or height, whichever is larger. */
+  r: number;
+  symbol: (typeof SYMBOLS)[number] | undefined;
+  fill: string;
+  plot: Rect;
+}
+
 /** A point: a circle's center and radius. */
 export interface Dot {
   x: number;
@@ -105,6 +135,8 @@ export interface DrawingRead {
   dots: Dot[];
   /** Raster images in a plot (a heatmap's cells): not read. */
   images: number;
+  /** Every closed shape in a plot small enough to be a point, read as a point's symbol (`Glyph`). */
+  glyphs: Glyph[];
   /** The text alternative: the SVG's `<desc>`. */
   description: string;
   /** Every text the drawing writes, in order. */
@@ -167,6 +199,7 @@ export function readDrawing(svg: string): DrawingRead {
     sectors: [],
     dots: [],
     images: 0,
+    glyphs: [],
     description: decoded(/<desc[^>]*>([^<]*)<\/desc>/.exec(svg)?.[1] ?? ""),
     texts: [...svg.matchAll(/<(?:text|tspan)[^>]*>([^<]+)</g)].map((match) =>
       decoded(match[1] ?? ""),
@@ -260,13 +293,9 @@ export function readDrawing(svg: string): DrawingRead {
     if (plot === undefined) continue;
     const fill = attribute(own, "fill") ?? group?.fill ?? "black";
     if (tag === "circle") {
-      read.dots.push({
-        x: number(own, "cx"),
-        y: number(own, "cy"),
-        r: number(own, "r"),
-        fill,
-        plot,
-      });
+      const dot = { x: number(own, "cx"), y: number(own, "cy"), r: number(own, "r"), fill, plot };
+      read.dots.push(dot);
+      read.glyphs.push({ ...dot, symbol: "circle" });
     } else if (tag === "image") {
       read.images++;
     } else if (tag === "rect") {
@@ -284,6 +313,10 @@ export function readDrawing(svg: string): DrawingRead {
       const d = attribute(own, "d") ?? "";
       const stroke = attribute(own, "stroke");
       for (const subpath of subpaths(d)) {
+        if (fill !== "none") {
+          const glyph = glyphOf(subpath);
+          if (glyph !== undefined) read.glyphs.push({ ...glyph, fill, plot });
+        }
         if (fill === "none") {
           if (stroke !== undefined && stroke !== "none" && !subpath.arc) {
             read.runs.push({ points: subpath.points, stroke, plot });
@@ -439,6 +472,95 @@ function subpaths(d: string): Subpath[] {
       default:
         next();
     }
+  }
+  return out;
+}
+
+/** The largest a point's symbol is drawn, in pixels across: bigger shapes are no point. */
+const LARGEST_GLYPH = 48;
+
+/**
+ * A closed subpath read as a point's symbol: two half circles of one
+ * radius are a circle; an outline of straight sides is named by its
+ * corners (Herceg's shapes: a square or a diamond of four, a triangle
+ * pointing up or down of three, a wye of nine, a star of ten, a cross or
+ * an x of twelve); undefined for a shape too large to be a point.
+ */
+function glyphOf(subpath: Subpath): Omit<Glyph, "fill" | "plot"> | undefined {
+  const xs = subpath.points.map(([x]) => x);
+  const ys = subpath.points.map(([, y]) => y);
+  const width = Math.max(...xs) - Math.min(...xs);
+  const height = Math.max(...ys) - Math.min(...ys);
+  if (subpath.arc) {
+    const [first, second] = subpath.arcs;
+    if (
+      subpath.arcs.length !== 2 ||
+      first === undefined ||
+      second === undefined ||
+      Math.abs(first.r - second.r) > 0.01 ||
+      Math.abs(first.from[0] - second.to[0]) > SKEW ||
+      Math.abs(first.from[1] - second.to[1]) > SKEW
+    ) {
+      return undefined;
+    }
+    if (first.r * 2 > LARGEST_GLYPH) return undefined;
+    return {
+      x: (first.from[0] + first.to[0]) / 2,
+      y: (first.from[1] + first.to[1]) / 2,
+      r: first.r,
+      symbol: "circle",
+    };
+  }
+  if (subpath.curved || !(width > 0 && height > 0)) return undefined;
+  if (width > LARGEST_GLYPH || height > LARGEST_GLYPH) return undefined;
+  const points = cornersOf(subpath.points);
+  const x = points.reduce((sum, [at]) => sum + at, 0) / points.length;
+  const y = points.reduce((sum, [, at]) => sum + at, 0) / points.length;
+  const r = Math.max(width, height) / 2;
+  const symbol = (): Glyph["symbol"] => {
+    switch (points.length) {
+      case 3: {
+        // The apex is the corner alone at its height: above for a triangle, below pointing down.
+        const top = Math.min(...ys);
+        const atTop = points.filter(([, at]) => Math.abs(at - top) <= SKEW).length;
+        return atTop === 1 ? "triangle" : "triangle-down";
+      }
+      case 4:
+        if (subpath.level) return Math.abs(width - height) <= 2 * SKEW ? "square" : undefined;
+        return "diamond";
+      case 9:
+        return "wye";
+      case 10:
+        return "star";
+      case 12:
+        return subpath.level ? "cross" : "x";
+      default:
+        return undefined;
+    }
+  };
+  return { x, y, r, symbol: symbol() };
+}
+
+/** The corners of a closed outline: its points less repeats and the point it closes on. */
+function cornersOf(points: readonly [number, number][]): [number, number][] {
+  const out: [number, number][] = [];
+  for (const point of points) {
+    const last = out.at(-1);
+    if (last && Math.abs(point[0] - last[0]) <= SKEW && Math.abs(point[1] - last[1]) <= SKEW) {
+      continue;
+    }
+    out.push(point);
+  }
+  const first = out[0];
+  const last = out.at(-1);
+  if (
+    out.length > 1 &&
+    first &&
+    last &&
+    Math.abs(first[0] - last[0]) <= SKEW &&
+    Math.abs(first[1] - last[1]) <= SKEW
+  ) {
+    out.pop();
   }
   return out;
 }

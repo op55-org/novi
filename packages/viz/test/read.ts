@@ -27,6 +27,7 @@ import {
   type Rect,
   ROUNDING,
   readDrawing,
+  SYMBOLS,
 } from "./drawn.ts";
 import { handed } from "./handed.ts";
 import {
@@ -310,7 +311,11 @@ function chartFaults(
     faults.push(...areaFaults(read, areas, options, result, cutOff, bars.length === 0));
   }
   const points = of("point");
-  if (points.length > 0) faults.push(...pointFaults(read, points, options, result, cutOff));
+  if (points.length > 0) {
+    // Shapes of other marks (bars, areas) may be small enough to be taken for points.
+    const others = marks.length - points.length;
+    faults.push(...pointFaults(read, points, options, result, cutOff, others));
+  }
   const pies = of("pie");
   if (pies.length > 0) faults.push(...pieFaults(read, pies, options, result));
   const funnels = of("funnel");
@@ -1041,21 +1046,30 @@ function pointFaults(
   options: ChartConfig,
   result: ResultSet,
   cutOff: boolean,
+  others: number,
 ): string[] {
-  const faults: string[] = [];
   const logX = logAxis(options, "x");
   const logY = logAxis(options, "y");
   const mapX = axisMap(read, "x", logX);
   const mapY = axisMap(read, "left", logY);
-  const centers = [
-    ...read.dots.map((dot) => ({ x: dot.x, y: dot.y, plot: dot.plot, fill: dot.fill })),
-    ...read.sectors.map((sector) => ({
-      x: sector.cx,
-      y: sector.cy,
-      plot: sector.plot,
-      fill: sector.fill,
-    })),
-  ];
+  // Every point as Herceg draws it: a circle or another of its symbols.
+  // A shape the reader cannot read as one fails, never counts as no point.
+  const faults: string[] = [];
+  for (const { spec } of marks) {
+    const symbol = spec.symbol;
+    if (
+      typeof symbol === "string" &&
+      !(SYMBOLS as readonly string[]).includes(symbol) &&
+      columnNamed(result.columns, symbol) === undefined
+    ) {
+      faults.push(`its points are drawn as “${symbol}”, which the suite cannot read`);
+    }
+  }
+  const unread = read.glyphs.filter((glyph) => glyph.symbol === undefined);
+  if (unread.length > 0 && others === 0) {
+    faults.push(`${unread.length} points are drawn in a shape the suite cannot read`);
+  }
+  const centers = read.glyphs.filter((glyph) => glyph.symbol !== undefined);
   const inside = centers.filter(
     (center) =>
       beyond({ x0: center.x, y0: center.y, x1: center.x, y1: center.y }, center.plot) === 0,

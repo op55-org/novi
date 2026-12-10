@@ -1,5 +1,5 @@
 import type { ResultSet } from "@novi/core";
-import { bar, heatmap, rule } from "herceg";
+import { bar, heatmap, point, renderToSVG, rule, table } from "herceg";
 import type { FieldRule } from "herceg/fields";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../src/fixtures.ts";
@@ -15,6 +15,7 @@ import {
 } from "../src/index.ts";
 import { specOf } from "./accounting.ts";
 import { crossBases } from "./cross.ts";
+import { readDrawing, SYMBOLS } from "./drawn.ts";
 import { faultsOf, settingsToTry, untriedControls } from "./every.ts";
 import { registry, staticContext } from "./helpers.ts";
 
@@ -531,6 +532,57 @@ describe("the third re-check's charts made to be wrong", () => {
         expect.stringContaining("heatmap hands Herceg 4 rows the result does not hold"),
       ]),
     );
+  });
+});
+
+describe("points of every symbol", () => {
+  /** A scatter whose points are drawn as `symbol`, over `drawn`'s rows where given. */
+  const drawnAs = (symbol: string, drawn?: ResultSet) =>
+    changed("scatter", (input, build) => {
+      const drawing = chart(build(drawn === undefined ? input : over(input, drawn)));
+      const spec = specOf(drawing.options.marks[0]);
+      const info = drawing.marks.points;
+      if (spec === undefined || info === undefined) throw new Error("no point mark");
+      const own = { ...(spec as unknown as Parameters<typeof point>[1]), symbol };
+      return {
+        ...drawing,
+        options: {
+          ...drawing.options,
+          marks: [point(info.table, own) as (typeof drawing.options.marks)[number]],
+        },
+      };
+    });
+
+  it("reads points drawn as diamonds: as drawn they pass, and doubled they fail", async () => {
+    const result = fixtures.twoCountsByTeamAndRegion();
+    expect(faultsOf(await drawnAs("diamond"), "scatter", result, {})).toEqual([]);
+    const twice = await drawnAs("diamond", doubled(result));
+    // Its four diamonds are read where the rows' numbers are not.
+    expect(faultsOf(twice, "scatter", result, {})).toEqual(
+      expect.arrayContaining(["4 points are drawn for 1 rows"]),
+    );
+  });
+
+  it("knows every symbol Herceg draws, and reads a shape it does not know as unread, never as no point", () => {
+    const rows = table({ px: [1, 2, 3], py: [10, 20, 30] });
+    for (const symbol of SYMBOLS) {
+      const svg = renderToSVG({
+        width: 300,
+        height: 200,
+        marks: [point(rows, { x: "px", y: "py", symbol, radius: 5 })],
+      });
+      expect(
+        readDrawing(svg).glyphs.map((glyph) => glyph.symbol),
+        symbol,
+      ).toEqual([symbol, symbol, symbol]);
+    }
+    // A heptagon in a plot: no symbol of Herceg's.
+    const heptagon = Array.from({ length: 7 }, (_, index) => {
+      const angle = (index / 7) * 2 * Math.PI;
+      return `${(50 + 6 * Math.sin(angle)).toFixed(1)} ${(50 - 6 * Math.cos(angle)).toFixed(1)}`;
+    });
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><defs><clipPath id="c"><rect x="0" y="0" width="100" height="100"/></clipPath></defs><g clip-path="url(#c)"><path d="M${heptagon.join("L")}Z" fill="#3266d6"/></g></svg>`;
+    expect(readDrawing(svg).glyphs.map((glyph) => glyph.symbol)).toEqual([undefined]);
   });
 });
 
