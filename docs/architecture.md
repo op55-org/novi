@@ -449,9 +449,19 @@ Over finite values each is near its exact value:
   sum of `n` values. `avg` is the engine's own `AVG`, except on PostgreSQL
   and Redshift, whose `AVG` fails on values far apart, where it is `sum`
   over `count`.
-- `median` and `percentile` interpolate between halves of the values,
-  doubled after (`quantileOf`), so the value between two finite values
-  near the largest double is finite.
+- `median` and `percentile` are the engine's own continuous quantile of
+  the values as stored (`quantileOf`): the value at position `p · (n - 1)`,
+  or the engine's step between the values either side, never a value
+  changed on the way in, so the median of the smallest double is itself.
+  Engines step in their own order (DuckDB as `a · (1 - f) + b · f`, the
+  others as `a + f · (b - a)`), so an answer between two values may differ
+  in its last place; where the second form leaves the range (two values
+  near the largest double, of opposite signs) the answer is missing, and
+  on DuckDB it is the value between. ClickHouse steps from a value even at
+  its own position, so there such a position beside a value past the range
+  from it is missing; its 0th percentile is the smallest value. Keeping
+  every step finite would take a second quantile of each group's values,
+  which took DuckDB 1.8 times the median's time.
 - `variance` and `stddev` are the engine's own sample statistics, missing
   where the variance leaves the range; on MySQL and MariaDB `stddev` is the
   root of the variance (MariaDB's own gives the largest double there).

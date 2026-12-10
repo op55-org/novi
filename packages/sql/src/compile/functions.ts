@@ -541,23 +541,13 @@ const infix =
     typed(sql`(${join(args(context), ` ${operator} `)})`, context.call.type);
 
 /**
- * A quantile's argument halved, so the step a continuous quantile takes
- * between two values (`lo + (hi - lo) × f`) cannot leave a double's range,
- * and the quantile is doubled after: for every normal double the halves
- * and the doubling are exact, so the quantile is the one the engine
- * computes over the values themselves. Where the engine fails a product too
- * small to hold (`overflow` is `error`), the smallest double, whose half is
- * one, is made zero instead.
- */
-export function halved(value: Sql, dialect: Dialect): Sql {
-  if (dialect.overflow === "infinity") return sql`(${value} * 0.5)`;
-  return sql`(CASE WHEN ABS(${value}) > ${raw("4.9406564584124654e-324")} THEN ${value} * 0.5 ELSE ${value} * 0 END)`;
-}
-
-/**
- * A continuous quantile (`median`, `percentile`) of doubles, finite for
- * finite values: `quantile` is the engine's aggregate of what it is given,
- * which is the value halved (`halved`), and the result is doubled.
+ * A continuous quantile (`median`, `percentile`) of numbers: `quantile` is
+ * the engine's aggregate of the values as they are stored, so the answer is
+ * one of them, or the engine's own step between two of them
+ * (`lo + (hi - lo) × f`). Where that step leaves a double's range (two
+ * values near the largest double, of opposite signs), the answer is not
+ * finite, and is made missing where it is read (`Compiled.nonFinite`):
+ * keeping it finite would take a second quantile of every group's values.
  */
 export function quantileOf(
   context: CallContext,
@@ -565,7 +555,7 @@ export function quantileOf(
   double: (value: Sql) => Sql = (value) => value,
 ): Compiled {
   const value = double((context.args[0] as Compiled).sql);
-  return { sql: sql`(${quantile(halved(value, context.dialect))} * 2)`, type: "float" };
+  return { sql: quantile(value), type: "float" };
 }
 
 /**

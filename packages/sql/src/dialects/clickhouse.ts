@@ -348,7 +348,17 @@ const functions: Record<string, FunctionWriter> = {
   variance: variance(false),
   stddev: variance(true),
   median: quantile(raw("0.5")),
-  percentile: (context) => quantile(param(Number(context.call.options.p), "number"))(context),
+  // ClickHouse steps from the first value even at the first position
+  // (`a + 0 × (b - a)`), which is not a number where `b - a` leaves the
+  // range; the first value is the smallest.
+  percentile: (context) =>
+    Number(context.call.options.p) === 0
+      ? quantileOf(
+          context,
+          (value) => sql`minOrNull(${value})`,
+          (value) => sql`toFloat64(${value})`,
+        )
+      : quantile(param(Number(context.call.options.p), "number"))(context),
   "to-number": (context) => {
     const value = first(context);
     if (value.type !== "string") return { sql: sql`toFloat64(${value.sql})`, type: "float" };

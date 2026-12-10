@@ -83,6 +83,13 @@ const OVERFLOWS = new Set(["+", "-", "*", "/", "power", "exp", "to-number"]);
 const AGGREGATES_CARRYING = new Set(["sum", "avg", "variance", "stddev", "min", "max"]);
 
 /**
+ * Aggregates of finite values whose result may still not be finite: a
+ * median's or a percentile's step between two values near the largest
+ * double, of opposite signs (`quantileOf`).
+ */
+const AGGREGATES_STEPPING = new Set(["median", "percentile"]);
+
+/**
  * Where a function reads a double as it is, an infinity or not a number
  * included: arithmetic, which carries such a value on to its result (or
  * makes one of it), a division, whose writer makes a divisor that is not
@@ -266,7 +273,7 @@ export class ExprCompiler {
           carriers.some((arg) => arg.nonFinite === true);
         const overflows = dialect.overflow === "infinity" && OVERFLOWS.has(call.fn.name);
         const aggregate =
-          AGGREGATES_CARRYING.has(call.fn.name) &&
+          (AGGREGATES_CARRYING.has(call.fn.name) || AGGREGATES_STEPPING.has(call.fn.name)) &&
           (args[0]?.type === "float" || args[0]?.nonFinite === true);
         if (carried || overflows || aggregate) compiled = { ...compiled, nonFinite: true };
       }
