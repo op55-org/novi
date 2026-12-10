@@ -39,7 +39,7 @@ import { type RefObject, useEffect, useImperativeHandle, useRef } from "react";
 import { styleNonce } from "../../../ui/styleNonce.ts";
 import { catalogCompletion } from "./completion.ts";
 import type { SqlCatalog } from "./source.ts";
-import { highlightRules, tagsInText } from "./syntax.ts";
+import { clauseBrackets, highlightRules, tagsInText } from "./syntax.ts";
 
 /**
  * The SQL editor: CodeMirror 6, in a chunk of its own that loads when a
@@ -51,8 +51,9 @@ import { highlightRules, tagsInText } from "./syntax.ts";
  * Under the content security policy: the one `<style>` element CodeMirror
  * adds takes the page's nonce (`EditorView.cspNonce`); its colours are
  * this app's stylesheet (`sql.css`, by `classHighlighter`'s class names),
- * so no text of anyone's reaches a style sheet; and it places and sizes
- * through the CSSOM, never a `style` attribute.
+ * so no text of anyone's reaches a style sheet; it places and sizes
+ * through the CSSOM, never a `style` attribute; and it types over a
+ * selection itself, where the browser would write one (`typeOverSelection`).
  *
  * Tab indents; Escape and then Tab leaves, as CodeMirror documents, which
  * the editor's description says.
@@ -97,13 +98,20 @@ export interface CodeEditorProps {
 const fromPage = Annotation.define<boolean>();
 
 const tagMark = Decoration.mark({ class: "sql-editor__tag" });
+const clauseMark = Decoration.mark({ class: "sql-editor__clause" });
 const problemMark = Decoration.mark({ class: "sql-editor__problem" });
 
-/** The tags of the text, as the server reads them, marked. */
+/** The tags of the text, and its optional clauses' brackets, as the server reads them, marked. */
 function tagMarks(syntax: NativeSyntax): Extension {
   const marks = (view: EditorView): DecorationSet => {
-    const uses = tagsInText(view.state.doc.toString(), syntax).uses;
-    return Decoration.set(uses.map((use): Range<Decoration> => tagMark.range(use.start, use.end)));
+    const text = view.state.doc.toString();
+    const tags = tagsInText(text, syntax).uses.map(
+      (use): Range<Decoration> => tagMark.range(use.start, use.end),
+    );
+    const brackets = clauseBrackets(text, syntax).map(
+      (at): Range<Decoration> => clauseMark.range(at, at + 2),
+    );
+    return Decoration.set([...tags, ...brackets], true);
   };
   return ViewPlugin.fromClass(
     class {
@@ -118,6 +126,35 @@ function tagMarks(syntax: NativeSyntax): Extension {
     { decorations: (plugin) => plugin.decorations },
   );
 }
+
+/**
+ * Text typed over a selection, put in by the editor rather than by the
+ * browser. Replacing a selection in editable text itself, Chrome writes a
+ * `style` attribute to keep the look of what it removed, which the page's
+ * policy refuses (`style-src-attr 'none'`). The editor's input handlers
+ * (brackets around a selection) see it first, and completion sees typing.
+ * Typing at a cursor, and composing text, stay the browser's.
+ */
+const typeOverSelection = EditorView.domEventHandlers({
+  beforeinput(event, view) {
+    const text = event.data;
+    if (event.inputType !== "insertText" || text === null || event.isComposing) return false;
+    const { state } = view;
+    if (state.selection.ranges.every((range) => range.empty)) return false;
+    event.preventDefault();
+    const insert = () =>
+      state.update(state.replaceSelection(text), {
+        userEvent: "input.type",
+        scrollIntoView: true,
+      });
+    const { from, to } = state.selection.main;
+    const handled = state
+      .facet(EditorView.inputHandler)
+      .some((handler) => handler(view, from, to, text, insert));
+    if (!handled) view.dispatch(insert());
+    return true;
+  },
+});
 
 const setProblem = StateEffect.define<number | null>();
 
@@ -202,6 +239,7 @@ export default function CodeEditor({
           EditorView.lineWrapping,
           placeholder(hint),
           problemField,
+          typeOverSelection,
           languages.current.of(language(syntax, catalog)),
           editable.current.of([
             EditorState.readOnly.of(readOnly),

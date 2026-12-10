@@ -1,5 +1,5 @@
 import type { NativeSyntax } from "@novi/core";
-import { sqlName, sqlTableName, templateTags } from "@novi/query";
+import { lex, sqlName, sqlTableName, templateTags } from "@novi/query";
 
 /**
  * The one place the SQL editor reads an engine's lexical rules
@@ -13,6 +13,8 @@ import { sqlName, sqlTableName, templateTags } from "@novi/query";
  * The rules CodeMirror's SQL highlighter takes (`SQLDialectSpec` of
  * `@codemirror/lang-sql`), from the engine's: which quotes make strings
  * and names, which comments exist, dollar quoting, backslash escapes.
+ * A name quoted in brackets is left to the template's marks: `[[` opens an
+ * optional clause, which the highlighter would read as a name.
  */
 export interface HighlightRules {
   backslashEscapes: boolean;
@@ -30,7 +32,7 @@ export function highlightRules(syntax: NativeSyntax): HighlightRules {
     spaceAfterDashes: syntax.dashCommentNeedsSpace,
     doubleDollarQuotedStrings: syntax.dollarQuotes,
     doubleQuotedStrings: syntax.strings.some((string) => string.quote === '"'),
-    identifierQuotes: syntax.identifiers.join(""),
+    identifierQuotes: syntax.identifiers.filter((quote) => quote !== "[").join(""),
   };
 }
 
@@ -47,4 +49,11 @@ export function nameInSql(name: string, syntax: NativeSyntax): string {
 /** The tags written in the text, read as the server reads them. */
 export function tagsInText(text: string, syntax: NativeSyntax) {
   return templateTags(text, syntax);
+}
+
+/** Where each optional clause's `[[` and `]]` are in the text, as the server reads them. */
+export function clauseBrackets(text: string, syntax: NativeSyntax): number[] {
+  return lex(text, syntax)
+    .tokens.filter((token) => token.kind === "open" || token.kind === "close")
+    .map((token) => token.start);
 }

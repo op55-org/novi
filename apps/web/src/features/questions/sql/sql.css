@@ -162,6 +162,14 @@
   font-weight: 400;
 }
 
+/* An optional clause's brackets, as the server reads them. */
+.sql-editor__code .sql-editor__clause,
+.sql-editor__code .sql-editor__clause span {
+  background: var(--mimosa-wash);
+  color: var(--ink);
+  font-weight: 600;
+}
+
 /* The place an error names. Color is not the only sign: the error says it, with a link here. */
 .sql-editor__code .sql-editor__problem {
   text-decoration: underline wavy var(--danger);

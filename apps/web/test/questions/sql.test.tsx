@@ -142,6 +142,44 @@ describe("a new SQL query", () => {
     expect(lastRun(api)?.sql?.text).toBe("SELECT 1");
   });
 
+  it("types over a selection itself, where the browser would write a style attribute", async () => {
+    const api = shop();
+    openQuestion(api, NEW_SQL);
+    const view = await sqlEditor();
+    type(view, "SELECT status, count FROM orders");
+    /** Types `text` over what is selected, as the browser sends it before changing anything. */
+    const typeOver = (from: number, to: number, text: string) => {
+      view.dispatch({ selection: EditorSelection.range(from, to) });
+      const event = new InputEvent("beforeinput", {
+        inputType: "insertText",
+        data: text,
+        bubbles: true,
+        cancelable: true,
+      });
+      view.contentDOM.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const text = () => view.state.doc.toString();
+
+    // The editor puts the text in, so the browser changes nothing itself.
+    expect(typeOver(0, "SELECT status".length, "SELECT channel")).toBe(true);
+    expect(text()).toBe("SELECT channel, count FROM orders");
+    // A bracket typed over a selection still goes around it.
+    const count = text().indexOf("count");
+    expect(typeOver(count, count + "count".length, "(")).toBe(true);
+    expect(text()).toBe("SELECT channel, (count) FROM orders");
+    // At a cursor, typing stays the browser's.
+    view.dispatch({ selection: EditorSelection.cursor(0) });
+    const atCursor = new InputEvent("beforeinput", {
+      inputType: "insertText",
+      data: "x",
+      bubbles: true,
+      cancelable: true,
+    });
+    view.contentDOM.dispatchEvent(atCursor);
+    expect(atCursor.defaultPrevented).toBe(false);
+  });
+
   it("finds tags as the server does: not in strings or comments, optional in brackets", async () => {
     const api = shop();
     openQuestion(api, NEW_SQL);
