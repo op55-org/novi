@@ -34,9 +34,8 @@ import { authorizeQuery, canChangeQuery, canSeeData, queryAccess } from "../acce
 import { inIds } from "../db/arrays.ts";
 import { type Executor, rowsOf } from "../db/database.ts";
 import { isUnreadableDocument } from "../db/documents.ts";
-import { questionReads } from "../db/question-reads.ts";
 import { dataSources, questions, users } from "../db/schema.ts";
-import { treeChange } from "../db/transactions.ts";
+import { type ChangeMode, changeOrDecide, treeChange } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
@@ -44,6 +43,7 @@ import { requireWritableCollection } from "./collections.ts";
 import { Decided } from "./decided.ts";
 import { type QuestionRow, recordView } from "./items.ts";
 import { intoOf, makingOf, ownerDashboards, questionFacts } from "./placement.ts";
+import { questionReads } from "./reads.ts";
 import { writePlacedRevision, writeQuestionRevision } from "./revisions.ts";
 import { newerVersion } from "./unreadable.ts";
 
@@ -335,6 +335,7 @@ export async function createQuestion(
   const { resultColumns } = await authorizeQueryChange(services, checker, input.query);
   const now = services.clock.now();
   const id = newId(now.getTime());
+  const reads = await questionReads(services.db, input.query, id);
   const row = await treeChange(services.db, "shared", async (tx) => {
     await requireWritableCollection(accessFor({ db: tx }, checker.subject), collectionId);
     const [inserted] = await tx
@@ -349,7 +350,7 @@ export async function createQuestion(
         datasourceId: input.query.datasourceId,
         queryType: input.query.type,
         query: input.query,
-        ...questionReads(input.query),
+        ...reads,
         visualization: input.visualization ?? AUTO_VISUALIZATION,
         resultColumns: resultColumns ?? [],
         revision: 1,
@@ -452,9 +453,10 @@ async function changeQuestion(
   action: ContentAction,
   change: QuestionChange,
   within?: WithinChange,
+  mode: ChangeMode = "change",
 ): Promise<ChangedQuestion> {
-  const placed = await treeChange(services.db, "shared", (tx) =>
-    changeQuestionIn(tx, services, checker, actor, id, revision, action, change, within),
+  const placed = await changeOrDecide(services.db, mode, "shared", (tx) =>
+    changeQuestionIn(tx, services, checker, actor, id, revision, action, change, within, mode),
   );
   const checkerAfter = accessFor(services, actor.subject);
   try {
@@ -477,8 +479,9 @@ type QuestionChange = (
 /**
  * `changeQuestion`'s work, in a transaction that holds the collection
  * tree's lock already: a dashboard's move runs it for the questions it
- * takes along. A null `revision` decides on the question as it is (a
- * move's account, which writes nothing).
+ * takes along. A null `revision` decides on the question as it is; to
+ * `decide` only (a move's account), it reads without locking and writes
+ * nothing.
  */
 async function changeQuestionIn(
   tx: Executor,
@@ -490,6 +493,7 @@ async function changeQuestionIn(
   action: ContentAction,
   change: QuestionChange,
   within?: WithinChange,
+  mode: ChangeMode = "change",
 ): Promise<PlacedQuestion> {
   // Locks in the one order (`db/transactions.ts`): its dashboard's row before its own. Which
   // dashboard a question belongs to never changes, so it is read before either is locked.
@@ -498,12 +502,9 @@ async function changeQuestionIn(
     .from(questions)
     .where(eq(questions.id, id));
   if (!placed) throw unseen("question");
-  const owners = await ownerDashboards(tx, [placed], true);
-  const [current] = await tx
-    .select(placeColumns)
-    .from(questions)
-    .where(eq(questions.id, id))
-    .for("update");
+  const owners = await ownerDashboards(tx, [placed], mode === "change");
+  const read = tx.select(placeColumns).from(questions).where(eq(questions.id, id));
+  const [current] = mode === "decide" ? await read : await read.for("update");
   if (!current) throw unseen("question");
   const decide = accessFor({ db: tx }, checker.subject);
   const owner = owners.get(current.dashboardId ?? "");
@@ -583,6 +584,7 @@ export async function updateQuestion(
   const described = authorized
     ? (await authorizeQueryChange(services, checker, sent, id)).resultColumns
     : null;
+  const reads = authorized ? await questionReads(services.db, sent, id) : null;
   return changeQuestion(
     services,
     checker,
@@ -618,7 +620,7 @@ export async function updateQuestion(
         ...(writes && sent !== undefined
           ? {
               query: sent,
-              ...questionReads(sent),
+              ...reads,
               queryType: sent.type,
               datasourceId: sent.datasourceId,
               resultColumns: described ?? [],
@@ -647,6 +649,8 @@ export function moveQuestion(
     input.revision,
     "move",
     moving(services, actor, id, input.collectionId, options),
+    undefined,
+    options.decideOnly ? "decide" : "change",
   );
 }
 

@@ -102,18 +102,24 @@ describe("what is in the trash", () => {
         message: "The collection this question is in is in the trash.",
       },
     });
-    // A new card for it is refused, as for a question in the trash itself.
+    // A new card for it is refused, as for a question in the trash itself, saying why.
     const other = await world.analyst.ok(dashboardRoutes.create, {
       body: { name: "Another", collectionId: world.ids.shared },
     });
-    await world.analyst.fails(
-      dashboardRoutes.save,
-      {
-        params: { id: other.id },
-        body: { ...documentOf(other), cards: [{ ...card, id: newId() }] },
-      },
-      "forbidden",
-    );
+    expect(
+      await world.analyst.fails(
+        dashboardRoutes.save,
+        {
+          params: { id: other.id },
+          body: { ...documentOf(other), cards: [{ ...card, id: newId() }] },
+        },
+        "invalid-request",
+      ),
+    ).toEqual({
+      code: "invalid-request",
+      message:
+        "The collection this question is in is in the trash. Take its card off the dashboard to save it.",
+    });
     // The card it had stays, unjudged, through a save of the rest.
     const saved = await world.analyst.ok(dashboardRoutes.save, {
       params: { id: board.id },

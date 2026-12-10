@@ -8,7 +8,7 @@ import {
 } from "@novi/core";
 import { and, eq, isNull } from "drizzle-orm";
 import type { z } from "zod";
-import { createDashboard, saveDashboard } from "../../content/dashboards.ts";
+import { createDashboardWith, saveDashboard } from "../../content/dashboards.ts";
 import { createQuestion, updateQuestion, type WithinChange } from "../../content/questions.ts";
 import type { Executor } from "../../db/database.ts";
 import { drafts, revisions } from "../../db/schema.ts";
@@ -212,10 +212,10 @@ export const publishDraft = defineTool({
 });
 
 /**
- * A new dashboard is made empty, then its document saved: the draft names
- * the dashboard it made in the first step's transaction, so a publish
- * called again after the second step failed saves onto that dashboard
- * rather than making another.
+ * A new dashboard is made with its document, and the draft marked
+ * published, in one transaction (`createDashboardWith`): made whole or not
+ * at all. A draft an earlier release left with a dashboard made but its
+ * document not saved is saved onto that dashboard, in one transaction too.
  */
 async function publishNewDashboard(
   context: ToolContext,
@@ -225,43 +225,16 @@ async function publishNewDashboard(
   within: WithinChange,
 ): Promise<void> {
   const { services, checker, actor } = context;
-  let dashboardId = row.publishedId;
-  if (dashboardId === null) {
-    try {
-      const made = await createDashboard(
-        services,
-        checker,
-        actor,
-        { name: fields.name, description: fields.description, collectionId },
-        {
-          within: async (tx, changed) => {
-            const claimed = await tx
-              .update(drafts)
-              .set({ publishedId: changed.id })
-              .where(and(eq(drafts.id, row.id), isNull(drafts.publishedId)))
-              .returning({ id: drafts.id });
-            if (claimed.length === 0) throw new PublishedMeanwhile();
-          },
-        },
-      );
-      dashboardId = made.id;
-    } catch (error) {
-      if (!(error instanceof PublishedMeanwhile)) throw error;
-      const [now] = await services.db
-        .select({ publishedId: drafts.publishedId })
-        .from(drafts)
-        .where(eq(drafts.id, row.id));
-      dashboardId = now?.publishedId ?? null;
-      if (dashboardId === null)
-        throw new NoviError("conflict", "The draft could not be published. Try again.");
-    }
+  if (row.publishedId !== null) {
+    await saveDashboard(
+      services,
+      checker,
+      actor,
+      row.publishedId,
+      { ...fields, revision: 1 },
+      { within },
+    );
+    return;
   }
-  await saveDashboard(
-    services,
-    checker,
-    actor,
-    dashboardId,
-    { ...fields, revision: 1 },
-    { within },
-  );
+  await createDashboardWith(services, checker, actor, { ...fields, collectionId }, { within });
 }

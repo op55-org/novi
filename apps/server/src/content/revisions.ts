@@ -17,6 +17,7 @@ import { dashboardCards, dashboards, dashboardTabs, questions, revisions } from 
 import type { Services } from "../services.ts";
 import { queueHistoryPrune } from "./history.ts";
 import type { QuestionRow } from "./items.ts";
+import { queueReadsIfDue, queueReadsOfDependents } from "./reads.ts";
 
 /**
  * The history of questions and dashboards: a snapshot at every revision,
@@ -50,6 +51,21 @@ export async function writeQuestionRevision(
   userId: string,
 ): Promise<void> {
   await insert(services, tx, "question", row.id, row.revision, questionSnapshot(row), userId);
+  await questionChanged(services, tx, row.id);
+}
+
+/**
+ * What every new revision of a question asks for, since every one records
+ * its snapshot here: what it and the questions built on it read through
+ * keys is worked out again where it may have changed (`content/reads.ts`).
+ */
+async function questionChanged(
+  services: Pick<Services, "jobs">,
+  tx: Executor,
+  id: string,
+): Promise<void> {
+  await queueReadsIfDue(services, tx, id);
+  await queueReadsOfDependents(services, tx, id);
 }
 
 /** A dashboard's snapshot, read from what is stored of it through `tx`. */
@@ -158,6 +174,7 @@ export async function writePlacedRevision(
   if (rowsOf(result).length > 0) {
     await supersede(tx, entityType, placed.id, placed.revision);
     await queueHistoryPrune(services, tx, entityType, placed.id, placed.revision);
+    if (entityType === "question") await questionChanged(services, tx, placed.id);
     return;
   }
   if (entityType === "dashboard") {

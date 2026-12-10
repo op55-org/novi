@@ -26,9 +26,11 @@ import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import pg from "pg";
 import { afterEach, describe, expect, it } from "vitest";
+import { refreshQuestionReads } from "../src/content/reads.ts";
 import { syncCopy } from "../src/datasources/synced.ts";
 import { type DatabaseHandle, embeddedDatabase, openPostgresDatabase } from "../src/db/database.ts";
 import { syncedEngine } from "../src/engines.ts";
+import { memoryLogger } from "../src/platform/logger.ts";
 // The PostgreSQL server of the run, which upgrades are also tried on; null where there is none.
 import { POSTGRES_URL } from "./support/cluster.ts";
 import { runResult } from "./support/sample-world.ts";
@@ -549,16 +551,18 @@ describe("collections, questions, and history saved before lists decided access 
       [deep]: [ROOT_COLLECTION_ID, shared, deep],
     });
     const reads = await query(
-      "SELECT id, named_tables, built_on::text[] AS built_on FROM questions ORDER BY id",
+      "SELECT id, read_tables, reads_basis, built_on::text[] AS built_on FROM questions ORDER BY id",
     );
     expect(
-      Object.fromEntries(reads.rows.map((row) => [row.id, [row.named_tables, row.built_on]])),
+      Object.fromEntries(
+        reads.rows.map((row) => [row.id, [row.read_tables, row.reads_basis, row.built_on]]),
+      ),
     ).toEqual({
-      [base]: [[{ schema: "public", table: "orders" }], null],
-      [built]: [[], [base]],
-      [native]: [[], null],
-      // A query this release cannot read is left for lists to decide after reading.
-      [newer]: [null, null],
+      [base]: [[{ schema: "public", table: "orders" }], null, null],
+      [built]: [[], null, [base]],
+      [native]: [[], null, null],
+      // A query this release cannot read is hidden by lists from all but its own person.
+      [newer]: [null, null, null],
     });
     const history = await query(
       "SELECT entity_id, revision, superseded FROM revisions ORDER BY entity_id, revision",
@@ -585,6 +589,182 @@ describe("collections, questions, and history saved before lists decided access 
     const database = await openPostgresDatabase(url, { poolSize: 2, name: "novi-upgrade-test" });
     cleanup.unshift(() => database.close());
     await upgradesTreeAndHistory(query, () => database.migrate());
+  });
+});
+
+describe("questions saved before lists read the tables a query reaches through keys", () => {
+  const source = "0193a000-0000-7000-8000-000000000101";
+  const orders = "0193a000-0000-7000-8000-000000000102";
+  const customers = "0193a000-0000-7000-8000-000000000103";
+  const plain = "0193a000-0000-7000-8000-000000000111";
+  const keyed = "0193a000-0000-7000-8000-000000000112";
+  const throughBase = "0193a000-0000-7000-8000-000000000113";
+  const nowhere = "0193a000-0000-7000-8000-000000000114";
+  const native = "0193a000-0000-7000-8000-000000000115";
+
+  /**
+   * Gives the database a data source whose orders refer to its customers,
+   * and questions as the release before saved them (with only what they
+   * name); upgrades it, and checks what each is written with: what it
+   * names, and for one that follows a key a basis that is never current;
+   * then works those out as the server's job does.
+   */
+  async function upgradesReads(
+    query: Query,
+    upgrade: () => Promise<void>,
+    services: () => Parameters<typeof refreshQuestionReads>[0],
+  ) {
+    await query(
+      `INSERT INTO data_sources (id, name, engine, settings, secrets, created_at, updated_at)
+       VALUES ($1, 'Shop', 'fake', '{}', '{}', now(), now())`,
+      [source],
+    );
+    await query(
+      `INSERT INTO tables (id, datasource_id, schema, name, display_name, kind, edited, created_at, updated_at)
+       VALUES ($1, $3, 'public', 'orders', 'Orders', 'table', '[]', now(), now()),
+              ($2, $3, 'public', 'customers', 'Customers', 'table', '[]', now(), now())`,
+      [orders, customers, source],
+    );
+    const key = JSON.stringify({
+      schema: "public",
+      table: "customers",
+      column: "id",
+      declaredBy: "database",
+    });
+    await query(
+      `INSERT INTO fields (id, table_id, name, display_name, database_type, base_type, position,
+         nullable, primary_key, foreign_key, edited, created_at, updated_at)
+       VALUES (gen_random_uuid(), $1, 'id', 'ID', 'integer', 'integer', 0, false, true, null, '[]', now(), now()),
+              (gen_random_uuid(), $1, 'customer_id', 'Customer', 'integer', 'integer', 1, true, false, $3::jsonb, '[]', now(), now()),
+              (gen_random_uuid(), $2, 'id', 'ID', 'integer', 'integer', 0, false, true, null, '[]', now(), now()),
+              (gen_random_uuid(), $2, 'name', 'Name', 'text', 'text', 1, true, false, null, '[]', now(), now())`,
+      [orders, customers, key],
+    );
+    const structured = (from: unknown, stages: unknown[] = [{}]) =>
+      JSON.stringify({
+        type: "structured",
+        version: 1,
+        datasourceId: source,
+        source: from,
+        stages,
+      });
+    const ordersTable = { type: "table", schema: "public", table: "orders" };
+    const byCustomer = [
+      {
+        breakouts: [
+          { name: "customer", expr: { type: "column", name: "name", via: ["customer_id"] } },
+        ],
+      },
+    ];
+    const questionRow = (id: string, type: string, queryJson: string, named: unknown) =>
+      query(
+        `INSERT INTO questions (id, collection_id, name, sort_key, datasource_id, query_type, query,
+           named_tables, built_on, visualization, result_columns, revision, created_at, updated_at)
+         VALUES ($1, $2, 'Q', 'q', $3, $4, $5::jsonb, $6::jsonb, $7::uuid[], '{"type":"table","settings":{}}', '[]', 1, now(), now())`,
+        [
+          id,
+          ROOT_COLLECTION_ID,
+          source,
+          type,
+          queryJson,
+          JSON.stringify(named),
+          id === throughBase ? `{${plain}}` : null,
+        ],
+      );
+    await questionRow(plain, "structured", structured(ordersTable), [
+      { schema: "public", table: "orders" },
+    ]);
+    await questionRow(keyed, "structured", structured(ordersTable, byCustomer), [
+      { schema: "public", table: "orders" },
+    ]);
+    await questionRow(
+      throughBase,
+      "structured",
+      structured({ type: "question", questionId: plain }, byCustomer),
+      [],
+    );
+    // A key that is not there: it does not resolve.
+    await questionRow(
+      nowhere,
+      "structured",
+      structured(ordersTable, [
+        { breakouts: [{ name: "x", expr: { type: "column", name: "name", via: ["id"] } }] },
+      ]),
+      [{ schema: "public", table: "orders" }],
+    );
+    await questionRow(
+      native,
+      "native",
+      JSON.stringify({
+        type: "native",
+        version: 1,
+        datasourceId: source,
+        text: "select 1",
+        tags: [],
+      }),
+      [],
+    );
+
+    await upgrade();
+    const read = async () =>
+      Object.fromEntries(
+        (
+          await query(
+            "SELECT id, read_tables, reads_basis, built_on::text[] AS built_on FROM questions ORDER BY id",
+          )
+        ).rows.map((row) => [row.id, [row.read_tables, row.reads_basis, row.built_on]]),
+      );
+    const ordersRef = { schema: "public", table: "orders" };
+    const customersRef = { schema: "public", table: "customers" };
+    const notWorkedOut = { generation: 0, questions: [], resolved: false };
+    expect(await read()).toEqual({
+      [plain]: [[ordersRef], null, null],
+      [keyed]: [[ordersRef], notWorkedOut, null],
+      [throughBase]: [[], notWorkedOut, [plain]],
+      [nowhere]: [[ordersRef], notWorkedOut, null],
+      [native]: [[], null, null],
+    });
+    const columns = await query(
+      "SELECT column_name FROM information_schema.columns WHERE table_name = 'questions' AND column_name = 'named_tables'",
+    );
+    expect(columns.rows).toEqual([]);
+
+    // The server's job works out what each one following a key reaches through it.
+    expect(await refreshQuestionReads(services(), source)).toBe(3);
+    expect(await read()).toEqual({
+      [plain]: [[ordersRef], null, null],
+      [keyed]: [[ordersRef, customersRef], { generation: 1, questions: [], resolved: true }, null],
+      [throughBase]: [
+        [customersRef],
+        { generation: 1, questions: [{ id: plain, revision: 1 }], resolved: true },
+        [plain],
+      ],
+      [nowhere]: [[ordersRef], { generation: 1, questions: [], resolved: true }, null],
+      [native]: [[], null, null],
+    });
+    // Nothing is due after: a second run writes nothing.
+    expect(await refreshQuestionReads(services(), source)).toBe(0);
+  }
+
+  it("upgrades an embedded database", async () => {
+    const { client } = await databaseBefore("0030_read_tables");
+    const database = embeddedDatabase(client);
+    await upgradesReads(
+      (text, params) => client.query(text, params),
+      () => database.migrate(),
+      () => ({ db: database.db, logger: memoryLogger() }),
+    );
+  });
+
+  it.skipIf(POSTGRES_URL === null)("upgrades a PostgreSQL database", async () => {
+    const { url, query } = await postgresBefore(POSTGRES_URL as string, "0030_read_tables");
+    const database = await openPostgresDatabase(url, { poolSize: 2, name: "novi-upgrade-test" });
+    cleanup.unshift(() => database.close());
+    await upgradesReads(
+      query,
+      () => database.migrate(),
+      () => ({ db: database.db, logger: memoryLogger() }),
+    );
   });
 });
 

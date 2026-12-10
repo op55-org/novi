@@ -771,10 +771,23 @@ export const dashboards = pgTable(
 
 export const QUERY_TYPES = ["structured", "native"] as const;
 
-/** The tables a question's query names, by schema and name. */
-export const namedTablesSchema = z.array(
+/** Every table a question's query reads itself, by schema and name. */
+export const readTablesSchema = z.array(
   z.strictObject({ schema: z.string().nullable(), table: z.string() }),
 );
+
+/**
+ * What the tables a query reads through foreign keys were worked out
+ * from: its data source's metadata at `generation`, and the questions it
+ * is built on (directly or not) at their revisions; and whether it
+ * resolved. When either has changed, what is stored may no longer be what
+ * it reads (`db/question-reads.ts`).
+ */
+export const readsBasisSchema = z.strictObject({
+  generation: z.number().int(),
+  questions: z.array(z.strictObject({ id: z.uuid(), revision: z.number().int() })),
+  resolved: z.boolean(),
+});
 
 /** A saved question: in a collection, or belonging to exactly one dashboard. */
 export const questions = pgTable(
@@ -797,14 +810,20 @@ export const questions = pgTable(
     queryType: text("query_type", { enum: QUERY_TYPES }).notNull(),
     query: document(querySchema, "query")("query").notNull(),
     /**
-     * The tables its query names (its source and its joins' sources), as
-     * `@novi/query`'s `requiredMetadata` reads them from the query alone;
-     * none for SQL, which needs the whole source. Written with the query,
-     * so a list decides data access in its statement (`access/checker.ts`);
-     * null until the server has written it.
+     * Every table its query reads itself: its source, its joins' sources,
+     * and the tables it reaches through foreign keys, as the query
+     * pipeline resolves them (`db/question-reads.ts`); none for SQL, which
+     * needs the whole source. A list decides data access in its statement
+     * on it (`access/statements.ts`). Null until the server has written it.
      */
-    namedTables: document(namedTablesSchema.nullable(), "list of named tables")("named_tables"),
-    /** The saved questions its query is built on, directly; null until written, as `namedTables`. */
+    readTables: document(readTablesSchema.nullable(), "list of tables read")("read_tables"),
+    /**
+     * For a query that follows foreign keys, what its `readTables` were
+     * worked out from; null for one that follows none, whose tables are
+     * its query's alone.
+     */
+    readsBasis: document(readsBasisSchema.nullable(), "basis of the tables read")("reads_basis"),
+    /** The saved questions its query is built on, directly; null for none, and until written. */
     builtOn: uuid("built_on").array(),
     visualization: document(visualizationSchema, "visualization")("visualization").notNull(),
     resultColumns: document(
@@ -825,6 +844,8 @@ export const questions = pgTable(
     index("questions_datasource_idx").on(t.datasourceId),
     // What is built on a question (`dependents`).
     index("questions_built_on_idx").using("gin", t.builtOn),
+    // The questions whose tables read through keys may go stale, by data source.
+    index("questions_reads_basis_idx").on(t.datasourceId).where(sql`${t.readsBasis} is not null`),
     index("questions_items_name_idx")
       .on(t.collectionId, byBytes(t.sortKey), t.id)
       .where(sql`${t.archivedAt} is null`),

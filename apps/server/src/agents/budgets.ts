@@ -13,11 +13,15 @@ import type { Services } from "../services.ts";
  * or late.
  *
  * A call is counted before it runs, in one statement that also reads the
- * counters, and refused when either budget is spent; what it used (its
- * statements, rows and bytes returned, and the bytes its statements read
- * where the data source says) is added when it ends. A call already running
- * when a budget runs out finishes, so a budget can be passed by what calls
- * running at once return.
+ * counters, and refused when either budget is spent. A statement a call
+ * runs at a data source is counted the same way, before it runs: one
+ * conditional statement takes it from the token's budget, then one from
+ * the person's, and it is refused when either has none left, so calls at
+ * once never run more statements than the budgets hold. What a call
+ * returned and read (rows and bytes returned, and the bytes its statements
+ * read where the data source says) is added when it ends: a call already
+ * running when one of those runs out finishes, so they can be passed by
+ * what calls running at once return.
  *
  * Once a budget is spent, a call is refused on a read of the counters and
  * writes nothing: an agent that keeps calling costs the database a read
@@ -31,15 +35,14 @@ export const BUDGET_WINDOW_MS = 24 * 60 * 60_000;
 /** The window as the database counts it. */
 const WINDOW = sql`make_interval(secs => ${BUDGET_WINDOW_MS / 1000})`;
 
-/** What one call used beyond being a call. */
+/** What one call returned and read, added when it ends (its statements are taken as they run). */
 export interface Usage {
-  statements: number;
   rows: number;
   bytes: number;
   bytesRead: number;
 }
 
-export const NO_USAGE: Usage = { statements: 0, rows: 0, bytes: 0, bytesRead: 0 };
+export const NO_USAGE: Usage = { rows: 0, bytes: 0, bytesRead: 0 };
 
 interface Counted {
   key: string;
@@ -55,7 +58,15 @@ interface Counted {
 
 /** A call counted against its token's and its person's budgets. */
 export interface CountedCall {
-  /** Adds what the call used. Safe to call once; a failure is logged, never thrown. */
+  /**
+   * Takes one statement from the token's budget and then the person's,
+   * before the statement runs; refuses (`BudgetSpent`) when either has
+   * none left. One the person's budget refuses stays taken from the
+   * token's, as a request the person's limit refuses stays counted on the
+   * token's.
+   */
+  takeStatement(): Promise<void>;
+  /** Adds what the call returned and read. Safe to call once; a failure is logged, never thrown. */
   charge(usage: Usage): Promise<void>;
 }
 
@@ -113,6 +124,49 @@ async function countCall(services: Pick<Services, "db">, key: string): Promise<C
     });
   if (!row) throw new Error("Counting a call returned nothing.");
   return { ...row, leftMs: Number(row.leftMs) };
+}
+
+/**
+ * Takes one statement from a key's budget in one conditional statement:
+ * counted in the key's day as it is now (one begun if it ended, as a call
+ * begins one), and only while fewer than `budget` were taken in it. The
+ * counter as it is after, or null when none was left.
+ */
+async function takeStatementOf(
+  services: Pick<Services, "db">,
+  key: string,
+  budget: number,
+): Promise<Counted | null> {
+  if (budget <= 0) return null;
+  const now = sql`date_trunc('milliseconds', now())`;
+  const fresh = sql`${agentUsage.windowStart} <= now() - ${WINDOW}`;
+  const [row] = await services.db
+    .insert(agentUsage)
+    .values({ key, windowStart: now, calls: 0, statements: 1 })
+    .onConflictDoUpdate({
+      target: agentUsage.key,
+      set: {
+        windowStart: sql`case when ${fresh} then ${now} else ${agentUsage.windowStart} end`,
+        calls: sql`case when ${fresh} then 0 else ${agentUsage.calls} end`,
+        statements: sql`case when ${fresh} then 1 else ${agentUsage.statements} + 1 end`,
+        rows: sql`case when ${fresh} then 0 else ${agentUsage.rows} end`,
+        bytes: sql`case when ${fresh} then 0 else ${agentUsage.bytes} end`,
+        bytesRead: sql`case when ${fresh} then 0 else ${agentUsage.bytesRead} end`,
+      },
+      // Decided on the row as it is once locked, so statements at once cannot pass it.
+      setWhere: sql`${fresh} or ${agentUsage.statements} < ${budget}`,
+    })
+    .returning({
+      key: agentUsage.key,
+      windowStart: agentUsage.windowStart,
+      calls: agentUsage.calls,
+      statements: agentUsage.statements,
+      rows: agentUsage.rows,
+      bytes: agentUsage.bytes,
+      bytesRead: agentUsage.bytesRead,
+      leftMs: sql<number>`(extract(epoch from (${agentUsage.windowStart} + ${WINDOW} - now())) * 1000)::float8`,
+    });
+  return row ? { ...row, leftMs: Number(row.leftMs) } : null;
 }
 
 /**
@@ -189,23 +243,27 @@ export async function takeCall(
   if (personSpent) throw new BudgetSpent(person, "Your", personSpent);
   let charged = false;
   return {
+    async takeStatement() {
+      for (const [key, budget, whose] of [
+        [keys.token, settings.tokenBudget, "This token's"],
+        [keys.person, settings.personBudget, "Your"],
+      ] as const) {
+        if (await takeStatementOf(services, key, budget.statements)) continue;
+        // None left: said with when its day ends, as the counter is now.
+        const counted =
+          (await readCounters(services, [key])).get(key) ?? (key === keys.token ? token : person);
+        throw new BudgetSpent(counted, whose, "queries");
+      }
+    },
     async charge(usage) {
       if (charged) return;
       charged = true;
-      if (
-        usage.statements === 0 &&
-        usage.rows === 0 &&
-        usage.bytes === 0 &&
-        usage.bytesRead === 0
-      ) {
-        return;
-      }
+      if (usage.rows === 0 && usage.bytes === 0 && usage.bytesRead === 0) return;
       try {
         for (const counted of [token, person]) {
           await services.db
             .update(agentUsage)
             .set({
-              statements: sql`${agentUsage.statements} + ${usage.statements}`,
               rows: sql`${agentUsage.rows} + ${usage.rows}`,
               bytes: sql`${agentUsage.bytes} + ${usage.bytes}`,
               bytesRead: sql`${agentUsage.bytesRead} + ${usage.bytesRead}`,

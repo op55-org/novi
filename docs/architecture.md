@@ -2199,7 +2199,7 @@ bounded.
 | Waiting is visible and stoppable | A run says whether it is queued or running, sends a heartbeat, reports rows and bytes read where the engine does, and carries Novi's id for it into the engine's own log. Cancelling asks the engine to stop the statement; a driver says whether its engine confirms that, only drops the connection, or may run on. | Exists in the server (what a run read and its id in the engine where the engine gives them); showing what a run read and what a driver says of cancelling is planned |
 | Fast approximations are offered, never substituted | An approximate distinct count is its own measure, offered where the engine has one. Novi never swaps an exact function for an approximate one. | In progress |
 | Cost is visible | Where an engine bills by data read: the bytes each run read and was billed for, and, where the engine can enforce one, a limit on what a statement may read. | Planned |
-| Lists are read in parts | Search, a collection's items, the collection tree, the trash, people, and a data source's tables come a part at a time (`cursor` and `limit` in, `nextCursor` out), from where the part before ended in a total order (keyset paging, `db/pages.ts`), each order served by an index that the part's read starts at. Names are ordered as people read them, the same on every database: a name's sort key (`core`'s `nameSortKey`, stored beside the name) sets case and accents aside and compares runs of digits by their value ("Report 9" before "Report 10"), as [Names in order](#names-in-order) describes; ties go by the name itself, then the id. What a part holds and where it stops depend only on what the person may see: it holds the next `limit` things they may see, and its `nextCursor` says that another follows. Lists decide access in their statements, from what the access module gives them (`access/statements.ts`): for a person, each collection that carries a grant of their groups with whether they have the level there (a collection's level is that of the nearest such collection on its stored path, `collections.path`), their own tree, and each data source, schema, and table their data grants name; and a question keeps beside its query the tables it names and the questions it is built on (`named_tables`, `built_on`, null for one built on none), so a question on data the person may not see, at any depth of what it is built on, is not read either: the questions built on one they may not read are found once for a list, walking up from each such question through the index on `built_on`, so that costs what the questions built on others cost. What is read is judged again with the access module, read in batches until the part is full and one more visible thing is found, or candidates run out. What the statements cannot decide from a row is left to that judgment and costs reading, never a different answer: a table a question reaches through a foreign key, a chain of questions deeper than nine, and a question whose query this release cannot read. Search with words matches part of a name or description, which no index serves in either database without an extension an administrator would install, so it reads each kind's rows not in the trash for each part: at 70,000 collections and 200,000 questions on PostgreSQL, a part took about 0.04 s for an administrator and 0.13 s for others. A list that comes in more than one order is ordered by the server: a collection's items take `sort` (`name`, collections first; `type`; `updated`) and `direction` (`asc`, `desc`), and the web app starts the list again when the order changes. A cursor is sealed with the installation's key, padded to one length whatever it holds, and bound to its list, its order, and the person it was given to: it holds the key of the last candidate judged, which can be something the person may not see, so nobody can read it, and it goes on in no other list or order and for nobody else. Nothing that comes in parts is sorted in the browser, and a part arriving never moves what the person is looking at or where their focus is: a list scrolls only when the keyboard moves its choice. A listing reads only the columns it shows and judges access on, never a dashboard's documents or a question's drawing. A data source's tables are listed without their fields; one table, or a batch of them, comes with its fields. The collection tree comes a level at a time: its tops (the root, each collection whose parent the person may not see, and their own personal collection), then what a collection holds, in parts, each node saying whether it holds one the person may see; the sidebar and the collection picker open it so. Other people's personal collections, and what is in them, are never a list's candidates: search, the trash, and the tree leave them out in the database's own reading, and an administrator opens one by going to it. A list of ids goes to the database as one array, never one parameter each, whatever its length. | Exists; the question builder still reads every table of a source with its fields at once |
+| Lists are read in parts | Search, a collection's items, the collection tree, the trash, people, and a data source's tables come a part at a time (`cursor` and `limit` in, `nextCursor` out), from where the part before ended in a total order (keyset paging, `db/pages.ts`), each order served by an index that the part's read starts at. Names are ordered as people read them, the same on every database: a name's sort key (`core`'s `nameSortKey`, stored beside the name) sets case and accents aside and compares runs of digits by their value ("Report 9" before "Report 10"), as [Names in order](#names-in-order) describes; ties go by the name itself, then the id. What a part holds and where it stops depend only on what the person may see: it holds the next `limit` things they may see, and its `nextCursor` says that another follows. Lists decide access in their statements, from what the access module gives them (`access/statements.ts`): for a person, each collection that carries a grant of their groups with whether they have the level there (a collection's level is that of the nearest such collection on its stored path, `collections.path`), their own tree, and each data source, schema, and table their data grants name; and every table each question reads, so a question on data the person may not see, at any depth of what it is built on, is not read either ([Lists](#lists) under Access says how). What is read is judged again with the access module, read in batches until the part is full and one more visible thing is found, or candidates run out. Search with words matches part of a name or description, which no index serves in either database without an extension an administrator would install, so it reads each kind's rows not in the trash for each part: at 70,000 collections and 200,000 questions on PostgreSQL, a part took about 0.04 s for an administrator and 0.13 s for others. A list that comes in more than one order is ordered by the server: a collection's items take `sort` (`name`, collections first; `type`; `updated`) and `direction` (`asc`, `desc`), and the web app starts the list again when the order changes. A cursor is sealed with the installation's key, padded to one length whatever it holds, and bound to its list, its order, and the person it was given to: it holds the key of the last candidate judged, which can be something the person may not see, so nobody can read it, and it goes on in no other list or order and for nobody else. Nothing that comes in parts is sorted in the browser, and a part arriving never moves what the person is looking at or where their focus is: a list scrolls only when the keyboard moves its choice. A listing reads only the columns it shows and judges access on, never a dashboard's documents or a question's drawing. A data source's tables are listed without their fields; one table, or a batch of them, comes with its fields. The collection tree comes a level at a time: its tops (the root, each collection whose parent the person may not see, and their own personal collection), then what a collection holds, in parts, each node saying whether it holds one the person may see; the sidebar and the collection picker open it so. Other people's personal collections, and what is in them, are never a list's candidates: search, the trash, and the tree leave them out in the database's own reading, and an administrator opens one by going to it. A list of ids goes to the database as one array, never one parameter each, whatever its length. | Exists; the question builder still reads every table of a source with its fields at once |
 | Documents are bounded | A name holds only characters that are shown, in the direction they are written: no control characters (line breaks, tabs), line or paragraph separators, characters that change the direction of text (embeddings, overrides, isolates, marks), or other format characters (a zero-width space, a soft hyphen), except the joiners scripts and emoji need (U+200C, U+200D) and a subdivision flag's tags; one rule in `core` (`names.ts`) for every name, whose refusal names each character to remove. Names saved before the rule are kept and shown as text. A name's sort key is at most 512 bytes, so a cursor always fits. A question's query and drawing may take up to 256 KB as JSON (someone who may change a question but not see its data is held to the chart settings they send alone, so with its query it may take twice that), a dashboard's document 1 MB (its own questions held to the question's limit), and collections nest at most 30 deep; past a limit, a save is refused saying what the limit is. History is bounded too: a hundred snapshots of one thing, none older than a year but its last, and a dashboard's snapshot holds its own questions by id and revision, so a save of its layout writes about a kilobyte. | Exists |
 | Repeated answers are prepared | [Summary tables](#summary-tables) and scheduled refresh of dashboards, spread out so that refreshes do not arrive together. | Planned, after the first release |
 
@@ -2773,12 +2773,15 @@ too, for scheduled reports.
   with a one-time link; no email server is needed. A command on the server
   makes a recovery link for a locked-out administrator.
   - Inviting says what the person will be able to do in the shared root
-    collection before any group gives them more: Everyone's level there,
-    worked out by the rule that will decide their own reads
-    (`GET /api/v1/invitations/access`, `access/invitations.ts`;
-    administrators only). The dialog says "They will be able to open and
-    change what is in Our analytics." for edit, "…open what is in…" for
-    view, nothing for none, with a link to the permissions on collections.
+    collection in Everyone and the groups chosen for them: asked of the
+    access checker for a person in those groups and nothing else
+    (`GET /api/v1/invitations/access?groupIds=…`, `access/invitations.ts`;
+    administrators only; a group that does not exist is refused). The
+    dialog says "They will be able to open and change what is in Our
+    analytics." for edit, "…open what is in…" for view, nothing for none,
+    with a link to the permissions on collections. It asks again when the
+    chosen groups change, and says nothing until the answer for the groups
+    chosen now has come.
   - A sign-in starts its session, and writes a rehash, only if the password
     it checked is still the person's and they are still active, read under
     a lock on their row; a password change is written only over the one it
@@ -3093,13 +3096,36 @@ and by the admin screens to explain):
   dashboard's card is the exception: the person may see the dashboard,
   so a card whose question they may not see answers `forbidden` and
   shows as unavailable.
+- A revision is compared only for someone who may see what it is of: a
+  save, a move, the trash, or a download for a stale revision and for
+  the current one answer alike to a person who may not see the thing
+  (one in a collection they may not open, a question whose data they may
+  not see, a dashboard card's question they may not see).
+  `test/revisions-unseen.test.ts` walks every route whose request carries
+  a revision. Someone who may change a question but not see its data is
+  told its revision: every change they may make answers with its outline,
+  which holds it.
+- A data source a person may not use, and its tables and fields, answer
+  every route and every agent's tool that names one as an id that names
+  nothing does, in status, body, and headers: access to the source is
+  decided before it is looked for. `test/agents-unseen-sources.test.ts`
+  walks every route contract and tool that takes a source's, table's, or
+  field's id (in the path, the query, or the body), so one added later is
+  held to it without being listed.
 - What a person can learn of what they may not see, known and accepted:
   the name of every group that can open a collection they can open (its
   `audience`); when something was made, from its id (a UUIDv7 holds its
   creation time); the ids, never the names, of the collections above one
-  they can open (its path); and, from `actions.move` being false on a
+  they can open (its path); from `actions.move` being false on a
   collection they may otherwise move, that something inside it is not
-  theirs to edit.
+  theirs to edit; that an id they send for a dashboard's new question
+  is one another question has: one answer (`conflict`), whatever that
+  question is, wherever it is, and whoever may see it; and, from a move
+  into their own items being refused ("Only the person who made it or an
+  administrator can make this private."), that something in what they
+  would move is someone else's: work hidden from them is not taken from
+  its maker either. The refusal is the same whether what stops it is
+  seen or hidden, and says nothing of how much or what.
 - Seeing content never gives data: both grants are always needed.
 - Queries run as the person asking, never as their author.
 - Personal collections are their owner's (and administrators').
@@ -3128,7 +3154,9 @@ person would be refused.
 (`GET /api/v1/{collections,dashboards,questions}/:id/move-preview?to=`):
 whether the person may make it, in the words the move would be refused
 with, decided by running the move itself as far as its decisions
-(`content/moves.ts`); whether the destination is their own items, and who
+(`content/moves.ts`) on a plain read: the same decisions, without the
+tree's lock, a turn of the server's changes, or any row's lock (the move
+decides again under them); whether the destination is their own items, and who
 can open it there; for a question or a dashboard, which of those can also
 see its data there (`access/readers.ts`); and, for a thing in someone
 else's own items, whose they are and whether that person can open the
@@ -3140,10 +3168,13 @@ for SQL), for each group as a member of it alone (its grants and
 Everyone's); a row policy is not counted. Groups are named only where the
 person may otherwise know them by name (theirs, those named as who can
 open the collection, any for an administrator); more are said as others.
-Only data the person may see is spoken of: of a question whose data they
-may not see themselves, as a run of it as saved would decide, nothing is
-said, as for one on a data source that does not exist, and a dashboard's
-account counts only the cards whose data they may see.
+Only what the person may see is spoken of, decided in `access/readers.ts`,
+which takes questions by id and judges each as a dashboard judges its
+cards: a question is spoken of only where it is shown to them as
+available (there, not in the trash, where they may open it, and reading
+data they may see, as a run of it as saved would decide). Of any other,
+nothing is said, as for one on a data source that does not exist, and a
+dashboard's account counts only the cards shown to them so.
 For a dashboard it lists the questions its cards show
 that are in someone's own items and that the person may see, each with
 whose items it is in, whether it is offered checked (only the person's
@@ -3159,6 +3190,56 @@ groups themselves, and API responses carry what the person may do
 rename, edit, move, trash, restore; `canEditQuery`, `canQuery`), decided by
 the same function the routes refuse with (`access/actions.ts`), so the web
 app offers exactly those and never recomputes them.
+
+### Lists
+
+A list decides access in its statement (`access/statements.ts`), so what
+a person may not see is never read to be left out: what a list's
+statements answer for the access module to judge again, and so the work
+and time of judging, depend only on what they may see, part for part
+(`test/list-invariant.test.ts` holds both the answers and the rows
+answered to that).
+
+- **A question keeps what it reads** beside its query: every table its
+  query reads itself (its source, its joins' sources, and the tables it
+  reaches through foreign keys, as the query pipeline resolves them;
+  `read_tables`), and the questions it is built on (`built_on`, null for
+  none). The questions built on one the person may not read are found
+  once for a list, walking up through the index on `built_on`.
+- **What a key reaches can change without a save.** It depends on the
+  data source's metadata and on the columns of the questions the query is
+  built on, so a question that follows a key keeps what its tables were
+  worked out from (`reads_basis`: the source's metadata generation, the
+  revision of each question read in working them out, and whether the
+  query resolved). A sync or an administrator's edit, or a change to one
+  of those questions, leaves the row stale until a job works it out again
+  (`question-reads`, `content/reads.ts`), queued by the change, and every
+  five minutes for any source with a stale row a change did not queue.
+- **A row that does not tell what a question reads** (stale, or not
+  written), or one built on such a question, hides the question from
+  everyone but its own person: who made it, or whose own items hold it.
+  Their list lets it through and judges it after reading, so a stale row
+  never hides a person's own work from them, and never lets anyone else's
+  be read to be left out.
+- **A query this release cannot read** (a document of another version,
+  saved by a newer release) is left out by the statement for everyone, as
+  its judgment leaves it out, and so is a question built on one. A
+  document of this version that does not parse is still left out after
+  reading.
+- **A chain deeper than a run follows** (eight questions) is the one thing
+  a list's statements let through that the judgment refuses for everyone
+  but administrators. It is let through only to someone who may see where
+  it is and read every question within nine steps of it; nothing hidden
+  from them beyond those decides it, but the work of judging it is there
+  because the question is, though they may not open it. A run decides
+  depth in the order it follows a question's sources, so a statement
+  cannot yet decide it the same way.
+- **What is not hidden:** the database still finds, and rejects in the
+  statement, what matches a search's words and is hidden, and reads every
+  row a part's order passes over: at 4,000 questions matching a search's
+  words that a person may not see, a search took about 12 ms longer on an
+  embedded database than one matching none, and the time of any search
+  grows with how many questions there are.
 
 ## Agents
 
@@ -3299,15 +3380,17 @@ may hold rows and the person may write SQL) under `data`.
   more widely: a place everyone sees (the root collection of a new
   installation, where everyone may save) is chosen by the person, by
   limiting a token to it or by saving the draft from its link. The rule is
-  the checker's (above), not the tool's; a refusal says to hand over the
-  draft's link, with the save's own reason under `data.reason`.
+  the checker's (above), not the tool's; a refusal about where it writes,
+  or about something there it may not see, says to hand over the draft's
+  link, with the save's own reason under `data.reason`. Any other refusal
+  (a card's question in the trash, a name taken) is said as the save says
+  it, and a wait that ran out or a lost connection is `unavailable`.
 - Publishing is idempotent: the draft is marked published inside the
   transaction of the save it makes, so a publish called twice, or twice
-  at once, saves once and answers the same. A new dashboard is made in two
-  steps (made empty, then its document saved) with the draft naming the
-  dashboard after the first, so a publish called again after a failed
-  second step finishes it rather than making another; an empty dashboard
-  can stay if it is never called again.
+  at once, saves once and answers the same. A new dashboard is made with
+  its whole document in that one transaction, so a publish refused or
+  failed at any point leaves no dashboard, and publishing again makes
+  one.
 - Nothing is deleted by a tool. Publishing a dashboard puts the dashboard's
   own questions its draft no longer shows in the trash, as the editor's
   save does; they can be restored.
@@ -3363,10 +3446,17 @@ server's.
 
 - A call is counted before it runs, in the statement that reads the
   counters, and refused (`rate-limited`, with when to try again) when
-  either budget is spent; what it used is added when it ends. Calls
-  running at once when a budget runs out finish, so a budget can be passed
-  by what they return. The count is one statement on the counter's row,
-  so servers asking at once for a budget's last call pass it once.
+  either budget is spent. The count is one statement on the counter's
+  row, so servers asking at once for a budget's last call pass it once.
+- A statement at a data source is taken from the budgets before it runs,
+  the same way: one conditional statement on the token's counter, then
+  one on the person's, each taking it only while the day's statements are
+  fewer than the budget. Calls at once, on any servers, run no more
+  statements than either budget holds; one the person's budget refuses
+  stays taken from the token's.
+- What a call returned and read (rows, bytes returned, bytes read) is
+  added when it ends. Calls running at once when one of those budgets
+  runs out finish, so those budgets can be passed by what they return.
 - A spent budget of statements or rows leaves an agent its metadata.
 - Once a budget is spent, a call is refused on a read of the counters and
   writes nothing; its refusals are recorded (`agent.call`) once in the

@@ -112,6 +112,30 @@ class Turns {
 const treeTurns = new WeakMap<Database, Turns>();
 
 /**
+ * How a change to content runs: `change` in its transaction under the
+ * collection tree's lock (`treeChange`), with its rows locked; `decide`,
+ * for an account of it (a move's preview, a `GET`), as far as its
+ * decisions on a plain read of the database: no transaction, no lock of
+ * the tree's or of a row, and none of the server's turns at the tree's
+ * lock. The same decisions run either way; a change decides again under
+ * its locks.
+ */
+export type ChangeMode = "change" | "decide";
+
+/**
+ * Runs `work` as `mode` says: a change under the tree's lock, `tree` as
+ * `treeChange` takes it, or a decision on `db` as it is.
+ */
+export function changeOrDecide<T>(
+  db: Database,
+  mode: ChangeMode,
+  tree: "shared" | "exclusive",
+  work: (tx: Executor) => Promise<T>,
+): Promise<T> {
+  return mode === "decide" ? work(db) : treeChange(db, tree, work);
+}
+
+/**
  * Runs `work` in a transaction (`transaction`) that first takes the
  * collection tree's lock: `exclusive` for a change to where a collection
  * is or whether it is in the trash, `shared` for a change that depends on

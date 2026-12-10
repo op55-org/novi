@@ -29,7 +29,7 @@ export function registerAccessRoutes(router: Router, services: Services): void {
       policyProblems(services, datasourceId, limited, attributes),
     ),
   );
-  router.route(userRoutes.invitationAccess, async ({ subject }) =>
-    invitationAccess(services, accessFor(services, subject)),
+  router.route(userRoutes.invitationAccess, async ({ subject, query }) =>
+    invitationAccess(services, accessFor(services, subject), query.groupIds),
   );
 }

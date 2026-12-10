@@ -27,6 +27,8 @@ export const runQuery = defineTool({
       signal: context.signal,
       now: context.now,
     };
+    // Taken from the day's budgets before it runs, so calls at once cannot pass them.
+    await context.takeStatement();
     let held: Awaited<ReturnType<typeof runHeld>>;
     try {
       held = await runHeld(
@@ -51,7 +53,7 @@ export const runQuery = defineTool({
             },
       );
     } finally {
-      context.used({ statements: 1, bytesRead: await bytesReadBy(context.services, runId) });
+      context.used({ bytesRead: await bytesReadBy(context.services, runId) });
     }
     try {
       const result = held.result;

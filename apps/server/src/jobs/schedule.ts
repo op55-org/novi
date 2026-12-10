@@ -1,5 +1,6 @@
 import { and, eq, inArray, lt, sql } from "drizzle-orm";
 import { HISTORY_JOB, pruneHistoryOf, pruneOldHistory } from "../content/history.ts";
+import { queueDueReads, READS_JOB, refreshQuestionReads } from "../content/reads.ts";
 import { queueDueSyncs, SYNC_JOB_TIMEOUT_MS, syncDatasource } from "../datasources/sync.ts";
 import { syncCopy, tidyCopies } from "../datasources/synced.ts";
 import { dataSources, recentViews, sharedExecutions, signInTransactions } from "../db/schema.ts";
@@ -21,6 +22,7 @@ import { pruneJobs } from "./queue.ts";
  * | `profile` | Samples each field of one data source for its fingerprint (`pipeline/profile.ts`) | After each sync that succeeds |
  * | `prune` | Deletes expired sessions, links, counters, sign-in attempts, old jobs, recent items, stored results past their time or the bound, claims of statements ended an hour ago, and history older than a year | Hourly |
  * | `history` | Keeps one question's or dashboard's last 100 snapshots (`content/history.ts`) | After a save past its 100th revision |
+ * | `question-reads` | Works out again what one data source's questions read through keys, where it may have changed (`content/reads.ts`) | When its metadata changes, or a question those are built on does; and within five minutes of any change none was queued for |
  */
 export function registerJobs(services: Services): void {
   services.jobs.register(
@@ -56,6 +58,16 @@ export function registerJobs(services: Services): void {
   });
 
   services.jobs.register(
+    READS_JOB,
+    async (payload, run) => {
+      const id = payload.datasourceId;
+      if (typeof id !== "string") throw new Error("A question-reads job needs a datasourceId.");
+      await refreshQuestionReads(services, id, run.signal);
+    },
+    { timeoutMs: 15 * 60_000 },
+  );
+
+  services.jobs.register(
     "prune",
     async () => {
       const now = services.clock.now();
@@ -86,6 +98,7 @@ export function registerJobs(services: Services): void {
   );
 
   services.jobs.schedule("queue-syncs", 60_000, () => queueDueSyncs(services));
+  services.jobs.schedule("queue-question-reads", 5 * 60_000, () => queueDueReads(services));
   // Each server, on the folder it has: copies no run reads any more, and those of sources gone.
   services.jobs.schedule("tidy-copies", 5 * 60_000, () => tidyCopies(services));
   services.jobs.schedule("queue-prune", 60 * 60_000, async () => {

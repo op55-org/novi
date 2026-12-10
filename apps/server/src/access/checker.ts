@@ -25,7 +25,12 @@ import { rowsOf } from "../db/database.ts";
 import { contentGrants, dashboards, dataGrants, groups, tables } from "../db/schema.ts";
 import type { Invocation } from "../identity/invocation.ts";
 import { isAdministrator, type Subject } from "../identity/subject.ts";
-import { builtOnUnreadStatement, type ContentReach, type DataReach } from "./statements.ts";
+import {
+  type BuiltOnUnread,
+  builtOnUnreadStatement,
+  type ContentReach,
+  type DataReach,
+} from "./statements.ts";
 
 /**
  * The access module: the one place that decides what a subject may do.
@@ -183,7 +188,7 @@ export class AccessChecker {
   readonly #namedTables = new Map<string, Promise<TableAccess>>();
   readonly #contentReach = new Map<string, Promise<ContentReach>>();
   readonly #dataReach = new Map<string, Promise<DataReach>>();
-  readonly #builtOnUnread = new Map<string, Promise<string[]>>();
+  readonly #builtOnUnread = new Map<string, Promise<BuiltOnUnread>>();
 
   constructor(services: CheckerServices, subject: Subject, options: CheckerOptions = {}) {
     this.#services = services;
@@ -443,7 +448,7 @@ export class AccessChecker {
    * not read at `need` (`statements.ts`, `builtOnUnreadStatement`), which a
    * list's statement leaves out: read once for this checker and level.
    */
-  questionsBuiltOnUnread(need: "view" | "query"): Promise<string[]> {
+  questionsBuiltOnUnread(need: "view" | "query"): Promise<BuiltOnUnread> {
     let unread = this.#builtOnUnread.get(need);
     if (!unread) {
       unread = this.#readBuiltOnUnread(need);
@@ -452,13 +457,26 @@ export class AccessChecker {
     return unread;
   }
 
-  async #readBuiltOnUnread(need: "view" | "query"): Promise<string[]> {
+  async #readBuiltOnUnread(need: "view" | "query"): Promise<BuiltOnUnread> {
     const statement = builtOnUnreadStatement(
       await this.dataReach(need),
       await this.contentReach("view"),
     );
-    if (statement === null) return [];
-    return rowsOf(await this.#services.db.execute(statement)).map((row) => String(row.id));
+    if (statement === null) return { unread: [], uncertain: [] };
+    const rows = rowsOf(await this.#services.db.execute(statement));
+    return {
+      unread: rows.flatMap((row) => (row.sure === true ? [String(row.id)] : [])),
+      uncertain: rows.flatMap((row) => (row.sure === true ? [] : [String(row.id)])),
+    };
+  }
+
+  /**
+   * The person whose own work a list lets through where it cannot decide
+   * from a row (`statements.ts`, `questionDataAllows`): the person, or an
+   * agent's; null for the system.
+   */
+  get person(): string | null {
+    return this.subject.type === "user" ? this.subject.userId : null;
   }
 
   async #decideDataReach(need: "view" | "query"): Promise<DataReach> {

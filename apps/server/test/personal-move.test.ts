@@ -1,6 +1,7 @@
 import {
   collectionRoutes,
   dashboardRoutes,
+  datasourceRoutes,
   EVERYONE_GROUP_ID,
   newId,
   permissionRoutes,
@@ -325,6 +326,126 @@ describe("a collection in the trash that carries sharing, under a personal colle
         },
       });
       await admin.ok(collectionRoutes.restore, { params: { id: kept.id }, body: { revision } });
+    } finally {
+      await world.server.stop();
+    }
+  });
+});
+
+describe("making a collection private when it holds a colleague's work", () => {
+  it("is refused in the same words whether what stops it is seen or hidden, and says nothing of what", async () => {
+    const world = await buildWorld();
+    try {
+      const { admin, analyst, ids } = world;
+      const personal = (await analyst.me()).user.personalCollectionId;
+      // A source the analyst may not use, so a question on it is hidden from them.
+      const other = await admin.ok(datasourceRoutes.create, {
+        body: {
+          name: "Other",
+          engine: "fake",
+          settings: { host: "other", database: "other", password: "right" },
+          access: "none",
+        },
+      });
+      await world.server.services.jobs.runDue();
+      const box = async (name: string) =>
+        (
+          await analyst.ok(collectionRoutes.create, {
+            body: { name, parentId: ids.shared },
+          })
+        ).id;
+      const theirs = await box("All mine");
+      await analyst.ok(questionRoutes.create, {
+        body: { name: "Mine", collectionId: theirs, query: world.orders() },
+      });
+      // What stops each one: a colleague's question they see, one they may not see (and several),
+      // one two levels down they may not see, and a colleague's dashboard.
+      const seen = await box("Holds a seen question");
+      await admin.ok(questionRoutes.create, {
+        body: { name: "Seen", collectionId: seen, query: world.orders() },
+      });
+      const onOther = {
+        ...world.orders(),
+        datasourceId: other.id,
+        source: { type: "table" as const, schema: "public", table: "orders" },
+      };
+      const hidden = await box("Holds a hidden question");
+      await admin.ok(questionRoutes.create, {
+        body: { name: "Hidden", collectionId: hidden, query: onOther },
+      });
+      const many = await box("Holds many hidden");
+      for (const name of ["One", "Two", "Three"]) {
+        await admin.ok(questionRoutes.create, {
+          body: { name, collectionId: many, query: onOther },
+        });
+      }
+      const deep = await box("Holds one deep down");
+      const inner = (
+        await analyst.ok(collectionRoutes.create, { body: { name: "Inner", parentId: deep } })
+      ).id;
+      await admin.ok(questionRoutes.create, {
+        body: { name: "Deep", collectionId: inner, query: onOther },
+      });
+      const boarded = await box("Holds a colleague's dashboard");
+      await admin.ok(dashboardRoutes.create, { body: { name: "Board", collectionId: boarded } });
+      // The analyst lists what they may see in each.
+      const items = await analyst.ok(collectionRoutes.items, { params: { id: hidden } });
+      expect(items.items).toEqual([]);
+
+      const answers = new Map<string, string[]>();
+      for (const [what, id] of [
+        ["a seen question", seen],
+        ["a hidden question", hidden],
+        ["several hidden", many],
+        ["one deep down", deep],
+        ["a colleague's dashboard", boarded],
+      ] as const) {
+        const preview = await analyst.ok(collectionRoutes.movePreview, {
+          params: { id },
+          query: { to: personal },
+        });
+        const moved = await analyst.call(collectionRoutes.move, {
+          params: { id },
+          body: { revision: await revisionOf(world.server, "collection", id), parentId: personal },
+        });
+        const told = JSON.stringify({
+          allowed: preview.allowed,
+          refusal: preview.refusal,
+          move: { status: moved.status, body: moved.body },
+        });
+        answers.set(told, [...(answers.get(told) ?? []), what]);
+      }
+      expect([...answers.values()]).toEqual([
+        [
+          "a seen question",
+          "a hidden question",
+          "several hidden",
+          "one deep down",
+          "a colleague's dashboard",
+        ],
+      ]);
+      expect(JSON.parse([...answers.keys()][0] ?? "{}")).toEqual({
+        allowed: false,
+        refusal: "Only the person who made it or an administrator can make this private.",
+        move: {
+          status: 403,
+          body: {
+            error: {
+              code: "forbidden",
+              message: "Only the person who made it or an administrator can make this private.",
+            },
+          },
+        },
+      });
+      // What they made alone goes.
+      const mine = await analyst.call(collectionRoutes.move, {
+        params: { id: theirs },
+        body: {
+          revision: await revisionOf(world.server, "collection", theirs),
+          parentId: personal,
+        },
+      });
+      expect(mine.status).toBe(200);
     } finally {
       await world.server.stop();
     }

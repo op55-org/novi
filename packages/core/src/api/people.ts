@@ -141,15 +141,27 @@ export type GroupMember = z.infer<typeof groupMemberSchema>;
 
 /**
  * What an invitation gives on the shared root collection: the level a
- * person invited has there before an administrator adds them to a group
- * (Everyone's), with the collection's name. A new installation lets
- * everyone edit it; `none` where an administrator has taken that away.
+ * person invited has there in Everyone and the groups chosen for them,
+ * with the collection's name. A new installation lets everyone edit it;
+ * `none` where an administrator has taken that away and no chosen group
+ * gives it back.
  */
 export const invitationAccessSchema = z.strictObject({
   collection: z.strictObject({ id: idSchema, name: z.string() }),
   level: contentLevelSchema,
 });
 export type InvitationAccess = z.infer<typeof invitationAccessSchema>;
+
+/**
+ * The groups an invitation is for, besides Everyone, as the form has them
+ * chosen: the query string repeats `groupIds` for each, or gives it once.
+ */
+export const invitationAccessQuerySchema = z.strictObject({
+  groupIds: z
+    .union([idSchema, z.array(idSchema).max(100)])
+    .optional()
+    .transform((ids) => (ids === undefined ? [] : typeof ids === "string" ? [ids] : ids)),
+});
 
 const memberParams = z.strictObject({ id: idSchema, userId: idSchema });
 const identityParams = z.strictObject({ id: idSchema, providerId: idSchema });
@@ -236,9 +248,10 @@ export const userRoutes = {
     method: "GET",
     path: "/api/v1/invitations/access",
     access: "admin",
+    query: invitationAccessQuerySchema,
     response: invitationAccessSchema,
     summary:
-      "What a person invited may do in the shared root collection before they are in any group: Everyone's level there, as their own access will decide it.",
+      "What a person invited into the chosen groups (`groupIds`, repeated) may do in the shared root collection: their level there in Everyone and those groups, as their own access will decide it. Refused with `invalid-request` when a chosen group does not exist.",
   }),
   invite: defineRoute({
     method: "POST",

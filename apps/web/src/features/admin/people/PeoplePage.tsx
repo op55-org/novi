@@ -252,14 +252,21 @@ function PeopleTable({ people }: { people: UserDetail[] }) {
 }
 
 /**
- * What anyone invited may do in the shared collection before any group
- * gives them more, as the server says it, with the way to change it.
- * Nothing when Everyone has no access there.
+ * What someone invited into the chosen groups may do in the shared
+ * collection, in Everyone and those groups, as the server says it, with
+ * the way to change it. Nothing when they would have no access there.
  */
-function InvitationLine() {
+function InvitationLine({ groupIds }: { groupIds: readonly string[] }) {
   // Asked afresh each time the form shows and forgotten when it goes: an
   // answer from an earlier opening may be out of date, so none is shown.
-  const query = useQuery({ ...apiQuery(userRoutes.invitationAccess), staleTime: 0, gcTime: 0 });
+  // Each answer is kept with the groups it was asked for: when the chosen
+  // groups change, the form asks again, the question nobody waits for is
+  // stopped, and nothing is said until the answer for these groups comes.
+  const query = useQuery({
+    ...apiQuery(userRoutes.invitationAccess, { query: { groupIds: [...groupIds].sort() } }),
+    staleTime: 0,
+    gcTime: 0,
+  });
   const access = query.data;
   if (!access) return null;
   const name = access.collection.name;
@@ -398,7 +405,7 @@ function InviteDialog({
           {groups.data ? (
             <GroupsField groups={groups.data.groups} chosen={chosen} onChange={setChosen} />
           ) : null}
-          <InvitationLine />
+          <InvitationLine groupIds={chosen} />
           <DialogError error={error !== null && !fieldError ? error : null} />
           <DialogFooter>
             <Button onClick={() => onOpenChange(false)} disabled={inviting}>

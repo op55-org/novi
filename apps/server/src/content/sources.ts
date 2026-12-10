@@ -1,7 +1,7 @@
-import { NoviError, querySchema, type SourceQuestion, SQL_LANGUAGE } from "@novi/core";
+import { querySchema, type SourceQuestion, SQL_LANGUAGE } from "@novi/core";
 import { and, eq, ilike, isNull, or, type SQL, sql } from "drizzle-orm";
 import { isTrashed } from "../access/actions.ts";
-import { type AccessChecker, contentAllows } from "../access/checker.ts";
+import { type AccessChecker, contentAllows, unseenSource } from "../access/checker.ts";
 import { canChangeQuery, queryAccess } from "../access/query-access.ts";
 import { cursorSeal, judgedPart, type KeyPart, likeLiteral, readKeyed } from "../db/pages.ts";
 import { byBytes, dataSources, questions } from "../db/schema.ts";
@@ -57,7 +57,8 @@ type Row = {
  * engine builds no questions (it has no dialect), and no question written
  * in a language other than the engine's SQL, which is not embedded in SQL.
  * What the person may not build on is left out in the statement, and what
- * is read is judged again, as search is.
+ * is read is judged again, as search is. A source they may not use answers
+ * as one that does not exist.
  */
 export async function questionSources(
   services: Pick<Services, "db" | "secrets" | "logger" | "engines">,
@@ -65,11 +66,13 @@ export async function questionSources(
   datasourceId: string,
   input: { q?: string | undefined; cursor?: string | undefined; limit?: number | undefined },
 ): Promise<{ questions: SourceQuestion[]; nextCursor: string | null }> {
+  // A source the subject may not use answers as one that does not exist: access first.
+  if (!(await checker.hasAnyDataAccess(datasourceId))) throw unseenSource();
   const [source] = await services.db
     .select({ id: dataSources.id, engine: dataSources.engine })
     .from(dataSources)
     .where(eq(dataSources.id, datasourceId));
-  if (!source) throw new NoviError("not-found", "There is no such data source.");
+  if (!source) throw unseenSource();
   const engine = services.engines.get(source.engine);
   if (!engine?.dialect || !engine.driver.capabilities.structured) {
     return { questions: [], nextCursor: null };
