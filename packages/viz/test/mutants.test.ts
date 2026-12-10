@@ -962,6 +962,33 @@ describe("drawings the reader once misread", () => {
   });
 });
 
+describe("a gap made to be counted", () => {
+  it("a line that hands Herceg its missing value as a row to count fails: Herceg says what Novi does not", async () => {
+    const result = fixtures.makeResult(
+      [named("team"), summed("count")],
+      [
+        ["A", 3],
+        ["B", null],
+        ["C", 6],
+      ],
+    );
+    const own = await registry.load("line");
+    expect(faultsOf(own, "line", result, {})).toEqual([]);
+    const mutant = await changed("line", (input, build) => {
+      const drawing = chart(build(input));
+      const marks = drawing.options.marks.map((mark) =>
+        specOf(mark)?.id === "line"
+          ? line(input.table, { id: "line", x: "team", y: "count" })
+          : mark,
+      );
+      return { ...drawing, options: { ...drawing.options, marks } };
+    });
+    expect(faultsOf(mutant, "line", result, {})).toContainEqual(
+      expect.stringMatching(/^Herceg says 1 rows of line with no count are not drawn/),
+    );
+  });
+});
+
 describe("clicks made to be wrong", () => {
   it("bars whose clicks stand for nothing fail: a drawn mark's click must stand for its rows", async () => {
     const mutant = await changed("bar", (input, build) => {

@@ -40,7 +40,7 @@ export const KNOWN: readonly KnownFault[] = [
   {
     name: "a row with no value of its measure is said beside the chart as in its description",
     reason:
-      "Novi draws such a row as a gap, a missing bar, or an empty cell and counts it as drawn; Herceg counts it as left out and its description and every export say \"Not drawn: 1 row missing Count.\" while the notices beside the chart say nothing. Whether such rows are counted in the issues, or Herceg is asked not to count them, is the lead's and the charts' to decide.",
+      "Novi draws such a row as a gap, a missing bar, or an empty cell and counts it as drawn; Herceg counts it as left out, and its description and every export say \"Not drawn: 1 row missing Count.\" while the notices beside the chart say nothing. A line or an area of one measure (a combo's too) makes such a row a gap Herceg does not count (`continuity.defined`); Herceg has no option that does so for bars, heatmaps, and radars (their `where` is counted the same), nor for a line of several measures, whose `defined` is the whole row's. Herceg's to add.",
     visualizations: ["line", "area", "bar", "row", "combo", "heatmap", "radar"],
     fault:
       /^Herceg says \d+ rows of \S+ with no \S+ are not drawn, and its issues say nothing of them$/,

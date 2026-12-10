@@ -7,7 +7,9 @@ import {
   type ChartMark,
   type ColumnInput,
   category,
+  col,
   derive,
+  type Expr,
   encodedCategory,
   type Format,
   line,
@@ -971,7 +973,7 @@ export function buildCartesian(
       );
     }
   }
-  const continuity =
+  const continuity: Continuity | undefined =
     timeX && settings.missing === "gap" && x.unit !== undefined
       ? { maxGap: { milliseconds: LONGEST[x.unit] * 1.5 } }
       : undefined;
@@ -1077,7 +1079,7 @@ export function buildCartesian(
         ...singleColor,
         curve,
         markers: settings.markers,
-        ...(continuity ? { continuity } : {}),
+        ...continuityOf(continuity, yField),
       }),
     );
     drawn.info.line = markInfo(data, yNames);
@@ -1106,7 +1108,13 @@ export function buildCartesian(
         curve,
         markers: settings.markers,
         ...(stack !== undefined ? { stack } : {}),
-        ...(continuity ? { continuity } : {}),
+        // A stack holds a value at every position (`stackTable`): its own
+        // missing values add nothing, and are no gap.
+        ...(stack === undefined
+          ? continuityOf(continuity, yField)
+          : continuity
+            ? { continuity }
+            : {}),
       }),
     );
     drawn.info.area = markInfo(data, yNames);
@@ -1457,7 +1465,7 @@ function drawCombo(
   measures: readonly VizColumn[],
   settings: CartesianSettings,
   colors: Readonly<Record<string, string>>,
-  continuity: { maxGap: { milliseconds: number } } | undefined,
+  continuity: Continuity | undefined,
   curve: "linear" | "monotone" | "step",
   dimensions: readonly string[],
 ): void {
@@ -1498,7 +1506,7 @@ function drawCombo(
       y: column.name,
       axis: axisOf(column),
       color: colors[column.name] ?? "",
-      ...(continuity ? { continuity } : {}),
+      ...continuityOf(continuity, column.name),
     };
     drawn.marks.push(
       display === "area"
@@ -1507,6 +1515,23 @@ function drawCombo(
     );
     drawn.info[id] = { table: data, dimensions, measures: [column.name] };
   });
+}
+
+/** Where a line or an area breaks: across periods missing, and where a value is. */
+type Continuity = { maxGap?: { milliseconds: number }; defined?: Expr<"boolean"> };
+
+/**
+ * A line's or an area's continuity, with a gap where its one measure has
+ * no value: Novi's rule, a gap and no row left out, which Herceg then
+ * neither draws nor counts (its `continuity.defined`). A mark of several
+ * measures cannot say which one a row misses: Herceg counts those.
+ */
+function continuityOf(
+  continuity: Continuity | undefined,
+  y: string | readonly string[],
+): { continuity?: Continuity } {
+  if (typeof y !== "string") return continuity ? { continuity } : {};
+  return { continuity: { ...continuity, defined: col(y).isMissing().not() } };
 }
 
 /** Whether a measure's values are far larger or smaller than another's: worth a second axis. */
