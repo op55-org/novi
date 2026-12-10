@@ -30,6 +30,7 @@ import type { Dialect } from "../dialect.ts";
 import {
   ident,
   join,
+  marked,
   numberParam,
   param,
   type RenderedSql,
@@ -119,14 +120,16 @@ export function nativeFragment(
     return valueSql(tag, value, problems);
   };
 
-  // The text, with each optional clause kept only when all its tags have values.
+  // The text, with each optional clause kept only when all its tags have values. Each piece
+  // is marked with where it came from in the text, so a place the engine names in the
+  // statement can be found in the text (`templatePlace`).
   const parts: Sql[] = [];
   let clause: Sql[] | undefined;
   let clauseComplete = true;
   for (const token of tokens) {
     switch (token.kind) {
       case "text":
-        (clause ?? parts).push(raw(token.text));
+        (clause ?? parts).push(marked(token.start, true, raw(token.text)));
         break;
       case "open":
         clause = [];
@@ -142,12 +145,12 @@ export function nativeFragment(
           clauseComplete = false;
           break;
         }
-        (clause ?? parts).push(tagSql(token));
+        (clause ?? parts).push(marked(token.start, false, tagSql(token)));
         break;
       }
       case "separator":
         // Embedded, the one statement's separator is dropped (`checkOneStatement`).
-        if (!options.nested) (clause ?? parts).push(raw(";"));
+        if (!options.nested) (clause ?? parts).push(marked(token.start, true, raw(";")));
         break;
       case "placeholder":
         break;
@@ -155,6 +158,22 @@ export function nativeFragment(
   }
   fail(problems);
   return join(parts, "");
+}
+
+/**
+ * Where an index in a rendered native statement (`renderNative`) is in the
+ * query's text, from the statement's marks: within text kept as written,
+ * the same character; within what a tag became, the tag. Undefined for a
+ * statement without marks, or an index before the first.
+ */
+export function templatePlace(marks: RenderedSql["marks"], index: number): number | undefined {
+  let found: { rendered: number; at: number; verbatim: boolean } | undefined;
+  for (const each of marks ?? []) {
+    if (each.rendered > index) break;
+    found = each;
+  }
+  if (!found) return undefined;
+  return found.verbatim ? found.at + (index - found.rendered) : found.at;
 }
 
 /** Refuses text that holds more than one statement (`extraStatement`). */

@@ -2,7 +2,7 @@ import type { NativeQuery, ParameterValues, TemplateTag } from "@novi/core";
 import { isNoviError } from "@novi/core";
 import { lex, templateTags } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { mysql, postgres, renderNative, sqlite } from "../src/index.ts";
+import { mysql, postgres, renderNative, sqlite, templatePlace } from "../src/index.ts";
 import { type Engine, openEngines } from "./engines.ts";
 import { DATASOURCE, nativeTable, relations, SCHEMAS } from "./fixtures.ts";
 
@@ -113,7 +113,7 @@ describe("renderNative", () => {
       "select * from orders o where 1 = 1 [[ and status = {{status}} ]] [[ and {{created}} ]]",
       tags,
     );
-    expect(renderNative(query, {}, postgres, options)).toEqual({
+    expect(renderNative(query, {}, postgres, options)).toMatchObject({
       text: "select * from orders o where 1 = 1  ",
       params: [],
       kinds: [],
@@ -121,6 +121,21 @@ describe("renderNative", () => {
     expect(renderNative(query, { status: "paid" }, postgres, options).text).toBe(
       "select * from orders o where 1 = 1  and status = CAST($1 AS text)  ",
     );
+  });
+
+  it("finds a place in the statement in the text it was rendered from", () => {
+    const text =
+      "select * from orders o where status = {{status}} [[ and {{created}} ]] and totl > 1";
+    const rendered = renderNative(native(text, tags), { status: "paid" }, postgres, options);
+    const at = (needle: string) => templatePlace(rendered.marks, rendered.text.indexOf(needle));
+    // Text kept as written is found character by character, past what the tags became.
+    expect(at("totl")).toBe(text.indexOf("totl"));
+    expect(at("select")).toBe(0);
+    // A place in what a tag became is the tag.
+    expect(at("$1")).toBe(text.indexOf("{{status}}"));
+    expect(at("AS text")).toBe(text.indexOf("{{status}}"));
+    // A clause left out is skipped over.
+    expect(at("and totl")).toBe(text.indexOf("and totl"));
   });
 
   it("writes a field filter's whole condition, or one always true without a value", () => {
