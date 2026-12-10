@@ -514,6 +514,39 @@ describe("a sync that stops", () => {
 });
 
 describe("questions on a copy", () => {
+  it("say to start the copy over when the copy is missing or damaged, never to check a path", async () => {
+    seed();
+    await pass();
+    const copy = published;
+    if (copy === null) throw new Error("no copy");
+    const said = async () => {
+      const connection = await open(copy);
+      try {
+        return await rows(connection, "SELECT count(*) FROM people").then(
+          () => "ran",
+          (error: unknown) => (isNoviError(error) ? `${error.code}: ${error.message}` : "failed"),
+        );
+      } finally {
+        await connection.close();
+      }
+    };
+    const whole = readFileSync(copy.file);
+    writeFileSync(copy.file, whole.subarray(0, 100));
+    expect(await said()).toMatch(
+      /^datasource-unavailable: This data source's copy is (damaged|missing or cannot be read)\. An administrator can start the copy over/,
+    );
+    writeFileSync(copy.file, Buffer.alloc(whole.length, 7));
+    expect(await said()).toMatch(
+      /^datasource-unavailable: This data source's copy is (damaged|missing)/,
+    );
+    rmSync(copy.file);
+    const missing = await said();
+    expect(missing).toMatch(
+      /^datasource-unavailable: This data source's copy is missing or cannot be read/,
+    );
+    expect(missing).not.toMatch(/path|DuckDB file/);
+  });
+
   it("read its own tables and nothing else on the server's disk", async () => {
     seed();
     await pass();

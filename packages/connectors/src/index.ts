@@ -7,7 +7,11 @@ export {
   splitList,
 } from "./context.ts";
 export { clickhouseDriver } from "./drivers/clickhouse/driver.ts";
-export { duckdbDriver } from "./drivers/duckdb/driver.ts";
+export {
+  type DuckdbDriverOptions,
+  type DuckdbOpenFailure,
+  duckdbDriver,
+} from "./drivers/duckdb/driver.ts";
 export { influxdbDriver } from "./drivers/influxdb/driver.ts";
 export { mariadbDriver } from "./drivers/mariadb/driver.ts";
 export { mysqlDriver } from "./drivers/mysql/driver.ts";

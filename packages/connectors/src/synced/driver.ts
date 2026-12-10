@@ -47,13 +47,29 @@ export interface SyncedSourceContext {
 const TEST_MS = 30_000;
 
 /**
+ * What a person reads when a copy cannot be opened: what to do about a
+ * copy, never about a file someone chose. Starting the copy over makes it
+ * again whatever became of it.
+ */
+const COPY_OPEN_WORDS = {
+  locked:
+    "Another program has this data source's copy open. Try again in a minute; if it goes on, an administrator can start the copy over on the data source's page.",
+  "not-duckdb":
+    "This data source's copy is damaged. An administrator can start the copy over on the data source's page to make it again.",
+  version:
+    "This data source's copy was written by another version of Novi's store. An administrator can start the copy over on the data source's page to make it again.",
+  other:
+    "This data source's copy is missing or cannot be read. An administrator can start the copy over on the data source's page to make it again.",
+} as const;
+
+/**
  * The engine a kind of synced source is registered as.
  *
  * @throws Error when the kind's `scope` does not follow its form (`checkScope`).
  */
 export function syncedDriver(kind: SyncedKind): Driver {
   checkScope(kind);
-  const duckdb = duckdbDriver();
+  const duckdb = duckdbDriver({ openWords: COPY_OPEN_WORDS });
   return {
     id: kind.id,
     displayName: kind.displayName,
