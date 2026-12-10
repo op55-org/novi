@@ -1354,6 +1354,32 @@ describe("charts made to be wrong when small", () => {
     ]);
   });
 
+  it("a row chart that names its goal among its values in the smallest card fails: the words meet", async () => {
+    const result = fixtures.revenueByCategory();
+    const size = SMALL[SMALL.length - 1] ?? { width: 240, height: 160 };
+    const context = { ...staticContext(), width: size.width, height: size.height };
+    const settings = { goal: 265537.5 };
+    const drawing = chart(
+      drawWith(await registry.load("row"), "row", result, settings, context).drawing,
+    );
+    expect(smallFaults("row", drawing, result, settings, size)).toEqual([]);
+    const marks = drawing.options.marks.map((mark) =>
+      specOf(mark)?.id === "goal"
+        ? rule({
+            id: "goal",
+            x: settings.goal,
+            dash: "--",
+            pick: false,
+            label: { text: "Goal", place: { attachment: "start" } },
+          })
+        : mark,
+    );
+    const named: ChartDrawing = { ...drawing, options: { ...drawing.options, marks } };
+    expect(smallFaults("row", named, result, settings, size)).toContainEqual(
+      expect.stringMatching(/is written over “Goal”$/),
+    );
+  });
+
   it("a row chart that keeps a legend of eight pairs in the smallest card fails: it takes the plot's room", async () => {
     const result = fixtures.revenueByCategoryAndStatus();
     const size = SMALL[SMALL.length - 1] ?? { width: 240, height: 160 };

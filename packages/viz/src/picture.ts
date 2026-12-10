@@ -1,5 +1,5 @@
 import { NoviError, type ResultSet } from "@novi/core";
-import { renderToSVG } from "herceg";
+import { estimateText, type MeasureText, renderToSVG } from "herceg";
 import type {
   Drawing,
   Notice,
@@ -41,7 +41,13 @@ export const PICTURE_SIZE = { width: 960, height: 540 } as const;
 export const PICTURE_SCALE = 2;
 
 /** The width in CSS pixels of `text` set at `size` pixels in a weight (400 regular, 650 bold). */
-export type MeasureText = (text: string, size: number, weight: number) => number;
+type Measure = (text: string, size: number, weight: number) => number;
+
+/** Herceg's measure of text in a CSS font, as the picture sets its text: its font at a size and weight. */
+const inPictureFont =
+  (measure: MeasureText): Measure =>
+  (text, size, weight) =>
+    measure(text, `${weight} ${size}px ${STATIC_FONT}`);
 
 /** How a picture is made. */
 export interface PictureOptions {
@@ -61,9 +67,10 @@ export interface PictureOptions {
   width?: number | undefined;
   height?: number | undefined;
   /**
-   * Measures text, so the title and the notices wrap to the picture's
-   * width: in a page, a canvas's measure in the picture's font. An
-   * estimate, generous for most fonts, where left out.
+   * Measures text in a CSS font (Herceg's `MeasureText`), so the title and
+   * the notices wrap to the picture's width and the chart lays out its
+   * own words alike: in a page, Herceg's `measurer(document)`. Herceg's
+   * estimate (`estimateText`) where left out.
    */
   measure?: MeasureText | undefined;
 }
@@ -128,7 +135,8 @@ export function drawPicture(
 ): Picture {
   const width = Math.round(options.width ?? PICTURE_SIZE.width);
   const height = Math.round(options.height ?? PICTURE_SIZE.height);
-  const measure = options.measure ?? estimateText;
+  const measureText = options.measure ?? estimateText;
+  const measure = inPictureFont(measureText);
   const context = (room: number): VizContext => ({
     timeZone: result.timeZone,
     locale: options.locale,
@@ -192,7 +200,7 @@ export function drawPicture(
     drawn.drawing.kind === "tile"
       ? { x: 0, y: top, width, height: room }
       : { x: INSET, y: top, width: width - 2 * INSET, height: room };
-  parts.push(drawingPart(drawn, result, context(room), box, colors, measure, say));
+  parts.push(drawingPart(drawn, result, context(room), box, colors, measureText, say));
   y = top + room + PAD / 2;
   for (const lines of notes) {
     for (const line of lines) {
@@ -235,15 +243,16 @@ function drawingPart(
   context: VizContext,
   box: Box,
   colors: Colors,
-  measure: MeasureText,
+  measureText: MeasureText,
   say: Translate,
 ): string {
+  const measure = inPictureFont(measureText);
   const { drawing } = drawn;
   const size = { width: box.width, height: box.height };
   if (drawing.kind === "chart") {
     // The picture's title is drawn over it, once.
     const { title: _title, ...options } = drawing.options;
-    return placed(chartToSVG({ ...drawing, options }, size), box);
+    return placed(chartToSVG({ ...drawing, options }, size, measureText), box);
   }
   if (drawing.kind === "tile") return tilePart(drawing, box, colors, measure, say);
   return placed(drawingToSVG(drawn, result, context), box);
@@ -268,7 +277,7 @@ function tilePart(
   drawing: TileDrawing,
   box: Box,
   colors: Colors,
-  measure: MeasureText,
+  measure: Measure,
   say: Translate,
 ): string {
   const { tile } = drawing;
@@ -397,7 +406,7 @@ function spoken({ tile }: TileDrawing, say: Translate): string {
 }
 
 /** The largest size, up to `most`, at which `text` fits `width` in the bold weight. */
-function fitted(text: string, width: number, most: number, measure: MeasureText): number {
+function fitted(text: string, width: number, most: number, measure: Measure): number {
   let size = Math.max(20, Math.floor(most));
   while (size > 20 && measure(text, size, 650) > width) size -= 2;
   return size;
@@ -434,7 +443,7 @@ export function wrap(
   width: number,
   size: number,
   weight: number,
-  measure: MeasureText,
+  measure: Measure,
   most = Number.POSITIVE_INFINITY,
 ): string[] {
   const fits = (line: string) => measure(line, size, weight) <= width;
@@ -473,7 +482,7 @@ function ellipsized(
   text: string,
   width: number,
   role: { size: number; weight: number },
-  measure: MeasureText,
+  measure: Measure,
 ): string {
   return measure(text, role.size, role.weight) <= width
     ? text
@@ -485,7 +494,7 @@ function withEllipsis(
   text: string,
   width: number,
   role: { size: number; weight: number },
-  measure: MeasureText,
+  measure: Measure,
 ): string {
   let kept = Array.from(text);
   const written = () => `${kept.join("").trimEnd()}…`;
@@ -493,28 +502,6 @@ function withEllipsis(
     kept = kept.slice(0, -1);
   }
   return written();
-}
-
-/**
- * Text widths estimated by character, wide enough for the picture's font
- * and the fonts it falls back to: a picture's text then fits where it is
- * placed whichever of them draws it.
- */
-export const estimateText: MeasureText = (text, size, weight) => {
-  let width = 0;
-  for (const char of text) width += charWidth(char);
-  return width * size * (weight >= 600 ? 1.08 : 1);
-};
-
-function charWidth(char: string): number {
-  if (char === " ") return 0.3;
-  if (/[iljI.,:;'!|·]/.test(char)) return 0.32;
-  if (/[ftr()[\]{}"\-–/]/.test(char)) return 0.42;
-  if (/[mwMW@%—…]/.test(char)) return 0.92;
-  if (/[A-Z]/.test(char)) return 0.7;
-  if (/[0-9$€£¥]/.test(char)) return 0.62;
-  if ((char.codePointAt(0) ?? 0) >= 0x2e80) return 1.05;
-  return 0.6;
 }
 
 /**

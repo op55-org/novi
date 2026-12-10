@@ -2429,7 +2429,7 @@ settings, by the registry alone (`drawPicture`, `Visualization`'s
 | --- | --- |
 | Size | 960 by 540 CSS pixels, a 16:9 slide's size in points, so on a whole slide its text reads at the size it has on screen; taller where its words need room. PNG at twice that (1920 by 1080). |
 | Theme | The mode on screen, in literal colors on Novi's card surface. |
-| Title | The settings' title, else the question's or card's name; the settings' description under it. Wrapped to the width, three lines at most. |
+| Title | The settings' title, else the question's or card's name; the settings' description under it. Novi's text over the drawing, as a card's or a question page's title is the page's own on screen, not Herceg's title in the chart. Wrapped to the width, three lines at most, measured as Herceg measures: in a page, the page's fonts (`measurer(document)`), and Herceg's estimate without one; the chart in it lays out its words with the same measure. |
 | Drawing | Drawn again at the room left, with no title of its own: a chart's Herceg static SVG (its legend among it), a tile written by Novi, or a self-drawn visualization's `toSVG`. |
 | Notices | Every notice the drawing says of itself (`Drawn.notices`), under it in its words, wrapped, in the quieter ink, which holds 4.5:1 on the surface in both modes. Herceg's own caption of what it left out (`omissionCaption`) is not drawn: Novi's notices say more. |
 | File | `<name>.svg` or `<name>.png`, the question's name without what file systems refuse. |

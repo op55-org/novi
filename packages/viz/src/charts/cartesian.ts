@@ -1229,7 +1229,10 @@ export function buildCartesian(
   }
 
   if (settings.goal !== null) {
-    const goal = settings.goalLabel.trim();
+    // A small drawing whose bars write their values draws the line alone:
+    // Herceg keeps a rule's label off no bar's label, and there the goal's
+    // name stands among them.
+    const goal = settings.labels && isSmall(context) ? "" : settings.goalLabel.trim();
     const along = kind === "row" ? { x: settings.goal } : { y: settings.goal };
     drawn.marks.push(
       rule({

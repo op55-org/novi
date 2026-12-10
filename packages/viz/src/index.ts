@@ -169,8 +169,6 @@ export {
   drawPicture,
   drawsAsPicture,
   escapeText,
-  estimateText,
-  type MeasureText,
   PICTURE_SCALE,
   PICTURE_SIZE,
   type Picture,

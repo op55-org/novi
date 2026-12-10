@@ -1,5 +1,5 @@
 import type { ResultSet } from "@novi/core";
-import { renderToSVG } from "herceg";
+import { estimateText, renderToSVG } from "herceg";
 import type { ChartDrawing, SettingsPanel, StoredSettings } from "../src/index.ts";
 import { fieldOf, specOf } from "./accounting.ts";
 import { beyond, type Rect, readDrawing } from "./drawn.ts";
@@ -21,8 +21,9 @@ import { keysInOrder } from "./texts.ts";
  * measure and its value (by its value alone where its colors follow it,
  * by its measure where they follow that), never the chart's own list;
  * bars colored by their own place are named by the axis. A word's extent is
- * estimated from its length and size (half its size for each character,
- * a narrow estimate), so only words that surely cover one another fail.
+ * Herceg's own estimate of it (`estimateText`), as a drawing without a page
+ * lays its words out; words that cover one another by more than two pixels
+ * each way fail.
  */
 
 /** A phone's width less the page's gutters, and the smallest dashboard card's drawing. */
@@ -220,15 +221,19 @@ function legendExtent(read: ReturnType<typeof readDrawing>, side: string): numbe
   return Math.max(...ys) - Math.min(...ys) + LEGEND_ROW + 8;
 }
 
-/** A word's extent, estimated from its length and size, about where it is written. */
+/**
+ * A word's extent, about where it is written: as wide as Herceg's own
+ * estimate makes it, which lays out a drawing without a page.
+ */
 function extentOf(writing: {
   text: string;
   x: number;
   y: number;
   anchor: string;
   size: number;
+  weight?: number | undefined;
 }): Rect {
-  const width = writing.text.length * writing.size * 0.5;
+  const width = estimateText(writing.text, `${writing.weight ?? 400} ${writing.size}px sans-serif`);
   const x0 =
     writing.anchor === "middle"
       ? writing.x - width / 2

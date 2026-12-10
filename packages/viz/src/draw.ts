@@ -1,5 +1,5 @@
 import { type Json, NoviError, type ResultSet } from "@novi/core";
-import { renderToSVG } from "herceg";
+import { type MeasureText, renderToSVG } from "herceg";
 import { columnNamed } from "./columns.ts";
 import type {
   Drawing,
@@ -327,11 +327,16 @@ function columnSettingsOf(settings: unknown): Record<string, ColumnSettings> | u
  * reports: Herceg's static rendering at a size. Only charts draw this way;
  * tables, pivots, and tiles are HTML.
  */
-export function chartToSVG(drawing: Drawing, size: { width: number; height: number }): string {
+export function chartToSVG(
+  drawing: Drawing,
+  size: { width: number; height: number },
+  measureText?: MeasureText,
+): string {
   if (drawing.kind !== "chart") {
     throw new NoviError("unsupported", `A ${drawing.kind} is drawn as a page, not as an image.`);
   }
-  return renderToSVG({ ...drawing.options, width: size.width, height: size.height });
+  const options = { ...drawing.options, width: size.width, height: size.height };
+  return measureText === undefined ? renderToSVG(options) : renderToSVG(options, { measureText });
 }
 
 /**
