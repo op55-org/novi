@@ -170,12 +170,21 @@ catalogs:
     '@aws-sdk/client-sts':
       specifier: 3.1177.0
       version: 3.1177.0
-    '@aws-sdk/credential-provider-node':
-      specifier: 3.972.99
-      version: 3.972.99
+    '@aws-sdk/credential-provider-env':
+      specifier: 3.972.87
+      version: 3.972.87
+    '@aws-sdk/credential-provider-http':
+      specifier: 3.972.90
+      version: 3.972.90
+    '@aws-sdk/credential-provider-web-identity':
+      specifier: 3.972.93
+      version: 3.972.93
     '@herceg/react':
       specifier: file:./vendor/herceg-react-0.1.0.tgz
       version: file:./vendor/herceg-react-0.1.0.tgz
+    '@smithy/credential-provider-imds':
+      specifier: 4.6.0
+      version: 4.6.0
     '@types/node':
       specifier: ^22.20.7
       version: 22.20.7
@@ -411,9 +420,15 @@ importers:
       '@aws-sdk/client-sts':
         specifier: 'catalog:'
         version: 3.1177.0
-      '@aws-sdk/credential-provider-node':
+      '@aws-sdk/credential-provider-env':
         specifier: 'catalog:'
-        version: 3.972.99
+        version: 3.972.87
+      '@aws-sdk/credential-provider-http':
+        specifier: 'catalog:'
+        version: 3.972.90
+      '@aws-sdk/credential-provider-web-identity':
+        specifier: 'catalog:'
+        version: 3.972.93
       '@clickhouse/client':
         specifier: ^1.25.0
         version: 1.25.0
@@ -426,6 +441,9 @@ importers:
       '@novi/core':
         specifier: workspace:*
         version: link:../core
+      '@smithy/credential-provider-imds':
+        specifier: 'catalog:'
+        version: 4.6.0
       mysql2:
         specifier: 'catalog:'
         version: 3.26.1(@types/node@22.20.7)

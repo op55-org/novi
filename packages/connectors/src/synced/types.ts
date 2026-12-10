@@ -194,6 +194,14 @@ export interface SyncedTable {
    * copy's name of the table it was split from.
    */
   partOf?: string | undefined;
+  /**
+   * Set by the store with `partOf`: the value (as text) of the column the
+   * table was split by that this part's rows hold, or for a value longer
+   * than 200 characters `sha256:` and its SHA-256 in hex; null for the
+   * part of rows without one. A part is known by this from one read to the
+   * next, never by its name or label.
+   */
+  partValue?: string | null | undefined;
 }
 
 /** What a pull of one table starts from. */
@@ -245,13 +253,16 @@ export interface PullBatch {
   /**
    * Columns these rows hold that the table does not have yet (an open
    * table), or one it has with another type: the store adds them, or
-   * widens the column to a type that holds both (`widerType` in
-   * `store.ts`: `integer` and `decimal` to the larger, `integer` to
-   * `number`, any other two to `text`), never narrowing it. So a pull that
-   * went on from a `resume`, knowing less than the pull before it, may
-   * give a column with a narrower type than the store holds. Rows give
-   * values in the form of the type given here or wider (`text` takes a
-   * number or a boolean as its text).
+   * widens the column to a type that holds both the values it holds and
+   * these rows' (`widerType` in `store.ts`: a decimal with the larger
+   * scale where the whole digits of both still fit 38 digits beside it,
+   * `integer` within such a decimal, `text` for any other two), never
+   * narrowing it or changing a value it holds. So a pull that went on from
+   * a `resume` may start its own reckoning of types over, knowing less
+   * than the pull before it: what the store holds stands. Rows give values
+   * in the form of the type given here or wider (`text` takes a number or
+   * a boolean as its text). At most `MAX_COLUMNS` columns in all: a batch
+   * that would take a table past it is refused before anything is added.
    */
   columns?: SyncedColumn[] | undefined;
   /** Where the pull goes on from after this batch, should it stop here. Written with the batch. */

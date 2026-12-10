@@ -1304,10 +1304,19 @@ data:
 | The folder a source spills to, where the operator turned spilling on | `duckdb_settings()` (`temp_directory`) |
 | The platform, DuckDB's version, the memory limit, the thread count, and the database's size and storage blocks | `pragma_platform()`, `version()`, `pragma_database_size()`, `pragma_metadata_info()`, `duckdb_settings()` |
 | The functions, keywords, and types DuckDB has | `duckdb_functions()`, `sql_auto_complete()`, and the like |
+| The source's own file, as bytes, blocks no table uses any more among them | `read_blob()` and `read_text()` of the path `duckdb_databases()` shows |
+| The databases open, and their files | `pragma_database_list` |
+| The memory DuckDB holds, by what holds it | `duckdb_memory()` |
+| DuckDB's user agent: its version, platform, and API | `pragma_user_agent()` |
 
-None of it is a secret, a file's contents, or another source's data:
-`query()` and `query_table()` run text made at run time, but within the
-same source and the same limits. A synced source's copy is a file named
+None of it is a secret, another file's contents, or another source's
+data: `query()` and `query_table()` run text made at run time, but within
+the same source and the same limits. A synced source's copy holds no
+bytes of a row deleted at the service once the next sync publishes, where
+every table of that sync is read whole (its working copy begins empty);
+one that pulls changes builds on the copy before, so a deleted row is
+gone from every table at the next sync and from the file's bytes by the
+one after. A synced source's copy is a file named
 by a random token (`copy-<token>.duckdb`) in a folder named by the data
 source's id under the sync folder (`NOVI_SYNC_DIR`), so its path says
 where the operator keeps the sync folder and nothing more. Native SQL is
@@ -1449,7 +1458,10 @@ asks its questions there.
   policies, limits, the cache, downloads. Its tables have no schema.
 - **The copy.** A sync writes a working copy (`work-<claim>.duckdb`),
   never a file a question reads: only files named `work-` are ever opened
-  for writing. When it has read every table it publishes the working copy
+  for writing. It begins as a copy of the published file, which a pull
+  of changes builds on, or empty with the same tables where every table
+  will be read whole (none has a mark), so nothing of the copy before is
+  in its blocks. When it has read every table it publishes the working copy
   under a new name (`copy-<token>.duckdb`, with its tables' declaration
   beside it) and, in one transaction, makes it the copy questions read and
   raises the source's metadata generation, so no result kept from the copy
@@ -1498,7 +1510,12 @@ asks its questions there.
   (`WRITER_MEMORY_MB`; 256 KiB a column for a table of more than 256
   columns, so 500 MB for the widest), spilling to the copy's folder beyond
   it. It writes row groups of 8,192 rows, since writing one holds a block
-  of each of its columns. A failure keeps the copy before. A change of
+  of each of its columns. A failure keeps the copy before. A failure the
+  next pass would meet again (a value the column cannot hold, a statement
+  of the store's own that DuckDB refuses, a split that would leave rows
+  out) ends the round: its words name the table and the column, the
+  working copy is discarded (`discardWorking`), and the next sync reads
+  the service again from the start. A change of
   scope starts the copy over; a new token does not. A copy's declaration
   this release cannot build on (damaged, or written by an older release)
   starts it over too, saying so in the last run; one a newer release wrote
@@ -1510,7 +1527,7 @@ asks its questions there.
   | --- | --- |
   | A batch | 1,000,000 values given (a column a row leaves out is none), 16,000,000 places (rows × the table's columns), and 32 MB of text |
   | A split table | 100 parts |
-  | A table | 2,000 columns |
+  | A table | 2,000 columns: a batch that would take it past them is refused before any is added |
   | Where a pull goes on from, and its mark | 64 KB, 32 levels deep, characters PostgreSQL can keep, finite numbers; a place given twice in one pull is refused, so a service cannot lead a sync in circles |
   | Names | A name SQL can use, distinct in its table ignoring case, never the store's own (`__novi`): the service's name is kept as the label where the two differ (`names.ts`) |
   | A round | A day by the application database's clock, or a pass that wrote nothing and ended no pull: it ends "Sync did not finish", its working copy is discarded, and the next sync begins again |
@@ -1532,14 +1549,42 @@ asks its questions there.
   then marks the field inactive, as for a database. A table of items of
   several shapes (`openColumns`, DynamoDB's) finds its columns in its
   rows: a batch adds the ones it brings and widens a column to a type
-  that holds both (never narrower), and a full read keeps the columns it
-  found holding a value, with the types it found them with.
+  that holds both, and a full read keeps the columns it found holding a
+  value, with the types it found them with.
+  - *Widening never changes a value* (`widerType`): whole numbers and
+    decimals become a decimal of the larger scale only where the most
+    whole digits either holds still fit beside it in 38 digits; whole
+    numbers and doubles become a double only where the whole numbers have
+    at most 15 digits, which a double holds exactly; anything else is
+    text, each value as the service wrote it. What the store holds stands:
+    a pull that goes on knowing less, or starts its reckoning over, never
+    narrows or re-scales it.
+  - *Adding columns costs in proportion to them.* A transaction keeps
+    DuckDB's catalog as it was before each `ALTER` (about 600 bytes a
+    column of the table, each time), so the store adds a batch's columns
+    16 to a transaction, with a checkpoint between, which also writes out
+    the empty values the new columns hold on rows already read. In a
+    process of its own, a batch bringing a table's 2,000 columns at once
+    peaks at about 410 MB of memory in a second, 100 a batch at 540 MB in
+    two, and at once onto 50,000 rows at 580 MB in three; Node and DuckDB
+    alone hold 170 MB (`synced-bounds.test.ts` holds these below 640 and
+    800 MB).
 - **A table of several kinds of row** can be kept as several
   (`splitBy`: one read of a DynamoDB table of customers and orders told
   apart by `type`): when its full read ends, each value of the column
   becomes a table, `<table> <value>`, with the rows of that value and only
   the columns they hold, and a part a read no longer makes is dropped. At
   most 100 parts; more fail the sync, naming the column.
+  - *A part is known by its value* (`partValue`: the value as text, a
+    hash of one longer than 200 characters, or null for rows without
+    one), never by its label: it keeps its table's name from one read to
+    the next. Labels show the value on one line, at most 60 characters,
+    `(blank)` for one empty or only spaces; the rows without a value have
+    first claim to `<table> without <column>`, and a label that meets
+    another, ignoring case, is numbered (`<table> orders (2)`).
+  - *Every row read is in a part.* Once the parts are made, the store
+    counts their rows against the rows read and fails the sync, keeping
+    the copy before, if they differ.
 - **Waiting.** Requests go through `SyncedContext.fetch`, built on the
   outbound module every request over HTTP uses
   (`packages/connectors/src/outbound.ts`): the operator's host rules on

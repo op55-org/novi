@@ -1,7 +1,15 @@
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { AssumeRoleCommand, type AssumeRoleCommandOutput, STSClient } from "@aws-sdk/client-sts";
-import { defaultProvider } from "@aws-sdk/credential-provider-node";
+import { fromEnv } from "@aws-sdk/credential-provider-env";
+import { fromHttp } from "@aws-sdk/credential-provider-http";
+import { fromTokenFile } from "@aws-sdk/credential-provider-web-identity";
 import { isNoviError, NoviError } from "@novi/core";
+import {
+  ENV_CMDS_FULL_URI,
+  ENV_CMDS_RELATIVE_URI,
+  fromContainerMetadata,
+  fromInstanceMetadata,
+} from "@smithy/credential-provider-imds";
 import { throttled } from "../../errors.ts";
 import type { ServiceResponse, SyncedContext } from "../../types.ts";
 
@@ -14,16 +22,30 @@ import type { ServiceResponse, SyncedContext } from "../../types.ts";
  *   role to assume) are given a request handler over `context.fetch`, so
  *   the operator's host rules, the address checked once, the bounds on
  *   size and time, and the service's waits hold for the SDK as for any
- *   kind. The SDK's own handler is never used. Only the SDK's credential
- *   chain, chosen in the form as "this server's AWS role" and allowed by
- *   the operator, reaches the server's own metadata service, as it must.
- * - **Nothing from the server's environment but by that choice.** The
+ *   kind. The SDK's own handler is never used for them.
+ * - **The server's own credentials, only as the operator allows.** Chosen
+ *   in the form as "this server's AWS role" and allowed by
+ *   `NOVI_SYNC_SERVER_CREDENTIALS`, they are found by the SDK's own
+ *   providers, outside Novi's host rules (`serverCredentials`): keys in the
+ *   environment, a web identity token (which the SDK exchanges at STS
+ *   itself), the container credentials address, and the instance metadata
+ *   service. No profile is used for them, so no `credential_process`
+ *   program runs and no SSO session or profile role is used; the metadata
+ *   provider alone reads the profile, for its own address and version.
+ *   With the server's role, the endpoint is DynamoDB's own
+ *   (`isDynamoEndpoint`): the role's signed requests and session token go
+ *   nowhere else.
+ * - **Nothing from the server's environment changes a request.** The
  *   region, the endpoint, the credentials, retries, and every setting the
- *   SDK would otherwise read from the environment or `~/.aws` that could
- *   send a request elsewhere (endpoint discovery, FIPS and dual-stack
- *   endpoints, account endpoints, `AWS_ENDPOINT_URL`) are given
- *   explicitly. With an access key chosen, the SDK has that key and
- *   nothing else: an empty one is refused, never filled from elsewhere.
+ *   clients would otherwise load from the environment or a profile
+ *   (`FIXED`, and each client's own: endpoint discovery, account
+ *   endpoints, sigv4a's regions) are given, and what the SDK adds to a
+ *   request from the environment is taken out (`steady`). With an access
+ *   key, no file of `~/.aws` is opened. With an access key chosen, the SDK
+ *   has that key and nothing else: an empty one is refused, never filled
+ *   from elsewhere. `dynamodb-environment.test.ts` holds this: requests
+ *   under an environment and profiles set against every one of these are
+ *   the same as under none.
  * - **One retry, the shared fetch's.** The SDK sends each request once
  *   (`maxAttempts: 1`); the shared fetch waits and sends again on a `429`
  *   or `503`, and on DynamoDB's own refusals for throughput and its
@@ -45,19 +67,55 @@ export interface AwsPlace {
   signIn: SignIn;
 }
 
-/** An AWS region's name, as AWS writes them (`eu-west-1`, `us-gov-west-1`). */
-export const REGION = /^[a-z]{2}(-[a-z]+)+-\d{1,2}$/;
+/** An AWS region's name, as AWS writes them (`eu-west-1`, `us-gov-west-1`, `eusc-de-east-1`). */
+export const REGION = /^[a-z]{2,4}(-[a-z]+)+-\d{1,2}$/;
 
 /** An IAM role's ARN, in any of AWS's partitions. */
 export const ROLE_ARN = /^arn:aws(-[a-z]+)*:iam::\d{12}:role\/[\w+=,.@/-]{1,512}$/;
 
-/** The domain AWS's endpoints of a region are under. */
-const domainOf = (region: string) =>
-  region.startsWith("cn-") ? "amazonaws.com.cn" : "amazonaws.com";
+/**
+ * The partitions whose endpoints Novi knows, with the regions of each as
+ * the SDK's partition table writes them (`@aws-sdk/core`, `partitions`):
+ * AWS's commercial regions and GovCloud under `amazonaws.com`, China's
+ * under `amazonaws.com.cn`. Others (the ISO partitions, the European
+ * Sovereign Cloud) are reached by an endpoint the administrator sets.
+ */
+const PARTITIONS: readonly { regions: RegExp; domain: string }[] = [
+  { regions: /^(us|eu|ap|sa|ca|me|af|il|mx)-\w+-\d+$/, domain: "amazonaws.com" },
+  { regions: /^us-gov-\w+-\d+$/, domain: "amazonaws.com" },
+  { regions: /^cn-\w+-\d+$/, domain: "amazonaws.com.cn" },
+];
 
-/** DynamoDB's address in a region. */
-export const regionEndpoint = (region: string) =>
-  new URL(`https://dynamodb.${region}.${domainOf(region)}`);
+/** The domain AWS's endpoints of a region are under; null for a partition Novi does not know. */
+export const domainOf = (region: string): string | null =>
+  PARTITIONS.find((partition) => partition.regions.test(region))?.domain ?? null;
+
+/** DynamoDB's address in a region; null for a partition Novi does not know. */
+export function regionEndpoint(region: string): URL | null {
+  const domain = domainOf(region);
+  return domain === null ? null : new URL(`https://dynamodb.${region}.${domain}`);
+}
+
+/**
+ * Whether `url` is DynamoDB's own address in `region`, in a form AWS
+ * documents: the region's endpoint and its FIPS one, an account's
+ * (`<account>.ddb.<region>`), from the SDK's endpoint rules, or a VPC
+ * endpoint's, regional or zonal (`vpce-….dynamodb.<region>.vpce`), from
+ * "AWS PrivateLink for DynamoDB"; under the region's own domain, over
+ * https on its own port. The URL parser has written the host in lower
+ * case; a trailing dot, a port, or an address in digits is no match.
+ */
+export function isDynamoEndpoint(url: URL, region: string): boolean {
+  const domain = domainOf(region);
+  if (domain === null || url.protocol !== "https:" || url.port !== "") return false;
+  const host = url.hostname;
+  const vpc = `.dynamodb.${region}.vpce.${domain}`;
+  if (host.endsWith(vpc)) return /^vpce-[a-z0-9]+(-[a-z0-9]+)*$/.test(host.slice(0, -vpc.length));
+  const regional = `.${region}.${domain}`;
+  if (!host.endsWith(regional)) return false;
+  const first = host.slice(0, -regional.length);
+  return first === "dynamodb" || first === "dynamodb-fips" || /^\d{12}\.ddb$/.test(first);
+}
 
 /** The longest a Scan's answer may be: a page is at most 1 MB of items, larger as JSON. */
 export const SCAN_ANSWER_BYTES = 16 * 1024 * 1024;
@@ -197,14 +255,52 @@ interface Credentials {
 /** What the SDK calls to sign a request: credentials, as often as it needs them. */
 type CredentialSource = () => Promise<Credentials>;
 
-/** The SDK's settings every client of a source shares: nothing left to the environment. */
+/**
+ * The SDK's settings every client of a source shares: each one the
+ * clients would otherwise load from the environment or a profile, given.
+ * They are the `loadConfig` calls of `getRuntimeConfig` in
+ * `@aws-sdk/client-dynamodb` and `@aws-sdk/client-sts`, of the signer
+ * (`resolveAwsSdkSigV4Config`, `@aws-sdk/core`), and of the endpoint
+ * resolver (`getEndpointFromConfig`, `@smithy/core`); a client's own are
+ * given where it is made.
+ */
 const FIXED = {
   maxAttempts: 1,
-  retryMode: "standard",
-  defaultsMode: "standard",
+  retryMode: "standard" as const,
+  defaultsMode: "standard" as const,
   useFipsEndpoint: false,
   useDualstackEndpoint: false,
-} as const;
+  // SigV4 alone: `sigv4a` from a profile would sign STS's requests for no region.
+  authSchemePreference: ["sigv4"],
+  // Not an application id of the server's (`sdk_ua_app_id`, `AWS_SDK_UA_APP_ID`).
+  userAgentAppId: "novi",
+  // Never an endpoint from `AWS_ENDPOINT_URL*` or a profile's `services`, whatever is given.
+  ignoreConfiguredEndpointUrls: true,
+  // The SDK's own default: a signature's time follows the service's clock after a skew.
+  disableClockSkewCorrection: false,
+};
+
+/** A client of the SDK's, as far as `steady` changes it. */
+interface SdkClient {
+  config: { defaultUserAgentProvider: () => Promise<[string, string?][]> };
+  middlewareStack: { remove(name: string): boolean };
+}
+
+/**
+ * Takes out of a client what it would add to each request from the
+ * server's environment rather than its settings: the user agent's
+ * `exec-env/` part (`AWS_EXECUTION_ENV`), and the trace headers of a
+ * Lambda function (`_X_AMZN_TRACE_ID` with `AWS_LAMBDA_FUNCTION_NAME`, and
+ * an invocation's `traceparent`), which the SDK's `recursionDetectionMiddleware`
+ * adds.
+ */
+function steady<Client extends SdkClient>(client: Client): Client {
+  client.middlewareStack.remove("recursionDetectionMiddleware");
+  const given = client.config.defaultUserAgentProvider;
+  client.config.defaultUserAgentProvider = async () =>
+    (await given()).filter(([name]) => !name.startsWith("exec-env/"));
+  return client;
+}
 
 /** A credential chain that refuses: the SDK never falls back to the server's own. */
 const noFallback = () => async (): Promise<Credentials> => {
@@ -216,6 +312,75 @@ const noFallback = () => async (): Promise<Credentials> => {
 
 /** How long before credentials expire Novi asks for new ones, in milliseconds. */
 const REFRESH_EARLY_MS = 5 * 60_000;
+
+/**
+ * The server's own credentials, as the SDK's default chain finds them less
+ * its profiles: keys in the environment (`AWS_ACCESS_KEY_ID`), a web
+ * identity token (`AWS_WEB_IDENTITY_TOKEN_FILE` and `AWS_ROLE_ARN`: a pod's
+ * or a task's role), the container credentials address (ECS, EKS Pod
+ * Identity), then the instance metadata service, unless
+ * `AWS_EC2_METADATA_DISABLED`. No profile of `~/.aws` is used for them, so
+ * no `credential_process` program runs and no SSO session or profile role
+ * is used. Each provider reaches what it reaches itself, outside Novi's
+ * host rules, as the operator's environment says: the web identity's STS
+ * by the SDK's own client, the container's address, the metadata service
+ * at its address (which `AWS_EC2_METADATA_SERVICE_ENDPOINT`, or the
+ * profile's `ec2_metadata_service_endpoint`, may move).
+ */
+async function serverCredentials(): Promise<Credentials> {
+  const container =
+    process.env[ENV_CMDS_RELATIVE_URI] !== undefined ||
+    process.env[ENV_CMDS_FULL_URI] !== undefined;
+  const imdsDisabled =
+    process.env.AWS_EC2_METADATA_DISABLED !== undefined &&
+    process.env.AWS_EC2_METADATA_DISABLED !== "false";
+  const providers: { from: string; get: () => Promise<Credentials> }[] = [
+    { from: "its environment", get: () => fromEnv()() },
+    { from: "its web identity token", get: () => fromTokenFile()() },
+    ...(container
+      ? [
+          { from: "its container's credentials address", get: () => fromHttp()() },
+          { from: "its container's credentials address", get: () => fromContainerMetadata()() },
+        ]
+      : imdsDisabled
+        ? []
+        : [{ from: "the instance metadata service", get: () => fromInstanceMetadata()() }]),
+  ];
+  for (const provider of providers) {
+    try {
+      return await provider.get();
+    } catch (error) {
+      // As the SDK's chain: a provider that found nothing of its kind says the next may try;
+      // one that found its kind and failed ends the search, in its own words.
+      if ((error as { tryNextLink?: unknown } | null)?.tryNextLink !== true) {
+        throw new NoviError(
+          "datasource-unavailable",
+          `Novi's server could not get its AWS credentials from ${provider.from} (${firstLine(error)}). Check the server's role, or sign in with an access key.`,
+        );
+      }
+    }
+  }
+  throw new NoviError(
+    "datasource-unavailable",
+    "Novi's server found no AWS credentials of its own: no instance or task role, web identity, or credentials in its environment. Sign in with an access key, or give the server a role.",
+  );
+}
+
+/** An error's first line, on one line and at most 200 characters: words for an administrator. */
+function firstLine(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error);
+  const line = (text.split("\n")[0] ?? "").replace(/[\p{Cc}\s]+/gu, " ").trim();
+  return line.length > 200 ? `${line.slice(0, 199)}…` : line || "no reason given";
+}
+
+/** The refusal of the server's own role where the operator has not allowed it, on the sign-in field. */
+export function serverRoleRefused(): NoviError {
+  return new NoviError(
+    "invalid-request",
+    "This server's operator has not let data sources sign in with the server's own AWS role (NOVI_SYNC_SERVER_CREDENTIALS). Sign in with an access key.",
+    { details: { field: "signIn" } },
+  );
+}
 
 /**
  * The credentials a source signs with: the form's access key, or the
@@ -237,35 +402,23 @@ export function credentialsFor(
     };
     return async () => credentials;
   }
-  if (context.serverCredentials !== true) {
-    throw new NoviError(
-      "invalid-request",
-      "This server's operator has not let data sources sign in with the server's own AWS role (NOVI_SYNC_SERVER_CREDENTIALS). Sign in with an access key.",
-      { details: { field: "signIn" } },
-    );
-  }
-  const chain = defaultProvider();
-  const own: CredentialSource = async () => {
-    try {
-      return await chain();
-    } catch (error) {
-      if (isNoviError(error)) throw error;
-      throw new NoviError(
-        "datasource-unavailable",
-        "Novi's server found no AWS credentials of its own: no instance or task role, web identity, or credentials in its environment. Sign in with an access key, or give the server a role.",
-      );
-    }
-  };
+  if (context.serverCredentials !== true) throw serverRoleRefused();
+  const own: CredentialSource = serverCredentials;
   const roleArn = signIn.roleArn;
   if (roleArn === null) return own;
-  const sts = new STSClient({
-    ...FIXED,
-    region: place.region,
-    endpoint: options.stsEndpoint ?? `https://sts.${place.region}.${domainOf(place.region)}`,
-    credentials: own,
-    credentialDefaultProvider: noFallback,
-    requestHandler: serviceHandler(context, signal, { maxBytes: ANSWER_BYTES }),
-  });
+  const sts = steady(
+    new STSClient({
+      ...FIXED,
+      region: place.region,
+      sigv4aSigningRegionSet: [place.region],
+      endpoint:
+        options.stsEndpoint ??
+        `https://sts.${place.region}.${domainOf(place.region) ?? "amazonaws.com"}`,
+      credentials: own,
+      credentialDefaultProvider: noFallback,
+      requestHandler: serviceHandler(context, signal, { maxBytes: ANSWER_BYTES }),
+    }),
+  );
   let held: Credentials | null = null;
   return async () => {
     if (held !== null && (held.expiration?.getTime() ?? 0) - REFRESH_EARLY_MS > now()) return held;
@@ -312,18 +465,28 @@ export function dynamoClient(
   credentials: CredentialSource,
   maxBytes: number,
 ): DynamoDBClient {
-  return new DynamoDBClient({
-    ...FIXED,
-    region: place.region,
-    // Always given, so neither AWS_ENDPOINT_URL nor ~/.aws/config can name another.
-    endpoint: place.endpoint.href.replace(/\/$/, ""),
-    accountIdEndpointMode: "disabled",
-    endpointDiscoveryEnabled: false,
-    credentials,
-    credentialDefaultProvider: noFallback,
-    requestHandler: serviceHandler(context, signal, { maxBytes, waitFor: dynamoWaitFor }),
-  });
+  return steady(
+    new DynamoDBClient({
+      ...FIXED,
+      region: place.region,
+      // Always given, so neither AWS_ENDPOINT_URL nor ~/.aws/config can name another.
+      endpoint: place.endpoint.href.replace(/\/$/, ""),
+      accountIdEndpointMode: "disabled",
+      endpointDiscoveryEnabled: false,
+      endpointDiscoveryEnabledProvider: async () => false,
+      credentials,
+      credentialDefaultProvider: noFallback,
+      requestHandler: serviceHandler(context, signal, { maxBytes, waitFor: dynamoWaitFor }),
+    }),
+  );
 }
+
+/**
+ * An AWS error's name as AWS writes them (`ValidationException`,
+ * `com.amazonaws.dynamodb.v20120810#ResourceNotFoundException` cut to its
+ * last part by the SDK): a letter, then up to 63 letters and digits.
+ */
+const AWS_ERROR_NAME = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
 
 /** What a request was doing, for the words of its failure. */
 export interface Doing {
@@ -396,9 +559,11 @@ export function awsError(error: unknown, doing: Doing): Error {
         `STS is not turned on in ${doing.region} for the account. Turn it on, or choose another region.`,
       );
   }
-  if (name !== "" && status !== undefined) {
+  if (status !== undefined) {
+    // The name is the service's own text: kept only in the form an AWS error's name takes.
+    const named = AWS_ERROR_NAME.test(name) ? `${name}, ` : "";
     return unavailable(
-      `DynamoDB refused Novi's request${table === "" ? "" : ` for${table}`} (${name}, ${status}).`,
+      `DynamoDB refused Novi's request${table === "" ? "" : ` for${table}`} (${named}${status}).`,
     );
   }
   return unavailable(
