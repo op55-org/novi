@@ -193,6 +193,65 @@ describe("InfluxDB statements", () => {
     );
   });
 
+  it("write a zone's name from Node's own list, never the text supplied, or refuse it", () => {
+    const listed = new Set([...Intl.supportedValuesOf("timeZone"), "UTC"]);
+    const hostile = [
+      "America/New_York') --",
+      'America/New_York")',
+      "Europe/../../etc/passwd",
+      "a'b",
+      "UTC'",
+      "America/New_York\u0000",
+      "+05:30",
+      "-0800",
+      "",
+      " ",
+      "$1",
+      "\\",
+      "Etc/GMT+5'; DROP TABLE cpu; --",
+      `${"A".repeat(200)}/B`,
+    ];
+    const aliases = ["US/Eastern", "america/new_york", "Etc/UTC", "utc", "Asia/Kolkata", "GMT"];
+    const written = (zone: string): string[] | "refused" => {
+      try {
+        const resolved = resolve(byMonth, metadata);
+        const { request } = compile(resolved, influxdb, { reportTimeZone: zone, weekStart: 0 });
+        return [...request.text.matchAll(/'Timestamp\(ms, "([^"]*)"\)'/g)].map(
+          (m) => m[1] as string,
+        );
+      } catch (error) {
+        if (isNoviError(error)) return "refused";
+        throw error;
+      }
+    };
+    for (const zone of [...listed, ...aliases, ...hostile]) {
+      const names = written(zone);
+      const resolved = (() => {
+        try {
+          return new Intl.DateTimeFormat("en-US", { timeZone: zone }).resolvedOptions().timeZone;
+        } catch {
+          return undefined;
+        }
+      })();
+      if (names === "refused") {
+        expect({ zone, refused: true }).toEqual({ zone, refused: !listed.has(resolved ?? "") });
+        continue;
+      }
+      // Every name written is one of the list's: UTC, which instants are
+      // marked as before they are read on a clock, and the zone resolved.
+      expect({ zone, unlisted: names.filter((name) => !listed.has(name)) }).toEqual({
+        zone,
+        unlisted: [],
+      });
+      expect({ zone, names: [...new Set(names)].filter((name) => name !== "UTC") }).toEqual({
+        zone,
+        names: resolved === "UTC" ? [] : [resolved],
+      });
+    }
+    for (const zone of hostile)
+      expect({ zone, refused: written(zone) }).toEqual({ zone, refused: "refused" });
+  });
+
   it("find DataFusion's placeholders and quoted names in native text", () => {
     const { tokens } = lex(
       `select "a""{{x}}", $1, $name from t where z = {{z}} -- {{comment}}`,

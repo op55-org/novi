@@ -99,34 +99,43 @@ const finite = (value: Sql): Sql =>
   sql`(CASE WHEN abs(${value}) <= ${raw(DOUBLE_MAX)} THEN ${value} + 0.0 END)`;
 
 /**
- * The type of a timestamp of milliseconds in a zone, as SQL text. The type
- * `arrow_cast` takes must be a literal, never a parameter, so the zone's
- * name is written into the statement: only one Node knows as a zone, of
- * letters, digits, `/`, `_`, `+`, and `-`, so it can hold no quote and
- * cannot end the literal or the name inside it.
+ * The zones a statement may name, by the name Node resolves each to: its
+ * own list (`Intl.supportedValuesOf`), and UTC. A zone's name is written
+ * into a statement as a word Novi holds, as `date_trunc`'s unit is, never
+ * as the text that was supplied.
  */
-function zoneType(name: string): Sql {
-  if (!/^[A-Za-z][A-Za-z0-9_+/-]{0,63}$/.test(name) || !knownZone(name)) {
-    throw new NoviError("invalid-query", `"${name}" is not a time zone InfluxDB can use.`);
+let zoneNames: ReadonlyMap<string, string> | undefined;
+
+/** The name of the zone `name` stands for, from `zoneNames`, or undefined where Node knows none. */
+function listedZone(name: string): string | undefined {
+  zoneNames ??= new Map([...Intl.supportedValuesOf("timeZone"), "UTC"].map((zone) => [zone, zone]));
+  let resolved: string;
+  try {
+    resolved = new Intl.DateTimeFormat("en-US", { timeZone: name }).resolvedOptions().timeZone;
+  } catch {
+    return undefined;
   }
-  return raw(`'Timestamp(ms, "${name}")'`);
+  return zoneNames.get(resolved);
 }
 
-const zones = new Map<string, boolean>();
-
-/** Whether Node knows `name` as a zone. */
-function knownZone(name: string): boolean {
-  let known = zones.get(name);
-  if (known === undefined) {
-    try {
-      new Intl.DateTimeFormat("en-US", { timeZone: name });
-      known = true;
-    } catch {
-      known = false;
-    }
-    zones.set(name, known);
+/**
+ * The type of a timestamp of milliseconds in a zone, as SQL text. The type
+ * `arrow_cast` takes must be a literal, never a parameter (nor does
+ * `AT TIME ZONE` or `from_unixtime` take one), so the zone's name is
+ * written into the statement: the name from Node's list that `name`
+ * resolves to (`listedZone`), checked again to be of letters, digits, `/`,
+ * `_`, `+`, and `-`, so it can hold no quote and cannot end the literal or
+ * the name inside it.
+ */
+function zoneType(name: string): Sql {
+  const listed = listedZone(name);
+  if (listed === undefined || !/^[A-Za-z][A-Za-z0-9_+/-]{0,63}$/.test(listed)) {
+    throw new NoviError(
+      "invalid-query",
+      "That is not a time zone InfluxDB can use. Choose another.",
+    );
   }
-  return known;
+  return raw(`'Timestamp(ms, "${listed}")'`);
 }
 
 /** The type of every time Novi computes: a timestamp of milliseconds, without a zone. */

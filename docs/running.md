@@ -719,9 +719,10 @@ are. A tag inside a string or a regular expression (`=~ /…/`) is text.
 **Values and zones.** Every value travels apart from the statement, as a
 parameter. A time zone cannot be one in InfluxDB's SQL (it is named in
 the type `arrow_cast` converts to, which is a literal), so a zone's name
-is written into the statement,
-after it is checked to be one Node knows and to hold nothing but letters,
-digits, `/`, `_`, `+`, and `-`.
+is written into the statement: the name from Node's own list of zones
+that it resolves to (`US/Eastern` is written `America/New_York`), never
+the text supplied, holding nothing but letters, digits, `/`, `_`, `+`,
+and `-`.
 
 **Checking Novi against a server.** The tests start InfluxDB 3 Core from
 `tmp/engines/influxdb3/influxdb3` of the main checkout, or from the path
