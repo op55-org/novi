@@ -181,7 +181,7 @@ describe("setting a password", () => {
     const reset = await resetLink(invited.user.id);
     const iris = server.client();
     await iris.ok(authRoutes.completeLink, {
-      body: { token: tokenOf(invited.invitation.url), password: "irises bloom" },
+      body: { token: tokenOf(invited.invitation?.url ?? ""), password: "irises bloom" },
     });
     await iris.fails(authRoutes.inspectLink, { body: { token: reset } }, "not-found");
 
@@ -200,7 +200,11 @@ describe("setting a password", () => {
     });
     await server
       .client()
-      .fails(authRoutes.inspectLink, { body: { token: tokenOf(jo.invitation.url) } }, "not-found");
+      .fails(
+        authRoutes.inspectLink,
+        { body: { token: tokenOf(jo.invitation?.url ?? "") } },
+        "not-found",
+      );
   });
 });
 

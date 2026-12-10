@@ -6,6 +6,7 @@ that prove it works.
 
 - [Adding a chart type](#adding-a-chart-type)
 - [Adding a data source engine](#adding-a-data-source-engine)
+- [Adding a sign-in provider](#adding-a-sign-in-provider)
 
 ## Adding a chart type
 
@@ -1037,3 +1038,82 @@ it shares with one that runs (MySQL, through MariaDB's), or on stand-ins
   version and ports, each setting of its form with its default and
   meaning, the exact statements that make an account that can only read,
   what the account's settings must allow, and how to store times in it.
+
+## Adding a sign-in provider
+
+A kind of sign-in provider that sends the browser away and back (SAML,
+another protocol) is a **redirect provider**: a settings form and four
+operations. The routes, the transactions, who gets in, groups and
+attributes, trials, requiring single sign-on, and every screen are shared
+and know a kind from the registry alone; nothing outside the kind's own
+folder names it. Read [Sign-in](architecture.md#sign-in) first.
+
+### The files to write
+
+| File | Holds |
+| --- | --- |
+| `apps/server/src/identity/<kind>/provider.ts` | The `RedirectProvider`: `type`, `displayName`, `form`, and its four operations. |
+| `apps/server/src/identity/<kind>/...` | Whatever the protocol needs: parsing, signatures, classifying failures. |
+| `apps/server/test/<kind>-*.test.ts` | Its tests, against a provider of its own in `test/support/` (see [Tests](#tests-1)). |
+| `apps/server/src/identity/builtin.ts` | One entry in `builtinSignInProviders()`. |
+
+Then `pnpm fixtures` writes its form into the web app's test fixture
+(`apps/web/test/admin/sign-in-kinds.json`), and the admin screens offer it.
+
+### The contract
+
+`RedirectProvider` (`identity/providers.ts`):
+
+| Member | Does |
+| --- | --- |
+| `type` | The kind's id, stored on each provider an administrator adds; also the first callback address's name (`/auth/<type>/callback`). Lowercase letters, digits, and `-`. |
+| `displayName` | The kind's name on the admin screens. |
+| `form` | A `FormSpec` (`core`'s `form.ts`), drawn by the admin screen as a data source's form is. Secrets are `secret` controls: sealed, never sent back, kept when left out. Rarely changed settings are `advanced`. |
+| `normalize(services, value, secrets)` | The value as it is kept, checked and tidied; throws a `NoviError` (`invalid-request`, `details.field` naming the control) in words that say what to enter. |
+| `check(services, settings)` | Reads what the provider publishes about itself; answers `{ ok: true }` or `{ ok: false, problem }` in words for an administrator: not reachable, refused by the host rules and what to set, not this kind of provider, no keys. |
+| `begin(services, provider, attempt)` | Where to send the browser, given the attempt's `state`, `nonce`, PKCE `verifier`, and `redirectUri`. The server keeps all of them in the attempt's transaction. |
+| `complete(services, provider, attempt)` | Checks what came back to the callback (`attempt.callbackUrl`) against the attempt, and returns an `ExternalIdentity`: the subject, the address and whether the provider says it is verified, a name, and every claim. Throws `SignInError` with a failure kind and, for trials, a problem. |
+
+What every kind must hold to:
+
+- **Every request through `createOutbound`** (`identity/outbound.ts`), so
+  it meets the operator's host rules, goes to the address they checked,
+  has a time and a size limit, and follows no redirect.
+- **Nothing the provider sent leaves `complete`** except the identity:
+  not in an error's message, a log line, or storage. Failures are
+  `SignInError`s named by `SIGN_IN_FAILURES` and `TRIAL_PROBLEMS`; add to
+  those lists (in `core`) only for a failure no existing name covers.
+- **The subject is stable and the provider's own**: the same person
+  always has the same one, and it is never an address.
+- **A provider whose answer is not proved is refused**: signatures checked
+  against keys the provider publishes, the answer bound to the attempt
+  (its state or relay state, its nonce or request id), its audience this
+  client, its time window held.
+- **Settings are checked where they are entered** (`normalize`) and again
+  where they are used; an address is `https` unless it is a loopback
+  address the operator allows over `http`.
+
+A kind that signs in from a form (LDAP) is a `CredentialsProvider`, and
+one that reads each request (a trusted proxy header) a
+`PerRequestProvider`; their routes are planned.
+
+### Tests
+
+- A provider of the protocol's own in `test/support/`, as strict as a real
+  one, that can be made to misbehave in each way the kind must refuse (see
+  `test/support/oidc-provider.ts`).
+- The shared suites run a kind through the routes: `sso-flow.test.ts`
+  (each attack and failure refused, with the right words, leaving nothing
+  behind), `sso-admission.test.ts` (who gets in), and `sso-admin.test.ts`
+  (checks, trials, requiring, access, and what reaches logs). Copy what
+  they do for the new kind with its own provider.
+- Nothing it is sent appears in logs, audit events, or answers: the leak
+  test in `sso-admin.test.ts` shows how to look.
+
+### What to document
+
+- `docs/architecture.md`: its name where [Sign-in](architecture.md#sign-in)
+  lists the kinds, and what it checks of an answer.
+- `docs/running.md`: under [Single sign-on](running.md#single-sign-on),
+  each setting of its form, what to register at the provider, and where
+  common providers put groups.

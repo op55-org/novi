@@ -126,3 +126,49 @@ export async function bumpCounter(
     .returning({ key: settings.key });
   return updated.length > 0;
 }
+
+// ---------------------------------------------------------------------------
+// Sign-in
+// ---------------------------------------------------------------------------
+
+/** Whether single sign-on is required: `true` stops passwords and their links for everyone. */
+const SIGN_IN_REQUIRED = "sign-in-required";
+
+/** Bumped each time an administrator changes the sign-in settings. */
+export const SIGN_IN_SETTINGS_REVISION = "sign-in-settings-revision";
+
+/** Whether single sign-on is required; false on an installation that never said. */
+export async function readSignInRequired(executor: Executor): Promise<boolean> {
+  const [row] = await executor.select().from(settings).where(eq(settings.key, SIGN_IN_REQUIRED));
+  return row?.value === true;
+}
+
+/**
+ * Requires single sign-on, or stops, naming the revision the settings were
+ * read at. Refused with `conflict` when someone changed them since. The
+ * caller decides first whether the change is allowed.
+ */
+export async function writeSignInRequired(
+  executor: Executor,
+  input: { revision: number; required: boolean },
+  by: { userId: string; at: Date },
+): Promise<void> {
+  if (!(await bumpCounter(executor, SIGN_IN_SETTINGS_REVISION, input.revision, by.at))) {
+    throw new NoviError(
+      "conflict",
+      "Someone changed the sign-in settings while you were looking. Reload them and try again.",
+    );
+  }
+  await executor
+    .insert(settings)
+    .values({
+      key: SIGN_IN_REQUIRED,
+      value: input.required,
+      updatedAt: by.at,
+      updatedBy: by.userId,
+    })
+    .onConflictDoUpdate({
+      target: settings.key,
+      set: { value: input.required, updatedAt: by.at, updatedBy: by.userId },
+    });
+}

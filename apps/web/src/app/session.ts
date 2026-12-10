@@ -59,8 +59,21 @@ export interface SessionOptions {
    * a tab restored after someone else signed in).
    */
   claim: (person: string) => void;
+  /**
+   * The session ended without the person's asking, and the pages have put
+   * their unsaved work in the store: it waits for their next sign-in, which
+   * the sign-in page says. `work` is whether a page held unsaved work.
+   */
+  wait: (work: boolean) => void;
   tabs: TabChannel;
 }
+
+/**
+ * Puts a page's unsaved work in the tab's store as the session ends without
+ * the person's asking; true when the page held unsaved work, which then
+ * waits for their next sign-in.
+ */
+export type Keeper = () => boolean | undefined;
 
 /** A change of session, and where the page starts after it. */
 interface Change {
@@ -99,7 +112,7 @@ export class Session {
   /** Raised by each change; a change that another followed gives way to it. */
   #changes = 0;
   /** What puts each page's unsaved work in the store when the session ends unasked. */
-  readonly #keepers = new Set<() => void>();
+  readonly #keepers = new Set<Keeper>();
   #unwatch: () => void;
   readonly #unlisten: () => void;
 
@@ -168,7 +181,7 @@ export class Session {
    * session ends without the person's asking, while the page is still
    * drawn; until the returned function is called.
    */
-  keepOnEnd(keeper: () => void): () => void {
+  keepOnEnd(keeper: Keeper): () => void {
     this.#keepers.add(keeper);
     return () => {
       this.#keepers.delete(keeper);
@@ -218,13 +231,15 @@ export class Session {
   async #change(change: Change): Promise<void> {
     const number = ++this.#changes;
     if (change.unasked && !this.#view.leaving) {
+      let work = false;
       for (const keeper of [...this.#keepers]) {
         try {
-          keeper();
+          if (keeper() === true) work = true;
         } catch {
           // A page that cannot keep its work does not stop the others, or the change.
         }
       }
+      this.#options.wait(work);
     }
     if (!this.#view.leaving) this.#set({ ...this.#view, leaving: true });
     await this.#gone();
@@ -327,12 +342,12 @@ export class Session {
 }
 
 /**
- * For a page that holds unsaved work outside the tab's store (a dashboard
- * being edited): `keep` puts it there when the session ends without the
- * person's asking, so their next sign-in brings it back. It is called
- * with the page as it is then.
+ * For a page that holds unsaved work, kept in the tab's store or outside it
+ * (a dashboard being edited): `keep` puts it there when the session ends
+ * without the person's asking, so their next sign-in brings it back, and
+ * says whether there was any. It is called with the page as it is then.
  */
-export function useKeepOnEnd(keep: () => void): void {
+export function useKeepOnEnd(keep: Keeper): void {
   const session = useRouter().options.context.session;
   const latest = useRef(keep);
   latest.current = keep;

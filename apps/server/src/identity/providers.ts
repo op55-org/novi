@@ -1,4 +1,11 @@
-import type { Json } from "@novi/core";
+import type {
+  FormSpec,
+  FormValue,
+  Json,
+  ProviderCheck,
+  SignInFailure,
+  TrialProblem,
+} from "@novi/core";
 import { and, eq } from "drizzle-orm";
 import type { Executor } from "../db/database.ts";
 import { users } from "../db/schema.ts";
@@ -11,7 +18,7 @@ import type { Subject } from "./subject.ts";
  * | Shape | Signs in by | Examples |
  * | --- | --- | --- |
  * | `credentials` | A form the sign-in page posts | Passwords; later LDAP |
- * | `redirect` | Sending the browser to the provider and back | OpenID Connect; later SAML |
+ * | `redirect` | Sending the browser to the provider and back | Single sign-on (`identity/oidc/`); later SAML |
  * | `per-request` | Reading each request | Later: API keys, a trusted proxy header |
  *
  * The registry holds implementations. A redirect provider's configured
@@ -51,7 +58,10 @@ export interface CredentialsCheck {
 export interface ExternalIdentity {
   /** The provider's stable id for the person; with the provider, it identifies them. */
   subject: string;
+  /** Their address as the provider gives it, lower case; null when it gives none. */
   email: string | null;
+  /** Whether the provider says `email` is the person's, verified. */
+  emailVerified: boolean;
   name: string | null;
   /** Every claim, for admission rules and group and attribute mappings. */
   claims: Record<string, Json>;
@@ -61,32 +71,82 @@ export interface ExternalIdentity {
 export interface RedirectProviderConfig {
   id: string;
   slug: string;
-  settings: Record<string, Json>;
-  /** The decrypted client secret, if it has one. */
-  secret: string | null;
+  /** Raised by each saved change: what an implementation caches is good for one revision. */
+  revision: number;
+  /** Its kind's form's value, without the secret ones. */
+  settings: FormValue;
+  /** Its secret settings by key, decrypted. */
+  secrets: Record<string, string>;
+}
+
+/**
+ * A sign-in through a provider that did not sign anyone in, in Novi's terms
+ * (`SIGN_IN_FAILURES`). Its message is Novi's own words for the server's
+ * log; nothing the provider sent is in it. `problem` says more of what was
+ * wrong, for the administrator who runs a trial.
+ */
+export class SignInError extends Error {
+  readonly failure: SignInFailure;
+  readonly problem: TrialProblem | null;
+  constructor(failure: SignInFailure, problem: TrialProblem | null = null) {
+    super(`A sign-in through a provider failed: ${failure}${problem ? ` (${problem})` : ""}.`);
+    this.name = "SignInError";
+    this.failure = failure;
+    this.problem = problem;
+  }
 }
 
 /**
  * Sends the browser to a provider and checks what comes back. The server
  * keeps each attempt as a single-use sign-in transaction bound to the
- * browser; the implementation supplies the protocol.
+ * browser, and decides who gets in; the implementation supplies the
+ * protocol and its settings.
+ *
+ * An implementation makes every request to the provider through
+ * `createOutbound` (`outbound.ts`), so it is held to the operator's host
+ * rules, and never puts anything the provider sent in an error's message,
+ * a log, or storage.
  */
 export interface RedirectProvider {
   shape: "redirect";
-  /** The `type` of `sign_in_providers` rows it serves: `oidc`. */
+  /** The `type` of `sign_in_providers` rows it serves. */
   type: string;
+  /** The kind's name, as the admin screens list it. */
   displayName: string;
-  /** Where to send the browser, given the transaction's state, nonce, and PKCE verifier. */
+  /** The settings an administrator enters, drawn by the admin screen as a data source's form is. */
+  form: FormSpec;
+  /**
+   * The form's value as it is kept: checked and tidied. Throws a
+   * `NoviError` (`invalid-request`, with `details.field`) naming what is
+   * wrong. `secrets` holds the secret settings it will have once saved.
+   */
+  normalize(
+    services: Services,
+    value: FormValue,
+    secrets: Record<string, string>,
+  ): Promise<FormValue>;
+  /** Reads what the provider publishes about itself and says what is wrong, for an administrator. */
+  check(services: Services, settings: FormValue): Promise<ProviderCheck>;
+  /**
+   * Where to send the browser, given the attempt's random `state` and
+   * `nonce`, its PKCE `verifier`, and the callback address it must come
+   * back to. Throws `SignInError` (`unreachable`) when the provider cannot
+   * be reached.
+   */
   begin(
     services: Services,
     provider: RedirectProviderConfig,
-    attempt: { state: string; nonce: string; verifier: string; callbackUrl: string },
+    attempt: { state: string; nonce: string; verifier: string; redirectUri: string },
   ): Promise<{ redirectUrl: string }>;
-  /** Checks the callback against the transaction and returns who signed in. */
+  /**
+   * Checks the callback (`callbackUrl`, with what the provider sent in its
+   * query) against the attempt, exchanges what it carries, and returns who
+   * signed in. Throws `SignInError` for every way it can fail.
+   */
   complete(
     services: Services,
     provider: RedirectProviderConfig,
-    attempt: { callbackUrl: URL; nonce: string; verifier: string; redirectUri: string },
+    attempt: { callbackUrl: URL; state: string; nonce: string; verifier: string },
   ): Promise<ExternalIdentity>;
 }
 

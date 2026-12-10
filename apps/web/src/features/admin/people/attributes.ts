@@ -80,16 +80,26 @@ function allEntries(row: AttributeRow): AttributeEntry[] {
   return row.typing === "" ? row.entries : [...row.entries, typedEntry(row.typing)];
 }
 
-/** What is wrong with each row, by its key: a missing or repeated name, a missing value. */
-export function attributeErrors(rows: readonly AttributeRow[]): Map<string, string> {
+/**
+ * What is wrong with each row, by its key: a missing or repeated name, a
+ * name a provider gives (`given`, by attribute name, the provider's name),
+ * a missing value.
+ */
+export function attributeErrors(
+  rows: readonly AttributeRow[],
+  given: ReadonlyMap<string, string> = new Map(),
+): Map<string, string> {
   const errors = new Map<string, string>();
   const seen = new Set<string>();
   for (const row of rows) {
     const name = row.name.trim();
+    const provider = given.get(name);
     if (name === "") errors.set(row.key, t("Give the attribute a name."));
     else if (!userAttributesSchema.safeParse({ [name]: "" }).success)
       errors.set(row.key, t("Attribute names are letters, digits, _, . and -."));
     else if (seen.has(name)) errors.set(row.key, t("Each attribute needs its own name."));
+    else if (provider !== undefined)
+      errors.set(row.key, t("{provider} gives {name}.", { provider, name }));
     else if (allEntries(row).length === 0) errors.set(row.key, t("Give {name} a value.", { name }));
     seen.add(name);
   }

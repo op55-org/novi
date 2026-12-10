@@ -20,6 +20,23 @@ export interface PersonDraft {
   attributes: AttributeRow[];
 }
 
+/**
+ * The attributes an administrator sets: all but those a provider gives,
+ * which change only when the person signs in through it.
+ */
+export function ownAttributes(person: UserDetail): UserAttributes {
+  return Object.fromEntries(
+    Object.entries(person.attributes).filter(([name]) => !(name in person.providedAttributes)),
+  );
+}
+
+/** The attributes a provider gives the person, as they are. */
+function givenAttributes(person: UserDetail): UserAttributes {
+  return Object.fromEntries(
+    Object.entries(person.attributes).filter(([name]) => name in person.providedAttributes),
+  );
+}
+
 /** A person as their form starts. */
 export function draftOf(person: UserDetail): PersonDraft {
   const memberships = membershipsOf(person);
@@ -32,7 +49,7 @@ export function draftOf(person: UserDetail): PersonDraft {
     groups: memberships
       .filter((membership) => membership.byPerson && membership.group.id !== ADMIN_GROUP_ID)
       .map((membership) => membership.group.id),
-    attributes: attributeRows(person.attributes),
+    attributes: attributeRows(ownAttributes(person)),
   };
 }
 
@@ -59,7 +76,8 @@ export function changesOf(base: UserDetail, draft: PersonDraft): PersonChanges {
   const changes: PersonChanges = {};
   if (draft.name.trim() !== base.name) changes.name = draft.name.trim();
   if (draft.email.trim().toLowerCase() !== base.email) changes.email = draft.email.trim();
-  const attributes = attributesOf(draft.attributes);
+  // What a provider gives is sent back as it was read: the server refuses any change to it.
+  const attributes = { ...attributesOf(draft.attributes), ...givenAttributes(base) };
   if (!sameAttributes(attributes, base.attributes)) changes.attributes = attributes;
   const before = chosenGroups(from);
   const after = chosenGroups(draft);
@@ -109,6 +127,6 @@ export function rebaseDraft(base: UserDetail, draft: PersonDraft, next: UserDeta
     email: changes.email === undefined ? to.email : draft.email,
     admin: draft.admin === from.admin ? to.admin : draft.admin,
     groups: [...to.groups.filter((id) => !removed.includes(id)), ...added],
-    attributes: rebaseAttributes(base.attributes, draft.attributes, next.attributes),
+    attributes: rebaseAttributes(ownAttributes(base), draft.attributes, ownAttributes(next)),
   };
 }

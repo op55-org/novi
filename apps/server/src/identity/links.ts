@@ -19,6 +19,7 @@ export const LINK_LIFETIMES: Record<UserTokenKind, number> = {
   setup: 7 * 24 * HOUR_MS,
   invitation: 7 * 24 * HOUR_MS,
   "password-reset": 24 * HOUR_MS,
+  recovery: HOUR_MS,
 };
 
 /** The page of the web app each kind of link opens. */
@@ -26,6 +27,7 @@ const LINK_PATHS: Record<UserTokenKind, string> = {
   setup: "/setup",
   invitation: "/auth/invitation",
   "password-reset": "/auth/reset-password",
+  recovery: "/auth/reset-password",
 };
 
 export function linkUrl(origin: string, kind: UserTokenKind, token: string): string {
@@ -68,12 +70,15 @@ export async function issueLink(
 
 const EXPIRED = "This link has expired or was already used. Ask an administrator for a new one.";
 
-/** A live invitation or reset link and whose it is, without using it. */
+/**
+ * A live invitation, reset, or recovery link and whose it is, without
+ * using it.
+ */
 export async function findPersonLink(
   services: Pick<Services, "clock" | "db">,
   token: string,
 ): Promise<{
-  kind: "invitation" | "password-reset";
+  kind: "invitation" | "password-reset" | "recovery";
   userId: string;
   email: string;
   name: string;
@@ -156,7 +161,7 @@ export async function isLiveLink(
 }
 
 /**
- * Deletes every invitation and password reset link a person has: run in
+ * Deletes every invitation, reset, and recovery link a person has: run in
  * the transaction that sets their password, so no other link can set it
  * again afterwards.
  */
@@ -166,7 +171,7 @@ export async function revokePersonLinks(executor: Executor, userId: string): Pro
     .where(
       and(
         eq(userTokens.userId, userId),
-        inArray(userTokens.kind, ["invitation", "password-reset"]),
+        inArray(userTokens.kind, ["invitation", "password-reset", "recovery"]),
       ),
     );
 }
