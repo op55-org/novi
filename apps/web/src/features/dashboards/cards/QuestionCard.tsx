@@ -38,7 +38,7 @@ import {
   type VisualizationRun,
 } from "../../visualization/index.ts";
 import { useDashboard } from "../context.ts";
-import { cardTitle, type QuestionCard as QuestionCardData } from "../document.ts";
+import { cardTitle, type QuestionCard as QuestionCardData, takesClicks } from "../document.ts";
 import { type Box, MIN_SIZES } from "../layout.ts";
 import type { CardRunState } from "../runs.ts";
 import { expectedType } from "../shape.ts";
@@ -386,7 +386,7 @@ export const QuestionCard = memo(function QuestionCard({
         version={visualization.version}
         showTable={table}
         label={title}
-        onClick={editing || outOfDate ? undefined : onClick}
+        onClick={editing || outOfDate || !takesClicks(card) ? undefined : onClick}
         onRetry={onRetry}
         onDownload={saved && !editing && !outOfDate ? onDownload : undefined}
         onEditSettings={editing ? () => actions.openVisualization(card.id) : undefined}

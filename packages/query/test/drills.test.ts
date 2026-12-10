@@ -1,6 +1,6 @@
 import { call, col, lit, type StructuredQuery } from "@novi/core";
 import { describe, expect, it } from "vitest";
-import { drills, filterText, readFilterExpr, resolve } from "../src/index.ts";
+import { canDrill, drills, filterText, readFilterExpr, resolve } from "../src/index.ts";
 import { metadata, ordersQuery } from "./fixtures.ts";
 
 const MARCH = Date.parse("2026-03-01T00:00:00Z");
@@ -21,6 +21,13 @@ const valid = (query: Parameters<typeof resolve>[0] | undefined) => {
   expect(query).toBeDefined();
   expect(resolve(query as Parameters<typeof resolve>[0], metadata).diagnostics).toEqual([]);
 };
+
+describe("what can be drilled", () => {
+  it("is a structured question's result, and never a native one's", () => {
+    expect(canDrill(ordersQuery())).toBe(true);
+    expect(canDrill({ type: "native" })).toBe(false);
+  });
+});
 
 describe("drills", () => {
   it("offer filters, the rows behind a bar, a zoom, and breakdowns", () => {

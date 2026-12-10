@@ -8,7 +8,7 @@ import type {
   Query,
   Tab,
 } from "@novi/core";
-import { sameExpr } from "@novi/query";
+import { canDrill, sameExpr } from "@novi/query";
 
 /**
  * The dashboard as the page edits it: the server's document, whose cards
@@ -23,6 +23,20 @@ type QuestionInput = Extract<CardInput, { kind: "question" }>;
 /** A question card: the document's card, and its question as the dashboard shows it. */
 export type QuestionCard = Omit<QuestionInput, "overrides" | "wiring"> &
   Required<Pick<QuestionInput, "overrides" | "wiring">> & { question: CardQuestion };
+
+/**
+ * Whether a click on a card's answer can do anything: set a dashboard
+ * filter wired to the card, or drill through its question, which the
+ * query library says of a question's kind. A card that cannot takes no
+ * click and shows no pointer.
+ */
+export function takesClicks(card: QuestionCard): boolean {
+  return (
+    card.wiring.length > 0 ||
+    (card.question.available && canDrill({ type: card.question.queryType }))
+  );
+}
+
 export type TextCard = Extract<CardInput, { kind: "text" }>;
 export type HeadingCard = Extract<CardInput, { kind: "heading" }>;
 export type LinkCard = Extract<CardInput, { kind: "link" }>;

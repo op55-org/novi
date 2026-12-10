@@ -4,6 +4,7 @@ import type {
   Expr,
   MetadataProvider,
   NamedExpr,
+  Query,
   QueryColumn,
   Stage,
   StructuredQuery,
@@ -82,6 +83,17 @@ const FINER: Partial<Record<TimeUnit, TimeUnit>> = {
   day: "hour",
   hour: "minute",
 };
+
+/**
+ * Whether anything of a question's result can be drilled: a filter by a
+ * clicked value, the rows behind a summary, a zoom, a breakdown. Only a
+ * structured question's can, as Novi reads what each of its columns comes
+ * from; a native one's cannot, whatever is clicked. A structured result
+ * may still offer nothing for one item; `drills` says so, given it.
+ */
+export function canDrill(query: Pick<Query, "type">): boolean {
+  return query.type === "structured";
+}
 
 /**
  * The follow-up questions a click on a result of `query` allows. Only drills
