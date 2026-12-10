@@ -76,6 +76,25 @@ export function actionsOf(facts: ContentFacts): ContentActions {
   };
 }
 
+/**
+ * Whether a person is told how many questions are built on a question,
+ * which counts questions they may not see: when they may put it in the
+ * trash (a dashboard's own question, by saving its dashboard without its
+ * card: edit where the dashboard is, while it is not in the trash), or
+ * may change its query (`changesQuery`, decided from what it reads).
+ */
+export function decideDependents(facts: ContentFacts, changesQuery: boolean): NoviError | null {
+  const trashes =
+    facts.kind === "question" && facts.owned
+      ? contentAllows(facts.level, "edit") && !isTrashed(facts.trash)
+      : decideAction(facts, "trash") === null;
+  if (trashes || changesQuery) return null;
+  return new NoviError(
+    "forbidden",
+    "Only someone who may put this question in the trash or change its query is told what is built on it.",
+  );
+}
+
 /** Refuses unless the person may take `action`, with the reason. */
 export function requireAction(facts: ContentFacts, action: ContentAction): void {
   const refused = decideAction(facts, action);
@@ -137,6 +156,55 @@ function decideAction(facts: ContentFacts, action: ContentAction): NoviError | n
   }
   if (facts.trash.self || facts.trash.above) return inTheTrash(facts, action);
   return null;
+}
+
+/**
+ * Who made a thing, as a move into someone's own items asks: a person may
+ * make private only what is theirs to take from everyone's sight.
+ */
+export interface Making {
+  /** The person moving it is an administrator, who may move anything. */
+  administrator: boolean;
+  /** It is in their own items already. */
+  theirs: boolean;
+  /**
+   * They made it and everything in it: a dashboard's own questions, and
+   * everything a collection holds at any depth.
+   */
+  made: boolean;
+}
+
+/**
+ * Whether a person may move a thing into a place: the move's own rules
+ * (`decideActions`), then whose items it goes into. Into their own items
+ * goes only what they made, or what is theirs already; an administrator
+ * moves anything. Answers say it (a move's account), and the route refuses
+ * with it.
+ */
+export function decideMove(
+  facts: ContentFacts,
+  making: Making,
+  into: { theirOwn: boolean },
+): NoviError | null {
+  const refused = decideAction(facts, "move");
+  if (refused) return refused;
+  if (into.theirOwn && !making.administrator && !making.theirs && !making.made) {
+    return new NoviError(
+      "forbidden",
+      "Only the person who made it or an administrator can make this private.",
+    );
+  }
+  return null;
+}
+
+/** Refuses a move into a place unless the person may make it, with the reason. */
+export function requireMove(
+  facts: ContentFacts,
+  making: Making,
+  into: { theirOwn: boolean },
+): void {
+  const refused = decideMove(facts, making, into);
+  if (refused) throw refused;
 }
 
 /** Why something in the trash cannot be changed. */

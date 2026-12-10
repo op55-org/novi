@@ -1,14 +1,17 @@
 import { NoviError } from "@novi/core";
+import { sql } from "drizzle-orm";
 import type { Database, Executor } from "./database.ts";
 import { BUSY_MESSAGE, isTransientConflict } from "./errors.ts";
+import { DATABASE_LIMITS } from "./limits.ts";
 
 /**
  * Changes run in transactions that take their locks in one order
  * (`docs/architecture.md`, "Domain model"): for content, the collection
- * tree's lock, then a dashboard's row, then its questions' rows, then
- * collections' own rows; for a data source's metadata, the source's row,
- * then its tables, then their fields; for people, the person, then their
- * memberships, then the last administrator's lock. Two changes that still wait on each other (on PostgreSQL, through
+ * tree's lock, then the content grants' revision, then a dashboard's row,
+ * then its questions' rows, then collections' own rows; for a data
+ * source's metadata, the source's row, then its tables, then their fields;
+ * for people, the person, then their memberships, then the last
+ * administrator's lock. Two changes that still wait on each other (on PostgreSQL, through
  * locks the database takes for foreign keys and the like) are told apart
  * by the database, which gives one of them up; that one is run again from
  * the start, a bounded number of times, and then answered as a busy
@@ -53,4 +56,97 @@ export async function transaction<T>(
 function backOff(attempt: number): Promise<void> {
   const ms = 10 * 2 ** attempt * (0.5 + Math.random());
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * The advisory lock that serializes changes to the collection tree, across
+ * servers; an arbitrary constant. Any other user of advisory locks must
+ * avoid it.
+ */
+export const COLLECTION_TREE_LOCK = 7_366_840_131;
+
+/**
+ * How many of one server's changes may hold a connection while they take
+ * the collection tree's lock or work under it: fewer than half its pool of
+ * ten, so changes waiting for the lock never take every connection, and a
+ * read, a session's check among them, always finds one.
+ */
+export const TREE_CHANGES_AT_ONCE = 4;
+
+/** Turns for a bounded number at once; a wait past its limit is answered "try again". */
+class Turns {
+  #free: number;
+  readonly #waiting: (() => void)[] = [];
+
+  constructor(size: number) {
+    this.#free = size;
+  }
+
+  async run<T>(work: () => Promise<T>, waitMs: number): Promise<T> {
+    if (this.#free > 0) this.#free--;
+    else {
+      await new Promise<void>((resolve, reject) => {
+        const go = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        const timer = setTimeout(() => {
+          const at = this.#waiting.indexOf(go);
+          if (at >= 0) this.#waiting.splice(at, 1);
+          reject(new NoviError("unavailable", BUSY_MESSAGE));
+        }, waitMs);
+        this.#waiting.push(go);
+      });
+    }
+    try {
+      return await work();
+    } finally {
+      const next = this.#waiting.shift();
+      if (next) next();
+      else this.#free++;
+    }
+  }
+}
+
+/** Each database's turns at the tree's lock: one per server, since each server has its own pool. */
+const treeTurns = new WeakMap<Database, Turns>();
+
+/**
+ * Runs `work` in a transaction (`transaction`) that first takes the
+ * collection tree's lock: `exclusive` for a change to where a collection
+ * is or whether it is in the trash, `shared` for a change that depends on
+ * those (anything put in, changed in, or moved between collections, and
+ * the content grants). Its wait is bounded twice by
+ * `DATABASE_LIMITS.treeLockWaitMs`: for its turn among this server's
+ * changes that take the lock (`TREE_CHANGES_AT_ONCE`), without holding a
+ * connection, and then for the lock (`lock_timeout`, which also bounds
+ * every lock it takes after); either is answered "try again". PGlite
+ * serves one process and runs one transaction at a time, so the same code
+ * is safe there.
+ */
+export function treeChange<T>(
+  db: Database,
+  mode: "shared" | "exclusive",
+  work: (tx: Executor) => Promise<T>,
+): Promise<T> {
+  let turns = treeTurns.get(db);
+  if (!turns) {
+    turns = new Turns(TREE_CHANGES_AT_ONCE);
+    treeTurns.set(db, turns);
+  }
+  return turns.run(
+    () =>
+      transaction(db, async (tx) => {
+        await tx.execute(
+          sql`select set_config('lock_timeout', ${`${DATABASE_LIMITS.treeLockWaitMs}ms`}, true)`,
+        );
+        await tx.execute(
+          mode === "exclusive"
+            ? sql`select pg_advisory_xact_lock(${COLLECTION_TREE_LOCK})`
+            : sql`select pg_advisory_xact_lock_shared(${COLLECTION_TREE_LOCK})`,
+        );
+        return work(tx);
+      }),
+    DATABASE_LIMITS.treeLockWaitMs,
+  );
 }

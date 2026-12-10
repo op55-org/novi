@@ -69,6 +69,7 @@ export function registerPipeline(router: Router, services: Services): void {
     downloadQuestion(
       environment(subject, c.req.raw.signal),
       params.id,
+      body.revision,
       body.parameters ?? {},
       body.format,
     ),
@@ -78,6 +79,7 @@ export function registerPipeline(router: Router, services: Services): void {
       environment(subject, c.req.raw.signal),
       params.id,
       params.cardId,
+      { dashboard: body.revision, question: body.questionRevision },
       body.parameters ?? {},
       body.format,
     ),

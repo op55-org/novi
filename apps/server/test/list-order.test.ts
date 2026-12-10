@@ -119,7 +119,7 @@ describe("a name a list cannot show", () => {
       "invalid-request",
     );
     expect(error.message).toContain(
-      "A name cannot hold line breaks, tabs, or other control characters.",
+      "A name cannot hold line breaks, tabs, or characters that are not shown or that change the direction of text. Remove the hidden character U+0001.",
     );
   });
 

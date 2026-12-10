@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
-import { nameSortKey, ROOT_COLLECTION_ID } from "@novi/core";
+import { nameSortKey, ROOT_COLLECTION_ID, SORT_KEY_VERSION } from "@novi/core";
 import { drizzle as drizzleNodePg } from "drizzle-orm/node-postgres";
 import { migrate as migrateNodePg } from "drizzle-orm/node-postgres/migrator";
 import { drizzle } from "drizzle-orm/pglite";
@@ -43,9 +43,9 @@ async function migrationsBefore(tag: string): Promise<string> {
   return folder;
 }
 
-/** A database migrated up to, but not including, migration `tag`. */
-async function databaseBefore(tag: string) {
-  const folder = await migrationsBefore(tag);
+/** A database migrated up to, but not including, migration `tag`; with every migration, given null. */
+async function databaseBefore(tag: string | null) {
+  const folder = tag === null ? FOLDER : await migrationsBefore(tag);
   const client = new PGlite();
   cleanup.push(() => client.close());
   const db = drizzle({ client });
@@ -57,9 +57,10 @@ type Query = (text: string, params?: unknown[]) => Promise<{ rows: Record<string
 
 /**
  * A database made on the PostgreSQL server at `POSTGRES_URL`, migrated up
- * to, but not including, migration `tag`; dropped after the test.
+ * to, but not including, migration `tag` (with every migration, given
+ * null); dropped after the test.
  */
-async function postgresBefore(url: string, tag: string) {
+async function postgresBefore(url: string, tag: string | null) {
   const admin = new pg.Client({ connectionString: url });
   await admin.connect();
   const name = `novi_test_${randomBytes(6).toString("hex")}`;
@@ -74,7 +75,9 @@ async function postgresBefore(url: string, tag: string) {
     await admin.query(`drop database "${name}" with (force)`);
     await admin.end();
   });
-  await migrateNodePg(drizzleNodePg({ client }), { migrationsFolder: await migrationsBefore(tag) });
+  await migrateNodePg(drizzleNodePg({ client }), {
+    migrationsFolder: tag === null ? FOLDER : await migrationsBefore(tag),
+  });
   const query: Query = (text, params) => client.query(text, params);
   return { url: target.toString(), query };
 }
@@ -153,6 +156,73 @@ describe("names before they had sort keys", () => {
   });
 });
 
+describe("names keyed by other rules than this release's", () => {
+  /** More than two batches of collections, so a batch starts where the one before ended. */
+  const MANY = 2345;
+
+  /**
+   * Gives the database names whose keys other rules wrote, and no record
+   * of the rules' version, upgrades it with `upgrade` (the way servers do
+   * at start), and checks every key is this release's and its version
+   * recorded, so keys are not read again at the next start.
+   */
+  async function rekeys(query: Query, upgrade: () => Promise<void>) {
+    await query(
+      `INSERT INTO users (id, email, name, sort_key, attributes, created_at, updated_at)
+       VALUES ('0193a000-0000-7000-8000-0000000000e1', 'kamal@example.com', 'कमल', 'कमल', '{}', now(), now())`,
+    );
+    await query(
+      `INSERT INTO collections (id, parent_id, name, sort_key, created_at, updated_at)
+       SELECT gen_random_uuid(), $1, (ARRAY['कू', 'कब', 'काम', 'कमल', 'ধান', 'ก่า'])[1 + n % 6] || ' ' || n, 'other rules', now(), now()
+       FROM generate_series(1, ${MANY}) AS n`,
+      [ROOT_COLLECTION_ID],
+    );
+    await upgrade();
+    const named = async () =>
+      (
+        await query(
+          "SELECT name, sort_key FROM collections UNION ALL SELECT name, sort_key FROM users",
+        )
+      ).rows as { name: string; sort_key: string }[];
+    const rows = await named();
+    expect(rows.length).toBeGreaterThan(MANY);
+    expect(rows.filter((row) => row.sort_key !== nameSortKey(row.name))).toEqual([]);
+    const version = await query("SELECT value FROM settings WHERE key = 'sort-keys'");
+    expect(version.rows).toEqual([{ value: { version: SORT_KEY_VERSION } }]);
+    // Keys of this release's version are not read again.
+    await query("UPDATE users SET sort_key = 'left as it is'");
+    await upgrade();
+    expect((await query("SELECT sort_key FROM users")).rows).toEqual([
+      { sort_key: "left as it is" },
+    ]);
+  }
+
+  it("writes them again on an embedded database", async () => {
+    const { client } = await databaseBefore(null);
+    const database = embeddedDatabase(client);
+    await rekeys(
+      (text, params) => client.query(text, params),
+      () => database.migrate(),
+    );
+  });
+
+  it.skipIf(POSTGRES_URL === null)(
+    "writes them again on a PostgreSQL database, two servers starting at once",
+    async () => {
+      const { url, query } = await postgresBefore(POSTGRES_URL as string, null);
+      const servers = await Promise.all(
+        [1, 2].map((n) => openPostgresDatabase(url, { poolSize: 2, name: `novi-rekey-${n}` })),
+      );
+      cleanup.unshift(async () => {
+        for (const server of servers) await server.close();
+      });
+      await rekeys(query, async () => {
+        await Promise.all(servers.map((server) => server.migrate()));
+      });
+    },
+  );
+});
+
 describe("a dashboard's own questions on no card", () => {
   it("go to the trash at a new revision, with their history", async () => {
     const { client, upgrade } = await databaseBefore("0015_own_questions_on_cards");
@@ -160,6 +230,8 @@ describe("a dashboard's own questions on no card", () => {
     const shown = "0193a000-0000-7000-8000-0000000000c2";
     const loose = "0193a000-0000-7000-8000-0000000000c3";
     const card = "0193a000-0000-7000-8000-0000000000c4";
+    // One with no history at all, as a release before snapshots of own questions left it.
+    const bare = "0193a000-0000-7000-8000-0000000000c5";
     await client.query(
       `INSERT INTO dashboards (id, collection_id, name, sort_key, parameters, created_at, updated_at)
        VALUES ($1, '${ROOT_COLLECTION_ID}', 'Board', 'board', '[]', now(), now())`,
@@ -178,6 +250,11 @@ describe("a dashboard's own questions on no card", () => {
       );
     }
     await client.query(
+      `INSERT INTO questions (id, dashboard_id, name, sort_key, description, query_type, query, visualization, result_columns, created_at, updated_at)
+       VALUES ($1, $2, 'Bare', 'bare', 'Never saved since', 'native', '{"type": "native"}', '{"type": "table"}', '[]', now(), now())`,
+      [bare, board],
+    );
+    await client.query(
       `INSERT INTO dashboard_cards (id, dashboard_id, kind, question_id, x, y, w, h, content, overrides, wiring)
        VALUES ($1, $2, 'question', $3, 0, 0, 4, 4, '{}', '{}', '[]')`,
       [card, board, shown],
@@ -189,6 +266,7 @@ describe("a dashboard's own questions on no card", () => {
     expect(rows.rows).toEqual([
       { id: shown, revision: 1, archived: false },
       { id: loose, revision: 2, archived: true },
+      { id: bare, revision: 2, archived: true },
     ]);
     const history = await client.query<{ revision: number; snapshot: Record<string, unknown> }>(
       "SELECT revision, snapshot FROM revisions WHERE entity_id = $1 ORDER BY revision",
@@ -197,6 +275,36 @@ describe("a dashboard's own questions on no card", () => {
     expect(history.rows).toEqual([
       { revision: 1, snapshot: { version: 1, name: "Own", archived: false } },
       { revision: 2, snapshot: { version: 1, name: "Own", archived: true } },
+    ]);
+    // Whatever put it in the trash wrote the snapshot of the revision it is there at.
+    const made = await client.query<{ revision: number; snapshot: unknown; superseded: boolean }>(
+      "SELECT revision, snapshot, superseded FROM revisions WHERE entity_id = $1 ORDER BY revision",
+      [bare],
+    );
+    expect(made.rows).toEqual([
+      {
+        revision: 2,
+        superseded: false,
+        snapshot: {
+          version: 1,
+          name: "Bare",
+          description: "Never saved since",
+          collectionId: null,
+          dashboardId: board,
+          query: { type: "native" },
+          visualization: { type: "table" },
+          resultColumns: [],
+          archived: true,
+        },
+      },
+    ]);
+    const followed = await client.query<{ revision: number; superseded: boolean }>(
+      "SELECT revision, superseded FROM revisions WHERE entity_id = $1 ORDER BY revision",
+      [loose],
+    );
+    expect(followed.rows).toEqual([
+      { revision: 1, superseded: true },
+      { revision: 2, superseded: false },
     ]);
   });
 });
@@ -317,5 +425,143 @@ describe("addresses and providers saved before sign-in's security fixes", () => 
     const database = await openPostgresDatabase(url, { poolSize: 2, name: "novi-upgrade-test" });
     cleanup.unshift(() => database.close());
     await upgradesKeepingAddresses(query, () => database.migrate());
+  });
+});
+
+describe("collections, questions, and history saved before lists decided access in SQL", () => {
+  const ann = "0193a000-0000-7000-8000-0000000000f1";
+  const own = "0193a000-0000-7000-8000-0000000000f2";
+  const inOwn = "0193a000-0000-7000-8000-0000000000f3";
+  const shared = "0193a000-0000-7000-8000-0000000000f4";
+  const deep = "0193a000-0000-7000-8000-0000000000f5";
+  const base = "0193a000-0000-7000-8000-0000000000f6";
+  const built = "0193a000-0000-7000-8000-0000000000f7";
+  const native = "0193a000-0000-7000-8000-0000000000f8";
+  const newer = "0193a000-0000-7000-8000-0000000000f9";
+  const source = "0193a000-0000-7000-8000-0000000000fa";
+
+  /**
+   * Gives the database a tree, questions of each kind, and history as the
+   * release before saved them, upgrades it, and checks each collection's
+   * path, what each question's query names, and which snapshots a newer
+   * one follows.
+   */
+  async function upgradesTreeAndHistory(query: Query, upgrade: () => Promise<void>) {
+    await query(
+      `INSERT INTO users (id, email, name, sort_key, attributes, created_at, updated_at)
+       VALUES ($1, 'ann@example.com', 'Ann', 'ann', '{}', now(), now())`,
+      [ann],
+    );
+    await query(
+      `INSERT INTO collections (id, parent_id, owner_id, personal_owner_id, name, sort_key, created_at, updated_at) VALUES
+       ($1, null, $2, $2, 'Ann''s personal collection', 'ann', now(), now()),
+       ($3, $1, null, $2, 'Mine', 'mine', now(), now()),
+       ($4, $5, null, null, 'Shared', 'shared', now(), now()),
+       ($6, $4, null, null, 'Deep', 'deep', now(), now())`,
+      [own, ann, inOwn, shared, ROOT_COLLECTION_ID, deep],
+    );
+    const table = (name: string) =>
+      JSON.stringify({
+        type: "structured",
+        version: 1,
+        datasourceId: source,
+        source: { type: "table", schema: "public", table: name },
+        stages: [{}],
+      });
+    const questionRow = (id: string, collection: string, type: string, queryJson: string) =>
+      query(
+        `INSERT INTO questions (id, collection_id, name, sort_key, datasource_id, query_type, query, visualization, result_columns, revision, created_at, updated_at)
+         VALUES ($1, $2, 'Q', 'q', null, $3, $4::jsonb, '{"type":"table"}', '[]', 1, now(), now())`,
+        [id, collection, type, queryJson],
+      );
+    await questionRow(base, deep, "structured", table("orders"));
+    await questionRow(
+      built,
+      deep,
+      "structured",
+      JSON.stringify({
+        type: "structured",
+        version: 1,
+        datasourceId: source,
+        source: { type: "question", questionId: base },
+        stages: [{}],
+      }),
+    );
+    await questionRow(
+      native,
+      inOwn,
+      "native",
+      JSON.stringify({
+        type: "native",
+        version: 1,
+        datasourceId: source,
+        text: "select 1",
+        tags: [],
+      }),
+    );
+    await questionRow(
+      newer,
+      deep,
+      "structured",
+      JSON.stringify({ type: "structured", version: 99 }),
+    );
+    for (const [entity, revision] of [
+      [base, 1],
+      [base, 2],
+      [base, 3],
+      [built, 1],
+    ] as const) {
+      await query(
+        `INSERT INTO revisions (id, entity_type, entity_id, revision, snapshot, created_at)
+         VALUES (gen_random_uuid(), 'question', $1, $2, '{}', now())`,
+        [entity, revision],
+      );
+    }
+    await upgrade();
+    const paths = await query("SELECT id, path::text[] AS path FROM collections ORDER BY id");
+    expect(Object.fromEntries(paths.rows.map((row) => [row.id, row.path]))).toEqual({
+      [ROOT_COLLECTION_ID]: [ROOT_COLLECTION_ID],
+      [own]: [own],
+      [inOwn]: [own, inOwn],
+      [shared]: [ROOT_COLLECTION_ID, shared],
+      [deep]: [ROOT_COLLECTION_ID, shared, deep],
+    });
+    const reads = await query(
+      "SELECT id, named_tables, built_on::text[] AS built_on FROM questions ORDER BY id",
+    );
+    expect(
+      Object.fromEntries(reads.rows.map((row) => [row.id, [row.named_tables, row.built_on]])),
+    ).toEqual({
+      [base]: [[{ schema: "public", table: "orders" }], null],
+      [built]: [[], [base]],
+      [native]: [[], null],
+      // A query this release cannot read is left for lists to decide after reading.
+      [newer]: [null, null],
+    });
+    const history = await query(
+      "SELECT entity_id, revision, superseded FROM revisions ORDER BY entity_id, revision",
+    );
+    expect(history.rows.map((row) => [row.entity_id, row.revision, row.superseded])).toEqual([
+      [base, 1, true],
+      [base, 2, true],
+      [base, 3, false],
+      [built, 1, false],
+    ]);
+  }
+
+  it("upgrades an embedded database", async () => {
+    const { client } = await databaseBefore("0023_list_access");
+    const database = embeddedDatabase(client);
+    await upgradesTreeAndHistory(
+      (text, params) => client.query(text, params),
+      () => database.migrate(),
+    );
+  });
+
+  it.skipIf(POSTGRES_URL === null)("upgrades a PostgreSQL database", async () => {
+    const { url, query } = await postgresBefore(POSTGRES_URL as string, "0023_list_access");
+    const database = await openPostgresDatabase(url, { poolSize: 2, name: "novi-upgrade-test" });
+    cleanup.unshift(() => database.close());
+    await upgradesTreeAndHistory(query, () => database.migrate());
   });
 });

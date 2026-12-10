@@ -13,7 +13,7 @@ import {
   SegmentedControl,
   useToast,
 } from "../../../ui/index.ts";
-import { DOWNLOAD_ROWS, RunStatus } from "../../runs/index.ts";
+import { RunStatus, useDownloadLimitLabel } from "../../runs/index.ts";
 import {
   pictureEntries,
   useVisualizationRegistry,
@@ -60,6 +60,7 @@ export function ExpandedCard({
 }: ExpandedCardProps) {
   const { runner, actions } = useDashboard();
   const registry = useVisualizationRegistry();
+  const limitLabel = useDownloadLimitLabel();
   const navigate = useNavigate();
   const [table, setTable] = useState(false);
   // The drawing on screen as a picture, while it can be one.
@@ -85,10 +86,7 @@ export function ExpandedCard({
   const offers: MenuEntry[] = [
     ...(downloads
       ? [
-          {
-            kind: "label" as const,
-            label: t("Download up to {count} rows", { count: DOWNLOAD_ROWS }),
-          },
+          ...(limitLabel === null ? [] : [{ kind: "label" as const, label: limitLabel }]),
           { label: t("CSV"), onSelect: () => actions.download(card.id, "csv") },
           { label: t("JSON lines"), onSelect: () => actions.download(card.id, "jsonl") },
         ]

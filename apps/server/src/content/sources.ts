@@ -8,7 +8,13 @@ import { cursorSeal, judgedPart, type KeyPart, likeLiteral, readKeyed } from "..
 import { byBytes, dataSources, questions } from "../db/schema.ts";
 import { queryLanguage } from "../engines.ts";
 import type { Services } from "../services.ts";
-import { DEFAULT_PART, inReadersTrees } from "./items.ts";
+import {
+  DEFAULT_PART,
+  inReadersTrees,
+  placeAllows,
+  readsAllow,
+  trashedCollections,
+} from "./items.ts";
 import { questionFacts } from "./placement.ts";
 import { noteLeftOut } from "./unreadable.ts";
 
@@ -51,7 +57,8 @@ type Row = {
  * Only what a question can be built on is offered: none on a source whose
  * engine builds no questions (it has no dialect), and no question written
  * in a language other than the engine's SQL, which is not embedded in SQL.
- * Judged in bounded batches, as search is.
+ * What the person may not build on is left out in the statement, and what
+ * is read is judged again, as search is.
  */
 export async function questionSources(
   services: Pick<Services, "db" | "secrets" | "logger" | "engines">,
@@ -73,10 +80,15 @@ export async function questionSources(
     { expr: sql`${questions.id}`, kind: "text", direction: "asc" },
   ];
   const pattern = input.q === undefined ? undefined : `%${likeLiteral(input.q)}%`;
+  // What the person may not build on, and what is in a collection in the trash, is not read.
   const where: SQL | undefined = and(
     eq(questions.datasourceId, datasourceId),
     isNull(questions.archivedAt),
     inReadersTrees("question", checker.subject),
+    await placeAllows(checker, "question", "view", {
+      trashed: await trashedCollections(services.db),
+    }),
+    await readsAllow(checker, "query"),
     pattern === undefined
       ? undefined
       : or(ilike(questions.name, pattern), ilike(questions.description, pattern)),

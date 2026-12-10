@@ -84,10 +84,10 @@ import { takeChangedQuestion } from "./changes.ts";
 import { changedParts, draftParts, partLabel, partWords, type QuestionPart } from "./conflict.ts";
 import {
   DashboardQuestionDialog,
+  draftColumns,
   SaveDialog,
   SqlDialog,
   SqlTextDialog,
-  savedColumns,
   saveFailure,
   useSaveChanges,
 } from "./dialogs.tsx";
@@ -467,7 +467,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
         ran.kind === "question"
           ? downloadRun(
               routeUrl(runRoutes.downloadQuestion.path, { id: ran.questionId }),
-              { format, ...values },
+              { format, revision: ran.revision, ...values },
               name,
             )
           : downloadRun(
@@ -802,6 +802,13 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     ...apiQuery(collectionRoutes.get, { params: { id: question?.collectionId ?? "" } }),
     enabled: question?.collectionId != null,
   });
+  // How many questions are built on this one, asked when the person is about to trash it.
+  const dependents = useQuery({
+    ...apiQuery(questionRoutes.dependents, { params: { id: question?.id ?? "" } }),
+    enabled: question !== null && dialog === "trash",
+    retry: false,
+  });
+  const stopping = dependents.data?.count ?? 0;
 
   const queryChanged = question !== null && !asSaved;
   const mayEditSaved = question?.actions.edit === true && (!queryChanged || question.canEditQuery);
@@ -925,7 +932,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
               loading={saveChanges.isPending}
               onClick={() =>
                 saveChanges.mutate(
-                  { draft: present, metadata, revision: present.revision ?? question.revision },
+                  { draft: present, revision: present.revision ?? question.revision },
                   {
                     onError: (error, sent) => {
                       if (isNoviError(error) && error.code === "conflict") {
@@ -1113,7 +1120,6 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
           open={dialog === "save" || dialog === "save-as"}
           onOpenChange={(open) => setDialog(open ? dialog : null)}
           draft={present}
-          metadata={metadata}
           suggestedName={
             dialog === "save-as" && question
               ? t("{name} (copy)", { name: question.name })
@@ -1159,7 +1165,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
                 query: sent.query,
                 visualization: sent.visualization,
               },
-              resultColumns: savedColumns(sent, metadata).resultColumns ?? [],
+              resultColumns: draftColumns(sent, metadata),
             });
             if (kept === null) {
               toast({
@@ -1272,10 +1278,10 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
             t(
               "It leaves its collection and any dashboard showing it. You can restore it from the trash.",
             ),
-            ...(question.dependents > 0
+            ...(stopping > 0
               ? [
                   t("{count} questions built on it will not run while it is in the trash.", {
-                    count: question.dependents,
+                    count: stopping,
                   }),
                 ]
               : []),

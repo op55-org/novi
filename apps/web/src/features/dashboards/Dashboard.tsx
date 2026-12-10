@@ -17,7 +17,7 @@ import {
   type CardQuestion as ShownQuestion,
 } from "@novi/core";
 import { applyParameters, type Drill, drills, hasValue, type ParameterWiring } from "@novi/query";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import {
   ChartColumnBig,
@@ -255,6 +255,21 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   }, []);
   const dirty = isDirty(state);
   const draft = state.present;
+  // How many questions are built on each of the saved dashboard's own questions, read while it
+  // is edited, so removing a card can say what stops running when the dashboard is saved.
+  const ownedSaved = editing ? dashboard.questions.map((question) => question.id) : [];
+  const dependentCounts = useQueries({
+    queries: ownedSaved.map((id) => ({
+      ...apiQuery(questionRoutes.dependents, { params: { id } }),
+      retry: false,
+    })),
+  });
+  const dependents = new Map(
+    ownedSaved.flatMap((id, index) => {
+      const count = dependentCounts[index]?.data?.count;
+      return count === undefined ? [] : [[id, count] as const];
+    }),
+  );
   const latestState = useRef(state);
   latestState.current = state;
 
@@ -1066,9 +1081,19 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       (each): each is QuestionCardData => each.id === cardId && each.kind === "question",
     );
     const name = card ? (cardTitle(card) ?? "download") : "download";
+    // The card as the dashboard saved it, which a download runs: named by the revisions the page
+    // read, so the server refuses it once either has changed.
+    const saved = savedCards.get(cardId);
+    const question = saved?.kind === "question" && saved.question.available ? saved.question : null;
+    if (!question) return;
     downloadRun(
       routeUrl(runRoutes.downloadCard.path, { id: dashboard.id, cardId }),
-      { format, parameters: runValues },
+      {
+        format,
+        revision: state.revision,
+        questionRevision: question.revision,
+        parameters: runValues,
+      },
       name,
     ).catch((error: unknown) =>
       toast({
@@ -1096,7 +1121,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         : card.kind === "text" || card.kind === "heading"
           ? card.text.split("\n")[0]?.trim() || null
           : null;
-    const stopping = card.kind === "question" ? stopsRunning(card) : 0;
+    const stopping = card.kind === "question" ? stopsRunning(card, dependents) : 0;
     toast({
       title: name ? t("Removed “{name}”", { name }) : t("Removed the card"),
       ...(stopping > 0
@@ -1260,20 +1285,19 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     },
     [dashboard.cards],
   );
-  /** Moves the questions given, then the dashboard unless it is there: the routes Move uses. */
+  /**
+   * Moves the dashboard and the questions given with it, in one request: all of it or nothing.
+   * Where it is already, only the questions move.
+   */
   const shareTo = async (to: string, along: readonly LeftBehind[]) => {
-    for (const question of along) {
-      await call(questionRoutes.move, {
-        params: { id: question.id },
-        body: { revision: question.revision, collectionId: to },
-      });
-    }
-    if (to !== dashboard.collectionId) {
-      await call(dashboardRoutes.move, {
-        params: { id: dashboard.id },
-        body: { revision: dashboard.revision, collectionId: to },
-      });
-    }
+    await call(dashboardRoutes.move, {
+      params: { id: dashboard.id },
+      body: {
+        revision: dashboard.revision,
+        collectionId: to,
+        questions: along.map((question) => ({ id: question.id, revision: question.revision })),
+      },
+    });
     await Promise.all([
       invalidateContent(queryClient),
       queryClient.invalidateQueries({

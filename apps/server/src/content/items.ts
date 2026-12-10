@@ -3,6 +3,7 @@ import { and, desc, eq, isNotNull, isNull, type SQL, sql } from "drizzle-orm";
 import { actionsOf, type ContentFacts, isTrashed } from "../access/actions.ts";
 import { type AccessChecker, contentAllows } from "../access/checker.ts";
 import { canSeeData, queryAccess } from "../access/query-access.ts";
+import { collectionAllows, questionDataAllows } from "../access/statements.ts";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import {
@@ -274,6 +275,62 @@ export function listedSource(
 }
 
 /**
+ * The condition, decided in a list's statement, that a row of a kind is
+ * something the subject has `need` on where it is: a collection itself, or
+ * the collection a dashboard or question is in. With `untrashed`, nothing
+ * above it is in the trash either (`trashed` is every collection put there).
+ */
+export async function placeAllows(
+  checker: AccessChecker,
+  type: ListedRow["type"],
+  need: "view" | "edit",
+  untrashed?: { trashed: readonly string[] },
+): Promise<SQL> {
+  const reach = await checker.contentReach(need);
+  const clear = (path: SQL) =>
+    untrashed === undefined || untrashed.trashed.length === 0
+      ? sql`true`
+      : sql`not exists (select 1 from unnest(${path}) as p(id)
+          where p.id = any(${sql.param([...untrashed.trashed])}::uuid[]))`;
+  if (type === "collection") {
+    const path = sql`${collections.path}`;
+    return sql`(${collectionAllows(reach, { path, personalOwnerId: sql`${collections.personalOwnerId}` })} and ${clear(path)})`;
+  }
+  const table = type === "dashboard" ? dashboards : questions;
+  return sql`exists (select 1 from ${collections} c where c.id = ${table.collectionId}
+    and ${collectionAllows(reach, { path: sql`c.path`, personalOwnerId: sql`c.personal_owner_id` })}
+    and ${clear(sql`c.path`)})`;
+}
+
+/**
+ * The condition, decided in a list's statement, that the subject has
+ * `need` on what a question reads, as far as its row tells
+ * (`access/statements.ts`, `questionDataAllows`).
+ */
+export async function readsAllow(checker: AccessChecker, need: "view" | "query"): Promise<SQL> {
+  return questionDataAllows(
+    await checker.dataReach(need),
+    await checker.questionsBuiltOnUnread(need),
+    {
+      id: sql`${questions.id}`,
+      datasourceId: sql`${questions.datasourceId}`,
+      queryType: sql`${questions.queryType}`,
+      namedTables: sql`${questions.namedTables}`,
+      builtOn: sql`${questions.builtOn}`,
+    },
+  );
+}
+
+/** Every collection put in the trash, for a list that leaves out what is in one. */
+export async function trashedCollections(executor: Executor): Promise<string[]> {
+  const rows = await executor
+    .select({ id: collections.id })
+    .from(collections)
+    .where(isNotNull(collections.archivedAt));
+  return rows.map((row) => row.id);
+}
+
+/**
  * Rows of a kind that are in the shared tree or in the reader's own
  * personal tree: other people's personal collections, and what is in
  * them, are never a list's candidates (an administrator opens one by going
@@ -372,18 +429,29 @@ export async function trashItems(
     { expr: sql`${table.archivedAt}`, kind: "instant", direction: "desc" },
     { expr: sql`${table.id}`, kind: "text", direction: "desc" },
   ];
-  return judgedPart({
-    parts: partsOf(collections),
-    sources: (["collection", "dashboard", "question"] as const).map((type) => {
-      const table =
-        type === "collection" ? collections : type === "dashboard" ? dashboards : questions;
-      return listedSource(
+  // Only what the person may edit is read: an empty trash is answered at once.
+  const reads = await readsAllow(checker, "view");
+  const sources = [];
+  for (const type of ["collection", "dashboard", "question"] as const) {
+    const table =
+      type === "collection" ? collections : type === "dashboard" ? dashboards : questions;
+    sources.push(
+      listedSource(
         services,
         type,
-        and(isNotNull(table.archivedAt), inReadersTrees(type, checker.subject)),
+        and(
+          isNotNull(table.archivedAt),
+          inReadersTrees(type, checker.subject),
+          await placeAllows(checker, type, "edit"),
+          type === "question" ? reads : undefined,
+        ),
         partsOf(table),
-      );
-    }),
+      ),
+    );
+  }
+  return judgedPart({
+    parts: partsOf(collections),
+    sources,
     cursor: page.cursor,
     limit: page.limit ?? DEFAULT_PART,
     // What the person may restore now, and what they may once what holds it is restored.

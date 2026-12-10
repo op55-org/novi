@@ -225,12 +225,18 @@ const NONE: ReadonlyMap<string, Question> = new Map();
 /**
  * How many questions built on a card's question stop running when the card
  * is removed and the dashboard saved: only the dashboard's own question
- * goes with its card (to the trash). Read through here alone: the count
- * comes with the card now and will come from a route of its own.
+ * goes with its card (to the trash). `dependents` holds the counts read
+ * from their route (`questionRoutes.dependents`) by question id; a count
+ * not read is none.
  */
-export function stopsRunning(card: { question: CardQuestionShown }): number {
+export function stopsRunning(
+  card: { questionId: string; question: CardQuestionShown },
+  dependents: ReadonlyMap<string, number>,
+): number {
   const question = card.question;
-  return question.available && question.ownedByDashboard ? (question.dependents ?? 0) : 0;
+  return question.available && question.ownedByDashboard
+    ? (dependents.get(card.questionId) ?? 0)
+    : 0;
 }
 
 /**
@@ -262,7 +268,6 @@ export function draftQuestion(
     updatedAt: EPOCH,
     actions: { rename: false, edit: false, move: false, trash: false, restore: false },
     canEditQuery: false,
-    dependents: 0,
     // It is opened by whoever may open its dashboard.
     audience: dashboard.audience,
   };

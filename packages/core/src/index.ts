@@ -8,6 +8,7 @@ export * from "./expr.ts";
 export * from "./form.ts";
 export * from "./ids.ts";
 export * from "./metadata.ts";
+export * from "./names.ts";
 export * from "./query.ts";
 export * from "./result.ts";
 export * from "./route.ts";

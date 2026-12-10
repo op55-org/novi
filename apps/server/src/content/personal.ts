@@ -18,6 +18,7 @@ export async function createPersonalCollection(
     parentId: null,
     ownerId: user.id,
     personalOwnerId: user.id,
+    path: [id],
     name: personalCollectionName(user.name),
     sortKey: nameSortKey(personalCollectionName(user.name)),
     createdBy: user.id,

@@ -28,7 +28,7 @@ import {
   NoAccess,
   useToast,
 } from "../../../ui/index.ts";
-import { DOWNLOAD_ROWS, RunStatus } from "../../runs/index.ts";
+import { RunStatus, useDownloadLimitLabel } from "../../runs/index.ts";
 import {
   pictureEntries,
   useVisualizationRegistry,
@@ -155,6 +155,7 @@ export const QuestionCard = memo(function QuestionCard({
 }: QuestionCardProps) {
   const { runner, dispatch, actions, phone } = useDashboard();
   const registry = useVisualizationRegistry();
+  const limitLabel = useDownloadLimitLabel();
   const navigate = useNavigate();
   const [table, setTable] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -264,7 +265,7 @@ export const QuestionCard = memo(function QuestionCard({
     if (saved && !outOfDate) {
       menu.push(
         { kind: "separator" },
-        { kind: "label", label: t("Download up to {count} rows", { count: DOWNLOAD_ROWS }) },
+        ...(limitLabel === null ? [] : [{ kind: "label" as const, label: limitLabel }]),
         {
           label: t("CSV"),
           icon: <Download aria-hidden />,

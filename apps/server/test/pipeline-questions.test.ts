@@ -90,19 +90,27 @@ describe("a question built on SQL", () => {
     expect((await get(sql)).resultColumns.map((column) => column.name)).toEqual(["id", "status"]);
   });
 
-  it("ignores columns a client sends", async () => {
+  it("takes no columns from a client", async () => {
     const sql = await save("Claimed", world.native("SELECT 1 AS one"));
     const current = await get(sql);
-    const updated = await world.clients.analyst.ok(questionRoutes.update, {
+    const claimed = [
+      { name: "two", displayName: "Two", baseType: "integer", kind: "raw", role: "measure" },
+    ];
+    const updated = await world.clients.analyst.call(questionRoutes.update, {
       params: { id: sql },
-      body: {
-        revision: current.revision,
-        resultColumns: [
-          { name: "two", displayName: "Two", baseType: "integer", kind: "raw", role: "measure" },
-        ],
-      },
+      body: { revision: current.revision, resultColumns: claimed } as never,
     });
-    expect("outline" in updated ? null : updated.resultColumns).toEqual([]);
+    expect(updated.status).toBe(400);
+    const created = await world.clients.analyst.call(questionRoutes.create, {
+      body: {
+        name: "Claimed too",
+        collectionId: world.ids.shared,
+        query: world.native("SELECT 1 AS one"),
+        resultColumns: claimed,
+      } as never,
+    });
+    expect(created.status).toBe(400);
+    expect((await get(sql)).resultColumns).toEqual([]);
   });
 });
 

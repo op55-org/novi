@@ -222,3 +222,65 @@ describe("a path through a collection the person may not see", () => {
     expect(JSON.stringify(read).includes("Finance")).toBe(who !== "viewer");
   });
 });
+
+describe("whether a collection holds one", () => {
+  let world: World;
+  let holder: string;
+  let inner: string;
+
+  beforeAll(async () => {
+    world = await buildWorld();
+    holder = (
+      await world.admin.ok(collectionRoutes.create, {
+        body: { name: "Holder", parentId: world.ids.shared },
+      })
+    ).id;
+    // Its only collection, which Analysts may see and nobody else.
+    inner = (
+      await world.admin.ok(collectionRoutes.create, { body: { name: "Inner", parentId: holder } })
+    ).id;
+    const content = await world.admin.ok(permissionRoutes.content, {});
+    await world.admin.ok(permissionRoutes.replaceContent, {
+      body: {
+        revision: content.revision,
+        grants: [
+          ...content.grants,
+          { groupId: EVERYONE_GROUP_ID, collectionId: inner, level: "none" },
+          { groupId: world.ids.analysts, collectionId: inner, level: "view" },
+        ],
+      },
+    });
+  });
+  afterAll(() => world.server.stop());
+
+  /** The holder as `who` finds it in the tree, under Shared. */
+  async function holderAs(who: "admin" | "analyst" | "viewer") {
+    const part = await world[who].ok(collectionRoutes.children, {
+      params: { id: world.ids.shared },
+      query: { limit: 100 },
+    });
+    return part.collections.find((node) => node.id === holder);
+  }
+
+  it.each([
+    { who: "admin", holds: true },
+    { who: "analyst", holds: true },
+    { who: "viewer", holds: false },
+  ] as const)("says $holds to $who, counting only what they may see", async ({ who, holds }) => {
+    expect((await holderAs(who))?.hasChildren).toBe(holds);
+    const children = await world[who].ok(collectionRoutes.children, {
+      params: { id: holder },
+      query: {},
+    });
+    expect(children.collections.length > 0).toBe(holds);
+  });
+
+  it("counts nothing in the trash", async () => {
+    await world.admin.ok(collectionRoutes.trash, {
+      params: { id: inner },
+      body: { revision: await revisionOf(world.server, "collection", inner) },
+    });
+    expect((await holderAs("admin"))?.hasChildren).toBe(false);
+    expect((await holderAs("analyst"))?.hasChildren).toBe(false);
+  });
+});

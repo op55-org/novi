@@ -80,6 +80,50 @@ export const collectionAudienceSchema = z.discriminatedUnion("kind", [
 ]);
 export type CollectionAudience = z.infer<typeof collectionAudienceSchema>;
 
+/**
+ * The server's account of a move, which a page asks for before moving: a
+ * collection, a dashboard, or a question, to one collection. Whether the
+ * person may make it is decided by the same function the move is, and
+ * says why not.
+ */
+export const movePreviewSchema = z.strictObject({
+  allowed: z.boolean(),
+  /** Why not, in the words the move would be refused with; null when allowed. */
+  refusal: z.string().nullable(),
+  destination: z.strictObject({
+    id: idSchema,
+    /** Whether it is in the person's own items (their personal collection). */
+    theirOwn: z.boolean(),
+    /** Who can open it; null when the person may not see it. */
+    audience: collectionAudienceSchema.nullable(),
+  }),
+  /**
+   * For a dashboard: the questions its cards show that are in someone's
+   * own items and that the person may see, which may move with it to the
+   * destination. Questions in a shared collection are not here: they stay
+   * where they are. Empty for a collection or a question.
+   */
+  questions: z.array(
+    z.strictObject({
+      id: idSchema,
+      name: z.string(),
+      revision: z.number().int().min(1),
+      /** Whose items it is in. */
+      owner: z.strictObject({ id: idSchema, name: z.string() }),
+      /** Whether it is offered checked: only the person's own are. */
+      offered: z.boolean(),
+      /** Whether its owner can open the destination, so still open it there. */
+      ownerCanOpen: z.boolean(),
+      /** Whether the person may move it there, as the move would decide. */
+      allowed: z.boolean(),
+    }),
+  ),
+});
+export type MovePreview = z.infer<typeof movePreviewSchema>;
+
+/** What a move's account is asked for: the collection it would go to. */
+export const movePreviewQuerySchema = z.strictObject({ to: idSchema });
+
 export const collectionSchema = z.strictObject({
   id: idSchema,
   name: z.string(),
@@ -223,6 +267,15 @@ export const collectionRoutes = {
     response: collectionSchema,
     summary:
       "Renames a collection or changes its description, writing only what is sent. Refused with `conflict` when it changed since `revision`.",
+  }),
+  movePreview: defineRoute({
+    method: "GET",
+    path: "/api/v1/collections/:id/move-preview",
+    params: idParamsSchema,
+    query: movePreviewQuerySchema,
+    response: movePreviewSchema,
+    summary:
+      "What moving a collection to `to` would do: whether the person may, decided as the move is, and who can open it there.",
   }),
   move: defineRoute({
     method: "POST",

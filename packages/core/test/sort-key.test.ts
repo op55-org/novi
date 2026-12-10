@@ -2,9 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   collectionRoutes,
   compareSortKeys,
+  dashboardRoutes,
   hasControlCharacters,
   MAX_SORT_KEY_BYTES,
+  nameCharacterProblem,
   nameSortKey,
+  withoutHiddenCharacters,
 } from "../src/index.ts";
 
 /** Names in the order the keys give them. */
@@ -72,7 +75,297 @@ describe("a name's sort key", () => {
   });
 });
 
+/**
+ * Lists in a dozen scripts, each in the order `Intl.Collator` gives for a
+ * locale that writes it: a dictionary's order, which the key must give.
+ */
+const DICTIONARY: { script: string; locale: string; order: string[] }[] = [
+  {
+    script: "Devanagari",
+    locale: "hi",
+    order: [
+      "कं",
+      "कब",
+      "कमल",
+      "कलम",
+      "क़लम",
+      "काम",
+      "किताब",
+      "कू",
+      "केला",
+      "कौन",
+      "क्षमा",
+      "खाना",
+      "गाय",
+      "घर",
+      "चाय",
+    ],
+  },
+  {
+    script: "Bengali",
+    locale: "bn",
+    order: ["কলম", "কাজ", "কিছু", "কুকুর", "কে", "কৈ", "কো", "কৌ", "ক্ষমা", "খাতা", "গান", "ঘর"],
+  },
+  {
+    script: "Tamil",
+    locale: "ta",
+    order: [
+      "கடல்",
+      "கல்",
+      "காடு",
+      "கிளி",
+      "கூடு",
+      "கை",
+      "கொடி",
+      "கோழி",
+      "சட்டை",
+      "தமிழ்",
+      "நாடு",
+      "பால்",
+      "மரம்",
+      "யானை",
+      "ரயில்",
+    ],
+  },
+  {
+    script: "Thai",
+    locale: "th",
+    order: ["กา", "ก่า", "กาง", "กิน", "ขา", "ข้าว", "คน", "งู", "จาน", "ช้าง", "นก", "ปลา", "ม้า"],
+  },
+  {
+    script: "Arabic",
+    locale: "ar",
+    order: ["باب", "بيت", "تمر", "ثلج", "جمل", "حب", "خبز", "دار", "كِتاب", "كلب", "مدرسة", "يوم"],
+  },
+  {
+    script: "Hebrew",
+    locale: "he",
+    order: ["אבא", "אמא", "בית", "גן", "דָּג", "הר", "ילד", "ספר", "שָׁלוֹם", "תורה"],
+  },
+  {
+    script: "Hangul",
+    locale: "ko",
+    order: ["가", "가나", "각", "간", "개", "나", "다", "라면", "사람", "한국"],
+  },
+  {
+    script: "kana",
+    locale: "ja",
+    order: [
+      "アイ",
+      "あお",
+      "かき",
+      "かく",
+      "がく",
+      "カケ",
+      "さし",
+      "ざし",
+      "はは",
+      "ばば",
+      "ぱぱ",
+      "ヒト",
+    ],
+  },
+  {
+    script: "Han, by radical and strokes",
+    locale: "zh-u-co-unihan",
+    order: ["一", "中", "二", "人", "大", "山", "日", "木", "水", "王"],
+  },
+  {
+    script: "Greek",
+    locale: "el",
+    order: ["Άλφα", "βήτα", "Γάμμα", "δέλτα", "Έψιλον", "ζήτα", "Ήτα", "θήτα", "ωμέγα"],
+  },
+  {
+    script: "Cyrillic",
+    locale: "ru",
+    order: [
+      "Анна",
+      "борис",
+      "Вера",
+      "ёлка",
+      "ель",
+      "Жанна",
+      "иван",
+      "июль",
+      "йод",
+      "кот",
+      "юла",
+      "яблоко",
+    ],
+  },
+  {
+    script: "Latin with accents",
+    locale: "fr",
+    order: [
+      "Adam",
+      "Åsa",
+      "Çava",
+      "Émile",
+      "Eve",
+      "Łódź",
+      "Lyon",
+      "Ñandú",
+      "Nube",
+      "Øre",
+      "Oslo",
+      "Straße",
+      "Strasse 2",
+      "Zoë",
+      "Zürich",
+    ],
+  },
+];
+
+/**
+ * Where Unicode's order is not the alphabet's, names come in Unicode's
+ * order; docs/architecture.md ("Names in order") says so. Each case holds
+ * the order the key gives and shows the dictionary's is another.
+ */
+const UNICODE_ORDER: { where: string; locale: string; key: string[] }[] = [
+  {
+    where: "Tamil: a consonant with a pulli after its vowels, and ற, ன, ழ, ள, வ in Unicode's order",
+    locale: "ta",
+    key: ["க", "கா", "க்", "னா", "றா", "லா", "ளா", "ழா", "வா"],
+  },
+  {
+    where: "Thai: a vowel written before its consonant after every consonant",
+    locale: "th",
+    key: ["กา", "ขา", "เก", "แก", "โกง", "ไก่"],
+  },
+  {
+    where: "Han in Chinese, by radical and strokes rather than reading",
+    locale: "zh",
+    key: ["一", "中", "二", "人", "大"],
+  },
+  {
+    where: "Han in Japanese, by radical and strokes rather than reading",
+    locale: "ja",
+    key: ["一", "愛"],
+  },
+  {
+    where: "Ukrainian: є, і, ї, ґ after я",
+    locale: "uk",
+    key: ["гора", "дім", "жук", "йод", "єнот", "ікра", "їжак", "ґанок"],
+  },
+  {
+    where: "Swedish: å, ä, ö with a and o",
+    locale: "sv",
+    key: ["Adam", "Ärla", "Åsa", "Örn", "Zeta"],
+  },
+  {
+    where: "Spanish: ñ with n",
+    locale: "es",
+    key: ["Ñandú", "Nube", "Oso"],
+  },
+  {
+    where: "Arabic: the letters with hamza in Unicode's order",
+    locale: "ar",
+    key: ["آخر", "أب", "ؤ", "إبل", "ئ", "ابن"],
+  },
+];
+
+describe("a name's sort key, in a dozen scripts", () => {
+  it.each(DICTIONARY)("orders $script as a dictionary does ($locale)", ({ locale, order }) => {
+    expect([...order].sort(new Intl.Collator(locale).compare)).toEqual(order);
+    expect(sorted([...order].reverse())).toEqual(order);
+    expect(sorted(order)).toEqual(order);
+  });
+
+  it("keeps vowel signs, which are letters, where accents are set aside", () => {
+    expect(sorted(["कू", "कब", "काम", "कमल"])).toEqual(["कब", "कमल", "काम", "कू"]);
+    expect(nameSortKey("काम")).not.toBe(nameSortKey("कम"));
+    expect(nameSortKey("ก่า").split("\u0001")[0]).toBe(nameSortKey("กา").split("\u0001")[0]);
+    expect(nameSortKey("йод").split("\u0001")[0]).not.toBe(nameSortKey("иод").split("\u0001")[0]);
+  });
+
+  it.each(UNICODE_ORDER)("orders $where", ({ locale, key }) => {
+    expect(sorted([...key].reverse())).toEqual(key);
+    expect([...key].sort(new Intl.Collator(locale).compare)).not.toEqual(key);
+  });
+});
+
+const RULE =
+  "A name cannot hold line breaks, tabs, or characters that are not shown or that change the direction of text.";
+
 describe("a name", () => {
+  it.each([
+    { name: "Orders\u200Bby month", remove: "the zero-width space (U+200B)" },
+    { name: "Invoice \u202Efdp.exe", remove: "the right-to-left override (U+202E)" },
+    { name: "Line\u2028two", remove: "the line separator (U+2028)" },
+    { name: "Para\u2029two", remove: "the paragraph separator (U+2029)" },
+    { name: "Tab\tname", remove: "the tab (U+0009)" },
+    { name: "Orders\nby month", remove: "the line break (U+000A)" },
+    { name: "Orders\u0085", remove: "the hidden character U+0085" },
+    {
+      name: "a\u2066b\u2069c",
+      remove: "the left-to-right isolate (U+2066) and the pop directional isolate (U+2069)",
+    },
+    { name: "soft\u00ADhyphen", remove: "the soft hyphen (U+00AD)" },
+    { name: "Hebrew \u200Fmark", remove: "the right-to-left mark (U+200F)" },
+    { name: "Orders\uFEFFby month", remove: "the zero-width no-break space (U+FEFF)" },
+    { name: "tag\u{E0041}", remove: "the hidden character U+E0041" },
+    { name: "half \uD800 a pair", remove: "the hidden character U+D800" },
+    {
+      name: "\u200B\u202E\u2028\u200B\u2066",
+      remove:
+        "the zero-width space (U+200B), the right-to-left override (U+202E), the line separator (U+2028), and 1 more like it",
+    },
+  ])("is refused holding $remove, saying to remove it", ({ name, remove }) => {
+    const made = collectionRoutes.create.body?.safeParse({
+      name,
+      parentId: "00000000-0000-7000-8000-000000000010",
+    });
+    expect(made?.success).toBe(false);
+    expect(made?.error?.issues[0]?.message).toBe(`${RULE} Remove ${remove}.`);
+    expect(nameCharacterProblem(name)).toBe(`${RULE} Remove ${remove}.`);
+  });
+
+  it.each([
+    "Orders by month",
+    "Zoë Zander",
+    "مرحبا بالعالم",
+    "שלום עולם",
+    "नमस्ते",
+    // Zero-width joiner and non-joiner, which Indic scripts and Persian need.
+    "क्\u200Dष",
+    "می\u200Cخواهم",
+    // Emoji sequences: joined, with a presentation selector, a subdivision's flag.
+    "👨\u200D👩\u200D👧 family",
+    "❤\uFE0F",
+    "🏴\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F} Scotland",
+  ])("is taken holding %s", (name) => {
+    expect(nameCharacterProblem(name)).toBeNull();
+    const made = collectionRoutes.create.body?.safeParse({
+      name,
+      parentId: "00000000-0000-7000-8000-000000000010",
+    });
+    expect(made?.success).toBe(true);
+  });
+
+  it("is held to the rule in a dashboard's tabs as in every name", () => {
+    const tab = { id: "00000000-0000-7000-8000-000000000020", name: "North\u202E" };
+    const saved = dashboardRoutes.save.body?.safeParse({
+      revision: 1,
+      name: "Sales",
+      description: null,
+      parameters: [],
+      tabs: [tab],
+      cards: [],
+    });
+    expect(saved?.success).toBe(false);
+    expect(saved?.error?.issues[0]?.message).toBe(
+      `${RULE} Remove the right-to-left override (U+202E).`,
+    );
+  });
+
+  it("made from someone else's text, keeps what is shown and makes breaks blanks", () => {
+    expect(withoutHiddenCharacters("Mallory \u202Egnp.exe\u202C\u200B\u2028x\ty")).toBe(
+      "Mallory gnp.exe x y",
+    );
+    const flag = "🏴\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}";
+    expect(withoutHiddenCharacters(`${flag}\u{E0041} a\u200Db`)).toBe(`${flag} a\u200Db`);
+  });
+
   it("holds no control characters", () => {
     expect(hasControlCharacters("Orders\nby month")).toBe(true);
     expect(hasControlCharacters("Orders\u0085")).toBe(true);
@@ -82,8 +375,6 @@ describe("a name", () => {
       parentId: "00000000-0000-7000-8000-000000000010",
     });
     expect(made?.success).toBe(false);
-    expect(made?.error?.issues[0]?.message).toBe(
-      "A name cannot hold line breaks, tabs, or other control characters.",
-    );
+    expect(made?.error?.issues[0]?.message).toBe(`${RULE} Remove the hidden character U+0001.`);
   });
 });

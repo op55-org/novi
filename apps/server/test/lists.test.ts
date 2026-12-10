@@ -16,7 +16,7 @@ import {
   trashRoutes,
   userRoutes,
 } from "@novi/core";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { questions } from "../src/db/schema.ts";
 import type { TestClient } from "./support/server.ts";
@@ -25,9 +25,9 @@ import { buildWorld, type World } from "./support/world.ts";
 /**
  * Lists come a part at a time, from where the part before ended: search,
  * a collection's items, the trash, people, and a data source's tables. A
- * part judges a bounded number of candidates, so it may hold none while
- * more remain; the list ends only when `nextCursor` is null, and following
- * the cursors gives every visible thing once, in order.
+ * part holds the next things its reader may see, whatever lies between
+ * them; the list ends when `nextCursor` is null, and following the cursors
+ * gives every visible thing once, in order.
  */
 
 /** Every item of a list, part by part, and the parts' sizes. */
@@ -87,9 +87,8 @@ describe("lists read a part at a time", () => {
       "Report zz three",
       "Report zz two",
     ]);
-    // The first part judged as many candidates as one request may, found none, and went on.
-    expect(parts.sizes[0]).toBe(0);
-    expect(parts.sizes.at(-1)).toBeLessThanOrEqual(2);
+    // What the viewer may not see is never read: each part holds the next two of theirs.
+    expect(parts.sizes).toEqual([2, 1]);
     // An analyst may see them all.
     const all = await everyPart(async (cursor) =>
       world.analyst.ok(searchRoutes.search, {
@@ -101,9 +100,8 @@ describe("lists read a part at a time", () => {
   });
 
   it("gives a cursor that tells nothing of what it passed, good only in its list and for its person", async () => {
-    const first = await world.viewer.ok(searchRoutes.search, { query: { q: "Report", limit: 2 } });
-    // The part judged a thousand questions the viewer may not see, and found none of theirs.
-    expect(first.items).toEqual([]);
+    const first = await world.viewer.ok(searchRoutes.search, { query: { q: "Report", limit: 1 } });
+    expect(first.items.map((item) => item.name)).toEqual(["Report zz one"]);
     const cursor = first.nextCursor;
     if (cursor === null) throw new Error("The list ended.");
     // However it is read, it holds the name of nothing it passed.
@@ -140,7 +138,7 @@ describe("lists read a part at a time", () => {
     const next = await world.viewer.ok(searchRoutes.search, {
       query: { q: "Report", limit: 2, cursor },
     });
-    expect(next.items.map((item) => item.name)).toEqual(["Report zz one", "Report zz three"]);
+    expect(next.items.map((item) => item.name)).toEqual(["Report zz three", "Report zz two"]);
   });
 
   it("ranks the name that is the words first, then names starting with them", async () => {
@@ -180,6 +178,27 @@ describe("lists read a part at a time", () => {
       world.admin.ok(trashRoutes.list, { query: { limit: 2, ...(cursor ? { cursor } : {}) } }),
     );
     expect(parts.items.map((item) => item.id)).toEqual([...seen].reverse());
+  });
+
+  it("answers an empty trash at once, however much others put there", async () => {
+    // 20,000 questions put in the trash in Shared, which the viewer may see and not restore.
+    const names = Array.from({ length: 20_000 }, (_, index) => `Old report ${index + 1}`);
+    await world.server.services.db.execute(sql`
+      insert into questions (id, collection_id, name, sort_key, datasource_id, query_type, query,
+        named_tables, built_on, visualization, result_columns, revision, created_at, updated_at,
+        archived_at)
+      select gen_random_uuid(), q.collection_id, n.name, n.key, q.datasource_id, q.query_type,
+        q.query, q.named_tables, q.built_on, q.visualization, q.result_columns, 1, now(), now(),
+        now() - (n.ordinality || ' seconds')::interval
+      from questions q, unnest(${sql.param(names)}::text[],
+        ${sql.param(names.map((name) => nameSortKey(name)))}::text[]) with ordinality as n(name, key, ordinality)
+      where q.id = ${world.ids.ordersQuestion}::uuid`);
+    const viewers = await world.viewer.ok(trashRoutes.list, {});
+    expect(viewers).toEqual({ items: [], nextCursor: null });
+    // Someone who may restore them reads them a part at a time.
+    const analysts = await world.analyst.ok(trashRoutes.list, { query: { limit: 50 } });
+    expect(analysts.items).toHaveLength(50);
+    expect(analysts.nextCursor).not.toBeNull();
   });
 
   it("refuses a cursor that is not one it gave", async () => {
