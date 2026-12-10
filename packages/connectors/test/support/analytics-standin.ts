@@ -148,6 +148,8 @@ export class Organization {
   readonly customFields = new Map<string, PropertyDef>();
   /** Properties a test has taken out of an entity type, as `Type.Property`. */
   readonly without = new Set<string>();
+  /** Whether the metadata annotates fields with their reference and display names. */
+  annotated = true;
   #nextId = 1;
   #nextLink = 1;
   readonly #rng: () => number;
@@ -644,10 +646,12 @@ export class Organization {
       lines.push(`<Key>${type.key.map((key) => `<PropertyRef Name="${key}"/>`).join("")}</Key>`);
       for (const property of type.properties) {
         const annotations = [
-          property.reference
-            ? `<Annotation Term="Ref.ReferenceName" String="${xml(property.reference)}"/>`
-            : "",
-          property.display
+          !this.annotated
+            ? ""
+            : property.reference
+              ? `<Annotation Term="Ref.ReferenceName" String="${xml(property.reference)}"/>`
+              : "",
+          this.annotated && property.display
             ? `<Annotation Term="Display.DisplayName" String="${xml(property.display)}"/>`
             : "",
         ].join("");

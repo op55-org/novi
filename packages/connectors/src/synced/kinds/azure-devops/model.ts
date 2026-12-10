@@ -377,9 +377,15 @@ function workItemColumns(
     used.add("ParentWorkItemId");
     relations.push({ column: "parent_id", table: "work_items", references: "id" });
   }
-  // Every other field: custom ones and those of the organization's processes, by their display names.
+  // Every other field: custom ones and those of the organization's processes, by their display
+  // names. A field is known by its reference name; custom fields also by their prefix, should the
+  // metadata not annotate them.
   const others = [...properties.values()]
-    .filter((property) => property.referenceName !== null && !used.has(property.name))
+    .filter(
+      (property) =>
+        (property.referenceName !== null || property.name.startsWith("Custom_")) &&
+        !used.has(property.name),
+    )
     .sort((a, b) => a.name.localeCompare(b.name));
   for (const property of others) {
     let name = columnName(property.displayName ?? property.name.replace(/^Custom_/, ""));

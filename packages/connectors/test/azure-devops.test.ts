@@ -98,7 +98,8 @@ function boardFrom(day: string) {
 const dayBefore = (ms: number, days: number) =>
   new Date(ms - days * DAY).toISOString().slice(0, 10);
 
-describe("Azure DevOps Boards", () => {
+// Each test syncs copies on disk: seconds on a quiet machine, more on a busy one.
+describe("Azure DevOps Boards", { timeout: 120_000 }, () => {
   it("copies every table, with keys, relations, custom fields by their names, and instants as instants", async () => {
     expect(await harness.pass()).toMatchObject({ finished: true });
     const declaration = harness.published?.declaration;
@@ -464,6 +465,17 @@ describe("Azure DevOps Boards", () => {
         "SELECT count(*) FROM work_item_revisions WHERE work_item_id = 7 AND is_current",
       ),
     ).toBe(1n);
+  });
+
+  it("keeps custom fields where the metadata does not annotate them", async () => {
+    org.annotated = false;
+    expect(await harness.pass()).toMatchObject({ finished: true });
+    const columns = await harness.query(
+      "SELECT column_name FROM information_schema.columns WHERE table_name = 'work_items'",
+    );
+    expect(columns.map((each) => each[0])).toEqual(
+      expect.arrayContaining(["risk_level", "customer", "estimate_days", "title", "state"]),
+    );
   });
 
   it("keeps credentials out of what the copy depends on", () => {
