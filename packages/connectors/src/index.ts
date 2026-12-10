@@ -63,8 +63,10 @@ export {
   type DeclarationRead,
   isOtherWorkingCopy,
   MAX_BATCH_BYTES,
+  MAX_BATCH_CELLS,
   MAX_BATCH_VALUES,
   MAX_COLUMNS,
+  MAX_PARTS,
   MAX_PLACE_BYTES,
   MAX_PLACE_DEPTH,
   parseDeclaration,
@@ -74,6 +76,7 @@ export {
   WorkingCopy,
   type WorkingCopyOptions,
   WRITER_MEMORY_MB,
+  widerType,
 } from "./synced/store.ts";
 export {
   type PassEnd,

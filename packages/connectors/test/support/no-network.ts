@@ -37,7 +37,10 @@ export function closeNetwork(): () => void {
 
 /** `context` with its requests allowed through the closed network. */
 export function throughFetch(context: SyncedContext): SyncedContext {
-  return { fetch: (url, request) => allowed.run(true, () => context.fetch(url, request)) };
+  return {
+    ...context,
+    fetch: (url, request) => allowed.run(true, () => context.fetch(url, request)),
+  };
 }
 
 /** Runs `work` with connections allowed: a test's own setup, never a kind's code. */

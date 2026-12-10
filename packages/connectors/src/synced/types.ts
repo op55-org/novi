@@ -40,7 +40,7 @@ import type { FormSpec, FormValue, Json } from "@novi/core";
  *   one batch, whatever the size of the source. A kind asks the service for
  *   pages of a size it names, and an answer with more than it asked for is
  *   the service's failure, not rows. The store refuses a batch past its
- *   bounds whatever the kind (`MAX_BATCH_VALUES`, `MAX_BATCH_BYTES` in
+ *   bounds whatever the kind (`MAX_BATCH_VALUES`, `MAX_BATCH_CELLS`, `MAX_BATCH_BYTES` in
  *   `store.ts`), naming the table.
  * - **Places to go on from move on.** A batch's `resume` and a pull's
  *   `mark` are checked when they are handed over (size, depth, characters);
@@ -171,10 +171,29 @@ export interface SyncedTable {
   /**
    * Whether rows may hold columns `columns` does not declare (items of
    * several shapes): a pull adds them as it finds them
-   * (`PullBatch.columns`), and a full read keeps only those it found. A
-   * table without it has exactly `columns`.
+   * (`PullBatch.columns`), and a full read keeps only those it found
+   * holding a value, with the types it found them with. A table without it
+   * has exactly `columns`.
    */
   openColumns?: boolean | undefined;
+  /**
+   * Keep the table as several, one for each value of this column: one read
+   * of a service's table that holds several kinds of row (a DynamoDB table
+   * of customers, orders, and their lines, told apart by a `type`
+   * attribute). Each part is a table of the copy named `<table> <value>`
+   * (`<table> without <column>` for rows without a value), with the
+   * table's key and the columns its own rows hold, and the table itself is
+   * not kept. Only a full read (`{ kind: "table" }`) of the table may be
+   * split; the column may be one the table declares or one it finds, but
+   * not one of its key. More than `MAX_PARTS` values fail the sync, naming
+   * the table and the column.
+   */
+  splitBy?: string | undefined;
+  /**
+   * Set by the store, never by a kind: for a part of a split table, the
+   * copy's name of the table it was split from.
+   */
+  partOf?: string | undefined;
 }
 
 /** What a pull of one table starts from. */
@@ -225,8 +244,14 @@ export interface PullBatch {
   keys?: SyncedKey[] | undefined;
   /**
    * Columns these rows hold that the table does not have yet (an open
-   * table), or one it has with a type that holds more (`integer` becoming
-   * `number` or `text`): the store adds or widens them before writing.
+   * table), or one it has with another type: the store adds them, or
+   * widens the column to a type that holds both (`widerType` in
+   * `store.ts`: `integer` and `decimal` to the larger, `integer` to
+   * `number`, any other two to `text`), never narrowing it. So a pull that
+   * went on from a `resume`, knowing less than the pull before it, may
+   * give a column with a narrower type than the store holds. Rows give
+   * values in the form of the type given here or wider (`text` takes a
+   * number or a boolean as its text).
    */
   columns?: SyncedColumn[] | undefined;
   /** Where the pull goes on from after this batch, should it stop here. Written with the batch. */
@@ -262,6 +287,14 @@ export interface ServiceRequest {
   signal: AbortSignal;
   /** The most bytes of the body to read; past it the request fails. 64 MB when absent. */
   maxBytes?: number | undefined;
+  /**
+   * What an answer means that its status alone does not say: a service
+   * that refuses for its allowance, or is busy, with an answer of its own
+   * (DynamoDB's throttling is a `400` naming it in the body). `allowance`
+   * and `busy` are waited for and sent again as a `429` and a `503` are;
+   * null leaves the answer to the kind.
+   */
+  waitFor?: ((answer: ServiceResponse) => "allowance" | "busy" | null) | undefined;
 }
 
 /** What the service answered: its status, headers (lower case), and the body's text. */
@@ -287,6 +320,13 @@ export interface SyncedContext {
    * Other statuses are returned for the kind to explain.
    */
   fetch(url: string, request: ServiceRequest): Promise<ServiceResponse>;
+  /**
+   * Whether the operator lets a source sign in as the server itself
+   * (`NOVI_SYNC_SERVER_CREDENTIALS`): its cloud role, or the credentials
+   * its environment holds. Absent or false: a kind refuses a form that
+   * chooses it, and uses only the credentials the form holds.
+   */
+  serverCredentials?: boolean | undefined;
 }
 
 /** A kind of synced source, registered under its id like an engine. */

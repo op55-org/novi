@@ -180,6 +180,38 @@ describe("requests to a service", () => {
     });
   });
 
+  it("waits for an answer the kind says is a refusal in the service's own words, as for a 429", async () => {
+    let calls = 0;
+    handlers.set("/throttled", (_request, response) => {
+      calls++;
+      // DynamoDB's throttling: a 400 naming it in the body, without a Retry-After.
+      if (calls < 3) {
+        response.writeHead(400).end('{"__type":"#ProvisionedThroughputExceededException"}');
+      } else response.end("{}");
+    });
+    const time = fakeTime();
+    const fetch = createServiceFetch(loopback, {
+      loopbackHttp: "any",
+      sleep: time.sleep,
+      now: time.now,
+    });
+    const waitFor = (answer: { status: number; text: string }) =>
+      answer.status === 400 && answer.text.includes("Throughput") ? ("allowance" as const) : null;
+    expect((await fetch(`${base}/throttled`, { signal: signal(), waitFor })).text).toBe("{}");
+    expect(time.waits).toEqual([5000, 10000]);
+    // Without the kind's word, a 400 is the kind's to explain.
+    calls = 0;
+    expect((await fetch(`${base}/throttled`, { signal: signal() })).status).toBe(400);
+    // Refused for longer than the sync waits in place: it stops, to go on later.
+    handlers.set("/always", (_request, response) =>
+      response.writeHead(400).end('{"__type":"#ProvisionedThroughputExceededException"}'),
+    );
+    await expect(fetch(`${base}/always`, { signal: signal(), waitFor })).rejects.toMatchObject({
+      code: "rate-limited",
+      message: expect.stringContaining("used its allowance"),
+    });
+  });
+
   it("holds a wait the service names to a day, however long it asks for", async () => {
     handlers.set("/forever", (_request, response) =>
       response.writeHead(429, { "retry-after": "99999999999" }).end(),

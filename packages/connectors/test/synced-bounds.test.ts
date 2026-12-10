@@ -7,6 +7,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import {
   azureDevOpsBoards,
   MAX_BATCH_BYTES,
+  MAX_BATCH_CELLS,
   MAX_BATCH_VALUES,
   MAX_COLUMNS,
   MAX_PLACE_BYTES,
@@ -87,10 +88,30 @@ describe("the store's bounds", { timeout: 120_000 }, () => {
     const rows = Math.floor(MAX_BATCH_VALUES / columns.length) + 1;
     await withCopy([table("wide_rows", columns)], async (copy) => {
       await copy.begin("wide_rows", wholeTable);
-      const row = { id: 1 };
+      const row = Object.fromEntries(
+        columns.map((column, index) => [column, index === 0 ? 1 : "x"]),
+      );
       const batch: PullBatch = { rows: Array.from({ length: rows }, () => row), resume: 1 };
       await expect(copy.write("wide_rows", batch)).rejects.toThrow(
-        /A batch of wide_rows held 1,001 rows, 1,001,000 values in all, more than Novi writes at once \(1,000,000\)/,
+        /A batch of wide_rows held 1,001 rows, more than 1,000,000 values in all, which is as many as Novi writes at once/,
+      );
+    });
+  });
+
+  it("counts the values rows hold, not the columns they leave out, up to the places it writes", async () => {
+    const columns = ["id", ...Array.from({ length: 999 }, (_, index) => `c${index}`)];
+    await withCopy([table("sparse_rows", columns)], async (copy) => {
+      await copy.begin("sparse_rows", wholeTable);
+      // Items of several shapes: each row fills two of a thousand columns.
+      const sparse = Array.from({ length: 5_000 }, (_, index) => ({
+        id: index,
+        [`c${index % 999}`]: "x",
+      }));
+      expect(await copy.write("sparse_rows", { rows: sparse, resume: 1 })).toBe(5_000);
+      const many = Math.floor(MAX_BATCH_CELLS / columns.length) + 1;
+      const rows = Array.from({ length: many }, (_, index) => ({ id: index }));
+      await expect(copy.write("sparse_rows", { rows, resume: 2 })).rejects.toThrow(
+        /A batch of sparse_rows held 16,001 rows, 16,001,000 places in all for 1,000 columns, more than Novi writes at once \(16,000,000\)/,
       );
     });
   });

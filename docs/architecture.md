@@ -1472,7 +1472,8 @@ asks its questions there.
 
   | What | Bound |
   | --- | --- |
-  | A batch | 1,000,000 values (rows × columns) and 32 MB of text |
+  | A batch | 1,000,000 values given (a column a row leaves out is none), 16,000,000 places (rows × the table's columns), and 32 MB of text |
+  | A split table | 100 parts |
   | A table | 2,000 columns |
   | Where a pull goes on from, and its mark | 64 KB, 32 levels deep, characters PostgreSQL can keep, finite numbers; a place given twice in one pull is refused, so a service cannot lead a sync in circles |
   | Names | A name SQL can use, distinct in its table ignoring case, never the store's own (`__novi`): the service's name is kept as the label where the two differ (`names.ts`) |
@@ -1489,7 +1490,17 @@ asks its questions there.
 - **Columns change as the service's do.** A column a table newly declares
   (a custom field) or declares with another type makes that table read in
   full again; one it no longer declares is dropped. The metadata sync
-  then marks the field inactive, as for a database.
+  then marks the field inactive, as for a database. A table of items of
+  several shapes (`openColumns`, DynamoDB's) finds its columns in its
+  rows: a batch adds the ones it brings and widens a column to a type
+  that holds both (never narrower), and a full read keeps the columns it
+  found holding a value, with the types it found them with.
+- **A table of several kinds of row** can be kept as several
+  (`splitBy`: one read of a DynamoDB table of customers and orders told
+  apart by `type`): when its full read ends, each value of the column
+  becomes a table, `<table> <value>`, with the rows of that value and only
+  the columns they hold, and a part a read no longer makes is dropped. At
+  most 100 parts; more fail the sync, naming the column.
 - **Waiting.** Requests go through `SyncedContext.fetch`, built on the
   outbound module every request over HTTP uses
   (`packages/connectors/src/outbound.ts`): the operator's host rules on

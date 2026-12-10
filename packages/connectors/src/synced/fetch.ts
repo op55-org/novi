@@ -24,8 +24,9 @@ import type { ServiceRequest, ServiceResponse, SyncedContext } from "./types.ts"
  * - A time limit per request, and a bound on the body as received and as
  *   decompressed.
  * - The service's requests to wait are honored. A `Retry-After` on any
- *   answer delays the next request by that much; a `429` or `503` is sent
- *   again after its `Retry-After` (or 5, 10, 20 seconds without one), up to
+ *   answer delays the next request by that much; a `429` or `503`, or an
+ *   answer the kind's `waitFor` says is one in the service's own words, is
+ *   sent again after its `Retry-After` (or 5, 10, 20 seconds without one), up to
  *   `maxWaitMs` of waiting for one request; a longer wait is thrown as
  *   `throttled`, which stops the sync until then. When the service says
  *   little of its allowance remains (`X-RateLimit-Remaining` under a tenth
@@ -142,14 +143,20 @@ export function createServiceFetch(
       if (limit > 0 && Number.isFinite(remaining) && remaining < limit / 10) {
         notBefore = Math.max(notBefore, now() + 1_000);
       }
-      if (response.status !== 429 && response.status !== 503) return response;
+      const why =
+        response.status === 429
+          ? "allowance"
+          : response.status === 503
+            ? "busy"
+            : (request.waitFor?.(response) ?? null);
+      if (why === null) return response;
       // Refused for the service's allowance, or it is overloaded: send again after the wait.
       const wait = asked !== null ? asked * 1000 : backoff;
       backoff *= 2;
       if (send >= MAX_SENDS || waited + wait > maxWaitMs) {
         throw throttled(
           wait / 1000,
-          response.status === 429
+          why === "allowance"
             ? `${host} refused Novi's requests for now: the account has used its allowance. The sync goes on once ${host} allows it again.`
             : `${host} is busy and asked Novi to come back later. The sync goes on after a wait.`,
         );
