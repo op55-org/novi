@@ -2,7 +2,7 @@ import type { DatasourceSummary } from "@novi/core";
 import { screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useBoxes } from "../visualization/harness.tsx";
-import { customers, datasource, orders } from "./fixtures.tsx";
+import { customers, datasource, orders, patternLanguage } from "./fixtures.tsx";
 import { FakeQuestionApi, openQuestion } from "./harness.tsx";
 
 /**
@@ -28,7 +28,7 @@ describe("a data source whose engine builds no questions", () => {
   it("is not offered in the list of data", async () => {
     const api = new FakeQuestionApi();
     api.tables = [orders, customers];
-    api.datasource = handWritten([{ id: "toyql", displayName: "ToyQL" }]);
+    api.datasource = handWritten([patternLanguage]);
     openQuestion(api, "/question/new");
     await screen.findByRole("heading", { name: "New question" });
     expect(await screen.findByText("No data to ask about yet")).toBeDefined();
@@ -41,12 +41,14 @@ describe("a data source whose engine builds no questions", () => {
     const api = new FakeQuestionApi();
     api.tables = [orders, customers];
     api.datasource = handWritten([
-      { id: "toyql", displayName: "ToyQL" },
-      { id: "other", displayName: "OtherQL" },
+      patternLanguage,
+      { ...patternLanguage, id: "other", displayName: "OtherQL" },
     ]);
     openQuestion(api, "/browse");
     expect(
-      await screen.findByText("Questions on this data are written by hand, in ToyQL or OtherQL."),
+      await screen.findByText(
+        "Questions on this data are written by hand, in InfluxQL or OtherQL.",
+      ),
     ).toBeDefined();
     expect(screen.queryByRole("link", { name: /Orders/ })).toBeNull();
     expect(api.calls.some((call) => call.path.includes("/table"))).toBe(false);

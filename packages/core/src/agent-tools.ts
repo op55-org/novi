@@ -8,12 +8,7 @@ import {
   visualizationSchema,
 } from "./api/index.ts";
 import { idSchema } from "./ids.ts";
-import {
-  parameterSchema,
-  parameterValuesSchema,
-  querySchema,
-  structuredQuerySchema,
-} from "./query.ts";
+import { parameterSchema, parameterValuesSchema, querySchema } from "./query.ts";
 import { baseTypeSchema, jsonSchema, semanticTypeSchema } from "./types.ts";
 
 /**
@@ -415,7 +410,7 @@ const draftOutput = z.strictObject({
 export const draftQuestionInput = z.strictObject({
   name: entityNameSchema,
   description: descriptionSchema.optional(),
-  query: structuredQuerySchema,
+  query: querySchema,
   visualization: visualizationSchema.optional(),
   replaces: z
     .strictObject({ questionId: idSchema, revision: z.number().int().min(1) })

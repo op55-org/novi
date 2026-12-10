@@ -6,6 +6,7 @@ import {
   call,
   dashboardRoutes,
   datasourceRoutes,
+  draftRoutes,
   metadataRoutes,
   NoviError,
   newId,
@@ -349,6 +350,25 @@ describe("the same text in two languages", () => {
       .from(queryExecutions)
       .where(eq(queryExecutions.datasourceId, twoId));
     expect(runs.slice(-4).map((each) => each.cacheHit)).toEqual([false, true, false, true]);
+  });
+});
+
+describe("a question written by hand, drafted", () => {
+  it("keeps its language, and one its engine does not take is refused", async () => {
+    const query = native(ownId, TEXT, "toyql");
+    const drafted = (await callOk("draft_question", { name: "Sales in ToyQL", query })) as {
+      draft: { id: string };
+    };
+    const draft = await admin.ok(draftRoutes.get, { params: { id: drafted.draft.id } });
+    expect(draft).toMatchObject({ kind: "question", query: { type: "native", language: "toyql" } });
+
+    const refused = await callRefused("draft_question", {
+      name: "Sales in SQL",
+      query: native(ownId, TEXT, "sql"),
+    });
+    expect(refused.data.reason).toBe(
+      "This data source does not take questions written in “sql”. Write it in ToyQL.",
+    );
   });
 });
 

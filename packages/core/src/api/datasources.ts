@@ -2,7 +2,7 @@ import { z } from "zod";
 import { dataLevelSchema } from "../access.ts";
 import { formSpecSchema, formValueSchema } from "../form.ts";
 import { idSchema } from "../ids.ts";
-import { JOIN_STRATEGIES, languageIdSchema } from "../query.ts";
+import { JOIN_STRATEGIES, languageIdSchema, nativeSyntaxSchema } from "../query.ts";
 import { defineRoute } from "../route.ts";
 import { timeZoneSchema } from "../types.ts";
 import {
@@ -63,6 +63,18 @@ export const engineLanguageSchema = z.strictObject({
   displayName: z.string().min(1).max(64),
 });
 export type EngineLanguage = z.infer<typeof engineLanguageSchema>;
+
+/**
+ * A language a data source's questions may be written in, as the editor
+ * needs it: how its text is written, so tags are found where the server
+ * finds them, and whether it is the engine's SQL, whose questions alone
+ * take field filters and may be built on.
+ */
+export const sourceLanguageSchema = engineLanguageSchema.extend({
+  syntax: nativeSyntaxSchema,
+  sql: z.boolean(),
+});
+export type SourceLanguage = z.infer<typeof sourceLanguageSchema>;
 
 export const engineSchema = z.strictObject({
   id: z.string(),
@@ -227,7 +239,7 @@ export const datasourceSummarySchema = z.strictObject({
    * one a question without a language is in. Absent when its engine is not
    * available on this server.
    */
-  languages: z.array(engineLanguageSchema).max(16).optional(),
+  languages: z.array(sourceLanguageSchema).max(16).optional(),
   /**
    * Which rows of a join its engine can keep (`left`, `inner`, `right`,
    * `full`): the builder offers only these. Absent when its engine is not

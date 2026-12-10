@@ -11,7 +11,7 @@ import {
   type StructuredQuery,
   type TemplateTag,
 } from "@novi/core";
-import { drills, resolve } from "@novi/query";
+import { drills, lex, resolve, templateTags } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   compile,
@@ -22,9 +22,7 @@ import {
   renderNative,
   sql,
   sqlLanguage,
-  templateTags,
 } from "../src/index.ts";
-import { lex } from "../src/native/lexer.ts";
 import { type Engine, openInfluxdb, run } from "./engines.ts";
 import { DATASOURCE } from "./fixtures.ts";
 
@@ -189,7 +187,7 @@ describe("InfluxDB statements", () => {
  * named parameter.
  */
 describe("InfluxQL", () => {
-  const tagNames = (text: string) => templateTags(text, influxql).names;
+  const tagNames = (text: string) => templateTags(text, influxql.syntax).names;
   const native = (text: string, tags: TemplateTag[]): NativeQuery => ({
     type: "native",
     version: 1,
@@ -232,11 +230,15 @@ describe("InfluxQL", () => {
   });
 
   it("refuses InfluxQL's own placeholders in the text", () => {
-    expect(templateTags("SELECT v FROM m WHERE host = $host", influxql).diagnostics).toHaveLength(
-      1,
+    expect(
+      templateTags("SELECT v FROM m WHERE host = $host", influxql.syntax).diagnostics,
+    ).toHaveLength(1);
+    expect(
+      templateTags("SELECT v FROM m WHERE host = $1", influxql.syntax).diagnostics,
+    ).toHaveLength(1);
+    expect(templateTags("SELECT v FROM m WHERE host =~ /a$/", influxql.syntax).diagnostics).toEqual(
+      [],
     );
-    expect(templateTags("SELECT v FROM m WHERE host = $1", influxql).diagnostics).toHaveLength(1);
-    expect(templateTags("SELECT v FROM m WHERE host =~ /a$/", influxql).diagnostics).toEqual([]);
   });
 
   it("binds each value as a numbered parameter, a value used twice once", () => {

@@ -941,19 +941,23 @@ was written in it:
 ```
 
 A `NativeLanguage` (`packages/sql/src/native/language.ts`) is the id a
-question stores (`language`), the name people see, the `LexerSyntax` its
-text is read with, and a render target: how names are quoted and values
-bound. Give it a `dialect` only if a field filter's condition can be
-written in it; without one, field filters are refused there. The driver
-runs a request whose `kind` is the language's id, with `text`, `params`,
-and `kinds` as for SQL. An engine with no dialect at all lists its own
-languages, the first the default, and runs native questions only.
+question stores (`language`), the name people see, the `NativeSyntax` its
+text is read with (data, in `packages/core`, which the server's renderer
+and the app's SQL editor both read with `@novi/query`'s lexer), and a
+render target: how names are quoted and values bound. Only the engine's
+SQL has a `dialect`: the data source's summary calls a language SQL by
+that, and only SQL takes field filters and is built on. A language
+without one takes value tags only, and the editor offers no field
+filters there. The driver runs a request whose `kind` is the language's
+id, with `text`, `params`, and `kinds` as for SQL. An engine with no
+dialect at all lists its own languages, the first the default, and runs
+native questions only.
 
 Things to settle for a language, as InfluxQL did:
 
 | Question | InfluxQL's answer |
 | --- | --- |
-| What hides `{{` from the lexer | `'…'` and `"…"` with backslash escapes, `--` and `/* */` comments, and regular expressions `/…/` where a pattern may begin (`LexerSyntax.regexes`); anywhere else `/` divides |
+| What hides `{{` from the lexer | `'…'` and `"…"` with backslash escapes, `--` and `/* */` comments, and regular expressions `/…/` where a pattern may begin (`NativeSyntax.regexes`); anywhere else `/` divides |
 | How values are bound | Named parameters `$1`, `$2`, … in the request's body; the engine's own placeholders in the text are refused |
 | What a value may be | Text, numbers, true or false, and times as text; a number the language cannot hold exactly and a missing value are refused |
 | What the columns are | A run's types from the engine (InfluxQL: the plan's schema from `EXPLAIN VERBOSE`); a result whose columns cannot be told apart is refused |

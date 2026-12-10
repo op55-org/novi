@@ -23,6 +23,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { apiQuery, call, useListParts, useMe } from "../../api/index.ts";
 import { useShell } from "../../app/shell/context.ts";
 import { Page } from "../../app/shell/Page.tsx";
+import { useCanWriteSql } from "../../app/sql.ts";
 import { formatRelative } from "../../i18n/format.ts";
 import { t } from "../../i18n/index.ts";
 import {
@@ -191,6 +192,7 @@ function ListSkeleton() {
 function CollectionHeader({ collection, name }: { collection: Collection; name: string }) {
   const me = useMe();
   const shell = useShell();
+  const sql = useCanWriteSql();
   const navigate = useNavigate();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -272,11 +274,16 @@ function CollectionHeader({ collection, name }: { collection: Collection; name: 
                     icon: <ChartColumnBig aria-hidden />,
                     onSelect: () => void navigate({ to: "/question/new", search: {} }),
                   },
-                  {
-                    label: t("SQL query"),
-                    icon: <SquareCode aria-hidden />,
-                    onSelect: () => void navigate({ to: "/question/new", search: { mode: "sql" } }),
-                  },
+                  ...(sql
+                    ? [
+                        {
+                          label: t("SQL query"),
+                          icon: <SquareCode aria-hidden />,
+                          onSelect: () =>
+                            void navigate({ to: "/question/new", search: { mode: "sql" } }),
+                        },
+                      ]
+                    : []),
                   {
                     label: t("Dashboard"),
                     icon: <LayoutDashboard aria-hidden />,

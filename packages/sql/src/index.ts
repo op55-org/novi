@@ -19,6 +19,5 @@ export {
 export * from "./dialects/index.ts";
 export * from "./functions.ts";
 export * from "./native/language.ts";
-export * from "./native/lexer.ts";
 export * from "./native/render.ts";
 export * from "./sql.ts";

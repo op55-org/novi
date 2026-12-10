@@ -293,7 +293,12 @@ export class WirePool {
             );
           }
       }
-      return queryFailed(redact(message, secrets), { code });
+      // The server's cursor position: characters from 1 into the statement it was sent.
+      const at = Number(errorField(error, "position"));
+      return queryFailed(redact(message, secrets), {
+        code,
+        ...(Number.isSafeInteger(at) && at >= 1 ? { position: { at, unit: "character" } } : {}),
+      });
     }
     return unavailable(redact(`Novi could not use the database: ${message}`, secrets));
   };

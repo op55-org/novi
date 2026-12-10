@@ -13,18 +13,24 @@ import { col, isDateOnly, NoviError, parseTime } from "@novi/core";
 import {
   builtinFunctions,
   type Diagnostic,
+  extraStatement,
   type FunctionRegistry,
   hasValue,
+  lex,
   numberLiteral,
   parameterFilter,
   resolveRelativeTimesIn,
   resolveTableExpression,
+  type TemplateToken,
+  templateTags,
+  textProblem,
 } from "@novi/query";
 import { ExprCompiler, Statement } from "../compile/expr.ts";
 import type { Dialect } from "../dialect.ts";
 import {
   ident,
   join,
+  marked,
   numberParam,
   param,
   type RenderedSql,
@@ -34,7 +40,6 @@ import {
   sql,
 } from "../sql.ts";
 import { type NativeLanguage, sqlLanguage } from "./language.ts";
-import { lex, type Token } from "./lexer.ts";
 
 /**
  * Native queries: text in the data source's own language with template
@@ -65,14 +70,6 @@ export interface NativeOptions {
   nested?: boolean | undefined;
 }
 
-/** A tag's use in the text. */
-export interface TagUse {
-  name: string;
-  /** Inside an optional clause. */
-  optional: boolean;
-  start: number;
-}
-
 /**
  * The language native text is written in: a language an engine declares, or
  * a dialect for the engine's SQL (`sqlLanguage`).
@@ -81,50 +78,6 @@ export type NativeText = NativeLanguage | Dialect;
 
 const languageOf = (text: NativeText): NativeLanguage =>
   "target" in text ? text : sqlLanguage(text);
-
-/** The tags a native query's text uses, in order, and what is wrong with the text. */
-export function templateTags(
-  text: string,
-  language: NativeText,
-): { uses: TagUse[]; names: string[]; diagnostics: Diagnostic[] } {
-  const { tokens, problems } = lex(text, languageOf(language).syntax);
-  const diagnostics: Diagnostic[] = problems.map((problem) =>
-    textProblem(problem.start, problem.message),
-  );
-  const uses: TagUse[] = [];
-  let open: number | undefined;
-  for (const token of tokens) {
-    if (token.kind === "open") {
-      if (open !== undefined)
-        diagnostics.push(textProblem(token.start, "Optional clauses `[[ … ]]` cannot be nested."));
-      open = token.start;
-    } else if (token.kind === "close") {
-      if (open === undefined)
-        diagnostics.push(textProblem(token.start, "`]]` closes no optional clause."));
-      open = undefined;
-    } else if (token.kind === "tag") {
-      uses.push({ name: token.name, optional: open !== undefined, start: token.start });
-    } else if (token.kind === "placeholder") {
-      diagnostics.push(
-        textProblem(
-          token.start,
-          `Write a tag such as {{value}} instead of the placeholder ${token.text}.`,
-        ),
-      );
-    }
-  }
-  if (open !== undefined)
-    diagnostics.push(textProblem(open, "An optional clause `[[` is not closed with `]]`."));
-  const names = [...new Set(uses.map((use) => use.name))];
-  return { uses, names, diagnostics };
-}
-
-const textProblem = (start: number, message: string): Diagnostic => ({
-  path: `text[${start}]`,
-  code: "invalid-clause",
-  message,
-  severity: "error",
-});
 
 /** A native query's text, parameters, and their kinds, ready for a driver. */
 export function renderNative(
@@ -149,7 +102,15 @@ export function nativeFragment(
   options: NativeOptions,
 ): Sql {
   const language = languageOf(text);
-  const { diagnostics } = templateTags(query.text, language);
+  // The text is read and rendered in the language given; a query that names another is
+  // refused, as one in a language this engine does not take.
+  if (query.language !== undefined && query.language !== language.id) {
+    throw new NoviError(
+      "invalid-query",
+      `This data source does not take questions written in ${query.language}. Write it in one its engine takes.`,
+    );
+  }
+  const { diagnostics } = templateTags(query.text, language.syntax);
   fail(diagnostics);
   const { tokens } = lex(query.text, language.syntax);
   const tags = new Map(query.tags.map((tag) => [tag.name, tag]));
@@ -163,7 +124,7 @@ export function nativeFragment(
     }
   }
   if (options.nested) checkOneStatement(tokens);
-  const tagSql = (token: Extract<Token, { kind: "tag" }>): Sql => {
+  const tagSql = (token: Extract<TemplateToken, { kind: "tag" }>): Sql => {
     const tag = tags.get(token.name);
     if (!tag) {
       problems.push(
@@ -194,14 +155,16 @@ export function nativeFragment(
     return valueSql(tag, value, problems);
   };
 
-  // The text, with each optional clause kept only when all its tags have values.
+  // The text, with each optional clause kept only when all its tags have values. Each piece
+  // is marked with where it came from in the text, so a place the engine names in the
+  // statement can be found in the text (`templatePlace`).
   const parts: Sql[] = [];
   let clause: Sql[] | undefined;
   let clauseComplete = true;
   for (const token of tokens) {
     switch (token.kind) {
       case "text":
-        (clause ?? parts).push(raw(token.text));
+        (clause ?? parts).push(marked(token.start, true, raw(token.text)));
         break;
       case "open":
         clause = [];
@@ -217,12 +180,12 @@ export function nativeFragment(
           clauseComplete = false;
           break;
         }
-        (clause ?? parts).push(tagSql(token));
+        (clause ?? parts).push(marked(token.start, false, tagSql(token)));
         break;
       }
       case "separator":
         // Embedded, the one statement's separator is dropped (`checkOneStatement`).
-        if (!options.nested) (clause ?? parts).push(raw(";"));
+        if (!options.nested) (clause ?? parts).push(marked(token.start, true, raw(";")));
         break;
       case "placeholder":
         break;
@@ -233,23 +196,31 @@ export function nativeFragment(
 }
 
 /**
- * Refuses text that holds more than one statement: a separator anywhere but
- * at the end, after which only space and comments may follow.
+ * Where an index in a rendered native statement (`renderNative`) is in the
+ * query's text, from the statement's marks: within text kept as written,
+ * the same character; within what a tag became, the tag. Undefined for a
+ * statement without marks, or an index before the first.
  */
-function checkOneStatement(tokens: readonly Token[]): void {
-  const separators = tokens.filter((token) => token.kind === "separator");
-  const last = separators[separators.length - 1];
-  if (last === undefined) return;
-  const after = tokens.filter((token) => token.start > last.start);
-  const trailing = after.every((token) => token.kind === "text" && token.blank);
-  if (separators.length > 1 || !trailing) {
-    fail([
-      textProblem(
-        last.start,
-        "A question built on this SQL must hold one statement. Remove the other statements, or the `;` between them.",
-      ),
-    ]);
+export function templatePlace(marks: RenderedSql["marks"], index: number): number | undefined {
+  let found: { rendered: number; at: number; verbatim: boolean } | undefined;
+  for (const each of marks ?? []) {
+    if (each.rendered > index) break;
+    found = each;
   }
+  if (!found) return undefined;
+  return found.verbatim ? found.at + (index - found.rendered) : found.at;
+}
+
+/** Refuses text that holds more than one statement (`extraStatement`). */
+function checkOneStatement(tokens: readonly TemplateToken[]): void {
+  const extra = extraStatement(tokens);
+  if (extra === undefined) return;
+  fail([
+    textProblem(
+      extra,
+      "A question built on this SQL must hold one statement. Remove the other statements, or the `;` between them.",
+    ),
+  ]);
 }
 
 const tagProblem = (name: string, message: string): Diagnostic => ({

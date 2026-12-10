@@ -49,7 +49,8 @@ export interface EngineDefinition {
    * The languages its questions may be written in by hand, the first the
    * one a question saved without a language is in. Absent: its dialect's
    * SQL alone. An engine with a dialect lists its SQL (`sqlLanguage`)
-   * first, since every question saved without a language was written in it.
+   * first, since every question saved without a language was written in it;
+   * no other language has a dialect or the id `sql`.
    */
   languages?: readonly NativeLanguage[] | undefined;
   /**
@@ -109,6 +110,16 @@ export function createEngineRegistry(engines: readonly EngineDefinition[] = []):
       ) {
         throw new Error(
           `The engine "${id}" has a dialect, so its first language is that dialect's SQL (sqlLanguage).`,
+        );
+      }
+      // Its SQL is the one language with a dialect, which builds on it and writes its field
+      // filters; the summary calls a language SQL by that alone.
+      const others = engine.dialect === undefined ? languages : languages.slice(1);
+      if (
+        others.some((language) => language.dialect !== undefined || language.id === SQL_LANGUAGE)
+      ) {
+        throw new Error(
+          `The engine "${id}" lists SQL other than its dialect's: only its own dialect's SQL, listed first, has a dialect.`,
         );
       }
       byId.set(id, engine);

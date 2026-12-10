@@ -53,7 +53,7 @@ A query written by hand is {"type":"native","version":1,"datasourceId":"<id>","l
         return {
           ok: true,
           data: { problems: [], sentence: null, columns: null },
-          note: "The person may run it. A query written in SQL is checked further only when it runs.",
+          note: "The person may run it. A query written by hand is checked further only when it runs.",
         };
       }
       const warnings = resolved.diagnostics

@@ -1,10 +1,10 @@
 import "./questions.css";
-import { isNoviError, questionRoutes } from "@novi/core";
+import { isNoviError, type OwnedQuestion, QUERY_VERSION, questionRoutes } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, useNavigate } from "@tanstack/react-router";
 import { ChartColumnBig } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { apiQuery } from "../../api/index.ts";
+import { apiQuery, useMe } from "../../api/index.ts";
 import { useKeptWork, useUnkeptWork } from "../../app/keep.ts";
 import { Page } from "../../app/shell/Page.tsx";
 import { t } from "../../i18n/index.ts";
@@ -20,8 +20,15 @@ import {
 } from "../../ui/index.ts";
 import { stashedEditKey, stashedQuestion } from "../dashboards/stash.ts";
 import { DataPicker } from "./DataPicker.tsx";
-import { type DraftRead, type QuestionDraft, readDraftAddress, savedDraft } from "./draft.ts";
+import {
+  type DraftRead,
+  draftOf,
+  type QuestionDraft,
+  readDraftAddress,
+  savedDraft,
+} from "./draft.ts";
 import { QuestionEditor, UnkeptLine } from "./QuestionEditor.tsx";
+import { useSqlSources } from "./sql/source.ts";
 
 /**
  * The question pages: a new question (`/question/new`), which first asks
@@ -77,12 +84,14 @@ export function NewQuestionPage() {
   const [ownedQuestion] = useState(() =>
     dashboard && owned ? stashedQuestion(keep, dashboard, owned) : null,
   );
-  if (mode === "sql") {
+  // SQL is one editor from its first keystroke on, before and after the address names its draft.
+  if (mode === "sql" && (editing === undefined || editing.query.type === "native")) {
+    if (editing === undefined && read?.kind === "missing") return <MissingDraft />;
+    if (editing === undefined && read?.kind === "broken") {
+      return <BrokenLink message={read.error} />;
+    }
     return (
-      <Page title={t("New SQL query")}>
-        <PageHeader title={t("New SQL query")} />
-        <EmptyState title={t("The SQL editor is coming.")} headingLevel={2} />
-      </Page>
+      <NewSqlQuery forDashboard={dashboard} editing={editing} owned={ownedQuestion ?? undefined} />
     );
   }
   if (editing === undefined) {
@@ -96,9 +105,10 @@ export function NewQuestionPage() {
     );
   }
   // A drill or another table opens a new editor; back and forward within one change its draft.
+  // SQL keeps its editor when its data source changes.
   return (
     <QuestionEditor
-      key={editing.query.datasourceId}
+      key={editing.query.type === "native" ? "native" : editing.query.datasourceId}
       initial={editing}
       question={null}
       forDashboard={dashboard}
@@ -156,18 +166,6 @@ export function SavedQuestionPage() {
   }
   const data = question.data;
   const asSaved = savedDraft(data);
-  if (asSaved === null) {
-    return (
-      <Page title={data.name} width="full">
-        <PageHeader title={data.name} description={data.description} />
-        <EmptyState
-          title={t("This question is written in SQL")}
-          description={t("The SQL editor is coming.")}
-          headingLevel={2}
-        />
-      </Page>
-    );
-  }
   if (opened.current !== data.id) {
     if (read?.kind === "missing") return <MissingDraft question={data.id} />;
     if (read?.kind === "broken") return <BrokenLink message={read.error} />;
@@ -236,5 +234,81 @@ function BrokenLink({ message }: { message: string }) {
         }
       />
     </Page>
+  );
+}
+
+/**
+ * A new SQL query, on the first data source the person may write SQL on
+ * (the editor offers the others), or the draft the address names. Someone
+ * who may write SQL on none is told so. The editor is the same one once
+ * the address names its draft, so typing goes on where it was.
+ */
+function NewSqlQuery({
+  forDashboard,
+  editing,
+  owned,
+}: {
+  forDashboard: string | undefined;
+  editing: QuestionDraft | undefined;
+  owned: OwnedQuestion | undefined;
+}) {
+  const sources = useSqlSources(null);
+  const me = useMe();
+  if (editing === undefined && !sources.loaded) {
+    if (sources.error) {
+      return (
+        <Page title={t("New SQL query")}>
+          <ErrorState
+            title={t("Novi could not list your data")}
+            error={sources.error}
+            onRetry={sources.retry}
+            headingLevel={1}
+          />
+        </Page>
+      );
+    }
+    return (
+      <Page title={t("New SQL query")}>
+        <Loading label={t("Loading your data")}>
+          <SkeletonText lines={4} />
+        </Loading>
+      </Page>
+    );
+  }
+  const source = sources.writable[0];
+  const initial =
+    editing ??
+    (source &&
+      draftOf({
+        type: "native",
+        version: QUERY_VERSION,
+        datasourceId: source.id,
+        text: "",
+        tags: [],
+      }));
+  if (initial === undefined) {
+    return (
+      <Page title={t("New SQL query")}>
+        <PageHeader title={t("New SQL query")} />
+        <EmptyState
+          title={t("You cannot write SQL on any data source")}
+          description={
+            me.isAdmin
+              ? t("Add a data source whose engine takes SQL.")
+              : t("An administrator can give you access.")
+          }
+          headingLevel={2}
+        />
+      </Page>
+    );
+  }
+  return (
+    <QuestionEditor
+      key="native"
+      initial={initial}
+      question={null}
+      forDashboard={forDashboard}
+      owned={owned}
+    />
   );
 }

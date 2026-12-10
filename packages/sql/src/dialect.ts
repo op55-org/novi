@@ -1,6 +1,7 @@
 import type {
   BaseType,
   Join,
+  NativeSyntax,
   NoviError,
   SessionNeeds,
   TemporalStorage,
@@ -8,7 +9,6 @@ import type {
 } from "@novi/core";
 import type { ExpansionBuilder, FunctionRegistry, ResolvedCall, ResolvedExpr } from "@novi/query";
 import { writerFor } from "./functions.ts";
-import type { LexerSyntax } from "./native/lexer.ts";
 import type { ParamKind, RenderTarget, Sql } from "./sql.ts";
 
 /**
@@ -590,8 +590,12 @@ export interface Dialect extends RenderTarget {
   limit(rows: number): Sql;
   /** The engine's error as a Novi error, with a code and a message a person can act on. */
   mapError(error: unknown): NoviError;
-  /** How the native-query lexer reads strings, identifiers, comments, and placeholders. */
-  syntax: LexerSyntax;
+  /**
+   * How the engine's SQL writes strings, identifiers, comments, and
+   * placeholders: what `@novi/query`'s template lexer reads native queries
+   * with, here and, through the data source's description, in the app.
+   */
+  syntax: NativeSyntax;
   /** How a field filter's column is assumed to store times when its metadata is unknown. */
   defaultTemporalStorage: TemporalStorage;
   /**

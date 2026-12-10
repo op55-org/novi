@@ -1,7 +1,8 @@
 import type { NativeQuery, ParameterValues, TemplateTag } from "@novi/core";
 import { isNoviError } from "@novi/core";
+import { lex, templateTags } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { lex, mysql, postgres, renderNative, sqlite, templateTags } from "../src/index.ts";
+import { mysql, postgres, renderNative, sqlite, templatePlace } from "../src/index.ts";
 import { type Engine, openEngines } from "./engines.ts";
 import { DATASOURCE, nativeTable, relations, SCHEMAS } from "./fixtures.ts";
 
@@ -30,13 +31,15 @@ describe("lexer", () => {
   it("finds tags outside strings, identifiers, and comments only", () => {
     const text = `select '{{a}}', "{{b}}", $x$ {{c}} $x$, E'\\' {{d}}', {{e}} -- {{f}}
       /* {{g}} /* nested {{h}} */ {{i}} */ from t [[ where x = {{j}} ]]`;
-    expect(templateTags(text, postgres).names).toEqual(["e", "j"]);
+    expect(templateTags(text, postgres.syntax).names).toEqual(["e", "j"]);
     expect(
-      templateTags("select '{{a}}' || \"{{b}}\" || {{c}} # {{d}}\n, `{{e}}`", mysql).names,
+      templateTags("select '{{a}}' || \"{{b}}\" || {{c}} # {{d}}\n, `{{e}}`", mysql.syntax).names,
     ).toEqual(["c"]);
     // In MySQL `--` starts a comment only before a space; backslashes escape quotes.
-    expect(templateTags("select 5--{{a}}\n, 'it\\'s {{b}}' -- {{c}}", mysql).names).toEqual(["a"]);
-    expect(templateTags("select [{{a}}], {{b}} from t", sqlite).names).toEqual(["b"]);
+    expect(templateTags("select 5--{{a}}\n, 'it\\'s {{b}}' -- {{c}}", mysql.syntax).names).toEqual([
+      "a",
+    ]);
+    expect(templateTags("select [{{a}}], {{b}} from t", sqlite.syntax).names).toEqual(["b"]);
   });
 
   it("marks optional clauses and placeholders", () => {
@@ -51,17 +54,17 @@ describe("lexer", () => {
       "text",
       "placeholder",
     ]);
-    expect(templateTags("select ? from t", sqlite).diagnostics[0]?.message).toBe(
+    expect(templateTags("select ? from t", sqlite.syntax).diagnostics[0]?.message).toBe(
       "Write a tag such as {{value}} instead of the placeholder ?.",
     );
-    expect(templateTags("select :name, x::int from t", sqlite).diagnostics).toHaveLength(1);
-    expect(templateTags("select x::int, '?' from t", postgres).diagnostics).toEqual([]);
-    expect(templateTags("select $1 from t", postgres).diagnostics).toHaveLength(1);
+    expect(templateTags("select :name, x::int from t", sqlite.syntax).diagnostics).toHaveLength(1);
+    expect(templateTags("select x::int, '?' from t", postgres.syntax).diagnostics).toEqual([]);
+    expect(templateTags("select $1 from t", postgres.syntax).diagnostics).toHaveLength(1);
   });
 
   it("reports malformed tags and clauses", () => {
     const messages = (text: string) =>
-      templateTags(text, postgres).diagnostics.map((d) => d.message);
+      templateTags(text, postgres.syntax).diagnostics.map((d) => d.message);
     expect(messages("select {{ 1 }}")).toEqual(["`{{` must start a tag such as {{name}}."]);
     expect(messages("[[ a [[ b ]] ]]")).toEqual([
       "Optional clauses `[[ … ]]` cannot be nested.",
@@ -110,7 +113,7 @@ describe("renderNative", () => {
       "select * from orders o where 1 = 1 [[ and status = {{status}} ]] [[ and {{created}} ]]",
       tags,
     );
-    expect(renderNative(query, {}, postgres, options)).toEqual({
+    expect(renderNative(query, {}, postgres, options)).toMatchObject({
       text: "select * from orders o where 1 = 1  ",
       params: [],
       kinds: [],
@@ -118,6 +121,36 @@ describe("renderNative", () => {
     expect(renderNative(query, { status: "paid" }, postgres, options).text).toBe(
       "select * from orders o where 1 = 1  and status = CAST($1 AS text)  ",
     );
+  });
+
+  it("renders the engine's SQL, named or not, and refuses another language", () => {
+    const text = "SELECT id FROM orders";
+    expect(renderNative(native(text, []), {}, sqlite, options).text).toBe(text);
+    expect(renderNative({ ...native(text, []), language: "sql" }, {}, sqlite, options).text).toBe(
+      text,
+    );
+    expect(
+      errorOf(() =>
+        renderNative({ ...native(text, []), language: "influxql" }, {}, sqlite, options),
+      ),
+    ).toBe(
+      "invalid-query: This data source does not take questions written in influxql. Write it in one its engine takes.",
+    );
+  });
+
+  it("finds a place in the statement in the text it was rendered from", () => {
+    const text =
+      "select * from orders o where status = {{status}} [[ and {{created}} ]] and totl > 1";
+    const rendered = renderNative(native(text, tags), { status: "paid" }, postgres, options);
+    const at = (needle: string) => templatePlace(rendered.marks, rendered.text.indexOf(needle));
+    // Text kept as written is found character by character, past what the tags became.
+    expect(at("totl")).toBe(text.indexOf("totl"));
+    expect(at("select")).toBe(0);
+    // A place in what a tag became is the tag.
+    expect(at("$1")).toBe(text.indexOf("{{status}}"));
+    expect(at("AS text")).toBe(text.indexOf("{{status}}"));
+    // A clause left out is skipped over.
+    expect(at("and totl")).toBe(text.indexOf("and totl"));
   });
 
   it("writes a field filter's whole condition, or one always true without a value", () => {

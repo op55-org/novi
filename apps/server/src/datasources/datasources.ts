@@ -9,6 +9,7 @@ import {
   JOIN_STRATEGIES,
   NoviError,
   newId,
+  type SourceLanguage,
   type SyncRequest,
   type SyncState,
 } from "@novi/core";
@@ -60,6 +61,22 @@ function describeLanguages(engine: EngineDefinition): EngineLanguage[] {
   return engineLanguages(engine).map((language) => ({
     id: language.id,
     displayName: language.displayName,
+  }));
+}
+
+/**
+ * The languages a data source's questions may be written in, as the editor
+ * reads them, from the engine's declaration: how each is written, and
+ * whether it is the engine's SQL (the one with a dialect), whose questions
+ * alone take field filters and may be built on.
+ */
+function sourceLanguages(engine: EngineDefinition): SourceLanguage[] {
+  if (!engine.driver.capabilities.native) return [];
+  return engineLanguages(engine).map((language) => ({
+    id: language.id,
+    displayName: language.displayName,
+    syntax: language.syntax,
+    sql: language.dialect !== undefined,
   }));
 }
 
@@ -153,7 +170,7 @@ async function summarize(
           ),
         }
       : {}),
-    ...(engine ? { languages: describeLanguages(engine) } : {}),
+    ...(engine ? { languages: sourceLanguages(engine) } : {}),
     ...(checker.isAdmin ? { tableCount: counts.get(row.id) ?? 0 } : {}),
   };
 }
