@@ -2414,6 +2414,11 @@ answers any request. In order:
 | 2025-11-25, 2025-06-18 | Statelessly. `notifications/cancelled` aborts a running call of that token and request id on the same server; one that reaches another server finds nothing, and the call runs to its end or its time limit. |
 | Any other named in a request | `400`. An older client is offered 2025-11-25 at `initialize`. |
 
+Every answer, refusals included, carries the site's security headers
+and its content security policy, with no style nonce: `/mcp` serves JSON
+and event streams, never a page, so nothing there needs the policy
+loosened.
+
 The resource's metadata (RFC 9728) is at
 `/.well-known/oauth-protected-resource/mcp`. It names no authorization
 server: tokens are personal, made in the app, until the authorization

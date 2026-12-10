@@ -119,6 +119,33 @@ describe("the endpoint", () => {
     expect(response.status).toBe(403);
   });
 
+  it("answers with the site's security headers, its policy admitting nothing inline", async () => {
+    const refused = await rawMcp(world.server, { body: initializeMessage() });
+    const answered = await rawMcp(world.server, {
+      body: initializeMessage(),
+      headers: { authorization: `Bearer ${analyst.secret}` },
+    });
+    expect(answered.status).toBe(200);
+    for (const response of [refused, answered]) {
+      const policy = response.headers.get("content-security-policy") ?? "";
+      for (const directive of [
+        "default-src 'self'",
+        "frame-ancestors 'none'",
+        "script-src 'self'",
+        "script-src-attr 'none'",
+        "style-src-attr 'none'",
+        "img-src 'self'",
+      ]) {
+        expect(policy).toContain(directive);
+      }
+      // Not a page: no style nonce is made for it.
+      expect(policy).not.toContain("nonce-");
+      expect(response.headers.get("x-frame-options")).toBe("DENY");
+      expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(response.headers.get("referrer-policy")).toBe("same-origin");
+    }
+  });
+
   it("is not a way into the app's own routes", async () => {
     const response = await world.server.app.request(`${ORIGIN}/api/v1/me`, {
       headers: { authorization: `Bearer ${analyst.secret}` },
