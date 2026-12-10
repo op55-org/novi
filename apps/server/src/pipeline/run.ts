@@ -51,6 +51,7 @@ import { and, eq } from "drizzle-orm";
 import { unseen } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
 import type { PoolLease } from "../datasources/connections.ts";
+import { momentaryFailure } from "../db/errors.ts";
 import { dataSources, queryExecutions, questions } from "../db/schema.ts";
 import { languageNames, queryLanguage } from "../engines.ts";
 import { invocationRecord } from "../identity/invocation.ts";
@@ -1763,6 +1764,15 @@ const PUBLIC_DETAILS = new Set([
  * logged and becomes `internal`.
  */
 async function publicError(context: RunContext, error: unknown): Promise<NoviError> {
+  // A passing moment of the application database: "try again", not a fault.
+  const momentary = isNoviError(error) ? null : momentaryFailure(error);
+  if (momentary !== null) {
+    context.env.services.logger.warn(
+      "A query run could not finish: the application database was busy, or a connection to it was lost.",
+      { runId: context.runId, error },
+    );
+    return momentary;
+  }
   if (!isNoviError(error)) {
     context.env.services.logger.error("A query run failed unexpectedly.", {
       runId: context.runId,

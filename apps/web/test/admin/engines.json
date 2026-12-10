@@ -81,7 +81,8 @@
       "readOnly": "transaction",
       "binds": true,
       "limits": { "time": true, "rows": false, "bytes": false, "read": false },
-      "billsByRead": false
+      "billsByRead": false,
+      "resumesListing": true
     },
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
@@ -167,7 +168,8 @@
       "readOnly": "transaction",
       "binds": true,
       "limits": { "time": true, "rows": false, "bytes": false, "read": false },
-      "billsByRead": false
+      "billsByRead": false,
+      "resumesListing": true
     },
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
@@ -253,7 +255,8 @@
       "readOnly": "transaction",
       "binds": true,
       "limits": { "time": true, "rows": false, "bytes": false, "read": false },
-      "billsByRead": false
+      "billsByRead": false,
+      "resumesListing": true
     },
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
@@ -295,7 +298,8 @@
       "readOnly": "connection",
       "binds": true,
       "limits": { "time": false, "rows": false, "bytes": false, "read": false },
-      "billsByRead": false
+      "billsByRead": false,
+      "resumesListing": true
     },
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
@@ -373,7 +377,8 @@
       "readOnly": "connection",
       "binds": true,
       "limits": { "time": false, "rows": false, "bytes": false, "read": false },
-      "billsByRead": false
+      "billsByRead": false,
+      "resumesListing": true
     },
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
@@ -467,7 +472,8 @@
       "readOnly": "statement",
       "binds": true,
       "limits": { "time": true, "rows": true, "bytes": false, "read": true },
-      "billsByRead": false
+      "billsByRead": false,
+      "resumesListing": true
     },
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
@@ -559,7 +565,8 @@
       "readOnly": "transaction",
       "binds": true,
       "limits": { "time": true, "rows": false, "bytes": false, "read": false },
-      "billsByRead": false
+      "billsByRead": false,
+      "resumesListing": true
     },
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
@@ -644,7 +651,8 @@
       "readOnly": "statement",
       "binds": true,
       "limits": { "time": false, "rows": false, "bytes": false, "read": false },
-      "billsByRead": false
+      "billsByRead": false,
+      "resumesListing": true
     },
     "languages": [
       { "id": "sql", "displayName": "SQL" },
@@ -769,7 +777,8 @@
       "readOnly": "connection",
       "binds": true,
       "limits": { "time": false, "rows": false, "bytes": false, "read": false },
-      "billsByRead": false
+      "billsByRead": false,
+      "resumesListing": true
     },
     "languages": [{ "id": "sql", "displayName": "SQL" }],
     "synced": { "defaultIntervalMinutes": 60, "minIntervalMinutes": 15 }

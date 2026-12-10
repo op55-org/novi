@@ -139,9 +139,20 @@ function changesOf(engine: Engine, base: DatasourceDetail, draft: Draft): Update
   return out;
 }
 
-/** Whether a change touches the connection, which the server keeps a revision of. */
-const touchesConnection = (changes: Update) =>
-  changes.settings !== undefined || changes.timeZone !== undefined;
+/**
+ * `changes` with the revisions of what they touch, as read in `from`: the
+ * connection's (`settingsVersion`) and the other properties' (`revision`),
+ * so the server refuses a save over someone else's.
+ */
+function basedOn(changes: Update, from: DatasourceDetail): Update {
+  const connection = changes.settings !== undefined || changes.timeZone !== undefined;
+  const properties = Object.keys(changes).some((key) => key !== "settings" && key !== "timeZone");
+  return {
+    ...changes,
+    ...(connection ? { settingsVersion: from.settingsVersion } : {}),
+    ...(properties ? { revision: from.revision } : {}),
+  };
+}
 
 /**
  * `mine`, made from `from`, moved onto `to`: what was changed stays as
@@ -202,18 +213,6 @@ function changedBetween(engine: Engine, before: DatasourceDetail, after: Datasou
   if (before.profiling !== after.profiling) labels.push(t("Sample tables after each sync"));
   if (!same(before.schemas, after.schemas)) labels.push(t("Schemas"));
   return labels;
-}
-
-/** Whether `fresh` changed, since `base`, a property `changes` would set without a revision. */
-function crossedWithoutRevision(base: DatasourceDetail, fresh: DatasourceDetail, changes: Update) {
-  return (
-    (changes.name !== undefined && fresh.name !== base.name) ||
-    (changes.description !== undefined && fresh.description !== base.description) ||
-    (changes.syncIntervalMinutes !== undefined &&
-      fresh.syncIntervalMinutes !== base.syncIntervalMinutes) ||
-    (changes.profiling !== undefined && fresh.profiling !== base.profiling) ||
-    (changes.schemas !== undefined && !same(fresh.schemas, base.schemas))
-  );
 }
 
 /** Where the last test stands. */
@@ -282,7 +281,7 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
   latest.current = held;
   const attempts = useAttempts();
   const pending = useRef<Pending | null>(null);
-  const [busy, setBusy] = useState<"idle" | "checking" | "saving">("idle");
+  const [busy, setBusy] = useState<"idle" | "saving">("idle");
   const [tried, setTried] = useState(false);
   const [check, setCheck] = useState<Check>({ state: "idle" });
   const [server, setServer] = useState<ServerErrors>(NO_ERRORS);
@@ -428,14 +427,12 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
     });
 
   /** A save someone else got ahead of: read what they saved, and ask. */
-  const meetConflict = async (
-    attempt: Attempt,
-    from: DatasourceDetail,
-    fresh?: DatasourceDetail,
-  ) => {
-    const theirs =
-      fresh ??
-      (await call(datasourceRoutes.get, { params: { id: from.id } }, { signal: attempt.signal }));
+  const meetConflict = async (attempt: Attempt, from: DatasourceDetail) => {
+    const theirs = await call(
+      datasourceRoutes.get,
+      { params: { id: from.id } },
+      { signal: attempt.signal },
+    );
     if (!attempt.current()) return;
     queryClient.setQueryData(
       apiQuery(datasourceRoutes.get, { params: { id: from.id } }).queryKey,
@@ -468,21 +465,7 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
       let body: Update | null = null;
       if (from && sentChanges) {
         if (Object.keys(sentChanges).length === 0) return finish();
-        // Name, description, sampling and the interval carry no revision: compare a fresh read.
-        setBusy("checking");
-        const fresh = await call(
-          datasourceRoutes.get,
-          { params: { id: from.id } },
-          { signal: attempt.signal },
-        );
-        if (!attempt.current()) return finish();
-        if (crossedWithoutRevision(from, fresh, sentChanges)) {
-          await meetConflict(attempt, from, fresh);
-          return finish();
-        }
-        body = touchesConnection(sentChanges)
-          ? { ...sentChanges, settingsVersion: from.settingsVersion }
-          : sentChanges;
+        body = basedOn(sentChanges, from);
       }
 
       setBusy("saving");

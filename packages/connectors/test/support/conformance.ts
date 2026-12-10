@@ -291,6 +291,7 @@ export function checkCapabilities(driver: Driver): void {
   expect(Object.keys(capabilities).sort()).toEqual(
     [
       "billsByRead",
+      "resumesListing",
       "binds",
       "cancellation",
       "foreignKeys",
@@ -556,6 +557,58 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
       );
       expect(quoted.rowCount).toBe(1);
       expect(at(quoted.columns[0]?.data, 0)).toBe("O'Brien; DROP TABLE customers");
+    });
+
+    it("lists only the schemas it is asked for", async (context) => {
+      if (!engine.driver.capabilities.schemas) {
+        context.skip();
+        return;
+      }
+      const key = (table: IntrospectedTable) => `${table.schema ?? ""}.${table.name}`;
+      const listed: IntrospectedTable[] = [];
+      for await (const page of connection.introspect()) listed.push(...page);
+      const chosen: IntrospectedTable[] = [];
+      for await (const page of connection.introspect({ schemas: [engine.schema as string] })) {
+        chosen.push(...page);
+      }
+      expect(chosen.map(key)).toEqual(
+        listed.filter((table) => table.schema === engine.schema).map(key),
+      );
+      expect(chosen.length).toBeGreaterThan(0);
+    });
+
+    it("goes on after any table it listed, giving exactly the rest", async (context) => {
+      if (!engine.driver.capabilities.resumesListing) {
+        context.skip();
+        return;
+      }
+      const key = (table: { schema: string | null; name: string }) =>
+        `${table.schema ?? ""}.${table.name}`;
+      const listed: IntrospectedTable[] = [];
+      for await (const page of connection.introspect()) listed.push(...page);
+      expect(listed.length).toBeGreaterThan(2);
+      for (const index of [0, Math.floor(listed.length / 2), listed.length - 1]) {
+        const at = listed[index] as IntrospectedTable;
+        const rest: string[] = [];
+        for await (const page of connection.introspect({
+          after: { schema: at.schema, name: at.name },
+        })) {
+          rest.push(...page.map(key));
+        }
+        expect({ after: key(at), rest }).toEqual({
+          after: key(at),
+          rest: listed.slice(index + 1).map(key),
+        });
+      }
+      // After a name that is not there (a table dropped since), it goes on from the next one.
+      const second = listed[1] as IntrospectedTable;
+      const rest: string[] = [];
+      for await (const page of connection.introspect({
+        after: { schema: second.schema, name: `${second.name.slice(0, -1)}` },
+      })) {
+        rest.push(...page.map(key));
+      }
+      expect(rest.slice(-(listed.length - 1))).toEqual(listed.slice(1).map(key));
     });
 
     it("lists tables and views with columns, keys, and foreign keys", async () => {

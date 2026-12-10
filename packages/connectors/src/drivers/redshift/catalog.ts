@@ -140,6 +140,7 @@ export async function* readCatalog(
   session: CatalogSession,
   schemas: readonly string[] | null,
   signal?: AbortSignal,
+  start?: { schema: string | null; name: string },
 ): AsyncIterable<IntrospectedTable[]> {
   let late: Row[] | null = null;
   let materialized: ReadonlySet<string> | null = null;
@@ -162,8 +163,27 @@ export async function* readCatalog(
     (client, after) => readLocalPage(client, schemas, after, context),
     (client, after) => readExternalPage(client, schemas, after),
   ];
-  for (const readPage of phases) {
-    let after: [string, string] | null = ["", ""];
+  // Local tables come first, then external ones: a listing that goes on after `start` begins
+  // in the phase that listed it, which an external table's schema tells.
+  let phase = 0;
+  let first: [string, string] = ["", ""];
+  if (start !== undefined) {
+    const from: [string, string] = [start.schema ?? "", start.name];
+    const external = await session(
+      async (client) =>
+        (
+          await client.query(
+            "SELECT 1 FROM svv_external_tables WHERE redshift_database_name = current_database() AND schemaname = $1 LIMIT 1",
+            [from[0]],
+          )
+        ).rows.length > 0,
+    );
+    phase = external ? 1 : 0;
+    first = from;
+  }
+  for (const [index, readPage] of phases.entries()) {
+    if (index < phase) continue;
+    let after: [string, string] | null = index === phase ? first : ["", ""];
     while (after !== null) {
       if (signal?.aborted) {
         throw new NoviError("query-cancelled", "Reading the tables was cancelled.");

@@ -1,11 +1,12 @@
 import { DatabaseSync } from "node:sqlite";
-import { call, col, datasourceRoutes, metadataRoutes, runRoutes } from "@novi/core";
+import { call, col, metadataRoutes, runRoutes } from "@novi/core";
 import { and, eq, isNotNull } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { queueSync } from "../src/datasources/sync.ts";
 import { dataSources, fields, tables } from "../src/db/schema.ts";
 import { profileDatasource } from "../src/pipeline/profile.ts";
 import { buildSampleWorld, runError, runResult, type SampleWorld } from "./support/sample-world.ts";
+import { changeSource } from "./support/server.ts";
 
 /**
  * Field profiles: what a sample says it covers, which sources are sampled
@@ -95,18 +96,12 @@ describe("a profile", () => {
 
 describe("profiling", () => {
   it("is skipped for a source that turned it off", async () => {
-    const source = await world.clients.admin.ok(datasourceRoutes.update, {
-      params: { id: world.ids.source },
-      body: { profiling: false },
-    });
+    const source = await changeSource(world.clients.admin, world.ids.source, { profiling: false });
     expect(source.profiling).toBe(false);
     await unprofile();
     await profileDatasource(world.server.services, world.ids.source);
     expect(await fingerprintOf("products", "category")).toBeNull();
-    await world.clients.admin.ok(datasourceRoutes.update, {
-      params: { id: world.ids.source },
-      body: { profiling: true },
-    });
+    await changeSource(world.clients.admin, world.ids.source, { profiling: true });
   });
 
   it("takes a number of tables per pass, each pass continuing where the last stopped", async () => {

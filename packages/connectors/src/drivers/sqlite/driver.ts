@@ -15,6 +15,7 @@ import type {
   Driver,
   DriverValue,
   IntrospectedTable,
+  IntrospectOptions,
   RunColumn,
   RunHandle,
   RunOptions,
@@ -81,6 +82,7 @@ export function sqliteDriver(): Driver {
       binds: true,
       limits: { time: false, rows: false, bytes: false, read: false },
       billsByRead: false,
+      resumesListing: true,
     },
     async connect(config, context) {
       const path = requiredText(config, "path", "Enter the path of the SQLite file.");
@@ -202,7 +204,7 @@ class SqliteConnection implements Connection {
     return { version: `SQLite ${worker.version}` };
   }
 
-  async *introspect(options: { signal?: AbortSignal } = {}): AsyncIterable<IntrospectedTable[]> {
+  async *introspect(options: IntrospectOptions = {}): AsyncIterable<IntrospectedTable[]> {
     const worker = await this.#pool.acquire();
     let healthy = true;
     const onAbort = () => {
@@ -211,14 +213,18 @@ class SqliteConnection implements Connection {
     };
     options.signal?.addEventListener("abort", onAbort, { once: true });
     try {
-      const listed = await worker.request({ type: "tables" });
-      const names = listed.type === "tables" ? listed.names : [];
+      // Names in SQLite's own order (bytes), so a listing goes on after `after`.
+      const listed = await worker.request({
+        type: "tables",
+        ...(options.after ? { after: options.after.name } : {}),
+      });
+      const names = listed.type === "tables" ? listed.tables : [];
       for (let start = 0; start < names.length; start += PAGE_SIZE) {
         if (options.signal?.aborted)
           throw new NoviError("query-cancelled", "Reading the tables was cancelled.");
         const reply = await worker.request({
           type: "describe",
-          names: names.slice(start, start + PAGE_SIZE),
+          tables: names.slice(start, start + PAGE_SIZE),
         });
         if (reply.type === "described") yield reply.tables.map(introspected);
       }

@@ -21,26 +21,28 @@ import type { Logger } from "./logger.ts";
  *
  * - **Taking it is one atomic step.** Each lock file is written whole under
  *   a temporary name and then hard-linked to `novi.lock.<n>`, which fails
- *   if that name exists: of two processes starting at once, one gets it.
+ *   if that name exists: of two processes taking it at once, one gets it.
  *   Taking over an abandoned lock is taking the next number the same way,
  *   so two processes taking over at once cannot both succeed, and nothing
  *   is removed before it is replaced. The highest number is the lock.
- * - **On this host, whether the holder runs decides.** A lock whose process
- *   is running is never taken over, however long since its last heartbeat
- *   (a stopped or busy process still holds it); one whose process is gone
- *   is taken over at once.
- * - **From another host** (a container recreated on a shared volume),
- *   liveness cannot be seen, so the holder writes a heartbeat into its lock
- *   every `heartbeatMs`, and a lock is taken over only once this process
- *   has watched it stay unchanged for `graceMs`. A lock that changes while
- *   watched is held. The watching uses this process's clock alone, so
- *   clocks that differ between hosts do not matter.
- * - **A lock that cannot be read** (damaged) is held until it has stayed
- *   unreadable and unchanged for `graceMs`.
- * - **Each heartbeat first checks the lock is still this process's.** If a
- *   higher number exists or its own file is gone or changed, another
- *   process judged it abandoned (it was stopped past the grace period on
- *   another host): it logs why and exits at once, writing nothing more.
+ * - **A holder is alive if, and only if, its lock is seen to change.** The
+ *   holder rewrites its lock every `heartbeatMs`. A process that finds a
+ *   lock watches it for `watchMs` (several heartbeats), measured on its
+ *   monotonic clock, so a wall clock stepped forward or back changes
+ *   nothing: a lock that changes meanwhile is held, and the process is
+ *   refused; one that does not change is free, and is taken over. What the
+ *   lock names (a process id, a host) is never evidence either way: two
+ *   containers on one volume may both be process 1 on the same host name,
+ *   and an id left by a crash may belong to another program now. Those are
+ *   for the messages.
+ * - **The one fast path is a clean release:** a holder that stops deletes
+ *   its lock, and the next process takes the directory at once. After a
+ *   crash, the next start waits `watchMs`.
+ * - **The holder checks its lock is still its own** at each heartbeat, and
+ *   before a statement whenever its last heartbeat is older than a
+ *   heartbeat can be (`DataDirectory.held`), so a holder that was stopped
+ *   (SIGSTOP, a paused machine) past `watchMs` finds the newer lock before
+ *   it writes anything more, and stops: it logs why and exits at once.
  */
 
 /** Thrown when the data directory cannot be used; the message says what to do. */
@@ -57,31 +59,50 @@ export interface DataDirectory {
   databasePath: string;
   /** The secret keys to use, from the environment or the key file; the first encrypts. */
   secretKeys: Buffer[];
+  /**
+   * Resolves while this process still holds the lock, checking it first
+   * when its last heartbeat is older than a heartbeat can be; rejects
+   * (`DataDirectoryError`) once it is lost, after `onLost` was called.
+   * Everything that writes to the directory waits for it first.
+   */
+  held(): Promise<void>;
   /** Gives up the lock. Safe to call more than once. */
   release(): Promise<void>;
 }
 
 /** How the lock is kept; the defaults suit a server, and tests shorten them. */
 export interface LockOptions {
-  /** How often the holder writes its heartbeat, in milliseconds. */
+  /** How often the holder rewrites its lock, in milliseconds. */
   heartbeatMs?: number;
-  /** How long a lock from another host, or an unreadable one, must stay unchanged to be taken over. */
-  graceMs?: number;
-  /** How often a waiting process looks at the lock again. */
+  /**
+   * How long a process watches a lock it found before taking it over, in
+   * milliseconds of its monotonic clock: a lock that changes meanwhile is
+   * held. More than twice `heartbeatMs`.
+   */
+  watchMs?: number;
+  /** How often a watching process looks at the lock again. */
   pollMs?: number;
-  /** The host name written into the lock; this machine's. */
+  /** The host name written into the lock, for messages; this machine's. */
   host?: string;
-  sleep?: (ms: number) => Promise<void>;
   /**
    * What happens when the holder finds its lock taken: by default, log why
    * and exit the process at once, so it writes nothing more.
    */
   onLost?: (reason: string) => void;
+  /**
+   * Called when this process has decided to place a lock file and is about
+   * to: tests make two processes meet here.
+   */
+  beforePlace?: () => Promise<void>;
+  /** Writes a file; `fs.writeFile` unless a test makes it fail. */
+  writeFile?: typeof writeFile;
 }
 
-const HEARTBEAT_MS = 5_000;
-const GRACE_MS = 20_000;
-const POLL_MS = 1_000;
+/** The holder's heartbeat. */
+export const LOCK_HEARTBEAT_MS = 1_000;
+/** How long a lock that does not change is watched before it is taken over: four heartbeats. */
+export const LOCK_WATCH_MS = 4_000;
+const POLL_MS = 250;
 
 interface LockContent {
   pid: number;
@@ -93,24 +114,8 @@ interface LockContent {
   beat: number;
 }
 
-/**
- * Lock files this process holds. A lock naming this process's pid that is
- * not among them was left by an earlier process that had the same pid (a
- * restarted container's pid 1), so it is abandoned.
- */
-const heldHere = new Set<string>();
-
 const isCode = (error: unknown, code: string): boolean =>
   typeof error === "object" && error !== null && "code" in error && error.code === code;
-
-function processAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return !isCode(error, "ESRCH");
-  }
-}
 
 /** A lock file's number: `novi.lock.<n>`, or 0 for the `novi.lock` of earlier releases. */
 function generationOf(name: string): number | null {
@@ -168,15 +173,21 @@ async function readLock(
   }
 }
 
-/** Writes `content` to `path` whole: under a temporary name first, then moved or linked into place. */
+/**
+ * Writes `content` to `path` whole: under a temporary name first, then moved
+ * (`replace`) or hard-linked (`link`, which fails when `path` exists) into
+ * place. The temporary file is removed however the write ends. Returns false
+ * when `link` found `path` taken.
+ */
 async function writeWhole(
   path: string,
   content: LockContent,
   place: "link" | "replace",
+  write: typeof writeFile,
 ): Promise<boolean> {
   const temporary = `${path}.${content.holder}.${content.beat}.tmp`;
-  await writeFile(temporary, JSON.stringify(content), { flag: "wx", mode: 0o600 });
   try {
+    await write(temporary, JSON.stringify(content), { flag: "wx", mode: 0o600 });
     if (place === "replace") {
       await rename(temporary, path);
       return true;
@@ -191,17 +202,38 @@ async function writeWhole(
   }
 }
 
+/** Who wrote a lock, in words: `process 1 on host "a"`. */
+function writer(content: LockContent | null): string {
+  if (content === null) return "a process whose lock file cannot be read";
+  const started = content.startedAt === "" ? "" : `, started ${content.startedAt}`;
+  return `process ${content.pid} on host "${content.host}"${started}`;
+}
+
+/** A moment on both clocks. */
+interface Moment {
+  /** `performance.now()`: never steps; may stand still while the machine is suspended. */
+  monotonic: number;
+  /** `Date.now()`: follows the system's time, so it passes while a machine is paused. */
+  wall: number;
+}
+
+const momentNow = (): Moment => ({ monotonic: performance.now(), wall: Date.now() });
+
+/** The lock and what keeps it: `held` and `release` of `DataDirectory`. */
+interface HeldLock {
+  held(): Promise<void>;
+  release(): Promise<void>;
+}
+
 /** Takes the directory's lock, or throws `DataDirectoryError` saying who holds it. */
-async function acquireLock(
-  dir: string,
-  logger: Logger,
-  options: LockOptions,
-): Promise<() => Promise<void>> {
-  const heartbeatMs = options.heartbeatMs ?? HEARTBEAT_MS;
-  const graceMs = options.graceMs ?? GRACE_MS;
+async function acquireLock(dir: string, logger: Logger, options: LockOptions): Promise<HeldLock> {
+  const heartbeatMs = options.heartbeatMs ?? LOCK_HEARTBEAT_MS;
+  const watchMs = options.watchMs ?? LOCK_WATCH_MS;
   const pollMs = options.pollMs ?? POLL_MS;
-  const sleep =
-    options.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const write = options.writeFile ?? writeFile;
+  if (watchMs <= 2 * heartbeatMs) {
+    throw new Error("A lock must be watched for more than two of its heartbeats.");
+  }
   const mine: LockContent = {
     pid: process.pid,
     host: options.host ?? hostname(),
@@ -209,76 +241,65 @@ async function acquireLock(
     startedAt: new Date().toISOString(),
     beat: 0,
   };
-  const busy = (holder: LockContent | null) =>
+  const busy = (path: string, holder: LockContent | null, mtimeMs: number) =>
     new DataDirectoryError(
-      `Another Novi process (${holder ? `pid ${holder.pid} on ${holder.host}` : "whose lock file cannot be read"}) is using the data directory ${dir}. Only one process may use an embedded installation: stop the other one, or set NOVI_DATA_DIR to another directory.`,
+      `Another Novi process is using the data directory ${dir}: its lock file ${path}, written by ${writer(holder)}, changed at ${new Date(mtimeMs).toISOString()} and is still changing. Only one process may use an embedded installation. Stop the other process, then start this one again.`,
     );
-  // A lock being watched: when it was first seen as it is, by this process's clock.
+  /** The lock being watched, and when (monotonic) this process first saw it as it is. */
   let watched: { generation: number; text: string; mtimeMs: number; since: number } | null = null;
-  // Watching ends: a lock that keeps changing without becoming readable is held.
-  const giveUpAt = Date.now() + 3 * graceMs + pollMs;
   let path: string | null = null;
+
+  const place = async (next: string): Promise<boolean> => {
+    await options.beforePlace?.();
+    return writeWhole(next, mine, "link", write);
+  };
 
   while (path === null) {
     const [newest] = await lockFiles(dir);
     const next = join(dir, `novi.lock.${(newest?.generation ?? 0) + 1}`);
     if (newest === undefined) {
-      if (await writeWhole(next, mine, "link")) path = next;
+      // No lock, or its holder gave it up cleanly.
+      if (await place(next)) path = next;
       continue;
     }
     const lock = await readLock(newest.path);
     if (lock === null) continue;
     const holder = lock.content;
-    if (holder !== null && holder.host === mine.host) {
-      const running =
-        holder.pid === process.pid ? heldHere.has(newest.path) : processAlive(holder.pid);
-      if (running) throw busy(holder);
-      logger.warn("Taking over the lock of a Novi process that is no longer running.", {
-        dataDir: dir,
-        previousPid: holder.pid,
-      });
-      if (await writeWhole(next, mine, "link")) path = next;
-      continue;
-    }
-    const same =
-      watched !== null &&
-      watched.generation === newest.generation &&
-      watched.text === lock.text &&
-      watched.mtimeMs === lock.mtimeMs;
-    if (!same) {
-      // A readable lock that changed while watched is being kept fresh: its holder runs.
-      if (watched !== null && watched.generation === newest.generation && holder !== null) {
-        throw busy(holder);
-      }
-      if (watched === null) {
-        logger.warn(
-          "The data directory is locked by another process; waiting to see whether it is still running.",
-          { dataDir: dir, pid: holder?.pid, host: holder?.host },
-        );
-      }
+    const now = performance.now();
+    if (watched === null) {
+      logger.warn(
+        "The data directory is locked; watching the lock to see whether its holder is running.",
+        { dataDir: dir, lockFile: newest.path, writtenBy: writer(holder), watchMs },
+      );
       watched = {
         generation: newest.generation,
         text: lock.text,
         mtimeMs: lock.mtimeMs,
-        since: Date.now(),
+        since: now,
       };
-    } else if (watched !== null && Date.now() - watched.since >= graceMs) {
+    } else if (
+      watched.generation !== newest.generation ||
+      watched.text !== lock.text ||
+      watched.mtimeMs !== lock.mtimeMs
+    ) {
+      // It changed while watched (rewritten, or replaced by a newer one): someone holds it.
+      throw busy(newest.path, holder, lock.mtimeMs);
+    } else if (now - watched.since >= watchMs) {
       logger.warn("Taking over a lock on the data directory that stopped changing.", {
         dataDir: dir,
-        previousPid: holder?.pid,
-        previousHost: holder?.host,
+        lockFile: newest.path,
+        writtenBy: writer(holder),
+        unchangedMs: Math.round(now - watched.since),
       });
-      if (await writeWhole(next, mine, "link")) path = next;
+      if (await place(next)) path = next;
       continue;
     }
-    if (Date.now() > giveUpAt) throw busy(holder);
-    await sleep(pollMs);
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
   }
 
-  const held = path;
-  heldHere.add(held);
+  const own = path;
   for (const older of await lockFiles(dir)) {
-    if (older.path !== held) await unlink(older.path).catch(() => {});
+    if (older.path !== own) await unlink(older.path).catch(() => {});
   }
 
   const lost =
@@ -291,50 +312,92 @@ async function acquireLock(
       process.exit(1);
     });
   let stopped = false;
+  let lostReason: string | null = null;
   let timer: NodeJS.Timeout | null = null;
+  /** When the last heartbeat that was written began: a contender's watch cannot end before it plus `watchMs`. */
+  let confirmed = momentNow();
+  /** How long after `confirmed` this process may still write without looking: a margin short of `watchMs`. */
+  const freshMs = watchMs - heartbeatMs;
 
   /** Why the lock is no longer this process's, or null while it is. */
   const check = async (): Promise<string | null> => {
     const [newest] = await lockFiles(dir);
-    if (newest?.path !== held) return "a newer lock file exists";
-    const current = await readLock(held);
-    if (current?.content?.holder !== mine.holder)
+    if (newest?.path !== own) return "a newer lock file exists";
+    const current = await readLock(own);
+    if (current?.content?.holder !== mine.holder) {
       return "the lock file no longer names this process";
+    }
     return null;
   };
-  const beat = async () => {
-    if (stopped) return;
+  /** Checks the lock and rewrites it. */
+  const beatOnce = async (): Promise<void> => {
     try {
+      if (stopped) return;
       const reason = await check();
       if (stopped) return;
       if (reason !== null) {
         stopped = true;
-        heldHere.delete(held);
+        lostReason = reason;
         lost(reason);
         return;
       }
+      const began = momentNow();
       mine.beat++;
-      await writeWhole(held, mine, "replace");
+      await writeWhole(own, mine, "replace", write);
+      confirmed = began;
     } catch (error) {
       logger.warn("Writing the data directory's heartbeat failed.", { dataDir: dir, error });
     }
-    if (!stopped) {
-      timer = setTimeout(() => void beat(), heartbeatMs);
-      timer.unref();
-    }
   };
-  timer = setTimeout(() => void beat(), heartbeatMs);
-  timer.unref();
+  /** One heartbeat at a time: the timer's and one a writer asked for are the same. */
+  let beating: Promise<void> | null = null;
+  const beat = (): Promise<void> => {
+    beating ??= beatOnce().finally(() => {
+      beating = null;
+    });
+    return beating;
+  };
+  const schedule = () => {
+    if (stopped) return;
+    timer = setTimeout(() => {
+      void beat().then(schedule);
+    }, heartbeatMs);
+    timer.unref();
+  };
+  schedule();
 
+  const fresh = () => {
+    const now = momentNow();
+    return now.monotonic - confirmed.monotonic < freshMs && now.wall - confirmed.wall < freshMs;
+  };
   let released = false;
-  return async () => {
-    if (released) return;
-    released = true;
-    stopped = true;
-    if (timer) clearTimeout(timer);
-    heldHere.delete(held);
-    const current = await readLock(held).catch(() => null);
-    if (current?.content?.holder === mine.holder) await unlink(held).catch(() => {});
+  return {
+    async held() {
+      if (lostReason === null && !released && fresh()) return;
+      if (lostReason === null && !released) await beat();
+      if (lostReason !== null) {
+        throw new DataDirectoryError(
+          `Another process has taken over the data directory ${dir} (${lostReason}); this process writes nothing more to it.`,
+        );
+      }
+      if (released) {
+        throw new DataDirectoryError(`This process gave up the data directory ${dir}.`);
+      }
+      if (!fresh()) {
+        throw new DataDirectoryError(
+          `Novi could not renew its lock on the data directory ${dir}, so it does not write to it. Check that the directory can be written to and is not full.`,
+        );
+      }
+    },
+    async release() {
+      if (released) return;
+      released = true;
+      stopped = true;
+      if (timer) clearTimeout(timer);
+      await beating;
+      const current = await readLock(own).catch(() => null);
+      if (current?.content?.holder === mine.holder) await unlink(own).catch(() => {});
+    },
   };
 }
 
@@ -413,13 +476,13 @@ export async function openDataDirectory(
   options: LockOptions = {},
 ): Promise<DataDirectory> {
   await mkdir(dir, { recursive: true, mode: 0o700 });
-  const release = await acquireLock(dir, logger, options);
+  const lock = await acquireLock(dir, logger, options);
   const databasePath = join(dir, "db");
   try {
     const secretKeys = await loadKeys(dir, databasePath, configuredKeys, logger);
-    return { path: dir, databasePath, secretKeys, release };
+    return { path: dir, databasePath, secretKeys, held: lock.held, release: lock.release };
   } catch (error) {
-    await release();
+    await lock.release();
     throw error;
   }
 }

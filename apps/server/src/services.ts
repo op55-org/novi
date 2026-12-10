@@ -2,7 +2,8 @@ import type { SyncedKindRegistry } from "@novi/connectors";
 import type { ToolRegistry } from "./agents/registry.ts";
 import type { Config } from "./config.ts";
 import type { ConnectionManager } from "./datasources/connections.ts";
-import type { Database } from "./db/database.ts";
+import type { Database, Readiness } from "./db/database.ts";
+import type { SchemaWatch } from "./db/schema-watch.ts";
 import type { EngineRegistry } from "./engines.ts";
 import type { SignInRegistry } from "./identity/providers.ts";
 import type { Subject } from "./identity/subject.ts";
@@ -40,7 +41,9 @@ export interface Services {
   /** The tools agents may call (`agents/registry.ts`): `builtinTools()`, and any a build adds. */
   tools: ToolRegistry;
   /** Whether the database answers and has this release's schema. */
-  ready: () => Promise<{ ok: true } | { ok: false; reason: string }>;
+  ready: () => Promise<Readiness>;
+  /** Whether a newer release has upgraded the database, as last looked; requests are refused while so. */
+  schema: SchemaWatch;
   /** Check every response against its route's contract; on in tests. */
   validateResponses: boolean;
 }

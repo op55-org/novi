@@ -101,6 +101,8 @@ async function fixture(name: string): Promise<{ database: string; drop(): Promis
     "orders,region=north id=1i,customer_id=1i,total=25.5 1704189600000000000",
     "orders,region=north id=2i,customer_id=1i,total=150 1706958000000000000",
     "orders,region=south id=3i,customer_id=2i,total=300.25 1709553600000000000",
+    // A third table, so a listing has a middle to go on from.
+    "readings,host=alpha usage=21.5 1709553600000000000",
     "gone v=1i 1",
   ]);
   await admin("DELETE", `/api/v3/configure/table?db=${database}&table=gone`);
@@ -159,7 +161,7 @@ ORDER BY id`;
 /** What a listing of the fixture must say in InfluxDB's terms. */
 function listing(tables: readonly IntrospectedTable[]): void {
   const byName = new Map(tables.map((each) => [each.name, each]));
-  expect([...byName.keys()].sort()).toEqual(["customers", "orders"]);
+  expect([...byName.keys()].sort()).toEqual(["customers", "orders", "readings"]);
   const customers = byName.get("customers");
   expect(customers).toMatchObject({ schema: null, kind: "table", description: null });
   expect(customers?.columns.map((column) => [column.name, column.baseType])).toEqual([

@@ -124,6 +124,7 @@ export const datasource: DatasourceSummary = {
     binds: true,
     limits: { time: false, rows: false, bytes: false, read: false },
     billsByRead: false,
+    resumesListing: true,
   },
   // Its SQL, with SQLite's lexical rules as its dialect declares them.
   languages: [

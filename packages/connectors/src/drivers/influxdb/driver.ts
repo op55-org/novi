@@ -254,6 +254,9 @@ export function influxdbDriver(): Driver {
       // or what it reads: Novi's own measure is the only one.
       limits: { time: false, rows: false, bytes: false, read: false },
       billsByRead: false,
+      // Tables are listed by name a page at a time, after the last name read
+      // (`introspect`), each page's columns and files asked for by its names.
+      resumesListing: true,
     },
     async connect(config, context) {
       return new InfluxdbConnection(readSettings(config), context);
@@ -469,8 +472,10 @@ class InfluxdbConnection implements Connection {
   }
 
   async *introspect(options: IntrospectOptions = {}): AsyncIterable<IntrospectedTable[]> {
-    // InfluxDB has no schemas: every table is listed, whatever is asked for.
-    let after = "";
+    // InfluxDB has no schemas: every table is listed, whatever is asked for,
+    // by name, from after the one given (the names compare as the listing
+    // sorts them, so one dropped since still marks where to go on).
+    let after = options.after?.name ?? "";
     while (true) {
       if (options.signal?.aborted) {
         throw new NoviError("query-cancelled", "Reading the tables was cancelled.");
