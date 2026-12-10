@@ -280,6 +280,16 @@ export interface TimeDialect {
    * convert it. `instant` where absent.
    */
   instantAs?: ((databaseType: string) => "instant" | "local") | undefined;
+  /**
+   * Whether a column of `databaseType` stored as instants holds them finer
+   * than milliseconds (InfluxDB's nanoseconds), which Novi carries cut to
+   * the millisecond. A comparison of such a column as stored with an
+   * instant then compares the millisecond the instant names, the time a
+   * person was shown: `= t` is the range from `t` to the next millisecond,
+   * so a click on a shown time selects the rows it stands for. False where
+   * absent.
+   */
+  finerThanMilliseconds?: ((databaseType: string) => boolean) | undefined;
   /** An instant as wall-clock time in `zone`. */
   toLocal(instant: Sql, zone: string): Sql;
   /** Wall-clock time in `zone` as an instant, by the rule in the interface's comment. */
