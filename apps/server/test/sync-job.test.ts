@@ -15,15 +15,32 @@ import { createTestServer, type TestServer } from "./support/server.ts";
  * it or stopped as it published: a server that lost its job reads nothing.
  */
 
-const calls = vi.hoisted(() => ({ tables: 0 }));
+const calls = vi.hoisted(() => ({
+  tables: 0,
+  /** The hold `syncCopy` gives what follows its publish, and the one the tables were read under. */
+  given: async () => true,
+  held: [] as unknown[],
+}));
 vi.mock("../src/datasources/synced.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/datasources/synced.ts")>()),
-  syncCopy: async () => "published",
+  // Publishes, and runs what follows under its claim, as `syncCopy` does.
+  syncCopy: async (
+    _services: unknown,
+    _id: string,
+    options: {
+      signal: AbortSignal;
+      afterPublish?: (hold: () => Promise<boolean>) => Promise<void>;
+    },
+  ) => {
+    if (options.afterPublish && !options.signal.aborted) await options.afterPublish(calls.given);
+    return "published";
+  },
 }));
 vi.mock("../src/datasources/sync.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/datasources/sync.ts")>()),
-  syncDatasource: async () => {
+  syncDatasource: async (_services: unknown, _id: string, options: { hold?: unknown }) => {
     calls.tables++;
+    calls.held.push(options.hold);
   },
 }));
 
@@ -78,6 +95,8 @@ describe("a synced source's sync job", () => {
       { id: "job", attempt: 1, signal: new AbortController().signal },
     );
     expect(calls.tables).toBe(1);
+    // Under the claim of the sync that published it.
+    expect(calls.held).toEqual([calls.given]);
   });
 
   it("reads nothing at all when its job ended as it published", async () => {

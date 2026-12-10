@@ -866,6 +866,19 @@ the copy over", in the data source's menu, makes the copy again from the
 service whatever became of it (missing, damaged, written by another
 release of Novi); its questions wait until the new copy is made.
 
+**Changing how it signs in.** A new token, or another way of signing in,
+ends the round of a sync under way: what it had read with the old one is
+dropped, questions read the copy before, and the next sync reads with the
+new one, so a copy never holds what two people's access read. It does not
+start the copy over; another organization or other projects do.
+
+**What Novi keeps of Azure DevOps' words.** An error kept on the source or
+in the log has the token, the client secret, and the token Microsoft Entra
+gives for them taken out, in each form Azure DevOps or a proxy might echo
+them. Should one of them be shorter than 8 characters, too short to find
+safely, Novi keeps none of the service's words: the error says what Novi
+asked and the status it got.
+
 **Reaching it.** Novi's server must reach `analytics.dev.azure.com`
 (and `login.microsoftonline.com` for a service principal) over HTTPS;
 add them to `NOVI_ALLOWED_HOSTS` where the operator limits hosts
@@ -890,12 +903,16 @@ many custom fields) is refused, naming it; so is a page of more than
 directory's `synced` folder by default), one folder per data source,
 removed with it. Several servers on one database must share that folder
 (a shared volume); a server that cannot find a copy refuses its
-questions and its syncs, saying so. The folder belongs to the
-installation that first used it (`.novi-installation.json` in it names
-it): a server of another installation, on another database, refuses to
-start on it. A sync stops, saying so, when the copy it makes would grow
-past the source's largest copy, or when the disk holding it is nearly
-full (less than 2 GB or 5% of the disk free, whichever is more).
+questions and its syncs, saying whether its folder is not the one the
+copy was made in (the servers do not share it) or the copy is gone from
+the folder they share ("Start the copy over" makes it again). The folder
+belongs to the installation that first used it (`.novi-installation.json`
+in it names it, and the folder): a server of another installation, on
+another database, refuses to start on it, and so does one that cannot
+read the marker, saying what is wrong with it. A sync stops, saying so,
+when the copy it makes would grow past the source's largest copy, or when
+the disk holding it is nearly full (less than 2 GB or 5% of the disk
+free, whichever is more).
 
 #### Trying it against an organization
 

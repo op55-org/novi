@@ -13,11 +13,11 @@ import {
   WorkingCopy,
 } from "@novi/connectors";
 import { datasourceRoutes, type Json, NoviError, type Query, runRoutes } from "@novi/core";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { claimSyncFolder } from "../src/datasources/sync-folder.ts";
 import { syncCopy, tidyCopies } from "../src/datasources/synced.ts";
-import { dataSources, syncedCopies } from "../src/db/schema.ts";
+import { dataSources, jobs, syncedCopies } from "../src/db/schema.ts";
 import { syncedEngine } from "../src/engines.ts";
 import { createHttpServer } from "../src/start.ts";
 import { runError, runResult } from "./support/sample-world.ts";
@@ -76,6 +76,14 @@ const service = {
   holding: null as (() => void) | null,
   /** How long a connection test takes to answer. */
   testMs: 0,
+  /** The rows each key reads, where it is not `rows`: another account's. */
+  byKey: {} as Record<string, SyncedRow[]>,
+  /** Give rows a batch each, so a pass can stop part way. */
+  oneByOne: false,
+  /** Where each pull began: null for the start, else the place it went on from. */
+  resumes: [] as Json[],
+  /** A value the connection holds as secret as the key (a token it exchanged the key for). */
+  held: null as string | null,
 };
 
 const ledger: SyncedKind = {
@@ -87,14 +95,20 @@ const ledger: SyncedKind = {
         controls: [
           { key: "book", kind: "text", label: "Book", required: true },
           { key: "key", kind: "secret", label: "Key", required: true },
+          { key: "signer", kind: "text", label: "Signed by" },
+          { key: "ceiling", kind: "number", label: "Most requests a minute" },
         ],
       },
     ],
   },
   limits: { defaultIntervalMinutes: 30, minIntervalMinutes: 10 },
   scope: (config) => ({ book: String(config.book ?? "") }),
-  async connect() {
+  endsRound: ["signer"],
+  readsAlike: ["ceiling"],
+  async connect(config, context) {
+    if (service.held !== null) context.heldSecret?.(service.held);
     if (service.refuse) throw service.refuse;
+    const read = service.byKey[String(config.key)] ?? service.rows;
     return {
       async test() {
         await new Promise((resolve) => setTimeout(resolve, service.testMs));
@@ -107,7 +121,8 @@ const ledger: SyncedKind = {
           service.wait = null;
           throw throttled(wait, "The ledger asked Novi to wait.");
         }
-        const rows = [...service.rows];
+        const rows = [...read];
+        service.resumes.push(request.resume);
         async function* batches(): AsyncGenerator<PullBatch, PullEnd> {
           if (service.hold) {
             service.holding?.();
@@ -118,6 +133,13 @@ const ledger: SyncedKind = {
                 once: true,
               });
             });
+          }
+          if (service.oneByOne) {
+            const from = typeof request.resume === "number" ? request.resume : 0;
+            for (let at = from; at < rows.length; at++) {
+              yield { rows: rows.slice(at, at + 1), resume: at + 1 };
+            }
+            return { mark: service.mark };
           }
           // A pull that goes on after its one batch has nothing more to give.
           if (request.resume === null) yield { rows, resume: rows.length };
@@ -156,6 +178,10 @@ beforeEach(() => {
   service.hold = null;
   service.holding = null;
   service.testMs = 0;
+  service.byKey = {};
+  service.oneByOne = false;
+  service.resumes = [];
+  service.held = null;
   disk.free = null;
   disk.writeFails = false;
 });
@@ -432,6 +458,80 @@ describe("a round that cannot finish", () => {
   });
 });
 
+describe("a change of a source's settings during a round", () => {
+  const ACCOUNT_A: SyncedRow[] = [
+    { id: 1, amount: 10 },
+    { id: 2, amount: 20 },
+    { id: 3, amount: 30 },
+  ];
+  const ACCOUNT_B: SyncedRow[] = [
+    { id: 101, amount: 1000 },
+    { id: 102, amount: 2000 },
+    { id: 103, amount: 3000 },
+    { id: 104, amount: 4000 },
+  ];
+  const OTHER_KEY = "ledger-key-of-another-account-7d2e";
+  const cases = [
+    {
+      what: "a secret replaced with another account's",
+      settings: { key: OTHER_KEY },
+      beginsAgain: true,
+      published: { n: 4, total: 10_000 },
+    },
+    {
+      what: "a setting of how it signs in",
+      settings: { signer: "someone else" },
+      beginsAgain: true,
+      published: { n: 3, total: 60 },
+    },
+    {
+      what: "a setting that reads alike",
+      settings: { ceiling: 120 },
+      beginsAgain: false,
+      published: { n: 3, total: 60 },
+    },
+  ];
+  for (const { what, settings, beginsAgain, published } of cases) {
+    it(`${beginsAgain ? "ends" : "keeps"} the round when it is ${what}`, async () => {
+      service.byKey = { [KEY]: ACCOUNT_A, [OTHER_KEY]: ACCOUNT_B };
+      const id = await addLedger();
+      await runJobs();
+      const book = `book ${sources}`;
+      expect(await total(id)).toBe(60);
+      // A round's pass reads one row and runs out of time: its working copy is kept for the next.
+      service.oneByOne = true;
+      expect(await pass(id, 1)).toBe("unfinished");
+      const stopped = await copyRow(id);
+      expect(stopped.working).not.toBeNull();
+      expect(stopped.claim).toBeNull();
+      await admin.ok(datasourceRoutes.update, {
+        params: { id },
+        body: {
+          settings: { book, ...settings },
+          settingsVersion: (await detail(id)).settingsVersion,
+        },
+      });
+      service.resumes = [];
+      expect(await pass(id)).toBe("published");
+      // Begun again from the copy before, or gone on from where the round was.
+      expect(service.resumes[0]).toEqual(beginsAgain ? null : 1);
+      const copy = (await detail(id)).copy;
+      if (beginsAgain) {
+        expect(copy?.lastRun?.note).toMatch(/sign-in or settings changed during this sync's round/);
+      } else {
+        expect(copy?.lastRun?.note ?? null).toBeNull();
+      }
+      const counted = await runResult(admin, runRoutes.adHoc, {
+        body: { query: native(id, "SELECT count(*) AS n FROM entries"), fresh: true },
+      });
+      expect({
+        n: Number((counted.data[0] as unknown[])[0]),
+        total: await total(id),
+      }).toEqual(published);
+    });
+  }
+});
+
 describe("a working copy's bounds", () => {
   it("stops a sync whose copy grows past the source's largest, discarding it, and says so", async () => {
     const id = await addLedger();
@@ -543,7 +643,10 @@ describe("a failure after a sync begins", () => {
   it("keeps them out of the log of a failure it did not expect, and out of a connection test", async () => {
     const id = await addLedger();
     service.refuse = new TypeError(`fetch to https://ledger.example.com/?key=${KEY} failed`);
-    expect(await pass(id)).toBeInstanceOf(TypeError);
+    const thrown = await pass(id);
+    // Thrown on cleaned, for the job queue logs it: its name, and its message without the key.
+    expect(thrown).toMatchObject({ name: "TypeError" });
+    expect(String((thrown as Error).message)).not.toContain(KEY);
     const logged = JSON.stringify(server.logs.lines);
     expect(logged).toContain("A synced source's sync failed.");
     expect(logged).not.toContain(KEY);
@@ -587,6 +690,98 @@ describe("a connection test that takes its time", () => {
     } finally {
       await new Promise((resolve) => http.close(resolve));
     }
+  });
+});
+
+describe("a service that echoes a secret", () => {
+  const base64 = (text: string) => Buffer.from(text, "utf8").toString("base64");
+  const forms: Record<string, string> = {
+    "as sent": KEY,
+    "encoded for a URL twice": encodeURIComponent(encodeURIComponent(KEY)),
+    "in base64 alone": base64(KEY),
+    "inside a longer base64": base64(`key=${KEY}&account=a`),
+    "in Basic authentication": base64(`ann:${KEY}`),
+    "escaped for JSON": JSON.stringify(KEY).slice(1, -1).replaceAll("-", "\\u002d"),
+  };
+  /** Everything the server keeps or says about a source's failed syncs, as text. */
+  const kept = async (id: string) => {
+    const its = await server.services.db
+      .select({ id: jobs.id, error: jobs.lastError })
+      .from(jobs)
+      .where(sql`${jobs.payload}->>'datasourceId' = ${id}`);
+    const about = [id, ...its.map((job) => job.id)];
+    return JSON.stringify({
+      source: (await detail(id)).sync,
+      copy: (await copyRow(id)).lastRun,
+      jobs: its,
+      logs: server.logs.lines.filter((line) =>
+        about.some((each) => JSON.stringify(line).includes(each)),
+      ),
+    });
+  };
+
+  it.each(Object.entries(forms))(
+    "keeps it %s out of what is stored and logged, through the sync job",
+    async (_form, echoed) => {
+      const id = await addLedger();
+      service.refuse = new NoviError(
+        "datasource-unavailable",
+        `The ledger refused ${echoed} for the book.`,
+      );
+      await runJobs();
+      expect((await detail(id)).sync.lastError).toMatch(/The ledger refused \S*\[hidden\]/);
+      service.refuse = new TypeError(`fetch https://ledger.example.com/?auth=${echoed} failed`);
+      server.clock.advance(60 * 60_000);
+      await runJobs();
+      const text = await kept(id);
+      expect(text).not.toContain(echoed);
+      expect(text).not.toContain(KEY.slice(4, 14));
+      service.refuse = null;
+    },
+  );
+
+  it("keeps a value the kind holds out of what is stored and logged, as the form's secrets", async () => {
+    const id = await addLedger();
+    service.held = "exchanged-token-of-the-ledger-31f9";
+    service.refuse = new NoviError(
+      "datasource-unavailable",
+      `The ledger refused ${base64(`Bearer ${service.held}`)}.`,
+    );
+    await runJobs();
+    service.refuse = new TypeError(
+      `fetch https://ledger.example.com/?token=${service.held} failed`,
+    );
+    server.clock.advance(60 * 60_000);
+    await runJobs();
+    const text = await kept(id);
+    expect(text).toContain("[hidden]");
+    expect(text).not.toContain("exchanged-token");
+    expect(text).not.toContain(base64(`Bearer ${service.held}`).slice(6, 30));
+    service.refuse = null;
+  });
+
+  it("keeps none of the service's words for a source whose secret is too short to take out", async () => {
+    const created = await admin.ok(datasourceRoutes.create, {
+      body: {
+        name: `Ledger ${++sources}`,
+        engine: "ledger",
+        settings: { book: `book ${sources}`, key: "abc" },
+        access: "query",
+      },
+    });
+    service.refuse = new NoviError("datasource-unavailable", "Login failed for password abc.");
+    await runJobs();
+    const said = (await detail(created.id)).sync.lastError ?? "";
+    expect(said).toMatch(
+      /^The sync failed\. Novi had no answer from the service\. Novi keeps none of the service's own words/,
+    );
+    service.refuse = new TypeError("fetch https://ledger.example.com/?password=abc failed");
+    server.clock.advance(60 * 60_000);
+    await runJobs();
+    const text = await kept(created.id);
+    expect(text).not.toContain("Login failed");
+    expect(text).not.toContain("password=abc");
+    service.refuse = null;
   });
 });
 

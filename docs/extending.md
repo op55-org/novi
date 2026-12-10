@@ -1290,9 +1290,15 @@ kind keeps. In short:
   administrator may choose (what the service's allowance bears).
 - `scope(config)`: what the copy's data depends on (the account and what
   it reads, never credentials). When it changes, the copy starts over.
-- `unscoped`: the controls (not secrets) that change nothing of what is
-  read, or whose change the kind handles in its marks (Azure DevOps'
-  sign-in, and its days of board history, kept in the board's mark).
+- `endsRound`: the controls (not secrets) outside the scope whose change
+  ends the round in progress: how the source signs in, whose access it
+  reads with, or what the kind handles in its marks (Azure DevOps' way of
+  signing in, tenant, client, and days of board history; DynamoDB's way of
+  signing in, key ID, role, and external ID). Anything that can name
+  another account or another person's access is here or in the scope,
+  never in `readsAlike`. A replaced secret always ends the round.
+- `readsAlike`: the controls (not secrets) that change nothing of what is
+  read (DynamoDB's read ceiling): the round goes on.
 - `connect(config, context)`: a connection. Every request goes through
   `context.fetch`, which keeps the operator's host rules, `https`, no
   redirects, bounded bodies, and the service's requests to wait. A kind
@@ -1341,15 +1347,16 @@ and a test holds it (`packages/connectors/test/synced-contract.test.ts`,
 | --- | --- | --- |
 | The network only through `context.fetch` | Every kind's tests run with TCP connections refused outside it (`test/support/no-network.ts`: `closeNetwork()` in the file, `throughFetch(context)` around the fetch the kind is given) | Nothing else; an SDK gets a request handler over `context.fetch` |
 | Credentials from the form only | The kind's own code; its tests give every credential in the form, and one has the server's own credentials in the environment and an empty form refused | Never fall back to the server's environment, its instance role, or an SDK's default credential chain because a field was left empty; using the server's role is a choice the form names, refused unless `context.serverCredentials` |
-| The scope follows the form | `checkScope`, run by `syncedDriver` and the registry: a kind whose scope does not change with a control that is not a secret (tried where the form shows it), and is not named in `unscoped`, or that changes with a secret, is refused when registered | Put every setting that changes what is read in `scope` |
+| Every setting placed | `checkScope`, run by `syncedDriver` and the registry: a control that is not a secret either changes the scope (tried where the form shows it), or is named in `endsRound` or `readsAlike`; a kind with one in none, a secret named in either, a scoped setting said to read alike, or a scope that changes with a secret is refused when registered | Put every setting that changes what is read in `scope`; name how the source signs in in `endsRound`; name in `readsAlike` only what changes nothing read |
+| A round goes on with what it was begun with | The server keeps a keyed digest of every setting and secret but those that read alike with the working copy (`roundSettings`); a pass begun with any other ends the round, and the next begins from the published copy | Nothing |
 | Batches, tables, and places bounded | The store (`MAX_BATCH_VALUES` given, `MAX_BATCH_CELLS`, `MAX_BATCH_BYTES`, `MAX_COLUMNS`, `MAX_PARTS`, `checkPlace`), naming the table | Ask the service for pages of a size of its own, and treat an answer with more as the service's failure |
 | Columns never narrow | The store widens a column a batch gives with another type to one that holds both (`widerType`), and keeps it wider when a pull that went on from a `resume` gives it narrower | Give each value in the form of the type the batch gives, or as text |
 | A pull that goes in circles stops | The store refuses a `resume` given twice in one pull | Make each batch's `resume` say where the next one starts |
 | Names people's SQL can use | The store maps every table and column name (`names.ts`) and keeps the service's as the label | Give the service's names as they are |
 | Waits at most a day | `throttled` and the shared fetch clamp them; a wait that is not a number is a minute | Nothing |
-| No secret in what is kept or shown | Every error of a connection test and a sync has the form's secrets taken out, and is at most 1,000 characters (`errorWithoutSecrets`) | Write errors a person can act on; never put a token in one on purpose |
+| No secret in what is kept, logged, or shown | Every error of a connection test and a sync has the form's secrets, and the values the kind told of (`heldSecret`), taken out as an honest echo writes them (as sent, URL-encoded once or twice, JSON-escaped, base64 whole or inside a longer text), and is at most 1,000 characters (`errorWithoutSecrets`). With a secret shorter than 8 characters, none of the service's words are kept: the error says what Novi did and the last status it got | Write errors a person can act on; never put a token in one on purpose; call `context.heldSecret` with any value it holds as secret as the form's (a token it exchanged a credential for, a role's temporary key, secret, and session token) as soon as it has it |
 | A round ends | After a day, or a pass that wrote nothing; and when the copy outgrows its largest size or the disk is nearly full | Nothing |
-| Publishing is the sync's that holds the claim | The server (`apps/server/src/datasources/synced.ts`) | Nothing |
+| Publishing, and what follows it, is the sync's that holds the claim | The server (`apps/server/src/datasources/synced.ts`): every write to the copy's row is conditional on what its writer read there, and a file is removed only by a decision made holding the row | Nothing |
 
 ### The example
 

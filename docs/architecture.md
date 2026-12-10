@@ -1463,20 +1463,53 @@ asks its questions there.
   copy's row when it begins (`synced_copies.claim`), and every write it
   makes there and to the source's sync state (progress, publishing, a
   failure, a stop, the status) is made in a transaction that holds the
-  row only while the claim is still its own. Its working copy is named for
-  the claim; it goes on with the one before only when that sync let its
-  claim go (having closed the file), and otherwise begins its own from
-  the published copy, leaving the abandoned file to `tidy-copies`.
-  Publishing renames the working copy while the row is held, after
-  checking the claim, the job's signal, and the generation. A sync that
-  lost its claim, or whose job was stopped, publishes nothing and starts
-  no metadata sync. `pnpm several-servers` checks it with real processes,
-  one of them suspended in the middle of a sync.
+  row only while the claim is still its own. What follows a publish is
+  too: the job reads the copy's tables under the claim (each transaction
+  of that sync holds the copy's row shared first, then the source's), and
+  lets the claim go after. Its working copy is named for the claim; it
+  goes on with the one before only when that sync let its claim go
+  (having closed the file), and otherwise begins its own from the
+  published copy, leaving the abandoned file to `tidy-copies`. Publishing
+  renames the working copy and writes its declaration while the row is
+  held, after checking the claim, the job's signal, and the generation,
+  and only then names it in the row. A sync that lost its claim, or whose
+  job was stopped, publishes nothing and reads no tables. `pnpm
+  several-servers` checks it with real processes, one server suspended
+  before publishing and one after.
+- **Who may write the copy's row and its files.** Every write to the row
+  is made holding it and is conditional on what its writer read there:
+  a sync's on its claim; an administrator's stop and start over, and
+  tidying's list of superseded copies, on the row read under the hold. A
+  file is removed only by tidying, deciding while it holds the row, after
+  it listed the folder: a file the row names (published, working, or
+  superseded within the time a run may still read it) stays; a working
+  copy of the claim the row holds stays; anything else goes once it, its
+  log, its declaration, and its temporary files have not changed for that
+  time (a rename keeps a file's time, and DuckDB writes to the log until
+  it folds it in).
+- **A publish that cannot say whether it was made.** When the publishing
+  transaction throws, the row decides: one that names the new copy was
+  published (the COMMIT was made and its answer lost), and the sync
+  finishes it as one; one that does not gets the file back under its
+  working name, and the failure is recorded; one that cannot be read is
+  left alone. Every state a crash or a lost answer leaves is one the next
+  sync to take the claim begins from: nothing renamed, or the copy renamed
+  with or without its declaration beside it, and the row naming neither
+  (it begins a working copy of its own; what no row names is tidied); or
+  the row naming both (published). `synced-writers.test.ts` walks each,
+  on PGlite and on PostgreSQL.
 - **The folder of copies belongs to one installation**: a marker in it
-  (`.novi-installation.json`) names the installation (its id is in the
-  application database's settings). A server of another installation
-  refuses to start on it, and tidying touches nothing in a folder that is
-  not its own.
+  (`.novi-installation.json`, written whole and linked into place) names
+  the installation (its id is in the application database's settings)
+  and the folder itself (an id of its own). A server of another
+  installation refuses to start on it, and tidying touches nothing in a
+  folder that is not its own. A marker Novi cannot read (empty, damaged,
+  of a newer release, a link to nothing, a folder, unreadable) is refused
+  too, with words saying which. Each copy records the folder it was
+  published in (`synced_copies.folder`), so a server that cannot find a
+  copy says whether its folder is not the one the copy was made in (the
+  servers do not share it) or the copy is gone from the folder they
+  share.
 - **Starting over.** "Start the copy over" (an administrator's, `POST
   /api/v1/datasources/:id/copy/start-over`) lets go of the copy and any
   sync under way, whatever state the copy is in (missing, damaged, written
@@ -1499,7 +1532,13 @@ asks its questions there.
   columns, so 500 MB for the widest), spilling to the copy's folder beyond
   it. It writes row groups of 8,192 rows, since writing one holds a block
   of each of its columns. A failure keeps the copy before. A change of
-  scope starts the copy over; a new token does not. A copy's declaration
+  scope starts the copy over; a new token does not. A round goes on only
+  with what it was begun with: every setting and secret of the source but
+  those its kind declares as reading alike, kept with the working copy as
+  a digest under the server's secret key (`working.settings`). Any other
+  change (another sign-in, a replaced secret) ends the round: its working
+  copy goes, questions read the published copy, and the next round begins
+  from it, so no copy holds what two sign-ins read. A copy's declaration
   this release cannot build on (damaged, or written by an older release)
   starts it over too, saying so in the last run; one a newer release wrote
   is refused, naming that release.
@@ -1516,7 +1555,7 @@ asks its questions there.
   | A round | A day by the application database's clock, or a pass that wrote nothing and ended no pull: it ends "Sync did not finish", its working copy is discarded, and the next sync begins again |
   | The working copy | The source's largest copy (`copy_limit_gb`, 20 GB unless an administrator sets another) and the disk's free space (stops when less than 2 GB or 5% of the disk is free, whichever is more), checked between batches |
   | A wait the service asks for | At most a day; a wait Novi cannot read is a minute |
-  | An error kept or shown | The form's secrets taken out (as sent, URL-encoded, and in Basic authentication's base64), at most 1,000 characters |
+  | An error kept, logged, or shown | The form's secrets, and the values the kind holds as secret (`heldSecret`), taken out as an honest echo writes them: as sent, URL-encoded once or twice or as a form field, escaped for JSON by any writer, and in base64 whole or inside a longer text; at most 1,000 characters. A secret shorter than 8 characters cannot be found safely: for that source none of the service's words are kept, and errors say what Novi did and the last status it got |
 
   A kind's own reading is bounded too: Azure DevOps Boards asks for pages
   of at most 1,000 items, counts a page's items before reading it, and

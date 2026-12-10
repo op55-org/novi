@@ -1,4 +1,5 @@
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -22,6 +23,7 @@ import {
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { queueDueSyncs } from "../src/datasources/sync.ts";
+import { MARKER } from "../src/datasources/sync-folder.ts";
 import { tidyCopies } from "../src/datasources/synced.ts";
 import { jobs, syncedCopies } from "../src/db/schema.ts";
 import { syncedEngine } from "../src/engines.ts";
@@ -340,41 +342,73 @@ describe("a synced source", () => {
     });
   });
 
-  it("refuses plainly to read a copy that is not on this server's disk", async () => {
+  it("refuses plainly to read a copy that is not in this server's folder", async () => {
     const id = await addLedger("Elsewhere");
     await runJobs();
-    // As on a second server that does not share the folder.
+    // As on a second server whose folder of copies is another of this installation's.
+    const marker = join(syncDir, MARKER);
+    const ours = readFileSync(marker, "utf8");
+    writeFileSync(marker, JSON.stringify({ ...JSON.parse(ours), folder: randomUUID() }));
+    try {
+      await server.services.connections.closeAll();
+      rmSync(join(syncDir, id), { recursive: true, force: true });
+      const error = await runError(admin, runRoutes.adHoc, {
+        body: { query: native(id, "SELECT 1") },
+      });
+      expect(error.message).toMatch(
+        /not in this server's folder of copies: it was made in another/,
+      );
+      expect(error.message).toContain("NOVI_SYNC_DIR");
+      await admin.ok(datasourceRoutes.sync, { params: { id } });
+      await runJobs();
+      expect((await detail(id)).sync).toMatchObject({
+        status: "failed",
+        lastError: expect.stringContaining("NOVI_SYNC_DIR"),
+      });
+      // Nor does it start the copy over in a folder the other servers cannot see.
+      const before = (await detail(id)).copy?.asOf;
+      await admin.ok(datasourceRoutes.update, {
+        params: { id },
+        body: {
+          settings: { book: "Elsewhere too" },
+          settingsVersion: (await detail(id)).settingsVersion,
+        },
+      });
+      // The sync that failed is tried again later: past then.
+      server.clock.advance(60 * 60_000);
+      await runJobs();
+      const after = await detail(id);
+      expect(after.sync).toMatchObject({
+        status: "failed",
+        lastError: expect.stringContaining("NOVI_SYNC_DIR"),
+      });
+      expect(after.copy?.asOf).toBe(before);
+      expect(existsSync(join(syncDir, id))).toBe(false);
+    } finally {
+      writeFileSync(marker, ours);
+    }
+  });
+
+  it("says a copy gone from the folder it was made in is missing, and starting it over makes it again", async () => {
+    const id = await addLedger("Gone");
+    await runJobs();
     await server.services.connections.closeAll();
     rmSync(join(syncDir, id), { recursive: true, force: true });
     const error = await runError(admin, runRoutes.adHoc, {
       body: { query: native(id, "SELECT 1") },
     });
-    expect(error.message).toContain("NOVI_SYNC_DIR");
+    expect(error.message).toMatch(
+      /missing from the folder Novi keeps copies in, the one it was made in/,
+    );
+    expect(error.message).not.toMatch(/this server/);
     await admin.ok(datasourceRoutes.sync, { params: { id } });
     await runJobs();
-    expect((await detail(id)).sync).toMatchObject({
-      status: "failed",
-      lastError: expect.stringContaining("NOVI_SYNC_DIR"),
-    });
-    // Nor does it start the copy over in a folder the other servers cannot see.
-    const before = (await detail(id)).copy?.asOf;
-    await admin.ok(datasourceRoutes.update, {
-      params: { id },
-      body: {
-        settings: { book: "Elsewhere too" },
-        settingsVersion: (await detail(id)).settingsVersion,
-      },
-    });
+    expect((await detail(id)).sync.lastError).toMatch(/missing from the folder/);
+    await admin.ok(datasourceRoutes.startCopyOver, { params: { id } });
     // The sync that failed is tried again later: past then.
     server.clock.advance(60 * 60_000);
     await runJobs();
-    const after = await detail(id);
-    expect(after.sync).toMatchObject({
-      status: "failed",
-      lastError: expect.stringContaining("NOVI_SYNC_DIR"),
-    });
-    expect(after.copy?.asOf).toBe(before);
-    expect(existsSync(join(syncDir, id))).toBe(false);
+    await runResult(admin, runRoutes.adHoc, { body: { query: native(id, "SELECT 1") } });
   });
 
   it("tells its kind whether the operator lets a source sign in as the server, off unless set", async () => {
