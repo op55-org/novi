@@ -154,6 +154,7 @@ export { accepts, orderedSections, SECTION_ORDER, sectionPurpose } from "./panel
 export {
   drawPicture,
   drawsAsPicture,
+  escapeText,
   estimateText,
   type MeasureText,
   PICTURE_SCALE,
@@ -176,6 +177,7 @@ export {
   readAxes,
   readCommon,
   SettingsReader,
+  seriesSection,
   titleSection,
 } from "./settings.ts";
 export { type ColumnStats, DISTINCT_CAP, type ResultStats, resultStats } from "./stats.ts";
