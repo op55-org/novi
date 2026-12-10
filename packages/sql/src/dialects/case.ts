@@ -73,7 +73,7 @@ let fold: CharTable | undefined;
 /**
  * Every letter with a simple uppercase, and that uppercase. Where Unicode's
  * full mapping gives several letters, the simple one is used (`ß` becomes
- * `ẞ`, as PostgreSQL and DuckDB make it), or the letter stays as it is.
+ * `ẞ`, as DuckDB makes it), or the letter stays as it is.
  */
 export function upperTable(): CharTable {
   upper ??= tableOf(simpleUpper);

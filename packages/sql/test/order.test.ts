@@ -102,7 +102,7 @@ async function twiceEverywhere(
   table: "keyed" | "loose",
   stages: StructuredQuery["stages"],
 ): Promise<Value[][]> {
-  const found: { engine: EngineId; rows: Value[][] }[] = [];
+  const found: { engine: string; rows: Value[][] }[] = [];
   for (const engine of engines) {
     const query: StructuredQuery = {
       type: "structured",

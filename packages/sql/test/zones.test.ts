@@ -244,7 +244,7 @@ async function everywhere(
   report = "UTC",
   options: { except?: ReadonlySet<EngineId> | undefined } = {},
 ): Promise<number[][]> {
-  const found: { engine: EngineId; rows: number[][] }[] = [];
+  const found: { engine: string; rows: number[][] }[] = [];
   for (const engine of engines) {
     if (options.except?.has(engine.id)) continue;
     const asked = typeof stage === "function" ? stage(engine.id) : stage;
