@@ -227,14 +227,13 @@ describe("who of those who can open a thing can see its data", () => {
       null,
     ],
   ] as const)("%s, previewing %s", async (who, _what, kind, thing, to, expected) => {
-    const client =
-      who.startsWith("the administrator")
-        ? world.admin
-        : who.startsWith("the viewer")
-          ? world.viewer
-          : who.startsWith("an analyst")
-            ? world.analyst
-            : world.seller;
+    const client = who.startsWith("the administrator")
+      ? world.admin
+      : who.startsWith("the viewer")
+        ? world.viewer
+        : who.startsWith("an analyst")
+          ? world.analyst
+          : world.seller;
     const ids: Record<string, string> = {
       ...world.ids,
       orders: world.ids.ordersQuestion,
