@@ -1,15 +1,19 @@
 import { NoviError } from "@novi/core";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { Database } from "../src/db/database.ts";
 import { jobs } from "../src/db/schema.ts";
 import { createJobQueue, type JobHandler } from "../src/jobs/queue.ts";
+import type { Clock } from "../src/platform/clock.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
+import { freshDatabase, hasPostgres, ON_REAL_SESSIONS } from "./support/postgres.ts";
 import { createTestServer, type TestServer } from "./support/server.ts";
 
 /**
  * Job leases: two queues over one database stand for two servers. A claim
- * counts an attempt and holds a lease the run renews; a run whose lease ran
- * out writes nothing when it ends; each handler has a deadline.
+ * counts an attempt and holds a lease the run renews, written and judged on
+ * the database's clock; a run whose lease ran out writes nothing when it
+ * ends; each handler has a deadline.
  */
 
 let server: TestServer;
@@ -30,15 +34,26 @@ beforeEach(async () => {
   await server.services.db.delete(jobs);
 });
 
-const LEASE_MS = 60_000;
+/** A lease that runs out within a test, on the database's clock. */
+const SHORT_LEASE_MS = 300;
+/** A lease that does not run out during a test. */
+const LONG_LEASE_MS = 60_000;
 
-function queue(options: { renewMs?: number; stopGraceMs?: number } = {}) {
+function queue(
+  options: {
+    leaseMs?: number;
+    renewMs?: number;
+    stopGraceMs?: number;
+    clock?: Clock;
+    db?: Database;
+  } = {},
+) {
   const logger = memoryLogger();
   const made = createJobQueue({
-    db: server.services.db,
-    clock: server.clock,
+    db: options.db ?? server.services.db,
+    clock: options.clock ?? server.clock,
     logger,
-    leaseMs: LEASE_MS,
+    leaseMs: options.leaseMs ?? LONG_LEASE_MS,
     // Renewal runs on real time; by default it does not come round during a test.
     renewMs: options.renewMs ?? 60_000,
     stopGraceMs: options.stopGraceMs ?? 1_000,
@@ -73,13 +88,29 @@ async function row(id: string | null) {
   return found;
 }
 
+/** How far a job's lease reaches past the database's clock now, in milliseconds. */
+async function leaseLeft(id: string | null): Promise<number> {
+  const [found] = await server.services.db
+    .select({
+      left: sql<number>`(extract(epoch from (${jobs.leaseExpiresAt} - now())) * 1000)::float8`,
+    })
+    .from(jobs)
+    .where(eq(jobs.id, id ?? ""));
+  return Number(found?.left ?? Number.NaN);
+}
+
+/** Waits until the database's clock says a job's lease has run out. */
+async function leaseRunsOut(id: string | null): Promise<void> {
+  while ((await leaseLeft(id)) >= 0) await new Promise((resolve) => setTimeout(resolve, 20));
+}
+
 let kinds = 0;
 const kind = () => `test-${++kinds}`;
 
 describe("job leases", () => {
   it("lets a run whose lease ran out change nothing when it ends", async () => {
     const name = kind();
-    const first = queue();
+    const first = queue({ leaseMs: SHORT_LEASE_MS });
     const second = queue();
     const stalled = blocking();
     first.register(name, stalled.handler);
@@ -93,7 +124,7 @@ describe("job leases", () => {
     expect(await row(id)).toMatchObject({ status: "running", attempts: 1 });
 
     // The first server stalls past its lease; the second takes the job and its run fails.
-    server.clock.advance(LEASE_MS + 1);
+    await leaseRunsOut(id);
     expect(await second.runNext()).toBe(true);
     expect(await row(id)).toMatchObject({
       status: "queued",
@@ -112,7 +143,7 @@ describe("job leases", () => {
 
   it("renews a running job's lease, so another server does not take it", async () => {
     const name = kind();
-    const first = queue({ renewMs: 20 });
+    const first = queue({ leaseMs: SHORT_LEASE_MS, renewMs: 50 });
     const second = queue();
     const working = blocking();
     first.register(name, working.handler);
@@ -122,11 +153,22 @@ describe("job leases", () => {
     const id = await server.services.jobs.enqueue(server.services.db, { kind: name });
     const running = first.runNext();
     await working.started;
+    const [claimed] = await server.services.db
+      .select({ at: sql<string>`now()::text` })
+      .from(jobs)
+      .where(eq(jobs.id, id ?? ""));
 
-    server.clock.advance(LEASE_MS - 10_000);
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    server.clock.advance(20_000);
-    // Past the lease the claim took, within the one it renewed.
+    // Renewed again and again: long after the lease the claim took, it still reaches ahead.
+    while (true) {
+      const [renewed] = await server.services.db
+        .select({
+          past: sql<boolean>`${jobs.leaseExpiresAt} > ${claimed?.at}::timestamptz + make_interval(secs => ${(3 * SHORT_LEASE_MS) / 1000})`,
+        })
+        .from(jobs)
+        .where(eq(jobs.id, id ?? ""));
+      if (renewed?.past) break;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
     expect(await second.runNext()).toBe(false);
     expect(await row(id)).toMatchObject({ status: "running", attempts: 1 });
 
@@ -169,7 +211,7 @@ describe("job leases", () => {
 
   it("counts an attempt at each claim, so a job whose server died runs out of them", async () => {
     const name = kind();
-    const dying = queue();
+    const dying = queue({ leaseMs: SHORT_LEASE_MS });
     const dead = blocking();
     dying.register(name, dead.handler);
     const id = await server.services.jobs.enqueue(server.services.db, {
@@ -179,7 +221,7 @@ describe("job leases", () => {
     leftRunning.push(dying.runNext());
     await dead.started;
 
-    server.clock.advance(LEASE_MS + 1);
+    await leaseRunsOut(id);
     const other = queue();
     other.register(name, async () => {
       throw new Error("A job with no attempts left must not run again.");
@@ -191,6 +233,82 @@ describe("job leases", () => {
       lastError: "The server running it stopped before it finished, and it has no attempts left.",
     });
   });
+  it("judges a lease by the database's clock, whatever the servers' clocks say", async () => {
+    const name = kind();
+    const minutes = (n: number): Clock => ({ now: () => new Date(Date.now() + n * 60_000) });
+    // The server that claims it runs 2.5 minutes behind; another runs as far ahead, a third behind.
+    const first = queue({ leaseMs: SHORT_LEASE_MS, clock: minutes(-2.5) });
+    const ahead = queue({ clock: minutes(2.5) });
+    const behind = queue({ clock: minutes(-2.5) });
+    const working = blocking();
+    first.register(name, working.handler);
+    let ranAhead = 0;
+    ahead.register(name, async () => {
+      ranAhead++;
+    });
+    let ranBehind = 0;
+    behind.register(name, async () => {
+      ranBehind++;
+    });
+    const id = await first.enqueue(server.services.db, { kind: name, runAt: new Date(0) });
+    const running = first.runNext();
+    await working.started;
+
+    // Within the lease, the server ahead leaves the job to its claim.
+    expect(await leaseLeft(id)).toBeGreaterThan(0);
+    expect(await ahead.runNext()).toBe(false);
+    expect(ranAhead).toBe(0);
+    expect(await row(id)).toMatchObject({ status: "running", attempts: 1 });
+
+    // Once the database says it ran out, the server behind takes it without waiting for its own clock.
+    await leaseRunsOut(id);
+    expect(await behind.runNext()).toBe(true);
+    expect(ranBehind).toBe(1);
+    expect(await row(id)).toMatchObject({ status: "done", attempts: 2 });
+
+    working.release();
+    await running;
+    expect(await row(id)).toMatchObject({ status: "done", attempts: 2 });
+  });
+});
+
+describe.skipIf(!hasPostgres)(`claims ${ON_REAL_SESSIONS}`, () => {
+  it("lets three servers claim each of 300 jobs once", async () => {
+    const database = await freshDatabase();
+    try {
+      const handles = await Promise.all([0, 1, 2].map(() => database.open({ poolSize: 4 })));
+      await (handles[0] as (typeof handles)[number]).migrate();
+      const counts = new Map<string, number>();
+      const queues = handles.map((handle) => {
+        const made = queue({ db: handle.db, clock: { now: () => new Date() } });
+        made.register("count", async (_payload, run) => {
+          counts.set(run.id, (counts.get(run.id) ?? 0) + 1);
+          await new Promise((resolve) => setTimeout(resolve, 1));
+        });
+        return made;
+      });
+      const first = handles[0] as (typeof handles)[number];
+      for (let index = 0; index < 300; index++) {
+        await (queues[0] as (typeof queues)[number]).enqueue(first.db, { kind: "count" });
+      }
+      // Four lanes on each server claim at once, as busy servers' runners would.
+      await Promise.all(
+        queues.flatMap((each) =>
+          Array.from({ length: 4 }, async () => {
+            while (await each.runNext()) {}
+          }),
+        ),
+      );
+      expect(counts.size).toBe(300);
+      expect([...counts.values()].filter((count) => count !== 1)).toEqual([]);
+      const rows = await first.db
+        .select({ status: jobs.status, attempts: jobs.attempts })
+        .from(jobs);
+      expect(rows.every((each) => each.status === "done" && each.attempts === 1)).toBe(true);
+    } finally {
+      await database.drop();
+    }
+  }, 120_000);
 });
 
 describe("deadlines", () => {
