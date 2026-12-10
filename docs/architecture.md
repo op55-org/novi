@@ -3029,6 +3029,15 @@ and by the admin screens to explain):
   dashboard's card is the exception: the person may see the dashboard,
   so a card whose question they may not see answers `forbidden` and
   shows as unavailable.
+- A revision is compared only for someone who may see what it is of: a
+  save, a move, the trash, or a download for a stale revision and for
+  the current one answer alike to a person who may not see the thing
+  (one in a collection they may not open, a question whose data they may
+  not see, a dashboard card's question they may not see).
+  `test/revisions-unseen.test.ts` walks every route whose request carries
+  a revision. Someone who may change a question but not see its data is
+  told its revision: every change they may make answers with its outline,
+  which holds it.
 - A data source a person may not use, and its tables and fields, answer
   every route and every agent's tool that names one as an id that names
   nothing does, in status, body, and headers: access to the source is
