@@ -15,7 +15,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { memo, type ReactNode, useCallback, useState, useSyncExternalStore } from "react";
-import { formatRelative } from "../../../i18n/format.ts";
+import { formatAsOf, formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
 import { Button, EmptyState, IconButton, type MenuEntry, NoAccess } from "../../../ui/index.ts";
 import { DOWNLOAD_ROWS, RunStatus } from "../../runs/index.ts";
@@ -157,6 +157,13 @@ export const QuestionCard = memo(function QuestionCard({
 
   const menu: MenuEntry[] = [];
   if (!editing) {
+    // A card on a source Novi copies says how old its copy is.
+    if (result?.asOf && !outOfDate) {
+      menu.push(
+        { kind: "label", label: t("Data as of {when}", { when: formatAsOf(result.asOf) }) },
+        { kind: "separator" },
+      );
+    }
     menu.push({
       label: t("Open the question"),
       icon: <ExternalLink aria-hidden />,

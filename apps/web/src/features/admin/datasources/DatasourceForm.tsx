@@ -108,7 +108,7 @@ function startDraft(engine: Engine, saved: DatasourceDetail | undefined): Draft 
     // the data read charges for: off by default there, as the server does.
     profiling: saved?.profiling ?? !engine.capabilities.billsByRead,
     timeZone: saved?.timeZone ?? null,
-    syncIntervalMinutes: saved?.syncIntervalMinutes ?? 60,
+    syncIntervalMinutes: saved?.syncIntervalMinutes ?? engine.synced?.defaultIntervalMinutes ?? 60,
     schemas: saved?.schemas ?? [],
     schemaTyping: "",
   };
@@ -699,20 +699,29 @@ function AdvancedSettings({
       <Switch checked={draft.profiling} onCheckedChange={(profiling) => change({ profiling })}>
         {t("Sample tables after each sync")}
       </Switch>
-      <Field label={t("Database time zone")} error={errors.timeZone}>
-        <Combobox
-          value={draft.timeZone ?? ""}
-          onValueChange={(zone) => change({ timeZone: zone === "" ? null : zone })}
-          options={zones}
-          searchLabel={t("Search time zones")}
-          emptyText={t("No time zone matches.")}
-        />
-      </Field>
-      <Field label={t("Sync tables and fields")} error={errors.syncIntervalMinutes}>
+      {/* A source Novi copies keeps its times as instants: there is no zone to read them in. */}
+      {engine.synced ? null : (
+        <Field label={t("Database time zone")} error={errors.timeZone}>
+          <Combobox
+            value={draft.timeZone ?? ""}
+            onValueChange={(zone) => change({ timeZone: zone === "" ? null : zone })}
+            options={zones}
+            searchLabel={t("Search time zones")}
+            emptyText={t("No time zone matches.")}
+          />
+        </Field>
+      )}
+      <Field
+        label={engine.synced ? t("Sync its data") : t("Sync tables and fields")}
+        error={errors.syncIntervalMinutes}
+      >
         <Select
           value={String(draft.syncIntervalMinutes)}
           onValueChange={(value) => change({ syncIntervalMinutes: Number(value) })}
-          options={syncIntervalChoices(draft.syncIntervalMinutes)}
+          options={syncIntervalChoices(
+            draft.syncIntervalMinutes,
+            engine.synced?.minIntervalMinutes,
+          )}
         />
       </Field>
       {engine.capabilities.schemas ? (

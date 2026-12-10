@@ -30,6 +30,8 @@ export const en: Catalog = {
     other: "Try again in {count} seconds.",
   },
   "{count} tables": { one: "{count} table", other: "{count} tables" },
+  "{count} requests": { one: "{count} request", other: "{count} requests" },
+  "{count} rows read so far": { one: "{count} row read so far", other: "{count} rows read so far" },
   "{count} fields": { one: "{count} field", other: "{count} fields" },
   "{count} of {total} tables match": {
     one: "{count} of {total} tables matches",

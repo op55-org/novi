@@ -1,9 +1,10 @@
-import { type DatasourceDetail, datasourceRoutes } from "@novi/core";
+import { type CopyState, type DatasourceDetail, datasourceRoutes } from "@novi/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { Ellipsis, RefreshCw } from "lucide-react";
+import { Ellipsis, RefreshCw, Square } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { apiQuery, call } from "../../../api/index.ts";
+import { formatAsOf, formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
 import {
   Button,
@@ -26,6 +27,7 @@ import {
   TextField,
   useToast,
 } from "../../../ui/index.ts";
+import { formatDuration } from "../../runs/index.ts";
 import { AdminDataPage, DataNoAccess } from "./AdminDataPage.tsx";
 import { DatasourceForm } from "./DatasourceForm.tsx";
 import {
@@ -165,6 +167,9 @@ function DatasourceHeader({ detail, unread }: { detail: DatasourceDetail; unread
               {words.tone === "danger" ? null : <SyncSummary sync={detail.sync} />}
             </span>
             {words.tone === "danger" || words.detail === null ? null : <span>{words.detail}</span>}
+            {detail.copy?.asOf ? (
+              <span>{t("Data as of {when}", { when: formatAsOf(detail.copy.asOf) })}</span>
+            ) : null}
             {unread === null ? null : <span role="status">{errorMessage(unread)}</span>}
           </span>
         }
@@ -173,7 +178,11 @@ function DatasourceHeader({ detail, unread }: { detail: DatasourceDetail; unread
             <ButtonLink to="/admin/data-model/$datasourceId" params={{ datasourceId: detail.id }}>
               {t("Describe its tables")}
             </ButtonLink>
-            <SyncNowButton detail={detail} />
+            {detail.copy !== null && isFollowing(detail.sync) ? (
+              <StopSyncButton detail={detail} />
+            ) : (
+              <SyncNowButton detail={detail} />
+            )}
             <Menu
               align="end"
               trigger={<IconButton variant="quiet" label={t("More")} icon={<Ellipsis />} />}
@@ -188,8 +197,71 @@ function DatasourceHeader({ detail, unread }: { detail: DatasourceDetail; unread
           </>
         }
       />
+      {detail.copy === null ? null : <CopyRun copy={detail.copy} sync={detail.sync} />}
       <RemoveDialog detail={detail} open={removing} onOpenChange={setRemoving} />
     </>
+  );
+}
+
+/**
+ * A synced source's last sync of its copy, in one quiet line: when it
+ * ended, how long it took, what it wrote and sent, and how it ended when
+ * it did not make a new copy.
+ */
+function CopyRun({ copy, sync }: { copy: CopyState; sync: DatasourceDetail["sync"] }) {
+  const run = copy.lastRun;
+  if (copy.waitUntil !== null) {
+    return (
+      <p className="ds-copy-run" role="status">
+        {t("The service asked Novi to wait. The sync goes on at {when}.", {
+          when: formatAsOf(copy.waitUntil),
+        })}
+      </p>
+    );
+  }
+  if (run === null) return null;
+  const took = formatDuration(Date.parse(run.endedAt) - Date.parse(run.startedAt));
+  const facts = [
+    t("Last sync {when}", { when: formatRelative(run.endedAt) }),
+    t("took {duration}", { duration: took }),
+    t("{count} rows", { count: run.rows }),
+    t("{count} requests", { count: run.requests }),
+  ];
+  return (
+    <p className="ds-copy-run">
+      {facts.join(" · ")}
+      {sync.progress?.stoppedBy === "requested" && sync.lastError ? (
+        <span>{` ${sync.lastError}`}</span>
+      ) : null}
+    </p>
+  );
+}
+
+/** Stops a synced source's sync under way; what it wrote is kept for the next sync to go on from. */
+function StopSyncButton({ detail }: { detail: DatasourceDetail }) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const stop = useMutation({
+    mutationFn: () => call(datasourceRoutes.stopSync, { params: { id: detail.id } }),
+    onSuccess: async () => {
+      await invalidateDatasources(queryClient);
+    },
+    onError: (error) =>
+      toast({
+        tone: "error",
+        title: t("Novi could not stop the sync"),
+        description: error.message,
+      }),
+  });
+  const stopping = stop.isPending || detail.copy?.stopping === true;
+  return (
+    <Button
+      icon={<Square />}
+      loading={stopping}
+      onClick={() => (stopping ? undefined : stop.mutate())}
+    >
+      {stopping ? t("Stopping…") : t("Stop sync")}
+    </Button>
   );
 }
 

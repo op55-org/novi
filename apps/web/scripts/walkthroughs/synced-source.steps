@@ -1,0 +1,34 @@
+# A synced source: Azure DevOps Boards, reading a stand-in for Analytics on
+# this machine (packages/connectors/test/support/analytics-serve.ts, which
+# scripts/walkthroughs.mjs starts, giving its address as
+# NOVI_WALKTHROUGH_ADO_URL), served as an Azure DevOps Server collection.
+# The server must allow a service on this machine (NOVI_SYNC_LOOPBACK_HTTP).
+# It is added, synced, asked a question that says how old its data is, and
+# removed again, so it can run once per size and theme.
+
+# Adding it: the form, the other way of signing in, the server's address under Advanced options.
+/admin/datasources|click=role=link[name="Add a data source"]|expect=text=Azure DevOps Boards|shot=engines
+  |click=role=link[name=/Azure DevOps Boards/]|expect=role=textbox[name=/Organization/]|shot=form
+  |fill=role=textbox[name="Name" s]::Boards
+  |click=role=radio[name="Microsoft Entra service principal"]|expect=role=textbox[name=/Tenant ID/]
+  |shot=entra
+  |click=role=radio[name="Personal access token"]|expect-none=role=textbox[name=/Tenant ID/]
+  |click=role=button[name="Advanced options"]|click=role=radio[name="Azure DevOps Server"]
+  |expect=role=textbox[name=/Collection address/]|shot=advanced
+  |fill=role=textbox[name=/Collection address/]::${NOVI_WALKTHROUGH_ADO_URL}
+  |fill=css=input[type="password"]::${NOVI_WALKTHROUGH_ADO_TOKEN}
+  |click=role=button[name="Test connection"]|expect=text=Connected|shot=test-passed
+  |click=role=button[name="Connect" s]|expect=role=heading[name="Boards" s]|shot=added
+# Its first sync: the copy's age and the last sync, once it is done.
+  |expect=text=/^Data as of/|expect=text=/^Last sync/|wait=300|shot=synced
+
+# A question on it says how old its data is.
+/question/new|expect=role=option[name=/Work items/]|click=role=option[name=/Work items/]
+  |expect=css=.viz-grid|expect=text=/^Data as of/|shot=question
+
+# The list says when it last synced; then it is removed, with its copy.
+/admin/datasources|expect=role=link[name="Boards" s]|shot=list
+  |click=role=link[name="Boards" s]|expect=role=heading[name="Boards" s]
+  |click=role=button[name="More"]|click=role=menuitem[name="Remove data source"]
+  |fill=role=dialog >> role=textbox::Boards
+  |click=role=dialog >> role=button[name="Remove data source"]|expect=text=Removed|wait=300
