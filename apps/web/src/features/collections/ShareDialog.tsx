@@ -1,4 +1,4 @@
-import type { CollectionNode, DataAudience, Me, MovePreview } from "@novi/core";
+import type { CollectionNode, MovePreview } from "@novi/core";
 import { collectionRoutes } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useState } from "react";
@@ -14,11 +14,11 @@ import {
   SkeletonText,
   TextField,
 } from "../../ui/index.ts";
-import { isShared, readersSentence, seeingWords } from "./audience.ts";
+import { isShared, readersSentence } from "./audience.ts";
 import { CollectionPicker, type PickedCollection } from "./CollectionPicker.tsx";
 import { invalidateContent, withWhoCanChange } from "./dialogs.tsx";
 import { collectionName } from "./items.tsx";
-import { losesWords, type Movable, useMovePreview } from "./preview.ts";
+import { losesWords, ThereLines, useMovePreview } from "./preview.tsx";
 
 /** A question moved with a dashboard, at the revision the server's account read it at. */
 export interface MovedAlong {
@@ -181,7 +181,7 @@ export function ShareDialog({
               noneText={t("No shared collection you can add to.")}
             />
           </Field>
-          {there ? <ThereLines kind={kind} account={there} me={me} /> : null}
+          {there ? <ThereLines kind={kind} account={there} /> : null}
         </>
       );
       primary = (
@@ -275,41 +275,6 @@ export function ShareDialog({
       </div>
     </SavingDialog>
   );
-}
-
-/**
- * What the server's account says of where it would go, under the choice:
- * why it may not go there; who of those who could open it there could not
- * see its data; and that the person whose items it is in would lose it.
- * Nothing where all is well.
- */
-function ThereLines({ kind, account, me }: { kind: Movable; account: MovePreview; me: Me }) {
-  return (
-    <>
-      {account.refusal !== null ? (
-        <p className="app-share__line" role="alert">
-          {account.refusal}
-        </p>
-      ) : null}
-      {account.data !== null ? (
-        <p className="app-share__line">{dataThereWords(kind, account.data)}</p>
-      ) : null}
-      {account.owner !== null && account.owner.id !== me.user.id && !account.owner.canOpen ? (
-        <p className="app-share__line">{losesWords(account.owner)}</p>
-      ) : null}
-    </>
-  );
-}
-
-/** Who could see a thing's data where it would go, where not all who could open it there could. */
-export function dataThereWords(kind: Movable, data: DataAudience): string {
-  const groups = seeingWords(data);
-  return kind === "dashboard"
-    ? t("There, only {groups} could see the data of {count} of its cards.", {
-        groups,
-        count: data.questions,
-      })
-    : t("There, only {groups} could see its data.", { groups });
 }
 
 /** The address of a page of the app, whole, as someone else would open it. */

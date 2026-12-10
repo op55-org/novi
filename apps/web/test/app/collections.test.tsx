@@ -444,6 +444,8 @@ describe("the collection picker", () => {
     const admin = api.addPerson("Ada", { isAdmin: true });
     const bo = api.addPerson("Bo");
     const theirs = api.addThing("question", "Bo's numbers", bo.personalCollectionId);
+    // Of those who can open Finance, none may read the data it reads: only administrators.
+    api.dataSeen.set(`${theirs} ${finance}`, { groups: [], others: false, questions: 1 });
     api.signedIn = admin.id;
     const tab = openTab(api, `/collection/${bo.personalCollectionId}`);
     await user.click(await tab.page().findByRole("button", { name: "Actions for Bo's numbers" }));
@@ -452,6 +454,7 @@ describe("the collection picker", () => {
     await user.click(await within(dialog).findByRole("button", { name: /Move to/ }));
     await pickCollection(user, ["Our analytics", "Finance"]);
     expect(await within(dialog).findByText("Bo will no longer be able to open it.")).toBeTruthy();
+    expect(within(dialog).getByText("There, only administrators could see its data.")).toBeTruthy();
     // The administrator may still make the move.
     await user.click(within(dialog).getByRole("button", { name: "Move" }));
     await waitFor(() => expect(api.things.get(theirs)?.collectionId).toBe(finance));

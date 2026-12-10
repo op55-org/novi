@@ -28,7 +28,7 @@ import {
 } from "../../ui/index.ts";
 import { CollectionPicker } from "./CollectionPicker.tsx";
 import { collectionParam } from "./items.tsx";
-import { losesWords, useMovePreview } from "./preview.ts";
+import { ThereLines, useMovePreview } from "./preview.tsx";
 
 /** Marks everything that lists content as stale, after something was made, moved, renamed, or trashed. */
 export function invalidateContent(queryClient: QueryClient): Promise<void> {
@@ -517,18 +517,7 @@ export function MoveDialog({
             noneText={t("No other collection you can add to.")}
           />
         </Field>
-        {account && target !== null ? (
-          <>
-            {account.refusal !== null ? (
-              <p className="app-share__line" role="alert">
-                {account.refusal}
-              </p>
-            ) : null}
-            {account.owner !== null && !account.owner.canOpen ? (
-              <p className="app-share__line">{losesWords(account.owner)}</p>
-            ) : null}
-          </>
-        ) : null}
+        {account && target !== null ? <ThereLines kind={item.type} account={account} /> : null}
         <DialogError error={move.error ? withWhoCanChange(move.error) : null} />
         <DialogFooter>
           <Button disabled={move.busy} onClick={close}>
