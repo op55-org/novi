@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Prepares a running Novi for agents.steps: agents turned on, a token of the
-// administrator's, and two drafts an agent saved with it through the Model
-// Context Protocol endpoint, as an outside client would (a question, and a
-// new dashboard with a question of its own). Prints the drafts' ids as
-// `export NAME=value` lines.
+// administrator's, and three drafts an agent saved with it through the Model
+// Context Protocol endpoint, as an outside client would (a question, one
+// written in SQL with a variable, and a new dashboard with a question of its
+// own). Prints the drafts' ids as `export NAME=value` lines.
 //
 //   NOVI_SCREENSHOT_EMAIL=... NOVI_SCREENSHOT_PASSWORD=... \
 //     node scripts/walkthroughs/agents-prepare.mjs --base <url>
@@ -74,7 +74,9 @@ async function mcp(base, token, id, method, params) {
 /** Calls a tool; returns its structured answer, or throws its refusal. */
 async function tool(base, token, id, name, args) {
   const result = await mcp(base, token, id, "tools/call", { name, arguments: args });
-  if (result.isError) throw new Error(`${name}: ${JSON.stringify(result.structuredContent)}`);
+  if (result.isError) {
+    throw new Error(`${name}: ${JSON.stringify(result.structuredContent ?? result.content)}`);
+  }
   return result.structuredContent;
 }
 
@@ -99,7 +101,8 @@ async function main() {
   });
   const made = await api("POST", "/api/v1/me/tokens", {
     name: "Walkthrough agent",
-    scopes: ["drafts:write"],
+    // SQL is sent only by a token that may send it (data:sql, which needs data:read).
+    scopes: ["drafts:write", "data:read", "data:sql"],
   });
   const token = made.secret;
 
@@ -128,6 +131,16 @@ async function main() {
   const question = await tool(base, token, 3, "draft_question", {
     name: "Orders by status, from an agent",
     query: byStatus,
+  });
+  const written = await tool(base, token, 5, "draft_question", {
+    name: "Orders by status in SQL, from an agent",
+    query: {
+      type: "native",
+      version: 1,
+      datasourceId: sample.id,
+      text: "SELECT status, count(*) AS orders FROM orders [[WHERE status = {{status}}]] GROUP BY status",
+      tags: [{ name: "status", kind: "value", type: "text", displayName: "Order status" }],
+    },
   });
   const owned = crypto.randomUUID();
   const dashboard = await tool(base, token, 4, "draft_dashboard", {
@@ -165,6 +178,7 @@ async function main() {
     ],
   });
   console.log(`export AGENTS_DRAFT_QUESTION=${question.draft.id}`);
+  console.log(`export AGENTS_DRAFT_SQL=${written.draft.id}`);
   console.log(`export AGENTS_DRAFT_DASHBOARD=${dashboard.draft.id}`);
 }
 
