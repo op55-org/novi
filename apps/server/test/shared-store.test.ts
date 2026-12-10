@@ -344,6 +344,38 @@ describe("the shared result store", () => {
     expect(await count(on)).toBe(3);
   });
 
+  it("tidies at once when a quarter of its bound was written since, so it overshoots by about that", {
+    timeout: 60_000,
+  }, async () => {
+    cluster = await startCluster({ servers: 1, statementLimit: 5, cacheTtlSeconds: 600 });
+    const on = cluster;
+    // Results that do not compress, each about a tenth of the bound as stored.
+    const maxBytes = 400 * 1024;
+    const { store } = storeOn(on, { maxBytes });
+    const stored = async () =>
+      Number(
+        rowsOf(
+          await on.db.execute(
+            sql`select coalesce(sum(stored_bytes), 0)::int as n from stored_results`,
+          ),
+        )[0]?.n,
+      );
+    let most = 0;
+    let entry = 0;
+    // Thirty of them, well within one interval: three times the bound.
+    const until = performance.now() + TIDY_EVERY_MS;
+    for (; entry < 30; entry++) {
+      const text = noise(30 * 1024);
+      expect(await store.write(`many-${entry}`, resultOf(text), await metaOf(on))).not.toBeNull();
+      most = Math.max(most, await stored());
+    }
+    expect(performance.now()).toBeLessThan(until);
+    await store.stop();
+    // At most the bound, a quarter of it written since a tidy began, and one entry more.
+    expect(most).toBeLessThanOrEqual(maxBytes + maxBytes / 4 + maxBytes / 8);
+    expect(await stored()).toBeLessThanOrEqual(maxBytes + maxBytes / 4 + maxBytes / 8);
+  });
+
   it("keeps apart results of values bound differently, though their text is the same", {
     timeout: 60_000,
   }, async () => {

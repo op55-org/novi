@@ -45,9 +45,11 @@ import { type ClaimedWrite, ClaimLost } from "./claims.ts";
  *   the source and when its cache lifetime changes, and past `maxBytes`
  *   (as stored) the least recently used cached entries are removed; a
  *   handed-over result is exempt from the bound for the minute it is kept
- *   for its waiters. Tidying runs in the background after writes, at most
- *   once every `TIDY_EVERY_MS` per server, and never decides whether a
- *   write succeeded.
+ *   for its waiters. Tidying runs in the background after writes, once
+ *   every `TIDY_EVERY_MS` per server, or at once when the server has
+ *   written a quarter of `maxBytes` since its last, and never decides
+ *   whether a write succeeded. Between tidies the store may hold more than
+ *   `maxBytes`: what the servers wrote since, about a quarter of it each.
  * - **Versioned.** The encoding starts with its version; an entry this
  *   release cannot read, or whose seal does not open, is a miss, and is
  *   removed.
@@ -176,6 +178,8 @@ export class DatabaseResultStore implements ResultStore {
   #tidyTimer: NodeJS.Timeout | null = null;
   #tidying: Promise<void> | null = null;
   #lastTidy = Number.NEGATIVE_INFINITY;
+  /** Bytes this server stored since its last tidy began. */
+  #writtenSinceTidy = 0;
   #stopped = false;
 
   /**
@@ -333,6 +337,7 @@ export class DatabaseResultStore implements ResultStore {
         return inserted;
       });
       if (leftMs !== null) {
+        this.#writtenSinceTidy += sealed.length;
         await claim?.committed();
         written = {
           id,
@@ -408,13 +413,24 @@ export class DatabaseResultStore implements ResultStore {
     return row === undefined ? null : Number(row.left_ms);
   }
 
-  /** Tidies soon, in the background: at once if it has not for `TIDY_EVERY_MS`, else then. */
+  /**
+   * Tidies soon, in the background: at once if it has not for
+   * `TIDY_EVERY_MS` or has written a quarter of `maxBytes` since, else then.
+   */
   #scheduleTidy(): void {
-    if (this.#tidyTimer !== null || this.#tidying !== null || this.#stopped) return;
-    const wait = Math.max(0, this.#lastTidy + TIDY_EVERY_MS - performance.now());
+    if (this.#tidying !== null || this.#stopped) return;
+    const wait =
+      this.#writtenSinceTidy >= this.#maxBytes / 4
+        ? 0
+        : Math.max(0, this.#lastTidy + TIDY_EVERY_MS - performance.now());
+    if (this.#tidyTimer !== null) {
+      if (wait > 0) return;
+      clearTimeout(this.#tidyTimer);
+    }
     this.#tidyTimer = setTimeout(() => {
       this.#tidyTimer = null;
       this.#lastTidy = performance.now();
+      this.#writtenSinceTidy = 0;
       this.#tidying = tidyStoredResults(this.#db, this.#maxBytes)
         .catch((error: unknown) => {
           this.#logger.warn("Tidying the stored results failed; the next write tries again.", {
@@ -423,6 +439,8 @@ export class DatabaseResultStore implements ResultStore {
         })
         .finally(() => {
           this.#tidying = null;
+          // What was written while it ran may be due at once.
+          if (this.#writtenSinceTidy > 0) this.#scheduleTidy();
         });
     }, wait);
     this.#tidyTimer.unref();
