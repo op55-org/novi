@@ -232,7 +232,7 @@ describe("what a card's answer offers", () => {
     const card = screen.getByRole("region", { name: "Orders by status" });
     await waitFor(() => expect(card.querySelector("[data-stale]")).not.toBeNull());
     await user.click(screen.getByRole("button", { name: "Options for Orders by status" }));
-    await screen.findByRole("menuitem", { name: "Open the question" });
+    await screen.findByRole("menuitem", { name: "Open saved question" });
     expect(screen.queryByRole("menuitem", { name: "CSV" })).toBeNull();
     expect(screen.queryByRole("menuitem", { name: "JSON lines" })).toBeNull();
     expect(screen.queryByRole("menuitem", { name: "SVG" })).toBeNull();

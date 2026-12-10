@@ -9,7 +9,7 @@ import { FakeDashboardApi, openDashboard, QUESTIONS, shownOf } from "./harness.t
  * A card's "Expand": the answer on screen, with the dashboard's filters, at
  * the window's size inside the dashboard, with its table view, download,
  * picture, and drills, built from the same reading and answer as the card; closed
- * by Escape and by Back. "Open the question" goes to the question as saved.
+ * by Escape and by Back. "Open saved question" goes to the question as saved.
  */
 
 afterEach(() => {
@@ -50,8 +50,8 @@ async function expand(user: ReturnType<typeof userEvent.setup>) {
   const items = within(menu)
     .getAllByRole("menuitem")
     .map((item) => item.textContent);
-  // Expand comes first; "Open the question" stays.
-  expect(items.slice(0, 2)).toEqual(["Expand", "Open the question"]);
+  // Expand comes first; "Open saved question" stays.
+  expect(items.slice(0, 2)).toEqual(["Expand", "Open saved question"]);
   await user.click(within(menu).getByRole("menuitem", { name: "Expand" }));
   return screen.findByRole("dialog", { name: "Orders by status" });
 }
@@ -66,6 +66,8 @@ describe("expanding a card", () => {
     const dialog = await expand(user);
     // The dashboard's filter, said; the card's answer, not another run.
     expect(within(dialog).getByText("Status: Paid")).toBeDefined();
+    // What opens the question says it opens it as saved, without these filters.
+    expect(within(dialog).getByRole("button", { name: "Open saved question" })).toBeDefined();
     const runs = api.runs.length;
     expect(tab.router.state.location.search).toMatchObject({ "~expand": CARD, status: "Paid" });
     const figure = await waitFor(() => {

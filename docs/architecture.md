@@ -3330,7 +3330,7 @@ Every response carries one (`apps/server/src/http/security.ts`).
   question (or, when its reading is newer, the dashboard) again, and the
   menu fills in when it comes. The table view is the answer itself; a
   download runs the card as the server has it then, so it is offered only
-  while the answer is current; Open the question opens the question, which
+  while the answer is current; Open saved question opens the question, which
   its page reads anew. A card whose run is refused, or whose question is
   not found, has the page read the dashboard again, so a question moved
   out of the person's sight or into the trash since the page read it
