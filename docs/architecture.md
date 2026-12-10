@@ -3029,6 +3029,13 @@ and by the admin screens to explain):
   dashboard's card is the exception: the person may see the dashboard,
   so a card whose question they may not see answers `forbidden` and
   shows as unavailable.
+- A data source a person may not use, and its tables and fields, answer
+  every route and every agent's tool that names one as an id that names
+  nothing does, in status, body, and headers: access to the source is
+  decided before it is looked for. `test/agents-unseen-sources.test.ts`
+  walks every route contract and tool that takes a source's, table's, or
+  field's id (in the path, the query, or the body), so one added later is
+  held to it without being listed.
 - What a person can learn of what they may not see, known and accepted:
   the name of every group that can open a collection they can open (its
   `audience`); when something was made, from its id (a UUIDv7 holds its
