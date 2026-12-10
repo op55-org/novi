@@ -13,9 +13,9 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
-    "@aws-sdk/client-dynamodb": "3.1177.0",
-    "@aws-sdk/client-sts": "3.1177.0",
-    "@aws-sdk/credential-provider-node": "3.972.99",
+    "@aws-sdk/client-dynamodb": "catalog:",
+    "@aws-sdk/client-sts": "catalog:",
+    "@aws-sdk/credential-provider-node": "catalog:",
     "@clickhouse/client": "^1.25.0",
     "@duckdb/node-api": "2.0.1-r.1",
     "@duckdb/node-bindings": "2.0.1-r.1",

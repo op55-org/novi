@@ -164,6 +164,15 @@ settings:
 
 catalogs:
   default:
+    '@aws-sdk/client-dynamodb':
+      specifier: 3.1177.0
+      version: 3.1177.0
+    '@aws-sdk/client-sts':
+      specifier: 3.1177.0
+      version: 3.1177.0
+    '@aws-sdk/credential-provider-node':
+      specifier: 3.972.99
+      version: 3.972.99
     '@herceg/react':
       specifier: file:./vendor/herceg-react-0.1.0.tgz
       version: file:./vendor/herceg-react-0.1.0.tgz
@@ -397,13 +406,13 @@ importers:
   packages/connectors:
     dependencies:
       '@aws-sdk/client-dynamodb':
-        specifier: 3.1177.0
+        specifier: 'catalog:'
         version: 3.1177.0
       '@aws-sdk/client-sts':
-        specifier: 3.1177.0
+        specifier: 'catalog:'
         version: 3.1177.0
       '@aws-sdk/credential-provider-node':
-        specifier: 3.972.99
+        specifier: 'catalog:'
         version: 3.972.99
       '@clickhouse/client':
         specifier: ^1.25.0
