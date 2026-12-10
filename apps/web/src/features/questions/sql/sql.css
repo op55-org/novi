@@ -25,6 +25,12 @@
   color: var(--ink-2);
 }
 
+/* The source and its language, chosen beside each other as wide as their names. */
+.sql-workspace__bar .sql-workspace__choice {
+  width: auto;
+  max-width: 16rem;
+}
+
 .sql-workspace__grow {
   flex: 1 1 0;
 }
