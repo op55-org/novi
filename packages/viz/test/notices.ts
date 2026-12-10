@@ -86,6 +86,24 @@ export const NOTICES: readonly NoticeCase[] = [
     settings: {},
   },
   {
+    source: "{count} rows have a {column} that no place has and are not shown.",
+    where: "beside",
+    type: "map",
+    result: () =>
+      fixtures.makeResult(
+        [
+          { name: "city", displayName: "City", baseType: "string" },
+          { name: "lat", displayName: "Lat", baseType: "float", semanticType: "latitude" },
+          { name: "lon", displayName: "Lon", baseType: "float", semanticType: "longitude" },
+        ],
+        [
+          ["Kotor", 42.425, 18.771],
+          ["Budva", 142.291, 18.84],
+        ],
+      ),
+    settings: {},
+  },
+  {
     source: "{count} rows have no {column} and are not shown.",
     where: "beside",
     type: "line",
@@ -138,9 +156,10 @@ export const NOTICES: readonly NoticeCase[] = [
     source: "{count} rows have the same {place} as a later row; the later one is shown.",
     where: "beside",
     type: "radar",
+    // Averages, which do not add up: rows of a counted spoke are summed.
     result: () =>
       fixtures.makeResult(
-        [TEAM, COUNT],
+        [TEAM, AVERAGE],
         [
           ["A", 3],
           ["B", 10],
@@ -261,10 +280,34 @@ export const NOTICES: readonly NoticeCase[] = [
     settings: { stack: "normalized" },
   },
   {
-    source: "A logarithmic axis needs values above zero on lines; the axis is linear.",
+    source: "Bars start at zero, which a logarithmic axis cannot show; the axis is linear.",
     where: "beside",
     type: "bar",
     result: byTeam,
+    settings: { yScale: "log" },
+  },
+  {
+    source: "Areas start at zero, which a logarithmic axis cannot show; the axis is linear.",
+    where: "beside",
+    type: "area",
+    result: () =>
+      byMonth([
+        [JAN, 1],
+        [FEB, 2],
+        [MAR, 3],
+      ]),
+    settings: { yScale: "log" },
+  },
+  {
+    source: "A logarithmic axis cannot show values of zero or less; the axis is linear.",
+    where: "beside",
+    type: "line",
+    result: () =>
+      byMonth([
+        [JAN, 0],
+        [FEB, 2],
+        [MAR, 3],
+      ]),
     settings: { yScale: "log" },
   },
   {
@@ -284,11 +327,42 @@ export const NOTICES: readonly NoticeCase[] = [
     settings: { stack: "stacked", labels: true },
   },
   {
-    source: "Bars on both axes would cover each other; {column} is drawn as a line.",
+    source: "Bars on both axes would cover each other along times; {column} is drawn as a line.",
     where: "beside",
     type: "combo",
     result: () => fixtures.revenueByMonth(),
     settings: { seriesSettings: { count: { display: "bar" } } },
+  },
+  {
+    source: "Bars on both axes would cover each other along numbers; {column} is drawn as a line.",
+    where: "beside",
+    type: "combo",
+    // Counts by a year that is a number, with averages five times larger.
+    result: () =>
+      fixtures.makeResult(
+        [{ name: "year", displayName: "Year", baseType: "integer" }, COUNT, AVERAGE],
+        [
+          [2024, 3, 300],
+          [2025, 4, 410],
+          [2026, 5, 520],
+        ],
+      ),
+    settings: { seriesSettings: { average: { display: "bar", axis: "right" } } },
+  },
+  {
+    source: "{setting} could not be used as saved; it is named by its number and its value.",
+    where: "beside",
+    type: "bar",
+    result: () => fixtures.revenueAndCostByMonthAndRegion(),
+    settings: { seriesSettings: { '["sum_cost","North"]': { title: "Northern costs" } } },
+  },
+  {
+    source:
+      "{setting} could not be used as saved; with this many series, each value's color is shown.",
+    where: "beside",
+    type: "line",
+    result: () => fixtures.revenueAndOrdersByMonthAndCategory(),
+    settings: { seriesSettings: { '["count","Books"]': { color: "#2b8a3e" } } },
   },
   {
     source: "Totals are left out: some values do not add up (averages, distinct counts).",
@@ -475,6 +549,22 @@ export const NOTICES: readonly NoticeCase[] = [
     },
     settings: {},
   },
+  {
+    source:
+      "{setting} could not be used as saved; {count} bands cover no part of the dial and are not shown.",
+    where: "beside",
+    type: "gauge",
+    result: byTeam,
+    settings: { value: "count", min: 0, max: 100, bands: [{ to: 40 }, { to: 40 }] },
+  },
+  {
+    source:
+      "{setting} could not be used as saved; {count} bands' colors cannot be used, and the automatic ones are shown.",
+    where: "beside",
+    type: "gauge",
+    result: byTeam,
+    settings: { value: "count", min: 0, max: 100, bands: [{ to: 40, color: "green" }] },
+  },
   // Said in the panel only, or in place of the drawing.
   {
     source: "A saved setting could not be used.",
@@ -497,28 +587,19 @@ export const NOTICES: readonly NoticeCase[] = [
     result: byTeam,
     settings: { y: ["team"] },
   },
+  {
+    source: "{setting} and {other} cannot both be {column}.",
+    where: "instead",
+    type: "bar",
+    result: averages,
+    settings: { x: "team", series: "team" },
+  },
   // Written in the drawing itself.
   {
     source: "Several values",
     where: "drawing",
     type: "pivot",
     result: averages,
-    settings: {},
-  },
-  {
-    source: "Several values or none",
-    where: "drawing",
-    type: "pivot",
-    result: () =>
-      fixtures.makeResult(
-        [TEAM, REGION, AVERAGE],
-        [
-          ["A", "East", 1],
-          ["A", "East", 2],
-          // Alone in its row and column of the pivot, so not left out.
-          ["C", "West", null],
-        ],
-      ),
     settings: {},
   },
   {

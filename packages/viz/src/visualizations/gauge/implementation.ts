@@ -1,3 +1,4 @@
+import type { Json } from "@novi/core";
 import { type ChartConfig, type ColumnInput, gauge, table } from "herceg";
 import { passes } from "../../charts/bounds.ts";
 import { baseOptions, niceCeil, requireColumn } from "../../charts/common.ts";
@@ -9,7 +10,12 @@ import {
   withLabel,
 } from "../../charts/single.ts";
 import { isColor } from "../../colors.ts";
-import type { ChartDrawing, StoredSettings, VisualizationImplementation } from "../../contracts.ts";
+import type {
+  ChartDrawing,
+  SettingIssue,
+  StoredSettings,
+  VisualizationImplementation,
+} from "../../contracts.ts";
 import { beyondFirst, IssueList } from "../../issues.ts";
 import { SettingsReader, titleSection } from "../../settings.ts";
 import { statsOf } from "../../stats.ts";
@@ -19,8 +25,17 @@ import { spanOf } from "../../variations.ts";
 export interface GaugeSettings extends SingleSettings {
   min: number;
   max: number;
-  /** Bands of the dial by their upper ends; none draws the column's thresholds, if any. */
-  bands: { to: number; color?: string }[];
+  /**
+   * Bands of the dial by their upper ends, in order; none draws the
+   * column's thresholds, if any. A band covers from the end of the band
+   * below it (the dial's start for the first) to its own end.
+   */
+  bands: Band[];
+}
+
+interface Band {
+  to: number;
+  color?: string;
 }
 
 export const implementation: VisualizationImplementation<GaugeSettings> = {
@@ -40,7 +55,7 @@ export const implementation: VisualizationImplementation<GaugeSettings> = {
   },
 
   resolve(columns, stats, stored) {
-    const reader = new SettingsReader(columns, stored);
+    const reader = new SettingsReader(columns, stored, implementation.panel);
     const single = readSingle(reader, columns);
     const extent = single.value === null ? null : statsOf(stats, single.value);
     const low = typeof extent?.min === "number" ? extent.min : 0;
@@ -54,23 +69,7 @@ export const implementation: VisualizationImplementation<GaugeSettings> = {
       });
       max = niceCeil(Math.max(high, min + 1) * 1.2);
     }
-    const bands: GaugeSettings["bands"] = [];
-    const storedBands = stored.bands;
-    if (Array.isArray(storedBands)) {
-      let previous = min;
-      for (const band of storedBands) {
-        if (band === null || typeof band !== "object" || Array.isArray(band)) continue;
-        const to = band.to;
-        if (typeof to !== "number" || !Number.isFinite(to) || to <= previous) continue;
-        bands.push(
-          isColor(band.color)
-            ? { to: Math.min(to, max), color: band.color }
-            : { to: Math.min(to, max) },
-        );
-        previous = to;
-        if (to >= max) break;
-      }
-    }
+    const bands = readBands(stored.bands, min, max, reader.issues);
     return { settings: { ...single, min, max, bands }, issues: reader.issues };
   },
 
@@ -129,3 +128,73 @@ export const implementation: VisualizationImplementation<GaugeSettings> = {
     };
   },
 };
+
+/**
+ * The bands a dial draws, from those stored. Each band is known by its
+ * end, so bands stored out of order are put in order: that changes
+ * nothing a band covers. A band reaching past the dial's end is drawn to
+ * it. What cannot be drawn as stored is said in `issues`: bands that cover
+ * no part of the dial (with no end, ending at or below its start or where
+ * another ends, or starting past its end), and colors that cannot be used,
+ * whose bands take their automatic colors.
+ */
+function readBands(
+  stored: Json | undefined,
+  min: number,
+  max: number,
+  issues: SettingIssue[],
+): Band[] {
+  if (stored === undefined || stored === null) return [];
+  if (!Array.isArray(stored)) {
+    issues.push({
+      key: "bands",
+      reason: "invalid",
+      message: "A saved setting could not be used.",
+      shown: [],
+    });
+    return [];
+  }
+  let unused = 0;
+  let uncolored = 0;
+  const ends: { to: number; color: Json | undefined }[] = [];
+  for (const band of stored) {
+    const to =
+      band !== null && typeof band === "object" && !Array.isArray(band) ? band.to : undefined;
+    if (typeof to !== "number" || !Number.isFinite(to)) unused++;
+    else ends.push({ to, color: (band as Readonly<Record<string, Json>>).color });
+  }
+  ends.sort((a, b) => a.to - b.to);
+  const bands: Band[] = [];
+  let previous = min;
+  for (const { to, color } of ends) {
+    if (to <= previous || previous >= max) {
+      unused++;
+      continue;
+    }
+    const usable = color === undefined || color === null || isColor(color);
+    if (!usable) uncolored++;
+    bands.push(
+      usable && typeof color === "string"
+        ? { to: Math.min(to, max), color }
+        : { to: Math.min(to, max) },
+    );
+    previous = to;
+  }
+  if (unused > 0) {
+    issues.push({
+      key: "bands",
+      message:
+        "{setting} could not be used as saved; {count} bands cover no part of the dial and are not shown.",
+      values: { count: unused },
+    });
+  }
+  if (uncolored > 0) {
+    issues.push({
+      key: "bands",
+      message:
+        "{setting} could not be used as saved; {count} bands' colors cannot be used, and the automatic ones are shown.",
+      values: { count: uncolored },
+    });
+  }
+  return bands;
+}
