@@ -2,6 +2,7 @@ import type { Connection, Driver } from "@novi/connectors";
 import {
   type DatasourceDetail,
   type DatasourceSummary,
+  DEFAULT_COPY_LIMIT_GB,
   type Engine,
   type EngineLanguage,
   type FormValue,
@@ -27,7 +28,7 @@ import type { Actor, Services } from "../services.ts";
 import { datasourceSecret } from "./connections.ts";
 import { checkFormValue, secretControlKeys, splitSecrets } from "./forms.ts";
 import { queueSync, syncKey } from "./sync.ts";
-import { copyState, DEFAULT_COPY_LIMIT_GB, startCopyOver, stopCopySync } from "./synced.ts";
+import { copyState, startCopyOver, stopCopySync } from "./synced.ts";
 
 /**
  * Data sources: adding, changing, and removing them (administrators), and

@@ -323,6 +323,11 @@ export const datasourceDetailSchema = datasourceSummarySchema.extend({
 });
 export type DatasourceDetail = z.infer<typeof datasourceDetailSchema>;
 
+/** The largest a synced source's copy may grow while a sync writes it, in gigabytes, unless its administrator sets another. */
+export const DEFAULT_COPY_LIMIT_GB = 20;
+/** The fewest and most gigabytes an administrator may set a copy's largest size to. */
+export const COPY_LIMIT_GB_RANGE = { min: 1, max: 100_000 } as const;
+
 /** The largest a synced source's copy may grow, in gigabytes. */
 const copyLimitSchema = z
   .number()

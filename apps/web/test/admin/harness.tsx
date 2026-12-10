@@ -1,5 +1,6 @@
 import {
   type DatasourceDetail,
+  DEFAULT_COPY_LIMIT_GB,
   datasourceRoutes,
   type Engine,
   FIELD_EDITS,
@@ -120,6 +121,8 @@ export class FakeNovi {
   engines: Engine[] = ENGINES;
   /** The folders file sources may open files from, as the server's operator set them. */
   fileRoots: string[] = ["/data/files", "/mnt/shared"];
+  /** The places on the server's machine its operator opened to synced sources (`NOVI_SYNC_LOOPBACK_HTTP`). */
+  syncLoopback: string[] = [];
   sources = new Map<string, DatasourceDetail>();
   tables = new Map<string, TableMetadata[]>();
   /** What sync found, by table or field id, for putting values back. */
@@ -175,7 +178,9 @@ export class FakeNovi {
     if (route === "GET /api/v1/me") return ok(me(this.isAdmin));
     const adminOnly = () => refuse(403, "forbidden", "Only administrators can do this.");
     if (route === "GET /api/v1/engines")
-      return this.isAdmin ? ok({ engines: this.engines, fileRoots: this.fileRoots }) : adminOnly();
+      return this.isAdmin
+        ? ok({ engines: this.engines, fileRoots: this.fileRoots, syncLoopback: this.syncLoopback })
+        : adminOnly();
     if (route === "GET /api/v1/datasources") {
       return ok({
         datasources: [...this.sources.values()].map((detail) => summary(detail, this.isAdmin)),
@@ -214,6 +219,27 @@ export class FakeNovi {
         ];
         this.sources.set(detail.id, { ...detail, copy: { ...detail.copy, stopping: true } });
       }
+      return ok({ ok: true });
+    }
+    // Starting a copy over: only a source Novi copies has one, whatever state it is in.
+    const startingOver = /^\/api\/v1\/datasources\/([^/]+)\/copy\/start-over$/.exec(path);
+    if (method === "POST" && startingOver?.[1]) {
+      const detail = this.sources.get(startingOver[1]);
+      if (!detail) return refuse(404, "not-found", "There is no such data source.");
+      if (!this.isAdmin) return adminOnly();
+      if (detail.copy === null) {
+        return refuse(
+          400,
+          "unsupported",
+          "Only a data source Novi copies has a copy to start over.",
+        );
+      }
+      this.syncSteps = ["running", "ok"];
+      this.sources.set(detail.id, {
+        ...detail,
+        sync: { ...detail.sync, status: "pending", lastError: null, progress: null },
+        copy: { ...detail.copy, asOf: null, bytes: null, stopping: false, waitUntil: null },
+      });
       return ok({ ok: true });
     }
     const source = /^\/api\/v1\/datasources\/([^/]+)(\/[a-z]+)?$/.exec(path);
@@ -298,6 +324,11 @@ export class FakeNovi {
       statementLimit: typeof body.statementLimit === "number" ? body.statementLimit : null,
       defaultStatementLimit: 16,
       cacheTtlSeconds: typeof body.cacheTtlSeconds === "number" ? body.cacheTtlSeconds : null,
+      copyLimitGb: engine.synced
+        ? typeof body.copyLimitGb === "number"
+          ? body.copyLimitGb
+          : DEFAULT_COPY_LIMIT_GB
+        : null,
       copy: engine.synced
         ? { asOf: null, bytes: null, lastRun: null, stopping: false, waitUntil: null }
         : null,
@@ -410,6 +441,14 @@ export class FakeNovi {
         );
       }
     }
+    if (body.copyLimitGb !== undefined && body.copyLimitGb !== null && !engine.synced) {
+      return refuse(
+        400,
+        "invalid-request",
+        "Only a data source Novi copies has a copy to limit; a database is read where it is.",
+        { field: "copyLimitGb" },
+      );
+    }
     const schemasChanged =
       body.schemas !== undefined && JSON.stringify(body.schemas) !== JSON.stringify(detail.schemas);
     if (schemasChanged && body.schemas !== null && !engine.capabilities.schemas) {
@@ -445,6 +484,9 @@ export class FakeNovi {
         : {}),
       ...(body.cacheTtlSeconds !== undefined
         ? { cacheTtlSeconds: body.cacheTtlSeconds as number | null }
+        : {}),
+      ...(body.copyLimitGb !== undefined
+        ? { copyLimitGb: (body.copyLimitGb as number | null) ?? DEFAULT_COPY_LIMIT_GB }
         : {}),
       settings: stored,
       secrets,
@@ -540,6 +582,7 @@ const DATASOURCE_PROPERTIES = [
   "schemas",
   "statementLimit",
   "cacheTtlSeconds",
+  "copyLimitGb",
 ] as const;
 
 function summary(detail: DatasourceDetail, isAdmin: boolean) {
@@ -555,6 +598,7 @@ function summary(detail: DatasourceDetail, isAdmin: boolean) {
     statementLimit,
     defaultStatementLimit,
     cacheTtlSeconds,
+    copyLimitGb,
     createdAt,
     updatedAt,
     tableCount,
@@ -589,6 +633,7 @@ export function savedSource(
     statementLimit: null,
     defaultStatementLimit: 16,
     cacheTtlSeconds: null,
+    copyLimitGb: engine.synced ? DEFAULT_COPY_LIMIT_GB : null,
     copy: null,
     capabilities: engine.capabilities,
     createdAt: NOW,

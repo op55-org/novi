@@ -14,6 +14,7 @@ import {
 } from "@novi/connectors";
 import {
   type CopyState,
+  DEFAULT_COPY_LIMIT_GB,
   type FormValue,
   isNoviError,
   type Json,
@@ -95,9 +96,6 @@ export const COPY_PASS_MS = 10 * 60_000;
 
 /** How often a pass writes where it has got and looks whether it was asked to stop. */
 const PROGRESS_EVERY_MS = 1_000;
-
-/** The largest a source's copy may grow while a sync writes it, unless its administrator sets another. */
-export const DEFAULT_COPY_LIMIT_GB = 20;
 
 /**
  * The disk a sync writes to is nearly full when less than this is free, or
