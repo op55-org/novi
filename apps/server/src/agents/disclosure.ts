@@ -115,3 +115,65 @@ function walk(schema: z.ZodType, value: unknown, path: string, paths: string[]):
 }
 
 const join = (path: string, key: string) => (path === "" ? key : `${path}.${key}`);
+
+/**
+ * What keeps the rule from deciding a tool's answer: each field that can
+ * hold text and is not marked with what it holds, and each field marked to
+ * hold content that cannot be left out (is not nullable). Empty for an
+ * output schema the rule can decide; the registry refuses a tool otherwise.
+ */
+export function unclassified(schema: z.ZodType): string[] {
+  const found: string[] = [];
+  walkSchema(schema, "", found, 0);
+  return found;
+}
+
+function walkSchema(schema: z.ZodType, path: string, found: string[], depth: number): void {
+  if (depth > 40) return;
+  const mark = markOf(schema);
+  if (mark === "content") {
+    if (!schema.safeParse(null).success) found.push(`${path}: holds content, but is not nullable`);
+    return;
+  }
+  if (mark !== undefined) return;
+  const inner = innerOf(schema);
+  if (inner) {
+    walkSchema(inner, path, found, depth + 1);
+    return;
+  }
+  const def = schema._zod.def as {
+    type: string;
+    shape?: Record<string, z.ZodType>;
+    element?: z.ZodType;
+    options?: readonly z.ZodType[];
+  };
+  switch (def.type) {
+    case "object":
+      for (const [key, field] of Object.entries(def.shape ?? {})) {
+        walkSchema(field, join(path, key), found, depth + 1);
+      }
+      return;
+    case "array":
+      if (def.element) walkSchema(def.element, `${path}[]`, found, depth + 1);
+      return;
+    case "union":
+      for (const option of def.options ?? []) walkSchema(option, path, found, depth + 1);
+      return;
+    case "string":
+    case "unknown":
+    case "any":
+    case "record":
+    case "map":
+    case "lazy":
+    case "custom":
+    case "tuple":
+    case "intersection":
+    case "set":
+    case "template_literal":
+      found.push(`${path}: can hold text, and says nothing of what it holds (${def.type})`);
+      return;
+    default:
+      // Numbers, booleans, enums, literals, null: they hold no one's words.
+      return;
+  }
+}

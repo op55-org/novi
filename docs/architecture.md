@@ -3009,9 +3009,10 @@ Off by default; when turned on, names and structure only.
 Every field of every tool's answer is marked, in its contract
 (`core/src/agent-tools.ts`), with what it holds, and one function
 (`agents/disclosure.ts`) applies the rule to every answer after its tool
-made it; a tool answers in full and never decides this itself. A test
-walks every tool's output schema and fails on a field that can hold text
-and is not marked.
+made it; a tool answers in full and never decides this itself. The
+registry refuses to register a tool whose output has a field that can hold
+text and is not marked, or content that cannot be left out (is not
+nullable).
 
 | Holds | Such as | Names and structure |
 | --- | --- | --- |

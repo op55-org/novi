@@ -40,8 +40,8 @@ import { baseTypeSchema, jsonSchema, semanticTypeSchema } from "./types.ts";
  * | `own` | Novi's own words: notes, links into the app, cursors | Kept |
  *
  * Every field that can hold text is marked with what it holds (`holds`);
- * a test walks every tool's output schema and fails on one that is not, so
- * a new tool cannot give out by leaving a field unmarked.
+ * the server's tool registry refuses a tool with one that is not, so a new
+ * tool cannot give out by leaving a field unmarked.
  */
 export const TOOL_FIELD_KINDS = ["name", "structure", "query", "content", "rows", "own"] as const;
 export type ToolFieldKind = (typeof TOOL_FIELD_KINDS)[number];

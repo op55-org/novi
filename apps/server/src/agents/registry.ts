@@ -16,7 +16,7 @@ import { inOwnWords, isInOwnWords } from "../pipeline/words.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, RequestInfo, Services } from "../services.ts";
 import { BudgetSpent, firstRefusal, NO_USAGE, takeCall, type Usage } from "./budgets.ts";
-import { type Withheld, withhold } from "./disclosure.ts";
+import { unclassified, type Withheld, withhold } from "./disclosure.ts";
 
 /**
  * The tools agents call, as a registry: an instance passed in `Services`,
@@ -129,6 +129,13 @@ export function createToolRegistry(tools: readonly AnyTool[] = []): ToolRegistry
         throw new Error(`A tool's name is lower-case words joined by underscores: "${tool.name}".`);
       }
       if (byName.has(tool.name)) throw new Error(`There is a tool named "${tool.name}" already.`);
+      // A field nobody marked would be given out where results hold names and structure alone.
+      const unmarked = unclassified(tool.output);
+      if (unmarked.length > 0) {
+        throw new Error(
+          `The answer of the tool "${tool.name}" has fields the rule of what results hold cannot decide (mark each with \`holds\`): ${unmarked.join("; ")}.`,
+        );
+      }
       byName.set(tool.name, tool);
     },
     get: (name) => byName.get(name),
