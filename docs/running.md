@@ -975,7 +975,7 @@ how it is decided.
 | Setting | Means |
 | --- | --- |
 | Agents may connect | Off: `/mcp` answers as a path that does not exist, and no one can make tokens. Tokens already made are kept and work again when it is on. |
-| What agents may read | **Names and structure**: names, types, keys, and the shape of questions and dashboards; no rows, sample values, stored SQL, or descriptions. **Rows too**: query results as well, within the rows per answer and the budgets. What an agent reads leaves Novi. |
+| What agents may read | **Names and structure**: names, types, keys, and the shape of questions and dashboards; no rows, sample values, stored SQL, values questions filter by, text people wrote on dashboards, or descriptions. **Rows too**: query results as well, within the rows per answer and the budgets. What an agent reads leaves Novi. |
 | Rows per answer | The most rows one answer holds (100 by default, at most 2,000). |
 | Each token, per day; each person, per day | Tool calls, queries, rows, and data returned or kept in drafts. A person's budget counts all their tokens together, on every server. |
 | Requests a minute | Each token's (300 by default) and each person's (600): whatever an agent sends counts, before anything else is done for it. Past either, it is told to wait. |

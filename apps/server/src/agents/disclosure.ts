@@ -6,7 +6,8 @@ import type { z } from "zod";
  * decided here for every tool, by what each field of its output schema is
  * marked to hold (`holds` in `@novi/core`'s `agent-tools.ts`, which has the
  * rule): a field that holds `content` is null, a query written by hand is
- * null, and everything else is as the tool answered. Tools answer in full;
+ * null, a built query keeps its shape with its values null, and everything
+ * else is as the tool answered. Tools answer in full;
  * `callTool` passes every answer through `withhold` where results hold
  * metadata alone, before the answer is checked against its schema.
  */
@@ -52,6 +53,28 @@ const writtenByHand = (value: unknown): boolean =>
   typeof value === "object" && value !== null && (value as { type?: unknown }).type === "native";
 
 /**
+ * A built query document with the value of every literal it holds made
+ * null (what its filters compare with, the constants of its expressions),
+ * and whether any was there to leave out. Its shape, its columns, and the
+ * functions it calls are kept: they are names and structure.
+ */
+function withoutValues(value: unknown): { value: unknown; left: boolean } {
+  let left = false;
+  const strip = (node: unknown): unknown => {
+    if (Array.isArray(node)) return node.map(strip);
+    if (typeof node !== "object" || node === null) return node;
+    const record = node as Record<string, unknown>;
+    if (record.type === "literal" && "value" in record) {
+      if (record.value !== null) left = true;
+      return { ...record, value: null };
+    }
+    return Object.fromEntries(Object.entries(record).map(([key, each]) => [key, strip(each)]));
+  };
+  const stripped = strip(value);
+  return { value: stripped, left };
+}
+
+/**
  * `value`, an answer of `schema`, as results of names and structure alone
  * may hold it. Throws for a field that holds rows: no tool that answers
  * with rows is offered where results hold metadata alone.
@@ -69,9 +92,15 @@ function walk(schema: z.ZodType, value: unknown, path: string, paths: string[]):
     return value === undefined ? undefined : null;
   }
   if (mark === "query") {
-    if (!writtenByHand(value)) return value;
-    paths.push(path);
-    return null;
+    if (writtenByHand(value)) {
+      paths.push(path);
+      return null;
+    }
+    // Words about a query (its sentence, its problems) are of one the agent sent: kept.
+    if (typeof value !== "object" || value === null) return value;
+    const shown = withoutValues(value);
+    if (shown.left) paths.push(`${path}'s values`);
+    return shown.value;
   }
   if (mark === "rows") {
     throw new Error(`A tool answered with rows where results hold metadata alone (${path}).`);

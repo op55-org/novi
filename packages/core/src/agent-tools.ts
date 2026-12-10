@@ -34,8 +34,8 @@ import { baseTypeSchema, jsonSchema, semanticTypeSchema } from "./types.ts";
  * | --- | --- | --- |
  * | `name` | A name of a thing: a question's, a dashboard's, a collection's, a table's, a field's, a card's title, a heading, a tab's, a filter's | Kept |
  * | `structure` | Ids, kinds, types, keys, positions, the engine and what it takes | Kept |
- * | `query` | A query document, or what is said of one (its sentence, its problems) | Kept, but a query written by hand (SQL), which is left out |
- * | `content` | What a person wrote beyond names (descriptions, a text card's text, a link's address and text), and what is learnt from all of a table's rows (profiles) | Left out: null |
+ * | `query` | A query document, or what is said of one the agent sent (its sentence, its problems) | A built query is kept with the value of every literal null (what its filters compare with); a query written by hand (SQL) is null |
+ * | `content` | What a person wrote beyond names (descriptions, a text card's text, a link's address and text), what is learnt from all of a table's rows (profiles), and a saved question's sentence, which says its values | Left out: null |
  * | `rows` | Rows of data | Never asked: a tool whose results hold rows is offered only where they may |
  * | `own` | Novi's own words: notes, links into the app, cursors | Kept |
  *
@@ -182,8 +182,9 @@ export const readQuestionOutput = z.strictObject({
         visualization: holds("structure", z.string()),
         columns: z.array(toolColumnSchema),
         revision: z.number().int().min(1),
+        /** Content: it says the values the query compares with. */
         sentence: holds(
-          "query",
+          "content",
           z.string().nullable().describe("What it asks, in the product's words."),
         ),
       }),
