@@ -6,6 +6,7 @@ import {
   type ReactNode,
   type RefObject,
   useCallback,
+  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
@@ -26,6 +27,7 @@ import {
 import type {
   HeaderSort,
   VisualizationClickEvent,
+  VisualizationPicture,
   VisualizationRendered,
   VisualizationRun,
 } from "./contracts.ts";
@@ -76,6 +78,13 @@ export interface VisualizationProps {
   emptyDescription?: ReactNode;
   /** The drawing is on screen: each frame Herceg draws, and each tile drawn. */
   onRender?: (rendered: VisualizationRendered) => void;
+  /**
+   * The drawing on screen as a picture to save, each time it changes, or
+   * null while what is shown is not one (a table, a state, a drawing being
+   * made): the page offers it beside the rows. The picture is named by
+   * `label`.
+   */
+  onPicture?: (picture: VisualizationPicture | null) => void;
   className?: string;
 }
 
@@ -106,6 +115,7 @@ export const Visualization = memo(function Visualization({
   headerSort,
   emptyDescription,
   onRender,
+  onPicture,
   className,
 }: VisualizationProps) {
   const registry = useVisualizationRegistry();
@@ -177,6 +187,37 @@ export const Visualization = memo(function Visualization({
       latestOnRender.current?.({ type: drawnType, kind: drawnKind });
     }
   }, [drawnKind, drawnType]);
+
+  // The drawing on screen as a picture: made again only when what is drawn changes, not its size.
+  const pictured =
+    outcome?.status === "drawn" &&
+    module.status === "ready" &&
+    module.value.drawsAsPicture(outcome.drawn.drawing);
+  const picture = useMemo((): VisualizationPicture | null => {
+    if (!pictured || state.kind !== "draw") return null;
+    if (module.status !== "ready" || implementation.status !== "ready") return null;
+    const drawing = {
+      implementation: implementation.value,
+      type: state.type,
+      result: state.result,
+      settings: drawnSettings,
+      stats: state.stats,
+      name: label ?? "",
+    };
+    const { savePicture } = module.value;
+    return { save: (format) => savePicture(drawing, format) };
+  }, [pictured, state, module, implementation, drawnSettings, label]);
+  const latestOnPicture = useRef(onPicture);
+  latestOnPicture.current = onPicture;
+  useEffect(() => {
+    latestOnPicture.current?.(picture);
+  }, [picture]);
+  useEffect(
+    () => () => {
+      latestOnPicture.current?.(null);
+    },
+    [],
+  );
 
   // Too small a box for a failure's full state: its title and Retry on a line, why on demand.
   const small = size !== null && (size.height < SMALL.height || size.width < SMALL.width);

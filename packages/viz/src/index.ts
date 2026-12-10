@@ -205,6 +205,7 @@ export {
   PALETTE_SIZE,
   paletteColor,
   SERIES_PALETTE,
+  STATIC_FONT,
   staticTheme,
   themeFor,
 } from "./theme.ts";

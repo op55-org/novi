@@ -9,8 +9,10 @@
 export type {
   ColumnSort,
   HeaderSort,
+  PictureFormat,
   ScreenRect,
   VisualizationClickEvent,
+  VisualizationPicture,
   VisualizationRendered,
   VisualizationRun,
 } from "./contracts.ts";
