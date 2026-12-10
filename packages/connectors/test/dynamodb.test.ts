@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FormValue } from "@novi/core";
@@ -211,6 +212,25 @@ describe("Amazon DynamoDB", { timeout: 120_000 }, () => {
 
   it("splits a table into one for each kind of item, each with only its own columns", async () => {
     standIn.define("AppData", {
+  it("leaves no byte of a deleted item in the next copy's file, which begins empty", async () => {
+    const marker = `DELETED-${randomBytes(24).toString("hex")}`;
+    const filler = Array.from({ length: 500 }, (_, index) =>
+      item({ customer: `p${index}`, order_no: index, note: randomBytes(12).toString("hex") }),
+    );
+    standIn.put("orders", ...filler, item({ customer: "erase", order_no: 0, note: marker }));
+    const harness = harnessFor();
+    await harness.pass();
+    const holds = () => readFileSync(harness.published?.file ?? "").includes(Buffer.from(marker));
+    expect(holds()).toBe(true);
+
+    standIn.remove("orders", wire("erase"), wire(0));
+    await harness.pass();
+    expect(await harness.query(`SELECT count(*) FROM orders WHERE customer = 'erase'`)).toEqual([
+      [0n],
+    ]);
+    expect(holds()).toBe(false);
+  });
+
       partition: { name: "PK", type: "S" },
       sort: { name: "SK", type: "S" },
     });

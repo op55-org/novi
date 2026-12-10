@@ -851,8 +851,10 @@ organization's time zone.
 **What a sync reads.** The first reads everything; later ones read what
 Analytics changed since, from five minutes before the last change
 copied, and the IDs of every work item still there: an item deleted, or
-moved to a project not copied, is gone from the copy, with its revisions
-and links. Once a week each table is read in full again. Analytics takes
+moved to a project not copied, is gone from every table of the copy at
+the next sync, with its revisions and links, and from the copy's file
+by the one after (a sync builds on the copy before, whose freed blocks
+it keeps for one more). Once a week each table is read in full again. Analytics takes
 in changes within a few minutes, so a copy is that much behind the
 service at least. When Azure DevOps asks Novi to wait, it waits; a long
 wait stops the sync, and the next starts when the wait is over (at most
@@ -1012,11 +1014,19 @@ they hold, and `AppData without type` for items without one. A table
 splits into at most 100; a sync that would make more stops, saying so.
 It cannot be split by its key. A column takes the type the whole table
 gives it: an attribute that is a number in one kind of item and text in
-another is text in both.
+another is text in both. Items are split by the value as text, so the
+number `1` and the text `"1"` are in one table. A value that is empty or
+only spaces is shown as `(blank)`, a long one cut to 60 characters, and
+two that would read alike (`orders` and `Orders`, or an item whose type is
+the text `without type`) are numbered: `AppData orders (2)`. Each table
+keeps its name from one sync to the next by its value, and every item
+read is in one of them: a sync that would leave one out stops, keeping
+the copy before.
 
 **What a sync reads.** Every sync reads each table whole, by a parallel
 `Scan` (up to 8 segments, for a large table), and replaces the table's
-copy when the read ends: an item deleted is gone. A scan is not a
+copy when the read ends: an item deleted is gone from the copy, and from
+its file, at the next sync, whose copy begins empty. A scan is not a
 snapshot: an item changed while it runs may be read before or after the
 change. Reads are eventually consistent, half the cost of strongly
 consistent ones.
@@ -1049,13 +1059,14 @@ metadata service, and only with the server's own role.
 
 **Memory.** A sync holds at most a page of each segment (DynamoDB's
 pages are at most 1 MB), and its copy's writer uses at most 64 MB, more
-for a table of many attributes. Against the stand-in, a sync of a table
+for a table of many attributes: an item bringing 2,000 new attributes
+at once costs the server about 250 MB more, for a second. Against the stand-in, a sync of a table
 of a million small items (20 MB) and one of 50,000 items of 100
 attributes in four shapes (58 MB, 296 columns) took 14 seconds with
 Node's heap held to 96 MB, and the server held 226 MB more than before.
 
 **Its limits.** A table of more than 2,000 attributes is refused, naming
-it; so is a page of more items than Novi asked for, or of more than
+it, before any of them is added; so is a page of more items than Novi asked for, or of more than
 16 MB, and a scan that leads back to where it was. Copies are kept, and
 held to the disk, as Azure DevOps Boards' are.
 
