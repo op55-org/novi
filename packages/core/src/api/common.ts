@@ -106,15 +106,15 @@ export const attributeValueSchema = z.union([
 ]);
 export type AttributeValue = z.infer<typeof attributeValueSchema>;
 
+/** The name of a user attribute: what a row policy and a sign-in provider's mapping write it as. */
+export const attributeNameSchema = z
+  .string()
+  .min(1)
+  .max(128)
+  .regex(/^[A-Za-z_][A-Za-z0-9_.-]*$/, "Attribute names are letters, digits, _, . and -.");
+
 export const userAttributesSchema = z
-  .record(
-    z
-      .string()
-      .min(1)
-      .max(128)
-      .regex(/^[A-Za-z_][A-Za-z0-9_.-]*$/, "Attribute names are letters, digits, _, . and -."),
-    attributeValueSchema,
-  )
+  .record(attributeNameSchema, attributeValueSchema)
   .refine((attributes) => Object.keys(attributes).length <= 100, {
     message: "A person can have at most 100 attributes.",
   });

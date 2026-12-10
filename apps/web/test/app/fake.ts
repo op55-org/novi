@@ -1,4 +1,5 @@
 import {
+  authRoutes,
   type Collection,
   type CollectionNode,
   type ContentActions,
@@ -9,6 +10,7 @@ import {
   nameSortKey,
   type Question,
   ROOT_COLLECTION_ID,
+  safeReturnPath,
 } from "@novi/core";
 import { type Answer, type Call, ok, partOf, refuse, Wire } from "../wire.ts";
 
@@ -19,7 +21,11 @@ import { type Answer, type Call, ok, partOf, refuse, Wire } from "../wire.ts";
  * changed by the nearest grant on its path; personal collections are their
  * owner's; moving and trashing a collection needs `edit` on it and on the
  * collection it is in; the root and personal collections stay in place.
- * Every answer passes the real contracts (the client checks each one).
+ * Sign-in through a provider starts only at one that is on, keeps where to
+ * return only when it is a path of this site, and is limited per address;
+ * while single sign-on is required, the password form is not offered and
+ * password sign-in is refused. Every answer passes the real contracts (the
+ * client checks each one).
  */
 
 const NOW = "2026-12-05T10:00:00.000Z";
@@ -96,6 +102,16 @@ export class FakeBrowserNovi {
   signedIn: string | null = null;
   /** What each person opened, newest first. */
   recents = new Map<string, string[]>();
+  /** The sign-in providers, by name. */
+  providers: { id: string; name: string; enabled: boolean }[] = [];
+  /** Whether single sign-on is required: the sign-in page offers providers only. */
+  ssoRequired = false;
+  /** Sign-ins begun through a provider, oldest first: whose, and where they return to. */
+  starts: { providerId: string; returnTo: string }[] = [];
+  /** How many more starts this address may make before it is refused for a while. */
+  startsLeft = Number.POSITIVE_INFINITY;
+  /** How each person signs in, where it is not their password alone. */
+  signInWays = new Map<string, Me["signIn"]>();
   readonly wire = new Wire((call) => this.answer(call));
   readonly fetch = this.wire.fetch;
 
@@ -286,6 +302,12 @@ export class FakeBrowserNovi {
         manageSettings: person.isAdmin,
       },
       sessionExpiresAt: "2026-12-12T10:00:00.000Z",
+      signIn: this.signInWays.get(person.id) ?? {
+        canChangePassword: true,
+        password: true,
+        providers: [],
+        sessionProvider: null,
+      },
     };
   }
 
@@ -415,6 +437,18 @@ export class FakeBrowserNovi {
       : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
   }
 
+  /**
+   * The provider signed `person` in, as the server's callback does: the
+   * browser's session is theirs, and it is sent to where the last start
+   * said to return.
+   */
+  providerSignedIn(person: Person): string {
+    const start = this.starts.at(-1);
+    if (!start) throw new Error("No sign-in through a provider was begun");
+    this.signedIn = person.id;
+    return start.returnTo;
+  }
+
   private answer({ method, path, query, body = {} }: Call): Answer {
     const route = `${method} ${path}`;
     if (route === "GET /api/v1/auth/status") {
@@ -422,10 +456,54 @@ export class FakeBrowserNovi {
         setupRequired: false,
         signedIn: this.signedIn !== null,
         siteName: "Novi",
-        methods: [{ id: "password", name: "Password", shape: "credentials" }],
+        methods: [
+          ...(this.ssoRequired
+            ? []
+            : [{ id: "password", name: "Password", shape: "credentials" as const }]),
+          ...this.providers
+            .filter((provider) => provider.enabled)
+            .map((provider) => ({
+              id: provider.id,
+              name: provider.name,
+              shape: "redirect" as const,
+            })),
+        ],
+      });
+    }
+    const start = /^\/api\/v1\/auth\/providers\/([^/]+)\/start$/.exec(path);
+    if (method === "POST" && start) {
+      const parsed = authRoutes.startProvider.body?.safeParse(body);
+      if (!parsed?.success) return refuse(400, "invalid-request", "That request is not valid.");
+      if (this.startsLeft <= 0) {
+        return refuse(429, "rate-limited", "Too many attempts to sign in. Try again later.", {
+          retryAfterSeconds: 600,
+        });
+      }
+      this.startsLeft--;
+      const provider = this.providers.find((each) => each.id === start[1] && each.enabled);
+      if (!provider) {
+        return refuse(
+          404,
+          "not-found",
+          "This way of signing in is not available. Reload the page to see the ways there are.",
+        );
+      }
+      this.starts.push({
+        providerId: provider.id,
+        returnTo: safeReturnPath(parsed.data.next) ?? "/",
+      });
+      return ok({
+        redirectUrl: `https://login.example.com/authorize?client_id=novi&state=s${this.starts.length}`,
       });
     }
     if (route === "POST /api/v1/auth/sign-in") {
+      if (this.ssoRequired) {
+        return refuse(
+          403,
+          "forbidden",
+          "Single sign-on is required here: sign in through your organization's provider instead.",
+        );
+      }
       const person = [...this.people.values()].find(
         (each) => each.email === String(body.email).trim().toLowerCase(),
       );

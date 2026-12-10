@@ -41,6 +41,7 @@ const me = {
     manageSettings: false,
   },
   sessionExpiresAt: "2026-12-12T10:00:00.000Z",
+  signIn: { canChangePassword: true, password: true, providers: [], sessionProvider: null },
 };
 
 const json = (body: unknown, status = 200) =>

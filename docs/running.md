@@ -9,6 +9,7 @@ modes and lists every setting.
 - [With PostgreSQL](#with-postgresql)
 - [What data sources may reach](#what-data-sources-may-reach)
 - [Connecting data sources](#connecting-data-sources)
+- [Single sign-on](#single-sign-on)
 - [Behind a proxy](#behind-a-proxy)
 - [New versions](#new-versions)
 - [Backups](#backups)
@@ -557,6 +558,82 @@ a cluster shows:
   exact one;
 - external tables of the current database only.
 
+## Single sign-on
+
+People can sign in through an OpenID Connect provider (Okta, Microsoft
+Entra ID, Google, Keycloak, Auth0, and any other that follows the
+standard). [Architecture: Sign-in](architecture.md#sign-in) says what Novi
+checks and who gets in.
+
+### Setting up a provider
+
+1. In Novi: **Admin → Sign-in → Add a provider**. Copy the **callback
+   address** at the top (`<NOVI_SITE_URL>/auth/oidc/callback`; later
+   providers get `oidc-2` and on).
+2. At the provider: register a web application (a confidential client,
+   with a secret) whose redirect address is exactly that callback address.
+3. In Novi: a name people will recognize ("Continue with Acme ID"), the
+   **issuer**, the **client ID**, and the **client secret**. The scopes,
+   under Advanced options, are `openid email profile` unless the provider
+   needs another (Okta's `groups`). **Check** reads what the provider
+   publishes and says what is wrong. **Add provider**.
+4. **Who gets an account**: no one new, people with a verified address at
+   the domains you name, or anyone the provider signs in. **People who
+   have an account here sign in to it** joins existing accounts by a
+   verified address at those domains: turn it on to move people who began
+   with passwords or invitations.
+5. **Try it**: sign in at the provider; Novi shows who it said you are,
+   every claim it sent, and what it would do, and changes nothing. Map a
+   claim's value to a group, or a claim to an attribute, from there, and
+   **Save changes**.
+6. **Turn on**. The sign-in page now offers "Continue with" the provider.
+
+Signing out of Novi does not sign anyone out of the provider.
+
+### What the server must reach
+
+Novi's server, not the browser, reads the provider's discovery document,
+its keys, and its token and user information endpoints.
+
+| Setting | Effect |
+| --- | --- |
+| `NOVI_ALLOWED_HOSTS` | When set, list the provider's hosts too (the issuer's, and its token endpoint's when it is elsewhere). **Check** names a host the rules refuse. |
+| `NOVI_SIGN_IN_LOOPBACK_HTTP` | `true` allows a provider at a loopback address over plain `http`, for trying a provider on the same machine. Anywhere else the issuer is `https`. |
+
+A provider that redirects its discovery document elsewhere is refused:
+enter the issuer it names in that document.
+
+### Common providers
+
+| Provider | Issuer | Register the callback as | Groups |
+| --- | --- | --- | --- |
+| Okta | `https://<org>.okta.com`, or a custom authorization server's (`https://<org>.okta.com/oauth2/default`) | An OIDC web app's sign-in redirect URI | Add a groups claim to the app (the org server, with the `groups` scope added to Novi's scopes) or to the authorization server's claims; it holds group names, in `groups` unless you name it otherwise. |
+| Microsoft Entra ID | `https://login.microsoftonline.com/<tenant-id>/v2.0` | An app registration's redirect URI, platform "Web"; the secret under "Certificates & secrets" | Token configuration → "Add groups claim": `groups` holds group object IDs, not names; app roles arrive in `roles`. |
+| Google | `https://accounts.google.com` | An OAuth client of type "Web application", authorized redirect URI | None in the token. Workspace accounts carry `hd`, their domain: require the claim `hd` with your domain. |
+| Keycloak | `https://<host>/realms/<realm>` | A client with client authentication on; valid redirect URI | Add a "Group Membership" mapper to the client's dedicated scope with the claim name `groups` and "Full group path" off; realm roles are under `realm_access`, so map them with a "User Realm Role" mapper to a top-level claim such as `roles`. |
+| Auth0 | `https://<your Auth0 domain>/`, with its trailing slash, as its discovery document names it | A "Regular Web Application"'s allowed callback URL | Add them in an Action as a namespaced claim (`https://example.com/roles`); Novi takes any claim name. |
+
+- Novi reads **top-level claims** only. A value nested in an object (as
+  Keycloak's `realm_access.roles`) is shown by **Try it** but cannot be
+  mapped: have the provider put it in a claim of its own.
+- **Verified addresses.** Joining existing accounts and "people with a
+  verified address at these domains" need the provider to say an address
+  is verified (`email_verified`). Entra ID does not, so with it use
+  "anyone the provider signs in", limited at Entra ID (assignment required
+  on the enterprise app) or by a required claim such as `tid`.
+- Group mappings name a value exactly as the claim holds it: Entra ID's
+  group object IDs, Keycloak's names without a leading `/`.
+
+### Requiring single sign-on
+
+**Admin → Sign-in → Require single sign-on** turns off password sign-in,
+invitation links, and reset links for everyone. It is offered to an
+administrator who signed in through a provider that is on, in that
+session, so they know it works; before it turns on, it names the people
+who could not sign in. Sessions already open go on until they end. If the
+provider breaks while it is required, the recovery command still works:
+see [Locked out](#locked-out).
+
 ## Behind a proxy
 
 Novi serves plain HTTP on one port. Put a proxy or load balancer that
@@ -629,7 +706,9 @@ When no administrator can sign in, the server's own command writes a link
 that sets a new password. It works for an hour. It takes the address of
 any person, not only an administrator's, and makes a deactivated account
 active again: whoever can run commands on the server can sign in as
-anyone.
+anyone. It works while single sign-on is required, which stops every
+other link and password sign-in: it signs the person in once, to fix the
+provider or stop requiring single sign-on.
 
 ```sh
 # PostgreSQL mode: beside the running server

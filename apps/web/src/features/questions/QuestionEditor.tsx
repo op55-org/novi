@@ -282,7 +282,8 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   // The draft is in the tab's store already. When the session ends unasked, so is the dashboard's
   // draft it is built for, for as long as the person takes to sign in again.
   useKeepOnEnd(() => {
-    if (forDashboard) keepStashedEditForSignIn(keep, forDashboard);
+    const forIt = forDashboard ? keepStashedEditForSignIn(keep, forDashboard) : false;
+    return forIt || changed || (question === null && keptKeyOf(keep, search.q) !== null);
   });
 
   // -- Editing --
