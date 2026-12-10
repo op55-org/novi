@@ -7,6 +7,7 @@ import {
   draftRoutes,
   newId,
   questionRoutes,
+  ROOT_COLLECTION_ID,
 } from "@novi/core";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -125,12 +126,17 @@ describe("a question drafted and published", () => {
   });
 
   it("replaces a question only at the revision it was drafted from", async () => {
+    // Shared is not the analyst's own: a token limited to it may publish there.
+    const token = await makeToken(world.clients.analyst, ["drafts:write", "content:publish"], {
+      collectionIds: [world.ids.shared],
+    });
+    const agent = await connect(world.server, token.secret);
     const id = world.ids.questions.byStatus;
-    const read = (await callOk(analyst, "read_question", { questionId: id })) as {
+    const read = (await callOk(agent, "read_question", { questionId: id })) as {
       data: { question: { revision: number } };
     };
     const revision = read.data.question.revision;
-    const drafted = (await callOk(analyst, "draft_question", {
+    const drafted = (await callOk(agent, "draft_question", {
       name: "Orders by status, drafted",
       query: byCountry(),
       replaces: { questionId: id, revision },
@@ -141,12 +147,12 @@ describe("a question drafted and published", () => {
       params: { id },
       body: { revision, name: "Orders by status, renamed" },
     });
-    const missing = await callRefused(analyst, "publish_draft", {
+    const missing = await callRefused(agent, "publish_draft", {
       draftId: drafted.draft.id,
       change: "Renames it.",
     });
     expect(missing.error.code).toBe("invalid-request");
-    const stale = await callRefused(analyst, "publish_draft", {
+    const stale = await callRefused(agent, "publish_draft", {
       draftId: drafted.draft.id,
       revision,
       change: "Renames it.",
@@ -156,17 +162,54 @@ describe("a question drafted and published", () => {
     expect(now.name).toBe("Orders by status, renamed");
 
     // Drafted again from what is there now, it publishes.
-    const fresh = (await callOk(analyst, "draft_question", {
+    const fresh = (await callOk(agent, "draft_question", {
       name: "Orders by status, drafted",
       query: byCountry(),
       replaces: { questionId: id, revision: now.revision },
     })) as DraftAnswer;
-    const done = await callOk(analyst, "publish_draft", {
+    const done = await callOk(agent, "publish_draft", {
       draftId: fresh.draft.id,
       revision: now.revision,
       change: "Counts by status.",
     });
     expect(done.published).toMatchObject({ id, revision: now.revision + 1 });
+    await agent.close();
+  });
+
+  it("publishes only into the person's own collection, or where its token is limited to", async () => {
+    // The analyst may edit Shared, but this token is not limited to it.
+    const id = world.ids.questions.plainOrders;
+    const read = (await callOk(analyst, "read_question", { questionId: id })) as {
+      data: { question: { revision: number } };
+    };
+    const replacing = (await callOk(analyst, "draft_question", {
+      name: "Orders, changed",
+      query: byCountry(),
+      replaces: { questionId: id, revision: read.data.question.revision },
+    })) as DraftAnswer;
+    const refused = await callRefused(analyst, "publish_draft", {
+      draftId: replacing.draft.id,
+      revision: read.data.question.revision,
+      change: "Changes it.",
+    });
+    expect(refused.error).toMatchObject({ code: "forbidden" });
+    expect(refused.error.message).toMatch(/own collection/);
+    const elsewhere = (await callOk(analyst, "draft_question", {
+      name: "New in Shared",
+      query: byCountry(),
+      collectionId: world.ids.shared,
+    })) as DraftAnswer;
+    for (const args of [
+      { draftId: elsewhere.draft.id, change: "Adds it." },
+      { draftId: elsewhere.draft.id, change: "Adds it.", collectionId: ROOT_COLLECTION_ID },
+    ]) {
+      expect((await callRefused(analyst, "publish_draft", args)).error.code).toBe("forbidden");
+    }
+    // Nothing was saved; the person can still open the draft and save it themselves.
+    expect((await world.clients.analyst.ok(questionRoutes.get, { params: { id } })).revision).toBe(
+      read.data.question.revision,
+    );
+    await world.clients.analyst.ok(draftRoutes.get, { params: { id: elsewhere.draft.id } });
   });
 
   it("is published only by the token that made it", async () => {

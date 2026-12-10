@@ -1,4 +1,4 @@
-import { call, col, datasourceRoutes, type StructuredQuery } from "@novi/core";
+import { call, col, datasourceRoutes, ROOT_COLLECTION_ID, type StructuredQuery } from "@novi/core";
 import { mysql, postgres } from "@novi/sql";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -180,6 +180,42 @@ describe("what the compiler refuses", () => {
     });
     expect(mysqlSource.received).toEqual([]);
     await client.close();
+  });
+});
+
+describe("publishing into the root collection of a new installation", () => {
+  it("needs a token limited to it, though everyone may save there", async () => {
+    const bea = await server.addUser(admin, { email: "bea@example.com", name: "Bea" });
+    const query = {
+      type: "structured",
+      version: 1,
+      datasourceId,
+      source: { type: "table", schema: "public", table: "orders" },
+      stages: [{ aggregations: [{ name: "count", expr: call("count", []) }] }],
+    };
+    const publishInRoot = async (limits: { collectionIds?: string[] }) => {
+      const token = await makeToken(bea, ["drafts:write", "content:publish"], limits);
+      const client = await connect(server, token.secret);
+      const drafted = structured(
+        await client.callTool({
+          name: "draft_question",
+          arguments: { name: `Orders ${token.id}`, query, collectionId: ROOT_COLLECTION_ID },
+        }),
+      ) as { draft: { id: string } };
+      const published = structured(
+        await client.callTool({
+          name: "publish_draft",
+          arguments: { draftId: drafted.draft.id, change: "Counts orders." },
+        }),
+      );
+      await client.close();
+      return published;
+    };
+    // Bea may save into the root herself: a draft there is hers to open and save.
+    expect(await publishInRoot({})).toMatchObject({ error: { code: "forbidden" } });
+    expect(await publishInRoot({ collectionIds: [ROOT_COLLECTION_ID] })).toMatchObject({
+      published: { kind: "question" },
+    });
   });
 });
 

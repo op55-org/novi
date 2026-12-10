@@ -248,6 +248,9 @@ sampled yet is sampled after the next sync, if sampling is on.
 - *Used … by …* names the client as it names itself.
 - A draft an agent saved opens from the link it gives you, as unsaved
   changes; nothing is saved until you save it. A draft lasts a week.
+- An agent that may publish its drafts saves them into your own
+  collection. To let it publish somewhere others see, make it a token
+  limited to that collection.
 
 ## Setup and signing in
 

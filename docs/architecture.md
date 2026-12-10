@@ -2313,7 +2313,7 @@ checker decides as for the person, then narrows:
 | `check_query` | `content:read` | metadata | Resolves and compiles a query document for its engine as running it would, and says what the query library or the compiler refuses, where, in their words. Runs nothing. |
 | `run_query` | `data:read` | rows | A query document, or a saved question, through the pipeline: at most the rows per answer and 64 KB, saying what was left out. |
 | `draft_question`, `draft_dashboard` | `drafts:write` | metadata | Saves a draft and answers with its link. |
-| `publish_draft` | `content:publish` | metadata | Saves one of the token's own drafts. |
+| `publish_draft` | `content:publish` | metadata | Saves one of the token's own drafts, into the person's own collection or the collections the token is limited to. |
 
 A tool that holds rows is not offered where results may hold metadata
 alone. A call goes through `callTool`: the call is counted against the
@@ -2337,6 +2337,11 @@ may hold rows and the person may write SQL) under `data`.
 - A draft that replaces something names the revision it was read at.
   `publish_draft` refuses with `conflict` when the item moved on, and
   only the token that made a draft may publish it.
+- `publish_draft` writes only into the person's own collection, or into
+  the collections its token is limited to, though the person may write
+  more widely: a place everyone sees (the root collection of a new
+  installation, where everyone may save) is chosen by the person, by
+  limiting a token to it or by saving the draft from its link.
 - Publishing is idempotent: the draft is marked published inside the
   transaction of the save it makes, so a publish called twice, or twice
   at once, saves once and answers the same. A new dashboard is made in two

@@ -3,7 +3,7 @@ import { and, eq, isNull } from "drizzle-orm";
 import { createDashboard, saveDashboard } from "../../content/dashboards.ts";
 import { createQuestion, updateQuestion, type WithinChange } from "../../content/questions.ts";
 import type { Executor } from "../../db/database.ts";
-import { drafts, revisions } from "../../db/schema.ts";
+import { dashboards, drafts, questions, revisions } from "../../db/schema.ts";
 import { appLink } from "../answers.ts";
 import {
   type DraftRow,
@@ -90,7 +90,7 @@ export const publishDraft = defineTool({
   name: "publish_draft",
   title: "Publish a draft",
   description:
-    "Saves a draft this token made as a question or dashboard everyone who may see its collection sees: a new one in the person's own collection (or `collectionId`, where this token may write), or replacing the one it was drafted from, naming that revision. `change` says what it changes, and is recorded with the revision. Calling it again for the same draft saves nothing more. When the item changed since the draft was made, it is refused: read it again and make a new draft.",
+    "Saves a draft this token made as a question or dashboard everyone who may see its collection sees: a new one, or replacing the one it was drafted from, naming that revision. It publishes only into the person's own collection, or into the collections this token is limited to; for anywhere else, give the person the draft's link to save it themselves. `change` says what it changes, and is recorded with the revision. Calling it again for the same draft saves nothing more. When the item changed since the draft was made, it is refused: read it again and make a new draft.",
   scope: "content:publish",
   discloses: "metadata",
   effects: { readOnly: false, idempotent: true },
@@ -109,6 +109,18 @@ export const publishDraft = defineTool({
         input.revision === undefined
           ? `This draft replaces something at revision ${row.replacesRevision}: give that revision.`
           : `This draft was made from revision ${row.replacesRevision}, so it replaces only that revision. Read it again and make a new draft.`,
+      );
+    }
+    // An agent publishes into the person's own collection, or into those its token is limited to;
+    // anywhere else, the person saves it from the draft's link.
+    const target =
+      row.replacesId === null
+        ? (input.collectionId ?? row.collectionId ?? subject.personalCollectionId)
+        : await placeOf(context, row);
+    if (target === null || !(await checker.mayPublishIn(target))) {
+      throw refuse(
+        "forbidden",
+        "This token publishes only into the person's own collection, or into the collections it is limited to. Give the person the draft's link to save it there themselves.",
       );
     }
     // Whether this call's save is the one that published it; a save undone later never says so.
@@ -171,6 +183,24 @@ export const publishDraft = defineTool({
     return answer(context, published, !mine);
   },
 });
+
+/** Where what a draft replaces is: its collection, or its dashboard's; null when it is not there. */
+async function placeOf(context: ToolContext, row: DraftRow): Promise<string | null> {
+  if (row.replacesId === null) return null;
+  const db = context.services.db;
+  if (row.kind === "dashboard") {
+    const [dashboard] = await db
+      .select({ collectionId: dashboards.collectionId })
+      .from(dashboards)
+      .where(eq(dashboards.id, row.replacesId));
+    return dashboard?.collectionId ?? null;
+  }
+  const [question] = await db
+    .select({ collectionId: questions.collectionId, dashboardId: questions.dashboardId })
+    .from(questions)
+    .where(eq(questions.id, row.replacesId));
+  return question ? context.checker.questionCollection(question) : null;
+}
 
 /**
  * A new dashboard is made empty, then its document saved: the draft names

@@ -681,7 +681,7 @@ last used, and revokes any of them.
 | Run queries and see rows | `data:read` (offered where agents may read rows) |
 | Write SQL | `data:sql`, with the one before; only where the person may write SQL |
 | Save drafts for me to open | `drafts:write` |
-| Publish its drafts | `content:publish`, with the one before |
+| Publish its drafts | `content:publish`, with the one before: into your own collection, or into the collection the token is limited to |
 
 Under **Advanced options**: one data source, one collection (and what it
 holds), and how long it lasts. The token is shown once, with the server's

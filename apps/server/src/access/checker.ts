@@ -403,6 +403,24 @@ export class AccessChecker {
     return (await this.collectionLevels([id])).get(id) ?? "none";
   }
 
+  /**
+   * Whether an agent may publish into this collection: inside the
+   * collections its token is limited to, or, without such a limit, inside
+   * the person's own collection alone. True for a person. Whether they may
+   * write there is decided as always; this is the agent's narrowing on top.
+   */
+  async mayPublishIn(id: string): Promise<boolean> {
+    const invocation = this.invocation;
+    if (!invocation) return true;
+    await this.#ensureNodes([id]);
+    const path = pathOf(this.#nodes, id);
+    if (!isWholePath(path)) return false;
+    const limit = invocation.collectionIds;
+    if (limit !== null) return path.some((node) => limit.has(node.id));
+    const userId = this.subject.type === "user" ? this.subject.userId : null;
+    return path.some((node) => node.ownerId !== null && node.ownerId === userId);
+  }
+
   /** The collection that decides a question's access: its own, or its dashboard's. */
   async questionCollection(place: QuestionPlace): Promise<string | null> {
     if (place.collectionId !== null) return place.collectionId;
