@@ -1,0 +1,80 @@
+# Agents, on a new installation. agents-prepare.mjs turns them on and, with a
+# token of the administrator's, saves two drafts through /mcp as an outside
+# client would. Here: the administrator's settings and everyone's tokens;
+# the account's tokens and a new one, shown once; and both drafts opening as
+# unsaved changes, which the person saves.
+
+# The settings: on, metadata only, until the administrator lets rows out.
+/admin/agents
+  expect=role=heading[name="Agents"]
+  expect=text=Walkthrough agent
+  shot=01-settings
+  click=role=radio[name="Rows too"]
+  expect=text=Rows per answer
+  click=role=button[name="Save changes"]
+  expect=role=button[name="Save changes"][disabled]
+  shot=02-rows
+
+# The account's tokens: the agent's, last used by the client that named
+# itself; a new one, which says once that what an agent reads leaves Novi,
+# and is shown once.
+/account
+  expect=text=Walkthrough agent
+  expect=text=/by Walkthrough client/
+  scroll=role=button[name="New token"]
+  shot=03-tokens
+  click=role=button[name="New token"]
+  expect=text=What an agent reads with this token leaves Novi.
+  fill=role=dialog >> role=textbox[name=/^Name/]::Desk assistant
+  click=role=dialog >> label:has-text("Run queries and see rows")
+  click=role=dialog >> label:has-text("Save drafts for me to open")
+  shot=04-new-token
+  click=role=dialog >> role=button[name="Advanced options"]
+  expect=role=dialog >> text=Expires after
+  shot=05-advanced
+  click=role=button[name="Make token"]
+  expect=role=button[name="Copy token"]
+  expect=text=Shown once.
+  shot=06-shown-once
+  click=role=button[name="Done"]
+  expect=text=Desk assistant
+  scroll=role=button[name="New token"]
+  shot=07-two-tokens
+
+# A question an agent drafted opens on the question page, unsaved, and
+# saving suggests the name it gave.
+/drafts/${AGENTS_DRAFT_QUESTION}
+  expect=role=button[name="Save"]
+  wait=600
+  shot=08-question-draft
+  click=role=button[name="Save"]
+  expect=role=dialog[name="Save question"]
+  expect=css=input[value="Orders by status, from an agent"]
+  shot=09-save-question
+  click=role=dialog >> role=button[name="Save"]
+  expect-none=role=dialog[name="Save question"]
+  expect=text=Orders by status, from an agent
+  wait=600
+  shot=10-question-saved
+
+# A new dashboard an agent drafted: the person makes it, named as the draft
+# says, and its editor opens with the draft's cards, unsaved.
+/drafts/${AGENTS_DRAFT_DASHBOARD}
+  expect=role=dialog[name="New dashboard"]
+  shot=11-new-dashboard
+  click=role=dialog >> role=button[name="Create dashboard"]
+  expect=role=button[name="Discard"]
+  expect=text=By status
+  wait=1200
+  shot=12-dashboard-draft
+  click=role=button[name="Save"]
+  expect=role=button[name="Edit"]
+  wait=600
+  shot=13-dashboard-saved
+
+# A draft that is gone, or someone else's, says so.
+/account
+  expect-error=**/api/v1/drafts/**
+  goto=/drafts/00000000-0000-7000-8000-00000000dead
+  expect=text=This draft is not available
+  shot=14-gone

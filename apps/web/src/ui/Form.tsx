@@ -105,18 +105,28 @@ export function Form({
       })}
       {children}
       {hidden.length > 0 || advanced ? (
-        <Advanced
+        <AdvancedOptions
           hasError={advancedInvalid || hidden.some((control) => errors[control.key] !== undefined)}
         >
           {hidden.map(render)}
           {advanced}
-        </Advanced>
+        </AdvancedOptions>
       ) : null}
     </div>
   );
 }
 
-function Advanced({ hasError, children }: { hasError: boolean; children: ReactNode }) {
+/**
+ * A form's one "Advanced options": closed, at the form's end, holding what
+ * most people never change. An error in it opens it.
+ */
+export function AdvancedOptions({
+  hasError = false,
+  children,
+}: {
+  hasError?: boolean;
+  children: ReactNode;
+}) {
   const [open, setOpen] = useState(false);
   return (
     <Collapsible.Root open={open || hasError} onOpenChange={setOpen} className="ui-form__advanced">
