@@ -7,7 +7,9 @@ import {
   type Drawing,
   type Drawn,
   drawingToSVG,
+  drawPicture,
   drawsAsImage,
+  drawsAsPicture,
   drawWith,
   family,
   fieldKind,
@@ -28,6 +30,7 @@ import { crossBases, crossResults } from "./cross.ts";
 import { fixtureResults, render, staticContext } from "./helpers.ts";
 import { KNOWN, type KnownFault } from "./known.ts";
 import { NOTICES } from "./notices.ts";
+import { decoded } from "./omissions.ts";
 import { drawingFaults, MARKS_READ } from "./read.ts";
 import { columnsRead, roleFaults } from "./roles.ts";
 
@@ -708,6 +711,9 @@ export function examine(
       if (!exported.includes(text)) failures.push(`its export does not say "${text}"`);
     }
   }
+  // A picture says what its drawing says, every row left out among it.
+  if (drawsAsPicture(drawn.drawing))
+    failures.push(...pictureFaults(implementation, id, result, settings, drawn, stats));
   const { drawing } = drawn;
   if (drawing.truncated !== result.truncated) failures.push("cut short unsaid");
   const { rows, shown } = account(drawing, result);
@@ -731,6 +737,51 @@ export function examine(
   failures.push(...drawingFaults(drawing, result, settings, drawn.settings));
   return { faults: failures, drawn, shown: shownOf(drawing, markup), text: readText(markup) };
 }
+
+/**
+ * Faults of a drawing's picture (`drawPicture`): it says the notices its
+ * drawing says, no more and no fewer, each in the same words and written
+ * in the picture, its lines wrapped to its width; so what the suite
+ * accounts for of the drawing (every row drawn or said to be left out)
+ * holds for the picture too.
+ */
+function pictureFaults(
+  implementation: VisualizationImplementation,
+  id: string,
+  result: ResultSet,
+  settings: StoredSettings,
+  drawn: Drawn,
+  stats: ResultStats,
+): string[] {
+  let picture: ReturnType<typeof drawPicture>;
+  try {
+    picture = drawPicture(implementation, id, result, settings, PICTURE, stats);
+  } catch (error) {
+    return [
+      `its picture cannot be drawn: ${error instanceof Error ? error.message : String(error)}`,
+    ];
+  }
+  const faults: string[] = [];
+  const said = noticeTexts(drawn.notices);
+  const pictured = noticeTexts(picture.notices);
+  for (const text of said)
+    if (!pictured.includes(text)) faults.push(`its picture does not say "${text}"`);
+  for (const text of pictured)
+    if (!said.includes(text)) faults.push(`its picture says "${text}", which its drawing does not`);
+  const words = (text: string) =>
+    text
+      .split(/\s+/)
+      .filter((word) => word !== "")
+      .join(" ");
+  const written = words(decoded(readText(picture.svg)));
+  for (const text of pictured) {
+    if (!written.includes(words(text))) faults.push(`its picture does not write "${text}"`);
+  }
+  return faults;
+}
+
+/** How the suite draws a picture: the page's light mode, in English. */
+const PICTURE = { title: "Drawn by the suite", theme: "light", locale: "en-US" } as const;
 
 /**
  * A color saved for a series is the color it is drawn in (the chart's
@@ -792,7 +843,7 @@ export interface Held {
 export function heldToSuite(
   implementation: VisualizationImplementation,
   id: string,
-  results: readonly { name: string; result: ResultSet }[],
+  results: readonly { name: string; result: ResultSet; settings?: readonly StoredSettings[] }[],
   fits: (result: ResultSet, stats: ResultStats) => boolean,
 ): Held {
   const held: Held = { faults: [], tried: [], declared: [], read: true };
@@ -801,7 +852,7 @@ export function heldToSuite(
   const hold = (label: string, faults: readonly string[]) => {
     for (const fault of faults) held.faults.push({ label, fault });
   };
-  for (const { name, result } of results) {
+  for (const { name, result, settings: own = [] } of results) {
     const stats = resultStats(result);
     if (!fits(result, stats)) continue;
     let first: Drawn | undefined;
@@ -815,7 +866,7 @@ export function heldToSuite(
     held.declared.push(...variations);
     let none: Seen | undefined;
     const run: Run = { name, result, stats, none: { faults: [] }, tried: [], variations };
-    for (const settings of settingsToTry(implementation, id, result, stats, first)) {
+    for (const settings of [...settingsToTry(implementation, id, result, stats, first), ...own]) {
       held.tried.push(settings);
       run.tried.push(settings);
       const seen = examine(implementation, id, result, settings, stats);
@@ -843,6 +894,34 @@ export function unmovedFault(path: string): string {
   return `“${path}” is moved by no setting`;
 }
 
+/**
+ * The examples the registry's visualizations bring (`example`), each with
+ * its visualization's id, loaded once per registry. The suite keeps its
+ * own results besides (the fixtures, and the cross of what can go wrong:
+ * missing values, negative and zero ones, a group on two rows, a period
+ * with no rows, rows cut short), which the examples do not cover.
+ */
+function examplesOf(
+  registry: VisualizationRegistry,
+): Promise<{ id: string; result: ResultSet; settings?: StoredSettings | undefined }[]> {
+  let loading = EXAMPLES.get(registry);
+  if (loading === undefined) {
+    loading = Promise.all(
+      registry.list().map(async (definition) => {
+        const example = await definition.example?.();
+        return example === undefined ? [] : [{ id: definition.id, ...example }];
+      }),
+    ).then((each) => each.flat());
+    EXAMPLES.set(registry, loading);
+  }
+  return loading;
+}
+
+const EXAMPLES = new WeakMap<
+  VisualizationRegistry,
+  Promise<{ id: string; result: ResultSet; settings?: StoredSettings | undefined }[]>
+>();
+
 /** Describes the suite every visualization of a registry is held to (`SuiteOptions`). */
 export function describeEveryVisualization(
   registry: VisualizationRegistry,
@@ -867,10 +946,19 @@ export function describeEveryVisualization(
         const implementation = await definition.load();
         const own = known.filter((entry) => entry.visualizations.includes(definition.id));
         const shown = new Set<KnownFault>();
+        // Its own example with the settings it was given; every other's as a result.
+        const examples = (await examplesOf(registry)).map((example) => ({
+          name: `the example of ${example.id}`,
+          result: example.result,
+          settings:
+            example.id === definition.id && example.settings !== undefined
+              ? [example.settings]
+              : [],
+        }));
         const held = heldToSuite(
           implementation,
           definition.id,
-          results,
+          [...results, ...examples],
           (result, stats) => definition.suitability(result.columns, stats).fits,
         );
         const failures: string[] = [];

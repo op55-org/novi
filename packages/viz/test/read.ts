@@ -159,6 +159,32 @@ function positionPixels(
   return pixels.sort((a, b) => (along === "x" ? a - b : b - a));
 }
 
+/** Where each value of a column stands along a number or time axis, by its key: `positionPixels` by value. */
+function placePixels(
+  options: ChartConfig,
+  result: ResultSet,
+  field: string,
+  along: "x" | "y",
+): Map<string, number> | undefined {
+  const cached = PLACED.get(options)?.get(`${along}:${field}`);
+  if (cached !== undefined) return cached ?? undefined;
+  const values = [...new Set([...numbersOf(result, field)].filter(Number.isFinite))].sort(
+    (a, b) => a - b,
+  );
+  const pixels = positionPixels(options, result, [field], along);
+  const out =
+    pixels === undefined || pixels.length !== values.length
+      ? null
+      : new Map(values.map((value, index) => [keyOf(value), pixels[index] ?? 0]));
+  const own = PLACED.get(options) ?? new Map<string, Map<string, number> | null>();
+  own.set(`${along}:${field}`, out);
+  PLACED.set(options, own);
+  return out ?? undefined;
+}
+
+/** The places read of each chart's options, by axis and field: each drawing is probed once. */
+const PLACED = new WeakMap<ChartConfig, Map<string, Map<string, number> | null>>();
+
 /** A result's column of numbers by row: NaN where a row has none, or not a number. */
 function numbersOf(result: ResultSet, name: string): Float64Array {
   const index = result.columns.findIndex((column) => column.name === name);
@@ -552,7 +578,13 @@ function barPlaces(
     .flatMap((mark) => placedOf(mark, options, result))
     .filter((own) => own.high - own.low >= unit * 2);
   const keys = new Set(placed.map((own) => own.at));
-  const byPlace = barsByPlace(boxes, read, first, options, keys, naming);
+  // Along a number or time axis, where each place stands, read from a rule
+  // drawn at it.
+  const along = horizontal ? "y" : "x";
+  const position = fieldOf(first.spec, along);
+  const numbered = position !== undefined && !categorical(first.table, position);
+  const pixels = numbered ? placePixels(options, result, position, along) : undefined;
+  const byPlace = barsByPlace(boxes, read, first, options, keys, naming, pixels);
   // Bands that cannot be told apart are counted by the lengths above.
   if (byPlace === undefined) return [];
   // A bar is read as far as the plot shows it: past its edges, where an

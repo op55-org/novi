@@ -314,8 +314,10 @@ export function placedOf(mark: DataMark, options: ChartConfig, result: ResultSet
  * leaves a series' slot empty where a place lacks it: a bar stands at the
  * name the axis writes nearest it where the axis names every place it
  * draws, else in the band whose middle is nearest it. Along a number or
- * time axis, the bars are split at the widest gaps (`bandsOf`), and take
- * their places in ascending order: rightward, and up the plot. Undefined where the bands cannot be
+ * time axis, a bar stands at the place nearest it where `pixels` says
+ * where each stands; else the bars are split at the widest gaps
+ * (`bandsOf`), and take their places in ascending order: rightward, and
+ * up the plot. Undefined where the bands cannot be
  * told apart.
  */
 export function barsByPlace<B extends Rect>(
@@ -325,6 +327,7 @@ export function barsByPlace<B extends Rect>(
   options: ChartConfig,
   keys: ReadonlySet<string>,
   naming: Naming,
+  pixels?: ReadonlyMap<string, number>,
 ): Map<string, B[]> | undefined {
   const horizontal = mark.spec.orient === "y";
   const position = fieldOf(mark.spec, horizontal ? "y" : "x") ?? "";
@@ -345,6 +348,17 @@ export function barsByPlace<B extends Rect>(
     ).key;
   if (keys.size === 0) return out;
   if (!categorical) {
+    // Where the places stand is known, and they stand apart (wider than
+    // the least width of a place's bars twice): each bar stands at the
+    // nearest. Closer places share pixels, and are split by gaps.
+    const at = [...keys].map((key) => ({ key, at: pixels?.get(key) }));
+    const spots = at.flatMap((one) => (one.at === undefined ? [] : [one.at])).sort((a, b) => a - b);
+    const apart = spots.slice(1).every((spot, index) => spot - (spots[index] ?? 0) >= 4);
+    if (at.every((one) => one.at !== undefined) && at.length > 0 && apart) {
+      const centers = at.map(({ key, at: pixel }) => ({ key, at: pixel ?? 0 }));
+      for (const box of boxes) add(nearest(centers, box), box);
+      return out;
+    }
     const bands = bandsOf(boxes, horizontal, keys.size);
     if (bands === undefined) return undefined;
     // Bands run down the page; a number or time axis runs up it.
