@@ -283,7 +283,7 @@ prints its address, until Ctrl-C.
 
 | Suite | Runs on the server | Time it adds here |
 | --- | --- | --- |
-| `server` | The cluster tests of several servers (`shared-*.test.ts`), each on a database of its own; the multi-connection cases only a server shows (`shared-postgres.test.ts`) | About a minute and a half |
+| `server` | The cluster tests of several servers (`shared-*.test.ts`), each on a database of its own; the multi-connection cases only a server shows (`shared-postgres.test.ts`) | About 30 seconds |
 | `sql` | Every engine case of PostgreSQL, a second time, on a database of PostgreSQL 17's built-in `C.UTF-8` | None measurable |
 | `connectors` | The driver conformance suite and the driver's specifics (TLS, stopping a statement, the pool) | About 2 seconds |
 
