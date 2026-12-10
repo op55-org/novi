@@ -555,6 +555,44 @@ export function ordersByChannelAndCategory(): ResultSet {
   );
 }
 
+/**
+ * The latest order and the first product title sold by channel and
+ * category: measures that are a time and a text, not numbers. Email never
+ * sold Toys, and Direct's latest Books order has no date.
+ */
+export function latestOrderByChannelAndCategory(): ResultSet {
+  const days = periods({ year: 2026, month: 11, day: 2 }, 9, "day");
+  return makeResult(
+    [
+      { name: "channel", displayName: "Channel", baseType: "string" },
+      { ...CATEGORY },
+      {
+        name: "max_created_at",
+        displayName: "Max of Created at",
+        baseType: "date",
+        kind: "aggregation",
+        role: "measure",
+      },
+      {
+        name: "min_product__title",
+        displayName: "Min of Product → Title",
+        baseType: "string",
+        kind: "aggregation",
+        role: "measure",
+      },
+    ],
+    [
+      ["Search", "Kitchen", days[8] ?? 0, "Bread knife"],
+      ["Search", "Books", days[6] ?? 0, "Atlas of trees"],
+      ["Email", "Kitchen", days[3] ?? 0, "Cast iron pan"],
+      ["Email", "Books", days[7] ?? 0, "Atlas of trees"],
+      ["Direct", "Kitchen", days[1] ?? 0, "Bread knife"],
+      ["Direct", "Books", null, "Field guide"],
+      ["Direct", "Toys", days[5] ?? 0, "Kite"],
+    ],
+  );
+}
+
 /** Revenue by category and year: for a radar of each year's mix. */
 export function revenueByCategoryAndYear(): ResultSet {
   const next = random(41);

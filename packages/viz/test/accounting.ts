@@ -293,18 +293,32 @@ export function shownRows(spec: Spec, table: HercegTable, options: ChartConfig):
   return shown;
 }
 
-/** How many rows share their values of `groupings` with another row. */
-function rowsSharingCells(result: ResultSet, groupings: readonly string[]): number {
-  const data = groupings.map(
-    (name) => result.data[result.columns.findIndex((column) => column.name === name)],
-  );
-  const cells = new Map<string, number>();
+/**
+ * How many rows are in cells (their values of `groupings`) whose rows
+ * hold different values of `measure`; a row holding none adds nothing.
+ */
+function rowsHoldingSeveral(
+  result: ResultSet,
+  groupings: readonly string[],
+  measure: string,
+): number {
+  const at = (name: string) =>
+    result.data[result.columns.findIndex((column) => column.name === name)];
+  const data = groupings.map(at);
+  const values = at(measure);
+  const cells = new Map<string, { rows: number; held: Set<unknown> }>();
   for (let row = 0; row < result.rowCount; row++) {
     const key = JSON.stringify(data.map((column) => (column ? valueAt(column, row) : null)));
-    cells.set(key, (cells.get(key) ?? 0) + 1);
+    const cell = cells.get(key) ?? { rows: 0, held: new Set() };
+    cell.rows++;
+    const value = values ? valueAt(values, row) : null;
+    if (value !== null && !(typeof value === "number" && !Number.isFinite(value))) {
+      cell.held.add(value);
+    }
+    cells.set(key, cell);
   }
   let shared = 0;
-  for (const count of cells.values()) if (count > 1) shared += count;
+  for (const cell of cells.values()) if (cell.held.size > 1) shared += cell.rows;
   return shared;
 }
 
@@ -323,9 +337,8 @@ export function account(drawing: Drawing, result: ResultSet): Account {
     case "pivot": {
       // Every row is in a cell (a missing key is a row or column of its
       // own). A cell shows the sum of its rows' values of a measure that
-      // adds up; of one that does not, only a cell of one row shows its
-      // value, and the rows sharing a cell are not shown.
-      const shared = rowsSharingCells(result, [drawing.rows, drawing.pivot]);
+      // adds up; of one that does not, the one value its rows hold, and
+      // the rows of a cell holding several different values are not shown.
       return {
         rows,
         shown: drawing.measures.map(({ column }) => {
@@ -337,7 +350,10 @@ export function account(drawing: Drawing, result: ResultSet): Account {
             )
             .reduce((sum, issue) => sum + issue.rows, 0);
           const adds = found !== undefined && isAdditive(found);
-          return { mark: `pivot of ${column}`, rows: adds ? rows : rows - shared, left: own };
+          const shared = adds
+            ? 0
+            : rowsHoldingSeveral(result, [drawing.rows, drawing.pivot], column);
+          return { mark: `pivot of ${column}`, rows: rows - shared, left: own };
         }),
       };
     }

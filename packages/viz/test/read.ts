@@ -8,6 +8,7 @@ import {
   chartToSVG,
   columnNamed,
   type Drawing,
+  fieldKind,
   gridModelOptions,
   isAdditive,
   pivotModelOptions,
@@ -1501,7 +1502,6 @@ function pivotFaults(drawing: Extract<Drawing, { kind: "pivot" }>, result: Resul
     ]);
     cells.set(key, [...(cells.get(key) ?? []), row]);
   }
-  const left = new Set(drawing.leftOut ?? []);
   const apart = new Map((drawing.apart ?? []).map((entry) => [entry.column, entry.several]));
   for (const { column: measure } of drawing.measures) {
     const found = columnNamed(result.columns, measure);
@@ -1509,28 +1509,35 @@ function pivotFaults(drawing: Extract<Drawing, { kind: "pivot" }>, result: Resul
     const adds = isAdditive(found);
     const values = numbersOf(result, measure);
     // A pivot writes a missing value as the field's missing text, or nothing.
+    const kind = fieldKind(found);
     const display = displayOf(
       options.fields as FieldRule[],
-      { field: measure, kind: "number" },
+      { field: measure, kind },
       { locale: drawing.locale, timeZone: drawing.timeZone, missing: "" },
     );
+    const data = result.data[result.columns.indexOf(found)];
+    // A value a cell holds, as its field keys it (a boolean as its label); none for missing.
+    const heldAt = (row: number): string | number | undefined => {
+      const value = data === undefined ? null : valueAt(data, row);
+      if (value === null) return undefined;
+      if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
+      return String(value);
+    };
     // What each cell should say, from its rows.
     const expected: string[] = [];
-    for (const rows of cells.values()) {
-      const own = rows.filter((row) => !left.has(row));
-      if (own.length === 0) continue;
+    for (const own of cells.values()) {
       const finite = own.map((row) => values[row] ?? Number.NaN).filter(Number.isFinite);
-      if (own.length > 1 && !adds) {
-        expected.push(apart.get(measure) ?? "");
-      } else if (own.length > 1 || drawing.cells !== "value") {
+      if (!adds) {
+        // The one value its rows hold (as its cells write it), none, or several different ones.
+        const held = [...new Set(own.map(heldAt).filter((value) => value !== undefined))];
+        expected.push(held.length > 1 ? (apart.get(measure) ?? "") : display.text(held[0] ?? null));
+      } else {
         // A sum of no values is no value, not zero.
         expected.push(
           display.format(
             finite.length === 0 ? Number.NaN : finite.reduce((sum, value) => sum + value, 0),
           ),
         );
-      } else {
-        expected.push(display.format(finite[0] ?? Number.NaN));
       }
     }
     // What the pivot shows in the measure's cells, across every column of it.

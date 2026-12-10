@@ -548,22 +548,6 @@ export const NOTICES: readonly NoticeCase[] = [
     settings: {},
   },
   {
-    source: "Several values or none",
-    where: "drawing",
-    type: "pivot",
-    result: () =>
-      fixtures.makeResult(
-        [TEAM, REGION, AVERAGE],
-        [
-          ["A", "East", 1],
-          ["A", "East", 2],
-          // Alone in its row and column of the pivot, so not left out.
-          ["C", "West", null],
-        ],
-      ),
-    settings: {},
-  },
-  {
     source: "{column} is not totalled",
     where: "drawing",
     type: "table",
