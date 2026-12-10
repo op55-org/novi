@@ -293,7 +293,8 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
   /**
    * The one stored value of a column equal to an instant, where the column
    * equal to it is that stored value: undefined where the equality is
-   * written otherwise (a wall-clock reading near a clock change), and
+   * written otherwise (a wall-clock reading near a clock change, an instant
+   * finer than milliseconds, which equals the millisecond as a range), and
    * `none` where no stored value is equal to it (a day, against an instant
    * that is not its midnight).
    */
@@ -305,6 +306,9 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
     if (!t.ordered.has(stored.storage)) return undefined;
     switch (stored.storage) {
       case "instant":
+        if (databaseType !== undefined && t.finerThanMilliseconds?.(databaseType) === true) {
+          return undefined;
+        }
         return databaseType !== undefined && t.instantAs?.(databaseType) === "local"
           ? { value: formatLocal(at, "UTC"), kind: "local" }
           : { value: at, kind: "instant" };
