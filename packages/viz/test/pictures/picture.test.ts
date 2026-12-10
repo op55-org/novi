@@ -8,6 +8,7 @@ import {
   drawsAsPicture,
   drawWith,
   type ElementRenderer,
+  escapeText,
   noticeTexts,
   PICTURE_SIZE,
   type StoredSettings,
@@ -90,6 +91,48 @@ describe("a picture of every visualization", () => {
       for (const text of said) expect(shown).toContain(text);
     });
   }
+});
+
+describe("a picture of what a chart draws besides one series a measure", () => {
+  const context = {
+    timeZone: "UTC",
+    locale: "en-US",
+    width: PICTURE_SIZE.width,
+    height: PICTURE_SIZE.height,
+    mode: "static",
+    theme: "light",
+  } as const;
+
+  it("names each pair of a measure and a value of the split in its legend", async () => {
+    const bar = await registry.load("bar");
+    const result = fixtures.revenueAndCostByMonthAndRegion();
+    const drawn = drawWith(bar, "bar", result, {}, context);
+    if (drawn.drawing.kind !== "chart") throw new Error(`A ${drawn.drawing.kind} is drawn.`);
+    // Revenue and cost, each of North and South.
+    const labels = drawn.drawing.series.map((series) => series.label);
+    expect(labels).toHaveLength(4);
+    const written = picture(bar, "bar", result, {});
+    expect(wellFormed(written.svg)).toEqual([]);
+    expect(active(written.svg)).toEqual([]);
+    for (const label of labels) expect(written.svg).toContain(`>${escapeText(label)}<`);
+  });
+
+  it("writes none of a pivot table, whichever value its cells take", async () => {
+    const pivot = await registry.load("pivot");
+    expect(() => picture(pivot, "pivot", fixtures.latestOrderByChannelAndCategory(), {})).toThrow(
+      /A table is not written as a picture/,
+    );
+  });
+
+  it("says under the drawing why bars asked for on both axes are drawn otherwise", async () => {
+    const combo = await registry.load("combo");
+    const written = picture(combo, "combo", fixtures.revenueByMonth(), {
+      seriesSettings: { count: { display: "bar" } },
+    });
+    expect(outerTexts(written.svg)).toContain(
+      "Bars on both axes would cover each other along times; Count is drawn as a line.",
+    );
+  });
 });
 
 describe("the words of a picture", () => {
