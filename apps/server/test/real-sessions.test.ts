@@ -1,3 +1,7 @@
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   ADMIN_GROUP_ID,
   datasourceRoutes,
@@ -8,6 +12,9 @@ import {
   userRoutes,
 } from "@novi/core";
 import { and, eq, sql } from "drizzle-orm";
+import { drizzle as drizzleNodePg } from "drizzle-orm/node-postgres";
+import { migrate } from "drizzle-orm/node-postgres/migrator";
+import pg from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { syncDatasource } from "../src/datasources/sync.ts";
 import { rowsOf } from "../src/db/database.ts";
@@ -40,7 +47,13 @@ import { createTestServer, makeGroup, type TestClient, type TestServer } from ".
  * - People and memberships are changed in one order, so no two changes
  *   deadlock.
  * - Migrations run one at a time under the migration lock.
+ * - A transaction that may write reads the record of the schema's release
+ *   for share, which a migration holds for update from its start: one of
+ *   a server the migration made older is refused from its commit on, and
+ *   one begun during a migration waits for it instead of deadlocking it.
  */
+
+const MIGRATIONS = fileURLToPath(new URL("../drizzle", import.meta.url));
 
 const columns = (descriptions: [string, string]): FakeTable["columns"] => [
   { name: "id", baseType: "integer", primaryKey: true, description: descriptions[0] },
@@ -430,4 +443,110 @@ describe.skipIf(!hasPostgres)(`migrations ${ON_REAL_SESSIONS}`, () => {
       await database.drop();
     }
   }, 120_000);
+
+  it("refuses an older server's transactions from the moment a newer release's migration commits", async () => {
+    const database = await freshDatabase();
+    const migration = await testSession(database.url);
+    try {
+      const older = await database.open({ poolSize: 2 });
+      await older.migrate();
+      // What a newer release's migration takes first.
+      await migration.query("begin");
+      await migration.query("select 1 from settings where key = 'schema-release' for update");
+      const write = watch(
+        older.db.transaction(async (tx) => {
+          await tx.execute(
+            sql`insert into settings (key, value, updated_at) values ('written', '1'::jsonb, now())`,
+          );
+        }),
+      );
+      expect(await migration.settledOrWaiting(write.settled, 1)).toBe(false);
+      await migration.query(
+        "insert into drizzle.__drizzle_migrations (hash, created_at) select 'future', max(created_at) + 1000 from drizzle.__drizzle_migrations",
+      );
+      await migration.query(
+        `update settings set value = '{"release":"9.9.9","migration":"0099_future"}'::jsonb where key = 'schema-release'`,
+      );
+      await migration.query("commit");
+      const message =
+        "This Novi server is older than its database, which Novi 9.9.9 has upgraded, so it does not serve it. Tell whoever runs Novi to replace this server with Novi 9.9.9 or later.";
+      await expect(write.promise).rejects.toMatchObject({ code: "unavailable", message });
+      // Before it next looks at the schema, too.
+      await expect(
+        older.db.transaction(async (tx) => {
+          await tx.execute(sql`delete from settings where key = 'schema-release'`);
+        }),
+      ).rejects.toMatchObject({ code: "unavailable", message });
+      expect(
+        await migration.query(
+          "select key from settings where key in ('written', 'schema-release')",
+        ),
+      ).toEqual([{ key: "schema-release" }]);
+    } finally {
+      await migration.end();
+      await database.drop();
+    }
+  });
+
+  it("lets a transaction begun during a migration wait for it, never deadlocking it", async () => {
+    const database = await freshDatabase();
+    const blocker = await testSession(database.url);
+    try {
+      // The database as the release before this one left it.
+      const folder = await mkdtemp(join(tmpdir(), "novi-migrations-"));
+      let newest = "";
+      try {
+        await cp(MIGRATIONS, folder, { recursive: true });
+        const journalPath = join(folder, "meta", "_journal.json");
+        const journal = JSON.parse(await readFile(journalPath, "utf8")) as {
+          entries: { tag: string }[];
+        };
+        newest = journal.entries.at(-1)?.tag ?? "";
+        journal.entries = journal.entries.slice(0, -1);
+        await writeFile(journalPath, JSON.stringify(journal));
+        const client = new pg.Client({ connectionString: database.url });
+        await client.connect();
+        try {
+          await migrate(drizzleNodePg({ client }), { migrationsFolder: folder });
+        } finally {
+          await client.end();
+        }
+      } finally {
+        await rm(folder, { recursive: true, force: true });
+      }
+      // Its record of the release, naming this release's schema so that the running server's
+      // transaction is not refused as older: what is tested here is who waits for whom.
+      await blocker.query(
+        "insert into settings (key, value, updated_at) values ('schema-release', $1::jsonb, now())",
+        [JSON.stringify({ release: "earlier", migration: newest })],
+      );
+      const names = (
+        await blocker.query("select tablename from pg_tables where schemaname = 'public'")
+      ).map((row) => String(row.tablename));
+      const running = await database.open({ poolSize: 2 });
+      const upgrading = await database.open({ poolSize: 2 });
+
+      // Holds the migration at its last step, recording its release, after it changed tables.
+      await blocker.query("begin");
+      await blocker.query("lock table settings in share mode");
+      const migrating = watch(upgrading.migrate());
+      expect(await blocker.settledOrWaiting(migrating.settled, 1)).toBe(false);
+      // A running server's transaction that reads every table.
+      const reading = watch(
+        running.db.transaction(async (tx) => {
+          for (const name of names) {
+            await tx.execute(sql`select 1 from ${sql.identifier(name)} limit 0`);
+          }
+        }),
+      );
+      expect(await blocker.settledOrWaiting(reading.settled, 2)).toBe(false);
+      await blocker.query("commit");
+      await migrating.promise;
+      await reading.promise;
+      expect(await upgrading.ready()).toEqual({ ok: true });
+    } finally {
+      await blocker.end();
+      await database.drop();
+    }
+  });
 });

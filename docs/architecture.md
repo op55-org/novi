@@ -2473,14 +2473,28 @@ startup.
 | `NOVI_QUERY_HELD_RESULTS_MB` | four times `NOVI_QUERY_MAX_RESULT_MB` | Results the server holds at once, across sources and requests; a run executes only when its result limit fits. |
 
 - **Migrations** run at startup under an advisory lock, or as a separate
-  `migrate` step; a server is ready only when the schema is exactly the
-  one it expects, so servers of an older release stop serving once the
-  database moves ahead of them, and their background work pauses. Each
-  migration records the release that made it, and a server of an older
-  release refuses to start on (or migrate) a newer database, naming the
-  release it needs, before it runs a job or accepts a request. The
-  server's commands are `serve` (the default), `migrate`, and
-  `recovery-link <email>`.
+  `migrate` step, all of them in one transaction: one that fails leaves
+  the database as it was, and the error names the migration. A server is
+  ready only when the schema is exactly the one it expects. Each
+  migration records the release that made it (`settings`,
+  `schema-release`), and a server of an older release refuses to start on
+  (or migrate) a newer database, naming the release it needs, before it
+  runs a job or accepts a request. The server's commands are `serve` (the
+  default), `migrate`, and `recovery-link <email>`.
+- **An older server stops writing when the database moves ahead.** A
+  migration holds the release record's row for update from its start;
+  every transaction that may write reads that row for share first and is
+  refused (`unavailable`) when it names a schema other than the server's.
+  So a transaction begun during a migration waits for it rather than
+  deadlocking it, and an older server's transactions are refused from the
+  migration's commit on. Each server also looks at the schema every 5
+  seconds (`SCHEMA_POLL_MS`) and, once a newer release has upgraded it,
+  answers every API request but health with 503 and a message naming the
+  release, and pauses its background work. A single statement written
+  outside a transaction is not fenced: in those 5 seconds an older server
+  may still write one (a run's record, a sign-in's state, a sync's
+  status). A release whose migration changes what such a row means must
+  still read rows written in the older meaning.
 - **Query work is shared** by the servers on one database: each keeps a
   row there while it is up, and they divide each source's statement
   limit, run each statement once, and keep results for each other

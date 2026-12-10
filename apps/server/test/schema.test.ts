@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
-import { ADMIN_GROUP_ID } from "@novi/core";
+import { ADMIN_GROUP_ID, authRoutes, healthRoutes, meRoutes } from "@novi/core";
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
@@ -15,10 +15,12 @@ import {
   type DatabaseHandle,
   embeddedDatabase,
   openEmbeddedDatabase,
+  type Readiness,
   rowsOf,
   SchemaError,
 } from "../src/db/database.ts";
 import { jobs } from "../src/db/schema.ts";
+import { createSchemaWatch } from "../src/db/schema-watch.ts";
 import { openDataDirectory } from "../src/platform/data-dir.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
 import { createTestServer } from "./support/server.ts";
@@ -107,6 +109,49 @@ describe("a database a newer release upgraded", () => {
     }
   });
 
+  it("makes a running server refuse every request but its health, naming the release", async () => {
+    const server = await createTestServer();
+    try {
+      const admin = await server.setupAdmin();
+      await admin.ok(meRoutes.get, {});
+      const [record] = rowsOf(
+        await server.services.db.execute(
+          sql`select value from settings where key = 'schema-release'`,
+        ),
+      );
+      await upgradeByNewerRelease(server.services.db);
+      await server.services.schema.refresh();
+      const refused = await admin.fails(meRoutes.get, {}, "unavailable");
+      expect(refused.message).toBe(
+        "This Novi server is older than its database, which Novi 9.9.9 has upgraded, so it does not serve it. Tell whoever runs Novi to replace this server with Novi 9.9.9 or later.",
+      );
+      expect((await admin.call(meRoutes.get, {})).status).toBe(503);
+      await server
+        .client()
+        .fails(
+          authRoutes.signIn,
+          { body: { email: "admin@example.com", password: "correct horse" } },
+          "unavailable",
+        );
+      expect((await server.client().call(healthRoutes.live, {})).status).toBe(200);
+      expect((await server.client().call(healthRoutes.ready, {})).status).toBe(503);
+      expect(
+        server.logs.lines.filter((line) =>
+          String(line.msg).startsWith("A newer release of Novi upgraded"),
+        ),
+      ).toHaveLength(1);
+
+      await undoUpgrade(server.services.db);
+      await server.services.db.execute(
+        sql`update settings set value = ${JSON.stringify(record?.value)}::jsonb where key = 'schema-release'`,
+      );
+      await server.services.schema.refresh();
+      await admin.ok(meRoutes.get, {});
+    } finally {
+      await server.stop();
+    }
+  });
+
   it("stops a server from starting, before it serves or runs anything", async () => {
     const dir = await mkdtemp(join(tmpdir(), "novi-schema-"));
     roots.push(dir);
@@ -142,6 +187,46 @@ describe("a database a newer release upgraded", () => {
     expect(output).not.toMatch(/is listening/);
     expect(output).not.toMatch(/sample data source/);
   }, 60_000);
+});
+
+describe("what a server sees of its database's schema", () => {
+  const newer: Readiness = { ok: false, reason: "Upgraded.", needs: { release: "9.9.9" } };
+  const unreachable: Readiness = { ok: false, reason: "The database could not be read." };
+
+  it("keeps refusing while the database does not answer, and serves once it matches", async () => {
+    const answers: Readiness[] = [newer, unreachable, { ok: true }, unreachable];
+    const watch = createSchemaWatch(async () => answers.shift() ?? { ok: true }, memoryLogger());
+    expect(watch.needs()).toBeNull();
+    await watch.refresh();
+    expect(watch.needs()).toEqual({ release: "9.9.9" });
+    // A database that does not answer says nothing of its schema: what was seen stands.
+    await watch.refresh();
+    expect(watch.needs()).toEqual({ release: "9.9.9" });
+    await watch.refresh();
+    expect(watch.needs()).toBeNull();
+    await watch.refresh();
+    expect(watch.needs()).toBeNull();
+  });
+
+  it("looks again every few seconds once started", async () => {
+    let looks = 0;
+    const watch = createSchemaWatch(
+      async () => {
+        looks += 1;
+        return newer;
+      },
+      memoryLogger(),
+      20,
+    );
+    watch.start();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    watch.stop();
+    expect(looks).toBeGreaterThan(1);
+    expect(watch.needs()).toEqual({ release: "9.9.9" });
+    const after = looks;
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(looks).toBe(after);
+  });
 });
 
 describe("migrating memberships to origins", () => {

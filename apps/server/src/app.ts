@@ -7,7 +7,8 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { Config } from "./config.ts";
 import { type ConnectContextFactory, createConnectionManager } from "./datasources/connections.ts";
 import { SYNC_JOB_TIMEOUT_MS } from "./datasources/sync.ts";
-import type { Database } from "./db/database.ts";
+import { type Database, olderServerMessage, type Readiness } from "./db/database.ts";
+import { createSchemaWatch } from "./db/schema-watch.ts";
 import type { Signals } from "./db/signals.ts";
 import { createEngineRegistry, type EngineDefinition } from "./engines.ts";
 import { createAddressResolver, peerAddress } from "./http/client-address.ts";
@@ -39,7 +40,7 @@ export interface AppDependencies {
   config: Config;
   db: Database;
   /** Whether the database answers and has this release's schema. */
-  ready: () => Promise<{ ok: true } | { ok: false; reason: string }>;
+  ready: () => Promise<Readiness>;
   /**
    * The engines data sources may use (`builtinEngines()`, and any a build
    * adds), registered in this order.
@@ -166,6 +167,7 @@ export function createApp(deps: AppDependencies): NoviApp {
     signIn,
     membership,
     ready: deps.ready,
+    schema: createSchemaWatch(deps.ready, deps.logger),
     validateResponses: deps.validateResponses ?? false,
   };
 
@@ -205,6 +207,14 @@ export function createApp(deps: AppDependencies): NoviApp {
     }),
   );
   app.use("/api/*", crossSiteCheck(deps.config));
+  // A server whose database a newer release upgraded serves nothing but its health.
+  app.use("/api/*", async (c, next) => {
+    const needs = services.schema.needs();
+    if (needs !== null && !c.req.path.startsWith("/api/v1/health/")) {
+      throw new NoviError("unavailable", olderServerMessage(needs));
+    }
+    await next();
+  });
 
   const router = createRouter(app, services);
   registerIdentityRoutes(router, services);
@@ -239,12 +249,14 @@ export function createApp(deps: AppDependencies): NoviApp {
     app,
     services,
     async start() {
+      services.schema.start();
       await membership?.start();
     },
     cancel() {
       services.pipeline.cancel();
     },
     async close() {
+      services.schema.stop();
       services.pipeline.cancel();
       await services.jobs.stop();
       await services.pipeline.stop();

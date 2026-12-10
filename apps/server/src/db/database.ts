@@ -1,12 +1,12 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
+import { NoviError } from "@novi/core";
 import { sql } from "drizzle-orm";
+import { readMigrationFiles } from "drizzle-orm/migrator";
 import { drizzle as drizzleNodePg } from "drizzle-orm/node-postgres";
-import { migrate as migrateNodePg } from "drizzle-orm/node-postgres/migrator";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
-import { migrate as migratePglite } from "drizzle-orm/pglite/migrator";
 import pg from "pg";
 import type { Logger } from "../platform/logger.ts";
 import { DATABASE_LIMITS } from "./limits.ts";
@@ -45,7 +45,7 @@ export interface DatabaseHandle {
    */
   migrate(): Promise<void>;
   /** Whether the database answers and has the schema this release expects. */
-  ready(): Promise<{ ok: true } | { ok: false; reason: string }>;
+  ready(): Promise<Readiness>;
   /**
    * Signals between the servers on this database (`signals.ts`): `LISTEN`
    * on a connection of its own in PostgreSQL mode, none in embedded mode.
@@ -55,11 +55,32 @@ export interface DatabaseHandle {
   close(): Promise<void>;
 }
 
+/**
+ * Whether a server may serve its database, and when not, why, for its
+ * operator. `needs` is set when a newer release has upgraded the database:
+ * the release it names (null when it does not say), so the server can tell
+ * the people it refuses what to ask for.
+ */
+export type Readiness =
+  | { ok: true }
+  | { ok: false; reason: string; needs?: { release: string | null } };
+
 /** Thrown when the database's schema is not one this release may use; the message says what to do. */
 export class SchemaError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "SchemaError";
+  }
+}
+
+/**
+ * Thrown when a migration failed: the message names it, says the database
+ * was left as it was, and what to do; `cause` is the database's error.
+ */
+export class MigrationError extends Error {
+  constructor(message: string, options: { cause: unknown }) {
+    super(message, options);
+    this.name = "MigrationError";
   }
 }
 
@@ -111,21 +132,29 @@ type SchemaState =
   /** A newer release migrated it; who, when the database says. */
   | { state: "newer"; upgradedBy: { release: string; migration: string } | null };
 
+/**
+ * Where the database's schema stands. The record of migrations missing
+ * means no schema; any failure to read (the database does not answer, a
+ * permission) is thrown. Nothing here fails on a database without the
+ * schema, so it may run inside a transaction.
+ */
 async function inspectSchema(db: Executor): Promise<SchemaState> {
   const expected = expectedMigration();
-  let latest: number;
-  try {
-    const result = await db.execute(
-      sql`select max(created_at)::text as latest from drizzle.__drizzle_migrations`,
-    );
-    latest = Number(rowsOf(result)[0]?.latest ?? 0);
-  } catch {
-    return { state: "missing" };
-  }
+  const [found] = rowsOf(
+    await db.execute(
+      sql`select to_regclass('drizzle.__drizzle_migrations') is not null as migrations, to_regclass('public.settings') is not null as settings`,
+    ),
+  );
+  if (found?.migrations !== true) return { state: "missing" };
+  const result = await db.execute(
+    sql`select max(created_at)::text as latest from drizzle.__drizzle_migrations`,
+  );
+  const latest = Number(rowsOf(result)[0]?.latest ?? 0);
   if (latest < expected.when) return { state: "older" };
   if (latest === expected.when) return { state: "current" };
   let upgradedBy: { release: string; migration: string } | null = null;
-  try {
+  // A newer schema need not keep this record where this release looks for it.
+  if (found.settings === true) {
     const result = await db.execute(
       sql`select value from settings where key = ${SCHEMA_RELEASE_KEY}`,
     );
@@ -136,8 +165,6 @@ async function inspectSchema(db: Executor): Promise<SchemaState> {
         upgradedBy = { release, migration };
       }
     }
-  } catch {
-    // A newer schema need not keep this record where this release looks for it.
   }
   return { state: "newer", upgradedBy };
 }
@@ -153,8 +180,24 @@ function newerSchemaMessage(upgradedBy: { release: string; migration: string } |
   return `The database was upgraded by ${theirs}; this server is ${ours}. Start ${need} or a later one. To go back to this release, restore the backup taken before the upgrade.`;
 }
 
-async function schemaState(db: Database): Promise<{ ok: true } | { ok: false; reason: string }> {
-  const found = await inspectSchema(db);
+/**
+ * What a person a server refuses reads when a newer release has upgraded
+ * its database: in words they can pass to whoever runs Novi.
+ */
+export function olderServerMessage(needs: { release: string | null }): string {
+  const release = needs.release === null ? "a newer release of Novi" : `Novi ${needs.release}`;
+  const replacement =
+    needs.release === null ? "the newer release" : `Novi ${needs.release} or later`;
+  return `This Novi server is older than its database, which ${release} has upgraded, so it does not serve it. Tell whoever runs Novi to replace this server with ${replacement}.`;
+}
+
+async function schemaState(db: Database): Promise<Readiness> {
+  let found: SchemaState;
+  try {
+    found = await inspectSchema(db);
+  } catch (error) {
+    return { ok: false, reason: `The database could not be read: ${databaseFailure(error)}` };
+  }
   switch (found.state) {
     case "current":
       return { ok: true };
@@ -166,28 +209,178 @@ async function schemaState(db: Database): Promise<{ ok: true } | { ok: false; re
     case "missing":
       return { ok: false, reason: "The database has no Novi schema yet: run migrations." };
     case "newer":
-      return { ok: false, reason: newerSchemaMessage(found.upgradedBy) };
+      return {
+        ok: false,
+        reason: newerSchemaMessage(found.upgradedBy),
+        needs: { release: found.upgradedBy?.release ?? null },
+      };
   }
 }
 
 /**
- * Migrates through `run` unless a newer release has upgraded the database,
- * writes the sort keys of rows that have none, then records this release as
- * the one the schema is at. `executor` is
- * where the check and the record are made: the connection holding the
- * migration lock, in PostgreSQL mode.
+ * A database error in an operator's words: the common causes by their
+ * codes, else the database's own message, which names no password. Never
+ * the connection string.
  */
-async function migrateChecked(executor: Executor, run: () => Promise<void>): Promise<void> {
-  const before = await inspectSchema(executor);
-  if (before.state === "newer") throw new SchemaError(newerSchemaMessage(before.upgradedBy));
-  await run();
-  // Rows the migrations gave a sort key column get their keys before anything reads them.
-  await fillSortKeys(executor);
-  const value = JSON.stringify({ release: RELEASE, migration: expectedMigration().tag });
-  await executor.execute(
-    sql`insert into settings (key, value, updated_at) values (${SCHEMA_RELEASE_KEY}, ${value}::jsonb, now())
-        on conflict (key) do update set value = excluded.value, updated_at = excluded.updated_at`,
-  );
+export function databaseFailure(error: unknown): string {
+  const codes = new Set<string>();
+  // The innermost error's own words: a query's wrapper adds its statement and values.
+  let innermost = error;
+  for (let current = error, depth = 0; current && depth < 5; depth++) {
+    innermost = current;
+    if (typeof current === "object") {
+      if ("code" in current && typeof current.code === "string") codes.add(current.code);
+      if ("errors" in current && Array.isArray(current.errors)) {
+        for (const each of current.errors) {
+          if (typeof each === "object" && each && "code" in each) codes.add(String(each.code));
+        }
+      }
+    }
+    current = typeof current === "object" && "cause" in current ? current.cause : undefined;
+  }
+  const words: [string, string][] = [
+    [
+      "ECONNREFUSED",
+      "nothing is listening at that address and port. Check that PostgreSQL is running and that the host and port are right.",
+    ],
+    ["ENOTFOUND", "no host has that name. Check the host in NOVI_DATABASE_URL."],
+    ["EAI_AGAIN", "the host's name could not be looked up. Check the host and this machine's DNS."],
+    [
+      "ETIMEDOUT",
+      "the database did not answer in time. Check the host, the port, and that a firewall lets this server reach it.",
+    ],
+    [
+      "ECONNRESET",
+      "the database closed the connection. Check that it accepts connections from this server, and its TLS settings.",
+    ],
+    [
+      "28P01",
+      "the database refused the password. Check the user and password in NOVI_DATABASE_URL.",
+    ],
+    [
+      "28000",
+      "the database does not let this user connect from here. Check its pg_hba.conf and the user.",
+    ],
+    ["3D000", "there is no such database. Create it, or check its name in NOVI_DATABASE_URL."],
+    [
+      "42501",
+      "the user may not do this. Give it ownership of the database, or the rights to create and change tables in it.",
+    ],
+    [
+      "53300",
+      "the database has no connections left. Raise its max_connections, or lower what other clients use.",
+    ],
+    ["57P03", "the database is starting up or shutting down. Start Novi again once it is up."],
+  ];
+  for (const [code, said] of words) if (codes.has(code)) return said;
+  const message = innermost instanceof Error ? innermost.message : String(innermost);
+  return `${message}.`.replace(/\.\.$/, ".");
+}
+
+/**
+ * Brings the database up to this release, in one transaction: locks the
+ * record of the release the schema is at (so a write transaction of
+ * another server, which reads it first, waits for the upgrade and then
+ * sees it), refuses a database a newer release has upgraded, applies the
+ * migrations it lacks in order, writes the sort keys of rows that have
+ * none, and records this release. A migration that fails leaves the
+ * database as it was (`MigrationError` names it). `db` is where it runs:
+ * the connection holding the migration lock, in PostgreSQL mode.
+ */
+async function migrateChecked(db: Database): Promise<void> {
+  const journal = JSON.parse(readFileSync(`${MIGRATIONS_FOLDER}/meta/_journal.json`, "utf8")) as {
+    entries: { tag: string }[];
+  };
+  const files = readMigrationFiles({ migrationsFolder: MIGRATIONS_FOLDER });
+  let applying: string | null = null;
+  try {
+    await db.transaction(async (tx) => {
+      const [has] = rowsOf(
+        await tx.execute(sql`select to_regclass('public.settings') is not null as has`),
+      );
+      if (has?.has === true) {
+        await tx.execute(sql`select 1 from settings where key = ${SCHEMA_RELEASE_KEY} for update`);
+      }
+      const before = await inspectSchema(tx);
+      if (before.state === "newer") throw new SchemaError(newerSchemaMessage(before.upgradedBy));
+      await tx.execute(sql`create schema if not exists drizzle`);
+      await tx.execute(
+        sql`create table if not exists drizzle.__drizzle_migrations (id serial primary key, hash text not null, created_at bigint)`,
+      );
+      const [last] = rowsOf(
+        await tx.execute(
+          sql`select max(created_at)::text as latest from drizzle.__drizzle_migrations`,
+        ),
+      );
+      const latest = Number(last?.latest ?? 0);
+      for (const [index, migration] of files.entries()) {
+        if (migration.folderMillis <= latest) continue;
+        applying = journal.entries[index]?.tag ?? `number ${index}`;
+        for (const statement of migration.sql) {
+          if (statement.trim() !== "") await tx.execute(sql.raw(statement));
+        }
+        await tx.execute(
+          sql`insert into drizzle.__drizzle_migrations (hash, created_at) values (${migration.hash}, ${migration.folderMillis})`,
+        );
+      }
+      applying = "writing sort keys";
+      // Rows the migrations gave a sort key column get their keys before anything reads them.
+      await fillSortKeys(tx);
+      const value = JSON.stringify({ release: RELEASE, migration: expectedMigration().tag });
+      await tx.execute(
+        sql`insert into settings (key, value, updated_at) values (${SCHEMA_RELEASE_KEY}, ${value}::jsonb, now())
+            on conflict (key) do update set value = excluded.value, updated_at = excluded.updated_at`,
+      );
+      applying = null;
+    });
+  } catch (error) {
+    if (error instanceof SchemaError) throw error;
+    const what =
+      applying === null
+        ? "Bringing the database up to date failed"
+        : applying === "writing sort keys"
+          ? "Bringing the database up to date failed while writing sort keys"
+          : `Migration ${applying} failed`;
+    throw new MigrationError(
+      `${what}: ${databaseFailure(error)} The database was left as it was: nothing of this upgrade was kept. Fix the cause and start Novi again, or restore the backup taken before the upgrade and start the release that made it.`,
+      { cause: error },
+    );
+  }
+}
+
+/**
+ * Makes every transaction that may write read the record of the release
+ * the schema is at first, for share: one that a migration has locked
+ * waits for it, then sees the release it made. A transaction of a server
+ * whose release is older than that is refused (`unavailable`), so a server
+ * whose database moved ahead writes nothing more in a transaction, from
+ * the moment the migration commits.
+ */
+function fenced(db: Database): Database {
+  const begin = db.transaction.bind(db);
+  const expected = expectedMigration().tag;
+  const transaction: Database["transaction"] = (work, config) =>
+    begin(async (tx) => {
+      if (config?.accessMode !== "read only") {
+        const [row] = rowsOf(
+          await tx.execute(
+            sql`select value from settings where key = ${SCHEMA_RELEASE_KEY} for share`,
+          ),
+        );
+        const value = row?.value;
+        if (typeof value === "object" && value !== null) {
+          const { release, migration } = value as Record<string, unknown>;
+          if (typeof migration === "string" && migration !== expected) {
+            throw new NoviError(
+              "unavailable",
+              olderServerMessage({ release: typeof release === "string" ? release : null }),
+            );
+          }
+        }
+      }
+      return work(tx);
+    }, config);
+  return Object.assign(db, { transaction });
 }
 
 /**
@@ -230,10 +423,7 @@ export function embeddedDatabase(client: PGlite): DatabaseHandle {
     heartbeat: db,
     mode: "embedded",
     // PGlite serves one process, which holds the data directory's lock: no advisory lock needed.
-    migrate: () =>
-      migrateChecked(db, () =>
-        migratePglite(drizzlePglite({ client, schema }), { migrationsFolder: MIGRATIONS_FOLDER }),
-      ),
+    migrate: () => migrateChecked(db),
     ready: () => schemaState(db),
     signals: () => noSignals,
     close: () => client.close(),
@@ -311,7 +501,7 @@ export async function openPostgresDatabase(
     queryMs: DATABASE_LIMITS.heartbeatMs,
     logger: options.logger,
   });
-  const db = drizzleNodePg({ client: pool, schema }) as unknown as Database;
+  const db = fenced(drizzleNodePg({ client: pool, schema }) as unknown as Database);
   return {
     db,
     heartbeat: drizzleNodePg({ client: heartbeatPool, schema }) as unknown as Database,
@@ -324,9 +514,8 @@ export async function openPostgresDatabase(
         await connection.query("select set_config('statement_timeout', '0', false)");
         await connection.query("select pg_advisory_lock($1)", [MIGRATION_LOCK]);
         try {
-          const locked = drizzleNodePg({ client: connection, schema });
-          await migrateChecked(locked as unknown as Database, () =>
-            migrateNodePg(locked, { migrationsFolder: MIGRATIONS_FOLDER }),
+          await migrateChecked(
+            drizzleNodePg({ client: connection, schema }) as unknown as Database,
           );
         } finally {
           await connection.query("select pg_advisory_unlock($1)", [MIGRATION_LOCK]);
