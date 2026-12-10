@@ -49,8 +49,9 @@ import { endsToTry, spanOf } from "../../variations.ts";
 
 /**
  * Scatter and bubble: a point per row at two numbers, sized by a third
- * (bubbles) and colored by a grouping. Points of a summary are named by its
- * groupings, so a click says which group a point is.
+ * (bubbles) and colored by a grouping. A point stands for its row: a click
+ * names every grouping of it, so it says which group, or which row, a
+ * point is.
  */
 export interface ScatterSettings extends CommonSettings, AxesSettings, GoalSettings {
   x: string | null;
@@ -266,12 +267,21 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
       { column: y.name, need: "value" },
     ];
     if (size) needs.push({ column: size.name, need: "zero-or-more" });
+    // A point stands for its row: every grouping of the result (of a
+    // summary, its groups; of rows, each row's own values), then the
+    // numbers it is placed and sized by that measure.
+    const groupings = result.columns
+      .filter((column) => column.role === "dimension")
+      .map((column) => column.name);
     const rows = keptRows(table, rowsMeeting(table, needs, issues), [
-      x.name,
-      y.name,
-      ...(size ? [size.name] : []),
-      ...(color ? [color.name] : []),
-      ...names.map((column) => column.name),
+      ...new Set([
+        x.name,
+        y.name,
+        ...(size ? [size.name] : []),
+        ...(color ? [color.name] : []),
+        ...names.map((column) => column.name),
+        ...groupings,
+      ]),
     ]);
 
     const marks: ChartMark[] = [
@@ -350,7 +360,7 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
         ...(yDomain ? { domain: yDomain } : {}),
       },
     };
-    const dimensions = [...names.map((column) => column.name)];
+    const dimensions = groupings;
     return {
       kind: "chart",
       options,

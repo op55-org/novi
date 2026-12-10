@@ -67,13 +67,4 @@ export const KNOWN: readonly KnownFault[] = [
       settings: {},
     },
   },
-  {
-    name: "a scatter's point stands for its row when clicked",
-    reason:
-      "A scatter declares only its groupings of names as what its points stand for, and every axis as a measure: over a result with no grouping of names (bins of totals, a month and a size) a click on a point names nothing, and where an axis holds a grouping (a latitude) it names no measure. What a point stands for is the charts'.",
-    visualizations: ["scatter"],
-    fault:
-      /^\d+ clicks on points stand for (nothing|other rows than they are drawn from \(.*: it does not name the \S+ it shows\))$/,
-    example: { type: "scatter", result: () => fixtures.ordersByTotalBins(), settings: {} },
-  },
 ];

@@ -991,6 +991,27 @@ describe("clicks made to be wrong", () => {
       expect.stringMatching(/^3 clicks on bar stand for other rows than they are drawn from/),
     ]);
   });
+
+  it("points that stand for their groupings of names alone fail: a point stands for its row", async () => {
+    const result = fixtures.ordersByTotalBins();
+    const own = await registry.load("scatter");
+    const clicks = (faults: readonly string[]) =>
+      faults.filter((fault) => /clicks on points/.test(fault));
+    expect(clicks(faultsOf(own, "scatter", result, {}))).toEqual([]);
+    // Its points named by the groupings of names the result has: none here.
+    const mutant = await changed("scatter", (input, build) => {
+      const drawing = chart(build(input));
+      const info = drawing.marks.points;
+      if (info === undefined) throw new Error("no points");
+      const names = input.result.columns
+        .filter((column) => column.kind === "breakout" && column.baseType === "string")
+        .map((column) => column.name);
+      return { ...drawing, marks: { points: { ...info, dimensions: names } } };
+    });
+    expect(clicks(faultsOf(mutant, "scatter", result, {}))).toEqual([
+      expect.stringMatching(/^\d+ clicks on points stand for nothing$/),
+    ]);
+  });
 });
 
 /** Two sums by team and region: what pairs, stacks, and reduced places are drawn of. */

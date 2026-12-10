@@ -2312,7 +2312,10 @@ says how.
 - **Clicks** are read from Herceg's events by one resolver, which gives the
   column values an item stands for (a value, a range for a time bucket
   or a bin, or null for the empty group); `drills` in `@novi/query` turns
-  them into actions.
+  them into actions. A scatter's point stands for its row: every grouping
+  of a summary, or of rows each row's own values, so a click offers what
+  the library offers for that row (see these rows, or filters by its
+  values).
 - **Series colors are assigned by value**: each value hashes to a color of
   Herceg's palette, and values that land on the same color take the next
   free one, so the series present always differ (up to the palette's
