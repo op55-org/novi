@@ -1,6 +1,7 @@
 import { type AgentBudget, type AgentSettings, NoviError } from "@novi/core";
-import { and, eq, lt, sql } from "drizzle-orm";
+import { and, eq, inArray, lt, sql } from "drizzle-orm";
 import { agentUsage } from "../db/schema.ts";
+import { firstInWindow } from "../identity/rate-limit.ts";
 import type { Services } from "../services.ts";
 
 /**
@@ -17,6 +18,11 @@ import type { Services } from "../services.ts";
  * where the data source says) is added when it ends. A call already running
  * when a budget runs out finishes, so a budget can be passed by what calls
  * running at once return.
+ *
+ * Once a budget is spent, a call is refused on a read of the counters and
+ * writes nothing: an agent that keeps calling costs the database a read
+ * each time, and its refusals are recorded once in the budget's window
+ * (`firstRefusal`), not once each.
  */
 
 /** How long a budget's window lasts. */
@@ -53,6 +59,30 @@ export interface CountedCall {
   charge(usage: Usage): Promise<void>;
 }
 
+/** The counters of these keys as they are, each with whether its window has ended. */
+async function readCounters(
+  services: Pick<Services, "db">,
+  keys: readonly string[],
+): Promise<Map<string, Counted & { ended: boolean }>> {
+  const rows = await services.db
+    .select({
+      key: agentUsage.key,
+      windowStart: agentUsage.windowStart,
+      calls: agentUsage.calls,
+      statements: agentUsage.statements,
+      rows: agentUsage.rows,
+      bytes: agentUsage.bytes,
+      bytesRead: agentUsage.bytesRead,
+      leftMs: sql<number>`(extract(epoch from (${agentUsage.windowStart} + ${WINDOW} - now())) * 1000)::float8`,
+      ended: sql<boolean>`${agentUsage.windowStart} <= now() - ${WINDOW}`,
+    })
+    .from(agentUsage)
+    .where(inArray(agentUsage.key, [...keys]));
+  return new Map(
+    rows.map((row) => [row.key, { ...row, leftMs: Number(row.leftMs), ended: Boolean(row.ended) }]),
+  );
+}
+
 async function countCall(services: Pick<Services, "db">, key: string): Promise<Counted> {
   // To the millisecond, as a charge finds the window again by it.
   const now = sql`date_trunc('milliseconds', now())`;
@@ -86,13 +116,19 @@ async function countCall(services: Pick<Services, "db">, key: string): Promise<C
 }
 
 /**
- * The first part of a budget that is spent, or null. Every call counts
- * against calls and the data returned; a call that reads a data source
- * against queries, rows, and data read too, so a spent budget of rows
- * leaves an agent its metadata.
+ * The first part of a budget that is spent, or null, for a call counted in
+ * `counted` (`calls` includes it) or, with `uncounted`, for one about to
+ * be. Every call counts against calls and the data returned; a call that
+ * reads a data source against queries, rows, and data read too, so a spent
+ * budget of rows leaves an agent its metadata.
  */
-function spent(counted: Counted, budget: AgentBudget, readsData: boolean): string | null {
-  if (counted.calls > budget.calls) return "tool calls";
+function spent(
+  counted: Counted,
+  budget: AgentBudget,
+  readsData: boolean,
+  uncounted = false,
+): string | null {
+  if (counted.calls + (uncounted ? 1 : 0) > budget.calls) return "tool calls";
   if (counted.bytes >= budget.bytes) return "data returned";
   if (!readsData) return null;
   if (counted.statements >= budget.statements) return "queries";
@@ -101,21 +137,32 @@ function spent(counted: Counted, budget: AgentBudget, readsData: boolean): strin
   return null;
 }
 
-/** The refusal for a spent budget, saying when it is renewed. */
-function refusal(counted: Counted, whose: string, part: string): NoviError {
-  const seconds = Math.max(1, Math.ceil(counted.leftMs / 1000));
-  const hours = Math.ceil(seconds / 3600);
-  return new NoviError(
-    "rate-limited",
-    `${whose} budget of ${part} for the day is spent. It renews in ${hours === 1 ? "an hour" : `${hours} hours`}; try again then, or ask an administrator for a larger budget.`,
-    { details: { retryAfterSeconds: seconds } },
-  );
+/**
+ * A call refused because a budget is spent: `rate-limited`, saying when it
+ * is renewed, and which budget's window it was refused in, for recording
+ * the refusal once in that window.
+ */
+export class BudgetSpent extends NoviError {
+  /** The spent budget's counter and the start of its window. */
+  readonly window: { key: string; start: Date };
+
+  constructor(counted: Counted, whose: string, part: string) {
+    const seconds = Math.max(1, Math.ceil(counted.leftMs / 1000));
+    const hours = Math.ceil(seconds / 3600);
+    super(
+      "rate-limited",
+      `${whose} budget of ${part} for the day is spent. It renews in ${hours === 1 ? "an hour" : `${hours} hours`}; try again then, or ask an administrator for a larger budget.`,
+      { details: { retryAfterSeconds: seconds } },
+    );
+    this.window = { key: counted.key, start: counted.windowStart };
+  }
 }
 
 /**
  * Counts one call against the token's and the person's budgets, and
- * refuses it (`rate-limited`, with when to try again) when either is spent.
- * A refused call stays counted.
+ * refuses it (`BudgetSpent`, with when to try again) when either is spent.
+ * A call refused because a budget was spent before it is refused on a read
+ * and not counted; one that spends it as it is counted stays counted.
  */
 export async function takeCall(
   services: Pick<Services, "db" | "logger">,
@@ -124,12 +171,22 @@ export async function takeCall(
   readsData: boolean,
 ): Promise<CountedCall> {
   const keys = { token: `token:${who.tokenId}`, person: `person:${who.userId}` };
+  const before = await readCounters(services, [keys.token, keys.person]);
+  for (const [key, budget, whose] of [
+    [keys.token, settings.tokenBudget, "This token's"],
+    [keys.person, settings.personBudget, "Your"],
+  ] as const) {
+    const counted = before.get(key);
+    if (!counted || counted.ended) continue;
+    const part = spent(counted, budget, readsData, true);
+    if (part) throw new BudgetSpent(counted, whose, part);
+  }
   const token = await countCall(services, keys.token);
   const tokenSpent = spent(token, settings.tokenBudget, readsData);
-  if (tokenSpent) throw refusal(token, "This token's", tokenSpent);
+  if (tokenSpent) throw new BudgetSpent(token, "This token's", tokenSpent);
   const person = await countCall(services, keys.person);
   const personSpent = spent(person, settings.personBudget, readsData);
-  if (personSpent) throw refusal(person, "Your", personSpent);
+  if (personSpent) throw new BudgetSpent(person, "Your", personSpent);
   let charged = false;
   return {
     async charge(usage) {
@@ -162,6 +219,24 @@ export async function takeCall(
       }
     },
   };
+}
+
+/**
+ * Whether this is the first refusal in a spent budget's window, noting it
+ * if so: a refusal is recorded once in a window, however often the agent
+ * calls. A refusal after the first is found by a read, and writes nothing.
+ */
+export function firstRefusal(
+  services: Pick<Services, "db">,
+  spentBudget: BudgetSpent,
+): Promise<boolean> {
+  const { key, start } = spentBudget.window;
+  return firstInWindow(
+    services,
+    "agent-budget-refused",
+    `${key}@${start.getTime()}`,
+    BUDGET_WINDOW_MS,
+  );
 }
 
 /** Deletes counters whose windows ended a day ago. Run by the pruning job. */

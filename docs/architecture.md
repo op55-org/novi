@@ -2833,8 +2833,31 @@ server's.
   by what they return. The count is one statement on the counter's row,
   so servers asking at once for a budget's last call pass it once.
 - A spent budget of statements or rows leaves an agent its metadata.
+- Once a budget is spent, a call is refused on a read of the counters and
+  writes nothing; its refusals are recorded (`agent.call`) once in the
+  budget's window, not once each.
+- A call refused for its tool's name, or for its input, counts too: input
+  is passed to `callTool` as it came, which parses it, so only a name the
+  token has no tool by is refused before the budgets, and that request
+  counts against the requests a minute.
 - A server whose database a newer release has upgraded refuses `/mcp`
   as it refuses the API ([New versions](running.md#new-versions)).
+
+### Requests a minute
+
+In front of the protocol, every request that reaches `/mcp` with a live
+token counts against two limits a minute: its token's (300 by default)
+and its person's across their tokens (600), an administrator's setting
+beside the budgets. A request is counted before its body is read and
+before anything else is done for it, whatever it asks (a tool call, a
+list of tools, a notification, something the protocol library refuses),
+in `rate_limits` on the database's clock, so every server counts the
+same. Past either, `429` with `Retry-After`; a request refused so costs
+two reads (the token, the full window) and writes nothing.
+
+A list of tools is answered from what the token's scopes and the results'
+choice fix: each tool's JSON Schemas are made once, when first listed,
+and kept.
 
 ### The endpoint
 
@@ -2854,15 +2877,24 @@ answers any request. In order:
    expired, or its person may not act through one (see the token's
    **Ends** below); these are limited per address (an IPv6 address by its
    /64), and a live token is never refused by that limit.
-4. The SDK answers the protocol, offering only the tools the token's
+4. The request counts against the [requests a minute](#requests-a-minute):
+   past them, `429`, before the body is read.
+5. One JSON-RPC message: a batch (a JSON array) is refused whole with
+   `400`, as every revision served says a POST's body is a single
+   message. A request without `MCP-Protocol-Version` is refused with
+   `400` unless it is `initialize`: 2026-07-28 says a server that does
+   not serve clients older than 2025-06-18 must.
+6. The SDK answers the protocol, offering only the tools the token's
    scopes and the results' choice allow, each with its input and output
    schemas, annotations, and an answer both as structured content and as
    the same JSON in text.
 
+Anything under the path (`/mcp/…`) answers `404`, never the app's page.
+
 | Protocol revision | Served |
 | --- | --- |
 | 2026-07-28 | Statelessly, its own way. A client ending the request cancels the call. |
-| 2025-11-25, 2025-06-18 | Statelessly. `notifications/cancelled` aborts a running call of that token and request id on the same server; one that reaches another server finds nothing, and the call runs to its end or its time limit. |
+| 2025-11-25, 2025-06-18 | Statelessly. `notifications/cancelled` aborts a running call of that token and request id on the same server; one that reaches another server finds nothing, and the call runs to its end or its time limit. A client going away does not cancel its call, as these revisions say: it runs to its end or its time limit. |
 | Any other named in a request | `400`. An older client is offered 2025-11-25 at `initialize`. |
 
 Every answer, refusals included, carries the site's security headers

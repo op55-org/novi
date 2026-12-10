@@ -21,7 +21,7 @@ import {
   countingState,
   createCountingDriver,
 } from "./support/counting-driver.ts";
-import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
+import { createTestServer, ORIGIN, type TestClient, type TestServer } from "./support/server.ts";
 
 /**
  * Adding a tool: its own definition and one registration, served at once
@@ -299,6 +299,75 @@ describe("a call the client stops", () => {
       }
     });
   }
+});
+
+describe("a 2025 client that goes away", () => {
+  it("has not cancelled its call: it runs to its end (2025-11-25, Transports)", async () => {
+    const token = await makeToken(admin, ["data:read"]);
+    const cancelledBefore = source.cancelled;
+    let started: () => void = () => undefined;
+    const running = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    let release: () => void = () => undefined;
+    source.hold = () => {
+      started();
+      return new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    };
+    try {
+      const gone = new AbortController();
+      const request = server.app
+        .request(
+          new Request(new URL("/mcp", ORIGIN), {
+            method: "POST",
+            signal: gone.signal,
+            headers: {
+              authorization: `Bearer ${token.secret}`,
+              "content-type": "application/json",
+              accept: "application/json, text/event-stream",
+              "mcp-protocol-version": "2025-11-25",
+            },
+            body: JSON.stringify({
+              jsonrpc: "2.0",
+              id: 7,
+              method: "tools/call",
+              params: {
+                name: "run_query",
+                arguments: {
+                  query: {
+                    type: "structured",
+                    version: 1,
+                    datasourceId,
+                    source: { type: "table", schema: "public", table: "orders" },
+                    stages: [{ aggregations: [{ name: "count", expr: call("count", []) }] }],
+                  },
+                },
+              },
+            }),
+          }),
+        )
+        .then((response) => response.body?.cancel())
+        .catch(() => undefined);
+      await running;
+      gone.abort();
+      await request;
+      for (let turn = 0; turn < 20; turn++) await new Promise((resolve) => setImmediate(resolve));
+      expect(source.cancelled).toBe(cancelledBefore);
+      release();
+      await until(async () => {
+        const events = await server.services.db
+          .select()
+          .from(auditEvents)
+          .where(eq(auditEvents.agentTokenId, token.id));
+        return events.some((event) => event.details?.outcome === "ok");
+      });
+      expect(source.cancelled).toBe(cancelledBefore);
+    } finally {
+      source.hold = undefined;
+    }
+  });
 });
 
 describe("what the endpoint refuses to read", () => {

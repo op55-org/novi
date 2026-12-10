@@ -15,7 +15,7 @@ import type { UserSubject } from "../identity/subject.ts";
 import { inOwnWords, isInOwnWords } from "../pipeline/words.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, RequestInfo, Services } from "../services.ts";
-import { NO_USAGE, takeCall, type Usage } from "./budgets.ts";
+import { BudgetSpent, firstRefusal, NO_USAGE, takeCall, type Usage } from "./budgets.ts";
 
 /**
  * The tools agents call, as a registry: an instance passed in `Services`,
@@ -101,13 +101,27 @@ export interface ToolRegistry {
   list(): readonly AnyTool[];
   /** The tools an agent may call, where results may hold `results`, in the order registered. */
   available(invocation: Invocation, results: AgentResultKind): AnyTool[];
-  /** The JSON Schemas of a tool's input and output, derived from its zod schemas. */
-  jsonSchemas(tool: AnyTool): { input: Record<string, unknown>; output: Record<string, unknown> };
+  /**
+   * The JSON Schemas of a tool's input and output, derived from its zod
+   * schemas once and kept: what a list of tools says of a tool never
+   * changes while the server runs.
+   */
+  jsonSchemas(tool: AnyTool): ToolJsonSchemas;
 }
+
+/** A tool's input and output as JSON Schemas (draft 2020-12, as the protocol publishes them). */
+export interface ToolJsonSchemas {
+  input: Record<string, unknown>;
+  output: Record<string, unknown>;
+}
+
+/** Draft 2020-12, the JSON Schema the protocol's tool lists are written in. */
+const JSON_SCHEMA_TARGET = "draft-2020-12";
 
 /** A registry of these tools; `builtinTools()` holds Novi's. */
 export function createToolRegistry(tools: readonly AnyTool[] = []): ToolRegistry {
   const byName = new Map<string, AnyTool>();
+  const schemas = new WeakMap<AnyTool, ToolJsonSchemas>();
   const registry: ToolRegistry = {
     register(tool) {
       if (!TOOL_NAME.test(tool.name)) {
@@ -126,10 +140,17 @@ export function createToolRegistry(tools: readonly AnyTool[] = []): ToolRegistry
       );
     },
     jsonSchemas(tool) {
-      return {
-        input: z.toJSONSchema(tool.input, { io: "input", unrepresentable: "any" }),
-        output: z.toJSONSchema(tool.output, { io: "output", unrepresentable: "any" }),
-      };
+      let made = schemas.get(tool);
+      if (!made) {
+        const input: z.ZodType = tool.input;
+        const output: z.ZodType = tool.output;
+        made = {
+          input: input["~standard"].jsonSchema.input({ target: JSON_SCHEMA_TARGET }),
+          output: output["~standard"].jsonSchema.output({ target: JSON_SCHEMA_TARGET }),
+        };
+        schemas.set(tool, made);
+      }
+      return made;
     },
   };
   for (const tool of tools) registry.register(tool);
@@ -238,7 +259,9 @@ export interface CallOptions {
  * settings say; its input is parsed; the handler runs with a checker for the
  * call; its output is checked against its schema; what it used is charged;
  * and one audit event records the call (the tool and how it ended, never
- * its input or output). Refusals come back as outcomes, never as throws.
+ * its input or output), but for a call refused because a budget is spent,
+ * which is recorded once in the budget's window. Refusals come back as
+ * outcomes, never as throws.
  */
 export async function callTool(
   services: Services,
@@ -257,6 +280,7 @@ export async function callTool(
   const caller: UserSubject & { invocation: Invocation } = { ...subject, invocation };
   const actor: Actor & { subject: UserSubject } = { subject: caller, request: options.request };
   let code: ErrorCode | "ok" = "ok";
+  let spentBudget: BudgetSpent | null = null;
   try {
     // Every call counts, one refused for its name or its input too: none goes unseen by the budgets.
     const counted = await takeCall(
@@ -267,6 +291,7 @@ export async function callTool(
     ).catch((error: unknown) => {
       // A spent budget is told in Novi's own words, with when to try again.
       if (!isNoviError(error)) throw error;
+      if (error instanceof BudgetSpent) spentBudget = error;
       throw refuse(error.code, error.message, error.details);
     });
     const usage: Usage = { ...NO_USAGE };
@@ -330,12 +355,16 @@ export async function callTool(
     return { ok: false, refusal, text: JSON.stringify(refusal) };
   } finally {
     try {
-      await audit(services, services.db, actor, {
-        action: "agent.call",
-        entityType: "tool",
-        entityId: null,
-        details: { outcome: code },
-      });
+      // Refusals of a spent budget are recorded once in its window, however often the agent calls.
+      const recorded = spentBudget === null || (await firstRefusal(services, spentBudget));
+      if (recorded) {
+        await audit(services, services.db, actor, {
+          action: "agent.call",
+          entityType: "tool",
+          entityId: null,
+          details: { outcome: code },
+        });
+      }
     } catch (error) {
       services.logger.warn("Recording an agent's call failed.", { tool: name, error });
     }

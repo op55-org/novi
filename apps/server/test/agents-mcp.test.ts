@@ -153,6 +153,45 @@ describe("the endpoint", () => {
     expect(response.status).toBe(401);
   });
 
+  it("refuses a batch whole: one message for each request", async () => {
+    const response = await rawMcp(world.server, {
+      body: [
+        { jsonrpc: "2.0", id: 1, method: "tools/list" },
+        { jsonrpc: "2.0", id: 2, method: "tools/list" },
+      ],
+      headers: { authorization: `Bearer ${analyst.secret}`, "mcp-protocol-version": "2025-11-25" },
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: -32600 }, id: null });
+  });
+
+  it("refuses a request that names no revision, but a 2025 client's initialize", async () => {
+    const unnamed = await rawMcp(world.server, {
+      body: { jsonrpc: "2.0", id: 2, method: "tools/list" },
+      headers: { authorization: `Bearer ${analyst.secret}` },
+    });
+    expect(unnamed.status).toBe(400);
+    expect(await unnamed.json()).toMatchObject({ error: { code: -32600 } });
+    const initialize = await rawMcp(world.server, {
+      body: initializeMessage(),
+      headers: { authorization: `Bearer ${analyst.secret}` },
+    });
+    expect(initialize.status).toBe(200);
+  });
+
+  it("answers nothing under its path, and never with the app's page", async () => {
+    for (const method of ["GET", "POST"]) {
+      const response = await rawMcp(world.server, {
+        method,
+        path: "/mcp/anything",
+        headers: { authorization: `Bearer ${analyst.secret}` },
+        ...(method === "POST" ? { body: initializeMessage() } : {}),
+      });
+      expect(response.status).toBe(404);
+      expect(response.headers.get("content-type") ?? "").not.toMatch(/html/);
+    }
+  });
+
   it("refuses a protocol revision it does not speak", async () => {
     const response = await rawMcp(world.server, {
       body: { jsonrpc: "2.0", id: 2, method: "tools/list" },
@@ -224,6 +263,8 @@ describe("the endpoint", () => {
   }
 
   it("names the client a token was last used from", async () => {
+    // A client that names itself anew is written once a few seconds have passed since the last.
+    world.server.clock.advance(5_000);
     const client = await connect(world.server, analyst.secret, { name: "Desk agent" });
     await client.listTools();
     await client.close();

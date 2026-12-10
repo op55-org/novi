@@ -977,6 +977,7 @@ how it is decided.
 | What agents may read | **Names and structure**: names, types, keys, and the shape of questions and dashboards; no rows, sample values, stored SQL, or descriptions. **Rows too**: query results as well, within the rows per answer and the budgets. What an agent reads leaves Novi. |
 | Rows per answer | The most rows one answer holds (100 by default, at most 2,000). |
 | Each token, per day; each person, per day | Tool calls, queries, rows, and data returned. A person's budget counts all their tokens together, on every server. |
+| Requests a minute | Each token's (300 by default) and each person's (600): whatever an agent sends counts, before anything else is done for it. Past either, it is told to wait. |
 | Tokens last; at most | A new token's lifetime unless its maker chooses (30 days), and the longest they may choose (90). |
 
 The same page lists everyone's tokens, with whose each is and when it was

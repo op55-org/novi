@@ -250,6 +250,21 @@ export async function verifyAccessToken(
   services: Pick<Services, "db" | "clock">,
   text: string,
 ): Promise<VerifiedToken | null> {
+  const row = await findLiveToken(services, text);
+  return row ? actingThrough(services, row) : null;
+}
+
+/**
+ * The first half of `verifyAccessToken`, one read: the token a bearer
+ * token's text is, when it exists and has been neither revoked nor let
+ * expire, or null. Whether its person may act through it now is not
+ * decided: `actingThrough` decides that. Lets a caller count the request
+ * against the token's limits before the rest of the work.
+ */
+export async function findLiveToken(
+  services: Pick<Services, "db" | "clock">,
+  text: string,
+): Promise<TokenRow | null> {
   if (!looksLikePersonalToken(text)) return null;
   const now = services.clock.now();
   const [row] = await services.db
@@ -257,6 +272,18 @@ export async function verifyAccessToken(
     .from(accessTokens)
     .where(eq(accessTokens.tokenHash, hashToken(text)));
   if (!row || row.revokedAt !== null || row.expiresAt.getTime() <= now.getTime()) return null;
+  return row;
+}
+
+/**
+ * The second half of `verifyAccessToken`: a live token with the person it
+ * acts for as they are now, or null when they may not act through it
+ * (`mayActThroughToken`).
+ */
+export async function actingThrough(
+  services: Pick<Services, "db">,
+  row: TokenRow,
+): Promise<VerifiedToken | null> {
   if (!(await mayActThroughToken(services.db, row.userId))) return null;
   const person = await loadUserSubject(services.db, row.userId, null);
   if (!person) return null;
@@ -324,13 +351,21 @@ export function invocationOf(row: TokenRow): Invocation {
   };
 }
 
-/** How often a token's last use is written; a client that names itself anew is written at once. */
+/** How often a token's last use is written. */
 const TOUCH_INTERVAL_MS = 60_000;
+
+/**
+ * How soon a client that names itself anew is written: soon, but not for
+ * every request, so a client changing its name each time cannot make each
+ * request a write.
+ */
+const RENAME_INTERVAL_MS = 5_000;
 
 /**
  * Notes that a token was used, and by which client as it names itself (a
  * printable name of at most 120 characters, or nothing). Written at most
- * once a minute unless the client changed; a failure is not the request's.
+ * once a minute, or once in five seconds when the client changed; a
+ * failure is not the request's.
  */
 export async function touchAccessToken(
   services: Pick<Services, "db" | "clock">,
@@ -339,10 +374,10 @@ export async function touchAccessToken(
 ): Promise<void> {
   const now = services.clock.now();
   const named = client ?? row.lastClient;
+  const since =
+    row.lastUsedAt === null ? Number.POSITIVE_INFINITY : now.getTime() - row.lastUsedAt.getTime();
   const due =
-    row.lastUsedAt === null ||
-    now.getTime() - row.lastUsedAt.getTime() >= TOUCH_INTERVAL_MS ||
-    named !== row.lastClient;
+    since >= TOUCH_INTERVAL_MS || (named !== row.lastClient && since >= RENAME_INTERVAL_MS);
   if (!due) return;
   await services.db
     .update(accessTokens)
