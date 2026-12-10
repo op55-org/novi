@@ -155,7 +155,10 @@ The application database holds:
   question's answer says how many questions not put in the trash are
   built directly on it (`dependents`), as does the card of a dashboard's
   own question, so trashing it, or removing its card, can say what stops
-  running.
+  running: the removal's toast, which offers Undo for that card, adds how
+  many stop running once the dashboard is saved, when any do (read through
+  `stopsRunning` in the dashboard's `questions.ts`, the one place that
+  changes when the count gets a route of its own).
 - Every change to a collection, question, or dashboard (a save, a rename,
   a move, the trash, a restore) sends the revision it read, raises it, and
   answers with the thing. It is decided inside its own transaction, on the
@@ -691,7 +694,7 @@ every edit on generated queries broken in each of these ways.
 | `filterTargets(query, metadata)` | The columns a dashboard parameter can be wired to, with the field each comes from (custom columns that are a field included). |
 | `applyParameters(query, wiring, values)`, `parameterFilter(parameter, column, value)` | The query with parameter filters added, each made by `buildFilter`, and the values for a native question's tags. A value that does not fit, a required parameter without one, and a wiring to a target the query does not have are diagnostics, never dropped silently (see [Parameters](#parameters)). |
 | `resolveRelativeTimes(query, now, timeZone, weekStart)` | The query with relative periods turned into half-open ranges of instants, and an end a change of the clock crosses back into a comparison of the bucket (R3). It never turns an invalid constant into a valid one; comparisons of buckets and days with constants are left to the compiler (R3, R4). |
-| `drills(query, clicked, metadata)` | The questions a click on a result can lead to: filter by the value, see the rows, zoom into a time bucket, break out by a field. A click on a custom column that is a field filters the field. Only drills whose question has no errors are offered, so a partly broken question offers what still applies. |
+| `drills(query, clicked, metadata)` | The questions a click on a result can lead to: filter by the value, see the rows, zoom into a time bucket, split by a field. A click on a custom column that is a field filters the field. Only drills whose question has no errors are offered, so a partly broken question offers what still applies. Where the range a click adds and a fixed range the stage holds on the same column (`time-range` with fixed ends; a day read in the report's zone) are one inside the other, the narrower alone stays, in the wider one's place (`narrowedFilters`); ranges neither of which holds the other, relative periods, and a click written as the bucket itself rather than a range (a bucket that is not a span of instants, or, outside UTC, one reaching beyond the instants every engine reads in a zone), all stay. |
 
 **Errors and warnings.** A diagnostic is an error (the query cannot run)
 or a warning (it runs, and the answer may surprise). One warning exists: a
@@ -899,7 +902,7 @@ written in, registered with the server as one entry
 | Member | Does |
 | --- | --- |
 | `id`, `displayName` | Names it; the id is stored on each data source. |
-| `form` | The connection form, as a `FormSpec`: controls, which are secrets, defaults, and the rare short help (labels and placeholders say the rest). The admin form is rendered from it, with every advanced control under one "Advanced options". |
+| `form` | The connection form, as a `FormSpec`: controls, which are secrets, defaults, and the rare short help (labels and placeholders say the rest). The admin form is rendered from it, with every advanced control under one "Advanced options". A text control that takes paths of files on the server says so (`serverPath`): the form lists under it the folders the server may open files from, which `GET /api/v1/engines` sends beside the engines (`fileRoots`), in place of an example path. |
 | `capabilities` | What it supports and how firmly (below). |
 | `defaultStatementLimit` | Optional: how many statements a source of the engine runs at once, all servers together, unless an administrator sets another number (16 when absent). |
 | `connect(config, context)` | Opens a pool and returns a connection with the members below. The context checks hosts and files, gives the source's time zone, what the dialect needs of every session (`session`: functions to register, settings to send), and a work folder of the source's own where the driver lets the engine write temporary files. |
@@ -1917,7 +1920,12 @@ scheduled reports will use. A drawing can be written as SVG
   click and needs `query` on the data.
 - **Editing** works on the same page, on one draft of the dashboard, with
   undo, saved or discarded as a whole. Cards are moved and resized by
-  dragging or from the keyboard; the others move down to make room. A
+  dragging or from the keyboard; the others move down to make room. On a
+  phone the editor shows the phone's layout, cards in reading order, and a
+  card moves a step in that order from its menu (`step-card`): it trades
+  places with its neighbour, each keeping its size, or, where the sizes do
+  not allow that without reordering others, their whole boxes; a card
+  added there goes below every card. The grid library is not loaded there. A
   layout packed to the top stays packed, and one laid out with gaps keeps
   them. A save someone else got ahead of offers to keep the person's
   changes on top of theirs or to discard them. Keeping merges property by
@@ -2143,8 +2151,15 @@ and by the admin screens to explain):
 - The rows a person sees of a table are the union of what each group that
   gives the table shows: its policy's rows, or all rows if that grant has
   no policy. A policy therefore has no effect on someone another group
-  gives the same table unrestricted; the admin screen says so beside the
-  policy and shows each person's effective access.
+  gives the same table unrestricted.
+- What a change to one group's data grants does is worked out by `core`'s
+  `grantChangeEffect` over the grants before and after it: nothing, when
+  a wider grant in a group that holds every member (Everyone, or one the
+  server's data permissions answer lists in `overlaps`) gives the same;
+  nothing for some members, when such a group holds only some of them; or
+  a change. The data permissions screen says it on each change it
+  confirms and beside a standing exception or policy, naming the grant
+  that decides and going to it, and shows each person's effective access.
 - A user attribute a policy reads that the user lacks matches no rows.
   An attribute with several values matches any of them where the policy
   compares it with `=` (or none of them, with `!=`) or lists it in `in`;
@@ -2191,6 +2206,18 @@ and by the admin screens to explain):
 - Seeing content never gives data: both grants are always needed.
 - Queries run as the person asking, never as their author.
 - Personal collections are their owner's (and administrators').
+- **A new installation** starts with one content grant: Everyone `edit` on
+  the root collection, so the first people invited can save where their
+  colleagues will see it. It is made in the transaction that creates the
+  first administrator, shows in Permissions like any grant, and can be
+  narrowed there. An installation set up before keeps the grants it has:
+  no migration widens anyone's access.
+- **Who can open a collection** is part of every collection the API
+  returns (`audience`): its owner alone for a personal collection,
+  everyone when Everyone may see it, or the groups that may (the first
+  three by name, and how many more), each decided by `core`'s
+  `groupsThatCanSee` over every group's grants. Screens say it wherever a
+  collection is offered or shown.
 - New data sources ask who may use them: everyone may build questions,
   everyone may see saved questions, or administrators only.
 
@@ -2299,7 +2326,7 @@ Every response carries one (`apps/server/src/http/security.ts`).
 | Collections | `/collection/:id` | Folders of questions and dashboards. |
 | Question | `/question/new`, `/question/:id` | The question sentence, the result as a chart or a table with its settings, drills, and saving. Planned: a SQL question's editor and its own page (one made through the API runs on a dashboard; its page shows a placeholder). |
 | Dashboard | `/dashboard/:id` | Viewing, filtering, and editing on one page. |
-| Admin | `/admin/*` | Data sources, data model, people, groups, permissions, sign-in, settings. |
+| Admin | `/admin/*` | Data sources, data model, people, groups, permissions, sign-in, settings. A data source whose tables are read offers "Ask a question" about it first (its tables on Browse data), then describing its tables. |
 | Sign-in | `/auth/*`, `/setup` | |
 
 - Features are folders (`features/questions`, `features/dashboards`, ...)
@@ -2394,9 +2421,32 @@ Every response carries one (`apps/server/src/http/security.ts`).
   started from is kept in the tab beside it (`question-saved.…`), so the
   page still knows what each side changed. Saves that waited in turn
   behind a refused one may be refused too: the page asks about each, one
-  at a time, in the order they came. On every screen, the choice opens
+  at a time, in the order they came.
+- An edit made in place (a question's name) is sent from the revision
+  shown when typing began, whatever the page reads in the background
+  since (`useEditBase`); only the page's own saves and the person's
+  choice move it. Once submitted and until it is saved or given up, it is
+  kept in the tab with that revision (`question-rename.…`), and a reload
+  sends it again from there. A save waiting for the person's choice is
+  kept too (`question-asking.…`; a dashboard's draft in
+  `dashboard-edit.…`, marked as sent or asked), and a reload, or the
+  person's sign-in after their session ended unasked, asks the choice
+  again; a rename sent and not saved counts as unsaved work the sign-in
+  page says is kept. A name still being typed ends with a reload, as with
+  Escape; a dialog's own edit ends with its dialog. On every screen, the choice opens
   with focus on keeping the person's changes, so Enter alone never
   discards them.
+- **Share**, on a saved question's page and in a dashboard's header,
+  says who can open it from the `audience` the server sends with it, and
+  copies its link. It never changes a grant: where only its owner can open
+  it, it moves it to a collection the person may add to and others can
+  open, through the routes Move uses; a dashboard's questions its new
+  readers could not open (each card's question carries its own
+  `audience`) move first, the dashboard last, so its readers never meet a
+  card left behind. The tree's answer says whether the person may add to
+  any shared collection (`canAddShared`), so Share can say whom to ask.
+  **Add to dashboard** on a saved question opens a dashboard the person
+  may edit, or a new one, in its editor with the question on a new card.
 - The browse, question, and dashboard pages, with the query library and
   the builder, load when first opened; they are not in the app's first
   bundle. So do the admin screens, area by area.

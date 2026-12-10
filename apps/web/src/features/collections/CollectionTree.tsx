@@ -2,18 +2,21 @@ import { type CollectionNode, collectionRoutes, ROOT_COLLECTION_ID } from "@novi
 import { useQuery } from "@tanstack/react-query";
 import { useMatchRoute } from "@tanstack/react-router";
 import { Folder, FolderOpen, UserRound } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
-import { apiQuery, useListParts, useMe } from "../../api/index.ts";
+import { useEffect, useId, useState } from "react";
+import { apiQuery, useMe } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
-import { Link, LoadMore, Skeleton } from "../../ui/index.ts";
+import { Link, Skeleton } from "../../ui/index.ts";
+import { audienceWords, sameAudience } from "./audience.ts";
 import { Branches } from "./branches.tsx";
 import { collectionIdFromParam, collectionName, collectionParam } from "./items.tsx";
 
 /**
  * The collections in the sidebar as a tree that opens to the collection
- * being viewed: what the root holds, then any collection whose parent the
- * person may not see (at the top, without the names of what is above it),
- * then "My items" with what it holds. Each level is read when it opens.
+ * being viewed: the root by its name, open to what it holds; then any
+ * collection whose parent the person may not see (at the top, without the
+ * names of what is above it); then "My items" with what it holds. Each says
+ * who can open it, and each in it where that changes. Each level is read
+ * when it opens.
  */
 export function CollectionTree() {
   const me = useMe();
@@ -26,7 +29,10 @@ export function CollectionTree() {
     ...apiQuery(collectionRoutes.get, { params: { id: currentId ?? "" } }),
     enabled: false,
   });
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(
+    () => new Set([ROOT_COLLECTION_ID]),
+  );
+  const ids = useId();
 
   const path = current.data?.id === currentId ? current.data?.path : undefined;
   useEffect(() => {
@@ -60,11 +66,17 @@ export function CollectionTree() {
   const personal = nodes.find((node) => node.id === me.user.personalCollectionId);
   const restricted = nodes.filter((node) => node !== root && node !== personal);
   const nameOf = (node: CollectionNode) => collectionName(node, me);
-  const row = (node: CollectionNode) => {
+  // A collection says who can open it where that differs from the one it is in: at the top,
+  // and wherever its own grants change it.
+  const row = (node: CollectionNode, ancestors: readonly CollectionNode[]) => {
+    const above = ancestors.at(-1);
+    const says = above === undefined || !sameAudience(above.audience, node.audience);
+    // Who can open it describes the link (hidden from its name, which is the collection's alone).
+    const described = `${ids}-${node.id}`;
     const Icon =
       node.id === me.user.personalCollectionId
         ? UserRound
-        : expanded.has(node.id)
+        : node.hasChildren && expanded.has(node.id)
           ? FolderOpen
           : Folder;
     return (
@@ -76,8 +88,14 @@ export function CollectionTree() {
           className="app-nav__item"
           data-quiet=""
           activeOptions={{ exact: true }}
+          aria-describedby={says ? described : undefined}
         >
           <span className="app-nav__text">{nameOf(node)}</span>
+          {says ? (
+            <span className="app-audience" id={described} aria-hidden>
+              {audienceWords(node, me)}
+            </span>
+          ) : null}
         </Link>
       </>
     );
@@ -88,35 +106,9 @@ export function CollectionTree() {
 
   return (
     <ul className="app-tree">
-      {root?.hasChildren ? <Level id={root.id} draw={branches} /> : null}
+      {root ? branches([root]) : null}
       {branches(restricted)}
       {personal ? branches([personal]) : null}
     </ul>
-  );
-}
-
-/** What one collection holds, drawn as rows of the list it is in: the root's, at the top. */
-function Level({ id, draw }: { id: string; draw: (list: readonly CollectionNode[]) => ReactNode }) {
-  const parts = useListParts(
-    collectionRoutes.children,
-    { params: { id } },
-    (answer) => answer.collections,
-  );
-  if (parts.isPending) {
-    return (
-      <li className="app-tree__loading" aria-hidden>
-        <Skeleton width="62%" />
-      </li>
-    );
-  }
-  return (
-    <>
-      {draw(parts.items)}
-      {parts.hasMore ? (
-        <li>
-          <LoadMore hasMore onMore={parts.loadMore} loading={parts.loadingMore} />
-        </li>
-      ) : null}
-    </>
   );
 }

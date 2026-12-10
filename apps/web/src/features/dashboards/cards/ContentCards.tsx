@@ -34,7 +34,11 @@ interface ContentProps<C> {
 
 /** What every content card's menu offers while editing. */
 function editMenu(
-  dispatch: ReturnType<typeof useDashboard>["dispatch"],
+  {
+    dispatch,
+    actions,
+    phone,
+  }: Pick<ReturnType<typeof useDashboard>, "dispatch" | "actions" | "phone">,
   id: string,
   first: MenuEntry[],
 ): MenuEntry[] {
@@ -43,21 +47,24 @@ function editMenu(
     {
       label: t("Duplicate"),
       icon: <Copy aria-hidden />,
-      onSelect: () => dispatch({ type: "duplicate-card", id, newId: newId() }),
+      // On a phone, a copy goes last, where a phone shows what was added.
+      onSelect: () =>
+        dispatch({ type: "duplicate-card", id, newId: newId(), ...(phone ? { at: "end" } : {}) }),
     },
     { kind: "separator" },
     {
       label: t("Remove"),
       icon: <Trash2 aria-hidden />,
       danger: true,
-      onSelect: () => dispatch({ type: "remove-card", id }),
+      onSelect: () => actions.remove(id),
     },
   ];
 }
 
 /** Markdown, drawn through the design system's renderer; edited in place, with a preview. */
 export const TextCard = memo(function TextCard({ card, editing, onPlace }: ContentProps<TextData>) {
-  const { dispatch } = useDashboard();
+  const dashboard = useDashboard();
+  const { dispatch } = dashboard;
   const [writing, setWriting] = useState(card.text === "");
   const [view, setView] = useState<"write" | "preview">("write");
   const place = useCallback((box: Box) => onPlace(card.id, box), [onPlace, card.id]);
@@ -72,7 +79,7 @@ export const TextCard = memo(function TextCard({ card, editing, onPlace }: Conte
       onPlace={place}
       menu={
         editing
-          ? editMenu(dispatch, card.id, [
+          ? editMenu(dashboard, card.id, [
               {
                 label: t("Edit text"),
                 icon: <Pencil aria-hidden />,
@@ -134,7 +141,8 @@ export const HeadingCard = memo(function HeadingCard({
   editing,
   onPlace,
 }: ContentProps<HeadingData>) {
-  const { dispatch } = useDashboard();
+  const dashboard = useDashboard();
+  const { dispatch } = dashboard;
   const place = useCallback((box: Box) => onPlace(card.id, box), [onPlace, card.id]);
   return (
     <CardFrame
@@ -144,7 +152,7 @@ export const HeadingCard = memo(function HeadingCard({
       min={MIN_SIZES.heading}
       onPlace={place}
       className="dash-card--heading"
-      menu={editing ? editMenu(dispatch, card.id, []) : []}
+      menu={editing ? editMenu(dashboard, card.id, []) : []}
       headerContent={
         editing ? (
           <input
@@ -174,7 +182,8 @@ export const HeadingCard = memo(function HeadingCard({
 
 /** A link to another page: http, https, or mailto only; anything else is shown as text. */
 export const LinkCard = memo(function LinkCard({ card, editing, onPlace }: ContentProps<LinkData>) {
-  const { dispatch } = useDashboard();
+  const dashboard = useDashboard();
+  const { dispatch } = dashboard;
   const [changing, setChanging] = useState(false);
   const place = useCallback((box: Box) => onPlace(card.id, box), [onPlace, card.id]);
   const label = card.title || card.url;
@@ -188,7 +197,7 @@ export const LinkCard = memo(function LinkCard({ card, editing, onPlace }: Conte
         onPlace={place}
         menu={
           editing
-            ? editMenu(dispatch, card.id, [
+            ? editMenu(dashboard, card.id, [
                 {
                   label: t("Edit link"),
                   icon: <Pencil aria-hidden />,

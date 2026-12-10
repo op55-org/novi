@@ -101,3 +101,9 @@
 .ui-form__advanced-toggle[data-state="open"] svg {
   transform: rotate(90deg);
 }
+
+/* The folders a path on the server may be in: each one as the operator wrote it. */
+.ui-form__folders code {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}

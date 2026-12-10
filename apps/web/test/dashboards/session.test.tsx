@@ -1,5 +1,5 @@
 import { dashboardRoutes } from "@novi/core";
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiKey } from "../../src/api/index.ts";
@@ -89,6 +89,40 @@ describe("a dashboard being edited when the session ends unasked", () => {
       "value",
       "Shop, before the session ended",
     );
+  });
+
+  it("asks again after the sign-in about a save that was waiting for the person's choice", async () => {
+    const api = shop();
+    const user = userEvent.setup();
+    const tab = openDashboard(api);
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    const name = await screen.findByRole("textbox", { name: "Name" });
+    await user.clear(name);
+    await user.type(name, "Shop, weekly");
+    api.theirs = { ...api.board, revision: 2, name: "Shop (theirs)" };
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("dialog", { name: "Someone else saved this dashboard" });
+
+    api.person = null;
+    void tab.queryClient.invalidateQueries({
+      queryKey: apiKey(dashboardRoutes.get, { params: { id: DASHBOARD_ID } }),
+    });
+    await waitFor(() => expect(tab.router.history.location.pathname).toBe("/auth/sign-in"));
+    await signInAs(user, me(true).user.email);
+    await waitFor(() =>
+      expect(tab.router.history.location.pathname).toBe(`/dashboard/${DASHBOARD_ID}`),
+    );
+    const again = await screen.findByRole("dialog", { name: "Someone else saved this dashboard" });
+    expect(
+      (screen.getByRole("textbox", { name: "Name", hidden: true }) as HTMLInputElement).value,
+    ).toBe("Shop, weekly");
+    await user.click(
+      within(again).getByRole("button", { name: "Keep my changes on top of theirs" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("button", { name: "Edit" });
+    expect(api.saves.at(-1)).toMatchObject({ revision: 2, name: "Shop, weekly" });
   });
 
   it("is forgotten when someone else signs in next", async () => {

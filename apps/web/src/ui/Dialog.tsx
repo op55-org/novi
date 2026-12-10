@@ -21,7 +21,8 @@ export interface DialogProps {
   description?: ReactNode;
   /** The element that opens it, if the dialog owns its trigger. */
   trigger?: ReactElement;
-  size?: "small" | "medium" | "large";
+  /** `window`: as large as the window, for what is read at size (an answer). */
+  size?: "small" | "medium" | "large" | "window";
   /** The dialog's content; put its buttons in a `DialogFooter`. */
   children: ReactNode;
   /**

@@ -292,7 +292,7 @@ function GroupContent({
       {exceptions.length > 0 ? (
         <ul
           className="perm-exceptions"
-          aria-label={t("Exceptions for {group}", { group: group.name })}
+          aria-label={t("Where {group}'s access differs", { group: group.name })}
         >
           {exceptions.map((grant) => {
             const place = placeName(grant.collectionId);
@@ -332,7 +332,7 @@ function GroupContent({
                   </p>
                   <IconButton
                     size="compact"
-                    label={t("Remove the exception for {group} on {place}", {
+                    label={t("Remove {group}'s different access to {place}", {
                       group: group.name,
                       place,
                     })}
@@ -385,13 +385,13 @@ function AddCollectionException({
       <PopoverTrigger asChild>
         <IconButton
           size="compact"
-          label={t("Add an exception for {group}", { group: group.name })}
+          label={t("Different access to a collection for {group}", { group: group.name })}
           icon={<Plus />}
         />
       </PopoverTrigger>
       <PopoverContent
         className="perm-add__panel"
-        aria-label={t("An exception for {group}", { group: group.name })}
+        aria-label={t("Different access for {group}", { group: group.name })}
       >
         <form
           className="perm-condition"

@@ -190,6 +190,14 @@
   font: var(--text-small);
 }
 
+/* What a change does, with the act that goes to the grant it names. */
+.perm-effect {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-2);
+}
+
 .perm-note {
   max-width: 40ch;
   color: var(--ink-2);

@@ -6,10 +6,7 @@ import {
   type DataScope,
   type DatasourceSummary,
   datasourceRoutes,
-  EVERYONE_GROUP_ID,
   type GroupSummary,
-  grantChangesNothing,
-  groupsLiftingPolicy,
   metadataRoutes,
   permissionRoutes,
   resolveGroupSourceAccess,
@@ -57,13 +54,13 @@ import {
   withScopeLevel,
   withSourceChoice,
 } from "./draft.ts";
+import { type EffectContext, effectLine, effectOf, grantTarget } from "./effects.tsx";
 import { PermissionsScreen } from "./PermissionsScreen.tsx";
 import { RowPolicy } from "./RowPolicy.tsx";
 import { useGrantDraft } from "./useGrantDraft.ts";
 import {
   dataLevelWords,
   grantWords,
-  joinNames,
   scopeChoices,
   sourceChoices,
   sourceChoiceWords,
@@ -191,6 +188,15 @@ function DataGrantsEditor({
       : table.displayName;
   };
 
+  const effects: EffectContext = {
+    datasourceId: source.id,
+    tables: tables.map((table) => ({ tableId: table.id, schema: table.schema })),
+    overlaps: initial.overlaps,
+    schemaOf,
+    groupName,
+    placeName,
+  };
+
   const changes = draft.changes;
   // Listed by group, and within a group from the source down to its tables.
   const changeWords = [...changes]
@@ -203,7 +209,29 @@ function DataGrantsEditor({
         scopeOrder(one.scope, schemaOf).localeCompare(scopeOrder(two.scope, schemaOf))
       );
     })
-    .map((change) => describeChange(change, groupName, placeName));
+    .map((change) => {
+      const grant = change.after ?? change.before;
+      const said = describeChange(change, groupName, placeName);
+      if (!grant) return said;
+      // What it does, over the grants as they would be after the save, against them without it.
+      const after = [...draft.held.values()];
+      const before = [
+        ...after.filter((each) => dataKey(each) !== change.key),
+        ...(change.before ? [change.before] : []),
+      ];
+      const effect = effectOf(effects, grant.groupId, before, after);
+      const line =
+        effect.kind === "own"
+          ? t("Changes nothing.")
+          : effectLine(effects, effect, { groupId: grant.groupId, scope: grant.scope, after });
+      return line ? (
+        <>
+          {said} {line}
+        </>
+      ) : (
+        said
+      );
+    });
 
   const update = (next: Map<string, DataGrant>, said: string) => {
     draft.change(next);
@@ -245,8 +273,8 @@ function DataGrantsEditor({
             schemas={schemas}
             schemaOf={schemaOf}
             placeName={placeName}
-            groupName={groupName}
             attributes={attributes}
+            effects={effects}
             onChange={update}
           />
         ))}
@@ -322,6 +350,7 @@ function describeChange(
 }
 
 interface GroupGrantsProps {
+  effects: EffectContext;
   group: GroupSummary;
   source: DatasourceSummary;
   grants: GrantMap<DataGrant>;
@@ -329,7 +358,6 @@ interface GroupGrantsProps {
   schemas: readonly string[];
   schemaOf: (tableId: string) => string | null;
   placeName: (scope: DataScope) => string;
-  groupName: (id: string) => string;
   attributes: readonly string[];
   onChange: (next: Map<string, DataGrant>, said: string) => void;
 }
@@ -342,6 +370,7 @@ interface GroupGrantsProps {
  * remove.
  */
 function GroupGrants({
+  effects,
   group,
   source,
   grants,
@@ -349,7 +378,6 @@ function GroupGrants({
   schemas,
   schemaOf,
   placeName,
-  groupName,
   attributes,
   onChange,
 }: GroupGrantsProps) {
@@ -378,7 +406,10 @@ function GroupGrants({
 
   return (
     <li className="perm-group">
-      <div className="perm-group__head">
+      <div
+        className="perm-group__head"
+        data-grant={grantTarget({ groupId: group.id, scope: { kind: "source" } })}
+      >
         <p className="perm-sentence">
           {tRich("{group} {level} on {place}", {
             group: <strong className="perm-group__name">{group.name}</strong>,
@@ -424,13 +455,13 @@ function GroupGrants({
         <p className="perm-group__note">
           {whole.loweredBy.every((grant) => grant.rowPolicy !== undefined)
             ? t("A row policy takes away SQL.")
-            : t("An exception takes away SQL.")}
+            : t("Different access to a table takes away SQL.")}
         </p>
       ) : null}
       {exceptions.length > 0 ? (
         <ul
           className="perm-exceptions"
-          aria-label={t("Exceptions for {group}", { group: group.name })}
+          aria-label={t("Where {group}'s access differs", { group: group.name })}
         >
           {exceptions.map((grant) => (
             <ExceptionRow
@@ -438,18 +469,13 @@ function GroupGrants({
               grant={grant}
               group={group}
               grants={grants}
-              same={grantChangesNothing(
-                all,
-                grant,
-                grant.scope.kind === "table" ? schemaOf(grant.scope.tableId) : null,
-              )}
+              effects={effects}
               place={placeName(grant.scope)}
               table={
                 grant.scope.kind === "table"
                   ? tables.find((each) => each.id === (grant.scope as { tableId: string }).tableId)
                   : undefined
               }
-              groupName={groupName}
               attributes={attributes}
               onChange={onChange}
             />
@@ -469,42 +495,44 @@ function scopeOrder(scope: DataScope, schemaOf: (tableId: string) => string | nu
 
 /**
  * A schema's or table's grant under its group's sentence, with the rows a
- * table's shows, and marked when it gives what the wider grant gives.
+ * table's shows, and what it does while it stands: marked when it gives
+ * what the group's wider grant gives, and said in a line when a wider grant
+ * in a group that holds the same people does.
  */
 function ExceptionRow({
   grant,
   group,
   grants,
-  same,
+  effects,
   place,
   table,
-  groupName,
   attributes,
   onChange,
 }: {
   grant: DataGrant;
   group: GroupSummary;
   grants: GrantMap<DataGrant>;
-  /** It gives what the wider grant gives, for now. */
-  same: boolean;
+  effects: EffectContext;
   place: string;
   table: TableMetadata | undefined;
-  groupName: (id: string) => string;
   attributes: readonly string[];
   onChange: (next: Map<string, DataGrant>, said: string) => void;
 }) {
   const scope = grant.scope as Exclude<DataScope, { kind: "source" }>;
   const relation = useMemo(() => (table ? toRelationInfo(table) : undefined), [table]);
-  const lifting =
-    table && grant.rowPolicy !== undefined
-      ? groupsLiftingPolicy([...grants.values()], grant, {
-          tableId: table.id,
-          schema: table.schema,
-        })
-      : [];
+  // What it does while it stands: the grants as held, against them without it.
+  const held = [...grants.values()];
+  const effect = effectOf(
+    effects,
+    group.id,
+    held.filter((each) => dataKey(each) !== dataKey(grant)),
+    held,
+  );
+  const same = effect.kind === "own";
+  const line = effectLine(effects, effect, { groupId: group.id, scope, after: held });
   return (
     <li className="perm-exception">
-      <div className="perm-exception__head">
+      <div className="perm-exception__head" data-grant={grantTarget(grant)}>
         <p className="perm-sentence">
           {tRich("{level} on {place}", {
             level: (
@@ -532,7 +560,7 @@ function ExceptionRow({
         </p>
         <IconButton
           size="compact"
-          label={t("Remove the exception for {group} on {place}", { group: group.name, place })}
+          label={t("Remove {group}'s different access to {place}", { group: group.name, place })}
           icon={<X />}
           onClick={() =>
             onChange(
@@ -568,29 +596,13 @@ function ExceptionRow({
           }
         />
       ) : null}
-      {lifting.length > 0 ? (
+      {line ? (
         <Notice className="perm-lifted" role="note">
-          {liftedWords(lifting, groupName, place)}
+          {line}
         </Notice>
       ) : null}
     </li>
   );
-}
-
-/** Why a row policy limits no rows for some people, in a line. It may still take SQL away, which its own line says. */
-function liftedWords(ids: readonly string[], groupName: (id: string) => string, place: string) {
-  if (ids.includes(EVERYONE_GROUP_ID)) {
-    return t("Limits no rows: {group} sees every row of {place}.", {
-      group: groupName(EVERYONE_GROUP_ID),
-      place,
-    });
-  }
-  const groups = ids.map(groupName);
-  return t("Limits no rows for people also in {groups}, which sees every row of {place}.", {
-    groups: joinNames(groups),
-    place,
-    count: groups.length,
-  });
 }
 
 /** Adds a schema's or table's own grant under a group's sentence. */
@@ -663,13 +675,13 @@ function AddException({
       <PopoverTrigger asChild>
         <IconButton
           size="compact"
-          label={t("Add an exception for {group}", { group: group.name })}
+          label={t("Different access to a table or schema for {group}", { group: group.name })}
           icon={<Plus />}
         />
       </PopoverTrigger>
       <PopoverContent
         className="perm-add__panel"
-        aria-label={t("An exception for {group}", { group: group.name })}
+        aria-label={t("Different access for {group}", { group: group.name })}
       >
         <form
           className="perm-condition"
