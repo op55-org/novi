@@ -7,6 +7,7 @@ import {
   type SignInProvider,
   signInProviderRoutes,
 } from "@novi/core";
+import type { DatabaseHandle } from "../../src/db/database.ts";
 import type { EngineDefinition } from "../../src/engines.ts";
 import { createOidcProvider, type OidcOptions } from "../../src/identity/oidc/provider.ts";
 import { createSignInRegistry, passwordProvider } from "../../src/identity/providers.ts";
@@ -64,6 +65,8 @@ export async function ssoWorld(
     /** The callback addresses the test provider takes; Novi's at the test origin when absent. */
     redirectUris?: string[];
     engines?: readonly EngineDefinition[];
+    /** The application database; a PGlite of its own when absent. */
+    database?: DatabaseHandle;
   } = {},
 ): Promise<SsoWorld> {
   const registry = createSignInRegistry();
@@ -80,6 +83,7 @@ export async function ssoWorld(
     env: { NOVI_SIGN_IN_LOOPBACK_HTTP: "true", ...options.env },
     signIn: registry,
     ...(options.engines ? { engines: options.engines } : {}),
+    ...(options.database ? { database: options.database } : {}),
   });
   const admin = await server.setupAdmin();
   const secret = options.clientSecret === undefined ? CLIENT_SECRET : options.clientSecret;

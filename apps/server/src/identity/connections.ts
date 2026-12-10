@@ -68,7 +68,7 @@ export async function disconnectIdentity(
       .for("update");
     await assertAdministratorRemains(
       tx,
-      { providerId, userId, signIn: true, memberships: true },
+      { provider: { providerId, userId, signIn: true, memberships: true } },
       `Disconnecting ${user.name} from ${provider.name}`,
     );
     await tx

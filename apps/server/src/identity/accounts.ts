@@ -30,9 +30,8 @@ import { audit } from "../services/audit.ts";
 import { readSignInRequired, writeInstanceSettings } from "../services/settings.ts";
 import type { RequestInfo, Services } from "../services.ts";
 import { revokePersonTokens } from "./access-tokens.ts";
-import { administratorsWhoCanSignIn } from "./administrators.ts";
+import { ADMIN_LOCK, administratorsWhoCanSignIn } from "./administrators.ts";
 import { consumeLink, findPersonLink, isLiveLink, issueLink, revokePersonLinks } from "./links.ts";
-import { ADMIN_LOCK } from "./people.ts";
 import { passwordProvider } from "./providers.ts";
 import {
   type Attempt,
@@ -529,7 +528,7 @@ export async function recoveryLink(
       .limit(1);
     const madeAdministrator =
       already === undefined &&
-      (await administratorsWhoCanSignIn(tx, null)) === 0 &&
+      (await administratorsWhoCanSignIn(tx, null)).length === 0 &&
       (
         await tx
           .insert(memberships)

@@ -327,9 +327,11 @@ sampled yet is sampled after the next sync, if sampling is on.
 - **Deactivating** someone stops them signing in and ends their sessions.
   What they made stays: questions, dashboards, collections. They can be
   reactivated.
-- Nobody can deactivate themselves, and the last administrator can be
-  neither deactivated nor taken out of Administrators: Novi always keeps
-  one administrator. The switch and the menu item are not offered then.
+- Nobody can deactivate themselves, and the last administrator who can
+  sign in can be neither deactivated nor taken out of Administrators:
+  Novi always keeps one. An administrator who has not accepted their
+  invitation does not count. The switch and the menu item are not offered
+  then.
 - **Administrator**: someone in the Administrators group, who can do
   everything and needs no grants.
 - **Attributes** are values about a person that row policies read, such as

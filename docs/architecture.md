@@ -2984,6 +2984,29 @@ provider. The refusal says what to do first. If Novi ends up without one
 anyway (a database restored without a provider), the recovery command
 makes its person an administrator ([Running Novi](running.md#locked-out)).
 
+The same rule, one function (`identity/administrators.ts`), judges every
+change that can take away an administrator, a way in, or a membership of
+Administrators, each describing what it takes away:
+
+| Change | What the rule counts without |
+| --- | --- |
+| Deactivating someone | Them |
+| Taking someone out of Administrators (their page, or the group's) | The membership an administrator gave; another origin keeps them in |
+| Requiring single sign-on | Every password |
+| A provider turned off, deleted, mapping nothing to Administrators, or someone disconnected from it | What it ends there (the table above) |
+| A sign-in whose claims no longer give the last one Administrators | That membership: they keep it instead |
+
+It is asked under the administrators' lock, after the rows the change
+holds, so of two changes at once that would each be allowed alone (each
+taking the other out, say), the one judged second sees the first and is
+refused (409). Someone no longer an administrator when they ask is
+refused by the access check (403). Where no administrator can sign in
+already, nothing more is refused, and the recovery command is the way
+back. Administrators itself cannot be deleted, and no route removes a
+password. The people pages offer neither deactivating nor taking out of
+Administrators where the rule would refuse it (`canDeactivate`,
+`canRemove`).
+
 ### Limits
 
 Every limit is kept in the application database (one statement counts

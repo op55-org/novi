@@ -394,7 +394,7 @@ export async function updateProvider(
       if (maps(current.groupMappings.mappings) && !maps(changes.groupMappings)) {
         await assertAdministratorRemains(
           tx,
-          { providerId: id, signIn: false, memberships: true },
+          { provider: { providerId: id, signIn: false, memberships: true } },
           `Mapping nothing to Administrators from ${current.name}`,
         );
       }
@@ -528,7 +528,7 @@ export async function setProviderEnabled(
       await assertNotLastRequired(tx, id, "turned off");
       await assertAdministratorRemains(
         tx,
-        { providerId: id, signIn: true, memberships: false },
+        { provider: { providerId: id, signIn: true, memberships: false } },
         `Turning ${current.name} off`,
       );
       const ended = await endProviderSessions(tx, id);
@@ -585,7 +585,7 @@ export async function deleteProvider(services: Services, actor: Actor, id: strin
       .for("update");
     await assertAdministratorRemains(
       tx,
-      { providerId: id, signIn: true, memberships: true },
+      { provider: { providerId: id, signIn: true, memberships: true } },
       `Deleting ${current.name}`,
     );
     const ended = await endProviderSessions(tx, id);
@@ -682,10 +682,14 @@ export async function providerImpact(
         .from(providedAttributes)
         .where(eq(providedAttributes.providerId, id));
       // Counted without the administrators' lock: the change itself counts again under it.
-      const now = await administratorsWhoCanSignIn(tx, null);
+      const now = (await administratorsWhoCanSignIn(tx, null)).length;
       const strands = async (memberships: boolean) =>
         now > 0 &&
-        (await administratorsWhoCanSignIn(tx, { providerId: id, signIn: true, memberships })) === 0;
+        (
+          await administratorsWhoCanSignIn(tx, {
+            provider: { providerId: id, signIn: true, memberships },
+          })
+        ).length === 0;
       const last = current.enabled && (await isLastRequired(tx, id));
       const refusal = async (memberships: boolean): Promise<ProviderRefusal | null> =>
         last ? "required" : (await strands(memberships)) ? "last-administrator" : null;

@@ -1208,7 +1208,8 @@ Signing out of Novi does not sign anyone out of the provider.
   through it is treated as their first: the provider's rules of who gets in
   decide again.
 - Novi refuses any of these that would leave no administrator who can
-  sign in, and says what to do first.
+  sign in, and says what to do first; so do deactivating someone, taking
+  them out of Administrators, and requiring single sign-on.
 - A provider's **issuer and client ID** do not change while anyone signs
   in through it: the same subject at another issuer is someone else. For
   another issuer, or another app registration, add a new provider and

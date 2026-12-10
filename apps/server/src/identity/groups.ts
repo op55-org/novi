@@ -15,7 +15,12 @@ import { transaction } from "../db/transactions.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import { originColumns, originOf, providerOfMembership, sortOrigins } from "./memberships.ts";
-import { assertAnotherAdmin, holdPeople, raisePersonRevision } from "./people.ts";
+import {
+  ANOTHER_ADMINISTRATOR,
+  administratorsWhoCanSignIn,
+  assertAdministratorRemains,
+} from "./administrators.ts";
+import { holdPeople, raisePersonRevision } from "./people.ts";
 
 /**
  * Groups and their members, for administrators. Everyone and
@@ -190,12 +195,13 @@ export async function listMembers(
     .orderBy(asc(users.name), asc(users.id), asc(memberships.createdAt));
   const byUser = new Map<string, typeof rows>();
   for (const row of rows) byUser.set(row.userId, [...(byUser.get(row.userId) ?? []), row]);
-  const activeAdmins = new Set(rows.filter((row) => row.active).map((row) => row.userId)).size;
+  // Counted without the administrators' lock: removing counts again under it.
+  const able = id === ADMIN_GROUP_ID ? await administratorsWhoCanSignIn(services.db, null) : [];
   return [...byUser.values()].map((own) => {
     const [first] = own as [(typeof own)[number], ...typeof own];
     const manual = own.find((row) => row.origin === MANUAL_ORIGIN);
     // Removing takes away only an administrator's membership; another origin keeps them in.
-    const removesAdmin = id === ADMIN_GROUP_ID && first.active && own.length === 1;
+    const strands = own.length === 1 && able.length === 1 && able[0] === first.userId;
     return {
       user: {
         id: first.userId,
@@ -210,7 +216,7 @@ export async function listMembers(
           ? null
           : { id: manual.addedById, name: manual.addedByName },
       addedAt: first.addedAt.toISOString(),
-      canRemove: manual !== undefined && !(removesAdmin && activeAdmins <= 1),
+      canRemove: manual !== undefined && !strands,
     };
   });
 }
@@ -284,8 +290,19 @@ export async function removeMember(
         "A sign-in provider puts this person in the group; change the provider's group mappings instead.",
       );
     }
-    // Leaving Administrators altogether needs another administrator; another origin keeps them in.
-    if (groupId === ADMIN_GROUP_ID && held.length === 1) await assertAnotherAdmin(tx, userId);
+    if (groupId === ADMIN_GROUP_ID) {
+      // Another origin of theirs keeps them in, which the rule counts.
+      const [person] = await tx
+        .select({ name: users.name })
+        .from(users)
+        .where(eq(users.id, userId));
+      await assertAdministratorRemains(
+        tx,
+        { removesChosenAdministrators: [userId] },
+        `Taking ${person?.name ?? "them"} out of Administrators`,
+        ANOTHER_ADMINISTRATOR,
+      );
+    }
     const removed = await tx
       .delete(memberships)
       .where(
