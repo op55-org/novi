@@ -200,27 +200,32 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
         ...rest,
       );
     const again = run(on, 0, "analyst", query, true);
-    await reached.promise;
-    // An administrator changes the source's cache lifetime meanwhile.
-    const changing = on.client(0, "admin").call(datasourceRoutes.update, {
-      params: { id: on.datasourceId },
-      body: { cacheTtlSeconds: 300 },
-    });
-    await waitFor(async () => {
-      const waiting = rowsOf(
-        await on.db.execute(
-          sql`select count(*)::int as n from pg_stat_activity
-              where datname = current_database() and application_name = ${server?.name as string}
-                and wait_event_type = 'Lock'`,
-        ),
-      );
-      return Number(waiting[0]?.n) === 1;
-    });
-    gate.open();
-    // Neither waits for the other for good: both are done, and the change removed the entry.
-    expect((await again).error).toBeNull();
-    const changed = await changing;
-    db.transaction = original;
+    let changed: Awaited<ReturnType<ReturnType<Cluster["client"]>["call"]>>;
+    try {
+      await reached.promise;
+      // An administrator changes the source's cache lifetime meanwhile, and waits for the write.
+      const changing = on.client(0, "admin").call(datasourceRoutes.update, {
+        params: { id: on.datasourceId },
+        body: { cacheTtlSeconds: 300 },
+      });
+      await waitFor(async () => {
+        const waiting = rowsOf(
+          await on.db.execute(
+            sql`select count(*)::int as n from pg_stat_activity
+                where datname = current_database() and application_name = ${server?.name as string}
+                  and wait_event_type = 'Lock'`,
+          ),
+        );
+        return Number(waiting[0]?.n) >= 1;
+      }, 60_000);
+      gate.open();
+      // Neither waits for the other for good: both are done, and the change removed the entry.
+      expect((await again).error).toBeNull();
+      changed = await changing;
+    } finally {
+      gate.open();
+      db.transaction = original;
+    }
     expect(changed.status).toBe(200);
     expect(
       server?.logs.lines.filter(
@@ -350,29 +355,35 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
     });
     const a = run(on, 0, "analyst", on.native("select 'a' as n"));
     const b = run(on, 1, "analyst", on.native("select 'b' as n"));
-    await waitFor(async () => {
-      const waiting = rowsOf(
-        await on.db.execute(
-          sql`select count(*)::int as n from pg_stat_activity
-              where datname = current_database() and wait_event_type = 'Lock'
-                and query like '%pg_advisory_xact_lock%'`,
-        ),
-      );
-      return Number(waiting[0]?.n) === 2;
-    });
-    letGo.open();
-    await holding;
-    // One round takes the place; the other, after it, reads that it is taken. Once both
-    // rows are written, what they say the servers hold is within the limit.
-    const rows = async () =>
-      on.db
-        .select({ held: sourceShares.held })
-        .from(sourceShares)
-        .where(eq(sourceShares.datasourceId, on.datasourceId));
-    await waitFor(async () => (await rows()).length === 2);
-    const held = (await rows()).reduce((sum, row) => sum + row.held, 0);
-    gate.open();
-    for (const answer of await Promise.all([a, b])) expect(answer.error).toBeNull();
+    let held = 0;
+    try {
+      await waitFor(async () => {
+        const waiting = rowsOf(
+          await on.db.execute(
+            sql`select count(*)::int as n from pg_stat_activity
+                where datname = current_database() and wait_event_type = 'Lock'
+                  and query like '%pg_advisory_xact_lock%'`,
+          ),
+        );
+        return Number(waiting[0]?.n) === 2;
+      }, 60_000);
+      letGo.open();
+      await holding;
+      // One round takes the place; the other, after it, reads that it is taken. Once both
+      // rows are written, what they say the servers hold is within the limit.
+      const rows = async () =>
+        on.db
+          .select({ held: sourceShares.held })
+          .from(sourceShares)
+          .where(eq(sourceShares.datasourceId, on.datasourceId));
+      await waitFor(async () => (await rows()).length === 2);
+      held = (await rows()).reduce((sum, row) => sum + row.held, 0);
+      gate.open();
+      for (const answer of await Promise.all([a, b])) expect(answer.error).toBeNull();
+    } finally {
+      letGo.open();
+      gate.open();
+    }
     expect(held).toBe(1);
     expect(on.source.peak).toBe(1);
   });

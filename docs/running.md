@@ -258,6 +258,35 @@ GRANT SELECT ON ALL TABLES IN SCHEMA public TO novi_reader;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO novi_reader;
 ```
 
+**Running Novi's tests against a server.** The `server`, `sql`, and
+`connectors` suites start a PostgreSQL 16 or 17 server of their own
+(`scripts/postgres-test-server.mjs`, their global setup): a scratch
+cluster made with `initdb` in a new folder under the checkout's `tmp/`,
+listening on a free port of the loopback address, stopped by its process
+id and deleted when the suite ends, also when the suite is killed. Each
+run has its own folder and port, so suites and checkouts running at once
+never share one. The programs are looked for at `NOVI_TEST_POSTGRES` (an
+installation or its `bin` folder), then in Homebrew's `postgresql@17` and
+`postgresql@16`, Debian's and Ubuntu's `/usr/lib/postgresql/<version>/bin`,
+and the path:
+
+```sh
+brew install postgresql@17      # macOS; nothing needs to run as a service
+apt install postgresql          # Debian, Ubuntu
+```
+
+`NOVI_TEST_POSTGRES_URL` (an administrator's `postgres://` address) makes
+the suites use that server instead, creating and dropping databases of
+their own on it. Without either, the PostgreSQL server cases are skipped
+and say so. `node scripts/postgres-test-server.mjs` starts one by hand and
+prints its address, until Ctrl-C.
+
+| Suite | Runs on the server | Time it adds here |
+| --- | --- | --- |
+| `server` | The cluster tests of several servers (`shared-*.test.ts`), each on a database of its own; the multi-connection cases only a server shows (`shared-postgres.test.ts`) | About a minute and a half |
+| `sql` | Every engine case of PostgreSQL, a second time, on a database of PostgreSQL 17's built-in `C.UTF-8` | None measurable |
+| `connectors` | The driver conformance suite and the driver's specifics (TLS, stopping a statement, the pool) | About 2 seconds |
+
 ### MySQL and MariaDB
 
 Two engines: choose MySQL for a MySQL server, MariaDB for a MariaDB

@@ -2426,8 +2426,9 @@ packages named in configuration is on the [roadmap](roadmap.md).
 - `sql`: each registry function has test vectors every dialect runs, and
   is run with a missing argument in each place against its `missing` rule;
   compiled queries are asserted as SQL and executed on the embedded engines
-  (SQLite, DuckDB, PGlite for PostgreSQL), on a ClickHouse server the
-  tests start from its single-file binary, and for Redshift on PGlite with
+  (SQLite, DuckDB, PGlite for PostgreSQL), on a PostgreSQL server and a
+  ClickHouse server the tests start from their own programs, and for
+  Redshift on PGlite with
   stand-ins for the Redshift functions PostgreSQL lacks, or on a cluster
   (`NOVI_TEST_REDSHIFT_URL`). Instants around clock changes
   (New York's two, Lord Howe's half hour, Kolkata) are bucketed, filtered,
@@ -2435,12 +2436,14 @@ packages named in configuration is on the [roadmap](roadmap.md).
   `time.ts`, against the same values. The limits of R7 are tested to refuse
   in milliseconds.
 - `connectors`: a conformance suite every driver runs (types, nulls, time
-  zones, limits, cancellation, introspection, refusing writes), ClickHouse's
-  against the same server.
+  zones, limits, cancellation, introspection, refusing writes), PostgreSQL's
+  and ClickHouse's against the same servers.
 - `server`: route tests through Hono's `app.request` against an in-memory
   PGlite; tables of who may do what, including what must be refused; runs
   through the real pipeline for row policies, nested questions, and cache
-  separation.
+  separation. Several servers on one database are tested on PGlite, with
+  statements held between a server's steps, and on a PostgreSQL server,
+  each with pools of their own.
 - `viz`: every visualization runs the conformance tests from its own test
   file (it fits and misfits, resolves, keeps and drops settings, and draws
   as Herceg or its renderer accepts); a visualization defined in a test
@@ -2450,10 +2453,12 @@ packages named in configuration is on the [roadmap](roadmap.md).
   without console errors; two visualizations defined in a test file and
   registered, listed, configured, drawn, and clicked; browser tests of the
   main flows.
-- Engines without an embedded form (MySQL, and PostgreSQL's own driver
-  behaviour: TLS, pooling, cancellation) need a database server, which
-  continuous integration provides; MySQL's suites run against one named
-  by `NOVI_TEST_MYSQL_URL`. ClickHouse needs only its binary
+- Engines without an embedded form (MySQL) need a database server;
+  MySQL's suites run against one named by `NOVI_TEST_MYSQL_URL`.
+  PostgreSQL needs its programs (`NOVI_TEST_POSTGRES`, or Homebrew's or
+  the system's), or a server named by `NOVI_TEST_POSTGRES_URL`
+  ([Running Novi's tests against a server](running.md#postgresql)).
+  ClickHouse needs only its binary
   (`NOVI_TEST_CLICKHOUSE`), and MariaDB an unpacked installation
   (`NOVI_TEST_MARIADB`), which the tests start on a port of their own
   ([Adding a data source engine](extending.md#the-suites-and-how-to-run-them));

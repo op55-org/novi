@@ -159,13 +159,23 @@ These hold on every screen; each was a real defect found in review.
 - This machine has no Docker and no database servers. Tests use embedded
   engines (SQLite, DuckDB, PGlite), and a server engine's own binaries
   where it has them, started by the tests on a port of their own:
-  ClickHouse's single file is looked for in `tmp/engines/` of the main
-  checkout or at the path in `NOVI_TEST_CLICKHOUSE`, and MariaDB's
-  unpacked installation in `tmp/engines/mariadb` or at `NOVI_TEST_MARIADB`
+  PostgreSQL's from `NOVI_TEST_POSTGRES` or the installation Homebrew or
+  the system has (`brew install postgresql@17`), unless
+  `NOVI_TEST_POSTGRES_URL` names a server to use
+  ([how](docs/running.md#postgresql)); ClickHouse's single file is looked
+  for in `tmp/engines/` of the main checkout or at the path in
+  `NOVI_TEST_CLICKHOUSE`, and MariaDB's unpacked installation in
+  `tmp/engines/mariadb` or at `NOVI_TEST_MARIADB`
   ([how to unpack one](docs/running.md#mysql-and-mariadb)); their tests
   skip without them. MySQL's run only against a server named by
   `NOVI_TEST_MYSQL_URL`. Say plainly in your report what was not
   exercised against a live server, and which tests were skipped.
+- Several servers sharing a source's limit are tested on PGlite, where
+  statements can be held between two steps of a server
+  (`apps/server/test/support/stage.ts`), and on the PostgreSQL server,
+  where connections really interleave. A test that waits on a clock holds
+  what matters in counts (rounds, heartbeats), not in seconds, so a busy
+  machine slows it without failing it.
 - The web app is checked as it is served, not only in the dev server, which
   sends no content security policy and serves unbuilt code:
   `pnpm walkthroughs` builds it, starts the server on an empty data
