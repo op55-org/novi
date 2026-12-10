@@ -12,12 +12,13 @@ import { createTestServer, type TestServer } from "./support/server.ts";
 const API_POLICY =
   "default-src 'self'; base-uri 'self'; connect-src 'self'; font-src 'self' data:; form-action 'self'; frame-ancestors 'none'; img-src 'self' data: blob:; object-src 'none'; script-src 'self'; script-src-attr 'none'; style-src 'self'; style-src-attr 'unsafe-inline'; worker-src 'self' blob:";
 
-/** A built page as Vite writes it with `html.cspNonce` set to a placeholder. */
+/** A built page as Vite writes it, with the style nonce's placeholder in its meta tag. */
 const BUILT_PAGE = [
   "<!doctype html><html><head>",
-  '<script type="module" crossorigin src="/assets/app-1a2b3c.js" nonce="NONCE_PLACEHOLDER"></script>',
-  '<link rel="stylesheet" crossorigin href="/assets/app-4d5e6f.css" nonce="NONCE_PLACEHOLDER">',
-  '<meta property="csp-nonce" nonce="NONCE_PLACEHOLDER">',
+  '<meta name="novi-style-nonce" nonce="NONCE_PLACEHOLDER" />',
+  '<script src="/theme.js"></script>',
+  '<script type="module" crossorigin src="/assets/app-1a2b3c.js"></script>',
+  '<link rel="stylesheet" crossorigin href="/assets/app-4d5e6f.css">',
   "<title>Novi</title></head><body><div id=app></div></body></html>",
 ].join("\n");
 
@@ -30,6 +31,7 @@ describe("serving the web app", () => {
     await mkdir(join(dist, "assets"));
     await writeFile(join(dist, "index.html"), BUILT_PAGE);
     await writeFile(join(dist, "assets", "app-1a2b3c.js"), "console.log('novi')");
+    await writeFile(join(dist, "theme.js"), "/* theme */");
     server = await createTestServer({ webDist: dist });
   });
   afterAll(async () => {
@@ -63,13 +65,35 @@ describe("serving the web app", () => {
       const named = /style-src 'self' 'nonce-([A-Za-z0-9+/]{22}==)';/.exec(policy)?.[1];
       expect(named, path).toBeDefined();
       expect(page).not.toContain("NONCE_PLACEHOLDER");
-      // On the meta tag the app reads it from, and on the page's own tags.
-      expect(page.split(`nonce="${named}"`)).toHaveLength(4);
+      // On the meta tag the app reads it from, and on no other tag: never on a script.
+      expect(page).toContain(`<meta name="novi-style-nonce" nonce="${named}"`);
+      expect(page.split("nonce=")).toHaveLength(2);
       // Only styles take it: scripts and everything else are as for any response.
       expect(policy.replace(` 'nonce-${named}'`, "")).toBe(API_POLICY);
       nonces.push(named);
     }
     expect(nonces[0]).not.toBe(nonces[1]);
+  });
+
+  it("never serves the page as a file, whatever the case of its name", async () => {
+    for (const path of ["/index.html", "/Index.html", "/INDEX.HTML", "/index.HTML"]) {
+      const response = await server.app.request(path);
+      const page = await response.text();
+      const policy = response.headers.get("content-security-policy") ?? "";
+      expect(page, path).toContain("<div id=app>");
+      expect(page, path).not.toContain("NONCE_PLACEHOLDER");
+      expect(response.headers.get("cache-control"), path).toBe("no-store");
+      expect(policy, path).toMatch(/style-src 'self' 'nonce-[A-Za-z0-9+/]{22}=='/);
+    }
+  });
+
+  it("serves the build's other files at the top by their names", async () => {
+    const theme = await server.app.request("/theme.js");
+    expect(await theme.text()).toBe("/* theme */");
+    expect(theme.headers.get("cache-control")).not.toBe("no-store");
+    // Another spelling is not that file, but a path of the app.
+    const other = await server.app.request("/Theme.js");
+    expect(await other.text()).toContain("<div id=app>");
   });
 
   it("answers the API with the same policy as before, naming no nonce", async () => {

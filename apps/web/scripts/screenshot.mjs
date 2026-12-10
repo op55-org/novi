@@ -317,7 +317,7 @@ async function runSteps(page, steps, { base, shoot, expected }) {
 async function addStyle(page, css) {
   await page.evaluate((content) => {
     const style = document.createElement("style");
-    const meta = document.querySelector('meta[property="csp-nonce"]');
+    const meta = document.querySelector('meta[name="novi-style-nonce"]');
     const nonce = meta?.nonce || meta?.getAttribute("nonce");
     if (nonce) style.nonce = nonce;
     style.textContent = content;

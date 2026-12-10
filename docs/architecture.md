@@ -2060,27 +2060,30 @@ Every response carries one (`apps/server/src/http/security.ts`).
 | Directive | Allows | Why |
 | --- | --- | --- |
 | `script-src 'self'`, `script-src-attr 'none'` | Scripts from the site; no inline scripts, event attributes, or `eval` | The theme script that runs before the first paint is a file. |
-| `style-src 'self' 'nonce-…'` | Stylesheets from the site, and `<style>` elements carrying the page's nonce | Libraries add `<style>` elements as the app runs: the scroll lock of dialogs and menus, a select's list. |
+| `style-src 'self' 'nonce-…'` | Stylesheets from the site, and `<style>` elements carrying the page's nonce | Libraries add `<style>` elements as the app runs (below). |
 | `style-src-attr 'unsafe-inline'` | Inline `style` attributes | Herceg and the app place and size elements with them. |
 | `img-src`, `worker-src` | The site, plus `data:` and `blob:` (`data:` also for fonts) | Generated images and workers. |
 | `frame-ancestors 'none'`, `object-src 'none'`, `base-uri`, `form-action`, `connect-src` | Nothing, or the site | No framing, plugins, or requests elsewhere. |
 
 - **The nonce.** The server makes 128 random bits for each response of
-  the page and writes them where the build left a placeholder (Vite's
-  `html.cspNonce`, on the page's tags and in
-  `<meta property="csp-nonce">`). The page is sent `Cache-Control:
-  no-store`. Other responses name no nonce; scripts never take one.
-- **In the app.** `ui/styleNonce.ts` reads the nonce once at start and
-  gives it to the scroll lock (`get-nonce`) and to each Radix part that
-  takes a `nonce`. A part that adds a `<style>` element takes it from there.
-- **Styles a script makes.** Herceg's grid adds `<style>` elements and
-  takes no nonce (it is on Herceg's roadmap), and without its stylesheet
-  a table is one column of values. So from the start of the app, every
-  `<style>` element made with the page's `createElement` carries the
-  nonce (`ui/styleNonce.ts`). Only scripts can make one that way, and
-  only the site's scripts run; a `<style>` that arrives as markup, which
-  is what the policy guards against, is still refused. When Herceg takes
-  a nonce or adopts its stylesheets without `<style>` elements, this goes.
+  the page and writes them in `<meta name="novi-style-nonce">`, where the
+  page holds a placeholder (`apps/web/index.html`): the nonce's only place
+  in the page, on no script or link. The policy names it in `style-src`
+  alone. The page is sent `Cache-Control: no-store`, and is never served
+  as a file, under any spelling of `index.html`; the build's other files
+  are served by their exact names. Other responses name no nonce.
+- **Who takes it.** `ui/styleNonce.ts` reads the nonce once at start and
+  gives it to each library that adds a `<style>` element as the app runs:
+
+  | Library | Its `<style>` | Given the nonce through |
+  | --- | --- | --- |
+  | `react-remove-scroll-bar` (the scroll lock of Radix dialogs, menus, popovers, and selects) | Keeps the page from scrolling under them | `get-nonce` (`setNonce`) |
+  | `@radix-ui/react-select` | Hides the list's scroll bar | `nonce` on `Select.Viewport` (`ui/Select.tsx`) |
+  | `react-draggable` (under `react-grid-layout` and `react-resizable` in the dashboard editor) | Keeps text from being selected while a card is dragged or resized | The global `__webpack_nonce__`, which it reads by webpack's convention; `react-grid-layout` passes no nonce of its own |
+
+  A `<style>` element that arrives as markup, or that a script makes
+  without the nonce, is refused. Herceg adds none: its shared rules are
+  constructed stylesheets.
 - **No `eval`.** Zod tries `new Function` once, as it builds its first
   object schema, to learn whether it may compile parsers; the policy
   forbids it, so the app tells zod not to try (`noEval.ts`, imported
