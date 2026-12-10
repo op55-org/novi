@@ -4,7 +4,7 @@ import { querySchema } from "../query.ts";
 import { queryColumnSchema } from "../result.ts";
 import { defineRoute } from "../route.ts";
 import { jsonSchema } from "../types.ts";
-import { contentActionsSchema } from "./collections.ts";
+import { collectionAudienceSchema, contentActionsSchema } from "./collections.ts";
 import {
   descriptionSchema,
   entityNameSchema,
@@ -77,6 +77,8 @@ export const questionSchema = z.strictObject({
    * it is in the trash, they do not run.
    */
   dependents: z.number().int().min(0),
+  /** Who can open it: who can open what is in its collection, or its dashboard's. */
+  audience: collectionAudienceSchema,
 });
 export type Question = z.infer<typeof questionSchema>;
 

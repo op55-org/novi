@@ -71,11 +71,32 @@ const WALKTHROUGHS = [
     needs: ["dashboard"],
   },
   {
+    name: "dashboard-phone-edit",
+    script: "dashboard-phone-edit.steps",
+    sizes: "phone",
+    viewportOnly: true,
+    needs: ["dashboard"],
+  },
+  {
     name: "content",
     script: "content.steps",
     sizes: "desktop",
     viewportOnly: true,
     prepare: { script: "content-prepare.mjs" },
+  },
+  {
+    name: "colleague",
+    script: "colleague.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+    prepare: { script: "colleague-prepare.mjs" },
+  },
+  {
+    name: "policy-nothing",
+    script: "policy-nothing.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+    prepare: { script: "policy-nothing-prepare.mjs" },
   },
   {
     name: "pictures",

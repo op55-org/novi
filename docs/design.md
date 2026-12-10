@@ -181,8 +181,15 @@ stairs, and Novi turns a cell of a table into a point.
   of words, and at most one action.
 - **Toasts** confirm an action in its own words ("Saved", "Moved to the
   trash") with at most one action, such as Undo. One confirmation shows at
-  a time: a newer one takes the place of the one before it. A failure
-  stays beside it until it is dismissed or its time is up.
+  a time: a newer one takes the place of the one before it, and ones
+  without an action that arrive together are one toast that says each
+  ("Renamed. Saved"). A failure stays beside it until it is dismissed or
+  its time is up. Only a toast takes clicks, never the space around it;
+  toasts sit under a dialog's overlay, and rise above the page's primary
+  action, or a bar that holds it (`data-toast-clear`), when it is low in
+  the window, at any size.
+- **The line under an answer** says how many rows and when it ran; how
+  long it took only when that was a second or more.
 - **Density**: controls are 32 px tall (28 px in toolbars and tables);
   table rows 32 px.
 - **Motion** answers an action: a popover opening, a card settling after a
@@ -266,11 +273,24 @@ A question is shown, and edited, as a sentence of parts:
   final size before any answer; a card's menu appears on hover or focus,
   and how old a cached answer is shows there too. An empty dashboard says
   "Nothing here yet." and offers "Add a question".
+- **Expand**, first in a card's menu, shows the answer on screen at the
+  window's size inside the dashboard: with the dashboard's filters (said
+  under its title), as a chart or a table, with its download and the
+  drills a click offers, from the same reading and answer as the card. The
+  address names it (`expand`), so Back closes it as Escape does; on a phone
+  it fills the screen. "Open the question" goes to the saved question as
+  saved.
 - **Editing** is the same page: nothing moves. The header's actions become
   Undo, Redo, **Add** (a saved question, a new question, text, a heading,
   a link, a tab), **Discard**, and **Save**; cards are dragged by their
   header and resized from a corner or edge, with a guide where they land.
   Nothing changes for other people until Save.
+- **On a phone** a dashboard is edited in the layout a phone shows: cards
+  in one column, each moved a step up or down from its menu, what is added
+  going last. There is no dragging or resizing there; each card keeps its
+  place on the desktop grid, which a step changes as little as it can.
+  An empty dashboard offers "Add a question" at every size to whoever may
+  edit it.
 - **Filters** sit in a bar under the title, each a button that says its
   value; on a phone they are one button that opens a sheet. Adding one
   asks only its kind; it is named and wired at once, and its settings show
@@ -278,9 +298,17 @@ A question is shown, and edited, as a sentence of parts:
   column".
 - **Full screen** shows the dashboard without the app around it; its
   filters, menus, dialogs, and messages open there.
+- **Share** is in the header while viewing, as on a saved question's
+  page: who can open it, in one sentence; its link to copy; and, where
+  only its owner can open it, a move to a collection others can open,
+  chosen there. The questions on it that its new readers could not open
+  are named and move with it, in the same act. While a shared dashboard
+  holds questions its readers cannot open, its editors see it said once,
+  above the cards, with Share. Where the person may add to no shared
+  collection, Share says to ask an administrator.
 - **Clicking a chart** opens a small menu at the point clicked: filter this
   dashboard by the value first, then, for people who may build questions,
-  see the rows, zoom in, or break out by another field.
+  see the rows, zoom in, or split by another field.
 - A card that cannot load says why and offers Retry; it never blanks the
   dashboard. When the run itself failed (the server could not be
   reached, or the connection closed before the answers arrived), the page
@@ -305,6 +333,12 @@ A question is shown, and edited, as a sentence of parts:
   connect to it."
 - Empty screens invite, in one line with one action: "No dashboards yet."
   and **New dashboard**.
+- **Who can open it** is said wherever a collection is offered or shown,
+  in a word or two: "Only you", "Everyone", or the groups' names. A
+  picker says it of what is chosen and beside each choice; the sidebar
+  beside each collection at the top (the root first, by its name, open to
+  what it holds) and where it differs from the collection above; a
+  collection's page under its title ("Everyone can open it").
 - What a group may do is written as a sentence where it is set: "People in
   Sales can see saved questions that use this data, but cannot build new
   ones."
@@ -346,6 +380,13 @@ alone, and its one action.
 | Truncated | "Showing the first 2,000 rows" with a way to download all |
 | Rows not shown | Under a drawing, the rows it leaves out and why: "3 rows have no Created at and are not shown" |
 | Made by a newer version | A chart whose settings a newer version of Novi saved: "This chart was made by a newer version of Novi", "Update Novi to draw it.", and Show as table |
+
+A list read a part at a time is never drawn as empty because a part
+failed: a first part that failed is the Error state, and a later one says
+"The rest of the list could not be loaded." under what was read, with
+Retry, and is not asked for again by scrolling. A reading a menu or panel
+waits for (what a click on a card offers, what a filter can be wired to)
+is the same: failed, it says why with Retry in its place.
 
 Beside a drawing, these and the settings it could not use are one line:
 the first, by what changes the reading most (rows cut short or not

@@ -3,7 +3,7 @@ import { idSchema } from "../ids.ts";
 import { parameterSchema, parameterTargetSchema, querySchema } from "../query.ts";
 import { queryColumnSchema } from "../result.ts";
 import { defineRoute } from "../route.ts";
-import { contentActionsSchema } from "./collections.ts";
+import { collectionAudienceSchema, contentActionsSchema } from "./collections.ts";
 import {
   descriptionSchema,
   entityNameSchema,
@@ -113,6 +113,12 @@ export const cardQuestionSchema = z.discriminatedUnion("available", [
      * and it goes to the trash.
      */
     dependents: z.number().int().min(0).optional(),
+    /**
+     * Who can open the question: who can open what is in its collection,
+     * or the dashboard's, for one of its own. A dashboard's readers who
+     * are not among them see the card as unavailable.
+     */
+    audience: collectionAudienceSchema,
   }),
   z.strictObject({
     available: z.literal(false),
@@ -187,6 +193,8 @@ export const dashboardSchema = z.strictObject({
   updatedAt: instantSchema,
   /** What the person may do to it; `edit` and `rename` are saving the document. */
   actions: contentActionsSchema,
+  /** Who can open it: who can open what is in its collection. */
+  audience: collectionAudienceSchema,
 });
 export type Dashboard = z.infer<typeof dashboardSchema>;
 

@@ -129,6 +129,86 @@ describe("what a card's answer offers", () => {
     expect(filters).toContain('"Paid"');
   });
 
+  it("goes on when the reading arrives for a newer revision than the answer, instead of waiting on", async () => {
+    const api = shop();
+    // The page's reading of the question is held from the start.
+    api.questionReadsGate.close();
+    const tab = openDashboard(api);
+    await figureOf("Orders by status");
+    await waitFor(() => expect(api.runs).toHaveLength(1));
+    // Someone saves revision 2 while the card shows revision 1's answer.
+    someoneFiltersIt(api);
+    (await figureOf("Orders by status")).focus();
+    const user = userEvent.setup();
+    await user.keyboard("{ArrowRight}{Enter}");
+    const menu = await screen.findByRole("menu", { name: "Explore this value" });
+    expect(within(menu).getByText("Loading the choices")).toBeDefined();
+
+    // The reading arrives, of revision 2: the dashboard is read again and the card answered for
+    // it, and the menu opened on the old answer goes with it.
+    api.questionReadsGate.release();
+    await figureOf("Big orders by status");
+    await waitFor(() => expect(screen.queryByText("Loading the choices")).toBeNull());
+    await waitFor(() => expect(api.runs).toHaveLength(2));
+    const card = screen.getByRole("region", { name: "Big orders by status" });
+    await waitFor(() => expect(card.querySelector("[data-stale], [aria-busy=true]")).toBeNull());
+    (await figureOf("Big orders by status")).focus();
+    await user.keyboard("{ArrowRight}{Enter}");
+    const again = await screen.findByRole("menu", { name: "Explore this value" });
+    expect(await within(again).findByRole("menuitem", { name: "See these Orders" })).toBeDefined();
+    expect(tab.router.state.location.pathname).toBe(`/dashboard/${DASHBOARD_ID}`);
+  });
+
+  it("says a reading that failed, with Retry in the menu's place", async () => {
+    const api = shop();
+    api.refuseQuestionReads = {
+      status: 503,
+      body: { error: { code: "unavailable", message: "Novi's server is restarting. Try again." } },
+    };
+    openDashboard(api);
+    await figureOf("Orders by status");
+    await waitFor(() =>
+      expect(api.callsTo("GET", /^\/api\/v1\/questions\/[^/]+$/).length).toBeGreaterThan(0),
+    );
+    (await figureOf("Orders by status")).focus();
+    const user = userEvent.setup();
+    await user.keyboard("{ArrowRight}{Enter}");
+    const menu = await screen.findByRole("menu", { name: "Explore this value" });
+    expect(await within(menu).findByText("Novi's server is restarting. Try again.")).toBeDefined();
+    expect(within(menu).queryByText("Loading the choices")).toBeNull();
+
+    api.refuseQuestionReads = null;
+    await user.click(within(menu).getByRole("menuitem", { name: "Retry" }));
+    expect(await within(menu).findByRole("menuitem", { name: "See these Orders" })).toBeDefined();
+  });
+
+  it("says where a filter would be wired that the card's question could not be read, with Retry", async () => {
+    const api = shop();
+    api.refuseQuestionReads = {
+      status: 503,
+      body: { error: { code: "unavailable", message: "Novi's server is restarting. Try again." } },
+    };
+    openDashboard(api);
+    await figureOf("Orders by status");
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.click(await screen.findByRole("button", { name: "Add a filter" }));
+    await user.click(screen.getByRole("menuitem", { name: "Date range" }));
+    const drawer = await screen.findByRole("dialog");
+    expect(
+      await within(drawer).findByText("Novi's server is restarting. Try again."),
+    ).toBeDefined();
+    expect(within(drawer).queryByText("Loading…")).toBeNull();
+    api.refuseQuestionReads = null;
+    await user.click(within(drawer).getByRole("button", { name: "Retry" }));
+    await waitFor(() =>
+      expect(within(drawer).queryByText("Novi's server is restarting. Try again.")).toBeNull(),
+    );
+    expect(
+      within(drawer).getByRole("combobox", { name: "Orders by status" }).hasAttribute("disabled"),
+    ).toBe(false);
+  });
+
   it("offers no download or picture of an answer that is out of date", async () => {
     const api = shop();
     openDashboard(api);

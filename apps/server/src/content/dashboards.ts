@@ -4,6 +4,7 @@ import {
   type CardQuestion,
   type CardWiring,
   type ChangedDashboard,
+  type CollectionAudience,
   type Dashboard,
   type DashboardDocument,
   MAX_DASHBOARD_BYTES,
@@ -207,7 +208,11 @@ function layoutOf(card: CardRow) {
 function describeCard(
   card: CardRow,
   dashboardId: string,
-  shown: CardQuestions & { dependents: Map<string, number> },
+  shown: CardQuestions & {
+    dependents: Map<string, number>;
+    /** Who can open each question shown, by its id. */
+    audiences: Map<string, CollectionAudience>;
+  },
   editing: "as-granted" | "read-only",
 ): Card {
   const layout = layoutOf(card);
@@ -254,6 +259,7 @@ function describeCard(
       canEdit: canEdit && editing === "as-granted",
       revision: row.revision,
       ...(owned ? { dependents: shown.dependents.get(row.id) ?? 0 } : {}),
+      audience: shown.audiences.get(row.id) ?? { kind: "groups", groups: [], more: 0 },
     },
     overrides: card.overrides,
     wiring: card.wiring,
@@ -289,6 +295,22 @@ export async function describeDashboard(
     services.db,
     owned.map((each) => each.row.id),
   );
+  // Each question shown is opened by who can open what is in its collection; the dashboard's
+  // own, by who can open the dashboard.
+  const placeOf = (question: QuestionRow) =>
+    question.dashboardId === row.id ? row.collectionId : (question.collectionId ?? null);
+  const places = [
+    row.collectionId,
+    ...[...shown.visible.values()].flatMap((each) => placeOf(each.row) ?? []),
+  ];
+  const byPlace = await checker.collectionAudiences([...new Set(places)]);
+  const nobody: CollectionAudience = { kind: "groups", groups: [], more: 0 };
+  const audiences = new Map(
+    [...shown.visible.values()].map((each) => {
+      const place = placeOf(each.row);
+      return [each.row.id, (place === null ? undefined : byPlace.get(place)) ?? nobody] as const;
+    }),
+  );
   return {
     id: row.id,
     name: row.name,
@@ -301,7 +323,7 @@ export async function describeDashboard(
       describeCard(
         card,
         row.id,
-        { ...shown, dependents },
+        { ...shown, dependents, audiences },
         isTrashed(facts.trash) ? "read-only" : "as-granted",
       ),
     ),
@@ -313,6 +335,7 @@ export async function describeDashboard(
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     actions: actionsOf(facts),
+    audience: byPlace.get(row.collectionId) ?? nobody,
   };
 }
 

@@ -227,7 +227,8 @@
   expect=text=Yours replaced their changes to what it asks
   expect=role=button[name=/^Row limit: .*10/]
   click=role=button[name="Save changes"]
-  expect=text="Saved"
+  # Saved: one toast with the line before it, since both came together.
+  expect=css=.ui-toast >> text=/Saved$/
   expect-none=role=button[name="Save changes"]
   eval=(async () => { const id = location.pathname.split("/").pop(); const read = await (await fetch(`/api/v1/questions/${id}`)).json(); if (read.query.stages[0].limit !== 10) throw new Error(`My limit of 10 was not saved: ${read.query.stages[0].limit}`); if (read.revision !== 3) throw new Error(`Expected their save and mine: revision ${read.revision}`); })()
   wait=300
@@ -245,7 +246,8 @@
   delay=**/api/v1/questions/*=1500
   fill=role=textbox[name="Question name"]::Weekly orders, first ten
   click=role=button[name="Save changes"]
-  expect=text="Saved"
+  # Renamed and saved, said in one toast.
+  expect=css=.ui-toast >> text=/Saved$/
   expect-none=role=button[name="Save changes"]
   expect-none=text=Someone else saved this question just now.
   online=**/api/v1/questions/*

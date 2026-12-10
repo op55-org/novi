@@ -32,7 +32,7 @@ import { t } from "../../i18n/index.ts";
  */
 
 /** Keys of the address the page itself uses; a filter is never given one of these as its slug. */
-export const PAGE_KEYS = ["tab", "refresh", "add"] as const;
+export const PAGE_KEYS = ["tab", "refresh", "add", "expand"] as const;
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
