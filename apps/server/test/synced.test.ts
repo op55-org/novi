@@ -91,7 +91,11 @@ function ledgerKind(ledger: Ledger): SyncedKind {
     },
     limits: { defaultIntervalMinutes: 30, minIntervalMinutes: 10 },
     // Two keys, out of order: the copy's scope is read back from jsonb, which orders them its own way.
-    scope: (config) => ({ zone: "eu", book: String(config.book ?? "") }),
+    scope: (config) => ({
+      zone: "eu",
+      book: String(config.book ?? ""),
+      address: String(config.address ?? ""),
+    }),
     async connect(config) {
       return {
         async test() {
@@ -141,7 +145,7 @@ let admin: TestClient;
 beforeAll(async () => {
   server = await createTestServer({
     engines: [syncedEngine(ledgerKind(ledger))],
-    env: { NOVI_SYNC_DIR: syncDir },
+    env: { NOVI_SYNC_DIR: syncDir, NOVI_SYNC_LOOPBACK_HTTP: "127.0.0.1:3241, [::1]:3242" },
   });
   admin = await server.setupAdmin();
 });
@@ -191,7 +195,9 @@ const detail = (id: string) => admin.ok(datasourceRoutes.get, { params: { id } }
 
 describe("a synced source", () => {
   it("offers its kind as an engine, with its form and how often it may sync", async () => {
-    const { engines } = await admin.ok(datasourceRoutes.engines, {});
+    const { engines, syncLoopback } = await admin.ok(datasourceRoutes.engines, {});
+    // The places on this machine the operator opened, which the data source's page shows.
+    expect(syncLoopback).toEqual(["127.0.0.1:3241", "[::1]:3242"]);
     expect(engines.find((engine) => engine.id === "ledger")).toMatchObject({
       displayName: "Ledger",
       synced: { defaultIntervalMinutes: 30, minIntervalMinutes: 10 },
@@ -212,7 +218,7 @@ describe("a synced source", () => {
     const early = await runError(admin, runRoutes.adHoc, {
       body: { query: native(id, "SELECT * FROM entries") },
     });
-    expect(early.message).toContain("has not finished its first sync");
+    expect(early.message).toContain("making this data source's copy");
 
     const syncedAt = server.clock.now();
     await runJobs();

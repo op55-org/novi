@@ -107,7 +107,7 @@ async function measure(items: number): Promise<void> {
         : {}),
       service: {
         fetch: createServiceFetch(createConnectContext({ allowedHosts: ["127.0.0.1"] }), {
-          loopbackHttp: true,
+          loopbackHttp: "any",
           onRequest: () => requests++,
         }),
       },

@@ -156,6 +156,7 @@ export function DatasourcePage() {
  */
 function DatasourceHeader({ detail, unread }: { detail: DatasourceDetail; unread: unknown }) {
   const [removing, setRemoving] = useState(false);
+  const [startingOver, setStartingOver] = useState(false);
   const words = syncWords(detail.sync, detail.tableCount, undefined, detail.schemas);
   const asked = detail.sync.lastSyncedAt !== null && (detail.tableCount ?? 0) > 0;
   return (
@@ -195,6 +196,10 @@ function DatasourceHeader({ detail, unread }: { detail: DatasourceDetail; unread
               align="end"
               trigger={<IconButton variant="quiet" label={t("More")} icon={<Ellipsis />} />}
               entries={[
+                // A copy in any state can be made again from the service.
+                ...(detail.copy === null
+                  ? []
+                  : [{ label: t("Start the copy over"), onSelect: () => setStartingOver(true) }]),
                 {
                   label: t("Remove data source"),
                   danger: true,
@@ -207,6 +212,9 @@ function DatasourceHeader({ detail, unread }: { detail: DatasourceDetail; unread
       />
       {detail.copy === null ? null : <CopyRun copy={detail.copy} sync={detail.sync} />}
       <RemoveDialog detail={detail} open={removing} onOpenChange={setRemoving} />
+      {detail.copy === null ? null : (
+        <StartOverDialog detail={detail} open={startingOver} onOpenChange={setStartingOver} />
+      )}
     </>
   );
 }
@@ -241,7 +249,63 @@ function CopyRun({ copy, sync }: { copy: CopyState; sync: DatasourceDetail["sync
       {sync.progress?.stoppedBy === "requested" && sync.lastError ? (
         <span className="ds-copy-run__said">{sync.lastError}</span>
       ) : null}
+      {run.note ? <span className="ds-copy-run__said">{run.note}</span> : null}
     </p>
+  );
+}
+
+/**
+ * Asks before starting a synced source's copy over: the copy is let go
+ * and made again from the service, and questions wait for it.
+ */
+function StartOverDialog({
+  detail,
+  open,
+  onOpenChange,
+}: {
+  detail: DatasourceDetail;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const startOver = useMutation({
+    mutationFn: () => call(datasourceRoutes.startCopyOver, { params: { id: detail.id } }),
+    onSuccess: async () => {
+      onOpenChange(false);
+      toast({
+        tone: "success",
+        title: t("Making the copy of “{name}” again", { name: detail.name }),
+      });
+      await invalidateDatasources(queryClient);
+    },
+  });
+  useEffect(() => {
+    if (open) startOver.reset();
+  }, [open, startOver.reset]);
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => (startOver.isPending ? undefined : onOpenChange(next))}
+      title={t("Start the copy of “{name}” over?", { name: detail.name })}
+      description={t(
+        "Novi lets go of its copy and any sync under way, and reads the service again from the beginning. Questions on it wait until the new copy is made.",
+      )}
+    >
+      <DialogError error={startOver.error} />
+      <DialogFooter>
+        <Button onClick={() => onOpenChange(false)} disabled={startOver.isPending}>
+          {t("Cancel")}
+        </Button>
+        <Button
+          variant="danger"
+          loading={startOver.isPending}
+          onClick={() => (startOver.isPending ? undefined : startOver.mutate())}
+        >
+          {t("Start the copy over")}
+        </Button>
+      </DialogFooter>
+    </Dialog>
   );
 }
 

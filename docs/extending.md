@@ -1253,11 +1253,17 @@ kind keeps. In short:
   administrator may choose (what the service's allowance bears).
 - `scope(config)`: what the copy's data depends on (the account and what
   it reads, never credentials). When it changes, the copy starts over.
+- `unscoped`: the controls (not secrets) that change nothing of what is
+  read, or whose change the kind handles in its marks (Azure DevOps'
+  sign-in, and its days of board history, kept in the board's mark).
 - `connect(config, context)`: a connection. Every request goes through
   `context.fetch`, which keeps the operator's host rules, `https`, no
   redirects, bounded bodies, and the service's requests to wait. A kind
-  that reaches its service another way (an SDK) reports a wait by
-  throwing `throttled(seconds, message)`.
+  built on a service's SDK gives the SDK a request handler that sends
+  through `context.fetch` (the AWS SDK for JavaScript v3 takes one as
+  `requestHandler`); nothing else of a kind opens a connection. A wait
+  learned another way is reported by throwing `throttled(seconds,
+  message)`.
 - `connection.test(signal)`: signs in and says what it reached; failures
   are `NoviError`s of code `datasource-unavailable` saying what to check.
 - `connection.tables(signal)`: the tables as the service has them now.
@@ -1280,6 +1286,25 @@ kind keeps. In short:
 
 Given no mark (a first pull, or one whose columns changed), a pull reads
 in full.
+
+### What the machinery holds every kind to
+
+Each of these is done by the machinery around a kind, not by the kind,
+and a test holds it (`packages/connectors/test/synced-contract.test.ts`,
+`synced-bounds.test.ts`, and the server's `synced-*.test.ts`):
+
+| Rule | Where | What a kind must do |
+| --- | --- | --- |
+| The network only through `context.fetch` | Every kind's tests run with TCP connections refused outside it (`test/support/no-network.ts`: `closeNetwork()` in the file, `throughFetch(context)` around the fetch the kind is given) | Nothing else; an SDK gets a request handler over `context.fetch` |
+| Credentials from the form only | The kind's own code; its tests give every credential in the form | Never fall back to the server's environment, its instance role, or an SDK's default credential chain because a field was left empty; using the server's role is a choice the form names |
+| The scope follows the form | `checkScope`, run by `syncedDriver` and the registry: a kind whose scope does not change with a control that is not a secret (tried where the form shows it), and is not named in `unscoped`, or that changes with a secret, is refused when registered | Put every setting that changes what is read in `scope` |
+| Batches, tables, and places bounded | The store (`MAX_BATCH_VALUES`, `MAX_BATCH_BYTES`, `MAX_COLUMNS`, `checkPlace`), naming the table | Ask the service for pages of a size of its own, and treat an answer with more as the service's failure |
+| A pull that goes in circles stops | The store refuses a `resume` given twice in one pull | Make each batch's `resume` say where the next one starts |
+| Names people's SQL can use | The store maps every table and column name (`names.ts`) and keeps the service's as the label | Give the service's names as they are |
+| Waits at most a day | `throttled` and the shared fetch clamp them; a wait that is not a number is a minute | Nothing |
+| No secret in what is kept or shown | Every error of a connection test and a sync has the form's secrets taken out, and is at most 1,000 characters (`errorWithoutSecrets`) | Write errors a person can act on; never put a token in one on purpose |
+| A round ends | After a day, or a pass that wrote nothing; and when the copy outgrows its largest size or the disk is nearly full | Nothing |
+| Publishing is the sync's that holds the claim | The server (`apps/server/src/datasources/synced.ts`) | Nothing |
 
 ### The example
 
@@ -1343,13 +1368,25 @@ type. A table larger than a scan can read in a pass is read over several
 passes, from the `resume` of the last page written. For tables with
 point-in-time recovery, an export to S3 could replace the scan, with the
 export's id as the `resume`. Throttling (`ProvisionedThroughputExceeded`)
-is reported with `throttled`.
+is reported with `throttled`. The AWS SDK's client is given a request
+handler that sends through `context.fetch`, and credentials from the form
+(an access key and its secret, or a role to assume named there), never
+the SDK's default chain, which would read the server's own role from
+its instance metadata. Item attributes become columns under the store's
+names, and a table of more attributes than a copy keeps (2,000) fails in
+words naming it.
 
 ### Tests
 
 - The kind against a stand-in that answers as the documentation shows,
   refuses what the service refuses, pages, and can ask Novi to wait or
-  fail; tests wait for events, not for clocks.
+  fail; tests wait for events, not for clocks. The test file closes the
+  network (`afterAll(closeNetwork())`) and gives the kind its fetch
+  through `throughFetch`.
+- A hostile service: a page larger than asked for, a link back to the
+  page it is on, names of every odd kind, a description of its data that
+  never ends; each fails in words, in work and memory bounded by what was
+  asked for.
 - A first sync, a sync of changes, a sync after a stop, one asked to
   wait, and the copy asked questions (`test/support/copy-harness.ts`).
 - Its refusals: a wrong token, a missing project, a link that leads away

@@ -7,6 +7,7 @@ import type {
   SyncedType,
   SyncedValue,
 } from "../../types.ts";
+import { scanXml } from "../../xml.ts";
 
 /**
  * The tables Novi copies from Azure DevOps Analytics, and how each column
@@ -44,54 +45,74 @@ export interface EntityType {
 /** The feed's entity types, by name. */
 export type EntityTypes = ReadonlyMap<string, EntityType>;
 
-const entity = (text: string) =>
-  text
-    .replaceAll("&quot;", '"')
-    .replaceAll("&apos;", "'")
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&amp;", "&");
+/** The most characters Analytics' metadata document may have: see `METADATA_BYTES` in `odata.ts`. */
+const METADATA_LENGTH = 32 * 1024 * 1024;
 
-const attribute = (attributes: string, name: string): string | null => {
-  const found = new RegExp(`\\b${name}="([^"]*)"`).exec(attributes);
-  return found ? entity(found[1] ?? "") : null;
-};
-
-const annotation = (body: string, term: string): string | null => {
-  const found = new RegExp(
-    `<Annotation\\s+Term="${term.replaceAll(".", "\\.")}"\\s+String="([^"]*)"`,
-  ).exec(body);
-  return found ? entity(found[1] ?? "") : null;
-};
-
-/** Reads the entity types and their properties from the feed's metadata. */
+/**
+ * Reads the entity types and their properties from the feed's metadata,
+ * with the linear scanner (`xml.ts`): no regular expression reads the
+ * document, and its time is bounded by its length.
+ */
 export function parseMetadata(xml: string): EntityTypes {
   const types = new Map<string, EntityType>();
-  const typePattern = /<EntityType\s+([^>]*?)>([\s\S]*?)<\/EntityType>/g;
-  for (const [, head, body] of xml.matchAll(typePattern)) {
-    const name = attribute(head ?? "", "Name");
-    if (name === null) continue;
-    const properties = new Map<string, EntityProperty>();
-    const propertyPattern = /<Property\s+([^>]*?)(?:\/>|>([\s\S]*?)<\/Property>)/g;
-    for (const [, attributes, inner] of (body ?? "").matchAll(propertyPattern)) {
-      const property = attribute(attributes ?? "", "Name");
-      const type = attribute(attributes ?? "", "Type");
-      if (property === null || type === null) continue;
-      properties.set(property, {
-        name: property,
-        type,
-        displayName: annotation(inner ?? "", "Display.DisplayName"),
-        referenceName: annotation(inner ?? "", "Ref.ReferenceName"),
-        description: annotation(inner ?? "", "Display.Description"),
-      });
-    }
-    const navigation = new Set<string>();
-    for (const [, attributes] of (body ?? "").matchAll(/<NavigationProperty\s+([^>]*?)\/?>/g)) {
-      const property = attribute(attributes ?? "", "Name");
-      if (property !== null) navigation.add(property);
-    }
-    types.set(name, { properties, navigation });
-  }
+  let current: {
+    name: string;
+    properties: Map<string, EntityProperty>;
+    navigation: Set<string>;
+  } | null = null;
+  let property: EntityProperty | null = null;
+  scanXml(xml, "Azure DevOps Analytics' description of its data", {
+    maxLength: METADATA_LENGTH,
+    maxDepth: 32,
+    onStart(start) {
+      const attribute = (name: string) => start.attributes.get(name) ?? null;
+      switch (start.name) {
+        case "EntityType": {
+          const name = attribute("Name");
+          current = name === null ? null : { name, properties: new Map(), navigation: new Set() };
+          break;
+        }
+        case "Property": {
+          const name = attribute("Name");
+          const type = attribute("Type");
+          property =
+            current === null || name === null || type === null
+              ? null
+              : { name, type, displayName: null, referenceName: null, description: null };
+          if (property !== null) current?.properties.set(property.name, property);
+          break;
+        }
+        case "NavigationProperty": {
+          const name = attribute("Name");
+          if (name !== null) current?.navigation.add(name);
+          break;
+        }
+        case "Annotation": {
+          if (property === null) break;
+          const value = attribute("String");
+          switch (attribute("Term")) {
+            case "Display.DisplayName":
+              property.displayName = value;
+              break;
+            case "Ref.ReferenceName":
+              property.referenceName = value;
+              break;
+            case "Display.Description":
+              property.description = value;
+              break;
+          }
+          break;
+        }
+      }
+    },
+    onEnd(name) {
+      if (name === "Property") property = null;
+      if (name === "EntityType" && current !== null) {
+        types.set(current.name, { properties: current.properties, navigation: current.navigation });
+        current = null;
+      }
+    },
+  });
   if (!types.has("WorkItem")) {
     throw new NoviError(
       "datasource-unavailable",

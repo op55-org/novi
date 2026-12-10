@@ -502,9 +502,13 @@ function ResultFooter({
       {result.durationMs >= WORTH_SAYING_MS ? (
         <span>{t("Took {duration}", { duration: formatDuration(result.durationMs) })}</span>
       ) : null}
-      {/* A source Novi copies: how old its copy is. */}
+      {/* A source Novi copies: how old its copy is, in the zone the result's times are in. */}
       {result.asOf ? (
-        <span>{t("Data as of {when}", { when: formatAsOf(result.asOf) })}</span>
+        <span>
+          {t("Data as of {when}", {
+            when: formatAsOf(result.asOf, { timeZone: result.timeZone }),
+          })}
+        </span>
       ) : null}
       {when ? (
         <span>

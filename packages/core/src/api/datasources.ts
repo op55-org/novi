@@ -180,10 +180,14 @@ export const copyStateSchema = z.strictObject({
       requests: z.number().int().min(0),
       /**
        * It made a new copy; it was stopped, or is waiting because the
-       * service asked Novi to wait (both go on from where they were); or it
-       * failed, and the copy before is kept.
+       * service asked Novi to wait (both go on from where they were); it
+       * failed, and the copy before is kept; or its round did not finish
+       * (it read for a day, or a pass read nothing), and the next sync
+       * begins again.
        */
-      outcome: z.enum(["published", "stopped", "waiting", "failed"]),
+      outcome: z.enum(["published", "stopped", "waiting", "failed", "unfinished"]),
+      /** What else it did that an administrator should know: it made the copy again, and why. */
+      note: z.string().nullable(),
     })
     .nullable(),
   /** Whether the sync under way was asked to stop and has not yet. */
@@ -293,6 +297,12 @@ export const datasourceDetailSchema = datasourceSummarySchema.extend({
   timeZone: z.string().nullable(),
   /** Minutes between syncs. */
   syncIntervalMinutes: z.number().int(),
+  /**
+   * For a synced source: the largest its copy may grow while a sync writes
+   * it, in gigabytes (its default unless an administrator set another).
+   * Null for a database.
+   */
+  copyLimitGb: z.number().int().nullable(),
   /** Whether its tables are sampled for field profiles after each sync. */
   profiling: z.boolean(),
   /** The only schemas Novi reads; null for every schema. */
@@ -312,6 +322,19 @@ export const datasourceDetailSchema = datasourceSummarySchema.extend({
   updatedAt: instantSchema,
 });
 export type DatasourceDetail = z.infer<typeof datasourceDetailSchema>;
+
+/** The largest a synced source's copy may grow while a sync writes it, in gigabytes, unless its administrator sets another. */
+export const DEFAULT_COPY_LIMIT_GB = 20;
+/** The fewest and most gigabytes an administrator may set a copy's largest size to. */
+export const COPY_LIMIT_GB_RANGE = { min: 1, max: 100_000 } as const;
+
+/** The largest a synced source's copy may grow, in gigabytes. */
+const copyLimitSchema = z
+  .number()
+  .int()
+  .min(1, "A copy may grow to at least 1 GB.")
+  .max(100_000, "A copy may grow to at most 100,000 GB.")
+  .nullable();
 
 const syncIntervalSchema = z
   .number()
@@ -348,6 +371,12 @@ export const datasourceRoutes = {
        * shows.
        */
       fileRoots: z.array(z.string()),
+      /**
+       * The places on the server's own machine (`127.0.0.1:3241`) a synced
+       * source's service may be at, over plain `http` too, as its operator
+       * opened them for trying Novi against a stand-in; empty almost always.
+       */
+      syncLoopback: z.array(z.string().max(80)).max(64),
     }),
     summary:
       "The engines this server can connect to, with their connection forms, and the folders file data sources may open files from.",
@@ -378,6 +407,8 @@ export const datasourceRoutes = {
       settings: formValueSchema,
       timeZone: timeZoneSchema.nullable().optional(),
       syncIntervalMinutes: syncIntervalSchema.optional(),
+      /** For a synced source: the largest its copy may grow, in GB; its default when absent or null. */
+      copyLimitGb: copyLimitSchema.optional(),
       /** Whether its tables are sampled for field profiles after each sync; on when absent. */
       profiling: z.boolean().optional(),
       /** The only schemas Novi reads; every schema when absent or null. */
@@ -419,6 +450,8 @@ export const datasourceRoutes = {
        */
       revision: z.number().int().min(1).optional(),
       syncIntervalMinutes: syncIntervalSchema.optional(),
+      /** For a synced source: the largest its copy may grow, in GB; null for its default. */
+      copyLimitGb: copyLimitSchema.optional(),
       /** Whether its tables are sampled for field profiles after each sync. */
       profiling: z.boolean().optional(),
       /**
@@ -483,5 +516,14 @@ export const datasourceRoutes = {
     response: okSchema,
     summary:
       "Stops a synced source's sync under way, within a batch: its copy stays as it was, and the next sync goes on from where this one stopped.",
+  }),
+  startCopyOver: defineRoute({
+    method: "POST",
+    path: "/api/v1/datasources/:id/copy/start-over",
+    access: "admin",
+    params: idParamsSchema,
+    response: okSchema,
+    summary:
+      "Starts a synced source's copy over, whatever state it is in: the copy and any sync under way are let go, and the next sync, queued now, reads the service from the beginning. Questions are refused until it is made.",
   }),
 };

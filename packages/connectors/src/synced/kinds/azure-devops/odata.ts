@@ -18,9 +18,13 @@ import type { ServiceResponse, SyncedContext } from "../../types.ts";
  *   `499b84ac-1321-427f-aa17-267ca6975798`) and keeps until shortly before
  *   it expires. Azure DevOps' own OAuth is not offered: Microsoft retires it.
  * - **Pages.** Analytics pages large answers itself (`@odata.nextLink`,
- *   whose `$skiptoken` Analytics designs per entity), at most `PAGE_ROWS`
- *   entities each where it takes the preference; Novi follows the link
- *   only to the feed it asked, never elsewhere.
+ *   whose `$skiptoken` Analytics designs per entity); Novi asks for pages
+ *   of `pageRows` entities (`Prefer: odata.maxpagesize`), and follows the
+ *   link only to the feed it asked, never elsewhere. A page holds at most
+ *   what was asked for: the size Novi asked when the answer says it took
+ *   the preference (`Preference-Applied`), else Analytics' own page
+ *   (`ANALYTICS_PAGE_ROWS`). More is the service's failure, found by
+ *   counting before the page is read, and so is a page past `PAGE_BYTES`.
  * - **Length.** Analytics refuses a GET longer than 3,000 characters (with
  *   a 404); a query whose `$select` would pass that is sent without it, and
  *   Novi keeps the properties it needs from the whole entity.
@@ -37,12 +41,73 @@ const MAX_URL = 3000;
 
 /**
  * The most entities Novi asks Analytics to send in one page, with OData's
- * `Prefer: odata.maxpagesize`. What one page holds bounds what a sync holds
- * at once: a page of 10,000 wide revisions takes some 400 MB to read, one
- * of 1,000 about 100 MB. A service that ignores the preference sends the
- * pages it chooses.
+ * `Prefer: odata.maxpagesize`, and the most rows it hands the store at
+ * once. What one page holds bounds what a sync holds at once.
  */
 export const PAGE_ROWS = 1000;
+
+/**
+ * Analytics' own page, when it does not take Novi's preference: Microsoft's
+ * documentation names no size; people who read the feed report pages of
+ * 10,000.
+ */
+export const ANALYTICS_PAGE_ROWS = 10_000;
+
+/**
+ * About how large Novi asks a page to be, in bytes: a table's pages are
+ * asked for at `PAGE_TARGET_BYTES` over its width (Analytics writes a
+ * property in about 32 bytes), from 50 to `PAGE_ROWS` entities.
+ */
+const PAGE_TARGET_BYTES = 4 * 1024 * 1024;
+
+/** The most entities Novi asks for in a page of a table `properties` wide. */
+export function pageRows(properties: number): number {
+  return Math.min(
+    PAGE_ROWS,
+    Math.max(50, Math.floor(PAGE_TARGET_BYTES / (Math.max(1, properties) * 32))),
+  );
+}
+
+/**
+ * The most bytes one page may be: a page of `ANALYTICS_PAGE_ROWS` entities
+ * of an ordinary width (about 3 KB, a hundred properties), or of
+ * `PAGE_ROWS` entities a thousand properties wide, with room to spare; the
+ * pages Novi asks for are about `PAGE_TARGET_BYTES`.
+ */
+export const PAGE_BYTES = 32 * 1024 * 1024;
+
+/**
+ * The most bytes the metadata document may be: Microsoft allows 8,192
+ * fields in an organization, which the six entity types that carry fields
+ * describe in some 7 MB; four times that.
+ */
+export const METADATA_BYTES = 32 * 1024 * 1024;
+
+/**
+ * How many entities a page's text holds (objects in its top-level array),
+ * counted front to back without reading it, stopping once past `most`.
+ */
+export function entitiesIn(text: string, most: number): number {
+  const arrays: boolean[] = [];
+  let inString = false;
+  let count = 0;
+  for (let index = 0; index < text.length; index++) {
+    const code = text.charCodeAt(index);
+    if (inString) {
+      if (code === 0x5c) index++;
+      else if (code === 0x22) inString = false;
+      continue;
+    }
+    if (code === 0x22) inString = true;
+    else if (code === 0x7b || code === 0x5b) {
+      if (code === 0x7b && arrays.length === 2 && arrays[1] === true && ++count > most) {
+        return count;
+      }
+      arrays.push(code === 0x5b);
+    } else if (code === 0x7d || code === 0x5d) arrays.pop();
+  }
+  return count;
+}
 
 /** How Novi signs in to Azure DevOps. */
 export type Credentials =
@@ -67,6 +132,15 @@ export interface ODataPage {
 }
 
 /** Text for an OData literal in a filter: a string in single quotes. */
+/** The most of a project's name an error shows, in characters. */
+const NAME_SHOWN = 100;
+
+/** A project's name as an error shows it: whole when short, cut with an ellipsis when long. */
+export function shownName(name: string): string {
+  const chars = Array.from(name);
+  return chars.length <= NAME_SHOWN ? name : `${chars.slice(0, NAME_SHOWN - 1).join("")}…`;
+}
+
 export function literal(text: string): string {
   return `'${text.replaceAll("'", "''")}'`;
 }
@@ -149,17 +223,23 @@ export class ODataClient {
     entitySet: string,
     query: Record<string, string>,
     signal: AbortSignal,
+    rows: number = PAGE_ROWS,
   ): Promise<ODataPage> {
     const url = new URL(entitySet, this.feed(project));
     for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
     if (url.toString().length > MAX_URL && url.searchParams.has("$select")) {
       url.searchParams.delete("$select");
     }
-    return this.#page(url, project, signal);
+    return this.#page(url, project, signal, rows);
   }
 
   /** Reads the page a feed's `@odata.nextLink` names, only if it is the same feed. */
-  async next(link: string, project: string | null, signal: AbortSignal): Promise<ODataPage> {
+  async next(
+    link: string,
+    project: string | null,
+    signal: AbortSignal,
+    rows: number = PAGE_ROWS,
+  ): Promise<ODataPage> {
     let url: URL;
     try {
       url = new URL(link);
@@ -173,13 +253,16 @@ export class ODataClient {
         "Azure DevOps sent a link to the next page that leads away from its feed, which Novi does not follow.",
       );
     }
-    return this.#page(url, project, signal);
+    return this.#page(url, project, signal, rows);
   }
 
   /** The feed's metadata document (CSDL), which says what entities and properties it has. */
   async metadata(signal: AbortSignal): Promise<string> {
     const url = new URL("$metadata", this.feed(null));
-    const response = await this.#send(url, null, signal, "application/xml");
+    const response = await this.#send(url, null, signal, {
+      accept: "application/xml",
+      maxBytes: METADATA_BYTES,
+    });
     return response.text;
   }
 
@@ -194,23 +277,41 @@ export class ODataClient {
     url: URL,
     project: string | null,
     signal: AbortSignal,
-    accept = "application/json",
+    options: { accept?: string; rows?: number; maxBytes: number },
   ): Promise<ServiceResponse> {
     const response = await this.#options.service.fetch(url.toString(), {
       headers: {
         authorization: await this.#authorization(signal),
-        accept,
+        accept: options.accept ?? "application/json",
         "odata-maxversion": "4.0",
-        prefer: `odata.maxpagesize=${PAGE_ROWS}`,
+        ...(options.rows === undefined ? {} : { prefer: `odata.maxpagesize=${options.rows}` }),
       },
       signal,
+      maxBytes: options.maxBytes,
     });
     if (response.status === 200) return response;
     throw this.#refusal(response, project);
   }
 
-  async #page(url: URL, project: string | null, signal: AbortSignal): Promise<ODataPage> {
-    const response = await this.#send(url, project, signal);
+  async #page(
+    url: URL,
+    project: string | null,
+    signal: AbortSignal,
+    rows: number,
+  ): Promise<ODataPage> {
+    const response = await this.#send(url, project, signal, { rows, maxBytes: PAGE_BYTES });
+    // What the page may hold: what Novi asked for where Analytics says it took the preference.
+    const applied = (response.headers["preference-applied"] ?? "")
+      .split(",")
+      .some((each) => each.trim().toLowerCase() === `odata.maxpagesize=${rows}`);
+    const most = applied ? rows : ANALYTICS_PAGE_ROWS;
+    const count = entitiesIn(response.text, most);
+    if (count > most) {
+      throw new NoviError(
+        "datasource-unavailable",
+        `Azure DevOps sent a page of more items than Novi asked for (at most ${most.toLocaleString("en-US")}), so the sync stopped. The copy before is kept.`,
+      );
+    }
     let body: { value?: unknown; "@odata.nextLink"?: unknown };
     try {
       body = JSON.parse(response.text) as typeof body;
@@ -228,7 +329,7 @@ export class ODataClient {
   /** What a refusal means, in words an administrator can act on. */
   #refusal(response: ServiceResponse, project: string | null): NoviError {
     const pat = this.#options.credentials.kind === "pat";
-    const where = project === null ? "the organization" : `the project ${project}`;
+    const where = project === null ? "the organization" : `the project ${shownName(project)}`;
     const service = this.#options.server ? "Azure DevOps Server" : "Azure DevOps";
     let said = "";
     try {
@@ -237,13 +338,11 @@ export class ODataClient {
     } catch {
       // Not JSON: nothing to quote.
     }
-    const details = said === "" ? undefined : { details: { serviceMessage: said } };
     if (said.includes("VS403496")) {
       // Asked of the organization's feed by an account that cannot read every project.
       return new NoviError(
         "datasource-unavailable",
         "The account cannot read every project in the organization. Choose the projects it can read.",
-        details,
       );
     }
     switch (response.status) {
@@ -259,15 +358,13 @@ export class ODataClient {
         return new NoviError(
           "datasource-unavailable",
           `The account may not read Analytics in ${where}. Give it the View analytics permission there (members of Contributors have it), and Basic access or higher.`,
-          details,
         );
       case 404:
         return new NoviError(
           "datasource-unavailable",
           project === null
             ? `${service} has no Analytics feed at this address. Check the organization's name (or the server's address), and that Analytics is turned on.`
-            : `${service} has no project named ${project} that the account can read. Check the project's name.`,
-          details,
+            : `${service} has no project named ${shownName(project)} that the account can read. Check the project's name.`,
         );
       case 410:
         return new NoviError(
@@ -278,7 +375,6 @@ export class ODataClient {
         return new NoviError(
           "datasource-unavailable",
           `${service} refused Novi's query of ${where}. Its Analytics may be older than Novi needs (Azure DevOps Server 2020 or later).`,
-          details,
         );
       default:
         return new NoviError(
@@ -286,7 +382,6 @@ export class ODataClient {
           response.status >= 500
             ? `${service} had a problem answering (${response.status}). The sync goes on from where it stopped next time.`
             : `${service} answered ${response.status}, which Novi did not expect.`,
-          details,
         );
     }
   }

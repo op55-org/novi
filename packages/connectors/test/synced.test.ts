@@ -18,7 +18,11 @@ import {
   WorkingCopy,
 } from "../src/index.ts";
 import { Feed, feedKind } from "./support/feed-kind.ts";
+import { closeNetwork } from "./support/no-network.ts";
 import { TEST_RUN } from "./support/run-id.ts";
+
+// The feed has no network; nothing of a kind's may open a connection.
+afterAll(closeNetwork());
 
 const root = mkdtempSync(join(tmpdir(), "novi-synced-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -500,10 +504,49 @@ describe("a sync that stops", () => {
     await expect(pass()).rejects.toThrow("The feed broke.");
     expect(published).toBe(before);
     expect(await query("SELECT count(*) FROM people")).toEqual([[3n]]);
+    // What SQL can read of the server's settings names nothing of its user's home.
+    expect(
+      await query(
+        "SELECT current_setting('home_directory'), current_setting('secret_directory'), current_setting('allow_persistent_secrets')",
+      ),
+    ).toEqual([["/nonexistent", "/nonexistent/secrets", false]]);
   });
 });
 
 describe("questions on a copy", () => {
+  it("say to start the copy over when the copy is missing or damaged, never to check a path", async () => {
+    seed();
+    await pass();
+    const copy = published;
+    if (copy === null) throw new Error("no copy");
+    const said = async () => {
+      const connection = await open(copy);
+      try {
+        return await rows(connection, "SELECT count(*) FROM people").then(
+          () => "ran",
+          (error: unknown) => (isNoviError(error) ? `${error.code}: ${error.message}` : "failed"),
+        );
+      } finally {
+        await connection.close();
+      }
+    };
+    const whole = readFileSync(copy.file);
+    writeFileSync(copy.file, whole.subarray(0, 100));
+    expect(await said()).toMatch(
+      /^datasource-unavailable: This data source's copy is (damaged|missing or cannot be read)\. An administrator can start the copy over/,
+    );
+    writeFileSync(copy.file, Buffer.alloc(whole.length, 7));
+    expect(await said()).toMatch(
+      /^datasource-unavailable: This data source's copy is (damaged|missing)/,
+    );
+    rmSync(copy.file);
+    const missing = await said();
+    expect(missing).toMatch(
+      /^datasource-unavailable: This data source's copy is missing or cannot be read/,
+    );
+    expect(missing).not.toMatch(/path|DuckDB file/);
+  });
+
   it("read its own tables and nothing else on the server's disk", async () => {
     seed();
     await pass();
@@ -535,5 +578,11 @@ describe("questions on a copy", () => {
       expect([text, outcome]).toEqual([text, "invalid-query"]);
     }
     expect(await query("SELECT count(*) FROM people")).toEqual([[3n]]);
+    // What SQL can read of the server's settings names nothing of its user's home.
+    expect(
+      await query(
+        "SELECT current_setting('home_directory'), current_setting('secret_directory'), current_setting('allow_persistent_secrets')",
+      ),
+    ).toEqual([["/nonexistent", "/nonexistent/secrets", false]]);
   });
 });

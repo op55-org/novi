@@ -9,6 +9,8 @@ import type {
   RunOptions,
   RunRequest,
 } from "../types.ts";
+import { errorWithoutSecrets, secretsOf } from "./errors.ts";
+import { checkScope } from "./scope.ts";
 import type { CopyDeclaration } from "./store.ts";
 import type { SyncedContext, SyncedKind } from "./types.ts";
 
@@ -44,15 +46,38 @@ export interface SyncedSourceContext {
 /** How long a connection test may take, in milliseconds (the server also bounds it). */
 const TEST_MS = 30_000;
 
-/** The engine a kind of synced source is registered as. */
+/**
+ * What a person reads when a copy cannot be opened: what to do about a
+ * copy, never about a file someone chose. Starting the copy over makes it
+ * again whatever became of it.
+ */
+const COPY_OPEN_WORDS = {
+  locked:
+    "Another program has this data source's copy open. Try again in a minute; if it goes on, an administrator can start the copy over on the data source's page.",
+  "not-duckdb":
+    "This data source's copy is damaged. An administrator can start the copy over on the data source's page to make it again.",
+  version:
+    "This data source's copy was written by another version of Novi's store. An administrator can start the copy over on the data source's page to make it again.",
+  other:
+    "This data source's copy is missing or cannot be read. An administrator can start the copy over on the data source's page to make it again.",
+} as const;
+
+/**
+ * The engine a kind of synced source is registered as.
+ *
+ * @throws Error when the kind's `scope` does not follow its form (`checkScope`).
+ */
 export function syncedDriver(kind: SyncedKind): Driver {
-  const duckdb = duckdbDriver();
+  checkScope(kind);
+  const duckdb = duckdbDriver({ openWords: COPY_OPEN_WORDS });
   return {
     id: kind.id,
     displayName: kind.displayName,
     form: kind.form,
     // The copy's tables live in one schema, which people need not see.
     capabilities: { ...duckdb.capabilities, schemas: false },
+    // Each server reads the copy on its own disk.
+    statementLimitPerServer: true,
     async connect(config, context) {
       const synced = context.synced;
       if (synced === undefined) {
@@ -85,7 +110,7 @@ export function syncedDriver(kind: SyncedKind): Driver {
 const notYet = () =>
   new NoviError(
     "datasource-unavailable",
-    "This data source has not finished its first sync yet. Its questions run once it has.",
+    "Novi is making this data source's copy from its service. Its questions run once the copy is made.",
   );
 
 class SyncedSource implements Connection {
@@ -109,11 +134,16 @@ class SyncedSource implements Connection {
   /** Reaches the service, as the kind tests it. */
   async test(): Promise<{ version: string }> {
     const signal = AbortSignal.timeout(TEST_MS);
-    const connection = await this.#kind.connect(this.#config, this.#synced.service);
     try {
-      return await connection.test(signal);
-    } finally {
-      await connection.close().catch(() => undefined);
+      const connection = await this.#kind.connect(this.#config, this.#synced.service);
+      try {
+        return await connection.test(signal);
+      } finally {
+        await connection.close().catch(() => undefined);
+      }
+    } catch (error) {
+      // What the service said may echo a credential: none of the form's comes back.
+      throw errorWithoutSecrets(error, secretsOf(this.#kind.form, this.#config));
     }
   }
 
