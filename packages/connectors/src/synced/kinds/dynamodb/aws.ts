@@ -383,6 +383,19 @@ export function serverRoleRefused(): NoviError {
 }
 
 /**
+ * `credentials`, named to the machinery as values the kind holds
+ * (`SyncedContext.heldSecret`), so no text Novi keeps carries them: every
+ * part of credentials the form does not hold (the server's own, a role's
+ * session), the session token included, which each request carries.
+ */
+function held(context: SyncedContext, credentials: Credentials): Credentials {
+  context.heldSecret?.(credentials.accessKeyId);
+  context.heldSecret?.(credentials.secretAccessKey);
+  if (credentials.sessionToken !== undefined) context.heldSecret?.(credentials.sessionToken);
+  return credentials;
+}
+
+/**
  * The credentials a source signs with: the form's access key, or the
  * server's own (the SDK's default chain), and then a role assumed with
  * them through STS, kept until shortly before they expire.
@@ -403,7 +416,7 @@ export function credentialsFor(
     return async () => credentials;
   }
   if (context.serverCredentials !== true) throw serverRoleRefused();
-  const own: CredentialSource = serverCredentials;
+  const own: CredentialSource = async () => held(context, await serverCredentials());
   const roleArn = signIn.roleArn;
   if (roleArn === null) return own;
   const sts = steady(
@@ -419,9 +432,11 @@ export function credentialsFor(
       requestHandler: serviceHandler(context, signal, { maxBytes: ANSWER_BYTES }),
     }),
   );
-  let held: Credentials | null = null;
+  let session: Credentials | null = null;
   return async () => {
-    if (held !== null && (held.expiration?.getTime() ?? 0) - REFRESH_EARLY_MS > now()) return held;
+    if (session !== null && (session.expiration?.getTime() ?? 0) - REFRESH_EARLY_MS > now()) {
+      return session;
+    }
     let answer: AssumeRoleCommandOutput;
     try {
       answer = await sts.send(
@@ -447,13 +462,13 @@ export function credentialsFor(
         "AWS STS answered without credentials for the role.",
       );
     }
-    held = {
+    session = held(context, {
       accessKeyId: given.AccessKeyId,
       secretAccessKey: given.SecretAccessKey,
       sessionToken: given.SessionToken,
       expiration: given.Expiration,
-    };
-    return held;
+    });
+    return session;
   };
 }
 

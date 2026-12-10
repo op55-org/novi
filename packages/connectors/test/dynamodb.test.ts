@@ -458,6 +458,72 @@ describe("Amazon DynamoDB", { timeout: 120_000 }, () => {
     }
   });
 
+  it("names to the machinery each credential it holds that the form does not, so no kept text carries one", async () => {
+    const saved = { ...process.env };
+    process.env.AWS_ACCESS_KEY_ID = "AKIASERVERSOWN000001";
+    process.env.AWS_SECRET_ACCESS_KEY = "the-server-s-own-secret";
+    process.env.AWS_SESSION_TOKEN = "the-server-s-own-session-token";
+    standIn.keys.set("AKIASERVERSOWN000001", "the-server-s-own-secret");
+    standIn.roles.set("arn:aws:iam::123456789012:role/novi-reader", null);
+    const named: string[] = [];
+    const watched = (): SyncedContext => ({
+      ...service(true),
+      heldSecret: (value) => named.push(value),
+    });
+    try {
+      const server: FormValue = { region: "eu-west-1", signIn: "server", tables: "all" };
+      const own = new CopyHarness({
+        folder: mkdtempSync(join(root, "held-own-")),
+        kind: kind(),
+        config: server,
+        service: watched(),
+      });
+      expect(await own.pass()).toMatchObject({ finished: true });
+      expect(new Set(named)).toEqual(
+        new Set([
+          "AKIASERVERSOWN000001",
+          "the-server-s-own-secret",
+          "the-server-s-own-session-token",
+        ]),
+      );
+
+      named.length = 0;
+      const role = new CopyHarness({
+        folder: mkdtempSync(join(root, "held-role-")),
+        kind: kind(),
+        config: { ...server, roleArn: "arn:aws:iam::123456789012:role/novi-reader" },
+        service: watched(),
+      });
+      expect(await role.pass()).toMatchObject({ finished: true });
+      const [[keyId, session]] = [...standIn.sessions.entries()];
+      expect(keyId).toMatch(/^ASIA/);
+      // The server's own, which signed the request to STS, and the role's session, which signed DynamoDB's.
+      expect(new Set(named)).toEqual(
+        new Set([
+          "AKIASERVERSOWN000001",
+          "the-server-s-own-secret",
+          "the-server-s-own-session-token",
+          keyId,
+          session?.secret,
+          session?.token,
+        ]),
+      );
+
+      // The form's own key is a secret of the form already: nothing more is named.
+      named.length = 0;
+      await new CopyHarness({
+        folder: mkdtempSync(join(root, "held-keys-")),
+        kind: kind(),
+        config: KEYS(),
+        service: watched(),
+      }).pass();
+      expect(standIn.signers.has(STAND_IN_KEY.accessKeyId)).toBe(true);
+      expect(named).toEqual([]);
+    } finally {
+      process.env = saved;
+    }
+  });
+
   it("reaches no metadata address or private network by its endpoint, and takes only a role's ARN", async () => {
     for (const endpoint of [
       "http://169.254.169.254",

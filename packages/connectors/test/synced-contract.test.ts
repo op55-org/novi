@@ -15,6 +15,7 @@ import {
   type SyncedContext,
   type SyncedKind,
   syncedDriver,
+  watchService,
   withoutSecrets,
 } from "../src/index.ts";
 import { Feed, feedKind } from "./support/feed-kind.ts";
@@ -428,6 +429,14 @@ describe("a kind's errors", () => {
         details: { retryAfterSeconds: 30 },
       },
     });
+  });
+
+  it("keep each value a kind holds once, however often the kind names it", () => {
+    const watched = watchService({ fetch: () => Promise.reject(new Error("no network")) });
+    for (let time = 0; time < 1_000; time++) watched.context.heldSecret?.("a-session-token-0123");
+    watched.context.heldSecret?.("another-token-4567");
+    watched.context.heldSecret?.("");
+    expect(watched.held).toEqual(["a-session-token-0123", "another-token-4567"]);
   });
 
   it("take out a value the kind holds as secret as the form's, in each form", async () => {

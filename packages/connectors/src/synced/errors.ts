@@ -211,7 +211,8 @@ export function watchService(context: SyncedContext): {
         return response;
       },
       heldSecret(value) {
-        if (typeof value === "string" && value !== "") held.push(value);
+        // Each value once: a kind may name the same credentials before every request.
+        if (typeof value === "string" && value !== "" && !held.includes(value)) held.push(value);
         context.heldSecret?.(value);
       },
     },

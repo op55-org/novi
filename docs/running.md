@@ -1026,6 +1026,12 @@ the server's credentials.
   alone. In a partition whose endpoints Novi does not know, sign in with
   an access key.
 
+**What Novi keeps of AWS's words.** None: an error kept on the source,
+logged, or shown names what Novi asked and what to check, and the status
+AWS answered with. The credentials Novi holds that the form does not
+(the server's own, a role's session: its key ID, secret, and session
+token) are taken out of anything kept as the form's secrets are.
+
 **Who sees what.** Novi reads every item of every table read, and
 everyone Novi lets see this data source sees all of it. IAM's
 fine-grained conditions (`dynamodb:LeadingKeys`) do not carry over.
