@@ -9,7 +9,7 @@ import type {
 } from "../../types.ts";
 import type { EntityTypes, TableSource } from "./model.ts";
 import { rowOf, selected, valueAt } from "./model.ts";
-import { literal, type ODataClient } from "./odata.ts";
+import { literal, type ODataClient, PAGE_ROWS, pageRows } from "./odata.ts";
 
 /**
  * How each table is read from Analytics.
@@ -70,7 +70,16 @@ interface Plan {
  */
 interface Position {
   step: number;
+  /** The next page to read; null to begin the step. */
   link: string | null;
+  /**
+   * Part way through a page (more entities than one batch of rows): the
+   * link that read it (null for a step's first page) and how many of its
+   * entities were written. A pull that goes on reads that page again and
+   * skips them.
+   */
+  page?: string | null | undefined;
+  skip?: number | undefined;
   latest: Record<string, number>;
   projects: string[];
   from: string | null;
@@ -119,6 +128,8 @@ function position(resume: Json | null): Position | null {
   return {
     step: resume.step,
     link: typeof resume.link === "string" ? resume.link : null,
+    page: typeof resume.page === "string" ? resume.page : null,
+    skip: typeof resume.skip === "number" && resume.skip > 0 ? Math.floor(resume.skip) : 0,
     latest: numbers(resume.latest),
     projects: resume.projects.filter((each): each is string => typeof each === "string"),
     from: typeof resume.from === "string" ? resume.from : null,
@@ -442,48 +453,75 @@ export async function pullTable(
   const from = plan.from ?? null;
   const start: Position = resumed ?? { step: 0, link: null, latest: {}, projects, from };
 
+  // Pages as large as the table is narrow; a page's entities go to the store PAGE_ROWS at a time.
+  const rowsPerPage = pageRows(source.table.columns.length);
+
   async function* batches(): AsyncGenerator<PullBatch, PullEnd> {
     const latest = { ...start.latest };
     let link = start.link;
+    let skip = start.skip ?? 0;
+    let page: string | null = start.page ?? null;
     for (let index = start.step; index < plan.steps.length; index++) {
       const step = plan.steps[index] as Step;
       do {
         if (request.signal.aborted) throw request.signal.reason;
-        const page =
-          link === null
-            ? await scope.client.get(step.project, step.set, step.query, request.signal)
-            : await scope.client.next(link, step.project, request.signal);
-        link = page.nextLink;
-        const rows: SyncedRow[] = [];
-        const deletes: SyncedKey[] = [];
-        const keys: SyncedKey[] = [];
-        for (const entity of page.value) {
-          if (step.gives === "keys") {
-            keys.push(keyOf(source, rowOf(source, entity)));
-            continue;
+        // Part way through a page: read it again, and go on after what was written.
+        const reading = skip > 0 ? page : link;
+        const got =
+          reading === null
+            ? await scope.client.get(step.project, step.set, step.query, request.signal, rowsPerPage)
+            : await scope.client.next(reading, step.project, request.signal, rowsPerPage);
+        link = got.nextLink;
+        page = reading;
+        let offset = Math.min(skip, got.value.length);
+        skip = 0;
+        do {
+          const slice = got.value.slice(offset, offset + PAGE_ROWS);
+          offset += slice.length;
+          const rows: SyncedRow[] = [];
+          const deletes: SyncedKey[] = [];
+          const keys: SyncedKey[] = [];
+          for (const entity of slice) {
+            if (step.gives === "keys") {
+              keys.push(keyOf(source, rowOf(source, entity)));
+              continue;
+            }
+            const at = plan.changedAt?.(entity) ?? null;
+            const project = step.project ?? "";
+            if (at !== null && at > (latest[project] ?? Number.NEGATIVE_INFINITY))
+              latest[project] = at;
+            if (plan.gone?.(entity)) deletes.push(keyOf(source, rowOf(source, entity)));
+            else rows.push(...rowsOf(source, entity));
           }
-          const at = plan.changedAt?.(entity) ?? null;
-          const project = step.project ?? "";
-          if (at !== null && at > (latest[project] ?? Number.NEGATIVE_INFINITY))
-            latest[project] = at;
-          if (plan.gone?.(entity)) deletes.push(keyOf(source, rowOf(source, entity)));
-          else rows.push(...rowsOf(source, entity));
-        }
-        const resume: Position = {
-          step: link === null ? index + 1 : index,
-          link,
-          latest: { ...latest },
-          projects: [...projects],
-          from,
-        };
-        yield {
-          rows,
-          ...(deletes.length > 0 ? { deletes } : {}),
-          ...(keys.length > 0 ? { keys } : {}),
-          resume: resume as unknown as Json,
-        };
+          const whole = offset >= got.value.length;
+          const resume: Position = whole
+            ? {
+                step: link === null ? index + 1 : index,
+                link,
+                latest: { ...latest },
+                projects: [...projects],
+                from,
+              }
+            : {
+                step: index,
+                link: null,
+                page: reading,
+                skip: offset,
+                latest: { ...latest },
+                projects: [...projects],
+                from,
+              };
+          yield {
+            rows,
+            ...(deletes.length > 0 ? { deletes } : {}),
+            ...(keys.length > 0 ? { keys } : {}),
+            resume: resume as unknown as Json,
+          };
+          if (whole) break;
+        } while (offset < got.value.length);
       } while (link !== null);
       link = null;
+      page = null;
     }
     return { mark: plan.mark(latest) };
   }
