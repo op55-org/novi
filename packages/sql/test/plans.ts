@@ -11,6 +11,10 @@ import type { Engine } from "./engines.ts";
  *   infinity, a double past the range) found where the engine computes for
  *   each row: below the aggregate, or inside an aggregate's argument. They
  *   belong after aggregation, once for each group.
+ * - `narrowed`: the columns whose ranges choose what the engine reads, by
+ *   name: PostgreSQL's and SQLite's index conditions, MariaDB's and
+ *   MySQL's range reads of an index, the filters DuckDB's scan skips row
+ *   groups by, and ClickHouse's indexes where they skip granules.
  *
  * MariaDB's and MySQL's plans name the tables read and nothing of where an
  * expression is computed, so `states` and `perRow` are undefined there.
@@ -23,6 +27,7 @@ export interface PlanShape {
   scans: number;
   states?: number | undefined;
   perRow?: string[] | undefined;
+  narrowed?: string[] | undefined;
 }
 
 interface Request {
@@ -42,7 +47,10 @@ export async function planShape(engine: Engine, request: Request): Promise<PlanS
     case "redshift":
       return postgresShape(await explain("EXPLAIN (VERBOSE, FORMAT JSON)"));
     case "clickhouse":
-      return clickhouseShape(await explain("EXPLAIN actions = 1"));
+      return clickhouseShape(
+        await explain("EXPLAIN actions = 1"),
+        await explain("EXPLAIN indexes = 1"),
+      );
     case "sqlite":
       return sqliteShape(await explain("EXPLAIN"), await explain("EXPLAIN QUERY PLAN"));
     case "mariadb":
@@ -73,6 +81,10 @@ function callsIn(text: string, names: RegExp): string[] {
 const AGGREGATE_NAMES =
   /sum|count|avg|min|max|var_samp|stddev_samp|sumOrNull|countOrNull|avgOrNull|minOrNull|maxOrNull|varSampStable|stddevSampStable|count_star|sum_no_overflow/;
 
+/** The columns compared in `text`, by name: `facts.at >= $1` names `at`. */
+const compared = (text: string): string[] =>
+  [...text.matchAll(/(\w+)"?\s*(?:>=|<=|<>|!=|=|<|>)/g)].map((match) => match[1] as string);
+
 /** The text of `value` as a list of strings, wherever it holds strings. */
 const texts = (value: unknown): string[] =>
   typeof value === "string"
@@ -91,11 +103,15 @@ function duckdbShape(rows: unknown[][]): PlanShape {
     extra_info?: Record<string, unknown>;
   }
   const guard = /isfinite|isinf|isnan/i;
-  const shape = { scans: 0, states: 0, perRow: [] as string[] };
+  const shape = { scans: 0, states: 0, perRow: [] as string[], narrowed: [] as string[] };
   const walk = (node: Node, below: boolean) => {
     const name = node.name.trim();
     const info = node.extra_info ?? {};
-    if (/SCAN/.test(name)) shape.scans++;
+    if (/SCAN/.test(name)) {
+      shape.scans++;
+      // A scan's filters are checked against each row group's least and greatest values first.
+      shape.narrowed.push(...texts(info.Filters).flatMap(compared));
+    }
     const aggregate = /AGGREGATE|GROUP_BY/.test(name);
     if (aggregate) shape.states += texts(info.Aggregates).length;
     // An aggregate's own list reads each row: `sum(#0)` names a column of the input.
@@ -118,9 +134,10 @@ function postgresShape(rows: unknown[][]): PlanShape {
     [key: string]: unknown;
   }
   const guard = /'-?Infinity'::double precision/;
-  const shape = { scans: 0, states: 0, perRow: [] as string[] };
+  const shape = { scans: 0, states: 0, perRow: [] as string[], narrowed: [] as string[] };
   const walk = (node: Node, below: boolean) => {
     if (node["Relation Name"] !== undefined) shape.scans++;
+    shape.narrowed.push(...texts(node["Index Cond"]).flatMap(compared));
     const aggregate = node["Node Type"] === "Aggregate";
     const { Plans: children, ...own } = node;
     if (below) shape.perRow.push(...texts(own).filter((text) => guard.test(text)));
@@ -139,18 +156,32 @@ function postgresShape(rows: unknown[][]): PlanShape {
   return shape;
 }
 
-/** ClickHouse's plan: steps printed from the last, each step's input after it. */
-function clickhouseShape(rows: unknown[][]): PlanShape {
+/**
+ * ClickHouse's plan: steps printed from the last, each step's input after
+ * it; and its indexes, each with the condition it reads (`(at in [1, 2])`)
+ * and the granules it keeps of those it had (`Granules: 1/122`).
+ */
+function clickhouseShape(rows: unknown[][], indexes: unknown[][]): PlanShape {
   const lines = rows.map((row) => String(row[0]));
   const guard = /ifNotFinite|isFinite|isInfinite|isNaN/;
   const scans = lines.filter((line) => /ReadFrom(MergeTree|Storage|Memory)/.test(line)).length;
+  const narrowed: string[] = [];
+  let read: string[] = [];
+  for (const line of indexes.map((row) => String(row[0]))) {
+    const condition = /Condition: (.*)$/.exec(line);
+    if (condition !== null) {
+      read = [...(condition[1] as string).matchAll(/\((\w+) in [[(]/g)].map((m) => m[1] as string);
+    }
+    const granules = /Granules: (\d+)\/(\d+)/.exec(line);
+    if (granules !== null && Number(granules[1]) < Number(granules[2])) narrowed.push(...read);
+  }
   const at = lines.findIndex((line) => /\bAggregating\b/.test(line));
-  if (at < 0) return { scans, states: 0, perRow: [] };
+  if (at < 0) return { scans, states: 0, perRow: [], narrowed };
   const below = lines.slice(at + 1);
   const listed = below.find((line) => /Aggregates:/.test(line)) ?? "";
   const states = callsIn(listed, AGGREGATE_NAMES).length;
   const perRow = below.filter((line) => guard.test(line)).map((line) => line.trim());
-  return { scans, states, perRow };
+  return { scans, states, perRow, narrowed };
 }
 
 /**
@@ -183,20 +214,30 @@ function sqliteShape(program: unknown[][], plan: unknown[][]): PlanShape {
     .map((op) => `${op.opcode} ${op.p4}`.trim());
   const states = new Set(steps.map((op) => op.p3)).size;
   const scans = plan.filter((row) => /^(SCAN|SEARCH) /.test(String(row[3]))).length;
-  return { scans, states, perRow };
+  // `SEARCH facts USING INDEX facts_at (at>? AND at<?)`: what the index is read by.
+  const narrowed = plan
+    .map((row) => /^SEARCH .* INDEX \w+ \((.*)\)$/.exec(String(row[3]))?.[1] ?? "")
+    .flatMap(compared);
+  return { scans, states, perRow, narrowed };
 }
 
-/** MariaDB's and MySQL's plan: the tables read, and nothing of expressions. */
+/** MariaDB's and MySQL's plan: the tables read, the parts of an index read by a range, and nothing of expressions. */
 function mysqlShape(rows: unknown[][]): PlanShape {
   let scans = 0;
+  const narrowed: string[] = [];
   const walk = (value: unknown) => {
     if (Array.isArray(value)) value.forEach(walk);
     else if (value !== null && typeof value === "object") {
-      const name = (value as { table_name?: unknown }).table_name;
-      if (typeof name === "string" && !name.startsWith("<")) scans++;
+      const table = value as {
+        table_name?: unknown;
+        access_type?: unknown;
+        used_key_parts?: unknown;
+      };
+      if (typeof table.table_name === "string" && !table.table_name.startsWith("<")) scans++;
+      if (table.access_type === "range") narrowed.push(...texts(table.used_key_parts));
       Object.values(value).forEach(walk);
     }
   };
   walk(JSON.parse(String(rows[0]?.[0])));
-  return { scans };
+  return { scans, narrowed };
 }

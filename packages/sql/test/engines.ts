@@ -792,7 +792,8 @@ function exactRow(line: string): Record<string, unknown> {
 }
 
 /**
- * InfluxDB 3, on the server started for the run. InfluxDB 3 Core holds at
+ * InfluxDB 3, on the server started for the run, or on `server`, one a
+ * test started with settings of its own. InfluxDB 3 Core holds at
  * most five databases, so every test process shares one, and each names
  * its tables with a prefix of its own: the engine's dialect quotes a
  * table's name with the prefix (`quoteIdentifier`), so statements compiled
@@ -806,10 +807,12 @@ function exactRow(line: string): Record<string, unknown> {
  * `DESCRIBE` gives, numbers kept as written, a timestamp without a zone
  * read on UTC.
  */
-export async function openInfluxdb(): Promise<Engine | null> {
-  const started = inject("influxdb");
+export async function openInfluxdb(
+  server?: { url: string; token: string } | undefined,
+): Promise<Engine | null> {
+  const started = server ?? inject("influxdb");
   if (started.url === null || started.token === null) {
-    if (!influxdbNoted) console.warn(started.reason);
+    if (!influxdbNoted && "reason" in started) console.warn(started.reason);
     influxdbNoted = true;
     return null;
   }

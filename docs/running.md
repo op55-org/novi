@@ -702,7 +702,10 @@ table's data in files of ten minutes of its time each and reads at most
 432 files in one query (`--query-file-limit`): about three days of a
 table. A question over more of it (a count over all time, a chart by
 month) is refused with a message saying to filter it to a shorter time
-or raise the limit. Raising it makes such questions work, more slowly;
+or raise the limit. A filter on `time` (a period, a day, a range, a
+clicked bucket, in any zone and across its clock changes) reads only the
+files of that time, so a filter to less than three days makes the
+question work. Raising the limit makes such questions work, more slowly;
 InfluxDB 3 Enterprise compacts files and has no such limit.
 
 **InfluxQL.** A question written by hand may be in InfluxQL instead of

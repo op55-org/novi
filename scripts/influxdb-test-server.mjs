@@ -58,8 +58,11 @@ function free(port) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Starts a server; resolves to its URL, its admin token, and a function that stops it. */
-async function start(binary) {
+/**
+ * Starts a server, with `extra` arguments to `influxdb3 serve`; resolves to
+ * its URL, its admin token, and a function that stops it.
+ */
+async function start(binary, extra = []) {
   await mkdir(join(ROOT, "tmp"), { recursive: true });
   const dir = await mkdtemp(join(ROOT, "tmp/influxdb-test-"));
   const token = `apiv3_${randomBytes(32).toString("base64url")}`;
@@ -89,6 +92,7 @@ async function start(binary) {
         // Writes are answered once in the write-ahead log: soon, so tables load fast.
         "--wal-flush-interval",
         "10ms",
+        ...extra,
       ],
       // A zone other than UTC, so a statement whose answer depends on the server's zone shows it.
       { cwd: dir, stdio: ["ignore", log, log], env: { ...process.env, TZ: "America/New_York" } },
@@ -130,6 +134,17 @@ async function start(binary) {
 }
 
 let running;
+
+/**
+ * A server of a test's own, for one that needs other settings (`extra`,
+ * arguments to `influxdb3 serve`, such as a file limit), which the test
+ * stops; undefined where the binary is not here.
+ */
+export async function startInfluxdb(extra) {
+  const binary = process.env.NOVI_TEST_INFLUXDB || defaultBinary();
+  if (!existsSync(binary)) return undefined;
+  return start(binary, extra);
+}
 
 /** Vitest's global setup: provides `influxdb` to the tests. */
 export async function setup(project) {

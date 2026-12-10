@@ -49,6 +49,7 @@ import { join, param, raw, type Sql, sql } from "../sql.ts";
  */
 
 const DAY = 86_400_000;
+const HOUR = 3_600_000;
 
 /** A bound of a range of instants (or numbers). */
 interface Bound {
@@ -639,10 +640,62 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
         zoned = zoned || unit !== "minute";
         continue;
       }
-      return labelCondition(through, subject, unit);
+      const labels = labelCondition(through, subject, unit);
+      // The labels hold the condition exactly, but no range of the stored
+      // column does: a range that surely holds every time in the buckets is
+      // written beside them, so what the engine reads by that column (an
+      // index, a partition, a sort key, InfluxDB's files) is narrowed by it.
+      const cover = of !== undefined && readsStored(of) ? coveringRange(through) : undefined;
+      if (of === undefined || cover === undefined) return labels;
+      return sql`(${labels} AND ${conditionOn(cover, of, true)})`;
     }
     const written = conditionSql(condition, subject, compareInstant);
     return zoned ? inZoneRange(written, condition, subject) : written;
+  };
+
+  /** Whether a value is a stored column, or buckets made from one: what a range of the column narrows. */
+  const readsStored = (value: Compiled): boolean => {
+    let subject = value;
+    while (subject.bucket?.of !== undefined) subject = subject.bucket.of;
+    return subject.stored !== undefined;
+  };
+
+  /**
+   * A range of times that surely holds every time in the buckets a
+   * condition on buckets holds for (one whose bounds are buckets' starts):
+   * each bound moved out by as far as the report zone's clock moves within
+   * two days of it, the most a change can send a reading back across a
+   * bucket's edge. Undefined where the condition holds for no time.
+   */
+  const coveringRange = (condition: Condition): Condition | undefined => {
+    const reach = (at: number): number => {
+      let low = Number.POSITIVE_INFINITY;
+      let high = Number.NEGATIVE_INFINITY;
+      for (let hour = -48; hour <= 48; hour++) {
+        const offset = zoneOffset(at + hour * HOUR, report);
+        low = Math.min(low, offset);
+        high = Math.max(high, offset);
+      }
+      return high - low;
+    };
+    switch (condition.kind) {
+      case "none":
+        return undefined;
+      case "point":
+        return {
+          kind: "range",
+          from: { at: condition.at - reach(condition.at), inclusive: true },
+          to: { at: condition.at + reach(condition.at), inclusive: true },
+        };
+      case "range": {
+        const { from, to } = condition;
+        return {
+          kind: "range",
+          from: from === undefined ? undefined : { ...from, at: from.at - reach(from.at) },
+          to: to === undefined ? undefined : { ...to, at: to.at + reach(to.at) },
+        };
+      }
+    }
   };
 
   /** Whether every bound of a condition on times through buckets is an exact edge (`bucketEdgeIsExact`). */

@@ -17,7 +17,8 @@ import {
   type TimeUnit,
 } from "@novi/core";
 import { drills, lex, resolve, templateTags } from "@novi/query";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+import { type StartedInfluxdb, startInfluxdb } from "../../../scripts/influxdb-test-server.mjs";
 import { foldTable, lowerTable, upperTable } from "../src/dialects/case.ts";
 import {
   compile,
@@ -1101,5 +1102,95 @@ describe("InfluxQL's regular expressions on a server", () => {
     // Most positions answer; InfluxDB 3 itself refuses a pattern as a
     // condition or beside `=`, `<>`, or `+`, and `SHOW SERIES`.
     expect(results.filter((each) => !each.sent.startsWith("refused")).length).toBe(19);
+  });
+});
+
+/**
+ * A filter on one hour where a clock change sends readings back across
+ * its edge, on a server that reads at most two of a table's files in one
+ * query, as InfluxDB 3 Core does by default for about three days of a
+ * table: the hour is read from its own file, so the advice a person reads
+ * when a question reaches too many files (filter it to a shorter time)
+ * works for it.
+ */
+describe("InfluxDB's files and a filter on a bucket at a clock change", () => {
+  let server: StartedInfluxdb | undefined;
+  let engine: Engine | null = null;
+  const CHATHAM = "Pacific/Chatham";
+  /** One row in the hour that starts 2026-04-05T02:00 in Chatham (12:15 UTC on the 4th), and one on each of five other days. */
+  const TIMES = [
+    "2026-04-04T12:30:00Z",
+    "2026-03-01T00:00:00Z",
+    "2026-03-05T00:00:00Z",
+    "2026-03-10T00:00:00Z",
+    "2026-03-15T00:00:00Z",
+    "2026-03-20T00:00:00Z",
+  ];
+  const CPU_ROWS: RelationInfo = {
+    schema: null,
+    name: "cpu",
+    displayName: "Cpu",
+    columns: [column("time", "datetime", "Timestamp(ns)"), column("usage", "float", "Float64")],
+  };
+
+  beforeAll(async () => {
+    if (inject("influxdb").url === null) return;
+    server = await startInfluxdb([
+      "--query-file-limit",
+      "2",
+      "--wal-files-per-snapshot",
+      "1",
+      "--force-snapshot-max-age",
+      "1s",
+    ]);
+    if (server === undefined) return;
+    engine = await openInfluxdb(server);
+    await engine?.create(
+      "cpu",
+      [
+        ["time", "Timestamp(ns)"],
+        ["usage", "Float64"],
+      ],
+      TIMES.map((at, index) => [String(BigInt(Date.parse(at)) * 1_000_000n), index]),
+    );
+    // Until every row is in a file of its own, which a query then reads.
+    for (let waited = 0; waited < 30_000; waited += 200) {
+      const rows = await engine?.raw("SELECT count(*) AS n FROM system.parquet_files", []);
+      if (Number(rows?.[0]?.[0]) >= TIMES.length) break;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+  }, 120_000);
+  afterAll(async () => {
+    await engine?.close();
+    await server?.stop();
+  });
+
+  const count = async (filters: Expr[]) => {
+    const current = engine as Engine;
+    const resolved = resolve(
+      {
+        type: "structured",
+        version: 1,
+        datasourceId: DATASOURCE,
+        source: { type: "table", schema: null, table: "cpu" },
+        stages: [{ filters, aggregations: [{ name: "n", expr: call("count", []) }] }],
+      },
+      metadataFrom([CPU_ROWS]),
+    );
+    const settings = { reportTimeZone: CHATHAM, weekStart: 0 as const };
+    const { request, decoding } = compile(resolved, current.dialect, settings);
+    return run(current, request, decoding, { ...settings, sourceTimeZone: "UTC" }).then(
+      (rows) => rows[0]?.[0],
+      (error: unknown) => (/exceeding the file limit/.test(String(error)) ? "file limit" : error),
+    );
+  };
+
+  it("reads the hour from its own file, where all of the table is refused", async (context) => {
+    if (engine === null) return context.skip();
+    expect(await count([])).toBe("file limit");
+    const hour = call("time-bucket", [col("time")], { unit: "hour" });
+    expect(await count([call("=", [hour, lit("2026-04-04T12:15:00Z", "datetime")])])).toBe(1);
+    const day = call("time-bucket", [col("time")], { unit: "day" });
+    expect(await count([call("=", [day, lit("2026-04-04T10:15:00Z", "datetime")])])).toBe(1);
   });
 });

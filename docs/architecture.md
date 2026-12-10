@@ -1069,11 +1069,20 @@ filter and adds the exact condition beside it. A bucket compared with a
 constant is a range of the stored column where each bound of the range is
 an edge no change of the clock sends readings back across
 (`bucketEdgeIsExact`); otherwise it compares the bucket as computed, by its
-first reading, which is exact and not a range. A comparison of a number
+first reading, which is exact, and beside it a range of the stored column
+that surely holds every time in the buckets: each end moved out by as far
+as the report zone's clock moves within two days of it, so the column's
+index, sort key, or files still narrow what is read (Chatham's hour from
+02:00 on the day its clock goes back is 12:15 to 13:15 UTC and 14:00 to
+14:15; the range is 11:15 to 14:15). A comparison of a number
 after binning (the drill from a histogram bar) is a range of the column
 too, where the bin is one ([Bins](#structured-queries)). Tests assert the range form in the SQL of every dialect, and check it
 in DuckDB's query plan and in ClickHouse's account of the parts and
-granules it reads.
+granules it reads; the cost test checks that the range beside a bucket at
+a clock change chooses what PostgreSQL, PGlite, SQLite, MariaDB (by an
+index), DuckDB (by row groups), and ClickHouse (by granules) read, and an
+InfluxDB server that reads at most two files in a query answers that hour
+from its own.
 
 A filter in a later step on a bin or a bucket a step before made (or a
 saved question it reads made) is moved into the step that made it, where
@@ -1959,7 +1968,7 @@ bounded.
 | --- | --- | --- |
 | Nothing scans a table unasked | Sync reads catalogs and the engine's own statistics, never `COUNT(*)`. Profiling reads a bounded number of rows, within a time budget per statement and per source (the rows are taken in a fixed order, which on a table without a key the engine can use means reading and sorting all of it until the time budget stops it: taking any rows, unordered, is planned), in a class of work that cannot take the slots people's questions need; it can be turned off per source and is off by default where the engine bills by data read (`billsByRead`). A sample is stored as a sample: it never stands for the whole table. | Exists |
 | Value lists never hold up a filter | A filter on a field Novi knows little about, or knows to have many values, is a typed input. A list is offered when the field's profile holds all of its values (answered from the profile, with no statement, for people without a row policy), or from a statement the engine can stop early: distinct values with a limit and no sorting, under its own short time limit. An administrator can point a field's list at another table's column or a fixed list. | Exists, with the filter controls; a field's list from another table's column or a fixed list is planned |
-| Filters reach the storage | A stored column compared with constants (a period, a day, a range, the bucket or bin behind a clicked bar) is written as a range of the column as it is stored, with nothing wrapped around it, so indexes, partitions, sort keys, and zone maps apply. This holds where the stored order is time order (instants, local date-times, dates, epoch numbers), not for times kept as text in mixed formats; [Time](#time) says which. A double read with its infinities as missing is compared as stored with the infinity beside it as a second bound ([Stored values read as missing](#structured-queries)). | Exists; asserted per storage kind and dialect, and checked in DuckDB's and ClickHouse's plans |
+| Filters reach the storage | A stored column compared with constants (a period, a day, a range, the bucket or bin behind a clicked bar) is written as a range of the column as it is stored, with nothing wrapped around it, so indexes, partitions, sort keys, and zone maps apply. A bucket a clock change sends readings back across the edge of is compared as computed, with a range of the stored column that surely holds it beside it. This holds where the stored order is time order (instants, local date-times, dates, epoch numbers), not for times kept as text in mixed formats; [Time](#time) says which. A double read with its infinities as missing is compared as stored with the infinity beside it as a second bound ([Stored values read as missing](#structured-queries)). | Exists; asserted per storage kind and dialect, and checked in DuckDB's and ClickHouse's plans |
 | The database reduces | Grouping, bucketing, binning, sorting, and limits are always in the statement. No chart is fed raw rows to reduce in the browser beyond the row limit. | Exists |
 | A series fits its chart | A time grouping set to "automatic" takes the unit that gives a chart-sized number of points for the period being shown, decided when the run is prepared, so widening a dashboard's date range coarsens the buckets instead of multiplying the rows. | Planned, first release |
 | Big tables open small | A table whose row estimate passes a threshold, and that has a main time column (the partition or sort key where the engine reports one; an administrator can set it), opens in the builder with a recent period already in the sentence. | Planned, first release |
