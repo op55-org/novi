@@ -141,12 +141,12 @@
   expect-none=text=1 person cannot sign in
 
 # Turning the provider off, or deleting it, says first what it does now:
-# who is signed out, what memberships go and in which groups. Both are
-# cancelled here.
+# who is signed out (Ada herself, who came back through it), what
+# memberships go and in which groups. Both are cancelled here.
 /admin/sign-in
   click=role=link[name="Acme ID"]
   click=role=button[name="Turn off"]
-  expect=role=alertdialog >> text=/signed in through it [a-z]+ signed out/
+  expect=role=alertdialog >> text=You are signed in through it, so you are signed out.
   shot=18-turn-off
   click=role=alertdialog >> role=button[name="Cancel"]
   click=role=button[name="More"]
