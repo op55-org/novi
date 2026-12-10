@@ -81,6 +81,7 @@ import { holdsNumber, tablePolicy } from "./policies.ts";
 import type { QueryScope } from "./scope.ts";
 import { DEFAULT_STATEMENT_LIMIT, type WorkClass } from "./shares.ts";
 import { graphErrors, resolveSources, type SourceGraph } from "./sources.ts";
+import { inOwnWords } from "./words.ts";
 
 /**
  * The query pipeline: every run, whatever asked for it, goes through the
@@ -1744,12 +1745,9 @@ async function publicError(context: RunContext, error: unknown): Promise<NoviErr
       `The query failed on the server. The error was logged with run id ${context.runId}.`,
     );
   }
-  // Cancelled by its server stopping, not by the person: running it again will be answered.
-  if (
-    error.code === "query-cancelled" &&
-    context.env.services.pipeline.lifetime.aborted &&
-    !context.env.signal.aborted
-  ) {
+  // Cancelled while its server stops (a caller's signal may join the server's own lifetime,
+  // as an agent's does): running it again will be answered, by this server or another.
+  if (error.code === "query-cancelled" && context.env.services.pipeline.lifetime.aborted) {
     return restarting();
   }
   // Where a source is (its host, port, database, or file) is for administrators.
@@ -1776,15 +1774,19 @@ async function publicError(context: RunContext, error: unknown): Promise<NoviErr
 
 const cancelled = (): NoviError => stoppedError("cancelled");
 const stopping = (): NoviError =>
-  new NoviError("unavailable", "This server is stopping. Try again in a moment.", {
-    details: { retryAfterSeconds: 2 },
-  });
+  inOwnWords(
+    new NoviError("unavailable", "This server is stopping. Try again in a moment.", {
+      details: { retryAfterSeconds: 2 },
+    }),
+  );
 const timedOut = (): NoviError => stoppedError("timeout");
 const restarting = (): NoviError =>
-  new NoviError(
-    "query-cancelled",
-    "Novi's server is restarting, which stopped this query. Run it again.",
-    { details: { retryAfterSeconds: 2 } },
+  inOwnWords(
+    new NoviError(
+      "query-cancelled",
+      "Novi's server is restarting, which stopped this query. Run it again.",
+      { details: { retryAfterSeconds: 2 } },
+    ),
   );
 
 /** A phase's product, which must exist once that phase has run. */
