@@ -16,4 +16,19 @@ export { redshiftDriver } from "./drivers/redshift/driver.ts";
 export { sqliteDriver } from "./drivers/sqlite/driver.ts";
 export { runLabel, type StopReason, stoppedError } from "./run-control.ts";
 export { createSampleDatabase, type SampleDatabaseOptions } from "./sample/sample.ts";
+export { type SyncedCopy, type SyncedSourceContext, syncedDriver } from "./synced/driver.ts";
+export { throttled, throttledFor } from "./synced/errors.ts";
+export { createServiceFetch, retryAfterSeconds, type ServiceFetchOptions } from "./synced/fetch.ts";
+export { type AzureDevOpsOptions, azureDevOpsBoards } from "./synced/kinds/azure-devops/index.ts";
+export { createSyncedKindRegistry, type SyncedKindRegistry } from "./synced/registry.ts";
+export {
+  COPY_VERSION,
+  type CopyDeclaration,
+  parseDeclaration,
+  type TableStart,
+  WorkingCopy,
+  type WorkingCopyOptions,
+} from "./synced/store.ts";
+export { type PassEnd, type PassOptions, type PassProgress, runPass } from "./synced/sync.ts";
+export type * from "./synced/types.ts";
 export type * from "./types.ts";

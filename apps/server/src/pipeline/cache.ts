@@ -68,6 +68,11 @@ export interface CachedResult {
   durationMs: number;
   /** Epoch milliseconds. */
   computedAt: number;
+  /**
+   * For a synced source: when the copy the statement read was taken, in
+   * epoch milliseconds. Absent for a database.
+   */
+  asOf?: number | undefined;
 }
 
 /** What a result is kept with, besides its key. */

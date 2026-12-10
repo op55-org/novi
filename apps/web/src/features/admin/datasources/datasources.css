@@ -86,6 +86,18 @@
   gap: var(--space-5);
 }
 
+/* A synced source's last sync of its copy, under the title row. */
+.ds-copy-run {
+  margin: 0 0 var(--space-4);
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
+/* What a stopped sync means for the copy: a sentence of its own under the facts. */
+.ds-copy-run__said {
+  display: block;
+}
+
 /* The engine, the sync, and the tables, under the source's name. */
 .ds-facts {
   display: flex;

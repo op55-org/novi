@@ -1143,6 +1143,149 @@ it shares with one that runs (MySQL, through MariaDB's), or on stand-ins
   meaning, the exact statements that make an account that can only read,
   what the account's settings must allow, and how to store times in it.
 
+## Adding a synced source
+
+A synced source is a service Novi copies into a DuckDB file of the
+source's own and queries there: one that cannot answer Novi's questions
+itself (no joins, few functions, an allowance of requests).
+[Synced sources](architecture.md#synced-sources) says how the copy, the
+sync, and the questions work; a kind writes only how its service is read.
+Nothing outside its files names it.
+
+### The files to write
+
+| File | Holds |
+| --- | --- |
+| `packages/connectors/src/synced/kinds/<id>/` | The kind (`kind.ts`: id, display name, form, limits, `scope`, `connect`) and what reads the service, in as many files as it needs. Azure DevOps Boards has `odata.ts` (signing in, paging, refusals), `model.ts` (its tables), and `pulls.ts` (how each is read). |
+| `packages/connectors/src/synced/kinds/<id>/index.ts` | Its export. |
+| `packages/connectors/src/index.ts` | One export. |
+| `apps/server/src/engines.ts` | One entry in `builtinSyncedKinds()`. |
+| `packages/connectors/test/<id>.test.ts` | The kind against a stand-in for its service: a local HTTP server on port 0 serving the documented shapes. |
+| `packages/connectors/test/<id>.live.test.ts` | The same against the real service, skipped without its `NOVI_TEST_<ID>_*` variables. |
+| `apps/web/test/admin/engines.json` | Written by `pnpm fixtures`. |
+| `docs/running.md` | A section for administrators (see [What to document](#what-to-document-1)). |
+
+### The contract
+
+`packages/connectors/src/synced/types.ts` holds it, with the rules every
+kind keeps. In short:
+
+- `form`: the connection form. Controls of kind `secret` are encrypted,
+  never returned, never logged.
+- `limits`: the default interval between syncs, and the shortest an
+  administrator may choose (what the service's allowance bears).
+- `scope(config)`: what the copy's data depends on (the account and what
+  it reads, never credentials). When it changes, the copy starts over.
+- `connect(config, context)`: a connection. Every request goes through
+  `context.fetch`, which keeps the operator's host rules, `https`, no
+  redirects, bounded bodies, and the service's requests to wait. A kind
+  that reaches its service another way (an SDK) reports a wait by
+  throwing `throttled(seconds, message)`.
+- `connection.test(signal)`: signs in and says what it reached; failures
+  are `NoviError`s of code `datasource-unavailable` saying what to check.
+- `connection.tables(signal)`: the tables as the service has them now.
+  Names are lower case words joined by `_`; keys are declared; relations
+  name the table and key they refer to (`owner: true` when the row goes
+  with the one it refers to); a column may be a `lookup` the store fills
+  from a related table. `openColumns` for items of several shapes.
+- `connection.pull(table, request)`: what its rows replace, and batches.
+  Each batch carries `resume`, written with its rows: given it back, the
+  pull goes on from there with the same `replaces`. The pull ends with a
+  `mark`, given back to the next pull. Marks and resume points are the
+  kind's own JSON.
+
+| A service that | Pulls with |
+| --- | --- |
+| Says what changed and what was deleted | `{ kind: "rows" }`, `rows` and `deletes` |
+| Says what changed, not what was deleted | `{ kind: "rows", sweep: true }`, `rows`, and every key it still has in `keys` |
+| Has no change feed (a DynamoDB scan, a spreadsheet) | `{ kind: "table" }`: a full read each time |
+| Gives days (snapshots, counts by day) | `{ kind: "from", column: "day", value }`: the days from `value` on |
+
+Given no mark (a first pull, or one whose columns changed), a pull reads
+in full.
+
+### The example
+
+`apps/server/test/synced.test.ts` holds a kind made from this guide, a
+ledger in memory, and takes it the whole way: listed with its form, added,
+synced by the job queue, queried through the pipeline with the copy's age
+in the result, stopped, made to wait, and removed with its copies. Its
+core:
+
+```ts
+const ledgerKind = (ledger: Ledger): SyncedKind => ({
+  id: "ledger",
+  displayName: "Ledger",
+  form: {
+    sections: [
+      {
+        controls: [
+          { key: "book", kind: "text", label: "Book", required: true },
+          { key: "key", kind: "secret", label: "Key", required: true },
+        ],
+      },
+    ],
+  },
+  limits: { defaultIntervalMinutes: 30, minIntervalMinutes: 10 },
+  scope: (config) => ({ book: String(config.book ?? "") }),
+  async connect(config) {
+    return {
+      test: async () => ({ version: "ledger 1" }),
+      tables: async () => [ENTRIES],
+      async pull(_table, request) {
+        const since = typeof request.mark === "number" ? request.mark : null;
+        const changed = ledger.changedSince(since);
+        const version = ledger.version;
+        async function* batches() {
+          yield { rows: changed, resume: version };
+          return { mark: version };
+        }
+        return {
+          replaces: since === null ? { kind: "table" } : { kind: "rows" },
+          batches: batches(),
+        };
+      },
+      async close() {},
+    };
+  },
+});
+```
+
+A real kind yields a batch per page the service sends, never a whole
+table, and resumes from the page `request.resume` names.
+
+### How DynamoDB fits
+
+A DynamoDB kind would declare each table it reads with its key (the
+partition key, and the sort key if there is one) and `openColumns: true`,
+since items of one table have different attributes. A pull is a full read
+(`{ kind: "table" }`): a parallel `Scan` paged by `LastEvaluatedKey`,
+which is the `resume`; a batch names columns it finds that the table
+does not have yet (`columns`), and widens one whose values outgrow its
+type. A table larger than a scan can read in a pass is read over several
+passes, from the `resume` of the last page written. For tables with
+point-in-time recovery, an export to S3 could replace the scan, with the
+export's id as the `resume`. Throttling (`ProvisionedThroughputExceeded`)
+is reported with `throttled`.
+
+### Tests
+
+- The kind against a stand-in that answers as the documentation shows,
+  refuses what the service refuses, pages, and can ask Novi to wait or
+  fail; tests wait for events, not for clocks.
+- A first sync, a sync of changes, a sync after a stop, one asked to
+  wait, and the copy asked questions (`test/support/copy-harness.ts`).
+- Its refusals: a wrong token, a missing project, a link that leads away
+  from the service.
+
+### What to document
+
+In `docs/running.md`: what an administrator needs (the account, the
+scopes, where to find each value), what the token decides (Novi reads
+everything it can read; the service's own permissions do not carry over
+to Novi's grants), the zone times are in, and how to try the kind
+against the real service.
+
 ## Adding a sign-in provider
 
 A kind of sign-in provider that sends the browser away and back (SAML,

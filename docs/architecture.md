@@ -301,10 +301,15 @@ unique; a query whose output would repeat one is invalid.
 
 **Stages** make "filter on an aggregate", "average of daily sums", and
 "question built on a question" one mechanism. The compiler handles any
-number. The builder makes one stage (summaries, groupings, filters,
-sorting, a limit) and shows the parts of any query it is given; adding a
-second stage, a join, a custom column, or a saved question as the data is
-planned in the builder and exists in the query library.
+number. The builder makes a stage's summaries, groupings, filters,
+sorting, limit, joins, custom columns, and listed columns, and a second
+stage that only filters what a summary returns (a filter on the result);
+it shows and removes the parts of any query it is given. A saved question
+is offered as the data, or to join, beside the tables: `GET
+/api/v1/datasources/:id/questions` lists, a part at a time and by name,
+the source's questions the person may build on (`query` on every table
+each reads; for one in SQL, SQL on the source), and says of one in SQL
+whose columns are not known until it runs again (`columnsKnown: false`).
 
 **Defaults the compiler applies.** A stage that groups and has no sort is
 sorted by its groupings. A stage that neither groups nor sorts keeps the
@@ -713,6 +718,8 @@ every edit on generated queries broken in each of these ways.
 | Edits (`newQuery`, `addFilter`, `addJoin`, `replacePart`, `removePart`, `addField`, `useDefaultFields`, `sortByColumns`, ...) | An `EditResult`: the new query, with names assigned to the parts added and the parts the edit broke dropped and listed (the base of undo); or the query unchanged with `refused`, the reason in words. A stage or part index out of range, a value its clause cannot hold, and removing a stage's last column are refused, never thrown; with `buildableOnly`, so is an edit that would make the query read a table the person may not build on that it did not read before. Edits never change the query given, and their result always parses. |
 | `resultSort(query, metadata)` | The last stage's sorts as columns of the result, as a table's headers show them; `sortByColumns` sets them from a header click. |
 | `joinCondition(query, stage, source, context)` | The condition linking a stage's input to a table or question through the one foreign key between them, in either direction; nothing when there is no single key. `addJoin` uses it when given no condition, and passes the alias it allocates to a condition given as a function. |
+| `joinSides(query, stage, join, context)`, `joinPairs(on, alias)`, `pairsCondition(pairs)`, `joinRepeatsRows(query, stage, index, context)` | For a join added by pairing a column of each side: the columns each side may pair (the stage's input and its joins; the joined table's or question's), the pairs a condition is made of and back, and whether a row of the input can match several joined rows (`matchesAtMostOne`: the condition equates the joined table's single-column primary key, or a saved question's one grouping, or the question returns one row). |
+| `parseFormula(text, columns)`, `printFormula(expr, columns)`, `readFormula(query, target, text, context)`, `formulaOf(query, target, expr, context)`, `formulaCompletions(query, target, text, cursor, context)` | Formulas for a custom column or a summary: `[Column]`, numbers, `"text"`, operators, and functions by name (`coalesce([Discount], 0)`). The reader and the printer round-trip every expression the schema accepts, checked on generated ones. `readFormula` reads a formula in its place in the query and gives its type and each problem as a span of the text, from `resolve`'s diagnostics; completions are the columns at that point and the functions the engine has. |
 | `filterTargets(query, metadata)` | The columns a dashboard parameter can be wired to, with the field each comes from (custom columns that are a field included). |
 | `applyParameters(query, wiring, values)`, `parameterFilter(parameter, column, value)` | The query with parameter filters added, each made by `buildFilter`, and the values for a native question's tags. A value that does not fit, a required parameter without one, and a wiring to a target the query does not have are diagnostics, never dropped silently (see [Parameters](#parameters)). |
 | `resolveRelativeTimes(query, now, timeZone, weekStart)` | The query with relative periods turned into half-open ranges of instants, and an end a change of the clock crosses back into a comparison of the bucket (R3). It never turns an invalid constant into a valid one; comparisons of buckets and days with constants are left to the compiler (R3, R4). |
@@ -764,7 +771,9 @@ parameter casts (an `exact` number is bound as text and cast to an exact
 type); each registry function it supports (and a `supports` list the
 builder reads: a data source's description carries it as `functions`, and
 the builder offers and accepts only those, while a question that uses
-another says which function the data source cannot run); how it reads each way of storing time (R1), which of them
+another says which function the data source cannot run); the joins it
+can make (`joinStrategies`, carried the same way: MySQL and MariaDB have
+no full join, so the builder does not offer "Every row of both"); how it reads each way of storing time (R1), which of them
 sort as their times do (`time.ordered`), and time truncation and
 arithmetic in a zone (R2, R3); null ordering; true division; boolean
 results, and how a condition is made true or false for every row where
@@ -1184,6 +1193,80 @@ Field visibility tidies what people see. It does not protect data: anyone
 who may query a table may read all of its fields. To keep columns from a
 group, give Novi a view without them.
 
+### Synced sources
+
+Some services hold data people want to chart but cannot answer Novi's
+questions: no joins, few functions, and an allowance of requests that
+every dashboard view would spend (Azure DevOps Boards; later DynamoDB).
+Novi copies such a service into a DuckDB file of the source's own and
+asks its questions there.
+
+- **A kind** (`packages/connectors/src/synced/types.ts`) declares its id,
+  connection form, how often it may sync, what its copy depends on
+  (`scope`: the account and what it reads, never the credentials), and
+  connects. A connection says which tables the service has now (columns,
+  types, key, relations, or `openColumns` for items of several shapes)
+  and pulls each one: batches of rows, keys that are gone, keys still
+  there (a sweep, for a service that does not say what it deleted), and a
+  mark to continue from. Each pull says what its rows replace: the whole
+  table, the rows of the keys it names, or every row from a value of one
+  column on. [Adding a synced source](extending.md#adding-a-synced-source)
+  walks through it.
+- **An engine like any other.** A kind is registered as an engine
+  (`syncedEngine` in `apps/server/src/engines.ts`): its driver is the
+  DuckDB driver over the copy, its dialect DuckDB's. Questions on it go
+  through the [pipeline](#running-a-query) unchanged: access rules, row
+  policies, limits, the cache, downloads. Its tables have no schema.
+- **The copy.** A sync writes a working copy (`work-*.duckdb`), never a
+  file a question reads. When it has read every table it publishes the
+  working copy under a new name (`copy-<generation>-*.duckdb`, with its
+  tables' declaration beside it) and, in one transaction, makes it the
+  copy questions read and raises the source's metadata generation, so no
+  result kept from the copy before is served as this one's. Pools open on
+  the new copy at their next lease; runs in flight finish on the one they
+  began on, which is kept until no run, download, or sync can still be
+  reading it (`tidy-copies`, every five minutes).
+- **Questions read only their copy.** The copy is opened read-only with
+  external access off and the configuration locked: another source's
+  file, a local file, an extension, or an attached database are refused
+  (`packages/connectors/test/synced.test.ts`). The folder is not served,
+  and is removed with the source.
+- **The sync.** The source's `sync` job reads the service into the
+  working copy, then, only when it published a copy, reads the copy's
+  tables as any sync does. A pass reads for at most 10 minutes and the
+  next goes on from the last batch written: each batch is written with
+  where its pull goes on from, in one transaction. Rows reach the file a
+  batch at a time, so a sync holds one batch whatever the size of the
+  service, and the working copy's writer uses at most 64 MB
+  (`WRITER_MEMORY_MB`), spilling to the copy's folder beyond it. A
+  failure keeps the copy before. A change of scope starts the copy over;
+  a new token does not.
+- **Columns change as the service's do.** A column a table newly declares
+  (a custom field) or declares with another type makes that table read in
+  full again; one it no longer declares is dropped. The metadata sync
+  then marks the field inactive, as for a database.
+- **Waiting.** Requests go through `SyncedContext.fetch`: the operator's
+  host rules on the address each name resolves to (no private address
+  unless allowed), `https` only, no redirects, bounded bodies. A
+  `Retry-After` delays the next request; a `429` or `503` is sent again
+  after the wait; a wait longer than a minute stops the pass, and the
+  next sync is not queued before the wait is over (`synced_copies.wait_until`).
+- **State** is in `synced_copies`: the published copy, its generation,
+  when its data was taken (`as_of`, the start of the sync that made it),
+  its size, the marks, the working copy, the last run (when, how long,
+  rows, requests, how it ended), and a stop asked for. An administrator's
+  stop names the sync job it stops, so it cannot stop a later one; the
+  pass stops within a batch, keeps what it wrote, and the next sync goes
+  on from there.
+- **How old an answer is.** A pool's lease carries its copy's `as_of`;
+  a result keeps it (`ResultSet.asOf`), the result's footer says "Data as
+  of 14:05", a dashboard card says it in its menu and when expanded, a
+  download's file name ends with it (`Orders (as of 2026-12-10 14.05).csv`,
+  on the report zone's clock), and `run_query` answers agents with it
+  (`asOf`). To agents' tools a synced source is a data source like any
+  other: they list it, describe its tables, and run queries on its copy;
+  nothing of its connection is in their answers.
+
 ## Running a query
 
 There are three ways to run a query, and they are separate operations with
@@ -1463,6 +1546,7 @@ query work is rows in that database.
 | The statements it runs for everyone | `shared_executions`, one claim per statement | Its row is, and the claim's lease lasts (renewed after each heartbeat, never past the run's deadline and a lease; the deadline moves with the run's as it waits for a place) |
 | Its runs waiting on another server's statement | `execution_waiters` | Its row is |
 | Results for every server | `stored_results` and their chunks ([Cache](#running-a-query)) | Until they expire or are evicted |
+| Synced sources' copies | Files in `NOVI_SYNC_DIR`, which every server must share ([Synced sources](#synced-sources)) | The source is; a server that cannot find a copy refuses its questions and syncs, saying so |
 
 A server learns that something changed by `LISTEN`, on a connection of its
 own, and also looks on its own: every second while it waits, five times a
@@ -1605,6 +1689,9 @@ charts should group by it or measure it, the unit or bins it was put in,
 whether its values add up (sums and counts do, averages do not; only such
 columns get totals), the field it came from, and how its values are
 written.
+
+A result from a [synced source](#synced-sources) says when its copy was
+taken (`asOf`).
 
 Downloads do not go through this: they stream the database's own text for
 exact values.
@@ -2437,7 +2524,7 @@ checker decides as for the person, then narrows:
 | `list_tables` | `content:read` | metadata | Tables of a source, a part at a time. |
 | `describe_table` | `content:read` | metadata | Fields, keys, and what the engine supports: whether questions can be built on it, its functions, and its languages. Profiles and value lists only where results may hold rows. |
 | `check_query` | `content:read` | metadata | Resolves and compiles a query document for its engine as running it would, and says what the query library or the compiler refuses, where, in their words. Runs nothing. |
-| `run_query` | `data:read` | rows | A query document, or a saved question, through the pipeline: at most the rows per answer and 64 KB, saying what was left out. |
+| `run_query` | `data:read` | rows | A query document, or a saved question, through the pipeline: at most the rows per answer and 64 KB, saying what was left out, and, from a [synced source](#synced-sources), when its copy was taken (`asOf`). |
 | `draft_question`, `draft_dashboard` | `drafts:write` | metadata | Saves a draft and answers with its link. |
 | `publish_draft` | `content:publish` | metadata | Saves one of the token's own drafts, into the person's own collection or the collections the token is limited to. |
 
@@ -2914,6 +3001,8 @@ startup.
 | `NOVI_TRUSTED_PROXIES` | | Comma-separated addresses or networks whose `X-Forwarded-For` is believed. |
 | `NOVI_SESSION_IDLE_DAYS`, `NOVI_SESSION_MAX_DAYS` | `7`, `30` | Session lifetimes. |
 | `NOVI_SIGN_IN_LOOPBACK_HTTP` | `false` | `true` lets a sign-in provider be reached over plain `http` at a loopback address (a provider on the same machine, for trying and testing). |
+| `NOVI_SYNC_DIR` | `<NOVI_DATA_DIR>/synced` | Where synced sources keep their copies. Several servers must share it. |
+| `NOVI_SYNC_LOOPBACK_HTTP` | `false` | `true` lets a synced source's service be reached at a loopback address, over plain `http` too (a stand-in, for trying and testing). Other private addresses still need `NOVI_ALLOWED_HOSTS`. |
 | `NOVI_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. Logs are JSON lines. |
 | `NOVI_QUERY_TIMEOUT_SECONDS` | `300` | The time limit of one run. |
 | `NOVI_QUERY_MAX_RESULT_MB` | `64` | The size limit of one result. |

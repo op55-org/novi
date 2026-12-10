@@ -391,6 +391,12 @@ export const runQueryOutput = z.strictObject({
     .describe(DATA_FIELD),
   rowCount: z.number().int().min(0).describe("Rows in `data.rows`."),
   truncated: z.boolean().describe("Whether rows were left out."),
+  asOf: z
+    .string()
+    .nullable()
+    .describe(
+      "For a data source Novi copies: when its copy was taken (ISO 8601); the rows are as they were then. Null for a source read as it is now.",
+    ),
   note: toolNoteSchema,
 });
 

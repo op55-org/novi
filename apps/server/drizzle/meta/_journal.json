@@ -134,6 +134,13 @@
       "when": 1796875829574,
       "tag": "0018_agents",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796886369027,
+      "tag": "0019_synced_copies",
+      "breakpoints": true
     }
   ]
 }

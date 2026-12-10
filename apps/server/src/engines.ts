@@ -1,4 +1,5 @@
 import {
+  azureDevOpsBoards,
   clickhouseDriver,
   type Driver,
   duckdbDriver,
@@ -7,7 +8,9 @@ import {
   mysqlDriver,
   postgresDriver,
   redshiftDriver,
+  type SyncedKind,
   sqliteDriver,
+  syncedDriver,
 } from "@novi/connectors";
 import type { SessionNeeds } from "@novi/core";
 import {
@@ -49,6 +52,22 @@ export interface EngineDefinition {
    * first, since every question saved without a language was written in it.
    */
   languages?: readonly NativeLanguage[] | undefined;
+  /**
+   * For a synced source (a service Novi copies into a store of its own):
+   * its kind, which the sync reads the service with. Its driver reads the
+   * copy (`syncedEngine`).
+   */
+  synced?: SyncedKind | undefined;
+}
+
+/**
+ * A kind of synced source as an engine: questions run on its copy through
+ * the DuckDB driver, in DuckDB's dialect, and its sync reads the service
+ * through the kind. Its questions written by hand are in the dialect's SQL,
+ * as every engine's without languages of its own.
+ */
+export function syncedEngine(kind: SyncedKind): EngineDefinition {
+  return { driver: syncedDriver(kind), dialect: duckdb, synced: kind };
 }
 
 /** The engines a server offers. An instance, so tests and builds can make their own. */
@@ -138,9 +157,18 @@ export function sessionNeeds(engine: EngineDefinition): SessionNeeds {
 }
 
 /**
- * The engines Novi ships, in the order the admin screen lists them. This
- * is the one list an engine joins: adding one is its driver folder, its
- * dialect file, and a line here.
+ * The kinds of synced source Novi ships, in the order the admin screen
+ * lists them, after the databases. This is the one list a kind joins:
+ * adding one is its folder and a line here.
+ */
+export function builtinSyncedKinds(): SyncedKind[] {
+  return [azureDevOpsBoards()];
+}
+
+/**
+ * The engines Novi ships, in the order the admin screen lists them, synced
+ * sources last. This is the one list an engine joins: adding one is its
+ * driver folder, its dialect file, and a line here.
  */
 export function builtinEngines(): EngineDefinition[] {
   return [
@@ -156,5 +184,6 @@ export function builtinEngines(): EngineDefinition[] {
       dialect: influxdb,
       languages: [sqlLanguage(influxdb), influxql],
     },
+    ...builtinSyncedKinds().map(syncedEngine),
   ];
 }

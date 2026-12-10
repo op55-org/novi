@@ -6,6 +6,7 @@ import type {
   SessionNeeds,
   TemporalStorage,
 } from "@novi/core";
+import type { SyncedSourceContext } from "./synced/driver.ts";
 
 /**
  * The driver contract: what a data source engine implements, and what the
@@ -158,8 +159,15 @@ export interface ConnectContext {
   /**
    * Checks that a host may be connected to, on the address it resolves to,
    * and returns that address to connect to. Throws a `NoviError` otherwise.
+   * With `privateAllowed: false` (requests to a service), an address on a
+   * private network or this machine is refused unless the operator's rules
+   * name it, by host or by address.
    */
-  resolveHost(host: string, port: number): Promise<{ address: string; family: 4 | 6 }>;
+  resolveHost(
+    host: string,
+    port: number,
+    options?: { privateAllowed?: boolean },
+  ): Promise<{ address: string; family: 4 | 6 }>;
   /**
    * Checks that a file may be opened: it resolves symlinks and requires the
    * real path to be under an allowed directory. Returns the real path;
@@ -185,6 +193,12 @@ export interface ConnectContext {
    * none to give.
    */
   workDirectory?: (() => Promise<string>) | undefined;
+  /**
+   * For a synced source's driver (`synced/driver.ts`): the copy its
+   * questions read, and how its kind reaches the service. Absent for every
+   * other engine.
+   */
+  synced?: SyncedSourceContext | undefined;
 }
 
 export interface Driver {

@@ -53,6 +53,8 @@ const START_TIMEOUT_MS = 60 * 1000;
 const WALKTHROUGHS = [
   { name: "foundation", script: "foundation.steps", sizes: "desktop", setsUp: true },
   { name: "question", script: "question.txt", sizes: "desktop", viewportOnly: true },
+  { name: "builder", script: "builder.steps", sizes: "desktop", viewportOnly: true },
+  { name: "builder-phone", script: "builder-phone.steps", sizes: "phone", viewportOnly: true },
   {
     name: "dashboard",
     script: "dashboard.steps",
@@ -126,6 +128,12 @@ const WALKTHROUGHS = [
     script: "admin-people.steps",
     sizes: "desktop",
     prepare: { script: "admin-people-prepare.mjs" },
+  },
+  {
+    name: "synced-source",
+    script: "synced-source.steps",
+    sizes: "desktop,phone",
+    serve: { cwd: join(ROOT, "packages/connectors"), script: "test/support/analytics-serve.ts" },
   },
   {
     name: "agents",
@@ -270,6 +278,8 @@ async function startServer(dataDir, log) {
       NOVI_SITE_URL: base,
       // The sign-in walkthrough's test provider listens on a loopback address over plain http.
       NOVI_SIGN_IN_LOOPBACK_HTTP: "true",
+      // So does the synced-source walkthrough's stand-in for Azure DevOps.
+      NOVI_SYNC_LOOPBACK_HTTP: "true",
     },
     stdio: ["ignore", "pipe", "pipe"],
   });

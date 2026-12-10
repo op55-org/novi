@@ -1,0 +1,299 @@
+import type { FormSpec, FormValue, Json } from "@novi/core";
+
+/**
+ * The synced source contract: a service Novi cannot ask its questions of
+ * (no joins, few functions, an allowance of requests every dashboard view
+ * would spend), copied into a store of Novi's own and queried there.
+ *
+ * A **kind** of synced source (Azure DevOps Boards, a DynamoDB table, a
+ * spreadsheet someone uploads) declares its connection form and connects;
+ * a connection says which tables the service has now and pulls each one.
+ * The store (`store.ts`) writes what a pull gives into a DuckDB file of
+ * the data source's own, and questions run on that file through the DuckDB
+ * engine (`driver.ts`), so nothing past this contract knows a synced
+ * source from a database.
+ *
+ * Rules every kind keeps, which `test/synced.test.ts` holds the store and
+ * the sync to:
+ *
+ * - **Tables are declared or discovered.** `tables` says what the service
+ *   has now: a fixed model with the fields it has today (custom fields
+ *   included), or what a look at the service found (`openColumns`, for
+ *   items of several shapes). A column a table no longer declares is
+ *   dropped from the copy; one it newly declares (or declares with another
+ *   type) makes the store read that table again in full, since rows already
+ *   copied have no value for it.
+ * - **A pull says what its rows replace** (`Pull.replaces`): the whole
+ *   table (a full read), only the rows it names by key (changes since a
+ *   mark, with the keys of rows that are gone), or every row from a value
+ *   of one column on (the days since a date). A kind decides which on each
+ *   pull: given a mark it cannot continue from, it reads in full.
+ * - **Every batch says where to go on from** (`PullBatch.resume`). The
+ *   store writes it with the batch's rows, so a pull that stopped (the
+ *   server stopped, an administrator stopped it, the service asked Novi to
+ *   wait) goes on from the last batch written, with the same `replaces`.
+ * - **A pull ends with a mark** (`PullEnd.mark`): where the next pull of
+ *   the table starts. Marks and resume points are the kind's own JSON; the
+ *   store keeps them and never reads them.
+ * - **Batches are bounded.** A kind yields rows as the service sends them,
+ *   a page at a time, never a whole table: what the sync holds at once is
+ *   one batch, whatever the size of the source.
+ * - **Waiting is the service's to ask.** Requests go through
+ *   `SyncedContext.fetch`, which honors the service's requests to wait;
+ *   a kind that reaches its service another way reports being asked to wait
+ *   by throwing `throttled` (`errors.ts`), and the sync stops where it is
+ *   and goes on once the wait is over.
+ * - **Errors are `NoviError`s a person can act on**: the token was refused
+ *   and what scope it needs, the organization does not exist. Never a
+ *   secret, never a row.
+ */
+
+/**
+ * The types a column of a synced table holds, and how a row gives a value
+ * of each:
+ *
+ * | Type | Value in a row | In the copy |
+ * | --- | --- | --- |
+ * | `text` | a string | `VARCHAR` |
+ * | `integer` | a whole number, a `bigint`, or a string of digits | `BIGINT` |
+ * | `number` | a number | `DOUBLE` |
+ * | `decimal` | a string in decimal notation (exact), or a number | `DECIMAL(38, scale)` |
+ * | `boolean` | a boolean | `BOOLEAN` |
+ * | `date` | `YYYY-MM-DD`: a calendar day | `DATE` |
+ * | `instant` | ISO 8601 text with `Z` or an offset, or epoch milliseconds | `TIMESTAMPTZ` |
+ * | `json` | any JSON value, or its text | `JSON` |
+ *
+ * Missing is null (or the column left out of the row) in every type. A
+ * value the type cannot hold fails the batch, with the table and column.
+ */
+export type SyncedType =
+  | "text"
+  | "integer"
+  | "number"
+  | "decimal"
+  | "boolean"
+  | "date"
+  | "instant"
+  | "json";
+
+/** A value in a row of a pull (see `SyncedType` for what each type takes). */
+export type SyncedValue =
+  | string
+  | number
+  | bigint
+  | boolean
+  | null
+  | readonly SyncedValue[]
+  | { readonly [key: string]: SyncedValue };
+
+/** A row of a pull: values by column name. A column left out is missing. */
+export type SyncedRow = Readonly<Record<string, SyncedValue>>;
+
+/** The key of a row that is gone: the values of the table's key columns. */
+export type SyncedKey = Readonly<Record<string, SyncedValue>>;
+
+export interface SyncedColumn {
+  /**
+   * Its name in the copy, which people's SQL uses: unique in its table
+   * ignoring case, 1 to 63 characters, without control characters. Words
+   * in lower case joined by `_` read best (Novi shows `assigned_to` as
+   * "Assigned to").
+   */
+  name: string;
+  type: SyncedType;
+  /** For `decimal`: digits after the point, 0 to 38. */
+  scale?: number | undefined;
+  /** What it holds, for people, as the service describes it. */
+  description?: string | null | undefined;
+  /**
+   * Filled by the store, after every sync, from a related table instead of
+   * from the service: the row this table's relation on `via` refers to,
+   * and its `column`. So a name kept on another table (a person's, an area
+   * path) reads on this one, and stays current when the related row
+   * changes and this one does not. Rows never give a value for it.
+   */
+  lookup?: { via: string; column: string } | undefined;
+}
+
+/** A column that holds another table's key. */
+export interface SyncedRelation {
+  /** This table's column. */
+  column: string;
+  /** The table it refers to, and that table's key column (of a key of one column). */
+  table: string;
+  references: string;
+  /**
+   * The row it refers to owns this one: when that row is gone, so is this
+   * one (the revisions of a deleted work item). The store removes such rows
+   * when it finishes a copy; a row whose column is null names no owner and
+   * stays. A row with several owners goes with any of them.
+   */
+  owner?: boolean | undefined;
+}
+
+export interface SyncedTable {
+  /** Its name in the copy, as for a column. */
+  name: string;
+  description?: string | null | undefined;
+  columns: SyncedColumn[];
+  /**
+   * The columns that identify a row. The store keeps one row per key: a
+   * row whose key is already there replaces it, and a full read that gives
+   * a key twice keeps the last. People's questions trust it to be unique.
+   */
+  key: string[];
+  /** Columns that refer to other tables of the copy, so the builder offers those joins. */
+  relations?: SyncedRelation[] | undefined;
+  /**
+   * Whether rows may hold columns `columns` does not declare (items of
+   * several shapes): a pull adds them as it finds them
+   * (`PullBatch.columns`), and a full read keeps only those it found. A
+   * table without it has exactly `columns`.
+   */
+  openColumns?: boolean | undefined;
+}
+
+/** What a pull of one table starts from. */
+export interface PullRequest {
+  /**
+   * Where the last pull of this table that finished left off
+   * (`PullEnd.mark`); null for a table never read, or one the store reads
+   * again in full (its columns changed).
+   */
+  mark: Json | null;
+  /**
+   * Where an unfinished pull of this table stopped: the `resume` of the
+   * last batch the store wrote. Null to begin a pull. A pull given one
+   * goes on with the pull it belongs to, which replaces what that pull
+   * replaced (`resumes`).
+   */
+  resume: Json | null;
+  /** What the unfinished pull `resume` belongs to replaces; null with `resume`. */
+  resumes: Replaces | null;
+  /** Aborts when the sync stops: the pull ends at once, with an error or without its end. */
+  signal: AbortSignal;
+}
+
+/**
+ * What the rows of a pull replace in the copy:
+ *
+ * | Value | Means |
+ * | --- | --- |
+ * | `{ kind: "table" }` | A full read: the table becomes exactly its rows. |
+ * | `{ kind: "rows" }` | Changes: its rows replace those of the same key, and the keys it deletes are gone; the rest stays. |
+ * | `{ kind: "rows", sweep: true }` | Changes, and every key the service still has (`PullBatch.keys`): a row whose key it did not list is gone. For a service that says what changed but not what was deleted. |
+ * | `{ kind: "from", column, value }` | Every row whose `column` is at or after `value` is replaced by its rows (the days since a date); the rows before stay. |
+ */
+export type Replaces =
+  | { kind: "table" }
+  | { kind: "rows"; sweep?: boolean | undefined }
+  | { kind: "from"; column: string; value: SyncedValue };
+
+export interface PullBatch {
+  /** Rows, in any number the service sent at once. */
+  rows: SyncedRow[];
+  /** Keys of rows that are gone. Only a pull that replaces `rows` deletes. */
+  deletes?: SyncedKey[] | undefined;
+  /**
+   * For a pull that sweeps: keys the service still has, in any number of
+   * batches. Rows whose key no batch listed are gone when the pull ends.
+   */
+  keys?: SyncedKey[] | undefined;
+  /**
+   * Columns these rows hold that the table does not have yet (an open
+   * table), or one it has with a type that holds more (`integer` becoming
+   * `number` or `text`): the store adds or widens them before writing.
+   */
+  columns?: SyncedColumn[] | undefined;
+  /** Where the pull goes on from after this batch, should it stop here. Written with the batch. */
+  resume: Json;
+}
+
+export interface PullEnd {
+  /** Where the next pull of the table starts (`PullRequest.mark`). */
+  mark: Json | null;
+}
+
+/** A pull of one table: what its rows replace, then its batches. */
+export interface Pull {
+  replaces: Replaces;
+  /** Batches until the table is read, then how it ended. */
+  batches: AsyncIterator<PullBatch, PullEnd>;
+}
+
+/** How often a kind's sources sync, in minutes. */
+export interface SyncedLimits {
+  /** Unless an administrator sets another interval. */
+  defaultIntervalMinutes: number;
+  /** The shortest interval an administrator may set: the service's allowance bears no more. */
+  minIntervalMinutes: number;
+}
+
+/** A request to the service through `SyncedContext.fetch`. */
+export interface ServiceRequest {
+  method?: "GET" | "POST" | undefined;
+  headers?: Readonly<Record<string, string>> | undefined;
+  /** A body to send, as text. */
+  body?: string | undefined;
+  signal: AbortSignal;
+  /** The most bytes of the body to read; past it the request fails. 64 MB when absent. */
+  maxBytes?: number | undefined;
+}
+
+/** What the service answered: its status, headers (lower case), and the body's text. */
+export interface ServiceResponse {
+  status: number;
+  headers: Readonly<Record<string, string>>;
+  text: string;
+}
+
+/**
+ * What a kind's connection may reach. The server makes it from the same
+ * rules database hosts follow.
+ */
+export interface SyncedContext {
+  /**
+   * Sends one request to the service: to an address the operator's host
+   * rules allow (checked on the address it resolves to), over `https` (plain
+   * `http` only to a loopback address, where the operator allows it), with
+   * redirects never followed, a time limit, and a bound on the body. It
+   * honors the service's requests to wait: a `Retry-After` on any answer
+   * delays the next request; a `429` or `503` is sent again after the wait,
+   * and a wait longer than the sync may take is thrown as `throttled`.
+   * Other statuses are returned for the kind to explain.
+   */
+  fetch(url: string, request: ServiceRequest): Promise<ServiceResponse>;
+}
+
+/** A kind of synced source, registered under its id like an engine. */
+export interface SyncedKind {
+  /** Its registry id, stored on each data source of the kind; unique among engines too. */
+  id: string;
+  /** Its name in the list of engines ("Azure DevOps Boards"). */
+  displayName: string;
+  /** The connection form. Controls of kind `secret` are stored encrypted, never returned or logged. */
+  form: FormSpec;
+  limits: SyncedLimits;
+  /**
+   * What the data of a copy depends on in a form's value: the account and
+   * what it reads, never the credentials. When it changes, the next sync
+   * starts the copy over; replacing a token keeps the copy and its marks.
+   */
+  scope(config: FormValue): Json;
+  /** Opens a connection for one sync or test. `config` is the form's value with secrets in place. */
+  connect(config: FormValue, context: SyncedContext): Promise<SyncedConnection>;
+}
+
+export interface SyncedConnection {
+  /**
+   * Reaches the service and signs in, and says what it reached. Failures
+   * are `NoviError`s of code `datasource-unavailable` saying what to check.
+   */
+  test(signal: AbortSignal): Promise<{ version: string }>;
+  /** The tables as the service has them now. */
+  tables(signal: AbortSignal): Promise<SyncedTable[]>;
+  /** Starts a pull of one of the tables `tables` gave. */
+  pull(table: SyncedTable, request: PullRequest): Promise<Pull>;
+  /** Releases what the connection holds. */
+  close(): Promise<void>;
+}

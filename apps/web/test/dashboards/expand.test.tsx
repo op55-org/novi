@@ -190,3 +190,23 @@ describe("expanding a card on a phone", () => {
     }
   });
 });
+
+describe("a card on a source Novi copies", () => {
+  useBoxes(1200, 800);
+
+  it("says how old its data is in its menu and when expanded", async () => {
+    const api = shop();
+    const asOf = "2026-03-02T09:05:00.000Z";
+    api.answer = () => ({ ...QUESTIONS.byStatus.answer(), asOf });
+    openDashboard(api, `/dashboard/${DASHBOARD_ID}`);
+    const user = userEvent.setup();
+    const card = await screen.findByRole("region", { name: "Orders by status" });
+    await waitFor(() => expect(card.querySelector("[role=figure]")).not.toBeNull());
+    await user.click(within(card).getByRole("button", { name: "Options for Orders by status" }));
+    const menu = await screen.findByRole("menu");
+    const said = within(menu).getByText(/^Data as of /).textContent;
+    await user.keyboard("{Escape}");
+    const dialog = await expand(user);
+    expect(within(dialog).getByText(/^Data as of /).textContent).toBe(said);
+  });
+});
