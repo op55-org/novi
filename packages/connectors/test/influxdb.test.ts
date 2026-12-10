@@ -615,6 +615,18 @@ if (server.url === null || server.token === null) {
         expect(await byId("9007199254740992", "exact")).toEqual([]);
       });
 
+      it("compares an unsigned whole number past the signed limit exactly", async () => {
+        await write(made, [
+          "uints,host=one n=18446744073709551615u 1709553600000000001",
+          "uints,host=two n=9223372036854775808u 1709553600000000002",
+        ]);
+        const byN = async (n: string) =>
+          (await read(influxql("SELECT n FROM uints WHERE n = $1", [n], ["exact"]))).values[2];
+        expect(await byN("18446744073709551615")).toEqual(["18446744073709551615"]);
+        expect(await byN("9223372036854775808")).toEqual(["9223372036854775808"]);
+        expect(await byN("18446744073709551614")).toEqual([]);
+      });
+
       it("shows times in a zone it is asked for as the instants they are", async () => {
         const zoned = await read(
           influxql("SELECT total FROM orders WHERE region = 'north' tz('America/New_York')"),

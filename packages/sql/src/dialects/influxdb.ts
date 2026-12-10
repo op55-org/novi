@@ -1063,9 +1063,10 @@ export const influxdb: Dialect = {
   nativeTime: (databaseType) => (/^Timestamp/.test(databaseType) ? "instant" : "source-local"),
 };
 
-/** The largest and smallest whole numbers InfluxQL reads exactly: its integers have 64 bits. */
-const INT64_MAX = 2n ** 63n - 1n;
+/** The smallest whole number InfluxQL takes as a parameter: a signed 64-bit one. */
 const INT64_MIN = -(2n ** 63n);
+/** The largest whole number InfluxQL's endpoint takes as a parameter: an unsigned 64-bit one. */
+const UINT64_MAX = 2n ** 64n - 1n;
 
 /**
  * A value as InfluxQL takes it, as a named parameter: text, a 64-bit
@@ -1099,9 +1100,13 @@ function influxqlValue(
       const text = String(value).trim();
       if (/^[-+]?\d+$/.test(text)) {
         const whole = BigInt(text);
-        if (whole >= INT64_MIN && whole <= INT64_MAX) return whole.toString();
+        if (whole >= INT64_MIN && whole <= UINT64_MAX) return whole.toString();
       }
-      throw numberOutOfRange("InfluxQL", text, "64-bit whole numbers and doubles");
+      throw numberOutOfRange(
+        "InfluxQL",
+        text,
+        "whole numbers from -9223372036854775808 to 18446744073709551615, and doubles",
+      );
     }
     case "boolean":
       return value === true || value === "true";

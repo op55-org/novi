@@ -359,16 +359,17 @@ describe("InfluxQL", () => {
 
   it("refuses a number InfluxQL cannot hold, a time InfluxDB cannot, and field filters", () => {
     const number: TemplateTag[] = [{ name: "n", kind: "value", type: "number" }];
-    expect(
-      errorOf(() =>
-        renderNative(
-          native("SELECT v FROM m WHERE n = {{n}}", number),
-          { n: "9223372036854775808" },
-          influxql,
-          options,
-        ),
-      ),
-    ).toMatch(/InfluxQL cannot hold the number 9223372036854775808 exactly/);
+    const sent = (n: string) =>
+      renderNative(native("SELECT v FROM m WHERE n = {{n}}", number), { n }, influxql, options);
+    // The endpoint takes unsigned 64-bit whole numbers too, sent as their digits.
+    for (const n of ["9223372036854775808", "18446744073709551615", "-9223372036854775808"]) {
+      expect(sent(n).params).toEqual([n]);
+    }
+    for (const n of ["18446744073709551616", "-9223372036854775809"]) {
+      expect(errorOf(() => sent(n))).toMatch(
+        new RegExp(`InfluxQL cannot hold the number ${n} exactly`),
+      );
+    }
     expect(
       errorOf(() =>
         renderNative(
