@@ -33,7 +33,10 @@ export interface SsoWorld {
   admin: TestClient;
   idp: TestProvider;
   provider: SignInProvider;
-  /** Signs in through the provider as `who`; where the browser ends, and the failure it was told of. */
+  /**
+   * Signs in through the provider as `who`; where the browser ends, and the
+   * failure it was told of (`answered <status>` when it ended on no page).
+   */
   signIn(
     who: TestPerson,
     options?: { browser?: Browser; next?: string },
@@ -129,7 +132,11 @@ export async function ssoWorld(
       const { redirectUrl } = start.body as { redirectUrl: string };
       const end = await browser.follow(redirectUrl);
       const url = new URL(end.url);
-      return { browser, url, failed: url.searchParams.get("failed"), status: end.status };
+      // A sign-in that went through ends in the callback's redirect to a page; any other answer
+      // (an error, a page of the provider's) did not, even with no failure in the address.
+      const failed =
+        url.searchParams.get("failed") ?? (end.status === 303 ? null : `answered ${end.status}`);
+      return { browser, url, failed, status: end.status };
     },
     async change(changes) {
       const current = await admin.ok(signInProviderRoutes.get, {
