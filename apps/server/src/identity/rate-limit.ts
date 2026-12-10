@@ -1,6 +1,7 @@
 import { isIP } from "node:net";
 import { NoviError } from "@novi/core";
 import { and, eq, lt, or, sql } from "drizzle-orm";
+import { DB_NOW, interval } from "../db/now.ts";
 import { rateLimits } from "../db/schema.ts";
 import { hashToken } from "../platform/tokens.ts";
 import type { Services } from "../services.ts";
@@ -137,17 +138,9 @@ export interface Attempt {
   giveBack(): Promise<void>;
 }
 
-/**
- * The database's clock, to the millisecond: every limit's window begins
- * and ends on it, which every server shares, so a server whose own clock
- * runs fast cannot end a window early (and with it the limit on guessing),
- * nor one running slow hold a person back longer than the window. Kept to
- * milliseconds so a window's start reads back as the same instant.
- */
-const DB_NOW = sql`date_trunc('milliseconds', now())`;
-
-/** `ms` as an interval, for windows reckoned on the database's clock. */
-const interval = (ms: number) => sql`${`${ms} milliseconds`}::interval`;
+// Every limit's window begins and ends on the database's clock (`DB_NOW`), so a server whose own
+// clock runs fast cannot end a window early (and with it the limit on guessing), nor one running
+// slow hold a person back longer than the window.
 
 /** The refusal of an attempt over `limit`, saying when to try again: in `leftMs`. */
 function limited(leftMs: number): NoviError {

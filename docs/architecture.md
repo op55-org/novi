@@ -2794,6 +2794,14 @@ too, for scheduled reports.
   person's session at their provider. A session records how it began:
   `password` (a password or a one-time link), or the id of the provider it
   came through.
+  - Sessions, one-time links, sign-in attempts through a provider, the
+    sign-in limits' windows, and a person's last sign-in and the end of
+    their sessions are timed on the database's clock (`db/now.ts`):
+    written and compared with its `now()`, which every server shares, so a
+    server whose own clock is wrong neither lengthens nor shortens them.
+    The session cookie lasts the session's lifetime counted from when it
+    is set, so the browser's clock decides when it goes, and `/me`'s
+    `sessionExpiresAt` is the database's.
   - A person holds at most 100 sessions (`MAX_SESSIONS_PER_PERSON`); a
     sign-in past them ends their oldest, and says so nowhere. Signing in
     four times a day on three devices, never signing out, holds at most 84

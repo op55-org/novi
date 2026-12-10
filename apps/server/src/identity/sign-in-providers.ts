@@ -532,7 +532,7 @@ export async function setProviderEnabled(
         `Turning ${current.name} off`,
       );
       const ended = await endProviderSessions(tx, id);
-      await noteSessionsEnded(tx, ended, services.clock.now());
+      await noteSessionsEnded(tx, ended);
       signedOut = ended.length;
     }
     if (current.enabled !== enabled) {
@@ -589,7 +589,7 @@ export async function deleteProvider(services: Services, actor: Actor, id: strin
       `Deleting ${current.name}`,
     );
     const ended = await endProviderSessions(tx, id);
-    await noteSessionsEnded(tx, ended, services.clock.now());
+    await noteSessionsEnded(tx, ended);
     const signedOut = ended.length;
     const attributesGiven = await tx
       .select({ userId: providedAttributes.userId, name: providedAttributes.name })

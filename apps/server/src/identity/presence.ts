@@ -47,7 +47,7 @@ export async function confirmPerson(
   }
   const recent =
     subject.sessionId !== null &&
-    (await sessionBeganWithin(services, services.db, subject.sessionId, RECENT_SIGN_IN_MS));
+    (await sessionBeganWithin(services.db, subject.sessionId, RECENT_SIGN_IN_MS));
   if (!recent) {
     throw new NoviError(
       "forbidden",

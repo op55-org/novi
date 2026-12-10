@@ -612,7 +612,7 @@ export async function signOutUserEverywhere(
     const [user] = await tx.select({ id: users.id }).from(users).where(eq(users.id, id));
     if (!user) throw new NoviError("not-found", "There is no such person.");
     await endUserSessions(tx, id);
-    await noteSessionsEnded(tx, [id], services.clock.now());
+    await noteSessionsEnded(tx, [id]);
     await audit(services, tx, actor, {
       action: "user.sign-out-everywhere",
       entityType: "user",

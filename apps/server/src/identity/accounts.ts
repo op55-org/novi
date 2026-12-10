@@ -59,6 +59,8 @@ export interface SignedIn {
   userId: string;
   token: string;
   session: SessionInfo;
+  /** How long the session lasts from its start, for the cookie. */
+  lifetimeMs: number;
 }
 
 /** The refusal of a password, or a link that sets one, while single sign-on is required. */
@@ -192,7 +194,7 @@ export async function completeSetup(
     if (await hasUsers(tx)) {
       throw new NoviError("conflict", "Novi is already set up. Sign in instead.");
     }
-    await consumeLink(services, tx, input.token, ["setup"]);
+    await consumeLink(tx, input.token, ["setup"]);
     await tx.delete(userTokens).where(eq(userTokens.kind, "setup"));
     const { userId } = await insertUser(services, tx, {
       email: input.email,
@@ -369,7 +371,7 @@ export async function completePersonLink(
   }
   const passwordHash = await services.passwords.hash(input.password);
   return transaction(services.db, async (tx) => {
-    const used = await consumeLink(services, tx, input.token, [
+    const used = await consumeLink(tx, input.token, [
       "invitation",
       "password-reset",
       "recovery",

@@ -31,6 +31,7 @@ import {
   type SsoWorld,
   ssoWorld,
 } from "./support/sso.ts";
+import { elapse } from "./support/time.ts";
 
 /**
  * What the security review of sign-in found, each held: a provider's
@@ -319,10 +320,15 @@ describe("sessions and identities end with what granted them", () => {
     const world = await ssoWorld({ admission: { newPeople: "anyone" } });
     try {
       expect(world.provider.sessionHours).toBe(168);
-      const now = world.server.clock.now().getTime();
       const week = await world.signIn(
         person("fay-1", { email: "fay@example.com", email_verified: true }),
       );
+      // Sessions are timed on the database's clock: from when the database says Fay's began.
+      const [began] = await world.server.services.db
+        .select({ at: sessions.createdAt })
+        .from(sessions)
+        .where(eq(sessions.method, world.provider.id));
+      const now = began?.at.getTime() ?? Number.NaN;
       const me = await week.browser.ok(meRoutes.get, {});
       expect(Date.parse(me.sessionExpiresAt) - now).toBe(168 * 60 * 60_000);
       await world.change({ sessionHours: 8 });
@@ -332,7 +338,7 @@ describe("sessions and identities end with what granted them", () => {
       expect(
         Date.parse((await world.admin.ok(meRoutes.get, {})).sessionExpiresAt) - now,
       ).toBeGreaterThan(8 * 60 * 60_000);
-      world.server.clock.advance(8 * 60 * 60_000);
+      await elapse(world.server, 8 * 60 * 60_000);
       expect((await week.browser.call(meRoutes.get, {})).status).toBe(401);
     } finally {
       await world.stop();
@@ -761,7 +767,7 @@ describe("tokens for agents", () => {
     return response.status === 200;
   }
 
-  const minute = (world: SsoWorld) => world.server.clock.advance(60_000);
+  const minute = (world: SsoWorld) => elapse(world.server, 60_000);
 
   async function withPassword(world: SsoWorld, email: string) {
     const client = await world.server.addUser(world.admin, {
@@ -770,7 +776,7 @@ describe("tokens for agents", () => {
     });
     const id = (await client.me()).user.id;
     const signInAgain = async () => {
-      minute(world);
+      await minute(world);
       await client.ok(authRoutes.signIn, { body: { email, password: "a good password" } });
     };
     return { client, id, signInAgain };
@@ -829,14 +835,14 @@ describe("tokens for agents", () => {
       await turnOnAgents(world.admin);
       const ann = await withPassword(world, "ann@example.com");
       const token = await makeToken(ann.client, []);
-      minute(world);
+      await minute(world);
       await world.admin.ok(userRoutes.signOutEverywhere, { params: { id: ann.id } });
       expect(await acts(world, token.secret)).toBe(false);
       await ann.signInAgain();
       expect(await acts(world, token.secret)).toBe(true);
       // Changing her password, or signing out everywhere herself, while she keeps her tokens, ends
       // her sessions and not her tokens (`own-account.test.ts` holds the revoking that is the default).
-      minute(world);
+      await minute(world);
       await ann.client.ok(meRoutes.changePassword, {
         body: {
           currentPassword: "a good password",
@@ -845,7 +851,7 @@ describe("tokens for agents", () => {
         },
       });
       expect(await acts(world, token.secret)).toBe(true);
-      minute(world);
+      await minute(world);
       await ann.client.ok(authRoutes.signOutEverywhere, { body: { revokeTokens: false } });
       expect(await acts(world, token.secret)).toBe(true);
     } finally {
@@ -864,7 +870,7 @@ describe("tokens for agents", () => {
       const token = await makeToken(clientOf(world.server, cy.browser), []);
       expect(await acts(world, token.secret)).toBe(true);
 
-      minute(world);
+      await minute(world);
       await world.admin.ok(signInProviderRoutes.setEnabled, {
         params: { id },
         body: { enabled: false },
@@ -876,12 +882,12 @@ describe("tokens for agents", () => {
       });
       // Signed out by an administrator and not signed in since.
       expect(await acts(world, token.secret)).toBe(false);
-      minute(world);
+      await minute(world);
       expect((await world.signIn(cyAtAcme, { browser: cy.browser })).failed).toBeNull();
       expect(await acts(world, token.secret)).toBe(true);
 
       // Disconnected, Cy has no way in at all, and the token is revoked.
-      minute(world);
+      await minute(world);
       await world.admin.ok(userRoutes.disconnect, { params: { id: cyId, providerId: id } });
       expect(await acts(world, token.secret)).toBe(false);
 
@@ -933,7 +939,7 @@ describe("tokens for agents", () => {
         { who: "an administrator, Ann", by: world.admin, of: ann.id, answer: 200, ann: false },
       ];
       for (const row of table) {
-        minute(world);
+        await minute(world);
         const answer = await row.by.call(userRoutes.disconnect, {
           params: { id: row.of, providerId },
         });

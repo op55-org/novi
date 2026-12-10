@@ -14,6 +14,7 @@ import { initializeMessage, makeToken, rawMcp, turnOnAgents } from "./support/ag
 import { freshDatabase, hasPostgres, ON_REAL_SESSIONS } from "./support/postgres.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
 import { clientOf, person, ssoWorld } from "./support/sso.ts";
+import { elapse } from "./support/time.ts";
 
 /**
  * A person's own account against someone holding one of their sessions:
@@ -86,7 +87,7 @@ describe("making a token", () => {
       const atAcme = person("cy-1", { email: "cy@example.com", email_verified: true });
       const cy = await world.signIn(atAcme);
       await makeToken(clientOf(world.server, cy.browser), []);
-      world.server.clock.advance(RECENT_SIGN_IN_MS + 1000);
+      await elapse(world.server, RECENT_SIGN_IN_MS + 1000);
       const refused = await clientOf(world.server, cy.browser).call(tokenRoutes.create, {
         body: { name: "Later", scopes: [] },
       });
@@ -120,7 +121,7 @@ describe("making a token", () => {
       });
       const through = clientOf(world.server, ada.browser);
       await through.ok(tokenRoutes.create, { body: { name: "Now", scopes: [] } });
-      world.server.clock.advance(RECENT_SIGN_IN_MS + 1000);
+      await elapse(world.server, RECENT_SIGN_IN_MS + 1000);
       const refused = await through.call(tokenRoutes.create, {
         body: { name: "Later", scopes: [], password: "correct horse" },
       });
@@ -185,7 +186,7 @@ describe("the sessions one person holds", () => {
     const other = await someone();
     const signedIn: TestClient[] = [];
     for (let i = 0; i < MAX_SESSIONS_PER_PERSON; i++) {
-      server.clock.advance(1000);
+      await elapse(server, 1000);
       const client = server.client();
       await client.ok(authRoutes.signIn, { body: { email, password: "a good password" } });
       signedIn.push(client);
