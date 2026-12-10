@@ -22,17 +22,15 @@ export function newTag(name: string): TemplateTag {
 /**
  * The tags for text whose tags are `names` (in the order they appear):
  * those of `previous` still named keep their settings; new ones start as
- * text values. The same tags, unchanged, give the same array.
+ * text values. The same tags, unchanged, give `previous` itself, so the
+ * page can tell nothing changed.
  */
-export function followText(
-  previous: readonly TemplateTag[],
-  names: readonly string[],
-): TemplateTag[] {
+export function followText(previous: TemplateTag[], names: readonly string[]): TemplateTag[] {
   const byName = new Map(previous.map((tag) => [tag.name, tag]));
   const next = names.map((name) => byName.get(name) ?? newTag(name));
   const same =
     next.length === previous.length && next.every((tag, index) => tag === previous[index]);
-  return same ? [...previous] : next;
+  return same ? previous : next;
 }
 
 /** "order_status" as a person reads it: "Order status". */

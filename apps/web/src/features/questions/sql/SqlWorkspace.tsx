@@ -88,7 +88,10 @@ export interface SqlWorkspaceProps {
   timeZone: string;
 }
 
-/** How long typing rests before the draft takes the text, in milliseconds. */
+/**
+ * How long typing rests before the draft takes the text, in milliseconds.
+ * The first change after a rest as long reaches the draft at once.
+ */
 const TEXT_REST_MS = 300;
 /** A pause in typing this long starts a new step of the page's Undo, in milliseconds. */
 const NEW_STEP_MS = 2000;
@@ -159,6 +162,12 @@ export function SqlWorkspace({
   }, []);
   useEffect(() => {
     if (text === query.text && tags === query.tags) return;
+    // The first change after a rest reaches the draft at once, so the page says it has changes
+    // (and lays itself out for them) while typing, not as a click lands on Run.
+    if (Date.now() - step.current.at >= TEXT_REST_MS) {
+      flush();
+      return;
+    }
     const timer = window.setTimeout(flush, TEXT_REST_MS);
     return () => window.clearTimeout(timer);
   }, [text, tags, query.text, query.tags, flush]);
@@ -187,13 +196,17 @@ export function SqlWorkspace({
   // -- Running --
   const live: NativeQuery = useMemo(() => ({ ...query, text, tags }), [query, text, tags]);
   const key = pageKey(text, tags, values);
+  // The saved question as saved, while the text as typed is still its text: typing it has not
+  // reached the draft yet when a click comes straight after it.
+  const asSaved =
+    savedRequest !== null && text === query.text && tags === query.tags ? savedRequest : null;
   const [ran, setRan] = useState<Ran | null>(null);
   // What the page asks now: the saved question as saved, the last run while nothing has
   // changed since (a selection's included), or the text as it stands.
   const request: RunRequest | null =
     ran !== null && ran.key === key
       ? ran.request
-      : (savedRequest ?? { kind: "query", query: live, parameters: valuesFor(live, values) });
+      : (asSaved ?? { kind: "query", query: live, parameters: valuesFor(live, values) });
   const canRun = text.trim() !== "";
   const run = (withValues: ParameterValues = values) => {
     if (!editable) return;
@@ -202,8 +215,8 @@ export function SqlWorkspace({
     if (chosen === null || chosen === undefined) {
       if (text.trim() === "") return;
       const next: RunRequest =
-        savedRequest && withValues === values
-          ? savedRequest
+        asSaved && withValues === values
+          ? asSaved
           : { kind: "query", query: live, parameters: valuesFor(live, withValues) };
       setRan({ key: pageKey(text, tags, withValues), request: next, from: 0 });
       runner.run(next);
@@ -234,7 +247,7 @@ export function SqlWorkspace({
     if (value === undefined) delete next[parameter.id];
     else next[parameter.id] = value;
     onValues(next);
-    if (!savedRequest && ran !== null) run(next);
+    if (!asSaved && ran !== null) run(next);
   };
 
   // -- An error, and the place it names --
@@ -372,7 +385,7 @@ export function SqlWorkspace({
       onChange={applyValue}
       onReset={() => {
         onValues({});
-        if (!savedRequest && ran !== null) run({});
+        if (!asSaved && ran !== null) run({});
       }}
       sourceFor={sourceFor}
       opened={opened}
@@ -382,7 +395,7 @@ export function SqlWorkspace({
   );
   // Before anything has run, one line; afterwards, the question page's answer.
   const answer =
-    snapshot.run === null && !snapshot.cancelled && !savedRequest ? (
+    snapshot.run === null && !snapshot.cancelled && !asSaved ? (
       <NotRun />
     ) : (
       <ResultArea

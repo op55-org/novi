@@ -450,6 +450,36 @@ describe("a saved SQL question", () => {
     });
   });
 
+  it("changes nothing until something is changed: no step to undo, no address", async () => {
+    const api = shop();
+    api.questions.set(ID, savedQuestion(ID, "Orders by status", byStatus()));
+    const tab = openQuestion(api, `/question/${ID}`);
+    await sqlEditor();
+    expect(await within(await answer()).findByText("120")).toBeDefined();
+    // Longer than typing takes to rest.
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(screen.getByRole("button", { name: "Undo" }).hasAttribute("disabled")).toBe(true);
+    expect((tab.router.state.location.search as { q?: string }).q).toBeUndefined();
+    expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+  });
+
+  it("runs the text typed, not the question as saved, when Run comes straight after typing", async () => {
+    const api = shop();
+    api.questions.set(ID, savedQuestion(ID, "Orders by status", byStatus()));
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    const view = await sqlEditor();
+    await waitFor(() => expect(api.runs).toHaveLength(1));
+    view.dispatch({ selection: EditorSelection.cursor(view.state.doc.length) });
+    type(view, " LIMIT 10");
+    await user.click(screen.getByRole("button", { name: "Run" }));
+    await waitFor(() => expect(api.runs).toHaveLength(2));
+    expect(lastRun(api)).toMatchObject({
+      questionId: null,
+      sql: { text: `${byStatus().text} LIMIT 10` },
+    });
+  });
+
   it("shows someone who may not write SQL its answer and controls, and its text only to read", async () => {
     const api = shop();
     api.datasource = {

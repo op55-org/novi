@@ -272,7 +272,11 @@ export default function CodeEditor({
             indentWithTab,
           ]),
           EditorView.domEventHandlers({
-            blur: () => {
+            blur: (event, editor) => {
+              // A completion still reading the catalog would open after focus left, over the
+              // page; CodeMirror closes only one already open.
+              const to = event.relatedTarget;
+              if (!(to instanceof Node && editor.dom.contains(to))) closeCompletion(editor);
               latest.current.onLeave?.();
               return false;
             },
