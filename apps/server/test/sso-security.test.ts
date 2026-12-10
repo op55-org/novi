@@ -834,7 +834,13 @@ describe("tokens for agents", () => {
       expect(await acts(world, token.secret)).toBe(false);
       await ann.signInAgain();
       expect(await acts(world, token.secret)).toBe(true);
-      // Signing out everywhere herself ends her sessions, not her tokens: she revokes those.
+      // Changing her password, or signing out everywhere herself, ends her sessions and not her
+      // tokens: she revokes those.
+      minute(world);
+      await ann.client.ok(meRoutes.changePassword, {
+        body: { currentPassword: "a good password", newPassword: "another good password" },
+      });
+      expect(await acts(world, token.secret)).toBe(true);
       minute(world);
       await ann.client.ok(authRoutes.signOutEverywhere, {});
       expect(await acts(world, token.secret)).toBe(true);
