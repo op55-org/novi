@@ -19,6 +19,7 @@ import type {
   SeriesInfo,
   StoredSettings,
   VisualizationImplementation,
+  VizContext,
 } from "../../contracts.ts";
 import { IssueList, keptRows, type Needed, rowsMeeting } from "../../issues.ts";
 import {
@@ -281,8 +282,6 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
         ...(size
           ? { size: size.name, radiusRange: [3, 22] as [number, number] }
           : { radius: stats.rowCount > 2000 ? 2 : 3.5 }),
-        // A small card keeps its room for the points: no key of sizes.
-        ...(size && isSmall(context) ? { legend: false } : {}),
         fillOpacity: size || stats.rowCount > 500 ? 0.65 : 0.85,
         ...(itemKey ? { itemKey } : {}),
         ...(names.length > 0 ? { tooltip: { fields: names.map((column) => column.name) } } : {}),
@@ -332,7 +331,7 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
       fields,
       marks,
       scales: { color: scale },
-      legend: legendOption(settings.legend, keys.length, context),
+      legend: smallKey(legendOption(settings.legend, keys.length, context), size, context),
       x: {
         show: settings.showXAxis,
         zero: false,
@@ -369,3 +368,16 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
     };
   },
 };
+
+/**
+ * A small card keeps its room for the points: its legend names the colors'
+ * groups and gives no key of bubble sizes.
+ */
+function smallKey(
+  legend: ReturnType<typeof legendOption>,
+  size: VizColumn | undefined,
+  context: Pick<VizContext, "width" | "height">,
+): ChartConfig["legend"] {
+  if (legend === false || size === undefined || !isSmall(context)) return legend;
+  return { ...legend, include: [{ mark: "points", channel: "series" }] };
+}

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import * as fixtures from "../../src/fixtures.ts";
 import { clickedValues, noticeTexts, type StoredSettings } from "../../src/index.ts";
 import { bar } from "../../src/visualizations/bar/definition.ts";
+import { specOf } from "../accounting.ts";
 import { describeVisualization, GONE } from "../conformance.ts";
 import { axisMap, beyond, readDrawing } from "../drawn.ts";
 import { draw, itemClick, render } from "../helpers.ts";
@@ -185,8 +186,7 @@ describe("several numbers split by a grouping", () => {
 
   it("stacks each number's values in a stack of its own, beside the other number's", async () => {
     const { drawing, read } = await chart({ stack: "stacked" });
-    const spec = drawing.options.marks[0];
-    expect(spec && "spec" in spec ? spec.spec.stack : undefined).toEqual({
+    expect(specOf(drawing.options.marks[0])?.stack).toEqual({
       offset: "zero",
       groupBy: "field",
     });

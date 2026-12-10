@@ -179,10 +179,10 @@ export function timeAxisFormat(
 }
 
 /**
- * Whether a drawing is for a small card. Below 360 by 220 pixels charts
- * keep their room for the data: no legend (tooltips and the description
- * still name the series), no axis titles, no names beside pie slices, and
- * no values written along lines.
+ * Whether a drawing is for a small card or a phone. Below 360 by 220
+ * pixels charts keep their room for the data: no axis titles, no names
+ * beside pie slices (a legend names them instead), and no values written
+ * along lines. A legend stays: a chart of several series always names them.
  */
 export function isSmall(context: Pick<VizContext, "width" | "height">): boolean {
   return context.width < 360 || context.height < 220;
@@ -227,13 +227,19 @@ export function nonNegative(stats: ResultStats, column: string): boolean {
 /** The format the rules give a column, for tiles that write values outside a chart. */
 export { formatOf };
 
-/** The legend for a placement: none for one series, and none on a small card. */
+/**
+ * The legend for a placement: none for one series. On a small card or a
+ * phone a legend beside the plot goes below it, where Herceg wraps its
+ * entries and shortens their names to the width, and the plot gives up the
+ * height they take: the names are kept before the room for the marks.
+ */
 export function legendOption(
   place: "top" | "bottom" | "right" | "none",
   count: number,
   context: Pick<VizContext, "width" | "height">,
 ): false | { place: { side: "top" | "bottom" | "right" } } {
-  if (place === "none" || count < 2 || isSmall(context)) return false;
+  if (place === "none" || count < 2) return false;
+  if (isSmall(context)) return { place: { side: place === "top" ? "top" : "bottom" } };
   if (place === "right") return { place: { side: "right" } };
   if (place === "bottom") return { place: { side: "bottom" } };
   return { place: { side: "top" } };

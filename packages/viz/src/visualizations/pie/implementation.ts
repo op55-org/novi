@@ -297,7 +297,14 @@ export const implementation: VisualizationImplementation<PieSettings> = {
       ...baseOptions(input, settings),
       fields,
       scales: { color: scale },
-      legend: legendOption(settings.legend, keys.length, context),
+      // Where there is no room for names beside the slices, a legend names them.
+      legend: legendOption(
+        settings.legend === "none" && settings.labels && isSmall(context)
+          ? "bottom"
+          : settings.legend,
+        keys.length,
+        context,
+      ),
       marks,
     };
     return {
