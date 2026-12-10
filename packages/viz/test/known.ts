@@ -97,6 +97,15 @@ export const KNOWN: readonly KnownFault[] = [
     example: { type: "pie", result: () => fixtures.ordersByStatus(), settings: {}, every: true },
   },
   {
+    name: "a scatter's point stands for its row when clicked",
+    reason:
+      "A scatter declares only its groupings of names as what its points stand for, and every axis as a measure: over a result with no grouping of names (bins of totals, a month and a size) a click on a point names nothing, and where an axis holds a grouping (a latitude) it names no measure. What a point stands for is the charts'.",
+    visualizations: ["scatter"],
+    fault:
+      /^\d+ clicks on points stand for (nothing|other rows than they are drawn from \(.*: it does not name the \S+ it shows\))$/,
+    example: { type: "scatter", result: () => fixtures.ordersByTotalBins(), settings: {} },
+  },
+  {
     name: "a combo writes its values when Show values is on",
     reason:
       "Combo offers Show values and draws the same with it on or off: its bars and lines are drawn without labels whatever is set. Writing them is the charts'.",

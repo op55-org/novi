@@ -43,15 +43,18 @@ const CHANNELS = [
 
 /** A value as a key: digits for a number, the text, `true` or `false`, or none. */
 type Key = string;
-const NONE = "\u0000none";
+/** The key of no value. */
+export const NONE = "\u0000none";
 
-function resultKey(value: string | number | boolean | null): Key {
+/** A result's value as a key. */
+export function resultKey(value: string | number | boolean | null): Key {
   if (value === null) return NONE;
   if (typeof value === "number") return Number.isNaN(value) ? NONE : String(value);
   return String(value);
 }
 
-function tableKey(table: HercegTable, field: string, row: number): Key {
+/** A table's value at a row as a key, as `resultKey` writes the result's. */
+export function tableKey(table: HercegTable, field: string, row: number): Key {
   if (table.kind(field) === "category") {
     const { codes, dictionary } = table.categories(field);
     const label = dictionary[codes[row] ?? -1];
@@ -62,7 +65,7 @@ function tableKey(table: HercegTable, field: string, row: number): Key {
 }
 
 /** The fields a mark's spec reads, as channels name them: one, a list, or `{ field }`. */
-function channelFields(spec: Spec): string[] {
+export function channelFields(spec: Spec): string[] {
   const out = new Set<string>();
   for (const channel of CHANNELS) {
     const value = spec[channel];

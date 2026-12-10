@@ -17,6 +17,7 @@ import {
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
 import { fieldOf, fieldsOf, type Spec, specOf } from "./accounting.ts";
 import { cellFaults } from "./cells.ts";
+import { chartClickFaults, gridClickFaults, pivotClickFaults, tileClickFaults } from "./clicks.ts";
 import {
   type AxisSide,
   axisMap,
@@ -273,11 +274,11 @@ export function drawingFaults(
     case "chart":
       return chartFaults(drawing, result, stored, orderOf(resolved));
     case "tile":
-      return tileFaults(drawing, result);
+      return [...tileFaults(drawing, result), ...tileClickFaults(drawing, result)];
     case "grid":
-      return gridFaults(drawing, result);
+      return [...gridFaults(drawing, result), ...gridClickFaults(drawing, result)];
     case "pivot":
-      return pivotFaults(drawing, result);
+      return [...pivotFaults(drawing, result), ...pivotClickFaults(drawing, result)];
     case "element":
       return [];
   }
@@ -337,6 +338,7 @@ function chartFaults(
   faults.push(...categoryFaults(read, marks, result, naming, order));
   faults.push(...markTextFaults(read, marks, result, naming, stored));
   faults.push(...tooltipFaults(drawing, marks, result, naming, SIZE, titles));
+  faults.push(...chartClickFaults(drawing, marks, result));
   for (const issue of drawing.issues ?? []) {
     if (!read.description.includes(issue.message)) {
       faults.push(`its text alternative does not say "${issue.message}"`);
