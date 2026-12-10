@@ -504,6 +504,12 @@ describe("a sync that stops", () => {
     await expect(pass()).rejects.toThrow("The feed broke.");
     expect(published).toBe(before);
     expect(await query("SELECT count(*) FROM people")).toEqual([[3n]]);
+    // What SQL can read of the server's settings names nothing of its user's home.
+    expect(
+      await query(
+        "SELECT current_setting('home_directory'), current_setting('secret_directory'), current_setting('allow_persistent_secrets')",
+      ),
+    ).toEqual([["/nonexistent", "/nonexistent/secrets", false]]);
   });
 });
 
@@ -539,5 +545,11 @@ describe("questions on a copy", () => {
       expect([text, outcome]).toEqual([text, "invalid-query"]);
     }
     expect(await query("SELECT count(*) FROM people")).toEqual([[3n]]);
+    // What SQL can read of the server's settings names nothing of its user's home.
+    expect(
+      await query(
+        "SELECT current_setting('home_directory'), current_setting('secret_directory'), current_setting('allow_persistent_secrets')",
+      ),
+    ).toEqual([["/nonexistent", "/nonexistent/secrets", false]]);
   });
 });

@@ -641,7 +641,8 @@ async function syncHeld(
   const marks = copy.marks();
   const declaration = { ...(await copy.finish()), release: RELEASE };
   const generation = row.generation + 1;
-  const file = `copy-${generation}-${token()}.duckdb`;
+  // A name that says nothing: SQL on the copy can read its file's path (docs/architecture.md).
+  const file = `copy-${token()}.duckdb`;
   const from = join(folder, ours.file);
   const to = join(folder, file);
   let bytes = 0;

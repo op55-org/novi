@@ -1252,8 +1252,32 @@ folder of the data directory and under directories the operator lists
 (`NOVI_FILE_ROOTS`), resolved through symlinks, and never the rest of
 Novi's own data directory. SQLite is opened read-only with extensions off.
 DuckDB is opened read-only with external access disabled except for the
-source's own data files, extension installation and loading off, and its
-configuration locked; only `SELECT` statements run.
+source's own data files, extension installation and loading off, its
+home and secret directories set to a path that names nothing
+(`/nonexistent`), secrets never stored in a file, and its configuration
+locked; only `SELECT` statements run.
+
+**What SQL on a DuckDB source can still read.** DuckDB has no switch to
+turn off a function, and checking the statement's plan does not catch
+what it folds to a constant (`current_setting`), so someone with native
+SQL on a DuckDB source or a synced source's copy can read, besides its
+data:
+
+| What | Through |
+| --- | --- |
+| The full path of the source's database and data files, and of their `.wal` files | `duckdb_databases()`, `duckdb_settings()` (`allowed_paths`), `current_setting` |
+| The folder a source spills to, where the operator turned spilling on | `duckdb_settings()` (`temp_directory`) |
+| The platform, DuckDB's version, the memory limit, the thread count, and the database's size and storage blocks | `pragma_platform()`, `version()`, `pragma_database_size()`, `pragma_metadata_info()`, `duckdb_settings()` |
+| The functions, keywords, and types DuckDB has | `duckdb_functions()`, `sql_auto_complete()`, and the like |
+
+None of it is a secret, a file's contents, or another source's data:
+`query()` and `query_table()` run text made at run time, but within the
+same source and the same limits. A synced source's copy is a file named
+by a random token (`copy-<token>.duckdb`) in a folder named by the data
+source's id under the sync folder (`NOVI_SYNC_DIR`), so its path says
+where the operator keeps the sync folder and nothing more. Native SQL is
+for people who may read the whole source; the operator chooses the sync
+folder's path knowing that it shows.
 
 **Hosts.** Connections, tests, sync, and provider discovery refuse
 link-local and cloud metadata addresses, checked on the resolved address.

@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { DuckDBInstance, DuckDBVarCharVector } from "@duckdb/node-api";
 import { valueAt } from "@novi/core";
@@ -290,6 +290,22 @@ describe("DuckDB data files and lockdown", { timeout: 30_000 }, () => {
       "SELECT current_setting('enable_external_access') AS external, current_setting('lock_configuration') AS locked, current_setting('autoload_known_extensions') AS autoload",
     );
     expect(result.columns.map((column) => valueAt(column.data, 0))).toEqual([false, true, false]);
+  });
+
+  it("names nothing of the server user's home in its settings, and keeps no secret in a file", async () => {
+    const result = await run(
+      "SELECT current_setting('home_directory') AS home, current_setting('secret_directory') AS secrets, current_setting('allow_persistent_secrets') AS persistent",
+    );
+    expect(result.columns.map((column) => valueAt(column.data, 0))).toEqual([
+      "/nonexistent",
+      "/nonexistent/secrets",
+      false,
+    ]);
+    const home = homedir().replaceAll("'", "''");
+    const naming = await run(
+      `SELECT count(*) AS n FROM duckdb_settings() WHERE position('${home}' IN value) > 0`,
+    );
+    expect(naming.columns[0]?.data).toEqual([0]);
   });
 
   it("refuses a data file named like a table in the database", async () => {

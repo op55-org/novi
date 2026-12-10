@@ -47,6 +47,14 @@ import { chunkRows, duckdbColumnType } from "./types.ts";
 /** Tables per page of `introspect`. */
 const PAGE_SIZE = 100;
 
+/**
+ * DuckDB's home directory (what `~` stands for) and the folder of its
+ * stored secrets, which it would otherwise take from the server user's
+ * home: a path that names nothing, since external access is off and no
+ * secret is stored.
+ */
+const NO_HOME = "/nonexistent";
+
 /** The connection form. What its settings mean is in "Connecting data sources" in docs/running.md. */
 const form: FormSpec = {
   sections: [
@@ -369,6 +377,11 @@ class DuckdbSource implements Connection {
         temp_directory: spill ?? "",
         ...(spill === null ? {} : { max_temp_directory_size: `${settings.spillLimitGb}GB` }),
         memory_limit: `${settings.memoryLimitMb}MB`,
+        // Settings anyone with SQL can read (`current_setting`): none names the server's home,
+        // and no secret is ever kept in a file.
+        home_directory: NO_HOME,
+        secret_directory: `${NO_HOME}/secrets`,
+        allow_persistent_secrets: "false",
       });
     } catch (error) {
       throw openError(error);
