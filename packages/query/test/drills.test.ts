@@ -208,6 +208,37 @@ describe("drills", () => {
     }
   });
 
+  it("narrow the question's own range to a clicked bucket written as a range, and keep it beside one written as the bucket", () => {
+    const winter = call("time-range", [
+      col("created_at"),
+      lit("1969-12-01T00:00:00.000Z", "datetime"),
+      lit("1970-02-01T00:00:00.000Z", "datetime"),
+    ]);
+    const days = ordersQuery({
+      filters: [winter],
+      breakouts: [{ name: "day", expr: call("time-bucket", [col("created_at")], { unit: "day" }) }],
+      aggregations: [{ name: "count", expr: call("count", []) }],
+    });
+    const behind = (from: string, to: string) =>
+      drills(days, [{ column: "day", from: Date.parse(from), to: Date.parse(to) }], metadata, {
+        timeZone: "Europe/Berlin",
+      }).find((drill) => drill.kind === "underlying")?.query?.stages[0]?.filters;
+    // Inside the span every engine reads in a zone: the day's range, in the wider one's place.
+    expect(behind("1970-01-01T23:00:00Z", "1970-01-02T23:00:00Z")).toEqual([
+      call("time-range", [
+        col("created_at"),
+        lit("1970-01-01T23:00:00.000Z", "datetime"),
+        lit("1970-01-02T23:00:00.000Z", "datetime"),
+      ]),
+    ]);
+    // Reaching before it, the day is compared itself: not a range, so the question's range stays.
+    const day = call("time-bucket", [col("created_at")], { unit: "day" });
+    expect(behind("1969-12-31T23:00:00Z", "1970-01-01T23:00:00Z")).toEqual([
+      winter,
+      call("=", [day, lit("1969-12-31T23:00:00.000Z", "datetime")]),
+    ]);
+  });
+
   it("filter a clicked bin by its range where that range is exactly its numbers, and by itself where not", () => {
     const behind = (query: StructuredQuery, from: number | string) =>
       drills(query, [{ column: "b", from, to: 0 }], metadata).find(
