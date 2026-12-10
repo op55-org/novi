@@ -309,6 +309,11 @@ describe("a pass that reads for a while", () => {
     service.hold = new Promise<void>((resolve) => setTimeout(resolve, 3_500));
     expect(await pass(id)).toBe("published");
     expect(await total(id)).toBe(40);
+    // Its log line says how many rows it wrote, in a field the log's redaction leaves be.
+    const published = server.logs.lines.filter(
+      (line) => line.msg === "Published a synced source's copy." && line.datasourceId === id,
+    );
+    expect(published.at(-1)).toMatchObject({ rowCount: 1 });
   });
 });
 
