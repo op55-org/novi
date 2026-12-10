@@ -65,6 +65,11 @@ export interface FakeState {
   databases?: Record<string, FakeTable[]>;
   /** Called before each page of a listing is given, with the page's number from 0: a listing can be made to wait. */
   beforePage?: (page: number) => void | Promise<void>;
+  /**
+   * When set, the database cannot be reached: testing, listing, and running
+   * fail with this, as a driver says where it could not connect.
+   */
+  unreachable?: string;
   /** Whether the driver can begin a listing after a table (`resumesListing`); true unless set false. */
   resumes?: boolean;
   /** Where each listing was asked to begin (`after`), newest last. */
@@ -110,6 +115,9 @@ export function createFakeDriver(state: FakeState, id = "fake"): Driver {
       state.connects.push({ config, context });
       return {
         async test() {
+          if (state.unreachable !== undefined) {
+            throw new NoviError("datasource-unavailable", state.unreachable);
+          }
           if (config.password !== state.password) {
             throw new NoviError(
               "datasource-unavailable",
@@ -119,6 +127,9 @@ export function createFakeDriver(state: FakeState, id = "fake"): Driver {
           return { version: "Fake 1.0" };
         },
         async *introspect(options = {}) {
+          if (state.unreachable !== undefined) {
+            throw new NoviError("datasource-unavailable", state.unreachable);
+          }
           state.listings.push(options.schemas);
           state.starts.push(options.after);
           if (
@@ -185,6 +196,9 @@ export function createFakeDriver(state: FakeState, id = "fake"): Driver {
           }
         },
         async run() {
+          if (state.unreachable !== undefined) {
+            throw new NoviError("datasource-unavailable", state.unreachable);
+          }
           throw new NoviError("unsupported", "The fake driver does not run queries.");
         },
         async close() {

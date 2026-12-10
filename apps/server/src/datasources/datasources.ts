@@ -67,13 +67,19 @@ async function loadSource(services: Pick<Services, "db">, id: string): Promise<S
   return row;
 }
 
-function syncState(row: SourceRow): SyncState {
+/**
+ * Where a source's sync stands, for someone who administers it, or not.
+ * Why a sync failed is in its driver's words, which say where the source
+ * is (a host and port, a file); how far it got names its tables. Those are
+ * for administrators: anyone else gets the state alone.
+ */
+function syncState(row: SourceRow, administers: boolean): SyncState {
   return {
     status: row.syncStatus,
     startedAt: row.syncStartedAt?.toISOString() ?? null,
     lastSyncedAt: row.lastSyncedAt?.toISOString() ?? null,
-    lastError: row.lastSyncError,
-    progress: row.syncProgress,
+    lastError: administers ? row.lastSyncError : null,
+    progress: administers ? row.syncProgress : null,
   };
 }
 
@@ -113,7 +119,7 @@ async function summarize(
       canQuery: checker.isAdmin || grants.some((grant) => grant.level === "query"),
       canWriteNative: source.native,
     },
-    sync: syncState(row),
+    sync: syncState(row, checker.isAdmin),
     capabilities: driver?.capabilities ?? null,
     ...(engine?.dialect
       ? { functions: [...services.pipeline.supported(engine.dialect)].sort() }

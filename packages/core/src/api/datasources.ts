@@ -105,10 +105,14 @@ export const syncStateSchema = z.strictObject({
   lastSyncedAt: instantSchema.nullable(),
   /**
    * What went wrong the last time, or why an incomplete sync stopped,
-   * written for an administrator.
+   * written for an administrator; null for anyone else (a driver's words
+   * say where the source is).
    */
   lastError: z.string().nullable(),
-  /** While a sync has not read every table: what it has read. Null otherwise. */
+  /**
+   * While a sync has not read every table: what it has read. Null otherwise,
+   * and for anyone but an administrator (it names tables).
+   */
   progress: syncProgressSchema.nullable(),
 });
 export type SyncState = z.infer<typeof syncStateSchema>;

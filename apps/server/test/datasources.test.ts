@@ -4,6 +4,7 @@ import {
   metadataRoutes,
   NoviError,
   permissionRoutes,
+  runRoutes,
   type TableMetadata,
 } from "@novi/core";
 import { eq } from "drizzle-orm";
@@ -11,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { dataSources } from "../src/db/schema.ts";
 import type { FakeTable } from "./support/fake-driver.ts";
 import { openGatedDatabase } from "./support/gate.ts";
+import { runError } from "./support/sample-world.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
 
 const PASSWORD = "s3cr3t-pässword";
@@ -745,5 +747,87 @@ describe("secrets", () => {
   it("never appear in a response or a log line", () => {
     expect(JSON.stringify(answers)).not.toContain(PASSWORD);
     expect(JSON.stringify(server.logs.lines)).not.toContain(PASSWORD);
+  });
+});
+
+describe("what a source that cannot be reached says, and to whom", () => {
+  const WHERE = "Nothing accepted the connection at db.internal:5432. Check the host and port.";
+
+  it("tells where it is, and what its driver said, only to those who administer it", async () => {
+    const own = await createTestServer();
+    try {
+      own.fake.password = "pw";
+      own.fake.tables = [ORDERS];
+      const owner = await own.setupAdmin();
+      const person = await own.addUser(owner, { email: "pat@example.com", name: "Pat" });
+      const source = await owner.ok(datasourceRoutes.create, {
+        body: {
+          name: "Warehouse",
+          engine: "fake",
+          settings: { host: "db.internal", database: "finance", password: "pw" },
+          access: "query",
+        },
+      });
+      await own.services.jobs.runDue();
+      own.fake.unreachable = WHERE;
+      await owner.ok(datasourceRoutes.sync, { params: { id: source.id } });
+      await own.services.jobs.runDue();
+      const query = {
+        type: "structured" as const,
+        version: 1 as const,
+        datasourceId: source.id,
+        source: { type: "table" as const, schema: "public", table: "orders" },
+        stages: [{}],
+      };
+
+      const listed = async (client: TestClient) =>
+        (await client.ok(datasourceRoutes.list, {})).datasources.find(
+          (each) => each.id === source.id,
+        )?.sync;
+      const ran = async (client: TestClient) =>
+        (await runError(client, runRoutes.adHoc, { body: { query } })).message;
+      // Who asks, what they ask, what they receive.
+      const table: [string, () => Promise<unknown>, unknown][] = [
+        [
+          "an administrator lists the sources",
+          () => listed(owner),
+          expect.objectContaining({ status: "failed", lastError: WHERE }),
+        ],
+        [
+          "a person who may query it lists the sources",
+          () => listed(person),
+          {
+            status: "failed",
+            startedAt: expect.any(String),
+            lastSyncedAt: expect.any(String),
+            lastError: null,
+            progress: null,
+          },
+        ],
+        [
+          "the person reads the source",
+          async () =>
+            (await person.call(datasourceRoutes.get, { params: { id: source.id } })).status,
+          403,
+        ],
+        [
+          "the person tests its connection",
+          async () =>
+            (await person.call(datasourceRoutes.testSaved, { params: { id: source.id } })).status,
+          403,
+        ],
+        ["an administrator runs a question on it", () => ran(owner), WHERE],
+        [
+          "the person runs a question on it",
+          () => ran(person),
+          "Novi could not reach this data source. Ask an administrator to check its connection.",
+        ],
+      ];
+      for (const [who, ask, receives] of table) {
+        expect({ who, received: await ask() }).toEqual({ who, received: receives });
+      }
+    } finally {
+      await own.stop();
+    }
   });
 });
