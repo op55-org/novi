@@ -316,8 +316,7 @@ export const NOTICES: readonly NoticeCase[] = [
     settings: { seriesSettings: { count: { display: "bar" } } },
   },
   {
-    source:
-      "Bars on both axes would cover each other along numbers; {column} is drawn as a line.",
+    source: "Bars on both axes would cover each other along numbers; {column} is drawn as a line.",
     where: "beside",
     type: "combo",
     // Counts by a year that is a number, with averages five times larger.

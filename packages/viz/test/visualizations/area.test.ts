@@ -246,7 +246,12 @@ describe("a stack of values of both signs", () => {
 
 describe("an area's period alone between periods with no rows", () => {
   const MONTH = { name: "month", baseType: "datetime", unit: "month" } as const;
-  const COUNT = { name: "count", baseType: "integer", kind: "aggregation", additive: true } as const;
+  const COUNT = {
+    name: "count",
+    baseType: "integer",
+    kind: "aggregation",
+    additive: true,
+  } as const;
   const months = fixtures.periods({ year: 2026, month: 1 }, 5, "month");
   const result = () =>
     fixtures.makeResult(

@@ -1,5 +1,10 @@
 import { type ChartConfig, candlestick } from "herceg";
-import { baseOptions, requireColumn, timeAxisFormat, valueAxisFormat } from "../../charts/common.ts";
+import {
+  baseOptions,
+  requireColumn,
+  timeAxisFormat,
+  valueAxisFormat,
+} from "../../charts/common.ts";
 import { isDimension, isNumber, isTemporal } from "../../columns.ts";
 import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
 import { IssueList, keptRows, rowsMeeting } from "../../issues.ts";

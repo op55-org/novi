@@ -1,6 +1,6 @@
+import { describe, expect, it } from "vitest";
 import * as fixtures from "../../src/fixtures.ts";
 import { sankey } from "../../src/visualizations/sankey/definition.ts";
-import { describe, expect, it } from "vitest";
 import { describeVisualization, GONE } from "../conformance.ts";
 import { readDrawing } from "../drawn.ts";
 import { draw, render } from "../helpers.ts";
@@ -49,6 +49,10 @@ describe("a Sankey diagram's nodes", () => {
     });
     const svg = render(drawn.drawing, result);
     expect(svg.toLowerCase()).toContain("#7a3fb2");
-    expect(readDrawing(svg).labels.map((label) => label.text).join(" ")).toContain("Store");
+    expect(
+      readDrawing(svg)
+        .labels.map((label) => label.text)
+        .join(" "),
+    ).toContain("Store");
   });
 });

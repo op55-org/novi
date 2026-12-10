@@ -86,7 +86,11 @@ export function hierarchyPanel(kind: HierarchyKind): SettingsPanel {
             key: "value",
             label: "Sized by",
             // A funnel compares its steps and adds none up; a tree's groups are sums.
-            accepts: { role: "measure", families: ["number"], ...(kind === "funnel" ? {} : { additive: true }) },
+            accepts: {
+              role: "measure",
+              families: ["number"],
+              ...(kind === "funnel" ? {} : { additive: true }),
+            },
             min: 1,
             max: 1,
           },
@@ -141,8 +145,10 @@ export function resolveHierarchy(
   // measure, those that add up first.
   const value =
     kind === "funnel"
-      ? reader.column("value", isStepMeasure, () =>
-          defaultMeasure(columns) ?? columns.find(isStepMeasure)?.name ?? null,
+      ? reader.column(
+          "value",
+          isStepMeasure,
+          () => defaultMeasure(columns) ?? columns.find(isStepMeasure)?.name ?? null,
         )
       : reader.column("value", isPartMeasure, () => defaultMeasure(columns));
   return {
