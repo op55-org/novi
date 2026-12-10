@@ -1233,12 +1233,14 @@ Nothing outside its files names it.
 
 | File | Holds |
 | --- | --- |
-| `packages/connectors/src/synced/kinds/<id>/` | The kind (`kind.ts`: id, display name, form, limits, `scope`, `connect`) and what reads the service, in as many files as it needs. Azure DevOps Boards has `odata.ts` (signing in, paging, refusals), `model.ts` (its tables), and `pulls.ts` (how each is read). |
+| `packages/connectors/src/synced/kinds/<id>/` | The kind (`kind.ts`: id, display name, form, limits, `scope`, `connect`) and what reads the service, in as many files as it needs. Azure DevOps Boards has `odata.ts` (signing in, paging, refusals), `model.ts` (its tables), and `pulls.ts` (how each is read); Amazon DynamoDB has `aws.ts` (the SDK over `context.fetch`, credentials, refusals), `scan.ts` (a parallel scan under a read ceiling), and `items.ts` (items to rows and typed columns). |
 | `packages/connectors/src/synced/kinds/<id>/index.ts` | Its export. |
 | `packages/connectors/src/index.ts` | One export. |
 | `apps/server/src/engines.ts` | One entry in `builtinSyncedKinds()`. |
 | `packages/connectors/test/<id>.test.ts` | The kind against a stand-in for its service: a local HTTP server on port 0 serving the documented shapes. |
 | `packages/connectors/test/<id>.live.test.ts` | The same against the real service, skipped without its `NOVI_TEST_<ID>_*` variables. |
+| `packages/connectors/test/support/<id>-serve.ts` | The stand-in served on its own, for a walkthrough: it prints the `export` lines the server needs (`NOVI_SYNC_LOOPBACK_HTTP`), then `ready`. |
+| `apps/web/scripts/walkthroughs/<id>-source.steps` | A walkthrough that adds the source against that stand-in, syncs, and asks a question; one line in `scripts/walkthroughs.mjs`. |
 | `apps/web/test/admin/engines.json` | Written by `pnpm fixtures`. |
 | `docs/running.md` | A section for administrators (see [What to document](#what-to-document-1)). |
 
@@ -1261,16 +1263,23 @@ kind keeps. In short:
   redirects, bounded bodies, and the service's requests to wait. A kind
   built on a service's SDK gives the SDK a request handler that sends
   through `context.fetch` (the AWS SDK for JavaScript v3 takes one as
-  `requestHandler`); nothing else of a kind opens a connection. A wait
+  `requestHandler`); nothing else of a kind opens a connection. A
+  service that says "wait" in an answer's body rather than its status
+  (DynamoDB's `400 ThrottlingException`) says how to read it with the
+  request's `waitFor`, and the fetch waits as for a `429`. A wait
   learned another way is reported by throwing `throttled(seconds,
-  message)`.
+  message)`. `context.serverCredentials` says whether the operator lets
+  a source sign in as the server (`NOVI_SYNC_SERVER_CREDENTIALS`).
 - `connection.test(signal)`: signs in and says what it reached; failures
   are `NoviError`s of code `datasource-unavailable` saying what to check.
 - `connection.tables(signal)`: the tables as the service has them now.
   Names are lower case words joined by `_`; keys are declared; relations
   name the table and key they refer to (`owner: true` when the row goes
   with the one it refers to); a column may be a `lookup` the store fills
-  from a related table. `openColumns` for items of several shapes.
+  from a related table. `openColumns` for items of several shapes: a
+  full read keeps the columns it found holding a value. `splitBy` keeps
+  a table of several kinds of row as one table of the copy per value of
+  a column, made by the store when a full read ends.
 - `connection.pull(table, request)`: what its rows replace, and batches.
   Each batch carries `resume`, written with its rows: given it back, the
   pull goes on from there with the same `replaces`. The pull ends with a
@@ -1296,7 +1305,7 @@ and a test holds it (`packages/connectors/test/synced-contract.test.ts`,
 | Rule | Where | What a kind must do |
 | --- | --- | --- |
 | The network only through `context.fetch` | Every kind's tests run with TCP connections refused outside it (`test/support/no-network.ts`: `closeNetwork()` in the file, `throughFetch(context)` around the fetch the kind is given) | Nothing else; an SDK gets a request handler over `context.fetch` |
-| Credentials from the form only | The kind's own code; its tests give every credential in the form | Never fall back to the server's environment, its instance role, or an SDK's default credential chain because a field was left empty; using the server's role is a choice the form names |
+| Credentials from the form only | The kind's own code; its tests give every credential in the form, and one has the server's own credentials in the environment and an empty form refused | Never fall back to the server's environment, its instance role, or an SDK's default credential chain because a field was left empty; using the server's role is a choice the form names, refused unless `context.serverCredentials` |
 | The scope follows the form | `checkScope`, run by `syncedDriver` and the registry: a kind whose scope does not change with a control that is not a secret (tried where the form shows it), and is not named in `unscoped`, or that changes with a secret, is refused when registered | Put every setting that changes what is read in `scope` |
 | Batches, tables, and places bounded | The store (`MAX_BATCH_VALUES` given, `MAX_BATCH_CELLS`, `MAX_BATCH_BYTES`, `MAX_COLUMNS`, `MAX_PARTS`, `checkPlace`), naming the table | Ask the service for pages of a size of its own, and treat an answer with more as the service's failure |
 | Columns never narrow | The store widens a column a batch gives with another type to one that holds both (`widerType`), and keeps it wider when a pull that went on from a `resume` gives it narrower | Give each value in the form of the type the batch gives, or as text |
@@ -1359,23 +1368,38 @@ table, and resumes from the page `request.resume` names.
 
 ### How DynamoDB fits
 
-A DynamoDB kind would declare each table it reads with its key (the
-partition key, and the sort key if there is one) and `openColumns: true`,
-since items of one table have different attributes. A pull is a full read
-(`{ kind: "table" }`): a parallel `Scan` paged by `LastEvaluatedKey`,
-which is the `resume`; a batch names columns it finds that the table
-does not have yet (`columns`), and widens one whose values outgrow its
-type. A table larger than a scan can read in a pass is read over several
-passes, from the `resume` of the last page written. For tables with
-point-in-time recovery, an export to S3 could replace the scan, with the
-export's id as the `resume`. Throttling (`ProvisionedThroughputExceeded`)
-is reported with `throttled`. The AWS SDK's client is given a request
-handler that sends through `context.fetch`, and credentials from the form
-(an access key and its secret, or a role to assume named there), never
-the SDK's default chain, which would read the server's own role from
-its instance metadata. Item attributes become columns under the store's
-names, and a table of more attributes than a copy keeps (2,000) fails in
-words naming it.
+Amazon DynamoDB is the second kind, and shows what a service without a
+change feed needs:
+
+- **Tables.** Each table is declared with its partition and sort keys
+  and `openColumns`, with no other columns: they are found from the
+  items, a batch at a time (`columns`), and a full read keeps those it
+  found holding a value. A batch gives each attribute in the type its
+  values share; values of another kind in a later batch widen it.
+- **A full read each time.** A pull is `{ kind: "table" }`: a parallel
+  `Scan` of up to 8 segments, one request in flight for each, under a
+  ceiling of read units a second that the pages' consumed capacity is
+  paid against. The `resume` is each segment's `LastEvaluatedKey`, so a
+  table larger than a pass reads goes on in the next.
+- **Several kinds of item in one table.** `splitBy` names the attribute
+  that tells them apart; the store makes the parts when the read ends,
+  so the kind reads the table once.
+- **The SDK.** The AWS SDK's clients get a request handler over
+  `context.fetch`, and every setting they would read from the
+  environment is given: the endpoint, one attempt (the fetch waits),
+  and a credential provider that refuses. Credentials are the form's
+  access key, or the server's own through the SDK's chain when the form
+  chooses it and the operator allows it; a role named in the form is
+  assumed through STS, by the same fetch.
+- **Throttling.** DynamoDB says "wait" in a `400` answer's body, so the
+  scan's requests carry a `waitFor` that reads it.
+
+An export to S3 would replace the scan for a table too large to read
+whole at each sync: it needs point-in-time recovery on the table,
+`dynamodb:ExportTableToPointInTime` and the S3 bucket's read and write
+for the account, a pull that starts an export and resumes on its id
+across passes, and a reader of the export's gzipped DynamoDB JSON from
+S3, through the same fetch.
 
 ### Tests
 

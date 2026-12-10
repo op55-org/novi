@@ -1393,7 +1393,7 @@ group, give Novi a view without them.
 
 Some services hold data people want to chart but cannot answer Novi's
 questions: no joins, few functions, and an allowance of requests that
-every dashboard view would spend (Azure DevOps Boards; later DynamoDB).
+every dashboard view would spend (Azure DevOps Boards, Amazon DynamoDB).
 Novi copies such a service into a DuckDB file of the source's own and
 asks its questions there.
 
@@ -1488,7 +1488,10 @@ asks its questions there.
   of at most 1,000 items, counts a page's items before reading it, and
   reads its metadata with a scanner whose work is linear in the
   document's length (`synced/xml.ts`), refusing a document type
-  declaration.
+  declaration. Amazon DynamoDB asks for pages of at most 5,000 items,
+  refuses one of more than it asked for or of more than 16 MB, has at
+  most one request in flight for each of at most 8 segments of a scan,
+  and reads at most 500 tables.
 - **Columns change as the service's do.** A column a table newly declares
   (a custom field) or declares with another type makes that table read in
   full again; one it no longer declares is dropped. The metadata sync

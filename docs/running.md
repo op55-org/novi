@@ -889,6 +889,170 @@ temporary folder, syncs again to read only the changes, checks what it
 copied, and prints how long each took, how many requests it sent, and
 the copy's size. It changes nothing in the organization.
 
+### Amazon DynamoDB
+
+Experimental: built against AWS's documentation and a stand-in that
+checks each request's signature, not yet against the real service
+([Trying it against a table](#trying-it-against-a-table)).
+
+Novi copies DynamoDB tables into a store of its own and asks questions
+there, so no dashboard spends the tables' read capacity. It is a
+[synced source](architecture.md#synced-sources): the copy is as old as
+its last sync, and every answer says so.
+
+| Setting | Default | Means |
+| --- | --- | --- |
+| Region | | The tables' region: `eu-west-1`. |
+| Sign in with | Access key | Or this server's AWS role, when the operator allows it (below). |
+| Access key ID, Secret access key | | An IAM user's, with the policy below and nothing more. |
+| Role to assume | | Optional: a role (`arn:aws:iam::123456789012:role/novi-reader`) that Novi assumes, through STS, with the key or the server's role. |
+| External ID | | The one the role's trust policy asks for, if any. |
+| Tables | Every table in the region | Or chosen tables, one per line, as DynamoDB names them. At most 500. |
+| Split tables | | A table and the attribute that tells its kinds of item apart, one per line: `AppData: type` (below). |
+| Read units a second (advanced) | Automatic | The most a sync reads each second: a fifth of a provisioned table's read capacity, at most 100; 100 for an on-demand table. At most 40,000. |
+| Endpoint (advanced) | The region's | Only for a VPC endpoint, or DynamoDB Local. It is held to the same host rules as any other. |
+| Sync (advanced) | Every hour | At most every 15 minutes. |
+| Largest copy (GB) (advanced) | 20 | A sync whose copy would grow past it stops, saying so; the copy before is kept. |
+
+**The account.** Novi lists tables, describes them, and scans them, and
+nothing else. Give the IAM user (or the role) this policy, with your
+region and account:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["dynamodb:DescribeTable", "dynamodb:Scan"],
+      "Resource": "arn:aws:dynamodb:eu-west-1:123456789012:table/*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "dynamodb:ListTables",
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+Name chosen tables in place of `table/*` to keep it to them;
+`ListTables` is needed only to read every table. To assume a role, the
+user needs `sts:AssumeRole` on it, and the role's trust policy must
+name the user. Novi keeps the role's credentials for an hour, asking
+again five minutes before they expire.
+
+**The server's own role.** With `NOVI_SYNC_SERVER_CREDENTIALS=true`
+([Who may reach what](#who-may-reach-what)), a source may sign in as the
+server: with the role it runs under or the credentials in its
+environment, as the AWS SDK finds them. Whoever may add a data source
+can then read whatever that role can read, so leave it off unless the
+role may read only what everyone adding sources may. Off, a form that
+chooses it is refused. An access key left empty never falls back to the
+server's credentials.
+
+**Who sees what.** Novi reads every item of every table read, and
+everyone Novi lets see this data source sees all of it. IAM's
+fine-grained conditions (`dynamodb:LeadingKeys`) do not carry over.
+Decide who sees what with Novi's grants and row policies.
+
+**The tables.** Each table becomes a table of the copy, under its
+DynamoDB name (made one SQL can use, with DynamoDB's kept as its label),
+keyed by its partition and sort keys. Its columns are the attributes its
+items hold, found anew at each sync: a new attribute arrives as a
+column, and one no item holds any more goes.
+
+| An attribute holding | Becomes |
+| --- | --- |
+| Strings | Text |
+| Numbers | A whole number when every value is whole and has at most 18 digits; a decimal when they fit 38 digits together; otherwise text, each number as DynamoDB wrote it |
+| Booleans | True or false |
+| Lists, maps, and sets | JSON |
+| Binary | Text saying its size (`<512 bytes>`): Novi does not copy binary data. A binary key is written in base64. |
+| Several of these, in different items | Text, each value as it reads |
+
+**JSON.** A list or a map is kept as JSON. The query builder shows it as
+text and offers no filter on what is inside it; a native question can
+read into it with DuckDB's JSON functions:
+`SELECT lines->>'$[0].sku' FROM orders`.
+
+**Splitting a table.** A table that holds several kinds of item (a
+single-table design: customers, orders, and their lines, told apart by
+an attribute such as `type`) can be split by that attribute: `AppData:
+type` makes a table of each of its values (`AppData customer`,
+`AppData order`), each with the items of that kind and the attributes
+they hold, and `AppData without type` for items without one. A table
+splits into at most 100; a sync that would make more stops, saying so.
+It cannot be split by its key. A column takes the type the whole table
+gives it: an attribute that is a number in one kind of item and text in
+another is text in both.
+
+**What a sync reads.** Every sync reads each table whole, by a parallel
+`Scan` (up to 8 segments, for a large table), and replaces the table's
+copy when the read ends: an item deleted is gone. A scan is not a
+snapshot: an item changed while it runs may be read before or after the
+change. Reads are eventually consistent, half the cost of strongly
+consistent ones.
+
+**What it costs.** A scan spends a read unit for each 8 KB it reads. A
+table of 1 GB costs about 131,000 read units a sync, about 3.1 million a
+day at hourly syncs, and takes about 22 minutes at 100 read units a
+second. Testing the connection says what a sync of the tables chosen
+costs and how long it takes, by DynamoDB's own count of their size,
+which it updates about every six hours. A sync that has not finished a
+day after it began ends "Sync did not finish", so a table read at 100 a
+second should be under about 60 GB; raise the read units a second, or
+sync less often, for more.
+
+**When DynamoDB asks Novi to wait.** When DynamoDB refuses a read for
+throughput (`ProvisionedThroughputExceededException`,
+`ThrottlingException`, `RequestLimitExceeded`) or fails inside
+(`InternalServerError`), Novi waits and asks again; a long wait stops
+the sync, and the next goes on from the last page written. The AWS SDK's
+own retries are off, so the two never multiply. The automatic read
+units keep a provisioned table's applications four fifths of its
+capacity.
+
+**Reaching it.** Novi's server must reach `dynamodb.<region>.amazonaws.com`
+(`amazonaws.com.cn` in China), and `sts.<region>.amazonaws.com` to
+assume a role, over HTTPS; add them to `NOVI_ALLOWED_HOSTS` where the
+operator limits hosts. A VPC endpoint is a private address, so it must
+be named there too. Only the SDK's credential chain reaches the
+metadata service, and only with the server's own role.
+
+**Memory.** A sync holds at most a page of each segment (DynamoDB's
+pages are at most 1 MB), and its copy's writer uses at most 64 MB, more
+for a table of many attributes. Against the stand-in, a sync of a table
+of a million small items (20 MB) and one of 50,000 items of 100
+attributes in four shapes (58 MB, 296 columns) took 14 seconds with
+Node's heap held to 96 MB, and the server held 226 MB more than before.
+
+**Its limits.** A table of more than 2,000 attributes is refused, naming
+it; so is a page of more items than Novi asked for, or of more than
+16 MB, and a scan that leads back to where it was. Copies are kept, and
+held to the disk, as Azure DevOps Boards' are.
+
+#### Trying it against a table
+
+With the SDK's credentials in the environment, of an identity that may
+describe and scan a table you may read:
+
+```sh
+NOVI_TEST_DYNAMODB_REGION=eu-west-1 \
+NOVI_TEST_DYNAMODB_TABLE=Orders \
+AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... \
+pnpm --filter @novi/connectors exec vitest run test/dynamodb.live.test.ts
+```
+
+`AWS_SESSION_TOKEN` too, for temporary credentials.
+`NOVI_TEST_DYNAMODB_SPLIT` names an attribute to split the table by;
+`NOVI_TEST_DYNAMODB_CEILING`, the read units a second (100 by default).
+It tests the connection, copies the table into a temporary folder,
+stops after two batches and goes on, syncs again, checks every key is
+copied once, and prints how long each took, the requests sent, the read
+units spent, and the copy's size. It changes nothing in the account, and
+a sync of a large table spends read units: choose a small one first.
+
 ## Single sign-on
 
 People can sign in through an OpenID Connect provider (Okta, Microsoft
