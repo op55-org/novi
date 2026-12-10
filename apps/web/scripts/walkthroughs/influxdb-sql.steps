@@ -1,0 +1,84 @@
+# Writing InfluxQL in the SQL editor against a real InfluxDB 3 Core, which
+# scripts/influxdb-walkthrough-serve.mjs serves with a `sensors` database
+# holding a day of `cpu` readings from three hosts; influxdb-sql-prepare.mjs
+# adds it as "Sensors" and syncs it. Without InfluxDB's binary the
+# walkthrough is skipped.
+#
+# A new question on Sensors, switched to InfluxQL; text with a value in an
+# optional clause and regular expressions, one of which holds `{{`, which
+# is the pattern's and not a tag; the variable takes a value only, no field
+# filter; run without the value and with it; saved; and the source removed
+# again, as its InfluxDB stops with the walkthrough.
+#
+#   node scripts/screenshot.mjs --base <url> --viewport-only --strict \
+#     --sizes desktop --script scripts/walkthroughs/influxdb-sql.steps
+
+/question/new?mode=sql
+  expect=css=.cm-content
+  click=role=combobox[name="Data source"]
+  click=role=option[name="Sensors"]
+  expect=role=combobox[name="Language"]
+  wait=300
+  shot=01-sensors
+  click=role=combobox[name="Language"]
+  expect=role=option[name="InfluxQL"]
+  wait=300
+  shot=02-languages
+  click=role=option[name="InfluxQL"]
+  expect=role=combobox[name="Language"] >> text=InfluxQL
+  fill=css=.cm-content::SELECT mean("usage") AS "usage" FROM "cpu" WHERE "host" =~ /^[ag][a-z]{4}$/ AND "host" !~ /[{{]/ [[AND "usage" > {{least}}]] GROUP BY "host"
+  press=Escape
+  expect-none=role=list[name="Problems"]
+  expect=role=list[name="Variables"] >> role=button[name=/^Least/]
+  # Its one variable takes a value: InfluxQL takes no field filters.
+  click=role=list[name="Variables"] >> role=button[name=/^Least/]
+  expect=role=combobox[name="Type"]
+  expect-none=role=radio[name="Field filter"]
+  click=role=combobox[name="Type"]
+  click=role=option[name="Number"]
+  expect=role=combobox[name="Type"] >> text=Number
+  wait=300
+  shot=03-value-only
+  # Without a value its clause is left out: alpha and gamma, by the patterns.
+  click=role=button[name="Run" s]
+  expect=role=grid
+  expect=role=grid >> text=alpha
+  expect=role=grid >> text=gamma
+  expect-none=role=grid >> text=beta
+  scroll=role=grid
+  wait=300
+  shot=04-answer
+  # With it, bound as a number: only gamma's readings are above 40.
+  click=role=group[name="Filters"] >> role=button[name=/^Least/]
+  fill=role=dialog[name="Least"] >> role=combobox::40
+  press=Enter
+  click=role=dialog[name="Least"] >> role=button[name="Apply"]
+  expect=role=group[name="Filters"] >> role=button[name=/^Least.*40/]
+  expect-none=role=grid >> text=alpha
+  expect=role=grid >> text=gamma
+  wait=300
+  shot=05-least
+  click=role=group[name="Filters"] >> role=button[name=/^Least/]
+  click=role=dialog[name="Least"] >> role=button[name="Clear"]
+  # Saved, in InfluxQL.
+  click=role=button[name="Save" s]
+  expect=role=dialog[name="Save question"]
+  fill=role=dialog[name="Save question"] >> role=textbox[name="Name" s]::CPU by host in InfluxQL
+  click=role=dialog[name="Save question"] >> role=button[name="Save" s]
+  expect=role=textbox[name="Question name"]
+  expect=role=combobox[name="Language"] >> text=InfluxQL
+  expect=role=grid >> text=gamma
+  wait=300
+  shot=06-saved
+
+# Removing the source, from its title row's menu, which asks for its name.
+/admin/datasources
+  click=role=link[name="Sensors" s]
+  expect=role=heading[name="Sensors" s]
+  click=role=button[name="More"]
+  click=role=menuitem[name="Remove data source"]
+  fill=role=dialog >> role=textbox::Sensors
+  click=role=dialog >> role=button[name="Remove data source"]
+  expect=text=Removed
+  wait=300
+  shot=07-removed

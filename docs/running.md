@@ -680,8 +680,9 @@ pnpm --filter @novi/connectors test   # the driver's conformance suite
 pnpm --filter @novi/server test       # an agent's question in InfluxQL
 ```
 
-Without it, those tests are skipped and say so, and the walkthrough of
-adding an InfluxDB source is skipped.
+Without it, those tests are skipped and say so, and so are the
+walkthroughs that use it: adding an InfluxDB source (`admin-influxdb`),
+and writing InfluxQL in the SQL editor on one (`influxdb-sql`).
 
 ### Azure DevOps Boards
 

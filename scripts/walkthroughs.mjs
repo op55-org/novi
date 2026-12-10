@@ -43,8 +43,8 @@ const START_TIMEOUT_MS = 60 * 1000;
  * administrator, and the variables it prints are given to the steps;
  * `serve` is a program started before that and kept running until the
  * walkthrough ends (the sign-in walkthrough's test provider), given the
- * server's address, whose printed variables are given to the steps too
- * once it prints `ready`, or which prints `skip` and why when what it
+ * server's address, whose printed variables are given to the preparation
+ * and the steps once it prints `ready`, or which prints `skip` and why when what it
  * serves is not on this machine (a database server's binary), so the
  * walkthrough is skipped as that engine's tests are; `setsUp` marks the
  * one that creates the administrator through the setup page (it signs in
@@ -136,6 +136,14 @@ const WALKTHROUGHS = [
     script: "admin-influxdb.steps",
     sizes: "desktop",
     serve: { cwd: ROOT, script: "scripts/influxdb-walkthrough-serve.mjs" },
+  },
+  {
+    name: "influxdb-sql",
+    script: "influxdb-sql.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+    serve: { cwd: ROOT, script: "scripts/influxdb-walkthrough-serve.mjs" },
+    prepare: { script: "influxdb-sql-prepare.mjs" },
   },
   {
     name: "admin-people",
@@ -518,7 +526,11 @@ async function installation(theme, walkthroughs, options) {
               server.base,
               ...(each.prepare.dataDir ? ["--data-dir", dataDir] : []),
             ],
-            { cwd: WEB, env: session, log: join(out, `${each.name}-prepare.log`) },
+            {
+              cwd: WEB,
+              env: { ...session, ...variables },
+              log: join(out, `${each.name}-prepare.log`),
+            },
           );
           if (prepared.code !== 0) {
             outcomes.push({ name: each.name, theme, ok: false, log, seconds: 0 });

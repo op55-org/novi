@@ -2983,8 +2983,9 @@ Every response carries one (`apps/server/src/http/security.ts`).
   shoot each state on the way.
   `apps/web/scripts/walkthroughs/` holds the walkthroughs, with a script
   that prepares the server where one is needed, and a program one needs
-  running beside it (the sign-in walkthrough's provider), started first
-  and stopped when it ends. `pnpm walkthroughs` builds the app, starts the
+  running beside it (the sign-in walkthrough's provider, an InfluxDB),
+  started first, whose printed variables the preparation and the steps
+  read, and stopped when it ends. `pnpm walkthroughs` builds the app, starts the
   server on an empty data directory, and runs them all with `--strict` on
   that one new installation, in the order that lets each build on the
   last.
