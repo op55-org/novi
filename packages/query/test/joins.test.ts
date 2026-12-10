@@ -46,6 +46,7 @@ describe("the columns each side may pair", () => {
   it("offers the step's columns on the left and the joined table's on the right, before it is added", () => {
     const sides = joinSides(ordersQuery(), 0, { source: peopleSource }, context);
     expect(sides?.alias).toBe("people");
+    expect(sides?.joined).toBe("People");
     expect(sides?.left.map((group) => group.displayName)).toEqual(["Orders", "Product", "User"]);
     expect(sides?.right.map((entry) => entry.ref)).toContainEqual(col("email", { join: "people" }));
     // Nothing was added.

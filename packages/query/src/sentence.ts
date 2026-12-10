@@ -89,8 +89,7 @@ export function sentenceOf(resolved: ResolvedQuery): SentencePart[] {
     // A step after a summary that only filters, sorts, or limits its rows reads on from it:
     // "…, keeping months where Sum of Total is more than 1,000". Any other step starts afresh.
     const before = resolved.stages[index - 1];
-    const keeps =
-      before !== undefined && before.grouped && onlyNarrows(stage, resolved.query.stages[index]);
+    const keeps = before?.grouped === true && onlyNarrows(stage, resolved.query.stages[index]);
     if (index > 0 && !keeps) words(", then");
     const at = (...segments: (string | number)[]) => formatPath(["stages", index, ...segments]);
     const ref = (clause: Clause, i: number): PartRef => ({ stage: index, clause, index: i });

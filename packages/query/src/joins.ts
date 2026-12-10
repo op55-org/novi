@@ -64,6 +64,8 @@ export interface JoinSides {
   left: ScopeGroup[];
   /** The joined table's or question's columns, each referring to them through `alias`. */
   right: ScopeEntry[];
+  /** What the joined data is called, as its columns are grouped: "Products". */
+  joined: string;
 }
 
 /**
@@ -104,7 +106,12 @@ export function joinSides(
   });
   const right = groups.find((group) => group.kind === "join" && group.join === alias);
   if (!right) return undefined;
-  return { alias, left: groups.filter((group) => group !== right), right: right.columns };
+  return {
+    alias,
+    left: groups.filter((group) => group !== right),
+    right: right.columns,
+    joined: right.displayName,
+  };
 }
 
 /**
