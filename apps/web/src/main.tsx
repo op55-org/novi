@@ -1,3 +1,4 @@
+import "./noEval.ts";
 import "@fontsource-variable/atkinson-hyperlegible-next";
 import "@fontsource-variable/atkinson-hyperlegible-mono";
 import "./ui/tokens.css";
