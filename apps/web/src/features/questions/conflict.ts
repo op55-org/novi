@@ -1,4 +1,5 @@
 import { sameExpr } from "@novi/query";
+import { type ConflictChange, shortValues } from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
 import type { QuestionDraft, SavedVersion } from "./draft.ts";
 
@@ -35,6 +36,26 @@ export function changedParts(from: SavedVersion, to: SavedVersion): QuestionPart
     trash: from.archived !== to.archived,
   };
   return ORDER.filter((part) => differs[part]);
+}
+
+/**
+ * What they changed as the choice lists it: each part by its label, the
+ * name and description with the person's value (`yours`) and theirs.
+ */
+export function changedRows(
+  from: SavedVersion,
+  to: SavedVersion,
+  yours: { name: string; description: string | null },
+): ConflictChange[] {
+  return changedParts(from, to).map((part) => ({
+    label: partLabel(part, to),
+    values:
+      part === "name"
+        ? shortValues(yours.name, to.name)
+        : part === "description"
+          ? shortValues(yours.description, to.description)
+          : undefined,
+  }));
 }
 
 /** The parts a draft changed since the draft it was started from: what it asks, how it is drawn. */

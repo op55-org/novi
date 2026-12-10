@@ -52,7 +52,13 @@ import {
 } from "react";
 import { apiKey, apiQuery, call, useMe } from "../../api/index.ts";
 import { useKeptWork, useShownKept, useUnkeptWork } from "../../app/keep.ts";
-import { type Conflict, ConflictDialog, useInTurn, useLeaveSignal } from "../../app/saving.tsx";
+import {
+  type Conflict,
+  type ConflictChange,
+  ConflictDialog,
+  useInTurn,
+  useLeaveSignal,
+} from "../../app/saving.tsx";
 import { useKeepOnEnd } from "../../app/session.ts";
 import { Page } from "../../app/shell/Page.tsx";
 import { locale, t } from "../../i18n/index.ts";
@@ -82,7 +88,7 @@ import { useReportZone } from "../filters/index.ts";
 import { downloadRun } from "../runs/index.ts";
 import { preloadDrawing } from "../visualization/index.ts";
 import { takeChangedQuestion } from "./changes.ts";
-import { changedParts, draftParts, partLabel, partWords, type QuestionPart } from "./conflict.ts";
+import { changedRows, draftParts, partWords, type QuestionPart } from "./conflict.ts";
 import {
   DashboardQuestionDialog,
   draftColumns,
@@ -157,7 +163,7 @@ interface PageConflict {
   /** The question as they saved it. */
   theirs: SavedVersion;
   /** What they changed, by the page's labels; undefined when the page cannot tell. */
-  changed: string[] | undefined;
+  changed: ConflictChange[] | undefined;
   /** What the person changed, in words. */
   mine: string[];
   keepMine: (theirs: SavedVersion) => unknown;
@@ -555,13 +561,15 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   /**
    * Reads the question as someone else saved it and asks the person, over
    * the page or in the place of the dialog the save came from. `from` is
-   * the version the refused save was sent on, `mine` what it changed.
-   * Their version, or null when it could not be read and nobody was asked.
+   * the version the refused save was sent on, `mine` what it changed,
+   * `typed` the name it sent where it was a rename. Their version, or null
+   * when it could not be read and nobody was asked.
    */
   const askAboutTheirs = async (
     from: SavedVersion | undefined,
     mine: readonly QuestionPart[],
     choice: Omit<PageConflict, "id" | "theirs" | "changed" | "mine">,
+    typed?: string,
   ): Promise<SavedVersion | null> => {
     if (!question) return null;
     asking.current += 1;
@@ -583,7 +591,10 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
       id,
       theirs: version,
       changed: from
-        ? changedParts(from, version).map((part) => partLabel(part, version))
+        ? changedRows(from, version, {
+            name: typed ?? from.name,
+            description: from.description,
+          })
         : undefined,
       mine: mine.map(partWords),
     };
@@ -715,20 +726,25 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
           t("Someone else saved this question just now. Try again."),
         );
         return new Promise<Renamed>((resolve, reject) => {
-          void askAboutTheirs(from, ["name"], {
-            at: "page",
-            keepMine: async (theirs) => {
-              keepRename(keep, id, { name, from: theirs.revision });
-              await renameFrom(theirs.revision, name);
-              forget();
-              resolve("renamed");
+          void askAboutTheirs(
+            from,
+            ["name"],
+            {
+              at: "page",
+              keepMine: async (theirs) => {
+                keepRename(keep, id, { name, from: theirs.revision });
+                await renameFrom(theirs.revision, name);
+                forget();
+                resolve("renamed");
+              },
+              takeTheirs: (theirs) => {
+                forget();
+                resolve({ theirs: theirs.name });
+              },
+              putAside: () => reject(refused),
             },
-            takeTheirs: (theirs) => {
-              forget();
-              resolve({ theirs: theirs.name });
-            },
-            putAside: () => reject(refused),
-          }).then((asked) => {
+            name,
+          ).then((asked) => {
             if (!asked) reject(refused);
           });
         });

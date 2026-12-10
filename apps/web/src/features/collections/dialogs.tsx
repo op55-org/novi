@@ -13,7 +13,7 @@ import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useState } from "react";
 import { apiKey, call } from "../../api/index.ts";
-import { type Conflict, SavingDialog, useSubmit } from "../../app/saving.tsx";
+import { type Conflict, SavingDialog, shortValues, useSubmit } from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
 import {
   Button,
@@ -342,8 +342,17 @@ export function RenameCollectionDialog({
           ? {
               title: t("Someone else changed this collection"),
               changed: [
-                ...(theirs.name !== base.name ? [t("Name")] : []),
-                ...((theirs.description ?? "") !== base.description ? [t("Description")] : []),
+                ...(theirs.name !== base.name
+                  ? [{ label: t("Name"), values: shortValues(name, theirs.name) }]
+                  : []),
+                ...((theirs.description ?? "") !== base.description
+                  ? [
+                      {
+                        label: t("Description"),
+                        values: shortValues(description, theirs.description),
+                      },
+                    ]
+                  : []),
               ],
               onClose: () => setTheirs(null),
               onTakeTheirs: () => {

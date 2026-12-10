@@ -2,6 +2,7 @@ import { ROOT_COLLECTION_ID } from "@novi/core";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
+import { changedRows } from "../conflict.ts";
 import { pickCollection } from "../pick.ts";
 import { ok, refuse } from "../wire.ts";
 import { FakeBrowserNovi } from "./fake.ts";
@@ -176,9 +177,14 @@ describe("a rename someone else got ahead of", () => {
     expect(screen.queryByRole("textbox", { name: "Name", hidden: true })).toBeNull();
     expect(screen.queryByRole("button", { name: "Cancel", hidden: true })).toBeNull();
     expect(screen.queryByRole("button", { name: "Save", hidden: true })).toBeNull();
-    expect(within(conflict).getByRole("list", { name: "What they changed" }).textContent).toBe(
-      "Description",
-    );
+    // Theirs beside the person's, where the person can tell which to keep.
+    expect(changedRows(conflict)).toEqual([
+      {
+        label: "Description",
+        yours: "Numbers for the sales team",
+        theirs: "Changed by someone else",
+      },
+    ]);
     // Focus starts on the choice that loses nothing.
     await waitFor(() =>
       expect(document.activeElement).toBe(

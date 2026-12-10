@@ -10,7 +10,13 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useBlocker } from "@tanstack/react-router";
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { call } from "../../../api/index.ts";
-import { type Attempt, ConflictDialog, isAbort, useAttempts } from "../../../app/saving.tsx";
+import {
+  type Attempt,
+  type ConflictChange,
+  ConflictDialog,
+  isAbort,
+  useAttempts,
+} from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import {
   Button,
@@ -103,9 +109,10 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
   const [tried, setTried] = useState(false);
   const [check, setCheck] = useState<CheckState>({ state: "idle" });
   const [saveError, setSaveError] = useState<unknown>(null);
-  const [conflict, setConflict] = useState<{ theirs: SignInProvider; changed: string[] } | null>(
-    null,
-  );
+  const [conflict, setConflict] = useState<{
+    theirs: SignInProvider;
+    changed: (string | ConflictChange)[];
+  } | null>(null);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -193,7 +200,7 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
     );
     if (!attempt.current()) return;
     queryClient.setQueryData(providerQuery(from.id).queryKey, theirs);
-    setConflict({ theirs, changed: changedBetween(spec, from, theirs) });
+    setConflict({ theirs, changed: changedBetween(spec, from, theirs, draft) });
   };
 
   const submit = async (event?: FormEvent) => {

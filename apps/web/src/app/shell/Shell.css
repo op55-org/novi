@@ -584,3 +584,21 @@
   padding-left: var(--space-5);
   color: var(--ink);
 }
+
+/* The person's value and theirs, under the label they differ in. */
+.app-conflict__values {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0 var(--space-2);
+  margin: var(--space-1) 0 var(--space-2);
+  color: var(--ink-2);
+}
+
+.app-conflict__values dt {
+  color: var(--ink-3);
+}
+
+.app-conflict__values dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

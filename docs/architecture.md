@@ -3230,7 +3230,11 @@ Every response carries one (`apps/server/src/http/security.ts`).
   changes stay, as the dashboard and collections do (`ConflictDialog`, or
   in the place of the move dialog): what they changed, by the page's
   labels (name, description, what it asks, how it is drawn, where it is,
-  the trash), and what the person changed, said before they choose.
+  the trash), and what the person changed, said before they choose. Under
+  a label whose two values are short text (a name, a description's first
+  line, a setting other than a secret), the choice shows "Yours" and
+  "Theirs" (`shortValues` in `app/saving.tsx`, the one rule every conflict
+  uses); a query or a chart is named alone.
   Keeping mine puts a draft's changes on top of theirs (what I changed
   replaces theirs, what only they changed stays theirs, and a line says
   where mine replaced theirs) to look over and save again; a rename, a
