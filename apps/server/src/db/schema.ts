@@ -1175,7 +1175,10 @@ export const drafts = pgTable(
     client: text("client"),
     tool: text("tool").notNull(),
     createdAt: createdAt(),
+    /** Thirty days after it was made or last opened (`agents/drafts.ts`). */
     expiresAt: at("expires_at").notNull(),
+    /** When its person last opened it; null until they do. */
+    openedAt: at("opened_at"),
     /** Set by the publish that saved it, in that save's transaction. */
     publishedAt: at("published_at"),
     /** What publishing made or replaced: set first for a dashboard it makes. */

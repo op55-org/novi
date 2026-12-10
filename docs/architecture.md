@@ -2987,7 +2987,14 @@ may hold rows and the person may write SQL) under `data`.
 - Nothing is deleted by a tool. Publishing a dashboard puts the dashboard's
   own questions its draft no longer shows in the trash, as the editor's
   save does; they can be restored.
-- A draft expires a week after it is made; the pruning job deletes it.
+- What drafts may keep is bounded three ways. A person has at most 100
+  drafts they have not opened, across their tokens, counted under a lock
+  on their row so drafts saved at once cannot pass it; past it a draft is
+  refused (`conflict`) in words that ask the agent to have the person open
+  some. A draft expires 30 days after it was made or last opened, and the
+  pruning job deletes it, published or not. And what a draft keeps (its
+  document, as stored) counts against the bytes budgets, as an answer's
+  bytes do.
 
 ### What results hold
 
@@ -3023,7 +3030,7 @@ making a token says so.
 ### Budgets
 
 Each token and each person has a day's budget of tool calls, statements,
-rows returned, bytes returned, and bytes the data sources read (where they
+rows returned, bytes returned or kept in drafts, and bytes the data sources read (where they
 say). They are counted in the application database (`agent_usage`), so
 every server counts the same; a key's day begins at its first call, and
 begins, ends, and says when it renews on the database's clock, never a

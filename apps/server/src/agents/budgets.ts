@@ -118,9 +118,9 @@ async function countCall(services: Pick<Services, "db">, key: string): Promise<C
 /**
  * The first part of a budget that is spent, or null, for a call counted in
  * `counted` (`calls` includes it) or, with `uncounted`, for one about to
- * be. Every call counts against calls and the data returned; a call that
- * reads a data source against queries, rows, and data read too, so a spent
- * budget of rows leaves an agent its metadata.
+ * be. Every call counts against calls and the data returned or kept in
+ * drafts; a call that reads a data source against queries, rows, and data
+ * read too, so a spent budget of rows leaves an agent its metadata.
  */
 function spent(
   counted: Counted,
@@ -129,7 +129,7 @@ function spent(
   uncounted = false,
 ): string | null {
   if (counted.calls + (uncounted ? 1 : 0) > budget.calls) return "tool calls";
-  if (counted.bytes >= budget.bytes) return "data returned";
+  if (counted.bytes >= budget.bytes) return "data returned or kept in drafts";
   if (!readsData) return null;
   if (counted.statements >= budget.statements) return "queries";
   if (counted.rows >= budget.rows) return "rows";
