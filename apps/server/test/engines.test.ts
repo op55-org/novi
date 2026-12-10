@@ -9,20 +9,23 @@ import type {
 import {
   call,
   col,
+  collectionRoutes,
   datasourceRoutes,
   lit,
   metadataRoutes,
   NoviError,
+  questionRoutes,
   runRoutes,
   SQLITE_FUNCTIONS,
   type StructuredQuery,
   valueAt,
 } from "@novi/core";
-import { type Dialect, sqlite } from "@novi/sql";
+import { type Dialect, type NativeLanguage, sqlite, sqlLanguage } from "@novi/sql";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 import { queryExecutions } from "../src/db/schema.ts";
 import { builtinEngines, createEngineRegistry, type EngineDefinition } from "../src/engines.ts";
+import { cacheKey } from "../src/pipeline/cache.ts";
 import { runError, runResult } from "./support/sample-world.ts";
 import { createTestServer, type TestServer } from "./support/server.ts";
 
@@ -45,10 +48,27 @@ const SALES: [number, string, number, string][] = [
 /** The toy's dialect: SQLite's SQL under its own id. */
 const toyDialect: Dialect = { ...sqlite, id: "toy", displayName: "Toy SQL" };
 
+/**
+ * A language of the toy's own, with no dialect: written and bound as
+ * SQLite's SQL is, but run as requests of its own kind.
+ */
+const toyLanguage: NativeLanguage = {
+  id: "toyql",
+  displayName: "ToyQL",
+  syntax: sqlite.syntax,
+  target: sqlite,
+};
+
 interface ToyOptions {
   binds: boolean;
   /** What each `connect` received, for checking what the server handed over. */
   sessions: string[][];
+  /** Whether it runs questions built without SQL; as `binds` unless said. */
+  structured?: boolean;
+  /** The kinds of request it runs; `sql` alone unless said. */
+  kinds?: readonly string[];
+  /** Each request's kind, as it arrived. */
+  received?: string[];
 }
 
 /** A driver over rows in memory, as small as the contract allows. */
@@ -60,7 +80,7 @@ function toyDriver(id: string, options: ToyOptions): Driver {
       sections: [{ controls: [{ key: "region", kind: "text", label: "Only this region" }] }],
     },
     capabilities: {
-      structured: options.binds,
+      structured: options.structured ?? options.binds,
       native: true,
       schemas: false,
       foreignKeys: false,
@@ -122,7 +142,11 @@ function toyDriver(id: string, options: ToyOptions): Driver {
           yield [table];
         },
         async run(request, run): Promise<RunHandle> {
-          if (request.kind !== "sql" || typeof request.text !== "string") {
+          options.received?.push(request.kind);
+          if (
+            !(options.kinds ?? ["sql"]).includes(request.kind) ||
+            typeof request.text !== "string"
+          ) {
             throw new NoviError("unsupported", "The toy runs SQL.");
           }
           const params = Array.isArray(request.params) ? request.params : [];
@@ -351,5 +375,194 @@ describe("an engine registered from outside", () => {
     expect(() => createEngineRegistry([bare])).toThrow(/needs the dialect/);
     const twice = { driver: toyDriver("postgres", { binds: true, sessions: [] }), dialect: sqlite };
     expect(() => createEngineRegistry([...builtinEngines(), twice])).toThrow(/already registered/);
+  });
+
+  it("is refused at registration when its languages are not as an engine lists them", () => {
+    const driver = (id: string) => toyDriver(id, { binds: true, sessions: [] });
+    // Native queries in no language.
+    expect(() =>
+      createEngineRegistry([
+        { driver: toyDriver("toy-mute", { binds: true, structured: false, sessions: [] }) },
+      ]),
+    ).toThrow(/needs a language/);
+    // A language listed twice.
+    expect(() =>
+      createEngineRegistry([
+        {
+          driver: driver("toy-twice"),
+          dialect: toyDialect,
+          languages: [sqlLanguage(toyDialect), toyLanguage, toyLanguage],
+        },
+      ]),
+    ).toThrow(/lists a language twice/);
+    // With a dialect, its SQL first: a question saved without a language was written in it.
+    expect(() =>
+      createEngineRegistry([
+        {
+          driver: driver("toy-first"),
+          dialect: toyDialect,
+          languages: [toyLanguage, sqlLanguage(toyDialect)],
+        },
+      ]),
+    ).toThrow(/first language is that dialect's SQL/);
+    expect(() =>
+      createEngineRegistry([
+        { driver: driver("toy-other"), dialect: toyDialect, languages: [sqlLanguage(sqlite)] },
+      ]),
+    ).toThrow(/first language is that dialect's SQL/);
+  });
+});
+
+describe("an engine's languages", () => {
+  const native = (datasourceId: string, text: string, language?: string) => ({
+    type: "native" as const,
+    version: 1 as const,
+    datasourceId,
+    ...(language === undefined ? {} : { language }),
+    text,
+    tags: [{ name: "region", kind: "value" as const, type: "text" as const }],
+  });
+
+  it("without a dialect: its own language is its first, and it runs nothing else", async () => {
+    const received: string[] = [];
+    const { admin, source } = await withToy({
+      driver: toyDriver("toy-own", {
+        binds: true,
+        structured: false,
+        sessions: [],
+        kinds: ["toyql"],
+        received,
+      }),
+      languages: [toyLanguage],
+    });
+    const { engines } = await admin.ok(datasourceRoutes.engines, {});
+    expect(engines.find((engine) => engine.id === "toy-own")?.languages).toEqual([
+      { id: "toyql", displayName: "ToyQL" },
+    ]);
+    expect(engines.find((engine) => engine.id === "postgres")?.languages).toEqual([
+      { id: "sql", displayName: "SQL" },
+    ]);
+    expect(engines.find((engine) => engine.id === "influxdb")?.languages).toEqual([
+      { id: "sql", displayName: "SQL" },
+      { id: "influxql", displayName: "InfluxQL" },
+    ]);
+    const { datasources } = await admin.ok(datasourceRoutes.list, {});
+    expect(datasources.find((item) => item.id === source.id)).toMatchObject({
+      languages: [{ id: "toyql", displayName: "ToyQL" }],
+    });
+    expect(datasources.find((item) => item.id === source.id)?.functions).toBeUndefined();
+
+    // A question without a language is in the engine's first, its value bound.
+    const text = "SELECT count(*) AS n FROM sales WHERE region = {{region}}";
+    const counted = await runResult(admin, runRoutes.adHoc, {
+      body: { query: native(source.id, text), parameters: { region: "North" } },
+    });
+    expect(valueAt(counted.data[0] ?? [], 0)).toBe(2);
+    const named = await runResult(admin, runRoutes.adHoc, {
+      body: { query: native(source.id, text, "toyql"), parameters: { region: "East" } },
+    });
+    expect(valueAt(named.data[0] ?? [], 0)).toBe(1);
+    expect(received).toEqual(["toyql", "toyql"]);
+
+    // A language it does not take, and questions built without SQL, are refused before the driver.
+    const sql = await runError(admin, runRoutes.adHoc, {
+      body: { query: native(source.id, text, "sql"), parameters: { region: "North" } },
+    });
+    expect(sql).toMatchObject({
+      code: "unsupported",
+      message:
+        "This data source does not take questions written in sql. Write it in one its engine takes.",
+    });
+    const structured = await runError(admin, runRoutes.adHoc, {
+      body: {
+        query: {
+          type: "structured",
+          version: 1,
+          datasourceId: source.id,
+          source: { type: "table", schema: null, table: "sales" },
+          stages: [{}],
+        },
+      },
+    });
+    expect(structured.code).toBe("unsupported");
+    expect(received).toEqual(["toyql", "toyql"]);
+  });
+
+  it("beside SQL: each runs as its own kind, and only SQL is built on", async () => {
+    const received: string[] = [];
+    const { admin, source } = await withToy({
+      driver: toyDriver("toy-both", {
+        binds: true,
+        sessions: [],
+        kinds: ["sql", "toyql"],
+        received,
+      }),
+      dialect: toyDialect,
+      languages: [sqlLanguage(toyDialect), toyLanguage],
+    });
+    const text = "SELECT region, amount FROM sales WHERE region = {{region}}";
+    await runResult(admin, runRoutes.adHoc, {
+      body: { query: native(source.id, text), parameters: { region: "North" } },
+    });
+    await runResult(admin, runRoutes.adHoc, {
+      body: { query: native(source.id, text, "toyql"), parameters: { region: "North" } },
+    });
+    expect(received).toEqual(["sql", "toyql"]);
+
+    // A question built on one in the other language is refused; on one in SQL, it runs.
+    const { collections } = await admin.ok(collectionRoutes.tree, {});
+    const collectionId = collections[0]?.id;
+    if (collectionId === undefined) throw new Error("There is no collection to save in.");
+    const save = async (language?: string) =>
+      (
+        await admin.ok(questionRoutes.create, {
+          body: {
+            name: `In ${language ?? "the first"}`,
+            collectionId,
+            query: { ...native(source.id, "SELECT region, amount FROM sales", language), tags: [] },
+          },
+        })
+      ).id;
+    const builtOn = (questionId: string) => ({
+      type: "structured" as const,
+      version: 1 as const,
+      datasourceId: source.id,
+      source: { type: "question" as const, questionId },
+      stages: [{ aggregations: [{ name: "n", expr: call("count", []) }] }],
+    });
+    const toyql = await save("toyql");
+    const inSql = await save();
+    // Each is run once, so its columns are known.
+    for (const questionId of [toyql, inSql]) {
+      await runResult(admin, runRoutes.question, { params: { id: questionId }, body: {} });
+    }
+    const refused = await runError(admin, runRoutes.adHoc, { body: { query: builtOn(toyql) } });
+    expect(refused).toMatchObject({
+      code: "unsupported",
+      message: expect.stringMatching(
+        /not written in SQL\. A question can be built only on questions written in SQL/,
+      ),
+    });
+    const counted = await runResult(admin, runRoutes.adHoc, { body: { query: builtOn(inSql) } });
+    expect(valueAt(counted.data[0] ?? [], 0)).toBe(4);
+  });
+
+  it("keeps a statement's results apart from the same text in another language", () => {
+    const parts = {
+      datasourceId: "source",
+      settingsVersion: 1,
+      metadataGeneration: 1,
+      text: "SELECT 1",
+      params: [],
+      kinds: [],
+      policies: {},
+      reportTimeZone: "UTC",
+      sourceTimeZone: "UTC",
+      weekStart: 1,
+      maxRows: 10,
+      maxBytes: 10,
+      decodings: null,
+    };
+    expect(cacheKey({ ...parts, kind: "sql" })).not.toBe(cacheKey({ ...parts, kind: "toyql" }));
   });
 });

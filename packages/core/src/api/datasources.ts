@@ -2,6 +2,7 @@ import { z } from "zod";
 import { dataLevelSchema } from "../access.ts";
 import { formSpecSchema, formValueSchema } from "../form.ts";
 import { idSchema } from "../ids.ts";
+import { languageIdSchema } from "../query.ts";
 import { defineRoute } from "../route.ts";
 import { timeZoneSchema } from "../types.ts";
 import {
@@ -53,11 +54,26 @@ export const engineCapabilitiesSchema = z.strictObject({
 });
 export type EngineCapabilities = z.infer<typeof engineCapabilitiesSchema>;
 
+/**
+ * A language people may write an engine's questions in by hand: its id
+ * (`NativeQuery.language`) and the name people see.
+ */
+export const engineLanguageSchema = z.strictObject({
+  id: languageIdSchema,
+  displayName: z.string().min(1).max(64),
+});
+export type EngineLanguage = z.infer<typeof engineLanguageSchema>;
+
 export const engineSchema = z.strictObject({
   id: z.string(),
   displayName: z.string(),
   form: formSpecSchema,
   capabilities: engineCapabilitiesSchema,
+  /**
+   * The languages its questions may be written in by hand, the first the
+   * one a question without a language is in; empty where it takes none.
+   */
+  languages: z.array(engineLanguageSchema).max(16),
 });
 export type Engine = z.infer<typeof engineSchema>;
 
@@ -158,6 +174,12 @@ export const datasourceSummarySchema = z.strictObject({
    * available on this server or does not take SQL.
    */
   functions: z.array(z.string()).optional(),
+  /**
+   * The languages its questions may be written in by hand, the first the
+   * one a question without a language is in. Absent when its engine is not
+   * available on this server.
+   */
+  languages: z.array(engineLanguageSchema).max(16).optional(),
   /**
    * How many tables sync found that are still there. Sent to administrators
    * only: other people see the tables their grants allow, in the metadata.

@@ -30,6 +30,7 @@ const NEWCOMER: Engine = {
     limits: { time: false, rows: false, bytes: false, read: false },
     billsByRead: false,
   },
+  languages: [{ id: "sql", displayName: "SQL" }],
   form: {
     sections: [
       {

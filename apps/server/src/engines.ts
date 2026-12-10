@@ -2,6 +2,7 @@ import {
   clickhouseDriver,
   type Driver,
   duckdbDriver,
+  influxdbDriver,
   mariadbDriver,
   mysqlDriver,
   postgresDriver,
@@ -13,11 +14,16 @@ import {
   clickhouse,
   type Dialect,
   duckdb,
+  influxdb,
+  influxql,
   mariadb,
   mysql,
+  type NativeLanguage,
   postgres,
   redshift,
+  SQL_LANGUAGE,
   sqlite,
+  sqlLanguage,
 } from "@novi/sql";
 
 /**
@@ -36,14 +42,22 @@ export interface EngineDefinition {
    * SQL: it can then run only native queries in its own language.
    */
   dialect?: Dialect | undefined;
+  /**
+   * The languages its questions may be written in by hand, the first the
+   * one a question saved without a language is in. Absent: its dialect's
+   * SQL alone. An engine with a dialect lists its SQL (`sqlLanguage`)
+   * first, since every question saved without a language was written in it.
+   */
+  languages?: readonly NativeLanguage[] | undefined;
 }
 
 /** The engines a server offers. An instance, so tests and builds can make their own. */
 export interface EngineRegistry {
   /**
-   * Adds an engine under its driver's id. Throws when the id is taken, or
-   * when the driver runs structured queries and no dialect writes them:
-   * both are programming errors.
+   * Adds an engine under its driver's id. Throws when the id is taken, when
+   * the driver runs structured queries and no dialect writes them, when it
+   * runs native queries in no language, or when its languages are not as
+   * `EngineDefinition.languages` says: all programming errors.
    */
   register(engine: EngineDefinition): void;
   /** The engine of a data source, by the id stored on it. */
@@ -62,6 +76,22 @@ export function createEngineRegistry(engines: readonly EngineDefinition[] = []):
           `The engine "${id}" runs questions built without SQL, so it needs the dialect that writes them.`,
         );
       }
+      const languages = engineLanguages(engine);
+      if (engine.driver.capabilities.native && languages.length === 0) {
+        throw new Error(`The engine "${id}" runs native queries, so it needs a language for them.`);
+      }
+      if (new Set(languages.map((language) => language.id)).size !== languages.length) {
+        throw new Error(`The engine "${id}" lists a language twice.`);
+      }
+      if (
+        engine.dialect !== undefined &&
+        languages.length > 0 &&
+        (languages[0]?.id !== SQL_LANGUAGE || languages[0].dialect !== engine.dialect)
+      ) {
+        throw new Error(
+          `The engine "${id}" has a dialect, so its first language is that dialect's SQL (sqlLanguage).`,
+        );
+      }
       byId.set(id, engine);
     },
     get: (id) => byId.get(id),
@@ -69,6 +99,24 @@ export function createEngineRegistry(engines: readonly EngineDefinition[] = []):
   };
   for (const engine of engines) registry.register(engine);
   return registry;
+}
+
+/** The languages an engine's questions may be written in by hand, its first the default. */
+export function engineLanguages(engine: EngineDefinition): readonly NativeLanguage[] {
+  if (engine.languages !== undefined) return engine.languages;
+  return engine.dialect === undefined ? [] : [sqlLanguage(engine.dialect)];
+}
+
+/**
+ * The language of a native query on an engine: the one it names, else the
+ * engine's first. Undefined when the engine takes no such language.
+ */
+export function queryLanguage(
+  engine: EngineDefinition,
+  id: string | undefined,
+): NativeLanguage | undefined {
+  const languages = engineLanguages(engine);
+  return id === undefined ? languages[0] : languages.find((language) => language.id === id);
 }
 
 /** What an engine's dialect needs of the sessions its driver opens; nothing when it takes no SQL. */
@@ -90,5 +138,10 @@ export function builtinEngines(): EngineDefinition[] {
     { driver: duckdbDriver(), dialect: duckdb },
     { driver: clickhouseDriver(), dialect: clickhouse },
     { driver: redshiftDriver(), dialect: redshift },
+    {
+      driver: influxdbDriver(),
+      dialect: influxdb,
+      languages: [sqlLanguage(influxdb), influxql],
+    },
   ];
 }

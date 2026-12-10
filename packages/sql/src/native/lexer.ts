@@ -24,6 +24,13 @@ export interface LexerSyntax {
   hashComments: boolean;
   /** `/* … *\/` comments nest (PostgreSQL). */
   nestedBlockComments: boolean;
+  /**
+   * `/…/` is a regular expression, with a backslash escaping the next
+   * character, where a list of names or a pattern may begin: after
+   * `SELECT`, `FROM`, `BY`, `,`, `=~`, and `!~` (InfluxQL). Anywhere else
+   * `/` divides.
+   */
+  regexes?: boolean | undefined;
   /** What the engine reads as a placeholder. */
   placeholders: {
     question: boolean;
@@ -63,6 +70,10 @@ const DOLLAR_NUMBER = /\$\d+/y;
 const NAMED = /[:@$][A-Za-z_][A-Za-z0-9_]*/y;
 const QUESTION = /\?\d*/y;
 const BRACES = /\{\s*[A-Za-z_][A-Za-z0-9_]*\s*:[^}]*\}?/y;
+/** What a regular expression may follow (`LexerSyntax.regexes`), as the last word or run of signs before it. */
+const BEFORE_REGEX = /(^|^SELECT|^FROM|^BY|,|=~|!~)$/i;
+/** The last word or run of signs before a regular expression, when it is not one of these. */
+const OPERAND = "\u0000";
 
 /** Splits native text into SQL text, statement separators, tags, optional-clause markers, and placeholders. */
 export function lex(
@@ -89,6 +100,27 @@ export function lex(
   const matchAt = (pattern: RegExp, at: number): RegExpExecArray | null => {
     pattern.lastIndex = at;
     return pattern.exec(text);
+  };
+  // The last word, or run of signs, outside space and comments, for
+  // `regexes`: a string, a name, a tag, or a number is an operand, after
+  // which `/` divides.
+  let before = "";
+  let beforeEnd = -1;
+  const operand = (end: number) => {
+    before = OPERAND;
+    beforeEnd = end;
+  };
+  const sign = (at: number) => {
+    const char = text[at] as string;
+    const word = IDENT_CHAR.test(char);
+    const last = before[before.length - 1];
+    const joins =
+      beforeEnd === at &&
+      last !== undefined &&
+      before !== OPERAND &&
+      IDENT_CHAR.test(last) === word;
+    before = joins ? before + char : char;
+    beforeEnd = at + 1;
   };
 
   let i = 0;
@@ -120,6 +152,15 @@ export function lex(
       continue;
     }
 
+    // Regular expressions (InfluxQL).
+    if (char === "/" && syntax.regexes === true && BEFORE_REGEX.test(before)) {
+      const end = regexEnd(text, i);
+      keep(i, end);
+      operand(end);
+      i = end;
+      continue;
+    }
+
     // Strings.
     const stringSyntax = syntax.strings.find((candidate) => candidate.quote === char);
     if (stringSyntax) {
@@ -131,6 +172,7 @@ export function lex(
           !(i > 1 && IDENT_CHAR.test(text[i - 2] as string)));
       const end = quotedEnd(text, i, char, escaped);
       keep(i, end);
+      operand(end);
       i = end;
       continue;
     }
@@ -140,6 +182,7 @@ export function lex(
         const close = text.indexOf(open[0], i + open[0].length);
         const end = close === -1 ? text.length : close + open[0].length;
         keep(i, end);
+        operand(end);
         i = end;
         continue;
       }
@@ -164,6 +207,7 @@ export function lex(
       if (tag) {
         tokens.push({ kind: "tag", name: tag[1] as string, start: i, end: i + tag[0].length });
         i += tag[0].length;
+        operand(i);
       } else {
         problems.push({ start: i, message: "`{{` must start a tag such as {{name}}." });
         keep(i, i + 2);
@@ -176,6 +220,7 @@ export function lex(
     if ((char === '"' || char === "`") && syntax.identifiers.includes(char)) {
       const end = quotedEnd(text, i, char, syntax.identifierBackslash === true);
       keep(i, end);
+      operand(end);
       i = end;
       continue;
     }
@@ -183,6 +228,7 @@ export function lex(
       const close = text.indexOf("]", i + 1);
       const end = close === -1 ? text.length : close + 1;
       keep(i, end);
+      operand(end);
       i = end;
       continue;
     }
@@ -202,6 +248,7 @@ export function lex(
       flush();
       tokens.push({ kind: "placeholder", text: placeholder[0], start: i });
       i += placeholder[0].length;
+      operand(i);
       continue;
     }
 
@@ -209,10 +256,13 @@ export function lex(
       flush();
       tokens.push({ kind: "separator", start: i });
       i += 1;
+      before = "";
       continue;
     }
 
-    keep(i, i + 1, /\s/.test(char));
+    const space = /\s/.test(char);
+    keep(i, i + 1, space);
+    if (!space) sign(i);
     i += 1;
   }
   flush();
@@ -236,6 +286,17 @@ function blockCommentEnd(text: string, from: number, nested: boolean): number {
       i += 2;
       if (depth === 0) return i;
     } else i += 1;
+  }
+  return text.length;
+}
+
+/** The index after a regular expression `/…/` starting at `from`, where a backslash escapes the next character. */
+function regexEnd(text: string, from: number): number {
+  let i = from + 1;
+  while (i < text.length) {
+    if (text[i] === "\\") i += 2;
+    else if (text[i] === "/") return i + 1;
+    else i += 1;
   }
   return text.length;
 }

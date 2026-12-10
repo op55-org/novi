@@ -246,6 +246,14 @@ export const templateTagSchema = z.strictObject({
 export type TemplateTag = z.infer<typeof templateTagSchema>;
 
 /**
+ * The id of a language a data source's engine takes questions written by
+ * hand in (`sql`, `influxql`): lowercase letters, digits, and `-`.
+ */
+export const languageIdSchema = z
+  .string()
+  .regex(/^[a-z][a-z0-9-]{0,31}$/, "A language's id is lowercase letters, digits, and -.");
+
+/**
  * A query in the data source's own language. `{{name}}` is a template tag;
  * `[[ ... ]]` is a clause kept only when every tag inside it has a value
  * (`0` and `false` are values; null and an empty list are not).
@@ -254,6 +262,13 @@ export const nativeQuerySchema = z.strictObject({
   type: z.literal("native"),
   version: z.literal(QUERY_VERSION),
   datasourceId: idSchema,
+  /**
+   * Which of the engine's languages the text is in, by its id; absent for
+   * the engine's first (its SQL, for an engine that writes SQL), which every
+   * query saved without it keeps. A release that does not know the member
+   * refuses a query that has it, as one saved by a newer version.
+   */
+  language: languageIdSchema.optional(),
   text: z.string().max(200_000),
   tags: z.array(templateTagSchema).max(100),
 });

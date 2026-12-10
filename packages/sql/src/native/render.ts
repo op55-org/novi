@@ -33,6 +33,7 @@ import {
   type Sql,
   sql,
 } from "../sql.ts";
+import { type NativeLanguage, sqlLanguage } from "./language.ts";
 import { lex, type Token } from "./lexer.ts";
 
 /**
@@ -72,12 +73,21 @@ export interface TagUse {
   start: number;
 }
 
+/**
+ * The language native text is written in: a language an engine declares, or
+ * a dialect for the engine's SQL (`sqlLanguage`).
+ */
+export type NativeText = NativeLanguage | Dialect;
+
+const languageOf = (text: NativeText): NativeLanguage =>
+  "target" in text ? text : sqlLanguage(text);
+
 /** The tags a native query's text uses, in order, and what is wrong with the text. */
 export function templateTags(
   text: string,
-  dialect: Dialect,
+  language: NativeText,
 ): { uses: TagUse[]; names: string[]; diagnostics: Diagnostic[] } {
-  const { tokens, problems } = lex(text, dialect.syntax);
+  const { tokens, problems } = lex(text, languageOf(language).syntax);
   const diagnostics: Diagnostic[] = problems.map((problem) =>
     textProblem(problem.start, problem.message),
   );
@@ -120,22 +130,28 @@ const textProblem = (start: number, message: string): Diagnostic => ({
 export function renderNative(
   query: NativeQuery,
   values: ParameterValues,
-  dialect: Dialect,
+  text: NativeText,
   options: NativeOptions,
 ): RenderedSql {
-  return render(nativeFragment(query, values, dialect, options), dialect);
+  const language = languageOf(text);
+  return render(nativeFragment(query, values, language, options), language.target);
 }
 
-/** `renderNative` as a fragment, so a native question can be inlined in another statement. */
+/**
+ * `renderNative` as a fragment, so a native question can be inlined in
+ * another statement. A field filter is written by the language's dialect;
+ * a language without one refuses field filters.
+ */
 export function nativeFragment(
   query: NativeQuery,
   values: ParameterValues,
-  dialect: Dialect,
+  text: NativeText,
   options: NativeOptions,
 ): Sql {
-  const { diagnostics } = templateTags(query.text, dialect);
+  const language = languageOf(text);
+  const { diagnostics } = templateTags(query.text, language);
   fail(diagnostics);
-  const { tokens } = lex(query.text, dialect.syntax);
+  const { tokens } = lex(query.text, language.syntax);
   const tags = new Map(query.tags.map((tag) => [tag.name, tag]));
   const tagValue = (tag: TemplateTag): ParameterValue =>
     Object.hasOwn(values, tag.name) ? (values[tag.name] ?? null) : (tag.default ?? null);
@@ -156,7 +172,18 @@ export function nativeFragment(
       return raw("NULL");
     }
     const value = tagValue(tag);
-    if (tag.kind === "field-filter") return fieldFilter(tag, value, dialect, options, problems);
+    if (tag.kind === "field-filter") {
+      if (language.dialect === undefined) {
+        problems.push(
+          tagProblem(
+            tag.name,
+            `${tag.displayName ?? tag.name} is a field filter, which ${language.displayName} cannot take. Make it a value tag.`,
+          ),
+        );
+        return raw("NULL");
+      }
+      return fieldFilter(tag, value, language.dialect, options, problems);
+    }
     if (!hasValue(value)) {
       // A required tag without a value was reported once already.
       if (!tag.required) {

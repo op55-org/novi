@@ -10,7 +10,7 @@ import type {
   TableSource,
   TemplateTag,
 } from "@novi/core";
-import { isTemporal } from "@novi/core";
+import { isTemporal, NoviError } from "@novi/core";
 import {
   hasErrors,
   type ResolvedExpr,
@@ -22,6 +22,7 @@ import {
   type ScopeColumn,
 } from "@novi/query";
 import type { Compiled, Dialect, TimeRep } from "../dialect.ts";
+import { SQL_LANGUAGE } from "../native/language.ts";
 import { nativeFragment } from "../native/render.ts";
 import { chunkSize, empty, ident, isEmpty, join, raw, type Sql, sql, word } from "../sql.ts";
 import { bounded, type ColumnReader, ExprCompiler, Statement } from "./expr.ts";
@@ -442,6 +443,14 @@ export class QueryCompiler {
         return found;
       });
       return { sql: sql`(${compiled.sql}) AS ${raw(alias)}`, alias, columns: mapped };
+    }
+    // Only SQL is embedded in SQL; a question without a language is in the
+    // engine's SQL, which an engine with a dialect lists first.
+    if ((nested.query.language ?? SQL_LANGUAGE) !== SQL_LANGUAGE) {
+      throw new NoviError(
+        "unsupported",
+        "A question can be built only on questions written in SQL. Write this one in SQL, or build it from the tables themselves.",
+      );
     }
     // A native question's own column names are renamed by position, so the
     // statement never refers to a name its author wrote.

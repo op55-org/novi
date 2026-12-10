@@ -3,14 +3,27 @@ import {
   call,
   col,
   type Expr,
+  isNoviError,
   lit,
   metadataFrom,
+  type NativeQuery,
   type RelationInfo,
   type StructuredQuery,
+  type TemplateTag,
 } from "@novi/core";
 import { drills, resolve } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { compile, influxdb, param, render, sql } from "../src/index.ts";
+import {
+  compile,
+  influxdb,
+  influxql,
+  param,
+  render,
+  renderNative,
+  sql,
+  sqlLanguage,
+  templateTags,
+} from "../src/index.ts";
 import { lex } from "../src/native/lexer.ts";
 import { type Engine, openInfluxdb, run } from "./engines.ts";
 import { DATASOURCE } from "./fixtures.ts";
@@ -167,6 +180,160 @@ describe("InfluxDB statements", () => {
       influxdb.syntax,
     );
     expect(tokens.flatMap((token) => (token.kind === "tag" ? [token.name] : []))).toEqual(["z"]);
+  });
+});
+
+/**
+ * InfluxQL, InfluxDB's own language for questions written by hand: its
+ * strings, names, and regular expressions hide `{{`, and every value is a
+ * named parameter.
+ */
+describe("InfluxQL", () => {
+  const tagNames = (text: string) => templateTags(text, influxql).names;
+  const native = (text: string, tags: TemplateTag[]): NativeQuery => ({
+    type: "native",
+    version: 1,
+    datasourceId: DATASOURCE,
+    language: "influxql",
+    text,
+    tags,
+  });
+  const options = { reportTimeZone: "UTC", weekStart: 1, now: Date.parse("2026-03-10T15:00:00Z") };
+  const errorOf = (action: () => unknown): string => {
+    try {
+      action();
+    } catch (error) {
+      return isNoviError(error) ? `${error.code}: ${error.message}` : String(error);
+    }
+    return "no error";
+  };
+
+  it("finds tags outside strings, names, comments, and regular expressions", () => {
+    expect(
+      tagNames(
+        `SELECT "a\\"{{x}}" FROM m WHERE s = 'it\\'s {{y}}' AND host =~ /{{r}}'/ AND v = {{v}} -- {{c}}`,
+      ),
+    ).toEqual(["v"]);
+    expect(tagNames("SELECT /{{f}}/ FROM /{{m}}/, /{{n}}/ GROUP BY /{{g}}/")).toEqual([]);
+    expect(tagNames("SELECT v FROM m WHERE host !~/{{a}}/ /* {{b}} */")).toEqual([]);
+  });
+
+  it("reads `/` after an operand as division, so tags after it are tags", () => {
+    expect(tagNames("SELECT v / {{a}} / 2, w/{{b}} FROM m WHERE x = 1 / {{c}}")).toEqual([
+      "a",
+      "b",
+      "c",
+    ]);
+    expect(tagNames(`SELECT "v" / {{a}}, (w) / {{b}}, sum(x)/{{c}} FROM m`)).toEqual([
+      "a",
+      "b",
+      "c",
+    ]);
+  });
+
+  it("refuses InfluxQL's own placeholders in the text", () => {
+    expect(templateTags("SELECT v FROM m WHERE host = $host", influxql).diagnostics).toHaveLength(
+      1,
+    );
+    expect(templateTags("SELECT v FROM m WHERE host = $1", influxql).diagnostics).toHaveLength(1);
+    expect(templateTags("SELECT v FROM m WHERE host =~ /a$/", influxql).diagnostics).toEqual([]);
+  });
+
+  it("binds each value as a numbered parameter, a value used twice once", () => {
+    const tags: TemplateTag[] = [
+      { name: "host", kind: "value", type: "text" },
+      { name: "least", kind: "value", type: "number" },
+      { name: "big", kind: "value", type: "number" },
+      { name: "since", kind: "value", type: "date" },
+      { name: "on", kind: "value", type: "boolean" },
+    ];
+    const rendered = renderNative(
+      native(
+        "SELECT v FROM m WHERE host = {{host}} AND v > {{least}} AND n = {{big}} AND time >= {{since}} AND (b = {{on}} OR h = {{host}})",
+        tags,
+      ),
+      {
+        host: "a'b",
+        least: "0.5",
+        big: "9007199254740993",
+        since: "2026-03-01T10:00:00Z",
+        on: "true",
+      },
+      influxql,
+      options,
+    );
+    expect(rendered.text).toBe(
+      "SELECT v FROM m WHERE host = $1 AND v > $2 AND n = $3 AND time >= $4 AND (b = $5 OR h = $1)",
+    );
+    expect(rendered.params).toEqual([
+      "a'b",
+      0.5,
+      "9007199254740993",
+      "2026-03-01T10:00:00.000Z",
+      true,
+    ]);
+    expect(rendered.kinds).toEqual(["text", "number", "exact", "instant", "boolean"]);
+  });
+
+  it("refuses a number InfluxQL cannot hold, a time InfluxDB cannot, and field filters", () => {
+    const number: TemplateTag[] = [{ name: "n", kind: "value", type: "number" }];
+    expect(
+      errorOf(() =>
+        renderNative(
+          native("SELECT v FROM m WHERE n = {{n}}", number),
+          { n: "9223372036854775808" },
+          influxql,
+          options,
+        ),
+      ),
+    ).toMatch(/InfluxQL cannot hold the number 9223372036854775808 exactly/);
+    expect(
+      errorOf(() =>
+        renderNative(
+          native("SELECT v FROM m WHERE n = {{n}}", number),
+          { n: "0.1000000000000000055511151231257827" },
+          influxql,
+          options,
+        ),
+      ),
+    ).toMatch(/InfluxQL cannot hold the number/);
+    const date: TemplateTag[] = [{ name: "d", kind: "value", type: "date" }];
+    expect(
+      errorOf(() =>
+        renderNative(
+          native("SELECT v FROM m WHERE time > {{d}}", date),
+          { d: "2300-01-01T00:00:00Z" },
+          influxql,
+          options,
+        ),
+      ),
+    ).toMatch(/from 1677-09-21 to 2262-04-11/);
+    const filter: TemplateTag[] = [
+      {
+        name: "f",
+        kind: "field-filter",
+        type: "text",
+        field: { schema: null, table: "m", column: "host" },
+      },
+    ];
+    expect(
+      errorOf(() =>
+        renderNative(native("SELECT v FROM m WHERE {{f}}", filter), { f: "a" }, influxql, options),
+      ),
+    ).toBe("invalid-query: f is a field filter, which InfluxQL cannot take. Make it a value tag.");
+  });
+
+  it("quotes names with backslashes", () => {
+    expect(influxql.target.quoteIdentifier('a"b\\c')).toBe('"a\\"b\\\\c"');
+  });
+
+  it("is not InfluxDB's SQL, which a dialect writes", () => {
+    expect(sqlLanguage(influxdb)).toMatchObject({
+      id: "sql",
+      displayName: "SQL",
+      dialect: influxdb,
+    });
+    expect(influxql.dialect).toBeUndefined();
   });
 });
 

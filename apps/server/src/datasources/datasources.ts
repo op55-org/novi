@@ -3,6 +3,7 @@ import {
   type DatasourceDetail,
   type DatasourceSummary,
   type Engine,
+  type EngineLanguage,
   type FormValue,
   isNoviError,
   NoviError,
@@ -16,6 +17,7 @@ import { writeInitialGrant } from "../access/grants.ts";
 import { inIds } from "../db/arrays.ts";
 import { isUniqueViolation } from "../db/errors.ts";
 import { dataSources, storedResults, tables } from "../db/schema.ts";
+import { type EngineDefinition, engineLanguages } from "../engines.ts";
 import { DEFAULT_STATEMENT_LIMIT } from "../pipeline/shares.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
@@ -37,17 +39,29 @@ const NOT_FOUND = "There is no such data source.";
 /** How long a connection test may take before it is reported as unreachable. */
 const TEST_TIMEOUT_MS = 30_000;
 
-export function describeEngine(driver: Driver): Engine {
+/** An engine as the admin screens see it. */
+export function describeEngine(engine: EngineDefinition): Engine {
+  const { driver } = engine;
   return {
     id: driver.id,
     displayName: driver.displayName,
     form: driver.form,
     capabilities: driver.capabilities,
+    languages: describeLanguages(engine),
   };
 }
 
+/** The languages an engine's questions may be written in, as people see them. */
+function describeLanguages(engine: EngineDefinition): EngineLanguage[] {
+  if (!engine.driver.capabilities.native) return [];
+  return engineLanguages(engine).map((language) => ({
+    id: language.id,
+    displayName: language.displayName,
+  }));
+}
+
 export function listEngines(services: Pick<Services, "engines">): Engine[] {
-  return services.engines.list().map((engine) => describeEngine(engine.driver));
+  return services.engines.list().map(describeEngine);
 }
 
 function requireDriver(services: Pick<Services, "engines">, engine: string): Driver {
@@ -117,6 +131,7 @@ async function summarize(
     ...(engine?.dialect
       ? { functions: [...services.pipeline.supported(engine.dialect)].sort() }
       : {}),
+    ...(engine ? { languages: describeLanguages(engine) } : {}),
     ...(checker.isAdmin ? { tableCount: counts.get(row.id) ?? 0 } : {}),
   };
 }

@@ -1,4 +1,4 @@
-import { formatLocal, NoviError, type TimeUnit } from "@novi/core";
+import { formatLocal, NoviError, type ParamKind, type TimeUnit } from "@novi/core";
 import {
   binWriter,
   quantileOf,
@@ -17,6 +17,7 @@ import type {
   StoredRead,
   TextMatch,
 } from "../dialect.ts";
+import type { NativeLanguage } from "../native/language.ts";
 import { join, numberOutOfRange, param, raw, type Sql, sql, word } from "../sql.ts";
 import {
   divisionOperands,
@@ -858,4 +859,91 @@ export const influxdb: Dialect = {
   defaultTemporalStorage: "instant",
   // InfluxDB's timestamps without a zone are instants on UTC, its `time` among them.
   nativeTime: (databaseType) => (/^Timestamp/.test(databaseType) ? "instant" : "source-local"),
+};
+
+/** The largest and smallest whole numbers InfluxQL reads exactly: its integers have 64 bits. */
+const INT64_MAX = 2n ** 63n - 1n;
+const INT64_MIN = -(2n ** 63n);
+
+/**
+ * A value as InfluxQL takes it, as a named parameter: text, a 64-bit
+ * whole number, a double, or a boolean, and a time as text, which InfluxQL
+ * reads as a time where it is compared with `time` (a day as its midnight
+ * on UTC). It takes no missing value. A whole number past 2^53 stays its
+ * digits, which the driver sends as a JSON number (`kinds` says which),
+ * read by InfluxDB as a 64-bit integer.
+ */
+function influxqlValue(
+  value: string | number | boolean | null,
+  type: ParamKind,
+): string | number | boolean {
+  if (value === null) {
+    throw new NoviError(
+      "invalid-query",
+      "InfluxQL takes no missing value as a parameter. Give the variable a value, or put it in an optional clause [[ … ]].",
+    );
+  }
+  switch (type) {
+    case "text":
+      return String(value);
+    case "integer":
+    case "number": {
+      const number = Number(value);
+      if (!Number.isFinite(number))
+        throw numberOutOfRange("InfluxQL", String(value), "finite numbers");
+      return number;
+    }
+    case "exact": {
+      const text = String(value).trim();
+      if (/^[-+]?\d+$/.test(text)) {
+        const whole = BigInt(text);
+        if (whole >= INT64_MIN && whole <= INT64_MAX) return whole.toString();
+      }
+      throw numberOutOfRange("InfluxQL", text, "64-bit whole numbers and doubles");
+    }
+    case "boolean":
+      return value === true || value === "true";
+    case "date":
+      return String(value);
+    case "instant": {
+      const epoch = Number(value);
+      checkInstant(epoch);
+      return new Date(epoch).toISOString();
+    }
+    default:
+      throw new NoviError(
+        "invalid-query",
+        "InfluxQL takes text, numbers, true or false, and times as parameters, and nothing else.",
+      );
+  }
+}
+
+/**
+ * InfluxQL, InfluxDB's own query language, as a language its questions may
+ * be written in by hand. Strings are `'…'` and names `"…"`, each with a
+ * backslash escaping the next character; `/…/` is a regular expression,
+ * which no value is ever written into; parameters are named, and Novi
+ * names them by number (`$1`). It has no dialect, so it takes value
+ * variables and not field filters.
+ */
+export const influxql: NativeLanguage = {
+  id: "influxql",
+  displayName: "InfluxQL",
+  syntax: {
+    strings: [{ quote: "'", backslash: true }],
+    escapeStrings: false,
+    dollarQuotes: false,
+    identifiers: ['"'],
+    identifierBackslash: true,
+    dashCommentNeedsSpace: false,
+    hashComments: false,
+    nestedBlockComments: false,
+    regexes: true,
+    placeholders: { question: false, dollarNumber: true, named: ["$"] },
+  },
+  target: {
+    quoteIdentifier: (name) => `"${name.replace(/[\\"]/g, "\\$&")}"`,
+    bind: (index, value, type) => ({ text: `$${index}`, value: influxqlValue(value, type) }),
+    namesParams: true,
+  },
 };
