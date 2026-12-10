@@ -1027,6 +1027,7 @@ server, the editor, and the agents' tools alike:
 | --- | --- | --- |
 | `optionalClauses` | Whether `[[ … ]]` around a tag is a clause kept only when its tags have values. Without them every `[[` is the text's own (a language whose text is JSON). With them, `[[ … ]]` with no tag between is still the text's own. | yes |
 | `tagKinds` | The kinds of tags its text may hold: `value`, bound apart from the text; `field-filter`, a condition only a dialect writes, so only the engine's SQL declares it. Empty for a language whose engine binds nothing: a tag there is refused, saying to write the value in the text. | `value` |
+| `regexes` | Where `/…/` is a regular expression, so a `{{` inside it is the text's own: after the words and signs it names, where its grammar lets an operand begin. Absent where `/` always divides. | where an operand may begin (below) |
 
 Shared code refuses what a language does not take, in words that say so,
 and the editor does not offer it; the registry refuses a declaration the
@@ -1037,7 +1038,7 @@ Things to settle for a language, as InfluxQL did:
 
 | Question | InfluxQL's answer |
 | --- | --- |
-| What hides `{{` from the lexer | `'…'` and `"…"` with backslash escapes, `--` and `/* */` comments, and regular expressions `/…/` where a pattern may begin (`NativeSyntax.regexes`); anywhere else `/` divides |
+| What hides `{{` from the lexer | `'…'` and `"…"` with backslash escapes, `--` and `/* */` comments, and regular expressions `/…/` wherever its grammar lets an operand begin (`NativeSyntax.regexes`: at the start, after `SELECT`, `FROM`, `WHERE`, `BY`, `AND`, `OR`, and after `(`, `,`, a qualified measurement's `.`, and every operator); after an operand `/` divides |
 | How values are bound | Named parameters `$1`, `$2`, … in the request's body; the engine's own placeholders in the text are refused |
 | What a value may be | Text, numbers, true or false, and times as text; a number the language cannot hold exactly and a missing value are refused |
 | What the columns are | A run's types from the engine (InfluxQL: the plan's schema from `EXPLAIN VERBOSE`); a result whose columns cannot be told apart is refused |

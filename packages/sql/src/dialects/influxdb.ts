@@ -1127,6 +1127,17 @@ function influxqlValue(
 }
 
 /**
+ * Where InfluxQL's grammar lets an operand, and so a regular expression,
+ * begin: after the words that start a list of fields, measurements,
+ * dimensions, or a condition, and after `(`, `,`, the `.` of a qualified
+ * measurement, and every operator.
+ */
+const INFLUXQL_REGEXES = {
+  afterWords: ["SELECT", "FROM", "WHERE", "BY", "AND", "OR"],
+  afterSigns: ["(", ",", ".", "=", "<", ">", "=~", "!~", "+", "-", "*", "/", "%", "&", "|", "^"],
+};
+
+/**
  * InfluxQL, InfluxDB's own query language, as a language its questions may
  * be written in by hand. Strings are `'…'` and names `"…"`, each with a
  * backslash escaping the next character; `/…/` is a regular expression,
@@ -1149,7 +1160,9 @@ export const influxql: NativeLanguage = {
     dashCommentNeedsSpace: false,
     hashComments: false,
     nestedBlockComments: false,
-    regexes: true,
+    // A regular expression is an operand (`unary_expr`) and a measurement's
+    // name in InfluxQL's grammar, so one begins wherever an operand may.
+    regexes: INFLUXQL_REGEXES,
     placeholders: { question: false, dollarNumber: true, named: ["$"] },
   },
   target: {

@@ -254,7 +254,27 @@ describe("text with regular expressions", () => {
     dashCommentNeedsSpace: false,
     hashComments: false,
     nestedBlockComments: false,
-    regexes: true,
+    regexes: {
+      afterWords: ["SELECT", "FROM", "WHERE", "BY", "AND", "OR"],
+      afterSigns: [
+        "(",
+        ",",
+        ".",
+        "=",
+        "<",
+        ">",
+        "=~",
+        "!~",
+        "+",
+        "-",
+        "*",
+        "/",
+        "%",
+        "&",
+        "|",
+        "^",
+      ],
+    },
     placeholders: { question: false, dollarNumber: true, named: ["$"] },
   };
   const tagNames = (text: string) => templateTags(text, influxql).names;
@@ -267,6 +287,20 @@ describe("text with regular expressions", () => {
     ).toEqual(["v"]);
     expect(tagNames("SELECT /{{f}}/ FROM /{{m}}/, /{{n}}/ GROUP BY /{{g}}/")).toEqual([]);
     expect(tagNames("SELECT v FROM m WHERE host !~/{{a}}/ /* {{b}} */")).toEqual([]);
+  });
+
+  it("reads a regular expression wherever the language's grammar lets an operand begin", () => {
+    expect(
+      tagNames(
+        [
+          'SELECT count(/^[{{a}}]$/), max( /{{b}}/ ), /{{c}}/ FROM /{{d}}/, "db"."rp"./{{e}}/',
+          "WHERE host =~/{{f}}/ AND x !~ /{{g}}/ OR (y = /{{h}}/) AND z <> /{{i}}/ AND /{{j}}/",
+          "GROUP BY time(1h), /{{k}}/ ORDER BY time",
+        ].join(" "),
+      ),
+    ).toEqual([]);
+    expect(tagNames("select /{{a}}/ from /{{b}}/ group by /{{c}}/")).toEqual([]);
+    expect(tagNames("/{{a}}/")).toEqual([]);
   });
 
   it("reads `/` after an operand as division, so tags after it are tags", () => {
@@ -292,7 +326,7 @@ describe("text with regular expressions", () => {
 
   it("leaves `/` as division in a language without them", () => {
     expect(
-      templateTags("SELECT a FROM m WHERE x =~ /{{r}}/", { ...influxql, regexes: false }).names,
+      templateTags("SELECT a FROM m WHERE x =~ /{{r}}/", { ...influxql, regexes: undefined }).names,
     ).toEqual(["r"]);
   });
 });

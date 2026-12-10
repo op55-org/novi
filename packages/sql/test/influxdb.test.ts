@@ -26,6 +26,7 @@ import {
   param,
   render,
   renderNative,
+  type SqlParam,
   sql,
   sqlLanguage,
 } from "../src/index.ts";
@@ -979,5 +980,126 @@ describe("InfluxDB case and matching that ignores case", () => {
       rows: ROWS.length,
       differ: [],
     });
+  });
+});
+
+/**
+ * InfluxQL's regular expressions on a server, at every position its
+ * grammar lets one begin (an operand, a measurement's name): with `{{`
+ * inside the expression, which is the language's own text, and a tag
+ * outside it, the statement Novi sends answers as the same statement
+ * written by hand with the value in place. Positions the server itself
+ * refuses are refused alike.
+ */
+describe("InfluxQL's regular expressions on a server", () => {
+  let engine: Engine | null = null;
+  let cpu = "";
+  beforeAll(async () => {
+    engine = await openInfluxdb();
+    await engine?.create(
+      "cpu",
+      [
+        ["host", "Dictionary(Int32, Utf8)"],
+        ["usage", "Float64"],
+        ["time", "Timestamp(ns)"],
+      ],
+      [
+        ["a", 1.5, "1772323200000000000"],
+        ["b", 2.5, "1772326800000000000"],
+        ["a", 4, "1772330400000000000"],
+      ],
+    );
+    cpu = engine?.dialect.quoteIdentifier("cpu") ?? "";
+  });
+  afterAll(async () => {
+    await engine?.close();
+  });
+
+  /** `$CPU` is the table's name as stored; `{{v}}` is inside every pattern and `{{h}}` outside. */
+  const POSITIONS = [
+    "SELECT /^[{{v}}u]sage$/ FROM $CPU WHERE host = {{h}}",
+    "SELECT usage, /^[{{v}}u]sage$/ FROM $CPU WHERE host = {{h}}",
+    "SELECT count(/^[{{v}}u]sage$/) FROM $CPU WHERE host = {{h}}",
+    "SELECT max( /^[{{v}}u]sage$/ ) FROM $CPU WHERE host = {{h}}",
+    "SELECT usage FROM /[{{v}}c]pu$/ WHERE host = {{h}}",
+    "SELECT usage FROM $CPU, /[{{v}}c]pu$/ WHERE host = {{h}}",
+    'SELECT usage FROM "novi_test"."autogen"./[{{v}}c]pu$/ WHERE host = {{h}}',
+    "SELECT count(usage) FROM $CPU WHERE host = {{h}} GROUP BY /^[{{v}}h]ost$/",
+    "SELECT count(usage) FROM $CPU WHERE host = {{h}} AND time > 0 GROUP BY time(1h), /^[{{v}}h]ost$/",
+    "SELECT usage FROM $CPU WHERE host =~ /^[{{v}}a]$/ AND host = {{h}}",
+    "SELECT usage FROM $CPU WHERE host !~/^[{{v}}z]$/ AND host = {{h}}",
+    "SELECT usage FROM $CPU WHERE (host =~ /[{{v}}a]/) AND host = {{h}}",
+    "SELECT usage FROM $CPU WHERE host = {{h}} OR host =~ /^[{{v}}b]$/",
+    "SELECT usage FROM $CPU WHERE host = {{h}} AND /[{{v}}a]/",
+    "SELECT usage FROM $CPU WHERE host = {{h}} AND host = /[{{v}}a]/",
+    "SELECT usage FROM $CPU WHERE host = {{h}} AND host <> /[{{v}}a]/",
+    "SELECT usage + /[{{v}}a]/ FROM $CPU WHERE host = {{h}}",
+    "SHOW MEASUREMENTS WITH MEASUREMENT =~ /[{{v}}c]pu$/ WHERE host = {{h}}",
+    "SHOW TAG VALUES FROM $CPU WITH KEY =~ /^[{{v}}h]ost$/ WHERE host = {{h}}",
+    "SHOW TAG KEYS FROM /[{{v}}c]pu$/ WHERE host = {{h}}",
+    "SHOW SERIES FROM /[{{v}}c]pu$/ WHERE host = {{h}}",
+    "SHOW FIELD KEYS FROM /[{{v}}c]pu$/",
+    // Division, after an operand: the tags after it are tags.
+    "SELECT usage / {{d}} FROM $CPU WHERE host = {{h}}",
+    "SELECT count(usage) / {{d}} FROM $CPU WHERE host = {{h}}",
+  ];
+  const TAGS: TemplateTag[] = [
+    { name: "h", kind: "value", type: "text" },
+    { name: "d", kind: "value", type: "number" },
+  ];
+  // Not a whole number: InfluxQL reads a whole number sent as a value as unsigned.
+  const VALUES = { h: "a", d: 2.5 };
+
+  it("reads each as the language's text, and runs as written by hand", async (context) => {
+    const server = engine;
+    if (server?.influxql === undefined) return context.skip();
+    const answer = (text: string, params: readonly SqlParam[]) =>
+      (server.influxql as NonNullable<Engine["influxql"]>)(text, params).then(
+        (body) => body,
+        // The server's refusal, but where in the text it stopped, which a parameter moves.
+        (error: unknown) =>
+          `refused: ${String(error)
+            .replace(/ at pos \d+/g, "")
+            .slice(0, 300)}`,
+      );
+    const results = [];
+    for (const position of POSITIONS) {
+      const text = position.replaceAll("$CPU", cpu);
+      const names = templateTags(text, influxql.syntax).names;
+      const tags = TAGS.filter((tag) => names.includes(tag.name));
+      const rendered = renderNative(
+        {
+          type: "native",
+          version: 1,
+          datasourceId: DATASOURCE,
+          language: "influxql",
+          text,
+          tags,
+        },
+        VALUES,
+        influxql,
+        { reportTimeZone: "UTC", weekStart: 1, now: Date.parse("2026-03-10T15:00:00Z") },
+      );
+      const byHand = text.replaceAll("{{h}}", "'a'").replaceAll("{{d}}", "2.5");
+      results.push({
+        position,
+        names,
+        sent: await answer(rendered.text, rendered.params),
+        byHand: await answer(byHand, []),
+      });
+    }
+    for (const { position, names, sent, byHand } of results) {
+      expect({ position, names, sent }).toEqual({
+        position,
+        // The tags outside the patterns, in the order they stand.
+        names: ["h", "d"]
+          .filter((name) => position.includes(`{{${name}}}`))
+          .sort((a, b) => position.indexOf(`{{${a}}}`) - position.indexOf(`{{${b}}}`)),
+        sent: byHand,
+      });
+    }
+    // Most positions answer; InfluxDB 3 itself refuses a pattern as a
+    // condition or beside `=`, `<>`, or `+`, and `SHOW SERIES`.
+    expect(results.filter((each) => !each.sent.startsWith("refused")).length).toBe(19);
   });
 });

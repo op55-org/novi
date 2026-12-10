@@ -42,8 +42,6 @@ const DOLLAR_NUMBER = /\$\d+/y;
 const NAMED = /[:@$][A-Za-z_][A-Za-z0-9_]*/y;
 const QUESTION = /\?\d*/y;
 const BRACES = /\{\s*[A-Za-z_][A-Za-z0-9_]*\s*:[^}]*\}?/y;
-/** What a regular expression may follow (`NativeSyntax.regexes`), as the last word or run of signs before it. */
-const BEFORE_REGEX = /(^|^SELECT|^FROM|^BY|,|=~|!~)$/i;
 /** The last word or run of signs before a regular expression, when it is not one of these. */
 const OPERAND = "\u0000";
 
@@ -125,7 +123,7 @@ export function lex(
     }
 
     // Regular expressions (InfluxQL).
-    if (char === "/" && syntax.regexes === true && BEFORE_REGEX.test(before)) {
+    if (char === "/" && syntax.regexes !== undefined && regexMayBegin(before, syntax.regexes)) {
       const end = regexEnd(text, i);
       keep(i, end);
       operand(end);
@@ -319,6 +317,21 @@ function blockCommentEnd(text: string, from: number, nested: boolean): number {
     } else i += 1;
   }
   return text.length;
+}
+
+/**
+ * Whether a regular expression may begin after `before`, the last word or
+ * run of signs (`NativeSyntax.regexes`): at the start, after a word the
+ * language names, or after a run of signs that ends with a sign it names.
+ */
+function regexMayBegin(before: string, regexes: NonNullable<NativeSyntax["regexes"]>): boolean {
+  if (before === "") return true;
+  if (before === OPERAND) return false;
+  if (IDENT_CHAR.test(before[0] as string)) {
+    const word = before.toUpperCase();
+    return regexes.afterWords.some((after) => after.toUpperCase() === word);
+  }
+  return regexes.afterSigns.some((after) => before.endsWith(after));
 }
 
 /** The index after a regular expression `/…/` starting at `from`, where a backslash escapes the next character. */

@@ -318,12 +318,20 @@ export const nativeSyntaxSchema = z.strictObject({
   /** `/* … *\/` comments nest. */
   nestedBlockComments: z.boolean(),
   /**
-   * `/…/` is a regular expression, with a backslash escaping the next
-   * character, where a list of names or a pattern may begin: after
-   * `SELECT`, `FROM`, `BY`, `,`, `=~`, and `!~` (InfluxQL). Anywhere else
-   * `/` divides.
+   * Where `/…/` is a regular expression, with a backslash escaping the next
+   * character (InfluxQL): at the start of the text, after one of
+   * `afterWords` (compared ignoring case), and after a run of signs that
+   * ends with one of `afterSigns`; that is, where the language's grammar
+   * lets an operand begin. Anywhere else, after an operand (a name, a
+   * string, a number, a tag, a closing bracket), `/` divides. Absent where
+   * `/` always divides.
    */
-  regexes: z.boolean().optional(),
+  regexes: z
+    .strictObject({
+      afterWords: z.array(z.string().regex(/^[A-Za-z_]+$/)).max(64),
+      afterSigns: z.array(z.string().regex(/^[^\sA-Za-z0-9_$]+$/)).max(64),
+    })
+    .optional(),
   /** What the engine reads as a placeholder. */
   placeholders: z.strictObject({
     question: z.boolean(),

@@ -83,6 +83,8 @@ export interface Engine {
    * `INSERT` give such an engine the rows instead.
    */
   append?(table: string, rows: readonly SqlParam[][]): Promise<void>;
+  /** Runs InfluxQL (InfluxDB), values named by number: the answer's JSON lines as the server sent them. */
+  influxql?(text: string, params: readonly SqlParam[]): Promise<string>;
   close(): Promise<void>;
 }
 
@@ -928,6 +930,13 @@ export async function openInfluxdb(): Promise<Engine | null> {
     standIn: false,
     create,
     append,
+    influxql: (text, params) =>
+      post("/api/v3/query_influxql", {
+        db: database,
+        q: text,
+        params: Object.fromEntries(params.map((value, index) => [String(index + 1), value])),
+        format: "jsonl",
+      }),
     async raw(text, params) {
       const described = await query(`DESCRIBE ${text}`, params);
       const columns = described.map((row) => ({
