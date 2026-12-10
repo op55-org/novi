@@ -7,6 +7,7 @@ import {
   createConnectContext,
   type DriverValue,
   type PassEnd,
+  type PassOptions,
   runPass,
   type SyncedContext,
   type SyncedKind,
@@ -35,17 +36,21 @@ export class CopyHarness {
   readonly service: SyncedContext;
   published: Published | null = null;
   generation = 0;
+  /** The working copy's memory limit, in megabytes; the store's own when absent. */
+  memoryLimitMb: number | undefined;
 
   constructor(options: {
     folder: string;
     kind: SyncedKind;
     config: FormValue;
     service: SyncedContext;
+    memoryLimitMb?: number;
   }) {
     this.folder = options.folder;
     this.kind = options.kind;
     this.config = options.config;
     this.service = options.service;
+    this.memoryLimitMb = options.memoryLimitMb;
   }
 
   /** The working file of the sync in hand. */
@@ -55,13 +60,19 @@ export class CopyHarness {
 
   /** One pass into the working copy; when it finishes, publishes it. */
   async pass(
-    options: { signal?: AbortSignal; now?: () => number; until?: number } = {},
+    options: {
+      signal?: AbortSignal;
+      now?: () => number;
+      until?: number;
+      progress?: PassOptions["progress"];
+    } = {},
   ): Promise<PassEnd> {
     const working = this.workingFile;
     const copy = await WorkingCopy.open({
       file: working,
       base: this.published,
       tempDirectory: this.folder,
+      ...(this.memoryLimitMb === undefined ? {} : { memoryLimitMb: this.memoryLimitMb }),
     });
     const connection = await this.kind.connect(this.config, this.service);
     try {
@@ -71,6 +82,7 @@ export class CopyHarness {
         signal: options.signal ?? new AbortController().signal,
         until: options.until ?? Number.POSITIVE_INFINITY,
         ...(options.now ? { now: options.now } : {}),
+        ...(options.progress ? { progress: options.progress } : {}),
       });
       if (!end.finished) {
         copy.close();

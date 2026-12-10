@@ -1065,6 +1065,8 @@ export interface SeenRequest {
   query: Record<string, string>;
   set: string;
   project: string | null;
+  /** Its `Prefer` header, if it had one. */
+  prefer?: string;
 }
 
 /** The stand-in, listening on a loopback port of its own. */
@@ -1188,7 +1190,13 @@ export class AnalyticsStandIn {
     const version = parts[odata + 1];
     const set = parts.slice(odata + 2).join("/");
     const query = Object.fromEntries(url.searchParams.entries());
-    this.requests.push({ path: url.pathname, query, set, project: projectName });
+    this.requests.push({
+      path: url.pathname,
+      query,
+      set,
+      project: projectName,
+      ...(request.headers.prefer ? { prefer: String(request.headers.prefer) } : {}),
+    });
 
     // Signing in.
     const authorization = request.headers.authorization ?? "";
@@ -1260,9 +1268,21 @@ export class AnalyticsStandIn {
       return;
     }
 
+    // Pages as small as the client prefers (OData's odata.maxpagesize), never larger than its own.
+    const preferred = /odata\.maxpagesize=(\d+)/.exec(String(request.headers.prefer ?? ""));
+    const pageSize = Math.min(
+      this.options.pageSize,
+      Number(preferred?.[1] ?? Number.POSITIVE_INFINITY),
+    );
     try {
-      const page = this.#answer(set, project, query, url);
-      json(200, page);
+      const page = this.#answer(set, project, query, url, pageSize);
+      json(
+        200,
+        page,
+        preferred && pageSize < this.options.pageSize
+          ? { "preference-applied": `odata.maxpagesize=${pageSize}` }
+          : {},
+      );
     } catch (error) {
       if (error instanceof Refusal)
         json(error.status, { error: { code: "0", message: error.message } });
@@ -1275,6 +1295,7 @@ export class AnalyticsStandIn {
     project: number | null,
     query: Record<string, string>,
     url: URL,
+    pageSize: number,
   ): Record<string, unknown> {
     const schema = this.organization.schema();
     const type = [...schema.values()].find((each) => each.set === set);
@@ -1334,7 +1355,7 @@ export class AnalyticsStandIn {
         : true;
 
     // A query's rows are kept while its pages are read, rather than made again for each page.
-    const pagingKey = JSON.stringify([set, project, { ...query, $skiptoken: null }]);
+    const pagingKey = JSON.stringify([set, project, pageSize, { ...query, $skiptoken: null }]);
     const kept = query.$skiptoken ? this.#paging.get(pagingKey) : undefined;
     let rows: Record<string, unknown>[] = kept ?? [];
     if (kept) {
@@ -1384,7 +1405,7 @@ export class AnalyticsStandIn {
     const top = query.$top ? Number(query.$top) : Number.POSITIVE_INFINITY;
     const skip = query.$skiptoken ? Number(query.$skiptoken) : 0;
     const limit = Math.min(top, rows.length);
-    const end = Math.min(limit, skip + this.options.pageSize);
+    const end = Math.min(limit, skip + pageSize);
     if (end < limit) this.#paging.set(pagingKey, rows);
     else this.#paging.delete(pagingKey);
     const body: Record<string, unknown> = {

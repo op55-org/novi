@@ -1199,8 +1199,10 @@ asks its questions there.
   next goes on from the last batch written: each batch is written with
   where its pull goes on from, in one transaction. Rows reach the file a
   batch at a time, so a sync holds one batch whatever the size of the
-  service. A failure keeps the copy before. A change of scope starts the
-  copy over; a new token does not.
+  service, and the working copy's writer uses at most 64 MB
+  (`WRITER_MEMORY_MB`), spilling to the copy's folder beyond it. A
+  failure keeps the copy before. A change of scope starts the copy over;
+  a new token does not.
 - **Columns change as the service's do.** A column a table newly declares
   (a custom field) or declares with another type makes that table read in
   full again; one it no longer declares is dropped. The metadata sync

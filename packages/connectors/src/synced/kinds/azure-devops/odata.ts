@@ -18,7 +18,8 @@ import type { ServiceResponse, SyncedContext } from "../../types.ts";
  *   `499b84ac-1321-427f-aa17-267ca6975798`) and keeps until shortly before
  *   it expires. Azure DevOps' own OAuth is not offered: Microsoft retires it.
  * - **Pages.** Analytics pages large answers itself (`@odata.nextLink`,
- *   whose `$skiptoken` Analytics designs per entity); Novi follows the link
+ *   whose `$skiptoken` Analytics designs per entity), at most `PAGE_ROWS`
+ *   entities each where it takes the preference; Novi follows the link
  *   only to the feed it asked, never elsewhere.
  * - **Length.** Analytics refuses a GET longer than 3,000 characters (with
  *   a 404); a query whose `$select` would pass that is sent without it, and
@@ -33,6 +34,15 @@ export const ANALYTICS_VERSION = "v2.0";
 
 /** Analytics refuses longer GET requests. */
 const MAX_URL = 3000;
+
+/**
+ * The most entities Novi asks Analytics to send in one page, with OData's
+ * `Prefer: odata.maxpagesize`. What one page holds bounds what a sync holds
+ * at once: a page of 10,000 wide revisions takes some 400 MB to read, one
+ * of 1,000 about 100 MB. A service that ignores the preference sends the
+ * pages it chooses.
+ */
+export const PAGE_ROWS = 1000;
 
 /** How Novi signs in to Azure DevOps. */
 export type Credentials =
@@ -191,6 +201,7 @@ export class ODataClient {
         authorization: await this.#authorization(signal),
         accept,
         "odata-maxversion": "4.0",
+        prefer: `odata.maxpagesize=${PAGE_ROWS}`,
       },
       signal,
     });

@@ -115,7 +115,7 @@ export interface WorkingCopyOptions {
   base: { file: string; declaration: CopyDeclaration; marks: Record<string, Json> } | null;
   /** A folder of the data source's own for DuckDB's temporary files. */
   tempDirectory: string;
-  /** The most memory the writer uses, in megabytes; 512 when absent. */
+  /** The most memory the writer uses, in megabytes; `WRITER_MEMORY_MB` when absent. */
   memoryLimitMb?: number | undefined;
 }
 
@@ -123,6 +123,14 @@ const PROGRESS = "novi_sync";
 const SEQ = "__novi_seq";
 /** Rows a DuckDB data chunk holds at most. */
 const CHUNK_ROWS = 2048;
+
+/**
+ * The memory a working copy's writer may use, in megabytes. Past it DuckDB
+ * spills to the copy's temporary folder: a full read of a large table
+ * (finding the last row of each key) then takes longer, not more memory,
+ * beside a server whose questions need it more.
+ */
+export const WRITER_MEMORY_MB = 64;
 
 const quote = (name: string): string => `"${name.replaceAll('"', '""')}"`;
 const mainTable = (name: string) => `main.${quote(name)}`;
@@ -303,7 +311,7 @@ export class WorkingCopy {
         autoload_known_extensions: "false",
         allow_community_extensions: "false",
         allow_unsigned_extensions: "false",
-        memory_limit: `${options.memoryLimitMb ?? 512}MB`,
+        memory_limit: `${options.memoryLimitMb ?? WRITER_MEMORY_MB}MB`,
         temp_directory: options.tempDirectory,
         threads: "2",
       });
@@ -631,17 +639,28 @@ export class WorkingCopy {
   async #stageText(
     temporary: string,
     columns: readonly string[],
-    rows: readonly (readonly (string | null)[])[],
+    rows:
+      | readonly (readonly (string | null)[])[]
+      | { count: number; at(index: number): (string | null)[] },
   ): Promise<void> {
     await this.#run(
       `CREATE TEMP TABLE ${quote(temporary)} (${columns
         .map((column) => `${quote(column)} VARCHAR`)
         .join(", ")})`,
     );
+    // Rows are made into text a chunk at a time, so a large batch is never held as text whole.
+    const made = "count" in rows ? rows : null;
+    const listed = "count" in rows ? null : rows;
+    const count = made?.count ?? listed?.length ?? 0;
+    const at = (index: number): readonly (string | null)[] =>
+      made ? made.at(index) : (listed?.[index] ?? []);
     const appender = await this.#connection.createAppender(temporary, "main", "temp");
     try {
-      for (let start = 0; start < rows.length; start += CHUNK_ROWS) {
-        const slice = rows.slice(start, start + CHUNK_ROWS);
+      for (let start = 0; start < count; start += CHUNK_ROWS) {
+        const slice: (readonly (string | null)[])[] = [];
+        for (let index = start; index < Math.min(count, start + CHUNK_ROWS); index++) {
+          slice.push(at(index));
+        }
         const chunk = DuckDBDataChunk.create(columns.map(() => VARCHAR));
         chunk.setColumns(columns.map((_, index) => slice.map((row) => row[index] ?? null)));
         appender.appendDataChunk(chunk);
@@ -674,21 +693,26 @@ export class WorkingCopy {
         (key) => state.table.columns.find((column) => column.name === key) as SyncedColumn,
       );
       if (batch.rows.length > 0) {
-        const text = batch.rows.map((row, index) => {
-          for (const key of keyColumns) {
-            const value = row[key.name];
-            if (value === undefined || value === null) {
-              throw new NoviError(
-                "datasource-unavailable",
-                `A row of ${name} has no ${key.name}, which identifies its rows, so the sync stopped. The service sent something Novi did not expect.`,
-              );
+        const rows = batch.rows;
+        const text = {
+          count: rows.length,
+          at: (index: number) => {
+            const row = rows[index] as (typeof rows)[number];
+            for (const key of keyColumns) {
+              const value = row[key.name];
+              if (value === undefined || value === null) {
+                throw new NoviError(
+                  "datasource-unavailable",
+                  `A row of ${name} has no ${key.name}, which identifies its rows, so the sync stopped. The service sent something Novi did not expect.`,
+                );
+              }
             }
-          }
-          return [
-            String(state.seq + index),
-            ...columns.map((column) => textOf(name, column, row[column.name])),
-          ];
-        });
+            return [
+              String(state.seq + index),
+              ...columns.map((column) => textOf(name, column, row[column.name])),
+            ];
+          },
+        };
         await this.#stageText("novi_batch", [SEQ, ...columns.map((c) => c.name)], text);
         const list = columns.map((column) => quote(column.name)).join(", ");
         const converted = casts(columns, "b").join(", ");

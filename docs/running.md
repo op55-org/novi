@@ -659,6 +659,15 @@ on from there.
 add them to `NOVI_ALLOWED_HOSTS` where the operator limits hosts
 ([What data sources may reach](#what-data-sources-may-reach)).
 
+**Memory.** A sync holds one page from Analytics at a time, of at most
+1,000 work items or revisions (Novi asks for pages that size), and its
+copy's writer uses at most 64 MB, spilling to the copy's folder beyond
+it. On an organization of 30,000 work items and 300,000 revisions, a
+first sync held about 250 MB more than the server holds otherwise; a
+sync of a day's changes, about 10 MB more. Should Analytics not take the
+preference for pages of 1,000, a sync holds more while it reads one of
+its own pages.
+
 **Its copy on disk.** Copies are kept in `NOVI_SYNC_DIR` (the data
 directory's `synced` folder by default), one folder per data source,
 removed with it. Several servers on one database must share that folder

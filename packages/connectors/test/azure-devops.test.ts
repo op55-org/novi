@@ -199,6 +199,12 @@ describe("Azure DevOps Boards", { timeout: 120_000 }, () => {
     // One look at the metadata, and the organization's projects once.
     expect(standIn.sent("$metadata")).toHaveLength(1);
     expect(standIn.sent("Projects", null).length).toBe(2);
+    // Every page is asked to be small, so a sync holds little at once.
+    expect(
+      standIn.requests.filter((each) => each.set !== "token").map((each) => each.prefer),
+    ).toEqual(
+      standIn.requests.filter((each) => each.set !== "token").map(() => "odata.maxpagesize=1000"),
+    );
   });
 
   it("syncs what changed, what is new, and what is gone, and nothing else", async () => {

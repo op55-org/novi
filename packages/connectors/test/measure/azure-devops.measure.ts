@@ -88,14 +88,23 @@ async function measure(items: number): Promise<void> {
   let clock = NOW;
   let requests = 0;
   let peak = 0;
+  /** The most the JavaScript heap and memory outside it (buffers, DuckDB's own) held. */
+  let heap = 0;
+  let outside = 0;
   const sampler = setInterval(() => {
-    peak = Math.max(peak, process.memoryUsage().rss);
+    const now = process.memoryUsage();
+    peak = Math.max(peak, now.rss);
+    heap = Math.max(heap, now.heapUsed);
+    outside = Math.max(outside, now.rss - now.heapTotal);
   }, 100);
   try {
     const harness = new CopyHarness({
       folder,
       kind: azureDevOpsBoards({ analyticsOrigin: served.origin, now: () => clock }),
       config: { organization: "fabrikam", signIn: "pat", token: "pat-right" },
+      ...(process.env.NOVI_MEASURE_COPY_MB
+        ? { memoryLimitMb: Number(process.env.NOVI_MEASURE_COPY_MB) }
+        : {}),
       service: {
         fetch: createServiceFetch(createConnectContext({ allowedHosts: ["127.0.0.1"] }), {
           loopbackHttp: true,
@@ -105,14 +114,32 @@ async function measure(items: number): Promise<void> {
     });
     const run = async (label: string) => {
       requests = 0;
-      peak = 0;
+      const before = process.memoryUsage().rss;
+      peak = before;
+      heap = 0;
+      outside = 0;
       const load = loadavg()[0]?.toFixed(1);
       const started = performance.now();
-      const end = await harness.pass();
+      // The most held while each table was read (and, for the last, while the copy was finished).
+      const byTable = new Map<string, number>();
+      let table = "start";
+      const watch = setInterval(() => {
+        byTable.set(table, Math.max(byTable.get(table) ?? 0, process.memoryUsage().rss));
+      }, 50);
+      const end = await harness.pass({
+        progress: (progress) => {
+          table = progress.table ?? "finishing";
+        },
+      });
+      clearInterval(watch);
+      if (process.env.NOVI_MEASURE_TABLES) {
+        for (const [name, rss] of byTable)
+          console.log(`    ${name}: at most ${(rss / 1e6).toFixed(0)} MB`);
+      }
       const seconds = (performance.now() - started) / 1000;
       const bytes = harness.published ? statSync(harness.published.file).size : 0;
       console.log(
-        `${label}: ${seconds.toFixed(1)} s, ${requests} requests, ${end.rows} rows written, copy ${(bytes / 1e6).toFixed(1)} MB, at most ${(peak / 1e6).toFixed(0)} MB held, load average ${load} then ${loadavg()[0]?.toFixed(1)}`,
+        `${label}: ${seconds.toFixed(1)} s, ${requests} requests, ${end.rows} rows written, copy ${(bytes / 1e6).toFixed(1)} MB, ${(before / 1e6).toFixed(0)} MB held before and at most ${(peak / 1e6).toFixed(0)} MB during (${((peak - before) / 1e6).toFixed(0)} MB more; JavaScript heap at most ${(heap / 1e6).toFixed(0)} MB, outside it at most ${(outside / 1e6).toFixed(0)} MB), load average ${load} then ${loadavg()[0]?.toFixed(1)}`,
       );
     };
     await run("First sync");
