@@ -48,6 +48,7 @@ import { unseen } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
 import type { PoolLease } from "../datasources/connections.ts";
 import { dataSources, queryExecutions, questions } from "../db/schema.ts";
+import { invocationRecord } from "../identity/invocation.ts";
 import type { Subject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
 import { type GraphAccess, inspectAccess, requireAccess, requireFound } from "./authorize.ts";
@@ -710,6 +711,8 @@ function invalidQuery(graph: SourceGraph, bound: Bound): NoviError | null {
 
 async function prepare(context: RunContext): Promise<void> {
   const { env, spec } = context;
+  // Everything prepared here is run: an agent reads rows only when its person allowed it.
+  env.scope.checker.requireRows();
   const access = need(context.access, "authorize");
   const graph = need(context.graph, "resolve");
   const bound = need(context.bound, "load");
@@ -1485,6 +1488,7 @@ async function record(context: RunContext): Promise<void> {
       cacheHit: context.cacheHit,
       errorCode: context.error?.code ?? null,
       ...readTotals(read),
+      ...invocationRecord(subject.type === "user" ? subject.invocation : null),
     });
     context.recorded = true;
     // Totals reported while the record was written.
