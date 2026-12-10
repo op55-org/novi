@@ -472,8 +472,8 @@ over each variation; one still left fails, naming it.
   Marks Herceg reports as `unreported` (gauges) are listed in
   `test/omissions.test.ts` with what holds them instead;
 - hands Herceg the result's values exactly (`test/prepared.ts`), read
-  from what Herceg was given: `test/setup.ts` records each mark's table
-  and channels as Herceg's mark functions receive them (`test/handed.ts`).
+  from what Herceg was given: each mark's own table and channels, which a
+  built mark gives (`mark.table`, `mark.spec`; `test/handed.ts`).
   Every row of every data mark's table is a row of the result, each field
   holding its value digit for digit; a row filled in holds no amount; a
   pie's "Other" holds the sum of what it gathers; a bin the query made
