@@ -2902,8 +2902,17 @@ those.
   engine quotes them. The tables are listed beside the editor, closed
   until asked for (on a phone, in a sheet).
 - **Keys.** Run, or Ctrl or Cmd and Enter, runs the text, or the text
-  selected. Tab indents; Escape and then Tab leaves the editor, which its
-  description tells a screen reader.
+  selected. Tab takes the completion offered, and otherwise indents;
+  Escape puts a completion list away, and Escape and then Tab leaves the
+  editor, which its description tells a screen reader. The editor is the
+  question's text, not an edit to drop: Undo takes changes back.
+- **Problems** Novi finds in the template (an unclosed clause, a malformed
+  tag) are marked in the text once typing rests and listed under the
+  editor, as the formula field marks and lists its own; the place a run's
+  error names is marked the same way. The list of completions and the
+  mark look as the formula field's do, though the two are separate code:
+  the formula field is the builder's own text field, and the editor is
+  CodeMirror.
 - **Tags** are found in the text as it is typed; each keeps its settings
   (label, kind, type, field, condition, several values, required,
   default) while its name stays in the text. Their controls are the
@@ -2915,6 +2924,9 @@ those.
   anything is clicked), when it runs, and when focus leaves the editor;
   Undo, the address, and saving follow it as they do for a built
   question.
+- **Saving** opens the question as saved, which runs it with no values:
+  the run the server keeps a SQL question's columns from, so it is
+  offered as data and to join at once.
 - **The answer** is the question page's result area, a table first.
   Nothing on it needs a column's field: no drills or sorting by header.
   A failure shows Novi's words and, to someone who may write SQL, the
