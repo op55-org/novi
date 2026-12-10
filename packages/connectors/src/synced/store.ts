@@ -42,12 +42,21 @@ import type {
  *   (`WORKING_VERSION`): a working copy of another is begun again.
  * - **One row per key.** Changes replace rows of the same key; a full read
  *   or a slice is written to a stage first, and replaces the table (or its
- *   slice) when it ends, keeping the last row given for each key.
+ *   slice) when it ends, keeping the last row given for each key. The stage
+ *   of a full read becomes the table, so the rows are not written twice.
  * - **Columns follow the declaration.** A column a table no longer
  *   declares is dropped; a new or retyped one makes the table be read in
  *   full (the rows already there have no value for it), except in an open
- *   table, which keeps the columns it found and adds or widens them as
- *   batches bring them.
+ *   table, which adds or widens columns as batches bring them (never
+ *   narrowing one, `widerType`). A full read of an open table keeps the
+ *   columns it found holding a value, with the types it found; a read of
+ *   changes keeps the columns the table had.
+ * - **A split table is kept as its parts** (`SyncedTable.splitBy`): its
+ *   full read is staged whole, and when it ends each value of the column
+ *   it is split by becomes a table of the copy with the rows of that value
+ *   and the columns they hold. A part keeps its name from one read to the
+ *   next; a part a read no longer makes is dropped with the table's
+ *   others.
  * - **Names are the store's to give** (`names.ts`): any name a service
  *   gives becomes one people's SQL can use, distinct in its table, with the
  *   service's own kept as its label. The store's own tables are where no
@@ -56,8 +65,9 @@ import type {
  *   each one's form, so numbers and times keep every digit: a whole number
  *   is never rounded through a double, an instant needs its offset.
  * - **What a kind hands over is bounded**, whatever the kind: a batch of at
- *   most `MAX_BATCH_VALUES` values and `MAX_BATCH_BYTES` of text, a table of
- *   at most `MAX_COLUMNS` columns, and places to go on from (`resume`,
+ *   most `MAX_BATCH_VALUES` values given, `MAX_BATCH_CELLS` places (rows
+ *   times columns), and `MAX_BATCH_BYTES` of text, a table of at most
+ *   `MAX_COLUMNS` columns and `MAX_PARTS` parts, and places to go on from (`resume`,
  *   `mark`) of at most `MAX_PLACE_BYTES`, `MAX_PLACE_DEPTH` deep, without
  *   characters the application database cannot keep. A pull that gives a
  *   place it already gave is going in circles, and fails.
@@ -66,8 +76,8 @@ import type {
 /** The version of a copy's declaration beside its file. */
 export const COPY_VERSION = 1;
 
-/** The version of a working copy's record of its progress (`__novi_sync`). */
-export const WORKING_VERSION = 2;
+/** The version of a working copy's record of its progress (`__novi_sync`) and its stages. */
+export const WORKING_VERSION = 3;
 
 /** What the store declares of a copy's tables, kept beside its file (`copy-….json`). */
 export interface CopyDeclaration {
@@ -154,6 +164,13 @@ interface TableState {
   rows: number;
   /** Rows given to the pull in hand so far: the order that decides which row of a key is kept. */
   seq: number;
+  /**
+   * The columns the kind declares, with the copy's names (an open table's
+   * others are found by its pulls): those a full read begins with.
+   * Absent in a working copy that did not record them: a full read then
+   * begins with every column the table holds.
+   */
+  declared?: SyncedColumn[] | undefined;
 }
 
 /** What a table's next pull starts from. */
@@ -184,6 +201,17 @@ const PROGRESS = `${RESERVED_PREFIX}_sync`;
 const SEQ = `${RESERVED_PREFIX}_seq`;
 /** Rows a DuckDB data chunk holds at most. */
 const CHUNK_ROWS = 2048;
+/**
+ * The catalog the working file is attached as, named in every statement on
+ * a table of the copy: DuckDB looks for `main.x` in its system catalog too,
+ * where a table a service names `duckdb_tables` would meet DuckDB's own view.
+ */
+const WORK = "work";
+/**
+ * The rows of a row group the writer writes: DuckDB's own (122,880) holds
+ * far more of each column in memory while it checkpoints a wide table.
+ */
+const ROW_GROUP_ROWS = 8192;
 
 /**
  * The memory a working copy's writer may use, in megabytes, for tables up
@@ -196,17 +224,39 @@ export const WRITER_MEMORY_MB = 64;
 
 /**
  * The memory the writer needs for each column of the table it writes, in
- * KiB: DuckDB holds every column of a chunk at its full width (2,048 rows),
- * as text and as the table's type. Measured: 900 columns write in 64 MB,
- * 1,800 in 128 MB, 2,000 in 200 MB, 4,000 in 500 MB.
+ * KiB: a row group is written a block (256 KiB) of each column at a time,
+ * and DuckDB holds every column of a chunk at its full width (2,048 rows),
+ * as text and as the table's type. Measured with row groups of
+ * `ROW_GROUP_ROWS`, each row holding text of about 25 characters in a third
+ * of the columns: 300 columns of 40,000 rows write in 64 MB; 1,000 of
+ * 30,000 rows fail in 125 MB and write in 250 MB; 2,000 of 15,000 rows
+ * write in 500 MB.
  */
-const KIB_PER_COLUMN = 128;
+const KIB_PER_COLUMN = 256;
 
 /** The most columns a table of a copy has: wider ones fail, naming the table. */
 export const MAX_COLUMNS = 2_000;
 
-/** The most values (rows times columns, keys counted too) one batch may hold. */
+/**
+ * The most values one batch may hold: each row's values given (a column a
+ * row leaves out or gives as null is none), and the keys it deletes or
+ * lists.
+ */
 export const MAX_BATCH_VALUES = 1_000_000;
+
+/**
+ * The most places one batch's rows may fill, rows times the table's
+ * columns: what the store writes, missing values included. Higher than
+ * `MAX_BATCH_VALUES`, since rows of a table of items of several shapes
+ * (DynamoDB's) leave most columns out.
+ */
+export const MAX_BATCH_CELLS = 16_000_000;
+
+/** The most parts a split table (`SyncedTable.splitBy`) becomes. */
+export const MAX_PARTS = 100;
+
+/** Columns whose values a split table's parts are counted for in one statement. */
+const PRESENCE_COLUMNS = 32;
 
 /** The most text one batch's values may come to, in characters. */
 export const MAX_BATCH_BYTES = 32 * 1024 * 1024;
@@ -218,8 +268,15 @@ export const MAX_PLACE_BYTES = 64 * 1024;
 export const MAX_PLACE_DEPTH = 32;
 
 const quote = (name: string): string => `"${name.replaceAll('"', '""')}"`;
-const stageTable = (name: string) => `${PROGRESS}.${quote(`stage ${name}`)}`;
+/**
+ * A table's stage: beside the copy's tables, under a name no kind's table
+ * can have, so a full read's can become the table by a change of name.
+ */
+const stageName = (name: string) => `${RESERVED_PREFIX}_stage ${name}`;
+const stageTable = (name: string) => `${WORK}.main.${quote(stageName(name))}`;
 const keysTable = (name: string) => `${PROGRESS}.${quote(`keys ${name}`)}`;
+/** The values a split table's full read has found of the column it is split by. */
+const partsTable = (name: string) => `${PROGRESS}.${quote(`parts ${name}`)}`;
 /** The store's temporary tables: in the temporary catalog, under names no kind's table can have. */
 const temporary = (name: string) => `${RESERVED_PREFIX}_${name}`;
 const temporaryTable = (name: string) => `temp.main.${quote(temporary(name))}`;
@@ -248,8 +305,56 @@ export function storedType(column: Pick<SyncedColumn, "type" | "scale">): string
 
 const sameType = (a: SyncedColumn, b: SyncedColumn) => storedType(a) === storedType(b);
 
+/**
+ * The type that holds the values of two types of a column, never narrower
+ * than either: the same type (a decimal with the larger scale), `integer`
+ * within `decimal` or `number`, and `text` for any other two. Whether a
+ * decimal's whole digits still fit beside the larger scale is the kind's
+ * to know (it gives `text` when they do not).
+ */
+export function widerType(
+  held: Pick<SyncedColumn, "type" | "scale">,
+  given: Pick<SyncedColumn, "type" | "scale">,
+): Pick<SyncedColumn, "type" | "scale"> {
+  if (held.type === given.type) {
+    return held.type === "decimal"
+      ? { type: "decimal", scale: Math.max(held.scale ?? 0, given.scale ?? 0) }
+      : { type: held.type };
+  }
+  for (const [narrow, wide] of [
+    [held, given],
+    [given, held],
+  ] as const) {
+    if (narrow.type === "integer" && wide.type === "decimal") {
+      return { type: "decimal", scale: wide.scale ?? 0 };
+    }
+    if (narrow.type === "integer" && wide.type === "number") return { type: "number" };
+  }
+  return { type: "text" };
+}
+
+/**
+ * SQL for a column's value as text: a decimal without the zeros its scale
+ * pads it with (`12.50` in a column of scale 2 reads `12.5`, as the service
+ * gave it), anything else as DuckDB writes it.
+ */
+function asText(column: Pick<SyncedColumn, "type" | "scale">, value: string): string {
+  if (column.type === "decimal" && (column.scale ?? 0) > 0) {
+    return `regexp_replace(regexp_replace(CAST(${value} AS VARCHAR), '0+$', ''), '\\.$', '')`;
+  }
+  return `CAST(${value} AS VARCHAR)`;
+}
+
 /** A column's name in what the service gives (rows, keys): its own, where the copy named it otherwise. */
 const givenName = (column: SyncedColumn) => column.label ?? column.name;
+
+/** `column` with `type` (and its scale, for a decimal). */
+function withType(column: SyncedColumn, type: Pick<SyncedColumn, "type" | "scale">): SyncedColumn {
+  const { scale: _, ...rest } = column;
+  return type.type === "decimal"
+    ? { ...rest, type: "decimal", scale: type.scale ?? 0 }
+    : { ...rest, type: type.type };
+}
 
 /** A value as JSON text; whole numbers past a double's range keep every digit. */
 function jsonText(value: SyncedValue): string {
@@ -411,6 +516,15 @@ function checkTable(table: SyncedTable): void {
   }
   const byName = new Map(table.columns.map((column) => [column.name, column]));
   if (table.key.length === 0) throw fail("it has no key");
+  if (
+    table.splitBy !== undefined &&
+    table.key.some((key) => {
+      const column = byName.get(key);
+      return column !== undefined && givenName(column) === table.splitBy;
+    })
+  ) {
+    throw fail(`it is split by "${table.splitBy}", which is part of its key`);
+  }
   for (const key of table.key) {
     const column = byName.get(key);
     if (!column || column.lookup) throw fail(`its key column "${key}" is not one of its columns`);
@@ -525,12 +639,6 @@ export class WorkingCopy {
   readonly #baseMemoryMb: number;
   #memoryMb: number;
   #closed = false;
-  /**
-   * The file's own catalog, named in every statement on a table of the
-   * copy: DuckDB looks for `main.x` in its system catalog too, where a
-   * table a service names `duckdb_tables` would meet DuckDB's own view.
-   */
-  readonly #catalog: string;
 
   private constructor(
     file: string,
@@ -538,10 +646,8 @@ export class WorkingCopy {
     connection: DuckDBConnection,
     states: Map<string, TableState>,
     memoryMb: number,
-    catalog: string,
   ) {
     this.file = file;
-    this.#catalog = catalog;
     this.#instance = instance;
     this.#connection = connection;
     this.#states = states;
@@ -572,27 +678,33 @@ export class WorkingCopy {
       await copyFile(options.base.file, options.file, constants.COPYFILE_FICLONE);
     }
     const memoryMb = options.memoryLimitMb ?? WRITER_MEMORY_MB;
-    let instance: DuckDBInstance;
-    try {
-      instance = await DuckDBInstance.create(options.file, {
-        autoinstall_known_extensions: "false",
-        autoload_known_extensions: "false",
-        allow_community_extensions: "false",
-        allow_unsigned_extensions: "false",
-        memory_limit: `${memoryMb}MB`,
-        temp_directory: options.tempDirectory,
-        threads: "2",
-      });
-    } catch (error) {
-      throw new NoviError(
-        "unavailable",
-        /lock/i.test(messageOf(error))
-          ? "Another sync is still writing this data source's next copy. Try again in a minute."
-          : `Novi could not open the data source's next copy: ${messageOf(error).split("\n")[0]}`,
-      );
-    }
+    const instance = await DuckDBInstance.create(":memory:", {
+      autoinstall_known_extensions: "false",
+      autoload_known_extensions: "false",
+      allow_community_extensions: "false",
+      allow_unsigned_extensions: "false",
+      memory_limit: `${memoryMb}MB`,
+      temp_directory: options.tempDirectory,
+      threads: "2",
+    });
     const connection = await instance.connect();
     try {
+      // The file is attached rather than opened so its row groups can be small: writing one
+      // holds a block of each column at once (see `KIB_PER_COLUMN`).
+      await connection
+        .run(
+          `ATTACH '${options.file.replaceAll("'", "''")}' AS ${WORK} (ROW_GROUP_SIZE ${ROW_GROUP_ROWS})`,
+        )
+        .catch((error: unknown) => {
+          throw new NoviError(
+            "unavailable",
+            /lock/i.test(messageOf(error))
+              ? "Another sync is still writing this data source's next copy. Try again in a minute."
+              : `Novi could not open the data source's next copy: ${messageOf(error).split("\n")[0]}`,
+          );
+        });
+      await connection.run(`USE ${WORK}`);
+      await connection.run("SET write_buffer_row_group_count = 1");
       await connection.run("SET TimeZone = 'UTC'");
       if (exists) {
         const versions = (
@@ -646,10 +758,7 @@ export class WorkingCopy {
           ]);
         }
       }
-      const catalog = String(
-        (await connection.runAndReadAll("SELECT current_database()")).getRowsJson()[0]?.[0] ?? "",
-      );
-      return new WorkingCopy(options.file, instance, connection, states, memoryMb, catalog);
+      return new WorkingCopy(options.file, instance, connection, states, memoryMb);
     } catch (error) {
       connection.closeSync();
       instance.closeSync();
@@ -659,7 +768,7 @@ export class WorkingCopy {
 
   /** A table of the copy, as statements name it. */
   #mainTable(name: string): string {
-    return `${quote(this.#catalog)}.main.${quote(name)}`;
+    return `${WORK}.main.${quote(name)}`;
   }
 
   /** The rows written by this working copy so far, over every table. */
@@ -725,7 +834,8 @@ export class WorkingCopy {
 
   /**
    * Says which tables the service has now: gives each, and each column, its
-   * name in the copy, and drops the tables the service no longer has.
+   * name in the copy, and drops the tables the service no longer has, with
+   * the parts of a split table it no longer has.
    */
   async declare(tables: readonly SyncedTable[]): Promise<void> {
     this.#tables = copyNames(tables.map((table) => table.name));
@@ -733,12 +843,35 @@ export class WorkingCopy {
       tables.map((table) => [table.name, copyNames(table.columns.map((column) => column.name))]),
     );
     const keep = new Set(this.#tables.values());
-    for (const name of [...this.#states.keys()]) {
-      if (keep.has(name)) continue;
+    /** Tables dropped with their rows; and tables this working copy reads again from nothing. */
+    const drop = new Set<string>();
+    const again = new Set<string>();
+    for (const [name, state] of this.#states) {
+      const partOf = state.table.partOf;
+      if (!keep.has(partOf ?? name)) {
+        drop.add(name);
+      } else if (partOf !== undefined && keep.has(name)) {
+        // A part gives way to a table the service names as it is named; the table it was
+        // split from is read again, and names its parts anew.
+        drop.add(name);
+        again.add(partOf);
+      }
+    }
+    for (const name of again) {
+      await this.#transaction(null, async () => {
+        await this.#run(`DROP TABLE IF EXISTS ${stageTable(name)}`);
+        await this.#run(`DROP TABLE IF EXISTS ${partsTable(name)}`);
+        await this.#run(`DELETE FROM ${PROGRESS}.progress WHERE name = $1`, [name]);
+        await this.#run(`DELETE FROM ${PROGRESS}.seen WHERE name = $1`, [name]);
+      });
+      this.#states.delete(name);
+    }
+    for (const name of drop) {
       await this.#transaction(null, async () => {
         await this.#run(`DROP TABLE IF EXISTS ${this.#mainTable(name)}`);
         await this.#run(`DROP TABLE IF EXISTS ${stageTable(name)}`);
         await this.#run(`DROP TABLE IF EXISTS ${keysTable(name)}`);
+        await this.#run(`DROP TABLE IF EXISTS ${partsTable(name)}`);
         await this.#run(`DELETE FROM ${PROGRESS}.progress WHERE name = $1`, [name]);
         await this.#run(`DELETE FROM ${PROGRESS}.seen WHERE name = $1`, [name]);
       });
@@ -783,6 +916,7 @@ export class WorkingCopy {
         pull: null,
         rows: 0,
         seq: 0,
+        declared: declared.columns,
       };
       await this.#fit(declared.columns.length);
       await this.#transaction(null, async () => {
@@ -822,6 +956,16 @@ export class WorkingCopy {
             `ALTER TABLE ${this.#mainTable(name)} ADD COLUMN ${quote(column.name)} ${storedType(column)}`,
           );
           if (!open && !column.lookup) readAgain = true;
+        } else if (open && !column.lookup) {
+          // Rows may have widened a column an open table declares: it is never narrowed again.
+          const kept = withType(column, widerType(had, column));
+          if (!sameType(had, kept)) {
+            statements.push(
+              `ALTER TABLE ${this.#mainTable(name)} ALTER COLUMN ${quote(column.name)} SET DATA TYPE ${storedType(kept)}`,
+            );
+          }
+          columns.push(kept);
+          continue;
         } else if (!sameType(had, column)) {
           statements.push(
             `ALTER TABLE ${this.#mainTable(name)} ALTER COLUMN ${quote(column.name)} SET DATA TYPE ${storedType(column)}`,
@@ -843,18 +987,24 @@ export class WorkingCopy {
     const next: TableState = {
       ...state,
       table: { ...declared, columns },
+      declared: declared.columns,
       ...(readAgain ? { mark: null, pull: null, seq: 0 } : {}),
     };
     checkTable(next.table);
+    // A full read under way replaces the table when it ends, from its stage: the table is left
+    // as it is meanwhile (an open table's columns are the stage's, not the table's, until then).
+    const replacing =
+      !readAgain && state.pull?.staged === true && state.pull.replaces.kind === "table";
     await this.#fit(columns.length);
     await this.#transaction(name, async () => {
       // A pull that was under way when the shape changed starts over in full.
       if (readAgain) {
         await this.#run(`DROP TABLE IF EXISTS ${stageTable(name)}`);
         await this.#run(`DROP TABLE IF EXISTS ${keysTable(name)}`);
+        await this.#run(`DROP TABLE IF EXISTS ${partsTable(name)}`);
         await this.#run(`DELETE FROM ${PROGRESS}.seen WHERE name = $1`, [name]);
       }
-      for (const statement of statements) await this.#run(statement);
+      if (!replacing) for (const statement of statements) await this.#run(statement);
       if (state.pull?.staged && !readAgain) {
         await this.#alignStage(name, next.table);
       }
@@ -873,8 +1023,8 @@ export class WorkingCopy {
   async #alignStage(name: string, table: SyncedTable): Promise<void> {
     const rows = (
       await this.#connection.runAndReadAll(
-        `SELECT column_name, data_type FROM duckdb_columns() WHERE schema_name = '${PROGRESS}' AND table_name = $1`,
-        [`stage ${name}`],
+        `SELECT column_name, data_type FROM duckdb_columns() WHERE database_name = '${WORK}' AND schema_name = 'main' AND table_name = $1`,
+        [stageName(name)],
       )
     ).getRowsJson();
     const staged = new Map(rows.map(([column, type]) => [String(column), String(type)]));
@@ -928,17 +1078,30 @@ export class WorkingCopy {
         `The pull of ${given} replaces rows by "${replacesGiven.kind === "from" ? replacesGiven.column : ""}", which is not one of its columns.`,
       );
     }
+    if (state.table.splitBy !== undefined && replaces.kind !== "table") {
+      throw new NoviError(
+        "internal",
+        `The pull of ${given} is not a full read, which is the only read a split table takes.`,
+      );
+    }
     const staged = replaces.kind !== "rows";
     const sweeps = replaces.kind === "rows" && replaces.sweep === true;
-    const next: TableState = { ...state, pull: { replaces, resume: null, staged }, seq: 0 };
+    // A full read keeps what it finds: it begins with the columns the kind declares, and its
+    // rows bring the rest, with the types they hold this time.
+    const table =
+      replaces.kind === "table" && state.declared !== undefined
+        ? { ...state.table, columns: state.declared }
+        : state.table;
+    const next: TableState = { ...state, table, pull: { replaces, resume: null, staged }, seq: 0 };
+    await this.#fit(table.columns.length);
     await this.#transaction(name, async () => {
       await this.#run(`DELETE FROM ${PROGRESS}.seen WHERE name = $1`, [name]);
       if (sweeps) {
         await this.#run(`DROP TABLE IF EXISTS ${keysTable(name)}`);
         await this.#run(
-          `CREATE TABLE ${keysTable(name)} (${state.table.key
+          `CREATE TABLE ${keysTable(name)} (${table.key
             .map((key) => {
-              const column = state.table.columns.find((each) => each.name === key) as SyncedColumn;
+              const column = table.columns.find((each) => each.name === key) as SyncedColumn;
               return `${quote(key)} ${storedType(column)}`;
             })
             .join(", ")})`,
@@ -947,10 +1110,14 @@ export class WorkingCopy {
       if (staged) {
         await this.#run(`DROP TABLE IF EXISTS ${stageTable(name)}`);
         await this.#run(
-          `CREATE TABLE ${stageTable(name)} (${quote(SEQ)} BIGINT, ${state.table.columns
+          `CREATE TABLE ${stageTable(name)} (${quote(SEQ)} BIGINT, ${table.columns
             .map((column) => `${quote(column.name)} ${storedType(column)}`)
             .join(", ")})`,
         );
+      }
+      await this.#run(`DROP TABLE IF EXISTS ${partsTable(name)}`);
+      if (table.splitBy !== undefined) {
+        await this.#run(`CREATE TABLE ${partsTable(name)} (value VARCHAR PRIMARY KEY)`);
       }
       await this.#save(name, next);
     });
@@ -963,10 +1130,18 @@ export class WorkingCopy {
     return state;
   }
 
-  /** Adds or widens the columns a batch brings, on the table and on its stage. */
+  /**
+   * Adds the columns a batch brings, and widens those it brings with
+   * another type (`widerType`, never narrower), on the table and on its
+   * stage; on the stage alone in a full read, whose end replaces the table.
+   */
   async #addColumns(state: TableState, given: readonly SyncedColumn[]): Promise<void> {
     const name = state.table.name;
-    const targets = [this.#mainTable(name), ...(state.pull?.staged ? [stageTable(name)] : [])];
+    const pull = state.pull;
+    const targets = [
+      ...(pull?.staged && pull.replaces.kind === "table" ? [] : [this.#mainTable(name)]),
+      ...(pull?.staged ? [stageTable(name)] : []),
+    ];
     const list = [...state.table.columns];
     const byGiven = new Map(list.map((column, index) => [givenName(column), index]));
     const fresh = copyNames(
@@ -975,18 +1150,19 @@ export class WorkingCopy {
     );
     for (const raw of given) {
       const index = byGiven.get(raw.name);
-      const column = named(
-        raw,
-        index === undefined
-          ? (fresh.get(raw.name) ?? raw.name)
-          : (list[index] as SyncedColumn).name,
-      );
-      if (index !== undefined && sameType(list[index] as SyncedColumn, column)) continue;
+      const had = index === undefined ? undefined : (list[index] as SyncedColumn);
+      const offered = named(raw, had === undefined ? (fresh.get(raw.name) ?? raw.name) : had.name);
+      // A column it has stays as it is unless the batch's type is wider; then it takes that
+      // type, with what the batch says of it.
+      const column = had === undefined ? offered : withType(offered, widerType(had, offered));
+      if (had !== undefined && sameType(had, column)) continue;
       for (const target of targets) {
         await this.#run(
-          index === undefined
+          had === undefined
             ? `ALTER TABLE ${target} ADD COLUMN ${quote(column.name)} ${storedType(column)}`
-            : `ALTER TABLE ${target} ALTER COLUMN ${quote(column.name)} SET DATA TYPE ${storedType(column)}`,
+            : `ALTER TABLE ${target} ALTER COLUMN ${quote(column.name)} SET DATA TYPE ${storedType(column)}${
+                column.type === "text" ? ` USING ${asText(had, quote(column.name))}` : ""
+              }`,
         );
       }
       if (index === undefined) {
@@ -1060,14 +1236,28 @@ export class WorkingCopy {
       );
     }
     checkPlace(given, batch.resume, "resume");
-    const values =
-      batch.rows.length *
-        Math.max(1, pulledColumns(state.table).length + (batch.columns?.length ?? 0)) +
-      ((batch.deletes?.length ?? 0) + (batch.keys?.length ?? 0)) * state.table.key.length;
-    if (values > MAX_BATCH_VALUES) {
-      throw new NoviError(
+    const tooMuch = (what: string) =>
+      new NoviError(
         "datasource-unavailable",
-        `A batch of ${given} held ${batch.rows.length.toLocaleString("en-US")} rows, ${values.toLocaleString("en-US")} values in all, more than Novi writes at once (${MAX_BATCH_VALUES.toLocaleString("en-US")}), so the sync stopped. The service sent more than Novi asked for.`,
+        `A batch of ${given} held ${batch.rows.length.toLocaleString("en-US")} rows, ${what}, so the sync stopped. The service sent more than Novi asked for.`,
+      );
+    const cells =
+      batch.rows.length *
+      Math.max(1, pulledColumns(state.table).length + (batch.columns?.length ?? 0));
+    if (cells > MAX_BATCH_CELLS) {
+      throw tooMuch(
+        `${cells.toLocaleString("en-US")} places in all for ${(cells / batch.rows.length).toLocaleString("en-US")} columns, more than Novi writes at once (${MAX_BATCH_CELLS.toLocaleString("en-US")})`,
+      );
+    }
+    let values =
+      ((batch.deletes?.length ?? 0) + (batch.keys?.length ?? 0)) * state.table.key.length;
+    for (const row of batch.rows) {
+      for (const value of Object.values(row)) if (value !== undefined && value !== null) values++;
+      if (values > MAX_BATCH_VALUES) break;
+    }
+    if (values > MAX_BATCH_VALUES) {
+      throw tooMuch(
+        `more than ${MAX_BATCH_VALUES.toLocaleString("en-US")} values in all, which is as many as Novi writes at once`,
       );
     }
     const place = createHash("sha256")
@@ -1143,6 +1333,7 @@ export class WorkingCopy {
         } finally {
           await this.#run(`DROP TABLE IF EXISTS ${temporaryTable("batch")}`);
         }
+        await this.#countParts(state, given);
       }
       const deletes = batch.deletes ?? [];
       if (deletes.length > 0) {
@@ -1195,6 +1386,222 @@ export class WorkingCopy {
   }
 
   /**
+   * For a split table, adds the values of the column it is split by that
+   * the rows just staged bring (from `state.seq` on) to those its pull has
+   * found, and fails once they are more than `MAX_PARTS`: early, rather than
+   * after reading the whole table.
+   */
+  async #countParts(state: TableState, given: string): Promise<void> {
+    const name = state.table.name;
+    const split = state.table.columns.find((column) => givenName(column) === state.table.splitBy);
+    if (split === undefined || state.pull?.staged !== true) return;
+    const value = asText(split, `s.${quote(split.name)}`);
+    await this.#run(
+      `INSERT INTO ${partsTable(name)} SELECT DISTINCT ${value} FROM ${stageTable(name)} s WHERE s.${quote(SEQ)} >= $1 AND s.${quote(split.name)} IS NOT NULL ON CONFLICT DO NOTHING`,
+      [state.seq],
+    );
+    const found = Number(
+      (
+        await this.#connection.runAndReadAll(`SELECT count(*) FROM ${partsTable(name)}`)
+      ).getRowsJson()[0]?.[0] ?? 0,
+    );
+    if (found > MAX_PARTS) throw tooManyParts(given, givenName(split));
+  }
+
+  /**
+   * Leaves only the last row of each key in a table's stage, found from the
+   * key and the order alone: a window over every column of a wide table
+   * needs more memory than the writer has.
+   */
+  async #keepLast(name: string, table: SyncedTable): Promise<void> {
+    const stage = stageTable(name);
+    await this.#run(
+      `DELETE FROM ${stage} WHERE ${quote(SEQ)} IN (SELECT ${quote(SEQ)} FROM (SELECT ${quote(SEQ)}, row_number() OVER (PARTITION BY ${table.key.map(quote).join(", ")} ORDER BY ${quote(SEQ)} DESC) AS n FROM ${stage}) WHERE n > 1)`,
+    );
+  }
+
+  /**
+   * Replaces a table read in full with the last row of each key its stage
+   * holds: with the columns that hold a value, for an open table (and
+   * every column it declares); or as its parts, for a split table, each
+   * with its key and the columns its rows hold. Returns the parts made and
+   * those of before, whose tables this read did not make again, dropped.
+   */
+  async #replaceFromStage(
+    name: string,
+    given: string,
+    state: TableState,
+  ): Promise<{ made: TableState[]; dropped: string[] }> {
+    const table = state.table;
+    const columns = table.columns;
+    const key = new Set(table.key);
+    const stage = stageTable(name);
+    const one = async (sql: string, values: DuckDBValue[] = []) =>
+      (await this.#connection.runAndReadAll(sql, values)).getRowsJson();
+    await this.#keepLast(name, table);
+    const declared = new Set((state.declared ?? columns).map((column) => column.name));
+    // What may be left out of what is made: the columns an open table found (not those it
+    // declares); every column but the key, of each part of a split table.
+    const optional = columns.filter(
+      (column) =>
+        !key.has(column.name) &&
+        !column.lookup &&
+        (table.splitBy !== undefined || (table.openColumns === true && !declared.has(column.name))),
+    );
+    const counts = optional.map((column) => `count(${quote(column.name)})`);
+    /** The columns of `columns` that hold a value where `held[i]` counts `optional[i]`'s. */
+    const holding = (held: readonly unknown[], leaveOut?: SyncedColumn) => {
+      const empty = new Set(optional.filter((_, index) => Number(held[index] ?? 0) === 0));
+      return columns.filter(
+        (column) => !empty.has(column) && (column !== leaveOut || key.has(column.name)),
+      );
+    };
+    const before = [...this.#states.values()].filter((each) => each.table.partOf === name);
+    const made: TableState[] = [];
+    await this.#run(`DROP TABLE IF EXISTS ${this.#mainTable(name)}`);
+    if (table.splitBy === undefined) {
+      const held: unknown[] = [];
+      for (let at = 0; at < counts.length; at += PRESENCE_COLUMNS) {
+        const some = counts.slice(at, at + PRESENCE_COLUMNS);
+        held.push(...((await one(`SELECT ${some.join(", ")} FROM ${stage}`))[0] ?? []));
+      }
+      const kept = holding(held);
+      // The stage becomes the table: copying it would hold a block of each column twice over.
+      for (const column of [
+        SEQ,
+        ...columns.filter((each) => !kept.includes(each)).map((each) => each.name),
+      ]) {
+        await this.#run(`ALTER TABLE ${stage} DROP COLUMN ${quote(column)}`);
+      }
+      await this.#run(`ALTER TABLE ${stage} RENAME TO ${quote(name)}`);
+      state.table = { ...table, columns: kept };
+    } else {
+      const split = columns.find((column) => givenName(column) === table.splitBy);
+      if (split === undefined) {
+        const rows = Number((await one(`SELECT count(*) FROM ${stage}`))[0]?.[0] ?? 0);
+        if (rows > 0) {
+          throw new NoviError(
+            "datasource-unavailable",
+            `No row of ${given} has ${table.splitBy}, which it is split by, so the sync stopped. Check the name it is split by. The copy before is kept.`,
+          );
+        }
+      } else {
+        made.push(...(await this.#makeParts(name, given, state, split, optional, holding, before)));
+      }
+    }
+    const dropped = before
+      .map((old) => old.table.name)
+      .filter((old) => !made.some((each) => each.table.name === old));
+    for (const old of dropped) {
+      await this.#run(`DROP TABLE IF EXISTS ${this.#mainTable(old)}`);
+      await this.#run(`DELETE FROM ${PROGRESS}.progress WHERE name = $1`, [old]);
+    }
+    await this.#run(`DROP TABLE IF EXISTS ${partsTable(name)}`);
+    return { made, dropped };
+  }
+
+  /**
+   * Makes a table of the copy for each value of `split` in a full read's
+   * last rows (its stage, once only the last row of each key is left), saving each as read: named `<table> <value>`
+   * as the service would (`<table> without <column>` for rows without
+   * one), keeping the name it had in the copy before.
+   */
+  async #makeParts(
+    name: string,
+    given: string,
+    state: TableState,
+    split: SyncedColumn,
+    optional: readonly SyncedColumn[],
+    holding: (held: readonly unknown[], leaveOut?: SyncedColumn) => SyncedColumn[],
+    before: readonly TableState[],
+  ): Promise<TableState[]> {
+    const table = state.table;
+    const stage = stageTable(name);
+    const value = asText(split, quote(split.name));
+    const read = async (sql: string) => (await this.#connection.runAndReadAll(sql)).getRowsJson();
+    const values = (
+      await read(
+        `SELECT ${value} FROM ${stage} GROUP BY 1 ORDER BY 1 NULLS LAST LIMIT ${MAX_PARTS + 2}`,
+      )
+    ).map((row) => row[0] ?? null);
+    if (values.filter((part) => part !== null).length > MAX_PARTS) {
+      throw tooManyParts(given, givenName(split));
+    }
+    // Which columns each part's rows hold, counted a few dozen columns at a time: one count of
+    // every column of a wide table at once needs more memory than the writer has.
+    const counts = new Map(values.map((part) => [JSON.stringify(part), [] as unknown[]]));
+    for (let at = 0; at < optional.length; at += PRESENCE_COLUMNS) {
+      const some = optional.slice(at, at + PRESENCE_COLUMNS);
+      for (const row of await read(
+        `SELECT ${value}, ${some.map((column) => `count(${quote(column.name)})`).join(", ")} FROM ${stage} GROUP BY 1`,
+      )) {
+        counts.get(JSON.stringify(row[0] ?? null))?.push(...row.slice(1));
+      }
+    }
+    const parts = values.map((part) => [part, ...(counts.get(JSON.stringify(part)) ?? [])]);
+    const source = table.label ?? table.name;
+    const column = givenName(split);
+    const serviceName = (part: unknown) =>
+      part === null ? `${source} without ${column}` : `${source} ${String(part)}`;
+    // A part keeps its name in the copy from one read to the next; a new one takes a free one.
+    const reuse = new Map(
+      before.map((each) => [each.table.label ?? each.table.name, each.table.name]),
+    );
+    const others = [...this.#states.keys()].filter(
+      (each) => !before.some((part) => part.table.name === each),
+    );
+    const fresh = copyNames(
+      parts.map((part) => serviceName(part[0])).filter((each) => !reuse.has(each)),
+      [...others, ...this.#tables.values(), ...reuse.values()],
+    );
+    const shown = (text: string) =>
+      Array.from(text).length > 120 ? `${Array.from(text).slice(0, 119).join("")}…` : text;
+    const made: TableState[] = [];
+    for (const part of parts) {
+      const label = serviceName(part[0]);
+      const partName = reuse.get(label) ?? fresh.get(label) ?? label;
+      const kept = holding(part.slice(1), split);
+      const names = new Set(kept.map((each) => each.name));
+      // A part is copied from the stage: a block of each of its columns read, and one written.
+      await this.#fit(2 * kept.length);
+      await this.#run(`DROP TABLE IF EXISTS ${this.#mainTable(partName)}`);
+      await this.#run(
+        `CREATE TABLE ${this.#mainTable(partName)} AS SELECT ${kept.map((each) => quote(each.name)).join(", ")} FROM ${stage} WHERE ${
+          part[0] === null ? `${quote(split.name)} IS NULL` : `${value} = $1`
+        }`,
+        part[0] === null ? [] : [String(part[0])],
+      );
+      const partTable: SyncedTable = {
+        name: partName,
+        ...(partName === label ? {} : { label }),
+        description:
+          part[0] === null
+            ? `The rows of ${source} without ${column}.`
+            : `The rows of ${source} whose ${column} is ${shown(String(part[0]))}.`,
+        columns: kept,
+        key: table.key,
+        ...(table.relations
+          ? { relations: table.relations.filter((relation) => names.has(relation.column)) }
+          : {}),
+        openColumns: true,
+        partOf: name,
+      };
+      checkTable(partTable);
+      const partState: TableState = {
+        table: partTable,
+        mark: null,
+        done: true,
+        pull: null,
+        rows: 0,
+        seq: 0,
+      };
+      await this.#save(partName, partState);
+      made.push(partState);
+    }
+    return made;
+  }
+
+  /**
    * Ends a table's pull: a staged one replaces the table, or its slice, with
    * the last row of each key; the table is then read for this working copy,
    * and its next pull starts from `end.mark`.
@@ -1204,15 +1611,13 @@ export class WorkingCopy {
     const state = this.#need(name);
     checkPlace(given, end.mark, "mark");
     const pull = state.pull;
+    let parts: { made: TableState[]; dropped: string[] } | null = null;
     await this.#transaction(name, async () => {
       if (pull?.staged) {
         const columns = state.table.columns;
         const list = columns.map((column) => quote(column.name)).join(", ");
-        const key = state.table.key.map(quote).join(", ");
-        const latest = `SELECT ${list} FROM ${stageTable(name)} QUALIFY row_number() OVER (PARTITION BY ${key} ORDER BY ${quote(SEQ)} DESC) = 1`;
         if (pull.replaces.kind === "table") {
-          await this.#run(`DROP TABLE ${this.#mainTable(name)}`);
-          await this.#run(`CREATE TABLE ${this.#mainTable(name)} AS ${latest}`);
+          parts = await this.#replaceFromStage(name, given, state);
         } else if (pull.replaces.kind === "from") {
           const from = pull.replaces;
           const column = columns.find((each) => each.name === from.column) as SyncedColumn;
@@ -1222,9 +1627,12 @@ export class WorkingCopy {
               .join(" AND ")})`,
             [textOf(given, column, from.value)],
           );
-          await this.#run(`INSERT INTO ${this.#mainTable(name)} (${list}) ${latest}`);
+          await this.#keepLast(name, state.table);
+          await this.#run(
+            `INSERT INTO ${this.#mainTable(name)} (${list}) SELECT ${list} FROM ${stageTable(name)}`,
+          );
         }
-        await this.#run(`DROP TABLE ${stageTable(name)}`);
+        await this.#run(`DROP TABLE IF EXISTS ${stageTable(name)}`);
       }
       if (pull?.replaces.kind === "rows" && pull.replaces.sweep === true) {
         // Rows whose key the service no longer listed are gone.
@@ -1242,6 +1650,10 @@ export class WorkingCopy {
       state.seq = 0;
       await this.#save(name, state);
     });
+    // The parts' states follow what the transaction committed.
+    const committed = parts as { made: TableState[]; dropped: string[] } | null;
+    for (const old of committed?.dropped ?? []) this.#states.delete(old);
+    for (const part of committed?.made ?? []) this.#states.set(part.table.name, part);
   }
 
   /**
@@ -1251,7 +1663,10 @@ export class WorkingCopy {
    * closed, and ready to publish.
    */
   async finish(): Promise<CopyDeclaration> {
-    const tables = [...this.#states.values()].map((state) => state.table);
+    // A split table is kept as its parts only.
+    const tables = [...this.#states.values()]
+      .map((state) => state.table)
+      .filter((table) => table.splitBy === undefined);
     const byName = new Map(tables.map((table) => [table.name, table]));
     // Rows whose owner is gone go with it; a row that names no owner stays.
     for (const table of tables) {
@@ -1277,6 +1692,14 @@ export class WorkingCopy {
         );
       }
     }
+    const stages = (
+      await this.#connection.runAndReadAll(
+        `SELECT table_name FROM duckdb_tables() WHERE database_name = '${WORK}' AND schema_name = 'main' AND starts_with(table_name, $1)`,
+        [stageName("")],
+      )
+    ).getRowsJson();
+    for (const [stage] of stages)
+      await this.#run(`DROP TABLE ${WORK}.main.${quote(String(stage))}`);
     await this.#run(`DROP SCHEMA ${PROGRESS} CASCADE`);
     await this.#run("CHECKPOINT");
     this.close();
@@ -1290,6 +1713,14 @@ export class WorkingCopy {
     this.#connection.closeSync();
     this.#instance.closeSync();
   }
+}
+
+/** The error a split table of more than `MAX_PARTS` parts fails with. */
+function tooManyParts(table: string, column: string): NoviError {
+  return new NoviError(
+    "datasource-unavailable",
+    `Splitting ${table} by ${column} would make more than ${MAX_PARTS} tables, so the sync stopped. Split it by a column with fewer values, such as the kind of each row. The copy before is kept.`,
+  );
 }
 
 /** The error `WorkingCopy.open` refuses a working copy of another version with. */

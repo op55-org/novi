@@ -66,6 +66,13 @@ export interface Config {
    */
   syncLoopbackHttp: LoopbackPlace[];
   /**
+   * Whether a synced source may sign in as the server itself
+   * (`NOVI_SYNC_SERVER_CREDENTIALS`): with the cloud role the server runs
+   * under, or the credentials its environment holds. Anyone who may add a
+   * data source can then read whatever those can. Off unless set.
+   */
+  syncServerCredentials: boolean;
+  /**
    * The only hosts and networks data sources may connect to. Empty means any
    * host, except the addresses drivers never connect to (cloud metadata
    * services, link-local ranges).
@@ -270,6 +277,12 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
     );
   }
   const syncDir = resolve(cwd, env.NOVI_SYNC_DIR?.trim() || join(dataDir, "synced"));
+  const syncServerCredentials = read(
+    "NOVI_SYNC_SERVER_CREDENTIALS",
+    z.enum(["true", "false"]),
+    "false",
+    "it must be true or false.",
+  );
 
   const idleDays = read(
     "NOVI_SESSION_IDLE_DAYS",
@@ -374,6 +387,7 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
     fileRoots,
     syncDir,
     syncLoopbackHttp,
+    syncServerCredentials: syncServerCredentials === "true",
     allowedHosts,
     trustedProxies,
     signInLoopbackHttp: signInLoopbackHttp === "true",

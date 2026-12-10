@@ -143,6 +143,12 @@ async function runServer(
       { places: config.syncLoopbackHttp.map((place) => `${place.host}:${place.port}`) },
     );
   }
+  if (config.syncServerCredentials) {
+    // Said at every start: whoever may add a data source reads what the server's own role can.
+    logger.warn(
+      "NOVI_SYNC_SERVER_CREDENTIALS lets synced sources sign in as this server: anyone who may add a data source can read whatever the server's cloud role or environment's credentials can.",
+    );
+  }
   let signals: Signals | null = null;
   let begun: NoviApp | null = null;
   let novi: NoviApp;

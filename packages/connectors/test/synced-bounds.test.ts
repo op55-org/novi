@@ -7,6 +7,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import {
   azureDevOpsBoards,
   MAX_BATCH_BYTES,
+  MAX_BATCH_CELLS,
   MAX_BATCH_VALUES,
   MAX_COLUMNS,
   MAX_PLACE_BYTES,
@@ -87,10 +88,30 @@ describe("the store's bounds", { timeout: 120_000 }, () => {
     const rows = Math.floor(MAX_BATCH_VALUES / columns.length) + 1;
     await withCopy([table("wide_rows", columns)], async (copy) => {
       await copy.begin("wide_rows", wholeTable);
-      const row = { id: 1 };
+      const row = Object.fromEntries(
+        columns.map((column, index) => [column, index === 0 ? 1 : "x"]),
+      );
       const batch: PullBatch = { rows: Array.from({ length: rows }, () => row), resume: 1 };
       await expect(copy.write("wide_rows", batch)).rejects.toThrow(
-        /A batch of wide_rows held 1,001 rows, 1,001,000 values in all, more than Novi writes at once \(1,000,000\)/,
+        /A batch of wide_rows held 1,001 rows, more than 1,000,000 values in all, which is as many as Novi writes at once/,
+      );
+    });
+  });
+
+  it("counts the values rows hold, not the columns they leave out, up to the places it writes", async () => {
+    const columns = ["id", ...Array.from({ length: 999 }, (_, index) => `c${index}`)];
+    await withCopy([table("sparse_rows", columns)], async (copy) => {
+      await copy.begin("sparse_rows", wholeTable);
+      // Items of several shapes: each row fills two of a thousand columns.
+      const sparse = Array.from({ length: 5_000 }, (_, index) => ({
+        id: index,
+        [`c${index % 999}`]: "x",
+      }));
+      expect(await copy.write("sparse_rows", { rows: sparse, resume: 1 })).toBe(5_000);
+      const many = Math.floor(MAX_BATCH_CELLS / columns.length) + 1;
+      const rows = Array.from({ length: many }, (_, index) => ({ id: index }));
+      await expect(copy.write("sparse_rows", { rows, resume: 2 })).rejects.toThrow(
+        /A batch of sparse_rows held 16,001 rows, 16,001,000 places in all for 1,000 columns, more than Novi writes at once \(16,000,000\)/,
       );
     });
   });
@@ -128,6 +149,38 @@ describe("the store's bounds", { timeout: 120_000 }, () => {
       /The table too_wide has 2,001 columns, more than Novi keeps in one table of a copy \(2,000\), so the sync stopped/,
     );
   });
+
+  it("writes a full read of many rows of a wide table in the memory it gives the writer", async () => {
+    // Items of several shapes make a table of hundreds of columns, each row filling a third.
+    const columns = ["id", ...Array.from({ length: 299 }, (_, index) => `c${index}`)];
+    const total = 40_000;
+    const batchRows = 3_000;
+    const file = await withCopy(
+      [{ ...table("many_shapes", columns), openColumns: true }],
+      async (copy, folder) => {
+        await copy.begin("many_shapes", wholeTable);
+        for (let at = 0; at < total; at += batchRows) {
+          const rows = Array.from({ length: Math.min(batchRows, total - at) }, (_, offset) => {
+            const id = at + offset;
+            const row: Record<string, Json> = { id };
+            for (let column = id % 3; column < 299; column += 3) {
+              row[`c${column}`] = `value ${id} of column ${column}`;
+            }
+            return row;
+          });
+          await copy.write("many_shapes", { rows, resume: at });
+        }
+        await copy.end("many_shapes", { mark: null });
+        await copy.finish();
+        return join(folder, "work-1.duckdb");
+      },
+    );
+    const [counted] = await readBack(
+      file,
+      `SELECT count(*)::INTEGER AS n, count("c298")::INTEGER AS held, max("c2") AS v FROM many_shapes`,
+    );
+    expect(counted).toEqual({ n: total, held: 13_333, v: "value 9998 of column 2" });
+  }, 600_000);
 
   it("refuses a pull that leads back to a place it read, so a service cannot keep it going round", async () => {
     await withCopy([table("circle", ["id", "v"])], async (copy) => {

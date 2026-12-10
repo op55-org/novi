@@ -53,6 +53,7 @@ export {
 } from "./synced/errors.ts";
 export { createServiceFetch, retryAfterSeconds, type ServiceFetchOptions } from "./synced/fetch.ts";
 export { type AzureDevOpsOptions, azureDevOpsBoards } from "./synced/kinds/azure-devops/index.ts";
+export { amazonDynamoDb, type DynamoDbOptions } from "./synced/kinds/dynamodb/index.ts";
 export { allowedName, copyNames, NAME_MAX } from "./synced/names.ts";
 export { createSyncedKindRegistry, type SyncedKindRegistry } from "./synced/registry.ts";
 export { checkScope } from "./synced/scope.ts";
@@ -63,8 +64,10 @@ export {
   type DeclarationRead,
   isOtherWorkingCopy,
   MAX_BATCH_BYTES,
+  MAX_BATCH_CELLS,
   MAX_BATCH_VALUES,
   MAX_COLUMNS,
+  MAX_PARTS,
   MAX_PLACE_BYTES,
   MAX_PLACE_DEPTH,
   parseDeclaration,
@@ -74,6 +77,7 @@ export {
   WorkingCopy,
   type WorkingCopyOptions,
   WRITER_MEMORY_MB,
+  widerType,
 } from "./synced/store.ts";
 export {
   type PassEnd,

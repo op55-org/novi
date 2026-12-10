@@ -100,6 +100,16 @@ describe("configuration", () => {
     expect(bad).toHaveLength(2);
   });
 
+  it("lets synced sources sign in as the server only when the operator says so", () => {
+    expect(loadConfig({}, "/srv/novi").syncServerCredentials).toBe(false);
+    expect(
+      loadConfig({ NOVI_SYNC_SERVER_CREDENTIALS: "true" }, "/srv/novi").syncServerCredentials,
+    ).toBe(true);
+    expect(problems({ NOVI_SYNC_SERVER_CREDENTIALS: "yes" })).toEqual([
+      'NOVI_SYNC_SERVER_CREDENTIALS is "yes"; it must be true or false.',
+    ]);
+  });
+
   it("opens to synced sources only the places on this machine it names", () => {
     expect(loadConfig({}, "/srv/novi").syncLoopbackHttp).toEqual([]);
     expect(

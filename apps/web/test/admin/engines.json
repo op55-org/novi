@@ -782,5 +782,126 @@
     },
     "languages": [{ "id": "sql", "displayName": "SQL" }],
     "synced": { "defaultIntervalMinutes": 60, "minIntervalMinutes": 15 }
+  },
+  {
+    "id": "amazon-dynamodb",
+    "displayName": "Amazon DynamoDB",
+    "form": {
+      "sections": [
+        {
+          "controls": [
+            {
+              "key": "region",
+              "kind": "text",
+              "label": "Region",
+              "placeholder": "eu-west-1",
+              "required": true
+            },
+            {
+              "key": "signIn",
+              "kind": "choice",
+              "label": "Sign in with",
+              "options": [
+                { "value": "keys", "label": "Access key" },
+                {
+                  "value": "server",
+                  "label": "This server's AWS role",
+                  "help": "Whoever may add a data source reads what the server's role can."
+                }
+              ],
+              "default": "keys"
+            },
+            {
+              "key": "accessKeyId",
+              "kind": "text",
+              "label": "Access key ID",
+              "required": true,
+              "visibleWhen": { "key": "signIn", "in": ["keys"] }
+            },
+            {
+              "key": "secretAccessKey",
+              "kind": "secret",
+              "label": "Secret access key",
+              "help": "Of an IAM user that may only list, describe, and scan these tables. Everyone Novi lets see this data source sees all it reads.",
+              "required": true,
+              "visibleWhen": { "key": "signIn", "in": ["keys"] }
+            },
+            {
+              "key": "roleArn",
+              "kind": "text",
+              "label": "Role to assume",
+              "placeholder": "arn:aws:iam::123456789012:role/novi-reader",
+              "visibleWhen": { "key": "signIn", "in": ["server"] }
+            },
+            {
+              "key": "externalId",
+              "kind": "text",
+              "label": "External ID",
+              "visibleWhen": { "key": "signIn", "in": ["server"] }
+            },
+            {
+              "key": "tables",
+              "kind": "choice",
+              "label": "Tables",
+              "options": [
+                { "value": "all", "label": "Every table in the region" },
+                { "value": "chosen", "label": "Chosen tables" }
+              ],
+              "default": "all"
+            },
+            {
+              "key": "tableNames",
+              "kind": "text",
+              "label": "Table names",
+              "help": "One per line, as DynamoDB names them.",
+              "multiline": true,
+              "required": true,
+              "visibleWhen": { "key": "tables", "in": ["chosen"] }
+            },
+            {
+              "key": "splits",
+              "kind": "text",
+              "label": "Split tables",
+              "placeholder": "AppData: type",
+              "help": "A table and the attribute that tells its kinds of item apart, one per line: each kind becomes a table.",
+              "multiline": true
+            },
+            {
+              "key": "readCeiling",
+              "kind": "number",
+              "label": "Read units a second",
+              "placeholder": "Automatic",
+              "help": "The most a sync reads of a table. Automatic: a fifth of a provisioned table's reads, or 100.",
+              "integer": true,
+              "min": 1,
+              "max": 40000,
+              "advanced": true
+            },
+            {
+              "key": "endpoint",
+              "kind": "text",
+              "label": "Endpoint",
+              "placeholder": "https://dynamodb.eu-west-1.amazonaws.com",
+              "help": "Only for a VPC endpoint, or DynamoDB Local.",
+              "advanced": true
+            }
+          ]
+        }
+      ]
+    },
+    "capabilities": {
+      "structured": true,
+      "native": true,
+      "schemas": false,
+      "foreignKeys": true,
+      "cancellation": "confirmed",
+      "readOnly": "connection",
+      "binds": true,
+      "limits": { "time": false, "rows": false, "bytes": false, "read": false },
+      "billsByRead": false,
+      "resumesListing": true
+    },
+    "languages": [{ "id": "sql", "displayName": "SQL" }],
+    "synced": { "defaultIntervalMinutes": 60, "minIntervalMinutes": 15 }
   }
 ]

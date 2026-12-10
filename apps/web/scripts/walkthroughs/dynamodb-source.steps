@@ -1,0 +1,49 @@
+# A synced source: Amazon DynamoDB, reading a stand-in for DynamoDB on this
+# machine (packages/connectors/test/support/dynamodb-serve.ts, which
+# scripts/walkthroughs.mjs starts, giving its address as
+# NOVI_WALKTHROUGH_DYNAMODB_URL), with a table of customers and orders split
+# by their type. The server must open the stand-in's port to synced sources
+# (NOVI_SYNC_LOOPBACK_HTTP=127.0.0.1:3241,...). It is added, synced, asked a
+# question of a split table, and removed again, so it can run once per size
+# and theme.
+
+# Adding it: the form; the server's own role, refused since the operator has not allowed it;
+# an access key; a table name DynamoDB does not have, refused on its field with no way around
+# it; every table, one split by type; and the stand-in's address under Advanced options.
+/admin/datasources|click=role=link[name="Add a data source"]|expect=text=Amazon DynamoDB
+  |click=role=link[name=/Amazon DynamoDB/]|expect=role=textbox[name=/Region/]|shot=form
+  |fill=role=textbox[name="Name" s]::Shop data
+  |fill=role=textbox[name=/Region/]::eu-west-1
+  |click=role=button[name="Advanced options"]|expect=role=textbox[name=/Endpoint/]
+  |fill=role=textbox[name=/Endpoint/]::${NOVI_WALKTHROUGH_DYNAMODB_URL}
+  |click=role=radio[name=/server.s AWS role/]|expect=role=textbox[name=/Role to assume/]
+  |expect-none=role=textbox[name=/Access key ID/]|expect-error=**/api/v1/datasources/test
+  |click=role=button[name="Test connection"]
+  |expect=text=/has not let data sources sign in with the server's own AWS role/|shot=server-role
+  |click=role=radio[name="Access key"]|expect=role=textbox[name=/Access key ID/]
+  |fill=role=textbox[name=/Access key ID/]::${NOVI_WALKTHROUGH_DYNAMODB_KEY_ID}
+  |fill=css=input[type="password"]::${NOVI_WALKTHROUGH_DYNAMODB_SECRET}
+  |click=role=radio[name="Chosen tables"]|fill=role=textbox[name=/Table names/]::Shopp
+  |click=role=button[name="Connect" s]
+  |expect=text=/Novi cannot describe the table Shopp in eu-west-1/
+  |expect-none=role=button[name="Connect anyway"]|shot=misnamed
+  |click=role=radio[name="Every table in the region"]
+  |fill=role=textbox[name=/Split tables/]::Shop: type
+  |click=role=button[name="Test connection"]|expect=text=Connected
+  |expect=text=/A sync reads about/|shot=test-passed
+  |click=role=button[name="Connect" s]|expect=role=heading[name="Shop data" s]
+# Its first sync: the copy's age and the last sync, once it is done.
+  |expect=text=/^Data as of/|expect=text=/^Last sync/|wait=300|shot=synced
+
+# A question on one kind of item of the split table says how old its data is.
+/question/new|expect=role=option[name=/Shop.order/i]|expect=role=option[name=/Shop.customer/i]
+  |expect=role=option[name=/Events/]|expect-none=role=option[name=/^Shop$/]
+  |click=role=option[name=/Shop.order/i]|expect=css=.viz-grid|expect=text=/^Data as of/
+  |wait=300|shot=question
+
+# Removed, with its copy.
+/admin/datasources|expect=role=link[name="Shop data" s]|click=role=link[name="Shop data" s]
+  |expect=role=heading[name="Shop data" s]
+  |click=role=button[name="More"]|click=role=menuitem[name="Remove data source"]
+  |fill=role=dialog >> role=textbox::Shop data
+  |click=role=dialog >> role=button[name="Remove data source"]|expect=text=Removed|wait=300

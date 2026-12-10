@@ -1393,7 +1393,7 @@ group, give Novi a view without them.
 
 Some services hold data people want to chart but cannot answer Novi's
 questions: no joins, few functions, and an allowance of requests that
-every dashboard view would spend (Azure DevOps Boards; later DynamoDB).
+every dashboard view would spend (Azure DevOps Boards, Amazon DynamoDB).
 Novi copies such a service into a DuckDB file of the source's own and
 asks its questions there.
 
@@ -1461,8 +1461,10 @@ asks its questions there.
   where its pull goes on from, in one transaction. Rows reach the file a
   batch at a time, so a sync holds one batch whatever the size of the
   service, and the working copy's writer uses at most 64 MB
-  (`WRITER_MEMORY_MB`, more for a table of many columns), spilling to the
-  copy's folder beyond it. A failure keeps the copy before. A change of
+  (`WRITER_MEMORY_MB`; 256 KiB a column for a table of more than 256
+  columns, so 500 MB for the widest), spilling to the copy's folder beyond
+  it. It writes row groups of 8,192 rows, since writing one holds a block
+  of each of its columns. A failure keeps the copy before. A change of
   scope starts the copy over; a new token does not. A copy's declaration
   this release cannot build on (damaged, or written by an older release)
   starts it over too, saying so in the last run; one a newer release wrote
@@ -1472,7 +1474,8 @@ asks its questions there.
 
   | What | Bound |
   | --- | --- |
-  | A batch | 1,000,000 values (rows × columns) and 32 MB of text |
+  | A batch | 1,000,000 values given (a column a row leaves out is none), 16,000,000 places (rows × the table's columns), and 32 MB of text |
+  | A split table | 100 parts |
   | A table | 2,000 columns |
   | Where a pull goes on from, and its mark | 64 KB, 32 levels deep, characters PostgreSQL can keep, finite numbers; a place given twice in one pull is refused, so a service cannot lead a sync in circles |
   | Names | A name SQL can use, distinct in its table ignoring case, never the store's own (`__novi`): the service's name is kept as the label where the two differ (`names.ts`) |
@@ -1485,11 +1488,24 @@ asks its questions there.
   of at most 1,000 items, counts a page's items before reading it, and
   reads its metadata with a scanner whose work is linear in the
   document's length (`synced/xml.ts`), refusing a document type
-  declaration.
+  declaration. Amazon DynamoDB asks for pages of at most 5,000 items,
+  refuses one of more than it asked for or of more than 16 MB, has at
+  most one request in flight for each of at most 8 segments of a scan,
+  and reads at most 500 tables.
 - **Columns change as the service's do.** A column a table newly declares
   (a custom field) or declares with another type makes that table read in
   full again; one it no longer declares is dropped. The metadata sync
-  then marks the field inactive, as for a database.
+  then marks the field inactive, as for a database. A table of items of
+  several shapes (`openColumns`, DynamoDB's) finds its columns in its
+  rows: a batch adds the ones it brings and widens a column to a type
+  that holds both (never narrower), and a full read keeps the columns it
+  found holding a value, with the types it found them with.
+- **A table of several kinds of row** can be kept as several
+  (`splitBy`: one read of a DynamoDB table of customers and orders told
+  apart by `type`): when its full read ends, each value of the column
+  becomes a table, `<table> <value>`, with the rows of that value and only
+  the columns they hold, and a part a read no longer makes is dropped. At
+  most 100 parts; more fail the sync, naming the column.
 - **Waiting.** Requests go through `SyncedContext.fetch`, built on the
   outbound module every request over HTTP uses
   (`packages/connectors/src/outbound.ts`): the operator's host rules on
@@ -3744,6 +3760,7 @@ startup.
 | `NOVI_SIGN_IN_LOOPBACK_HTTP` | `false` | `true` lets a sign-in provider be reached over plain `http` at a loopback address (a provider on the same machine, for trying and testing). |
 | `NOVI_SYNC_DIR` | `<NOVI_DATA_DIR>/synced` | Where synced sources keep their copies. Several servers must share it. |
 | `NOVI_SYNC_LOOPBACK_HTTP` | none | The places on this machine (`127.0.0.1:3241`, separated by commas) a synced source's service may be at, over plain `http` too (a stand-in, for trying and testing); the server warns at every start that it is set. Other private addresses still need `NOVI_ALLOWED_HOSTS`. See [running.md](running.md#who-may-reach-what). |
+| `NOVI_SYNC_SERVER_CREDENTIALS` | `false` | `true` lets a synced source's form choose to sign in as the server itself (its cloud role, or its environment's credentials); the server warns at every start that it is set. See [running.md](running.md#who-may-reach-what). |
 | `NOVI_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. Logs are JSON lines. |
 | `NOVI_QUERY_TIMEOUT_SECONDS` | `300` | The time limit of one run. |
 | `NOVI_QUERY_MAX_RESULT_MB` | `64` | The size limit of one result. |
