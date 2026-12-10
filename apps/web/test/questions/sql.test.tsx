@@ -6,7 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { column, resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
-import { DATASOURCE, datasource, ordersQuery } from "./fixtures.tsx";
+import { DATASOURCE, datasource, ordersQuery, patternLanguage } from "./fixtures.tsx";
 import { FakeQuestionApi, openQuestion, savedQuestion } from "./harness.tsx";
 
 /**
@@ -37,9 +37,9 @@ const NEW_SQL = "/question/new?mode=sql";
 /** More digits than a JavaScript number holds. */
 const LONG = "12345678901234567890";
 
-/** The editor on the page, once it has loaded. */
-async function sqlEditor(): Promise<EditorView> {
-  const content = await screen.findByRole("textbox", { name: "SQL" });
+/** The editor on the page, once it has loaded; named after its language. */
+async function sqlEditor(language = "SQL"): Promise<EditorView> {
+  const content = await screen.findByRole("textbox", { name: language });
   const view = EditorView.findFromDOM(content);
   if (!view) throw new Error("The SQL editor has no view.");
   return view;
@@ -562,5 +562,69 @@ describe("who is offered SQL", () => {
     await user.click(screen.getByRole("button", { name: "New" }));
     expect(await screen.findByRole("menuitem", { name: "Question" })).toBeDefined();
     expect(screen.queryByRole("menuitem", { name: "SQL query" })).toBeNull();
+  });
+});
+
+describe("a data source whose engine takes more than one language", () => {
+  useBoxes(1200, 800);
+
+  it("offers them by their names, and reads tags and variables as the language does", async () => {
+    const api = shop();
+    api.datasource = {
+      ...datasource,
+      languages: [...(datasource.languages ?? []), patternLanguage],
+    };
+    openQuestion(api, NEW_SQL);
+    const user = userEvent.setup();
+    const view = await sqlEditor();
+    const choice = screen.getByRole("combobox", { name: "Language" });
+    expect(choice.textContent).toContain("SQL");
+    type(view, "SELECT v FROM m WHERE host =~ /{{pattern}}/ [[AND v > {{least}}]]");
+    // In SQL, `/` divides: both are tags, and a variable may be a field filter.
+    await waitFor(() => expect(tagLabels()).toEqual(["Pattern", "Least"]));
+    await user.click(tagHead("Least"));
+    await user.click(screen.getByRole("radio", { name: "Field filter" }));
+    await waitFor(() => expect(tagHead("Least").textContent).toContain("Field filter"));
+
+    // In the other, `/…/` is a pattern, which hides a tag; its variables are values.
+    await user.click(choice);
+    await user.click(await screen.findByRole("option", { name: "InfluxQL" }));
+    await sqlEditor("InfluxQL");
+    expect(screen.getByRole("heading", { name: "New InfluxQL query" })).toBeDefined();
+    await waitFor(() => expect(tagLabels()).toEqual(["Least"]));
+    expect(tagHead("Least").textContent).toContain("Text");
+    await user.click(tagHead("Least"));
+    expect(screen.queryByRole("radio", { name: "Field filter" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Run" }));
+    await waitFor(() => expect(api.runs).toHaveLength(1));
+    expect(lastRun(api)?.sql).toMatchObject({
+      language: "influxql",
+      tags: [{ name: "least", kind: "value", type: "text" }],
+    });
+    expect(await within(await answer()).findByText("120")).toBeDefined();
+
+    // Back in the first, the query names no language, as every query saved before them.
+    await user.click(screen.getByRole("combobox", { name: "Language" }));
+    await user.click(await screen.findByRole("option", { name: "SQL" }));
+    await sqlEditor();
+    await waitFor(() => expect(tagLabels()).toEqual(["Pattern", "Least"]));
+    await user.click(screen.getByRole("button", { name: "Run" }));
+    await waitFor(() => expect(api.runs).toHaveLength(2));
+    expect(lastRun(api)?.sql?.language).toBeUndefined();
+  });
+
+  it("takes values only where its one language is not SQL, and offers no other", async () => {
+    const api = shop();
+    api.datasource = { ...datasource, languages: [patternLanguage] };
+    openQuestion(api, NEW_SQL);
+    const user = userEvent.setup();
+    const view = await sqlEditor("InfluxQL");
+    expect(screen.getByRole("heading", { name: "New InfluxQL query" })).toBeDefined();
+    expect(screen.queryByRole("combobox", { name: "Language" })).toBeNull();
+    type(view, "SELECT v FROM m WHERE host = {{host}} AND path =~ /{{not_a_tag}}/");
+    await waitFor(() => expect(tagLabels()).toEqual(["Host"]));
+    await user.click(tagHead("Host"));
+    expect(screen.queryByRole("radio", { name: "Field filter" })).toBeNull();
+    expect(screen.getByRole("combobox", { name: "Type" })).toBeDefined();
   });
 });

@@ -178,3 +178,60 @@ describe("templateFromStatement", () => {
     ).toBe("select {{value1}} + {{value1}}");
   });
 });
+
+/**
+ * A language whose text holds regular expressions (InfluxQL): `/…/` hides
+ * `{{` where a pattern may begin, and `/` after an operand divides.
+ */
+describe("text with regular expressions", () => {
+  const influxql: NativeSyntax = {
+    strings: [{ quote: "'", backslash: true }],
+    escapeStrings: false,
+    dollarQuotes: false,
+    identifiers: ['"'],
+    identifierBackslash: true,
+    dashCommentNeedsSpace: false,
+    hashComments: false,
+    nestedBlockComments: false,
+    regexes: true,
+    placeholders: { question: false, dollarNumber: true, named: ["$"] },
+  };
+  const tagNames = (text: string) => templateTags(text, influxql).names;
+
+  it("finds tags outside strings, names, comments, and regular expressions", () => {
+    expect(
+      tagNames(
+        `SELECT "a\\"{{x}}" FROM m WHERE s = 'it\\'s {{y}}' AND host =~ /{{r}}'/ AND v = {{v}} -- {{c}}`,
+      ),
+    ).toEqual(["v"]);
+    expect(tagNames("SELECT /{{f}}/ FROM /{{m}}/, /{{n}}/ GROUP BY /{{g}}/")).toEqual([]);
+    expect(tagNames("SELECT v FROM m WHERE host !~/{{a}}/ /* {{b}} */")).toEqual([]);
+  });
+
+  it("reads `/` after an operand as division, so tags after it are tags", () => {
+    expect(tagNames("SELECT v / {{a}} / 2, w/{{b}} FROM m WHERE x = 1 / {{c}}")).toEqual([
+      "a",
+      "b",
+      "c",
+    ]);
+    expect(tagNames(`SELECT "v" / {{a}}, (w) / {{b}}, sum(x)/{{c}} FROM m`)).toEqual([
+      "a",
+      "b",
+      "c",
+    ]);
+  });
+
+  it("refuses the engine's own placeholders, but not a `$` inside a pattern", () => {
+    expect(templateTags("SELECT v FROM m WHERE host = $host", influxql).diagnostics).toHaveLength(
+      1,
+    );
+    expect(templateTags("SELECT v FROM m WHERE host = $1", influxql).diagnostics).toHaveLength(1);
+    expect(templateTags("SELECT v FROM m WHERE host =~ /a$/", influxql).diagnostics).toEqual([]);
+  });
+
+  it("leaves `/` as division in a language without them", () => {
+    expect(
+      templateTags("SELECT a FROM m WHERE x =~ /{{r}}/", { ...influxql, regexes: false }).names,
+    ).toEqual(["r"]);
+  });
+});

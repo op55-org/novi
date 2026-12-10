@@ -10,6 +10,7 @@ import {
   type SyncRequest,
   type SyncState,
 } from "@novi/core";
+import { SQL_LANGUAGE } from "@novi/sql";
 import { and, asc, count, eq, sql } from "drizzle-orm";
 import type { AccessChecker } from "../access/checker.ts";
 import { writeInitialGrant } from "../access/grants.ts";
@@ -117,7 +118,17 @@ async function summarize(
     ...(engine?.dialect
       ? {
           functions: [...services.pipeline.supported(engine.dialect)].sort(),
-          syntax: engine.dialect.syntax,
+          // An engine with a dialect takes its SQL, the one language here, when it runs SQL.
+          languages: driver?.capabilities.native
+            ? [
+                {
+                  id: SQL_LANGUAGE,
+                  displayName: "SQL",
+                  syntax: engine.dialect.syntax,
+                  sql: true,
+                },
+              ]
+            : [],
         }
       : {}),
     ...(checker.isAdmin ? { tableCount: counts.get(row.id) ?? 0 } : {}),

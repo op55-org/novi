@@ -79,6 +79,9 @@ export function renderNative(
   return render(nativeFragment(query, values, dialect, options), dialect);
 }
 
+/** The id of an engine's SQL as a language questions are written in (`NativeQuery.language`). */
+export const SQL_LANGUAGE = "sql";
+
 /** `renderNative` as a fragment, so a native question can be inlined in another statement. */
 export function nativeFragment(
   query: NativeQuery,
@@ -86,6 +89,14 @@ export function nativeFragment(
   dialect: Dialect,
   options: NativeOptions,
 ): Sql {
+  // The dialect writes the engine's SQL, its one language here; another is refused, as a query
+  // of a language this release does not know.
+  if (query.language !== undefined && query.language !== SQL_LANGUAGE) {
+    throw new NoviError(
+      "invalid-query",
+      `This data source does not take questions written in ${query.language}. Write it in one its engine takes.`,
+    );
+  }
   const { diagnostics } = templateTags(query.text, dialect.syntax);
   fail(diagnostics);
   const { tokens } = lex(query.text, dialect.syntax);

@@ -33,6 +33,23 @@ export function followText(previous: TemplateTag[], names: readonly string[]): T
   return same ? previous : next;
 }
 
+/**
+ * A tag as a value, for a language whose questions take no field filters:
+ * a field filter loses its field, its condition, and its default, which
+ * were made for it, and keeps its name, label, and whether it is required.
+ */
+export function asValueTag(tag: TemplateTag): TemplateTag {
+  if (tag.kind !== "field-filter") return tag;
+  const {
+    field: _field,
+    operator: _operator,
+    default: _default,
+    multiple: _multiple,
+    ...rest
+  } = tag;
+  return { ...rest, kind: "value", type: VALUE_TYPES.includes(tag.type) ? tag.type : "text" };
+}
+
 /** "order_status" as a person reads it: "Order status". */
 export function humanName(name: string): string {
   const words = name.replace(/_+/g, " ").trim();

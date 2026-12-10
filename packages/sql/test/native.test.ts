@@ -123,6 +123,21 @@ describe("renderNative", () => {
     );
   });
 
+  it("renders the engine's SQL, named or not, and refuses another language", () => {
+    const text = "SELECT id FROM orders";
+    expect(renderNative(native(text, []), {}, sqlite, options).text).toBe(text);
+    expect(renderNative({ ...native(text, []), language: "sql" }, {}, sqlite, options).text).toBe(
+      text,
+    );
+    expect(
+      errorOf(() =>
+        renderNative({ ...native(text, []), language: "influxql" }, {}, sqlite, options),
+      ),
+    ).toBe(
+      "invalid-query: This data source does not take questions written in influxql. Write it in one its engine takes.",
+    );
+  });
+
   it("finds a place in the statement in the text it was rendered from", () => {
     const text =
       "select * from orders o where status = {{status}} [[ and {{created}} ]] and totl > 1";

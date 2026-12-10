@@ -9,6 +9,7 @@ import { type QueryClient, useQueries, useQueryClient } from "@tanstack/react-qu
 import { useMemo } from "react";
 import { apiKey, apiQuery, call } from "../../../api/index.ts";
 import { useDatasources } from "../metadata.ts";
+import { languagesOf } from "./syntax.ts";
 
 /**
  * What the SQL editor knows of a data source: its summary (the person's
@@ -34,7 +35,7 @@ export function useSqlSources(datasourceId: string | null): {
     () => ({
       source: sources?.find((source) => source.id === datasourceId),
       writable: (sources ?? []).filter(
-        (source) => source.access.canWriteNative && source.syntax !== undefined,
+        (source) => source.access.canWriteNative && languagesOf(source).length > 0,
       ),
       loaded: sources !== undefined,
       error: list.error,

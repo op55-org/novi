@@ -41,6 +41,8 @@ export interface TagSettingsProps {
   timeZone: string;
   /** Whether the person may change them; otherwise they are shown, not offered. */
   editable: boolean;
+  /** Whether the language takes field filters (SQL); otherwise every tag is a value. */
+  fieldFilters: boolean;
 }
 
 export function TagSettings({
@@ -49,6 +51,7 @@ export function TagSettings({
   onChange,
   timeZone,
   editable,
+  fieldFilters,
 }: TagSettingsProps) {
   const [open, setOpen] = useState<string | null>(null);
   return (
@@ -63,6 +66,7 @@ export function TagSettings({
           onChange={onChange}
           timeZone={timeZone}
           editable={editable}
+          fieldFilters={fieldFilters}
         />
       ))}
     </ul>
@@ -101,6 +105,7 @@ function TagEntry({
   onChange,
   timeZone,
   editable,
+  fieldFilters,
 }: {
   datasourceId: string;
   tag: TemplateTag;
@@ -109,6 +114,7 @@ function TagEntry({
   onChange: (tag: TemplateTag) => void;
   timeZone: string;
   editable: boolean;
+  fieldFilters: boolean;
 }) {
   const panelId = useId();
   return (
@@ -133,6 +139,7 @@ function TagEntry({
             onChange={onChange}
             timeZone={timeZone}
             editable={editable}
+            fieldFilters={fieldFilters}
           />
         </div>
       ) : null}
@@ -146,12 +153,14 @@ function TagForm({
   onChange,
   timeZone,
   editable,
+  fieldFilters: takesFieldFilters,
 }: {
   datasourceId: string;
   tag: TemplateTag;
   onChange: (tag: TemplateTag) => void;
   timeZone: string;
   editable: boolean;
+  fieldFilters: boolean;
 }) {
   const [defaultOpen, setDefaultOpen] = useState(false);
   const [fieldOpen, setFieldOpen] = useState(false);
@@ -193,29 +202,31 @@ function TagForm({
           }}
         />
       </Field>
-      <SegmentedControl
-        label={t("Kind of variable")}
-        size="compact"
-        value={tag.kind}
-        onValueChange={(value) => {
-          if (!editable) return;
-          if (value === "field-filter" && tag.kind !== "field-filter") {
-            const { multiple: _multiple, ...rest } = reset(tag);
-            onChange({ ...rest, kind: "field-filter" });
-          } else if (value === "value" && tag.kind !== "value") {
-            const { field: _field, ...rest } = withoutOperator(reset(tag));
-            onChange({
-              ...rest,
-              kind: "value",
-              type: VALUE_TYPES.includes(tag.type) ? tag.type : "text",
-            });
-          }
-        }}
-        options={[
-          { value: "value", label: t("Value") },
-          { value: "field-filter", label: t("Field filter") },
-        ]}
-      />
+      {takesFieldFilters ? (
+        <SegmentedControl
+          label={t("Kind of variable")}
+          size="compact"
+          value={tag.kind}
+          onValueChange={(value) => {
+            if (!editable) return;
+            if (value === "field-filter" && tag.kind !== "field-filter") {
+              const { multiple: _multiple, ...rest } = reset(tag);
+              onChange({ ...rest, kind: "field-filter" });
+            } else if (value === "value" && tag.kind !== "value") {
+              const { field: _field, ...rest } = withoutOperator(reset(tag));
+              onChange({
+                ...rest,
+                kind: "value",
+                type: VALUE_TYPES.includes(tag.type) ? tag.type : "text",
+              });
+            }
+          }}
+          options={[
+            { value: "value", label: t("Value") },
+            { value: "field-filter", label: t("Field filter") },
+          ]}
+        />
+      ) : null}
       {fieldFilter ? (
         <Field label={t("Field")}>
           <Popover open={fieldOpen} onOpenChange={setFieldOpen}>

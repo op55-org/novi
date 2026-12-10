@@ -311,7 +311,8 @@ export class FakeQuestionApi {
    * person may not write (or, saved, may not read), a tag the text uses
    * and the query does not declare, a value sent for a tag it lacks, a
    * required tag without a value, a value tag outside an optional clause
-   * without one, and text that holds more than one statement.
+   * without one, a language the source does not take, a field filter in a
+   * language without SQL, and text that holds more than one statement.
    */
   private nativeRefusal(
     query: NativeQuery,
@@ -334,8 +335,20 @@ export class FakeQuestionApi {
             : "SQL needs access to the whole data source, and permission to write SQL on it. Ask an administrator for access.",
       );
     }
-    const syntax = this.datasource.syntax;
-    if (!syntax) throw new Error("The fake's data source declares no syntax.");
+    // In the language it names, or the source's first; one the source does not take is refused.
+    const languages = this.datasource.languages ?? [];
+    const language =
+      query.language === undefined
+        ? languages[0]
+        : languages.find((each) => each.id === query.language);
+    if (!language) {
+      return refuse(
+        400,
+        "invalid-query",
+        `This data source does not take questions written in ${query.language ?? "its own language"}. Write it in one its engine takes.`,
+      );
+    }
+    const syntax = language.syntax;
     const unknown = Object.keys(values).find(
       (name) => !query.tags.some((tag) => tag.name === name),
     );
@@ -366,6 +379,13 @@ export class FakeQuestionApi {
           path: `tags.${use.name}`,
           code: "invalid-parameter",
           message: `The query uses {{${use.name}}}, which is not one of its tags.`,
+          severity: "error",
+        });
+      } else if (tag.kind === "field-filter" && !language.sql) {
+        problems.push({
+          path: `tags.${use.name}`,
+          code: "invalid-parameter",
+          message: `${tag.displayName ?? tag.name} is a field filter, which ${language.displayName} cannot take. Make it a value tag.`,
           severity: "error",
         });
       } else if (!use.optional && tag.kind === "value" && !hasValue(tagValue(tag.name))) {

@@ -1,13 +1,50 @@
-import type { NativeSyntax } from "@novi/core";
+import type { DatasourceSummary, NativeQuery, NativeSyntax, SourceLanguage } from "@novi/core";
 import { lex, sqlName, sqlTableName, templateTags } from "@novi/query";
 
 /**
- * The one place the SQL editor reads an engine's lexical rules
- * (`NativeSyntax`, which the data source's summary carries from its
- * engine's dialect). Highlighting, quoting names, and finding tags all go
- * through here, so the editor knows SQL in general and nothing of any
- * engine by name: what differs between engines is what they declare.
+ * The one place the editor reads what an engine declares of the languages
+ * it takes (`SourceLanguage`, in the data source's summary): their names,
+ * their lexical rules (`NativeSyntax`), and which is SQL. Highlighting,
+ * quoting names, and finding tags all go through here, with the server's
+ * own lexer (`@novi/query`), so the editor knows SQL in general and
+ * nothing of any engine or language by name.
  */
+
+/** The languages a source's questions may be written in; none when its engine is not available here. */
+export function languagesOf(source: DatasourceSummary): readonly SourceLanguage[] {
+  return source.languages ?? [];
+}
+
+/** The language a query is in: the one it names, or its source's first; undefined when the source has no such language. */
+export function languageOf(
+  source: DatasourceSummary,
+  query: Pick<NativeQuery, "language">,
+): SourceLanguage | undefined {
+  const languages = languagesOf(source);
+  return query.language === undefined
+    ? languages[0]
+    : languages.find((language) => language.id === query.language);
+}
+
+/** The source's SQL, which a built question is copied into. */
+export function sqlOf(source: DatasourceSummary): SourceLanguage | undefined {
+  return languagesOf(source).find((language) => language.sql);
+}
+
+/**
+ * `query` in `language` of `source`: named by its id, or not named when it
+ * is the source's first, as every query saved before languages reads.
+ */
+export function inLanguage<T extends NativeQuery>(
+  query: T,
+  source: DatasourceSummary,
+  language: SourceLanguage,
+): T {
+  const { language: _language, ...rest } = query;
+  return languagesOf(source)[0]?.id === language.id
+    ? (rest as T)
+    : ({ ...rest, language: language.id } as T);
+}
 
 /**
  * The rules CodeMirror's SQL highlighter takes (`SQLDialectSpec` of

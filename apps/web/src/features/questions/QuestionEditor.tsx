@@ -121,6 +121,7 @@ import { type RunRequest, useQuestionRun } from "./runs.ts";
 import { QuestionSentence } from "./sentence/QuestionSentence.tsx";
 import { SqlWorkspace } from "./sql/SqlWorkspace.tsx";
 import { useSqlSources } from "./sql/source.ts";
+import { inLanguage, languageOf, sqlOf } from "./sql/syntax.ts";
 import { valuesFor } from "./sql/tags.ts";
 import { type Renamed, TitleField } from "./TitleField.tsx";
 
@@ -264,9 +265,11 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   const { metadata, error: metadataError, retry: retryMetadata } = useQuestionMetadata(structured);
   const sql = useSqlSources(native?.datasourceId ?? null);
   const ready = native ? sql.loaded : metadata !== undefined;
-  // Writing SQL needs the native grant on its source, and an engine whose rules the app reads.
+  // The language a question written by hand is in, as its source declares it.
+  const language = native && sql.source ? languageOf(sql.source, native) : undefined;
+  // Writing one needs the native grant on its source, and a language whose rules the app reads.
   const canQuery = native
-    ? sql.source?.access.canWriteNative === true && sql.source.syntax !== undefined
+    ? sql.source?.access.canWriteNative === true && language !== undefined
     : structured !== null && (metadata?.canQuery(structured) ?? false);
   // Someone who may build on this data source keeps the sentence's controls even on a draft
   // they may not run (a question opened with less access, or access that changed): they repair
@@ -395,10 +398,10 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     () =>
       structured && metadata
         ? resolve(structured, metadata.provider, { supports: metadata.supports }).diagnostics
-        : native && sql.source?.syntax
-          ? templateTags(native.text, sql.source.syntax).diagnostics
+        : native && language
+          ? templateTags(native.text, language.syntax).diagnostics
           : [],
-    [structured, native, metadata, sql.source],
+    [structured, native, metadata, language],
   );
   // SQL without text has nothing to save; a template the server would not read is marked in it.
   const broken = hasErrors(problems) || (native !== null && native.text.trim() === "");
@@ -449,8 +452,12 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     [structured, metadata],
   );
   const suggestedName = present.proposed?.name ?? sentenceText(parts);
-  const name =
-    question?.name ?? (suggestedName || (native ? t("New SQL query") : t("New question")));
+  const newName = native
+    ? language
+      ? t("New {language} query", { language: language.displayName })
+      : t("New query")
+    : t("New question");
+  const name = question?.name ?? (suggestedName || newName);
   // Every row of what a request runs: the saved question by its route, a draft as a query, with
   // the values of a SQL question's tags.
   const downloadRequest = useCallback(
@@ -799,6 +806,8 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   const queryChanged = question !== null && !asSaved;
   const mayEditSaved = question?.actions.edit === true && (!queryChanged || question.canEditQuery);
   const canWriteNative = metadata?.datasource?.access.canWriteNative === true;
+  // The source's SQL, which a built question's copy is written in.
+  const sqlLanguage = metadata?.datasource ? sqlOf(metadata.datasource) : undefined;
 
   // A saved question in a collection can be shared and put on a dashboard; one of a dashboard's
   // own is shared with its dashboard.
@@ -815,7 +824,10 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   // as the server gives it, for someone who sees its answer and may not change its SQL.
   if ((structured && canWriteNative && metadata && !broken) || (native && !canQuery && ready)) {
     moreEntries.push({
-      label: t("View the SQL"),
+      label:
+        native && language
+          ? t("View the {language}", { language: language.displayName })
+          : t("View the SQL"),
       icon: <Code aria-hidden />,
       onSelect: () => setDialog("sql"),
     });
@@ -1035,7 +1047,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
         {question === null && native ? (
           <header className="question-page__header">
             <div className="question-page__titles">
-              <h1 className="question-title">{t("New SQL query")}</h1>
+              <h1 className="question-title">{newName}</h1>
             </div>
             <div className="question-page__actions">{actions}</div>
           </header>
@@ -1171,29 +1183,37 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
           open
           onOpenChange={(open) => setDialog(open ? "sql" : null)}
           query={structured}
-          onEditAsSql={(statement) => {
-            const syntax = metadata?.datasource?.syntax;
-            if (!syntax) return;
-            const copy = templateFromStatement(statement, syntax);
-            setDialog(null);
-            void navigate({
-              to: "/question/new",
-              search: {
-                mode: "sql",
-                q: draftAddress(keep, {
-                  query: {
-                    type: "native",
-                    version: structured.version,
-                    datasourceId: structured.datasourceId,
-                    text: copy.text,
-                    tags: copy.tags,
-                  },
-                  visualization: present.visualization,
-                }),
-                dashboard: forDashboard,
-              },
-            });
-          }}
+          onEditAsSql={
+            sqlLanguage && metadata?.datasource
+              ? (statement) => {
+                  const source = metadata.datasource;
+                  if (!source) return;
+                  const copy = templateFromStatement(statement, sqlLanguage.syntax);
+                  setDialog(null);
+                  void navigate({
+                    to: "/question/new",
+                    search: {
+                      mode: "sql",
+                      q: draftAddress(keep, {
+                        query: inLanguage(
+                          {
+                            type: "native",
+                            version: structured.version,
+                            datasourceId: structured.datasourceId,
+                            text: copy.text,
+                            tags: copy.tags,
+                          },
+                          source,
+                          sqlLanguage,
+                        ),
+                        visualization: present.visualization,
+                      }),
+                      dashboard: forDashboard,
+                    },
+                  });
+                }
+              : undefined
+          }
         />
       ) : null}
       {dialog === "sql" && native ? (

@@ -42,9 +42,16 @@ import { answersRequest, type QuestionRunner, type RunRequest, type RunSnapshot 
 import type { EditorHandle } from "./CodeEditor.tsx";
 import { TableList } from "./Reference.tsx";
 import { type NamedField, useNamedFields, useSqlCatalog } from "./source.ts";
-import { nameInSql, tableInSql, tagsInText } from "./syntax.ts";
+import {
+  inLanguage,
+  languageOf,
+  languagesOf,
+  nameInSql,
+  tableInSql,
+  tagsInText,
+} from "./syntax.ts";
 import { TagSettings } from "./TagSettings.tsx";
-import { followText, neededTags, tagParameter, valuesFor } from "./tags.ts";
+import { asValueTag, followText, neededTags, tagParameter, valuesFor } from "./tags.ts";
 
 /** CodeMirror and what it needs load when a SQL query is first opened. */
 const CodeEditor = lazy(() => import("./CodeEditor.tsx"));
@@ -126,7 +133,9 @@ export function SqlWorkspace({
   timeZone,
 }: SqlWorkspaceProps) {
   const phone = useMediaQuery(PHONE);
-  const syntax = source.syntax;
+  const languages = languagesOf(source);
+  const language = languageOf(source, query);
+  const syntax = language?.syntax;
   const catalog = useSqlCatalog(source.id);
   const editor = useRef<EditorHandle | null>(null);
   const descriptionId = useId();
@@ -319,7 +328,7 @@ export function SqlWorkspace({
         onLeave={flush}
         syntax={syntax}
         catalog={catalog}
-        label={t("SQL")}
+        label={language?.displayName ?? t("SQL")}
         describedBy={describedBy}
         placeholder={t("Write a query, then {keys} to run it", {
           keys: isMac() ? "⌘ Enter" : "Ctrl Enter",
@@ -373,6 +382,7 @@ export function SqlWorkspace({
           onChange={onTag}
           timeZone={timeZone}
           editable={editable}
+          fieldFilters={language?.sql === true}
         />
       </aside>
     );
@@ -436,16 +446,55 @@ export function SqlWorkspace({
             value={source.id}
             aria-label={t("Data source")}
             onValueChange={(id) => {
-              if (id !== source.id) {
-                held.current.sent = held.current.text;
-                onQuery({ ...query, datasourceId: id, text: held.current.text, tags });
-              }
+              const next = writable.find((each) => each.id === id);
+              if (!next || next.id === source.id) return;
+              // In the language of the same id there, or the new source's first.
+              const written = languageOf(next, query) ?? languagesOf(next)[0];
+              if (!written) return;
+              held.current.sent = held.current.text;
+              onQuery(
+                inLanguage(
+                  {
+                    ...query,
+                    datasourceId: id,
+                    text: held.current.text,
+                    tags: written.sql ? tags : tags.map(asValueTag),
+                  },
+                  next,
+                  written,
+                ),
+              );
             }}
             options={writable.map((each) => ({ value: each.id, label: each.name }))}
           />
         ) : (
           <span className="sql-workspace__source">{source.name}</span>
         )}
+        {languages.length > 1 && language ? (
+          <Select
+            size="compact"
+            value={language.id}
+            aria-label={t("Language")}
+            onValueChange={(id) => {
+              const next = languages.find((each) => each.id === id);
+              if (!next || next.id === language.id) return;
+              held.current.sent = held.current.text;
+              // A language without SQL takes values only: a field filter becomes a value.
+              onQuery(
+                inLanguage(
+                  {
+                    ...query,
+                    text: held.current.text,
+                    tags: next.sql ? tags : tags.map(asValueTag),
+                  },
+                  source,
+                  next,
+                ),
+              );
+            }}
+            options={languages.map((each) => ({ value: each.id, label: each.displayName }))}
+          />
+        ) : null}
         <span className="sql-workspace__grow" />
         <Button
           size="compact"

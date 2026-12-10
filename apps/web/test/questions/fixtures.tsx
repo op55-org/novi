@@ -3,6 +3,7 @@ import type {
   DatasourceSummary,
   Field,
   FilterValues,
+  SourceLanguage,
   StructuredQuery,
   TableMetadata,
 } from "@novi/core";
@@ -124,17 +125,46 @@ export const datasource: DatasourceSummary = {
     limits: { time: false, rows: false, bytes: false, read: false },
     billsByRead: false,
   },
-  // SQLite's lexical rules, as its dialect declares them.
+  // Its SQL, with SQLite's lexical rules as its dialect declares them.
+  languages: [
+    {
+      id: "sql",
+      displayName: "SQL",
+      syntax: {
+        strings: [{ quote: "'", backslash: false }],
+        escapeStrings: false,
+        dollarQuotes: false,
+        identifiers: ['"', "`", "["],
+        dashCommentNeedsSpace: false,
+        hashComments: false,
+        nestedBlockComments: false,
+        placeholders: { question: true, dollarNumber: false, named: [":", "@", "$"] },
+      },
+      sql: true,
+    },
+  ],
+};
+
+/**
+ * A language of its own beside SQL, as an engine may declare one: its
+ * text holds regular expressions, and its questions take values only.
+ */
+export const patternLanguage: SourceLanguage = {
+  id: "influxql",
+  displayName: "InfluxQL",
   syntax: {
-    strings: [{ quote: "'", backslash: false }],
+    strings: [{ quote: "'", backslash: true }],
     escapeStrings: false,
     dollarQuotes: false,
-    identifiers: ['"', "`", "["],
+    identifiers: ['"'],
+    identifierBackslash: true,
     dashCommentNeedsSpace: false,
     hashComments: false,
     nestedBlockComments: false,
-    placeholders: { question: true, dollarNumber: false, named: [":", "@", "$"] },
+    regexes: true,
+    placeholders: { question: false, dollarNumber: true, named: ["$"] },
   },
+  sql: false,
 };
 
 export const metadata = questionMetadata(datasource, [orders, customers], {});
