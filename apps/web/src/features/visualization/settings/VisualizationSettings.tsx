@@ -2,20 +2,23 @@ import "./settings.css";
 import type { ResultSet } from "@novi/core";
 import {
   isNewerThan,
+  orderedSections,
   type PanelControl,
   type PanelSection,
   type PerColumnControl,
   type PerSeriesControl,
   resolveSettings,
   type SeriesInfo,
+  type SettingIssue,
   type StoredSettings,
+  sectionPurpose,
   storedVersionOf,
   upgradeSettings,
   type VisualizationImplementation,
 } from "@novi/viz";
 import { ChevronRight } from "lucide-react";
 import { Collapsible } from "radix-ui";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 import { locale, t } from "../../../i18n/index.ts";
 import { ErrorState, SkeletonText } from "../../../ui/index.ts";
 import { statsOf, useDrawingModule, useImplementation } from "../loading.ts";
@@ -175,7 +178,7 @@ export function VisualizationSettings({
   return (
     <div className={["viz-panel", className].filter(Boolean).join(" ")}>
       {resolved.issues.length > 0 ? <Issues issues={resolved.issues} /> : null}
-      <Sections implementation={ready} context={context} />
+      <Sections implementation={ready} context={context} issues={resolved.issues} />
     </div>
   );
 }
@@ -195,28 +198,40 @@ function Issues({ issues }: { issues: readonly { key: string; message: string }[
   );
 }
 
+/** The panel's sections in the order every panel shows them (`orderedSections`). */
 function Sections({
   implementation,
   context,
+  issues,
 }: {
   implementation: VisualizationImplementation;
   context: PanelContext;
+  issues: readonly SettingIssue[];
 }) {
   return (
     <>
-      {implementation.panel.sections.map((section, index) => (
-        <Section key={`${section.title}-${index}`} section={section} context={context} />
+      {orderedSections(implementation.panel).map((section, index) => (
+        <Section
+          key={`${section.title}-${index}`}
+          section={section}
+          context={context}
+          issues={issues}
+        />
       ))}
     </>
   );
 }
 
-/** Whether a control shows: always, or while the setting it depends on has one of some values. */
+/**
+ * Whether a control shows: always, while the setting it depends on has
+ * one of some values, or while that setting has any value.
+ */
 function visible(control: PanelControl, context: PanelContext): boolean {
   if (!("visibleWhen" in control) || control.visibleWhen === undefined) return true;
-  const { key, in: values } = control.visibleWhen;
-  const value = resolvedAt(context.resolved, [key]);
-  return values.some((allowed) => allowed === value);
+  const when = control.visibleWhen;
+  const value = resolvedAt(context.resolved, [when.key]);
+  if ("set" in when && when.set) return value !== undefined && value !== null && value !== "";
+  return (when.in ?? []).some((allowed) => allowed === value);
 }
 
 /** Whether a control has anything to show for this result. */
@@ -228,19 +243,50 @@ function hasContent(control: PanelControl, context: PanelContext): boolean {
   return true;
 }
 
-function Section({ section, context }: { section: PanelSection; context: PanelContext }) {
-  const [open, setOpen] = useState(true);
+/**
+ * One section of the panel. The data mapping is closed while the
+ * automatic mapping stands, and opens where the chart needs a choice (a
+ * column it was saved with cannot be used, or a part has none) or someone
+ * changed it. A section of one field is that field: a list is named by the
+ * section's heading alone, and any other field by its own label, with no
+ * heading over it.
+ */
+function Section({
+  section,
+  context,
+  issues,
+}: {
+  section: PanelSection;
+  context: PanelContext;
+  issues: readonly SettingIssue[];
+}) {
   const shown = section.controls.filter(
     (control) => visible(control, context) && hasContent(control, context),
   );
+  const changed = shown.some((control) => isChanged(context.stored, [control.key]));
+  const needed = needsChoice(shown, context, issues);
+  const mapping = sectionPurpose(section) === "mapping";
+  const [open, setOpen] = useState(!mapping || changed || needed);
+  // A choice the chart comes to need opens the mapping, however it was left.
+  useEffect(() => {
+    if (needed) setOpen(true);
+  }, [needed]);
+  const headingId = useId();
   if (shown.length === 0) return null;
+  const only = shown.length === 1 ? shown[0] : undefined;
+  if (only !== undefined && !isList(only)) {
+    return (
+      <section className="viz-panel__section viz-panel__section--single">
+        <Control control={only} path={[only.key]} context={context} />
+      </section>
+    );
+  }
   const basic = shown.filter((control) => !("advanced" in control && control.advanced));
   const advanced = shown.filter((control) => "advanced" in control && control.advanced === true);
-  const changed = shown.some((control) => isChanged(context.stored, [control.key]));
   return (
     <Collapsible.Root open={open} onOpenChange={setOpen} asChild>
       <section className="viz-panel__section">
-        <h3 className="viz-panel__heading">
+        <h3 className="viz-panel__heading" id={headingId}>
           <Collapsible.Trigger className="viz-panel__toggle">
             <ChevronRight aria-hidden />
             <span>{t(section.title)}</span>
@@ -252,7 +298,13 @@ function Section({ section, context }: { section: PanelSection; context: PanelCo
             <p className="viz-setting__help">{t(section.description)}</p>
           ) : null}
           {basic.map((control) => (
-            <Control key={control.key} control={control} path={[control.key]} context={context} />
+            <Control
+              key={control.key}
+              control={control}
+              path={[control.key]}
+              context={context}
+              namedBy={only !== undefined ? headingId : undefined}
+            />
           ))}
           {advanced.length > 0 ? (
             <More>
@@ -285,6 +337,32 @@ function More({ children }: { children: ReactNode }) {
   );
 }
 
+/** Whether a control is a list of entries (per series, per column), which a section's heading can name. */
+function isList(control: PanelControl): boolean {
+  return control.kind === "per-series" || control.kind === "per-column";
+}
+
+/**
+ * Whether the chart needs a choice among a section's controls: a stored
+ * setting of theirs it could not use as saved, or a column picker that
+ * must choose one and has none.
+ */
+function needsChoice(
+  controls: readonly PanelControl[],
+  context: PanelContext,
+  issues: readonly SettingIssue[],
+): boolean {
+  const keys = new Set(controls.map((control) => control.key));
+  if (issues.some((issue) => keys.has(issue.key) && issue.reason !== "dropped")) return true;
+  return controls.some((control) => {
+    if (control.kind !== "column" || control.min === 0) return false;
+    const chosen = resolvedAt(context.resolved, [control.key]);
+    return (
+      chosen === null || chosen === undefined || (Array.isArray(chosen) && chosen.length === 0)
+    );
+  });
+}
+
 /** One control of a definition's panel, by its kind. */
 function Control({
   control,
@@ -292,6 +370,7 @@ function Control({
   context,
   placeholder,
   current,
+  namedBy,
 }: {
   control: PanelControl;
   path: SettingPath;
@@ -300,6 +379,8 @@ function Control({
   placeholder?: string | undefined;
   /** What the visualization draws with here, where the resolved settings do not say. */
   current?: unknown;
+  /** The id of the heading that names a list in place of its own label. */
+  namedBy?: string | undefined;
 }) {
   const now = current ?? resolvedAt(context.resolved, path);
   const props = { path, current: now, placeholder, context };
@@ -326,9 +407,9 @@ function Control({
       // A format is a column's: it is offered in the settings of each column.
       return null;
     case "per-series":
-      return <PerSeries control={control} context={context} />;
+      return <PerSeries control={control} context={context} namedBy={namedBy} />;
     case "per-column":
-      return <PerColumn control={control} context={context} />;
+      return <PerColumn control={control} context={context} namedBy={namedBy} />;
   }
 }
 
@@ -367,11 +448,24 @@ function Entry({
   );
 }
 
-function PerSeries({ control, context }: { control: PerSeriesControl; context: PanelContext }) {
+function PerSeries({
+  control,
+  context,
+  namedBy,
+}: {
+  control: PerSeriesControl;
+  context: PanelContext;
+  namedBy: string | undefined;
+}) {
+  const labelId = useId();
   return (
     <div className="viz-setting">
-      <span className="viz-setting__label">{t(control.label)}</span>
-      <ul className="viz-entries">
+      {namedBy === undefined ? (
+        <span className="viz-setting__label" id={labelId}>
+          {t(control.label)}
+        </span>
+      ) : null}
+      <ul className="viz-entries" aria-labelledby={namedBy ?? labelId}>
         {context.series.map((series) => {
           const base = [control.key, series.key];
           return (
@@ -399,12 +493,25 @@ function PerSeries({ control, context }: { control: PerSeriesControl; context: P
   );
 }
 
-function PerColumn({ control, context }: { control: PerColumnControl; context: PanelContext }) {
+function PerColumn({
+  control,
+  context,
+  namedBy,
+}: {
+  control: PerColumnControl;
+  context: PanelContext;
+  namedBy: string | undefined;
+}) {
   const columns = fittingColumns(context.result.columns, control.accepts ?? {});
+  const labelId = useId();
   return (
     <div className="viz-setting">
-      <span className="viz-setting__label">{t(control.label)}</span>
-      <ul className="viz-entries">
+      {namedBy === undefined ? (
+        <span className="viz-setting__label" id={labelId}>
+          {t(control.label)}
+        </span>
+      ) : null}
+      <ul className="viz-entries" aria-labelledby={namedBy ?? labelId}>
         {columns.map((column) => {
           const base = [control.key, column.name];
           const title = resolvedAt(context.resolved, [...base, "title"]);

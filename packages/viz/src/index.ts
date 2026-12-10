@@ -144,11 +144,13 @@ export type {
   FormatControl,
   PanelControl,
   PanelSection,
+  PanelVisibility,
   PerColumnControl,
   PerSeriesControl,
+  SectionPurpose,
   SettingsPanel,
 } from "./panel.ts";
-export { accepts } from "./panel.ts";
+export { accepts, orderedSections, SECTION_ORDER, sectionPurpose } from "./panel.ts";
 export {
   drawPicture,
   drawsAsPicture,

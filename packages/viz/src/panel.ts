@@ -7,6 +7,20 @@ import type { FormControl, TypeFamily } from "@novi/core";
  * setting's value, so a panel saves only what a person changed.
  */
 
+/**
+ * When a control shows: while another setting has one of some values
+ * (`in`), or while it has any value at all (`set`: a goal's label once
+ * there is a goal).
+ */
+export type PanelVisibility =
+  | NonNullable<FormControl["visibleWhen"]>
+  | { key: string; set: true; in?: undefined };
+
+/** A form's control as a panel takes it: shown by a `PanelVisibility`. */
+type PanelFormControl<C> = C extends unknown
+  ? Omit<C, "visibleWhen"> & { visibleWhen?: PanelVisibility | undefined }
+  : never;
+
 /** Which columns a column picker offers. */
 export interface ColumnFilter {
   /** Dimensions (to group by), measures (to measure), or either. */
@@ -44,7 +58,7 @@ export interface ColumnControl {
    * for it (settings saved so belong to the column it chooses).
    */
   owns?: readonly string[] | undefined;
-  visibleWhen?: FormControl["visibleWhen"];
+  visibleWhen?: PanelVisibility | undefined;
   advanced?: boolean | undefined;
 }
 
@@ -54,7 +68,7 @@ export interface ColorControl {
   key: string;
   label: string;
   help?: string | undefined;
-  visibleWhen?: FormControl["visibleWhen"];
+  visibleWhen?: PanelVisibility | undefined;
   advanced?: boolean | undefined;
 }
 
@@ -68,7 +82,7 @@ export interface FormatControl {
   key: string;
   label: string;
   help?: string | undefined;
-  visibleWhen?: FormControl["visibleWhen"];
+  visibleWhen?: PanelVisibility | undefined;
   advanced?: boolean | undefined;
 }
 
@@ -78,7 +92,7 @@ export interface BandsControl {
   key: string;
   label: string;
   help?: string | undefined;
-  visibleWhen?: FormControl["visibleWhen"];
+  visibleWhen?: PanelVisibility | undefined;
   advanced?: boolean | undefined;
 }
 
@@ -108,7 +122,7 @@ export interface PerColumnControl {
 
 /** One control of a settings panel. Secrets have no place in a chart. */
 export type PanelControl =
-  | Exclude<FormControl, { kind: "secret" }>
+  | PanelFormControl<Exclude<FormControl, { kind: "secret" }>>
   | ColumnControl
   | ColorControl
   | FormatControl
@@ -125,6 +139,35 @@ export interface PanelSection {
 /** A visualization's settings panel: its sections, in order. */
 export interface SettingsPanel {
   sections: readonly PanelSection[];
+}
+
+/**
+ * What a section of a panel is for, read from what it holds: the names
+ * and colors of what is drawn (settings per series), the data mapping (a
+ * section more of column pickers than of anything else), or the rest.
+ */
+export type SectionPurpose = "names" | "mapping" | "other";
+
+/** What a section is for (`SectionPurpose`). */
+export function sectionPurpose(section: PanelSection): SectionPurpose {
+  if (section.controls.some((control) => control.kind === "per-series")) return "names";
+  const pickers = section.controls.filter((control) => control.kind === "column").length;
+  return pickers > section.controls.length - pickers ? "mapping" : "other";
+}
+
+/**
+ * The order every visualization's panel shows its sections in, by what
+ * people change most: the names and colors of what is drawn, then the
+ * data mapping (which the panel keeps closed while the automatic mapping
+ * stands), then the rest in the order the visualization declares them.
+ */
+export const SECTION_ORDER: readonly SectionPurpose[] = ["names", "mapping", "other"];
+
+/** A panel's sections in the order it shows them (`SECTION_ORDER`). */
+export function orderedSections(panel: SettingsPanel): PanelSection[] {
+  return SECTION_ORDER.flatMap((purpose) =>
+    panel.sections.filter((section) => sectionPurpose(section) === purpose),
+  );
 }
 
 /** Whether a column fits a picker's filter. */

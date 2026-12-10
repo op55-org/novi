@@ -374,6 +374,10 @@ describe("a visualization added by registering it", () => {
     // The panel is its description; a change applies at once and is stored alone.
     const user = userEvent.setup();
     const panel = within(screen.getByTestId("panel"));
+    // The data mapping is closed while the automatic one stands, and opens to its pickers.
+    const data = await panel.findByRole("button", { name: "Data" });
+    expect(data.getAttribute("aria-expanded")).toBe("false");
+    await user.click(data);
     expect(await panel.findByText("Names")).toBeDefined();
     await user.click(panel.getByRole("radio", { name: "Least first" }));
     expect(stored()).toEqual({ order: "ascending" });

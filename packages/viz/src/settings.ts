@@ -376,7 +376,13 @@ export const legendControl = (): PanelControl => ({
 
 export const goalControls = (): PanelControl[] => [
   { kind: "number", key: "goal", label: "Goal line" },
-  { kind: "text", key: "goalLabel", label: "Goal label", default: "Goal" },
+  {
+    kind: "text",
+    key: "goalLabel",
+    label: "Goal label",
+    default: "Goal",
+    visibleWhen: { key: "goal", set: true },
+  },
 ];
 
 export const seriesSection = (options: { combo?: boolean } = {}): PanelSection => {
@@ -408,13 +414,13 @@ export const seriesSection = (options: { combo?: boolean } = {}): PanelSection =
     );
   }
   return {
-    title: "Series",
+    title: "Colors and names",
     controls: [{ kind: "per-series", key: "seriesSettings", label: "Series", controls }],
   };
 };
 
 export const columnsSection = (): PanelSection => ({
-  title: "Columns",
+  title: "Column names and formats",
   controls: [
     {
       kind: "per-column",

@@ -39,6 +39,11 @@
   border-top: 0;
 }
 
+/* A section of one field is that field, set apart as a section is. */
+.viz-panel__section--single {
+  padding: var(--space-3) 0 var(--space-4);
+}
+
 .viz-panel__heading {
   font: var(--text-heading);
 }

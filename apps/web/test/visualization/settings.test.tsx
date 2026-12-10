@@ -56,6 +56,7 @@ describe("the settings panel", () => {
 
   it("shows what the visualization draws with now, while nothing is stored", async () => {
     renderWithRegistry(<Page result={fixtures.revenueByMonth()} type="line" />);
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Data" }));
     const x = await screen.findByLabelText("X axis");
     expect(x.textContent).toContain("Created at: Month");
     const shape = screen.getByRole("radiogroup", { name: "Line shape" });
