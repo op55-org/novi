@@ -1,5 +1,11 @@
 import { boxplot, type ChartConfig } from "herceg";
-import { axisTitle, baseOptions, requireColumn, valueAxisFormat } from "../../charts/common.ts";
+import {
+  axisTitle,
+  baseOptions,
+  categoryValues,
+  requireColumn,
+  valueAxisFormat,
+} from "../../charts/common.ts";
 import { family, isMeasure, isNumber, type VizColumn } from "../../columns.ts";
 import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
 import { IssueList, rowsMeeting } from "../../issues.ts";
@@ -130,7 +136,8 @@ export const implementation: VisualizationImplementation<BoxPlotSettings> = {
         }),
       ],
       legend: false,
-      x: axisTitle(settings.xTitle, context),
+      // The boxes in the order rows first hold their groups, the empty one last.
+      x: { ...axisTitle(settings.xTitle, context), domain: categoryValues(input.table, x.name) },
       y: {
         ...axisTitle(settings.yTitle, context),
         ...(yFormat ? { format: yFormat } : {}),

@@ -167,9 +167,11 @@ const TYPES: Record<EngineId, Record<Name | "id", string>> = {
   redshift: { id: "integer", x: "double precision", i: "bigint", d: "numeric(18,2)" },
   mariadb: { id: "int", x: "double", i: "bigint", d: "decimal(18,2)" },
   mysql: { id: "int", x: "double", i: "bigint", d: "decimal(18,2)" },
+  // InfluxDB has no decimals: its column is a double, and its exact bins are not run.
+  influxdb: { id: "Int64", x: "Float64", i: "Int64", d: "Float64" },
 };
-/** SQLite has no exact decimals: a decimal is a double there, as its own values are. */
-const SKIP: Partial<Record<EngineId, Name[]>> = { sqlite: ["d"] };
+/** SQLite and InfluxDB have no exact decimals: a decimal is a double there, as their own values are. */
+const SKIP: Partial<Record<EngineId, Name[]>> = { sqlite: ["d"], influxdb: ["d"] };
 
 const random = mulberry32(20261206);
 

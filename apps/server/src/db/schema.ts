@@ -81,8 +81,19 @@ export const users = pgTable(
   "users",
   {
     id: uuid("id").primaryKey(),
-    /** Lower case; unique. */
-    email: text("email").notNull().unique("users_email_key"),
+    /**
+     * As `core`'s `normalizeEmail` keeps it. Unique among verified
+     * addresses; an unverified one (a provider's claim no one vouched for)
+     * belongs to no one, so it may stand beside the same address verified.
+     */
+    email: text("email").notNull(),
+    /**
+     * False when a sign-in provider gave the address without saying it is
+     * verified, and its rules did not vouch for it. Such an address is a
+     * label: sign-in, joining, invitations, and recovery look only at
+     * verified ones. An administrator setting the address verifies it.
+     */
+    emailVerified: boolean("email_verified").notNull().default(true),
     name: text("name").notNull(),
     sortKey: sortKey(),
     /** Absent for people who have not set one yet or sign in only through a provider. */
@@ -100,8 +111,19 @@ export const users = pgTable(
     updatedAt: updatedAt(),
     lastSignInAt: at("last_sign_in_at"),
     deactivatedAt: at("deactivated_at"),
+    /**
+     * When an administrator last ended their sessions: Sign out everywhere
+     * on their page, Disconnect, or turning off or deleting the provider a
+     * session began through. Their tokens act again only once they sign in
+     * after it (`last_sign_in_at` later).
+     */
+    sessionsEndedAt: at("sessions_ended_at"),
   },
-  (t) => [index("users_name_idx").on(byBytes(t.sortKey), t.id)],
+  (t) => [
+    index("users_name_idx").on(byBytes(t.sortKey), t.id),
+    uniqueIndex("users_email_key").on(t.email).where(sql`${t.emailVerified}`),
+    index("users_email_idx").on(t.email),
+  ],
 );
 
 /** A sign-in provider's admission rules as stored, with the version of their shape. */
@@ -150,6 +172,12 @@ export const signInProviders = pgTable(
       "sign-in provider's attribute mappings",
     )("attribute_mappings").notNull(),
     /**
+     * How long a session begun through it lasts, in hours, before the
+     * person is sent to the provider again (never longer than every
+     * session's own lifetime).
+     */
+    sessionHours: integer("session_hours").notNull().default(168),
+    /**
      * Raised by every saved change (not by enabling or disabling it). A
      * change names the revision it read; a sign-in begun at another
      * revision is refused at its callback.
@@ -158,7 +186,10 @@ export const signInProviders = pgTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [check("sign_in_providers_type_not_password", sql`${t.type} <> 'password'`)],
+  (t) => [
+    check("sign_in_providers_type_not_password", sql`${t.type} <> 'password'`),
+    check("sign_in_providers_session_hours_check", sql`${t.sessionHours} between 1 and 8760`),
+  ],
 );
 
 /** A person's subject at a sign-in provider. Never matched to an account by email. */

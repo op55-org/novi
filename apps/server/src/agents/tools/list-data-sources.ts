@@ -1,5 +1,6 @@
 import { listDataSourcesInput, listDataSourcesOutput } from "@novi/core";
 import { listDatasources } from "../../datasources/datasources.ts";
+import { engineTakes } from "../answers.ts";
 import { defineTool, refuse } from "../registry.ts";
 
 /** Where the next page starts: the number of data sources before it, as text. */
@@ -20,7 +21,7 @@ export const listDataSources = defineTool({
   name: "list_data_sources",
   title: "List data sources",
   description:
-    "Lists the data sources the person may use, a page at a time: for each, whether they may only see saved questions' answers (`view`) or also run new queries (`query`), and whether queries written in SQL may be sent. List a data source's tables with list_tables.",
+    "Lists the data sources the person may use, a page at a time: for each, whether they may only see saved questions' answers (`view`) or also run new queries (`query`), whether questions can be built on it, the languages queries may be written in by hand there, and whether such queries may be sent. List a data source's tables with list_tables.",
   scope: "content:read",
   discloses: "metadata",
   effects: { readOnly: true, idempotent: true },
@@ -46,6 +47,7 @@ export const listDataSources = defineTool({
             ? ("query" as const)
             : ("view" as const),
         sql: source.access.canWriteNative,
+        ...engineTakes(context.services.engines.get(source.engine)),
       });
     }
     const next = offset + limit < all.length ? String(offset + limit) : null;

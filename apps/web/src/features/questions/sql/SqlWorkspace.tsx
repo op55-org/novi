@@ -462,6 +462,7 @@ export function SqlWorkspace({
         {writable.length > 1 ? (
           <Select
             size="compact"
+            className="sql-workspace__choice"
             value={source.id}
             aria-label={t("Data source")}
             onValueChange={(id) => {
@@ -492,6 +493,7 @@ export function SqlWorkspace({
         {languages.length > 1 && language ? (
           <Select
             size="compact"
+            className="sql-workspace__choice"
             value={language.id}
             aria-label={t("Language")}
             onValueChange={(id) => {

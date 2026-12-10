@@ -2,6 +2,7 @@ import {
   clickhouse,
   type Dialect,
   duckdb,
+  influxdb,
   mariadb,
   mysql,
   postgres,
@@ -23,6 +24,7 @@ export const DIALECTS: readonly Dialect[] = [
   mariadb,
   clickhouse,
   redshift,
+  influxdb,
 ];
 
 /** A dialect of the list, by id. */

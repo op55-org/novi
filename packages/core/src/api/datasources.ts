@@ -84,6 +84,11 @@ export const engineSchema = z.strictObject({
   form: formSpecSchema,
   capabilities: engineCapabilitiesSchema,
   /**
+   * The languages its questions may be written in by hand, the first the
+   * one a question without a language is in; empty where it takes none.
+   */
+  languages: z.array(engineLanguageSchema).max(16),
+  /**
    * Present for a service Novi copies into a store of its own and queries
    * there (a synced source): how often its sources sync, in minutes, unless
    * an administrator says, and the shortest interval it allows.

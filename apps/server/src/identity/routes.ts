@@ -27,6 +27,7 @@ import {
   signInWithPassword,
   ssoRequired,
 } from "./accounts.ts";
+import { disconnectIdentity } from "./connections.ts";
 import { clearSessionCookie, setSessionCookie } from "./cookies.ts";
 import {
   addMember,
@@ -253,6 +254,9 @@ export function registerIdentityRoutes(router: Router, services: Services): void
     await signOutUserEverywhere(services, actor, params.id);
     return { ok: true as const };
   });
+  router.route(userRoutes.disconnect, async ({ params, actor }) =>
+    disconnectIdentity(services, actor, params.id, params.providerId),
+  );
 
   // -- Sign-in providers --------------------------------------------------------
 

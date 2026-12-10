@@ -71,11 +71,30 @@ export const descriptionSchema = z
   .nullable()
   .transform((text) => (text === null || text === "" ? null : text));
 
-/** An email address, compared without regard to case. */
+/**
+ * An email address as Novi compares and keeps it: ASCII letters in lower
+ * case, nothing else changed. An address holding anything but printable
+ * ASCII (a letter that only looks like a Latin one, as the Kelvin sign `K`
+ * does `K`, or a domain Novi does not read) is kept and compared exactly as
+ * given: Unicode's lower case of some such letters is an ASCII letter
+ * (`"K".toLowerCase()` is `"k"`), which would let one address pass for
+ * another. The one normalizer for addresses: accounts, invitations,
+ * sign-in, and what a sign-in provider claims all go through it.
+ */
+export function normalizeEmail(address: string): string {
+  if (!/^[\x21-\x7e]*$/.test(address)) return address;
+  return address.replace(/[A-Z]+/g, (letters) => letters.toLowerCase());
+}
+
+/**
+ * An email address of the kind Novi takes: ASCII, with a domain of named
+ * labels (`name@example.com`), compared without regard to ASCII case. What
+ * a sign-in provider claims is held to it as an invitation is.
+ */
 export const emailSchema = z
   .email("Enter an email address such as name@example.com.")
   .max(254)
-  .transform((email) => email.toLowerCase());
+  .transform(normalizeEmail);
 
 /**
  * A password someone chooses. The upper limit bounds the work of hashing it.

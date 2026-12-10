@@ -5,7 +5,7 @@ import { resolve } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type SqlParam, tryCompile } from "../src/index.ts";
 import { type Engine, openEngines } from "./engines.ts";
-import { DATASOURCE, type EngineId, SCHEMAS } from "./fixtures.ts";
+import { DATASOURCE, type EngineId, nativeTable, SCHEMAS } from "./fixtures.ts";
 
 /**
  * What the rules about values ordinary tables do not hold (an infinity, not
@@ -100,15 +100,40 @@ const TYPES: Record<EngineId, Types> = {
     instant: "timestamp(3)",
     text: "varchar(20)",
   },
+  // InfluxDB's tables hold times only in `time`: days and instants are text.
+  influxdb: { int: "Int64", double: "Float64", date: "Utf8", instant: "Utf8", text: "Utf8" },
 };
 
 const mysqlFamily = (engine: EngineId) => engine === "mariadb" || engine === "mysql";
 
 /** A table name as each engine quotes it. */
 function table(engine: EngineId, name: string): string {
+  // As the open engine names it (InfluxDB's tables carry a prefix of the test process's own).
+  const open = opened.get(engine);
+  if (open !== undefined) return nativeTable(open, name);
   const quote = (part: string) => (mysqlFamily(engine) ? `\`${part}\`` : `"${part}"`);
   const schema = SCHEMAS[engine];
   return schema === null ? quote(name) : `${quote(schema)}.${quote(name)}`;
+}
+
+/** The engines opened, by id. */
+const opened = new Map<EngineId, Engine>();
+
+/** The first instant of `facts`, in epoch seconds. */
+const START = 1_577_836_800;
+
+/** The rows of `load`, as values, for an engine whose SQL cannot insert (`Engine.append`). */
+function loadRows(): SqlParam[][] {
+  const day = (n: number) =>
+    new Date(Date.UTC(2020, 0, 1) + (n % 1000) * 86_400_000).toISOString().slice(0, 10);
+  return Array.from({ length: ROWS }, (_, n): SqlParam[] => [
+    n,
+    (((n % 100000) * 7919) % 100000) / 100 + 0.5,
+    (n % 100) + 1,
+    day(n),
+    new Date((START + n * 97) * 1000).toISOString(),
+    `k${n % 50}`,
+  ]);
 }
 
 /**
@@ -118,7 +143,7 @@ function table(engine: EngineId, name: string): string {
  */
 function load(engine: EngineId): string {
   const target = table(engine, "facts");
-  const start = 1_577_836_800;
+  const start = START;
   const columns = (n: string, cast: (sql: string) => string) =>
     `${n}, ${cast(`(((${n} % 100000) * 7919) % 100000)`)} / 100 + 0.5, ${n} % 100 + 1`;
   switch (engine) {
@@ -194,7 +219,7 @@ const sum = (expr: Expr) => call("sum", [expr]);
 const plainFrom = (engine: EngineId, select: string, rest = "") =>
   `SELECT ${select} FROM ${table(engine, "facts")}${rest}`;
 const double = (engine: EngineId, value: string) =>
-  `CAST(${value} AS ${engine === "clickhouse" ? "Float64" : mysqlFamily(engine) ? "DOUBLE" : TYPES[engine].double})`;
+  `CAST(${value} AS ${engine === "clickhouse" ? "Float64" : mysqlFamily(engine) || engine === "influxdb" ? "DOUBLE" : TYPES[engine].double})`;
 const date = (engine: EngineId, day: string) =>
   engine === "sqlite" ? `'${day}'` : engine === "clickhouse" ? `toDate('${day}')` : `DATE '${day}'`;
 /** A join of `keys` on `on`; its schema is each engine's (`compiled`). */
@@ -311,6 +336,12 @@ function plainMoved(engine: EngineId, days: number, hours: number): string {
     case "mariadb":
     case "mysql":
       return plainFrom(engine, `MAX(\`at\` + INTERVAL ${days} DAY + INTERVAL ${hours} HOUR)`);
+    case "influxdb":
+      // Its instants are text.
+      return plainFrom(
+        engine,
+        `MAX(CAST("at" AS TIMESTAMP) + INTERVAL '${days} days ${hours} hours')`,
+      );
     default:
       return plainFrom(engine, `MAX("at" + INTERVAL '${days} days ${hours} hours')`);
   }
@@ -355,6 +386,7 @@ const REPORTED: Question[] = [
 let engines: Engine[] = [];
 beforeAll(async () => {
   engines = await openEngines();
+  for (const engine of engines) opened.set(engine.id, engine);
   for (const engine of engines.filter(chosen)) {
     const types = TYPES[engine.id];
     await engine.create(
@@ -369,9 +401,11 @@ beforeAll(async () => {
       ],
       [],
     );
-    await engine.raw(load(engine.id), []);
-    // ClickHouse's tables are ordered by their first column, and take no index.
-    if (engine.id !== "clickhouse") {
+    if (engine.append !== undefined) await engine.append("facts", loadRows());
+    else await engine.raw(load(engine.id), []);
+    // ClickHouse's tables are ordered by their first column, and take no index;
+    // InfluxDB's are sorted by time.
+    if (engine.id !== "clickhouse" && engine.id !== "influxdb") {
       await engine.raw(`CREATE INDEX facts_d ON ${table(engine.id, "facts")} (d)`, []);
     }
     await engine.create(
@@ -386,7 +420,10 @@ beforeAll(async () => {
 }, 600_000);
 afterAll(async () => {
   for (const engine of engines) {
-    if (chosen(engine)) await engine.raw(`DROP TABLE ${table(engine.id, "facts")}`, []);
+    // An engine whose SQL cannot write drops its tables as it closes.
+    if (chosen(engine) && engine.append === undefined) {
+      await engine.raw(`DROP TABLE ${table(engine.id, "facts")}`, []);
+    }
     await engine.close();
   }
 });

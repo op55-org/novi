@@ -53,6 +53,36 @@ export interface Sector {
   plot: Rect;
 }
 
+/** The symbols Herceg draws a point as (its guide "Marks", Points: `symbol`). */
+export const SYMBOLS = [
+  "circle",
+  "square",
+  "triangle",
+  "diamond",
+  "cross",
+  "star",
+  "wye",
+  "triangle-down",
+  "x",
+] as const;
+
+/**
+ * A point as Herceg draws it: a circle (an SVG circle, or a path of two
+ * half circles), or one of its other symbols, a closed outline of straight
+ * sides centered on the point at the mean of its corners. A small closed
+ * outline in a plot that is none of them is a shape the reader cannot
+ * read (`symbol` undefined), never no point.
+ */
+export interface Glyph {
+  x: number;
+  y: number;
+  /** Half its width or height, whichever is larger. */
+  r: number;
+  symbol: (typeof SYMBOLS)[number] | undefined;
+  fill: string;
+  plot: Rect;
+}
+
 /** A point: a circle's center and radius. */
 export interface Dot {
   x: number;
@@ -60,6 +90,51 @@ export interface Dot {
   r: number;
   fill: string;
   plot: Rect;
+}
+
+/**
+ * A text a chart writes, with where and how: Herceg writes the words on
+ * its marks (values on bars, a slice's or a stage's name, a dial's
+ * reading) inside a plot's group or with a halo (`paint-order="stroke"`)
+ * over the marks; an axis' ticks and title in a group of tabular figures,
+ * its title with a fill of its own; the chart's title larger and bolder.
+ */
+export interface Writing {
+  text: string;
+  x: number;
+  y: number;
+  anchor: string;
+  /** The plot it is drawn in, or undefined outside every plot. */
+  plot: Rect | undefined;
+  /** Written over the marks with a halo. */
+  halo: boolean;
+  /** Part of an axis: a tick, or (with `own`) a title. */
+  axis: boolean;
+  /** Whether it has a fill of its own, as an axis' title does. */
+  own: boolean;
+  /** Its font size and weight. */
+  size: number;
+  weight: number;
+  /** Turned, as a title beside an axis is. */
+  turned: boolean;
+  /**
+   * In the chart's own quiet color (the document's fill), as axes write
+   * their ticks: a scale's numbers drawn in a plot (a radar's rings, a
+   * dial's ends), not values.
+   */
+  muted: boolean;
+}
+
+/**
+ * A continuous color scale as a legend draws it: a box filled with a
+ * gradient of stops (`offset` from 0 to 1 along its length), and the
+ * texts written at its two ends, the scale's lowest and highest values.
+ */
+export interface Ramp {
+  stops: { offset: number; color: string }[];
+  box: Rect;
+  low: string | undefined;
+  high: string | undefined;
 }
 
 /** What a chart drew inside its plots. */
@@ -72,10 +147,16 @@ export interface DrawingRead {
   dots: Dot[];
   /** Raster images in a plot (a heatmap's cells): not read. */
   images: number;
+  /** Every closed shape in a plot small enough to be a point, read as a point's symbol (`Glyph`). */
+  glyphs: Glyph[];
+  /** The continuous color scales its legends draw. */
+  ramps: Ramp[];
   /** The text alternative: the SVG's `<desc>`. */
   description: string;
   /** Every text the drawing writes, in order. */
   texts: string[];
+  /** Every text the drawing writes, with where and how (see `Writing`). */
+  writings: Writing[];
   /** The texts outside the plots (ticks, titles, legends), with where they are anchored. */
   labels: { text: string; x: number; y: number; anchor: string }[];
   /** The legend's entries: each swatch's color and the text written after it, where it stands. */
@@ -132,17 +213,50 @@ export function readDrawing(svg: string): DrawingRead {
     sectors: [],
     dots: [],
     images: 0,
+    glyphs: [],
+    ramps: [],
     description: decoded(/<desc[^>]*>([^<]*)<\/desc>/.exec(svg)?.[1] ?? ""),
     texts: [...svg.matchAll(/<(?:text|tspan)[^>]*>([^<]+)</g)].map((match) =>
       decoded(match[1] ?? ""),
     ),
+    writings: [],
     labels: [],
     legend: [],
   };
+  // Gradients, by id: each stop's offset and color.
+  const gradients = new Map<string, Ramp["stops"]>();
+  for (const match of svg.matchAll(/<linearGradient id="([^"]+)"[^>]*>(.*?)<\/linearGradient>/g)) {
+    const stops = [...(match[2] ?? "").matchAll(/<stop([^>]*)\/>/g)].map((stop) => ({
+      offset: Number.parseFloat(attribute(stop[1] ?? "", "offset") ?? "0") / 100,
+      color: (attribute(stop[1] ?? "", "stop-color") ?? "").toLowerCase(),
+    }));
+    gradients.set(match[1] ?? "", stops);
+  }
+  const ramps: Rect[] = [];
+  const rampStops: Ramp["stops"][] = [];
   // A legend's swatches: small squares outside the plots, each before its text.
   const swatches: { x: number; y: number; size: number; fill: string }[] = [];
-  // Groups open and close around the shapes: what each is clipped to and filled with.
-  const stack: { plot: Rect | undefined; fill: string | undefined }[] = [];
+  // Groups open and close around the shapes: what each is clipped to, filled
+  // with, and how the texts in it are written.
+  interface Group {
+    plot: Rect | undefined;
+    fill: string | undefined;
+    anchor: string | undefined;
+    halo: boolean;
+    axis: boolean;
+    size: number | undefined;
+    weight: number | undefined;
+  }
+  const stack: Group[] = [];
+  const sizeOf = (own: string) => {
+    const value = Number(attribute(own, "font-size") ?? Number.NaN);
+    return Number.isFinite(value) ? value : undefined;
+  };
+  const quiet = attribute(/<svg\b([^>]*)>/.exec(svg)?.[1] ?? "", "fill");
+  const weightOf = (own: string) => {
+    const value = Number(attribute(own, "font-weight") ?? Number.NaN);
+    return Number.isFinite(value) ? value : undefined;
+  };
   for (const match of svg.matchAll(/<(\/?)(\w+)([^>]*?)(\/?)>/g)) {
     const [, closing, tag, own = ""] = match;
     if (tag === "g") {
@@ -155,6 +269,11 @@ export function readDrawing(svg: string): DrawingRead {
       stack.push({
         plot: (clip === undefined ? undefined : clips.get(clip)) ?? outer?.plot,
         fill: attribute(own, "fill") ?? outer?.fill,
+        anchor: attribute(own, "text-anchor") ?? outer?.anchor,
+        halo: attribute(own, "paint-order") === "stroke" || (outer?.halo ?? false),
+        axis: attribute(own, "font-variant") === "tabular-nums" || (outer?.axis ?? false),
+        size: sizeOf(own) ?? outer?.size,
+        weight: weightOf(own) ?? outer?.weight,
       });
       if (match[4]) stack.pop();
       continue;
@@ -162,15 +281,35 @@ export function readDrawing(svg: string): DrawingRead {
     if (closing) continue;
     const group = stack.at(-1);
     const plot = group?.plot;
-    if (tag === "text" && plot === undefined) {
+    if (tag === "text") {
       const end = svg.indexOf("<", (match.index ?? 0) + match[0].length);
       const text = decoded(svg.slice((match.index ?? 0) + match[0].length, end));
-      read.labels.push({
+      const x = number(own, "x");
+      const y = number(own, "y");
+      const anchor = attribute(own, "text-anchor") ?? group?.anchor ?? "start";
+      read.writings.push({
         text,
-        x: number(own, "x"),
-        y: number(own, "y"),
-        anchor: attribute(own, "text-anchor") ?? "start",
+        x,
+        y,
+        anchor,
+        plot,
+        halo: attribute(own, "paint-order") === "stroke" || (group?.halo ?? false),
+        axis: group?.axis ?? false,
+        own: attribute(own, "fill") !== undefined,
+        size: sizeOf(own) ?? group?.size ?? 12,
+        weight: weightOf(own) ?? group?.weight ?? 400,
+        turned: attribute(own, "transform")?.startsWith("rotate") ?? false,
+        muted: quiet !== undefined && (attribute(own, "fill") ?? group?.fill ?? quiet) === quiet,
       });
+      if (plot === undefined) read.labels.push({ text, x, y, anchor });
+      continue;
+    }
+    const gradient = /^url\(#([^)]+)\)$/.exec(attribute(own, "fill") ?? "")?.[1];
+    if (tag === "rect" && gradient !== undefined && gradients.has(gradient)) {
+      const x = number(own, "x");
+      const y = number(own, "y");
+      ramps.push({ x0: x, y0: y, x1: x + number(own, "width"), y1: y + number(own, "height") });
+      rampStops.push(gradients.get(gradient) ?? []);
       continue;
     }
     if (tag === "rect" && plot === undefined) {
@@ -188,13 +327,9 @@ export function readDrawing(svg: string): DrawingRead {
     if (plot === undefined) continue;
     const fill = attribute(own, "fill") ?? group?.fill ?? "black";
     if (tag === "circle") {
-      read.dots.push({
-        x: number(own, "cx"),
-        y: number(own, "cy"),
-        r: number(own, "r"),
-        fill,
-        plot,
-      });
+      const dot = { x: number(own, "cx"), y: number(own, "cy"), r: number(own, "r"), fill, plot };
+      read.dots.push(dot);
+      read.glyphs.push({ ...dot, symbol: "circle" });
     } else if (tag === "image") {
       read.images++;
     } else if (tag === "rect") {
@@ -211,14 +346,33 @@ export function readDrawing(svg: string): DrawingRead {
     } else if (tag === "path") {
       const d = attribute(own, "d") ?? "";
       const stroke = attribute(own, "stroke");
+      // Whole circles of the path: a ring's hole is a smaller one about the
+      // same center, wound the other way.
+      const circles: { cx: number; cy: number; r: number; sweep: boolean }[] = [];
       for (const subpath of subpaths(d)) {
+        if (fill !== "none") {
+          const glyph = glyphOf(subpath);
+          if (glyph !== undefined) read.glyphs.push({ ...glyph, fill, plot });
+        }
         if (fill === "none") {
           if (stroke !== undefined && stroke !== "none" && !subpath.arc) {
             read.runs.push({ points: subpath.points, stroke, plot });
           }
         } else if (subpath.arc) {
           const sector = sectorOf(subpath);
-          if (sector) read.sectors.push({ ...sector, fill, plot });
+          const sweep = subpath.arcs[0]?.sweep ?? true;
+          const whole = sector !== undefined && sector.to - sector.from >= 359.9;
+          const hole =
+            whole &&
+            circles.some(
+              (circle) =>
+                circle.sweep !== sweep &&
+                circle.r > sector.r &&
+                Math.abs(circle.cx - sector.cx) <= SKEW &&
+                Math.abs(circle.cy - sector.cy) <= SKEW,
+            );
+          if (sector && whole) circles.push({ cx: sector.cx, cy: sector.cy, r: sector.r, sweep });
+          if (sector && !hole) read.sectors.push({ ...sector, fill, plot });
         } else if (subpath.level && (subpath.curved || corners(subpath.points) <= 4)) {
           const xs = subpath.points.map(([x]) => x);
           const ys = subpath.points.map(([, y]) => y);
@@ -236,6 +390,26 @@ export function readDrawing(svg: string): DrawingRead {
       }
     }
   }
+  // A ramp's ends: the texts beside it on its line, or above and below it.
+  ramps.forEach((box, index) => {
+    const across = box.x1 - box.x0 >= box.y1 - box.y0;
+    const middle = across ? (box.y0 + box.y1) / 2 : (box.x0 + box.x1) / 2;
+    const near = read.labels.filter((label) =>
+      across ? Math.abs(label.y - middle) <= 8 : Math.abs(label.x - middle) <= 40,
+    );
+    const before = near
+      .filter((label) => (across ? label.x <= box.x0 : label.y >= box.y1))
+      .sort((a, b) => (across ? b.x - a.x : a.y - b.y))[0];
+    const after = near
+      .filter((label) => (across ? label.x >= box.x1 : label.y <= box.y0))
+      .sort((a, b) => (across ? a.x - b.x : b.y - a.y))[0];
+    read.ramps.push({
+      stops: rampStops[index] ?? [],
+      box,
+      low: before?.text,
+      high: after?.text,
+    });
+  });
   // Each swatch's text is the nearest after it on its line.
   for (const swatch of swatches) {
     const middle = swatch.y + swatch.size / 2;
@@ -367,6 +541,95 @@ function subpaths(d: string): Subpath[] {
       default:
         next();
     }
+  }
+  return out;
+}
+
+/** The largest a point's symbol is drawn, in pixels across: bigger shapes are no point. */
+const LARGEST_GLYPH = 48;
+
+/**
+ * A closed subpath read as a point's symbol: two half circles of one
+ * radius are a circle; an outline of straight sides is named by its
+ * corners (Herceg's shapes: a square or a diamond of four, a triangle
+ * pointing up or down of three, a wye of nine, a star of ten, a cross or
+ * an x of twelve); undefined for a shape too large to be a point.
+ */
+function glyphOf(subpath: Subpath): Omit<Glyph, "fill" | "plot"> | undefined {
+  const xs = subpath.points.map(([x]) => x);
+  const ys = subpath.points.map(([, y]) => y);
+  const width = Math.max(...xs) - Math.min(...xs);
+  const height = Math.max(...ys) - Math.min(...ys);
+  if (subpath.arc) {
+    const [first, second] = subpath.arcs;
+    if (
+      subpath.arcs.length !== 2 ||
+      first === undefined ||
+      second === undefined ||
+      Math.abs(first.r - second.r) > 0.01 ||
+      Math.abs(first.from[0] - second.to[0]) > SKEW ||
+      Math.abs(first.from[1] - second.to[1]) > SKEW
+    ) {
+      return undefined;
+    }
+    if (first.r * 2 > LARGEST_GLYPH) return undefined;
+    return {
+      x: (first.from[0] + first.to[0]) / 2,
+      y: (first.from[1] + first.to[1]) / 2,
+      r: first.r,
+      symbol: "circle",
+    };
+  }
+  if (subpath.curved || !(width > 0 && height > 0)) return undefined;
+  if (width > LARGEST_GLYPH || height > LARGEST_GLYPH) return undefined;
+  const points = cornersOf(subpath.points);
+  const x = points.reduce((sum, [at]) => sum + at, 0) / points.length;
+  const y = points.reduce((sum, [, at]) => sum + at, 0) / points.length;
+  const r = Math.max(width, height) / 2;
+  const symbol = (): Glyph["symbol"] => {
+    switch (points.length) {
+      case 3: {
+        // The apex is the corner alone at its height: above for a triangle, below pointing down.
+        const top = Math.min(...ys);
+        const atTop = points.filter(([, at]) => Math.abs(at - top) <= SKEW).length;
+        return atTop === 1 ? "triangle" : "triangle-down";
+      }
+      case 4:
+        if (subpath.level) return Math.abs(width - height) <= 2 * SKEW ? "square" : undefined;
+        return "diamond";
+      case 9:
+        return "wye";
+      case 10:
+        return "star";
+      case 12:
+        return subpath.level ? "cross" : "x";
+      default:
+        return undefined;
+    }
+  };
+  return { x, y, r, symbol: symbol() };
+}
+
+/** The corners of a closed outline: its points less repeats and the point it closes on. */
+function cornersOf(points: readonly [number, number][]): [number, number][] {
+  const out: [number, number][] = [];
+  for (const point of points) {
+    const last = out.at(-1);
+    if (last && Math.abs(point[0] - last[0]) <= SKEW && Math.abs(point[1] - last[1]) <= SKEW) {
+      continue;
+    }
+    out.push(point);
+  }
+  const first = out[0];
+  const last = out.at(-1);
+  if (
+    out.length > 1 &&
+    first &&
+    last &&
+    Math.abs(first[0] - last[0]) <= SKEW &&
+    Math.abs(first[1] - last[1]) <= SKEW
+  ) {
+    out.pop();
   }
   return out;
 }

@@ -296,6 +296,11 @@ async function printRecoveryLink(
     process.stdout.write(
       `Open this link within an hour to choose a new password for ${email}:\n${link.url}\n`,
     );
+    if (link.madeAdministrator) {
+      process.stdout.write(
+        `No active administrator could sign in, so ${email} is now an administrator.\n`,
+      );
+    }
   } finally {
     await runtime.close();
   }

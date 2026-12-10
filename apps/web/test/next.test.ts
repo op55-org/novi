@@ -8,6 +8,11 @@ describe("safeNext", () => {
     ["https://evil.example/", undefined],
     ["//evil.example/", undefined],
     ["/\\evil.example", undefined],
+    // Shapes a browser resolves to another host from a path-looking string.
+    ["/.//evil.example", undefined],
+    ["/x/..//evil.example", undefined],
+    ["/%2e//evil.example", undefined],
+    ["/%2f/evil.example", undefined],
     ["javascript:alert(1)", undefined],
     ["/auth/sign-in", undefined],
     ["/setup", undefined],

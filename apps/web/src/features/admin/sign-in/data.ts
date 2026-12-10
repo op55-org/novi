@@ -16,6 +16,16 @@ export const providersQuery = () => apiQuery(signInProviderRoutes.list);
 /** One provider, without its secrets. */
 export const providerQuery = (id: string) => apiQuery(signInProviderRoutes.get, { params: { id } });
 
+/**
+ * What turning a provider off or deleting it would do now: read afresh
+ * each time its confirmation opens, never from an earlier answer.
+ */
+export const providerImpactQuery = (id: string) => ({
+  ...apiQuery(signInProviderRoutes.impact, { params: { id } }),
+  staleTime: 0,
+  gcTime: 0,
+});
+
 /** Whether single sign-on is required, and who could not sign in were it. */
 export const signInSettingsQuery = () => apiQuery(signInSettingsRoutes.get);
 

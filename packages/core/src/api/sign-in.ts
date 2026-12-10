@@ -9,6 +9,7 @@ import {
   entityNameSchema,
   idParamsSchema,
   instantSchema,
+  normalizeEmail,
   okSchema,
   userAttributesSchema,
 } from "./common.ts";
@@ -54,6 +55,13 @@ import {
  * | `already-connected` | The account with the address is joined to someone else at this provider. |
  * | `no-email` | The provider gave no email address, which a new account needs. |
  * | `rate-limited` | Too many attempts from this address. |
+ * | `interrupted` | Novi could not finish it (another change met it); starting again works. |
+ *
+ * The sign-in page is told `not-admitted` for every refusal by the
+ * provider's rules of who gets in (`account-exists`, `already-connected`,
+ * `unverified-email`, `domain-not-named`, and `deactivated` for an account
+ * found by its address), so the words never say whether an account has the
+ * address; a trial shows each as it is.
  */
 export const SIGN_IN_FAILURES = [
   "cancelled",
@@ -73,6 +81,7 @@ export const SIGN_IN_FAILURES = [
   "already-connected",
   "no-email",
   "rate-limited",
+  "interrupted",
 ] as const;
 export const signInFailureSchema = z.enum(SIGN_IN_FAILURES);
 export type SignInFailure = z.infer<typeof signInFailureSchema>;
@@ -121,29 +130,65 @@ export type TrialProblem = z.infer<typeof trialProblemSchema>;
 /** The longest path to return to after signing in that is kept. */
 export const MAX_RETURN_PATH = 2048;
 
+/** The stand-in origin a return path is resolved against, as a browser on this site would. */
+const HERE = "https://novi.invalid";
+
+/**
+ * In a path, what a browser, a router, or a proxy may read as a slash, or
+ * drop on decoding: a backslash, an encoded slash or backslash, an encoded
+ * control character.
+ */
+const LEAVING = /\\|%(?:2f|5c|[01][0-9a-f]|7f)/i;
+
+/** The path of a path with a query or fragment. */
+const pathOf = (text: string) => text.split(/[?#]/, 1)[0] ?? "";
+
+/** `%XX` of a character that needs no encoding (RFC 3986's unreserved), decoded as URL normalization does. */
+const decodeUnreserved = (text: string) =>
+  text.replace(/%([0-9a-f]{2})/gi, (encoded, hex: string) => {
+    const char = String.fromCharCode(Number.parseInt(hex, 16));
+    return /[A-Za-z0-9._~-]/.test(char) ? char : encoded;
+  });
+
 /**
  * The path to return to after signing in, if `next` is one: a path of this
  * site and nothing else, never a sign-in or setup page (which would send
  * the person round again). Anything else is undefined, so a crafted link
  * cannot send someone to another site.
+ *
+ * The path is resolved as a browser resolves it (`.` and `..` segments,
+ * encoded unreserved characters such as `%2e`), and refused when what
+ * results could be read as another host anywhere: it starts with `//`, or
+ * holds a backslash, an encoded slash or backslash, or an encoded control
+ * character, which a later decoding could turn into one. What it answers
+ * is its own answer again, so checking twice changes nothing.
  */
 export function safeReturnPath(next: unknown): string | undefined {
   if (typeof next !== "string" || next.length === 0 || next.length > MAX_RETURN_PATH) {
     return undefined;
   }
-  if (!next.startsWith("/") || next.startsWith("//") || next.includes("\\")) return undefined;
+  // Blanks and control characters are dropped by the URL parser: `/\t/host` is `//host`.
   if (hasControlCharacters(next) || /\s/.test(next)) return undefined;
-  // Read as a browser reads it, against a stand-in origin: it must stay there.
+  const text = decodeUnreserved(next);
+  if (!text.startsWith("/") || text.startsWith("//") || text.includes("\\")) return undefined;
+  if (LEAVING.test(pathOf(text))) return undefined;
   let url: URL;
   try {
-    url = new URL(next, "https://novi.invalid");
+    url = new URL(text, HERE);
   } catch {
     return undefined;
   }
-  if (url.origin !== "https://novi.invalid") return undefined;
+  if (url.origin !== HERE || url.username !== "" || url.password !== "") return undefined;
+  // `/.//host` resolves to the path `//host`, which as a location is another host.
+  if (url.pathname.startsWith("//") || LEAVING.test(url.pathname)) return undefined;
   if (url.pathname.startsWith("/auth/") || url.pathname === "/auth") return undefined;
   if (url.pathname === "/setup" || url.pathname.startsWith("/setup/")) return undefined;
-  return `${url.pathname}${url.search}${url.hash}`;
+  const path = `${url.pathname}${url.search}${url.hash}`;
+  // Read again as a location, it must be exactly itself on this site.
+  if (new URL(path, `${HERE}/a/b`).href !== url.href || path.length > MAX_RETURN_PATH) {
+    return undefined;
+  }
+  return path;
 }
 
 // ---------------------------------------------------------------------------
@@ -158,15 +203,19 @@ export const claimNameSchema = z
   .max(256)
   .refine((name) => !hasControlCharacters(name), "A claim's name holds no control characters.");
 
-/** A domain of email addresses, compared without regard to case: `example.com`. */
+/** A domain of email addresses, compared without regard to ASCII case: `example.com`. */
 export const emailDomainSchema = z
   .string()
   .trim()
-  .toLowerCase()
-  .max(253)
-  .regex(
-    /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}$/,
-    "Enter a domain such as example.com.",
+  .transform(normalizeEmail)
+  .pipe(
+    z
+      .string()
+      .max(253)
+      .regex(
+        /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}$/,
+        "Enter a domain such as example.com.",
+      ),
   );
 
 /**
@@ -177,10 +226,18 @@ export const emailDomainSchema = z
  *   address is verified; or no one.
  * - `requiredClaim`: a claim that must hold a value (equal it, or list it)
  *   for anyone to sign in through the provider, at every sign-in.
- * - `existingAccounts`: whether someone whose address belongs to an
- *   account joins that account, when the provider says the address is
- *   verified, its domain is in `domains`, and the account has no identity
- *   at the provider yet. It cannot be on without domains.
+ * - `existingAccounts`: whether someone whose verified address belongs to
+ *   an account joins that account, when its domain is in `domains` and the
+ *   account has no identity at the provider yet. It cannot be on without
+ *   domains.
+ * - `vouches`: whether the provider's addresses at `domains` count as
+ *   verified when it does not say whether they are (as Entra ID never
+ *   does); one it says is not verified is not. Whoever can set an address
+ *   at the provider can then sign in as it. It cannot be on without
+ *   domains.
+ *
+ * An address that does not count as verified is proof of nothing: it is
+ * never matched to an account, and a new account keeps it as unverified.
  */
 export const admissionSchema = z
   .strictObject({
@@ -193,6 +250,7 @@ export const admissionSchema = z
       .strictObject({ claim: claimNameSchema, value: z.string().min(1).max(1000) })
       .nullable(),
     existingAccounts: z.boolean(),
+    vouches: z.boolean().default(false),
   })
   .refine((rules) => rules.newPeople !== "domains" || rules.domains.length > 0, {
     message: "Name at least one domain, or let anyone the provider signs in get an account.",
@@ -201,8 +259,14 @@ export const admissionSchema = z
   .refine((rules) => !rules.existingAccounts || rules.domains.length > 0, {
     message: "Name the domains whose addresses may join their accounts.",
     path: ["domains"],
+  })
+  .refine((rules) => !rules.vouches || rules.domains.length > 0, {
+    message: "Name the domains whose addresses the provider vouches for.",
+    path: ["domains"],
   });
 export type Admission = z.infer<typeof admissionSchema>;
+/** Admission rules as a request may give them: `vouches` may be left out (false). */
+export type AdmissionInput = z.input<typeof admissionSchema>;
 
 /** What a new provider starts with: no new people, nobody joined by address. */
 export const DEFAULT_ADMISSION: Admission = {
@@ -210,7 +274,14 @@ export const DEFAULT_ADMISSION: Admission = {
   domains: [],
   requiredClaim: null,
   existingAccounts: false,
+  vouches: false,
 };
+
+/** How long a sign-in through a new provider lasts, in hours, before the person is sent to it again. */
+export const DEFAULT_SESSION_HOURS = 168;
+
+/** How long a sign-in through a provider may be set to last, in hours: from one hour to a year. */
+export const sessionHoursSchema = z.number().int().min(1).max(8760);
 
 /** A claim's value that puts people in a group: the claim equals it, or lists it. */
 export const groupMappingSchema = z.strictObject({
@@ -288,6 +359,12 @@ export const signInProviderSchema = z.strictObject({
   groupMappings: z.array(groupMappingSchema.extend({ groupName: z.string().nullable() })),
   attributeMappings: z.array(attributeMappingSchema),
   /**
+   * How long a sign-in through it lasts, in hours, before the person is
+   * sent to it again (and it says again who they are and what they are
+   * given). Never longer than every session's own lifetime.
+   */
+  sessionHours: sessionHoursSchema,
+  /**
    * Raised by each saved change (not by enabling it). A change names the
    * revision it was based on, and one based on an older one is refused.
    */
@@ -320,7 +397,13 @@ export const trialDecisionSchema = z.discriminatedUnion("admitted", [
     account: z.discriminatedUnion("kind", [
       z.strictObject({ kind: z.literal("existing"), user: accountRefSchema }),
       z.strictObject({ kind: z.literal("joined"), user: accountRefSchema }),
-      z.strictObject({ kind: z.literal("created"), name: z.string(), email: z.string() }),
+      z.strictObject({
+        kind: z.literal("created"),
+        name: z.string(),
+        email: z.string(),
+        /** False when the address does not count as verified: the account keeps it as unverified. */
+        emailVerified: z.boolean(),
+      }),
     ]),
     /** The groups the provider would put them in. */
     groups: z.array(z.strictObject({ id: idSchema, name: z.string() })),
@@ -356,7 +439,8 @@ export const trialAnswerSchema = z.discriminatedUnion("status", [
     identity: z.strictObject({
       subject: z.string(),
       email: z.string().nullable(),
-      emailVerified: z.boolean(),
+      /** What the provider says of the address: verified, not, or nothing (null). */
+      emailVerified: z.boolean().nullable(),
       name: z.string().nullable(),
     }),
     /** Every claim the provider gave, by name. */
@@ -371,12 +455,52 @@ export const redirectSchema = z.strictObject({ redirectUrl: z.string() });
 
 const providerBodyShape = {
   name: entityNameSchema,
-  /** Its kind's form's value. A secret left out keeps its stored value; null clears it. */
+  /**
+   * Its kind's form's value. A secret left out keeps its stored value;
+   * null clears it. The settings that say whose subjects its people's
+   * identities are (for OpenID Connect, the issuer and the client ID) do
+   * not change while anyone has one.
+   */
   settings: formValueSchema,
   admission: admissionSchema,
   groupMappings: groupMappingsSchema,
   attributeMappings: attributeMappingsSchema,
+  sessionHours: sessionHoursSchema,
 };
+
+/** Why a provider cannot be turned off or deleted now. */
+export const providerRefusalSchema = z.enum(["required", "last-administrator"]);
+export type ProviderRefusal = z.infer<typeof providerRefusalSchema>;
+
+/**
+ * What turning a provider off, or deleting it, would do, for the
+ * administrator to confirm. Counted when asked; the change acts on what
+ * there is when it is made.
+ */
+export const providerImpactSchema = z.strictObject({
+  /** People with a session begun through it, which either ends. */
+  signedOut: z.number().int().min(0),
+  /** Whether the session asking is one of them: confirming signs the administrator out too. */
+  endsYourSession: z.boolean(),
+  /** People with an identity there and no other way in: no password they may use, no other enabled provider. */
+  loseWayIn: z.number().int().min(0),
+  /** Memberships it gave, which deleting it removes, and the groups they are in. */
+  memberships: z.number().int().min(0),
+  groups: z.array(z.strictObject({ id: idSchema, name: z.string() })),
+  /** Attributes it gave, which deleting it removes. */
+  attributes: z.number().int().min(0),
+  /**
+   * Why turning it off, or deleting it, is refused now, when it is:
+   * `required`, it is the last provider on while single sign-on is
+   * required; `last-administrator`, no administrator who can sign in would
+   * be left. Null when it is not.
+   */
+  refused: z.strictObject({
+    turnOff: providerRefusalSchema.nullable(),
+    delete: providerRefusalSchema.nullable(),
+  }),
+});
+export type ProviderImpact = z.infer<typeof providerImpactSchema>;
 
 export const signInProviderRoutes = {
   kinds: defineRoute({
@@ -413,6 +537,7 @@ export const signInProviderRoutes = {
       admission: admissionSchema.optional(),
       groupMappings: groupMappingsSchema.optional(),
       attributeMappings: attributeMappingsSchema.optional(),
+      sessionHours: sessionHoursSchema.optional(),
     }),
     response: signInProviderSchema,
     summary: "Adds a sign-in provider, turned off until it is enabled.",
@@ -430,10 +555,20 @@ export const signInProviderRoutes = {
       admission: providerBodyShape.admission.optional(),
       groupMappings: providerBodyShape.groupMappings.optional(),
       attributeMappings: providerBodyShape.attributeMappings.optional(),
+      sessionHours: providerBodyShape.sessionHours.optional(),
     }),
     response: signInProviderSchema,
     summary:
-      "Changes what it is given of a sign-in provider, leaving the rest. Refused with `conflict` when someone changed it since `revision`.",
+      "Changes what it is given of a sign-in provider, leaving the rest. Refused with `conflict` when someone changed it since `revision`, when it would change whose subjects its identities are while anyone has one, and when mapping nothing to Administrators would leave no administrator who can sign in.",
+  }),
+  impact: defineRoute({
+    method: "GET",
+    path: "/api/v1/sign-in-providers/:id/impact",
+    access: "admin",
+    params: idParamsSchema,
+    response: providerImpactSchema,
+    summary:
+      "What turning a provider off or deleting it would do now: who is signed out, who loses their way in, what memberships and attributes go, and whether it is refused.",
   }),
   setEnabled: defineRoute({
     method: "PUT",
@@ -443,7 +578,7 @@ export const signInProviderRoutes = {
     body: z.strictObject({ enabled: z.boolean() }),
     response: signInProviderSchema,
     summary:
-      "Turns a provider on or off for signing in. The last one enabled is not turned off while single sign-on is required.",
+      "Turns a provider on or off for signing in. Turning it off ends the sessions begun through it. Refused for the last one enabled while single sign-on is required, and when no administrator who can sign in would be left.",
   }),
   delete: defineRoute({
     method: "DELETE",
@@ -452,7 +587,7 @@ export const signInProviderRoutes = {
     params: idParamsSchema,
     response: okSchema,
     summary:
-      "Deletes a provider with its people's identities there, and the groups and attributes it gave. The last one enabled is not deleted while single sign-on is required.",
+      "Deletes a provider with its people's identities there, the sessions begun through it, and the groups and attributes it gave. Refused for the last one enabled while single sign-on is required, and when no administrator who can sign in would be left.",
   }),
   check: defineRoute({
     method: "POST",

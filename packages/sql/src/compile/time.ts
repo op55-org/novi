@@ -249,8 +249,21 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
     switch (stored.storage) {
       case "instant": {
         const local = databaseType !== undefined && t.instantAs?.(databaseType) === "local";
-        const bound = local ? param(formatLocal(at, "UTC"), "local") : param(at, "instant");
-        return sql`(${column} ${op} ${bound})`;
+        const bound = (instant: number) =>
+          local ? param(formatLocal(instant, "UTC"), "local") : param(instant, "instant");
+        if (databaseType !== undefined && t.finerThanMilliseconds?.(databaseType) === true) {
+          // The millisecond `at` names, as the column's values are shown.
+          const next = bound(at + 1);
+          switch (operator) {
+            case "=":
+              return sql`(${column} >= ${bound(at)} AND ${column} < ${next})`;
+            case "<=":
+              return sql`(${column} < ${next})`;
+            case ">":
+              return sql`(${column} >= ${next})`;
+          }
+        }
+        return sql`(${column} ${op} ${bound(at)})`;
       }
       case "epoch-seconds": {
         const seconds = at / 1000;

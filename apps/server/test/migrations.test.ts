@@ -258,3 +258,65 @@ describe("synced copies, on a database at the release before them", () => {
     );
   });
 });
+
+describe("addresses and providers saved before sign-in's security fixes", () => {
+  const ann = "0193a000-0000-7000-8000-0000000000e1";
+  const bo = "0193a000-0000-7000-8000-0000000000e2";
+
+  /**
+   * Gives the database people and a provider as the release before saved
+   * them, upgrades it with `upgrade` (the way a server does at start), and
+   * checks every address is kept as verified and still unique, and the
+   * provider has a week's sign-in.
+   */
+  async function upgradesKeepingAddresses(query: Query, upgrade: () => Promise<void>) {
+    await query(
+      `INSERT INTO users (id, email, name, sort_key, attributes, created_at, updated_at) VALUES
+       ($1, 'ann@example.com', 'Ann', 'ann', '{}', now(), now()),
+       ($2, 'bo@example.com', 'Bo', 'bo', '{}', now(), now())`,
+      [ann, bo],
+    );
+    await query(
+      `INSERT INTO sign_in_providers
+       (id, type, name, slug, settings, admission, group_mappings, attribute_mappings, created_at, updated_at)
+       VALUES ('0193a000-0000-7000-8000-0000000000e3', 'oidc', 'Acme', 'acme', '{}', '{}', '[]', '[]', now(), now())`,
+    );
+    await upgrade();
+    const people = await query(
+      "SELECT id, email_verified, sessions_ended_at FROM users ORDER BY id",
+    );
+    expect(people.rows).toEqual([
+      { id: ann, email_verified: true, sessions_ended_at: null },
+      { id: bo, email_verified: true, sessions_ended_at: null },
+    ]);
+    const providers = await query("SELECT session_hours FROM sign_in_providers");
+    expect(providers.rows).toEqual([{ session_hours: 168 }]);
+    const another = (id: string, verified: boolean) =>
+      query(
+        `INSERT INTO users (id, email, email_verified, name, sort_key, attributes, created_at, updated_at)
+         VALUES ($1, 'ann@example.com', $2, 'Ann again', 'ann again', '{}', now(), now())`,
+        [id, verified],
+      );
+    // The address stays Ann's: a verified one is refused, an unverified one stands beside it.
+    await expect(another("0193a000-0000-7000-8000-0000000000e4", true)).rejects.toThrow(
+      /users_email_key/,
+    );
+    await another("0193a000-0000-7000-8000-0000000000e5", false);
+  }
+
+  it("upgrades an embedded database", async () => {
+    const { client } = await databaseBefore("0022_signin_security");
+    const database = embeddedDatabase(client);
+    await upgradesKeepingAddresses(
+      (text, params) => client.query(text, params),
+      () => database.migrate(),
+    );
+  });
+
+  it.skipIf(POSTGRES_URL === null)("upgrades a PostgreSQL database", async () => {
+    const { url, query } = await postgresBefore(POSTGRES_URL as string, "0022_signin_security");
+    const database = await openPostgresDatabase(url, { poolSize: 2, name: "novi-upgrade-test" });
+    cleanup.unshift(() => database.close());
+    await upgradesKeepingAddresses(query, () => database.migrate());
+  });
+});

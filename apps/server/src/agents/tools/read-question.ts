@@ -47,7 +47,7 @@ export const readQuestion = defineTool({
     const native = question.query.type === "native";
     const notes = [
       ...(native && !rows
-        ? ["It is written in SQL, which is left out: results here hold metadata only."]
+        ? ["It is written by hand, and its query is left out: results here hold metadata only."]
         : []),
       ...(!rows && question.description !== null
         ? ["Its description is left out: results here hold metadata only."]

@@ -71,6 +71,8 @@ const TYPES: Record<EngineId, { id: string; at: string; wall: string; ms: string
   redshift: { id: "integer", at: "timestamptz", wall: "timestamp", ms: "bigint" },
   mariadb: { id: "int", at: "timestamp(3)", wall: "datetime(3)", ms: "bigint" },
   mysql: { id: "int", at: "timestamp(3)", wall: "datetime(3)", ms: "bigint" },
+  // Times as text, as SQLite keeps them: InfluxDB's tables hold one timestamp, `time`.
+  influxdb: { id: "Int64", at: "Utf8", wall: "Utf8", ms: "Int64" },
 };
 
 function clockRelation(engine: EngineId): RelationInfo {

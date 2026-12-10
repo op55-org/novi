@@ -32,7 +32,7 @@ export interface RulesProps {
  * that give groups and attributes.
  */
 export function Rules({ draft, change, providerName, groups, errors }: RulesProps) {
-  const domainsShown = draft.newPeople === "domains" || draft.existingAccounts;
+  const domainsShown = draft.newPeople === "domains" || draft.existingAccounts || draft.vouches;
   return (
     <div className="signin-rules">
       <RadioGroup
@@ -53,6 +53,15 @@ export function Rules({ draft, change, providerName, groups, errors }: RulesProp
         description={t("By a verified address at one of the domains")}
       >
         {t("People who have an account here sign in to it")}
+      </Switch>
+      <Switch
+        checked={draft.vouches}
+        onCheckedChange={(vouches) => change({ vouches })}
+        description={t("Taken as verified when {provider} does not say", {
+          provider: providerName,
+        })}
+      >
+        {t("Addresses at these domains are {provider}'s own", { provider: providerName })}
       </Switch>
       {domainsShown ? (
         <Field label={t("Domains")} help={t("Enter adds another domain.")} error={errors.domains}>
@@ -84,6 +93,13 @@ export function Rules({ draft, change, providerName, groups, errors }: RulesProp
       {draft.attributeMappings.length > 0 ? (
         <AttributeMappings draft={draft} change={change} errors={errors.attributes} />
       ) : null}
+      <Field label={t("Sign in again after")}>
+        <Select
+          value={String(draft.sessionHours)}
+          onValueChange={(value) => change({ sessionHours: Number(value) })}
+          options={lifetimeOptions(draft.sessionHours)}
+        />
+      </Field>
       <div className="signin-rules__more">
         {draft.requiredClaim ? null : (
           <Button
@@ -122,6 +138,22 @@ export function Rules({ draft, change, providerName, groups, errors }: RulesProp
       </div>
     </div>
   );
+}
+
+/** The lifetimes offered, in hours, with `current` when it is another. */
+function lifetimeOptions(current: number) {
+  const offered: [number, string][] = [
+    [1, t("An hour")],
+    [8, t("8 hours")],
+    [24, t("A day")],
+    [168, t("A week")],
+    [720, t("30 days")],
+  ];
+  if (!offered.some(([hours]) => hours === current)) {
+    offered.push([current, t("{count} hours", { count: current })]);
+    offered.sort(([a], [b]) => a - b);
+  }
+  return offered.map(([hours, label]) => ({ value: String(hours), label }));
 }
 
 function RequiredClaim({

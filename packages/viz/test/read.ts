@@ -1,11 +1,10 @@
 import { type ResultSet, valueAt } from "@novi/core";
 import type { ChartConfig } from "herceg";
-import { renderToSVG } from "herceg";
+import { renderToSVG, rule } from "herceg";
 import { displayOf, type FieldRule } from "herceg/fields";
 import { createGridModel } from "herceg/grid/model";
 import { createPivotGridModel } from "herceg/grid/pivot";
 import {
-  chartToSVG,
   columnNamed,
   type Drawing,
   fieldKind,
@@ -17,6 +16,8 @@ import {
 } from "../src/index.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
 import { fieldOf, fieldsOf, type Spec, specOf } from "./accounting.ts";
+import { cellFaults } from "./cells.ts";
+import { chartClickFaults, gridClickFaults, pivotClickFaults, tileClickFaults } from "./clicks.ts";
 import {
   type AxisSide,
   axisMap,
@@ -28,7 +29,10 @@ import {
   type Rect,
   ROUNDING,
   readDrawing,
+  SYMBOLS,
 } from "./drawn.ts";
+import { handed } from "./handed.ts";
+import { omissionFaults, reported } from "./omissions.ts";
 import {
   barsByPlace,
   colorOf,
@@ -38,12 +42,21 @@ import {
   legendFaults,
   type Naming,
   namingOf,
+  pairedBy,
   placedOf,
   rowValue,
+  seriesField,
   valueFields,
   withHiddenAxesRead,
 } from "./placed.ts";
 import { preparedFaults } from "./prepared.ts";
+import {
+  categoryFaults,
+  keysInOrder,
+  markTextFaults,
+  tileTextFaults,
+  tooltipFaults,
+} from "./texts.ts";
 
 /**
  * What a drawing shows, read from what Herceg draws (a chart's SVG, a
@@ -72,6 +85,7 @@ import { preparedFaults } from "./prepared.ts";
  * | Treemaps | Each rectangle's area as its amount's share of the whole |
  * | Sunbursts | Each ring's slices as their groups' shares of the whole |
  * | Gauges | The arc's share of the dial, as the value between the dial's ends |
+ * | Heatmaps of up to 4,096 cells | Each cell in the bands its axes name for its row's places, a band in size, in the color its value takes on the legend's scale, whose ends are the values' lowest and highest |
  * | Candles, price bars | Each candle in time order: its reach the low and the high, its level edges (a body's top and bottom, a bar's ticks) the open and the close |
  * | Tiles | The number, the period compared, and a trend's line as a line |
  * | Tables, pivots | Each cell's text, as the result's value written |
@@ -80,6 +94,7 @@ import { preparedFaults } from "./prepared.ts";
 /** Herceg's mark types the suite reads from the drawing, as the table above says. */
 export const MARKS_READ: ReadonlySet<string> = new Set([
   "bar",
+  "heatmap",
   "histogram",
   "line",
   "area",
@@ -100,10 +115,75 @@ const TOUCHING = 1;
 
 /**
  * The least thickness, in pixels, Herceg gives the bars of one position
- * along a number or time axis: positions closer than that are drawn over
- * each other rather than vanish.
+ * along a number or time axis together (its guide "Marks", Bars): positions
+ * closer than that overlap their neighbours rather than vanish.
  */
 const LEAST_BAR = 2;
+
+/** The color of the rules the suite draws to measure where places stand: no palette's. */
+const PROBE = "#ff00fe";
+
+/**
+ * Where each place along a number or time axis stands, in pixels, in
+ * ascending order of the places: the same chart drawn again with a rule
+ * at each (annotations take no part in an axis' domain), read back.
+ * Undefined where the rules cannot be told apart.
+ */
+function positionPixels(
+  options: ChartConfig,
+  result: ResultSet,
+  fields: readonly string[],
+  along: "x" | "y",
+): number[] | undefined {
+  const values = [
+    ...new Set(fields.flatMap((field) => [...numbersOf(result, field)].filter(Number.isFinite))),
+  ].sort((a, b) => a - b);
+  if (values.length === 0) return undefined;
+  const rules = values.map((value) =>
+    rule(
+      along === "x"
+        ? { x: value, stroke: PROBE, strokeWidth: 1, pick: false }
+        : { y: value, stroke: PROBE, strokeWidth: 1, pick: false },
+    ),
+  );
+  const svg = renderToSVG({ ...options, ...SIZE, marks: [...options.marks, ...rules] });
+  // Herceg writes a rule as a line.
+  const pixels = [...svg.matchAll(/<line([^>]*)\/>/g)].flatMap((match) => {
+    const own = match[1] ?? "";
+    if (!own.includes(`stroke="${PROBE}"`)) return [];
+    const at = new RegExp(`\\s${along}1="([^"]+)"`).exec(own)?.[1];
+    return at === undefined ? [] : [Number(at)];
+  });
+  if (pixels.length !== values.length) return undefined;
+  // Ascending places run right along x and up along y.
+  return pixels.sort((a, b) => (along === "x" ? a - b : b - a));
+}
+
+/** Where each value of a column stands along a number or time axis, by its key: `positionPixels` by value. */
+function placePixels(
+  options: ChartConfig,
+  result: ResultSet,
+  field: string,
+  along: "x" | "y",
+): Map<string, number> | undefined {
+  const cached = PLACED.get(options)?.get(`${along}:${field}`);
+  if (cached !== undefined) return cached ?? undefined;
+  const values = [...new Set([...numbersOf(result, field)].filter(Number.isFinite))].sort(
+    (a, b) => a - b,
+  );
+  const pixels = positionPixels(options, result, [field], along);
+  const out =
+    pixels === undefined || pixels.length !== values.length
+      ? null
+      : new Map(values.map((value, index) => [keyOf(value), pixels[index] ?? 0]));
+  const own = PLACED.get(options) ?? new Map<string, Map<string, number> | null>();
+  own.set(`${along}:${field}`, out);
+  PLACED.set(options, own);
+  return out ?? undefined;
+}
+
+/** The places read of each chart's options, by axis and field: each drawing is probed once. */
+const PLACED = new WeakMap<ChartConfig, Map<string, Map<string, number> | null>>();
 
 /** A result's column of numbers by row: NaN where a row has none, or not a number. */
 function numbersOf(result: ResultSet, name: string): Float64Array {
@@ -122,9 +202,9 @@ function numbersOf(result: ResultSet, name: string): Float64Array {
 const keyAt = rowValue;
 
 /** Whether a mark draws a field as categories: every row then has a place (the empty group). */
-const categorical = (info: DataMark["info"], field: string) => {
+const categorical = (table: DataMark["table"], field: string) => {
   try {
-    return info.table.kind(field) === "category";
+    return table.kind(field) === "category";
   } catch {
     return false;
   }
@@ -142,7 +222,7 @@ const logAxis = (options: ChartConfig, axis: "x" | "y") => {
  * where finite, above zero on a logarithmic axis) and in its series.
  */
 function placedRows(
-  { spec, info }: DataMark,
+  { spec, table }: DataMark,
   result: ResultSet,
   positions: readonly { field: string; log?: boolean }[],
 ): boolean[] {
@@ -150,7 +230,7 @@ function placedRows(
   const series = fieldOf(spec, "series");
   const all = [...positions, ...(series === undefined ? [] : [{ field: series }])];
   for (const { field, log } of all) {
-    if (categorical(info, field)) continue;
+    if (categorical(table, field)) continue;
     const values = numbersOf(result, field);
     for (let row = 0; row < result.rowCount; row++) {
       const value = values[row] ?? Number.NaN;
@@ -222,16 +302,18 @@ export function drawingFaults(
   drawing: Drawing,
   result: ResultSet,
   stored: StoredSettings = {},
+  resolved?: unknown,
+  drawn?: ReturnType<typeof reported>,
 ): string[] {
   switch (drawing.kind) {
     case "chart":
-      return chartFaults(drawing, result, stored);
+      return chartFaults(drawing, result, stored, orderOf(resolved), drawn);
     case "tile":
-      return tileFaults(drawing, result);
+      return [...tileFaults(drawing, result), ...tileClickFaults(drawing, result)];
     case "grid":
-      return gridFaults(drawing, result);
+      return [...gridFaults(drawing, result), ...gridClickFaults(drawing, result)];
     case "pivot":
-      return pivotFaults(drawing, result);
+      return [...pivotFaults(drawing, result), ...pivotClickFaults(drawing, result)];
     case "element":
       return [];
   }
@@ -251,7 +333,9 @@ function declaredMarks(drawing: Extract<Drawing, { kind: "chart" }>): {
     const id = typeof spec.id === "string" ? spec.id : undefined;
     const info = id === undefined ? undefined : drawing.marks[id];
     if (info) {
-      marks.push({ spec, info });
+      // Read by the table Herceg was handed; `preparedFaults` holds the declared one to it.
+      const table = handed(mark)?.table;
+      if (table !== undefined) marks.push({ spec, table, info });
       continue;
     }
     if (id !== undefined && annotations.has(id)) continue;
@@ -260,17 +344,38 @@ function declaredMarks(drawing: Extract<Drawing, { kind: "chart" }>): {
   return { marks, faults };
 }
 
+/**
+ * The order the settings ask a category axis for: the value of their
+ * `sort`, the result's order where they have none, and any of the three
+ * where the settings are not known.
+ */
+function orderOf(resolved: unknown): "data" | "descending" | "ascending" | undefined {
+  if (resolved === null || typeof resolved !== "object") return undefined;
+  const sort = "sort" in resolved ? resolved.sort : undefined;
+  return sort === "descending" || sort === "ascending" ? sort : "data";
+}
+
 function chartFaults(
   drawing: Extract<Drawing, { kind: "chart" }>,
   result: ResultSet,
   stored: StoredSettings,
+  order: "data" | "descending" | "ascending" | undefined,
+  drawn?: ReturnType<typeof reported>,
 ): string[] {
   const { marks, faults } = declaredMarks(drawing);
   faults.push(...preparedFaults(drawing, result));
   faults.push(...cutFaults(drawing, marks, result));
-  const read = withHiddenAxesRead(drawing, readDrawing(chartToSVG(drawing, SIZE)), SIZE);
+  // Drawn once, with Herceg's own account of what each mark left out.
+  const { svg, report, titles } = drawn ?? reported(drawing, SIZE);
+  faults.push(...omissionFaults(drawing, report, result));
+  const read = withHiddenAxesRead(drawing, readDrawing(svg), SIZE);
   const naming = namingOf(result, stored);
   faults.push(...legendFaults(read, drawing, marks, result, naming));
+  faults.push(...pairNameFaults(marks, result));
+  faults.push(...categoryFaults(read, marks, result, naming, order));
+  faults.push(...markTextFaults(read, marks, result, naming, stored));
+  faults.push(...tooltipFaults(drawing, marks, result, naming, SIZE, titles));
+  faults.push(...chartClickFaults(drawing, marks, result));
   for (const issue of drawing.issues ?? []) {
     if (!read.description.includes(issue.message)) {
       faults.push(`its text alternative does not say "${issue.message}"`);
@@ -292,7 +397,11 @@ function chartFaults(
     faults.push(...areaFaults(read, areas, options, result, cutOff, bars.length === 0));
   }
   const points = of("point");
-  if (points.length > 0) faults.push(...pointFaults(read, points, options, result, cutOff));
+  if (points.length > 0) {
+    // Shapes of other marks (bars, areas) may be small enough to be taken for points.
+    const others = marks.length - points.length;
+    faults.push(...pointFaults(read, points, options, result, cutOff, others));
+  }
   const pies = of("pie");
   if (pies.length > 0) faults.push(...pieFaults(read, pies, options, result));
   const funnels = of("funnel");
@@ -303,6 +412,8 @@ function chartFaults(
   if (sunbursts.length > 0) faults.push(...sunburstFaults(read, sunbursts, result));
   const gauges = of("gauge");
   if (gauges.length > 0) faults.push(...gaugeFaults(read, gauges, result));
+  const heatmaps = of("heatmap");
+  if (heatmaps.length > 0) faults.push(...cellFaults(read, heatmaps, result, naming));
   const candles = of("candlestick");
   if (candles.length > 0) faults.push(...candleFaults(read, candles, result));
   return faults;
@@ -341,19 +452,43 @@ function barFaults(
 ): string[] {
   const faults: string[] = [];
   const boxes = read.boxes.filter((box) => box.x1 - box.x0 > 0.05 && box.y1 - box.y0 > 0.05);
-  // Positions along a number or time axis closer than the least thickness
-  // Herceg gives a position's bars are drawn over each other: bars no
-  // thicker than that may share pixels.
+  // Along a number or time axis, each position's bars stand in a group at
+  // least LEAST_BAR pixels across, so positions closer than that overlap
+  // their neighbours. Bars of one position never cover each other; bars of
+  // two positions may, only where those positions are that close.
   const along = marks.some(({ spec }) => spec.orient === "y") ? "y" : "x";
-  const crowded = marks.some(({ spec, info }) => {
+  const numbered = marks.flatMap(({ spec, table }) => {
     const position = fieldOf(spec, along);
-    return spec.type === "bar" && position !== undefined && !categorical(info, position);
+    return spec.type === "bar" && position !== undefined && !categorical(table, position)
+      ? [position]
+      : [];
   });
-  const least = (box: Rect) =>
-    (along === "y" ? box.y1 - box.y0 : box.x1 - box.x0) <= LEAST_BAR + PRECISION;
+  // Where the places stand, and the places each bar may stand for: read
+  // only once two bars overlap, since it takes a drawing of its own.
+  let placing: { places: number[]; where: number[][] } | undefined;
+  const placed = () => {
+    if (placing !== undefined) return placing;
+    const places =
+      (numbered.length > 0 ? positionPixels(options, result, numbered, along) : undefined) ?? [];
+    // A position's group is 80% as wide as the smallest gap between places,
+    // at most 64 pixels and at least LEAST_BAR: the places whose group holds
+    // a bar are those it may stand for.
+    const gaps = places.slice(1).map((place, index) => Math.abs(place - (places[index] ?? 0)));
+    const group = Math.min(
+      64,
+      Math.max(LEAST_BAR, 0.8 * Math.min(Number.POSITIVE_INFINITY, ...gaps)),
+    );
+    const where = boxes.map((box) => {
+      const [from, to] = along === "x" ? [box.x0, box.x1] : [box.y0, box.y1];
+      return places.flatMap((place, index) =>
+        from >= place - group / 2 - ROUNDING && to <= place + group / 2 + ROUNDING ? [index] : [],
+      );
+    });
+    placing = { places, where };
+    return placing;
+  };
   for (const [index, box] of boxes.entries()) {
-    for (const other of boxes.slice(index + 1)) {
-      if (crowded && least(box) && least(other)) continue;
+    for (const [offset, other] of boxes.slice(index + 1).entries()) {
       const thinner = Math.min(
         box.x1 - box.x0,
         box.y1 - box.y0,
@@ -362,13 +497,39 @@ function barFaults(
       );
       // Bars side by side meet within rounding: up to a pixel, and for bars
       // under two pixels thick, the tenth of one Herceg writes.
-      if (overlapDepth(box, other) > Math.max(PRECISION, Math.min(TOUCHING, thinner / 2)) + 1e-6) {
-        faults.push("two bars are drawn over each other");
-        return faults;
+      if (overlapDepth(box, other) <= Math.max(PRECISION, Math.min(TOUCHING, thinner / 2)) + 1e-6) {
+        continue;
       }
+      const { places, where } = placed();
+      const own = where[index] ?? [];
+      const theirs = where[index + 1 + offset] ?? [];
+      // Allowed where they stand for two places closer than a group's least
+      // width: neighbours, in Herceg's words, however many lie between.
+      const neighbours = own.some((a) =>
+        theirs.some(
+          (b) => a !== b && Math.abs((places[a] ?? 0) - (places[b] ?? 0)) < LEAST_BAR + ROUNDING,
+        ),
+      );
+      if (neighbours) continue;
+      faults.push(
+        own.some((a) => theirs.includes(a))
+          ? "two bars of one place are drawn over each other"
+          : "two bars are drawn over each other",
+      );
+      return faults;
     }
   }
-  const past = boxes.filter((box) => beyond(box, box.plot) > 0);
+  // No bar passes the plot's edge along its places; along the value axis
+  // only where an end set for the axis cuts it off.
+  const crosswise = (box: (typeof boxes)[number]) =>
+    along === "x"
+      ? box.x0 < box.plot.x0 - ROUNDING || box.x1 > box.plot.x1 + ROUNDING
+      : box.y0 < box.plot.y0 - ROUNDING || box.y1 > box.plot.y1 + ROUNDING;
+  const outside = boxes.filter(crosswise);
+  if (outside.length > 0) {
+    faults.push(`${outside.length} bars pass the plot's edge beside their places`);
+  }
+  const past = boxes.filter((box) => !crosswise(box) && beyond(box, box.plot) > 0);
   if (past.length > 0 && !cutOff) {
     faults.push(`${past.length} bars pass the plot's edge, and no issue says so`);
   }
@@ -419,7 +580,13 @@ function barPlaces(
     .flatMap((mark) => placedOf(mark, options, result))
     .filter((own) => own.high - own.low >= unit * 2);
   const keys = new Set(placed.map((own) => own.at));
-  const byPlace = barsByPlace(boxes, read, first, options, keys, naming);
+  // Along a number or time axis, where each place stands, read from a rule
+  // drawn at it.
+  const along = horizontal ? "y" : "x";
+  const position = fieldOf(first.spec, along);
+  const numbered = position !== undefined && !categorical(first.table, position);
+  const pixels = numbered ? placePixels(options, result, position, along) : undefined;
+  const byPlace = barsByPlace(boxes, read, first, options, keys, naming, pixels);
   // Bands that cannot be told apart are counted by the lengths above.
   if (byPlace === undefined) return [];
   // A bar is read as far as the plot shows it: past its edges, where an
@@ -615,7 +782,7 @@ function lineFaults(
 ): string[] {
   const faults: string[] = [];
   for (const mark of marks) {
-    const { spec, info } = mark;
+    const { spec, table, info } = mark;
     const stepped = typeof spec.curve === "string" && spec.curve.startsWith("step");
     // Its own runs, told from other lines' and from areas' outlines by color.
     const runs = runPoints(read, ownColors(mark, options));
@@ -684,7 +851,7 @@ function lineFaults(
     }
     const filled = info.filled ? info.filled.reduce((sum, flag) => sum + flag, 0) : 0;
     // Along a number or time axis, each line's values follow the axis' order.
-    if (position !== undefined && !categorical(info, position) && filled === 0) {
+    if (position !== undefined && !categorical(table, position) && filled === 0) {
       const order = lineOrder(mark, result);
       const series = fieldOf(spec, "series");
       if (order && series === undefined && values.length === 1 && !stepped && !reduced) {
@@ -706,7 +873,7 @@ function lineFaults(
  * periods (`MarkInfo.filled`): zero for each measure, in its series' color.
  */
 function filledPoints(
-  { spec, info }: DataMark,
+  { spec, table, info }: DataMark,
   options: ChartConfig,
 ): { value: number; color: string | undefined }[] {
   if (!info.filled) return [];
@@ -719,7 +886,7 @@ function filledPoints(
     return typeof color === "string" ? color.toLowerCase() : undefined;
   };
   const out: { value: number; color: string | undefined }[] = [];
-  const names = series === undefined ? undefined : info.table.categories(series);
+  const names = series === undefined ? undefined : table.categories(series);
   for (let row = 0; row < info.filled.length; row++) {
     if (!info.filled[row]) continue;
     for (const field of alongOf(spec).values) {
@@ -746,26 +913,64 @@ function lineOrder(mark: DataMark, result: ResultSet): number[] | undefined {
   return rows.map((row) => own[row] ?? Number.NaN);
 }
 
+/**
+ * Faults of pairs Herceg cannot tell apart: it looks a pair's color up by
+ * its measure and its series value joined by a comma ("revenue, North"),
+ * so two pairs whose joined names are one ("a" and "b, c"; "a, b" and
+ * "c") are drawn in one color. The suite names each pair by its measure
+ * and its value as the result holds them, and fails a chart with two
+ * pairs of one name.
+ */
+function pairNameFaults(marks: readonly DataMark[], result: ResultSet): string[] {
+  const faults: string[] = [];
+  for (const { spec } of marks) {
+    const series = seriesField(spec);
+    if (pairedBy(spec) === undefined || series === undefined) continue;
+    const named = new Map<string, string>();
+    for (const field of valueFields(spec)) {
+      for (const key of keysInOrder(result, series)) {
+        const name = `${field}, ${key}`;
+        const pair = JSON.stringify([field, key]);
+        const other = named.get(name);
+        if (other !== undefined && other !== pair) {
+          faults.push(
+            `two pairs of ${String(spec.id)} are both named “${name}” where Herceg colors them`,
+          );
+        }
+        named.set(name, pair);
+      }
+    }
+  }
+  return faults;
+}
+
 // Areas.
 
 /**
- * The colors of each value field's pairs where a mark stacks pairs apart
- * (`stack.groupBy: "field"`), looked up as Herceg names them ("revenue,
- * North"); undefined where it stacks them together.
+ * The colors of each value field's pairs where a mark stacks pairs: each
+ * measure's stack stands apart, by the suite's own rule for pairs, and a
+ * pair's color is looked up as Herceg names it, by its measure and its
+ * series value as the result holds it ("revenue, North"); undefined where
+ * the mark stacks no pairs.
  */
-function stacksApart(spec: Spec, options: ChartConfig): Set<string>[] | undefined {
-  const stack = spec.stack;
-  if (stack === null || typeof stack !== "object" || (stack as Spec).groupBy !== "field") {
-    return undefined;
-  }
+function stacksApart(
+  spec: Spec,
+  options: ChartConfig,
+  result: ResultSet,
+): Set<string>[] | undefined {
+  const stacked = spec.stack !== undefined && spec.stack !== false && spec.stack !== null;
+  const series = seriesField(spec);
+  if (!stacked || pairedBy(spec) === undefined || series === undefined) return undefined;
   const scale = options.scales?.color;
   const map: Record<string, unknown> = scale && "map" in scale && scale.map ? scale.map : {};
+  const keys = keysInOrder(result, series);
   return valueFields(spec).map(
     (field) =>
       new Set(
-        Object.entries(map)
-          .filter(([lookup]) => lookup.startsWith(`${field}, `))
-          .map(([, color]) => String(color).toLowerCase()),
+        keys.flatMap((key) => {
+          const color = map[`${field}, ${key}`];
+          return typeof color === "string" ? [color.toLowerCase()] : [];
+        }),
       ),
   );
 }
@@ -842,9 +1047,9 @@ function areaFaults(
             .filter(([at]) => Math.abs(at - x) < 0.5)
             .flatMap(([, top, bottom]) => [map(top), map(bottom)]),
         );
-    // Pairs stacked apart (`groupBy: "field"`): each value field's layers
-    // stand on a stack of their own, told by the pairs' colors.
-    const stacks = stacksApart(spec, options);
+    // Pairs stacked: each value field's layers stand on a stack of their
+    // own, told by the pairs' colors.
+    const stacks = stacksApart(spec, options, result);
     const tops = new Map<number, { value: number; color: string }[]>();
     for (const run of alone) {
       const [x, y] = run.points[0] ?? [0, 0];
@@ -1053,21 +1258,30 @@ function pointFaults(
   options: ChartConfig,
   result: ResultSet,
   cutOff: boolean,
+  others: number,
 ): string[] {
-  const faults: string[] = [];
   const logX = logAxis(options, "x");
   const logY = logAxis(options, "y");
   const mapX = axisMap(read, "x", logX);
   const mapY = axisMap(read, "left", logY);
-  const centers = [
-    ...read.dots.map((dot) => ({ x: dot.x, y: dot.y, plot: dot.plot, fill: dot.fill })),
-    ...read.sectors.map((sector) => ({
-      x: sector.cx,
-      y: sector.cy,
-      plot: sector.plot,
-      fill: sector.fill,
-    })),
-  ];
+  // Every point as Herceg draws it: a circle or another of its symbols.
+  // A shape the reader cannot read as one fails, never counts as no point.
+  const faults: string[] = [];
+  for (const { spec } of marks) {
+    const symbol = spec.symbol;
+    if (
+      typeof symbol === "string" &&
+      !(SYMBOLS as readonly string[]).includes(symbol) &&
+      columnNamed(result.columns, symbol) === undefined
+    ) {
+      faults.push(`its points are drawn as “${symbol}”, which the suite cannot read`);
+    }
+  }
+  const unread = read.glyphs.filter((glyph) => glyph.symbol === undefined);
+  if (unread.length > 0 && others === 0) {
+    faults.push(`${unread.length} points are drawn in a shape the suite cannot read`);
+  }
+  const centers = read.glyphs.filter((glyph) => glyph.symbol !== undefined);
   const inside = centers.filter(
     (center) =>
       beyond({ x0: center.x, y0: center.y, x1: center.x, y1: center.y }, center.plot) === 0,
@@ -1451,8 +1665,12 @@ function tileFaults(drawing: Extract<Drawing, { kind: "tile" }>, result: ResultS
       return Number.isNaN(value) ? null : value;
     };
     if (tile.value !== at(last)) faults.push(`the trend shows ${tile.value} for ${at(last)}`);
+    faults.push(...tileTextFaults(tile.text, at(last), "the trend"));
     if (before !== undefined && tile.previous !== at(before)) {
       faults.push(`the trend compares with ${tile.previous} for ${at(before)}`);
+    }
+    if (before !== undefined && tile.previousText !== null) {
+      faults.push(...tileTextFaults(tile.previousText, at(before), "the trend's period before"));
     }
     if (tile.sparkline !== null) {
       const sparkline = tile.sparkline;
@@ -1484,6 +1702,10 @@ function tileFaults(drawing: Extract<Drawing, { kind: "tile" }>, result: ResultS
   const first = values[0] ?? Number.NaN;
   const expected = Number.isNaN(first) ? null : first;
   if (tile.value !== expected) faults.push(`the tile shows ${tile.value} for ${expected}`);
+  faults.push(...tileTextFaults(tile.text, expected, "the tile"));
+  if (tile.type === "progress") {
+    faults.push(...tileTextFaults(tile.goalText, tile.goal, "the tile's goal"));
+  }
   return faults;
 }
 

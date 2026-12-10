@@ -9,7 +9,7 @@ import {
 } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useParams } from "@tanstack/react-router";
-import { Ellipsis, Plus, X } from "lucide-react";
+import { Ellipsis, Plus, Unlink, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
 import { call, useMe } from "../../../api/index.ts";
 import { keepFieldChangesSince } from "../../../app/drafts.ts";
@@ -29,6 +29,7 @@ import {
   Link,
   Loading,
   Menu,
+  type MenuEntry,
   PageHeader,
   Skeleton,
   SkeletonText,
@@ -121,6 +122,7 @@ export function PersonPage() {
 /** The person's name, what is known of them, and their actions. */
 function PersonHeader({ person }: { person: UserDetail }) {
   const actions = usePersonActions({ includeLink: false, people: [person] });
+  const disconnect = useDisconnect(person);
   const status = statusOf(person);
   const providers = person.identities.map((identity) => identity.providerName);
   const facts = [
@@ -130,6 +132,7 @@ function PersonHeader({ person }: { person: UserDetail }) {
           providers: new Intl.ListFormat(locale(), { type: "conjunction" }).format(providers),
         })
       : null,
+    person.emailVerified ? null : t("Address not verified"),
     status === "active" ? null : statusWords(person),
     person.lastSignInAt
       ? t("Signed in {when}", { when: formatRelative(person.lastSignInAt) })
@@ -152,7 +155,7 @@ function PersonHeader({ person }: { person: UserDetail }) {
         }
         actions={
           <>
-            {person.active ? (
+            {person.active && person.emailVerified ? (
               <Button onClick={() => actions.open(person, "link")}>
                 {linkActionLabel(linkKindFor(person))}
               </Button>
@@ -160,14 +163,86 @@ function PersonHeader({ person }: { person: UserDetail }) {
             <Menu
               align="end"
               trigger={<IconButton variant="quiet" label={t("More")} icon={<Ellipsis />} />}
-              entries={actions.entries(person)}
+              entries={[...actions.entries(person), ...disconnect.entries]}
             />
           </>
         }
       />
       {actions.dialogs}
+      {disconnect.dialog}
     </>
   );
+}
+
+/**
+ * Disconnecting a person from a provider they sign in through: their
+ * identity there goes, with the groups and attributes it gave them and the
+ * sessions begun through it. The server refuses it when no administrator
+ * who can sign in would be left, and the refusal shows in the dialog.
+ */
+function useDisconnect(person: UserDetail) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const leaving = useLeaveSignal();
+  const once = useOneAtATime();
+  // Kept after closing, so the dialog can close with its words and return focus.
+  const [chosen, setChosen] = useState<{ providerId: string; providerName: string } | null>(null);
+  const [open, setOpen] = useState(false);
+  const entries: MenuEntry[] =
+    person.identities.length === 0
+      ? []
+      : [
+          { kind: "separator" },
+          ...person.identities.map(
+            (identity): MenuEntry => ({
+              label: t("Disconnect from {provider}", { provider: identity.providerName }),
+              icon: <Unlink />,
+              danger: true,
+              onSelect: () => {
+                setChosen(identity);
+                setOpen(true);
+              },
+            }),
+          ),
+        ];
+  const dialog = chosen ? (
+    <ConfirmDialog
+      open={open}
+      onOpenChange={setOpen}
+      tone="danger"
+      title={t("Disconnect {name} from {provider}?", {
+        name: person.name,
+        provider: chosen.providerName,
+      })}
+      description={t(
+        "They are signed out of sessions begun through {provider}, and lose the groups and attributes it gave them. Their next sign-in through it is treated as their first.",
+        { provider: chosen.providerName },
+      )}
+      confirmLabel={t("Disconnect")}
+      onConfirm={() =>
+        once.run(chosen.providerId, async () => {
+          try {
+            const answer = await call(
+              userRoutes.disconnect,
+              { params: { id: person.id, providerId: chosen.providerId } },
+              { signal: leaving() },
+            );
+            queryClient.setQueryData(personQuery(person.id).queryKey, answer);
+            toast({
+              tone: "success",
+              title: t("Disconnected {name} from {provider}", {
+                name: person.name,
+                provider: chosen.providerName,
+              }),
+            });
+          } finally {
+            await invalidatePeople(queryClient);
+          }
+        })
+      }
+    />
+  ) : null;
+  return { entries, dialog };
 }
 
 /**

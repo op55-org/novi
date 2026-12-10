@@ -26,7 +26,7 @@ const cube: SqlFunction = {
     returns: "float",
   }),
   writers: Object.fromEntries(
-    ["postgres", "sqlite", "duckdb", "clickhouse", "redshift", "mariadb"].map((id) => [
+    ["postgres", "sqlite", "duckdb", "clickhouse", "redshift", "mariadb", "influxdb"].map((id) => [
       id,
       (context: { args: readonly (Compiled | undefined)[] }) => {
         const value = (context.args[0] as Compiled).sql;

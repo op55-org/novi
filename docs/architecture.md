@@ -339,6 +339,12 @@ is offered as the data, or to join, beside the tables: `GET
 the source's questions the person may build on (`query` on every table
 each reads; for one in SQL, SQL on the source), and says of one in SQL
 whose columns are not known until it runs again (`columnsKnown: false`).
+It lists none on a source whose engine builds no questions (no dialect),
+and no question written in another of the engine's languages. The builder
+offers a source to build on only when its summary says the engine builds
+questions (`capabilities.structured`); Browse says of one that does not
+which languages its questions are written in, by the summary's
+`languages`.
 
 **Defaults the compiler applies.** A stage that groups and has no sort is
 sorted by its groupings. A stage that neither groups nor sorts keeps the
@@ -566,6 +572,7 @@ the widest type the dialect computes it in holds:
 | PostgreSQL, Redshift | `bigint` | Fails with `NUMBER_OVERFLOW` |
 | DuckDB | `HUGEINT` (128 bits), which every sum, difference, and bin of 64-bit numbers fits | Fails with `NUMBER_OVERFLOW`; `UHUGEINT` columns are not offered |
 | ClickHouse | `Int64` to `Int256` and `Decimal64` to `Decimal256`, chosen by the operands' digits | Refused before it runs, past 76 digits |
+| InfluxDB | `DECIMAL(38, 0)`, and sums `DECIMAL(76, 0)`, since DataFusion's whole numbers and sums wrap | Fails with `NUMBER_OVERFLOW` past 38 digits |
 | MySQL, MariaDB | As their row in [Data sources](#data-sources) says | |
 
 **Limits (R7).**
@@ -636,7 +643,19 @@ see it, so its dialect writes no `NULLIF` around a computed value.
 
 ### Native queries
 
-Text in the data source's own language with template tags:
+Text in one of the data source's languages with template tags. An engine
+declares the languages its questions may be written in by hand: for each,
+an id, the name people see, and how its text is written (strings, names,
+comments, regular expressions, the engine's own placeholders), which the
+template lexer reads. An engine that writes SQL lists its SQL first. A
+query names its language by id (`language`); one without it is in the
+engine's first, which every query saved before languages existed is.
+Shipped: every engine's SQL, and InfluxQL on InfluxDB.
+
+| Engine | Languages |
+| --- | --- |
+| Every SQL engine | `sql` (SQL) |
+| InfluxDB | `sql` (SQL), `influxql` (InfluxQL) |
 
 - `{{name}}` as a **value** is replaced by a placeholder and bound as a
   parameter of the statement; one that takes several values becomes a list
@@ -651,18 +670,16 @@ Text in the data source's own language with template tags:
 Templates are read by one lexer (`lex` and `templateTags` in
 `@novi/query`), given the language's rules as data (`NativeSyntax`: its
 strings, quoted names, comments, regular expressions, and the engine's own
-placeholders, which the text may not hold). Each dialect declares them,
-and a data source's summary carries them for each of its languages, so
-the server's renderer and the browser's editor find the same tags. Values
-are never written into the text. A number tag given digits a double would
-change binds them exactly.
+placeholders, which the text may not hold). Each language declares them
+(the engine's SQL, its dialect's), and a data source's summary carries
+them for each of its languages, so the server's renderer and the
+browser's editor find the same tags. Values are never written into the
+text. A number tag given digits a double would change binds them exactly.
 
-An engine may take questions written by hand in more than one language
-(InfluxDB: SQL and InfluxQL). A native query names its language
-(`language`), absent for the engine's first, as every query saved
-without one reads. Only the engine's SQL takes field filters and may be
-built on; another language takes value tags only. A language the engine
-does not take is refused.
+Only the engine's SQL, the one language with a dialect (`sql: true` in
+the summary), takes field filters and may be built on: a field filter is
+a condition the dialect writes, so in another language it is refused,
+naming the tag. A language the engine does not take is refused.
 
 A tag whose name is absent from the values takes its default; one given as
 missing (null, empty text, an empty list) has no value, so its clause or
@@ -673,7 +690,14 @@ A native question renders the same wherever it is used: built on by
 another question it becomes a common table expression, rendered with the
 same field metadata and functions as when it runs alone. One statement
 separator at its end is dropped there, found by the dialect's own lexer;
-text that holds two statements is refused.
+text that holds two statements is refused. Only SQL is built on: a
+question built on one in another language is refused, saying so.
+
+The pipeline finds a native query's language when it loads the query,
+refuses one its engine does not take, renders the text with it, and hands
+the driver `{ kind: <language id>, text, params, kinds }`; the cache keeps
+results by language too. An engine with no dialect is valid: it runs
+native queries in its own languages only.
 
 A native question's columns are known only from running it: a run of the
 saved question with no values for its tags stores them, for the revision of
@@ -826,6 +850,7 @@ Engine requirements the dialects rely on:
 | MySQL, MariaDB | One family module writes both dialects (`dialects/mysql-family.ts`), and one the drivers (`drivers/mysql-family/`); each product's own file says what differs. MySQL 8.0.28 or later on a 64-bit server, MariaDB 10.6 or later, and the server's time zone tables; `test()` tells the products apart by what each answers, not by its version string: probes only one answers (MySQL's `ICU_VERSION()`, `REGEXP_LIKE` with `c`, and `CONVERT_TZ` past 2038, which needs 8.0.28 on 64 bits; MariaDB's dynamic columns and `utf8mb4_nopad_bin`), with the version as a second opinion where it names MariaDB. It refuses the other product's server (naming the engine to choose), a server neither vouches for (saying the version it reported), an older version, and a server without the tables (with the command that loads them). Each run sets the session to UTC, the SQL mode `ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION` (backslash escapes and double-quoted strings are as the statement gate reads them; a mode that changes them is refused), and a binary collation that keeps trailing spaces (`utf8mb4_0900_bin`, `utf8mb4_nopad_bin`). Comments the server runs (`/*! … */`, `/*M! … */`) are refused. Text is read as `utf8mb4` under that collation whatever the column's character set and collation, so comparison, grouping, sorting, and distinct counts are by code point with trailing spaces, as on the other engines; `ENUM` and `SET` sort by their text, not their number. A filter for one value compares the stored column first, so its index serves it, then the text exactly; for a column in another character set the value is converted to it. Case is mapped with the tables of a collation fixed by name, plus `ß` to `ẞ` and the fold's exceptions, so it does not depend on a column's collation or the server's version: neither product has `TRANSLATE`, and a chain of `REPLACE` the size of the shared tables overflows MariaDB's stack. That is a difference from the other engines, accepted: MySQL's case follows Unicode 9.0 (`utf8mb4_0900_bin`), so a letter given a case later keeps its own (`upper('ა')` is `ა`, where the others give `Ა`); MariaDB's follows Unicode 5.2 (`utf8mb4_unicode_520_ci`), so `contains('Ɦ', 'ɦ')` ignoring case is false there and true elsewhere. `packages/sql/test/text.test.ts` lists every such letter of the shared tables (`CASE_DIFFERENCES`). A regular expression's `$` is written so it matches only at the end (both products' match before a final newline). Exact numbers are bound as a `DECIMAL` of their own digits up to the product's scale (30, 38) and refused past it. Both servers multiply decimals in nine words of nine digits counted from each operand's declared digits, and where a product needs more words, or more than 65 digits or the product's places, they drop digits without an error (`12345678901234567890.12345678901234567891` squared in a `DECIMAL(40, 20)` is wrong in its whole part). A sum or a difference is computed in words too (the larger whole part's, one for a carry, and the places'), and drops places past nine without an error: `0.9999999999` plus 65 nines loses its last place. A result past 65 digits is given whole, but a select that passes it on keeps the type's largest value instead, without an error (the largest `DECIMAL(65, 30)` doubled in a subquery comes back unchanged). So the dialect works out the digits each product, sum, difference, and total of decimals needs from its operands' declared precision and scale (`dialects/mysql-exact.ts`: a product's whole digits in words and each operand's places in words, a sum's larger whole part, a carry, and its places, at most nine words, 65 digits, and the product's places; a total with 15 more whole digits, for up to 10^15 rows) and refuses before it runs one it cannot compute exactly, with the message for a number past what the engine holds: a `DECIMAL(38, 10)` squared, and a `DECIMAL(65, 30)` doubled or totalled, are refused whatever their values. The servers count the digits of the type they declare for a value, which for a computed one (a total, a rounded or floored value, a choice between values) may be more than it can hold, so such a value is cast to the digits the dialect worked out for it before it is multiplied or added. On MariaDB the rule was held against the server for every pair of 116 types (`decimals.test.ts` keeps a generated sample): it never allowed a near number; of the products it refuses, 1,284 of 7,535 were exact for the values tried, and of the sums 2,322 of 3,420. A hand-written question's decimal column has the digits the protocol reports for it; one whose digits are not reported is not computed with; whole-number arithmetic on unsigned columns is computed as `DECIMAL(20, 0)`; doubles are rounded through their shortest text as a decimal below 1e35, and kept as they are above it. `CONVERT_TZ` converts with a named zone only within a range (MariaDB 10.6: 1970 to 2038-01-19; MySQL 8.0.28 on 64 bits: 1970 to 3000) and returns its input unchanged outside it: there, a time read in a zone is missing (the instant is checked with `UNIX_TIMESTAMP` and `FROM_UNIXTIME` once, so a moved time grows the statement by a step), and so is its bucket. A filter on a bucket or a day that reaches outside the span every server converts (`ZONED_EVERYWHERE`, 1970 to 2038-01-19) keeps the server's range as bounds on the stored column (`TimeDialect.zoneRange`), and a click on such a bucket filters the bucket, so both select exactly the rows whose bucket is shown. A wall-clock reading is read as an instant from the offset a day before and a day after (R2), since neither product documents what a conversion from a zone gives at a clock change; a day before or after past an end of the range is probed at that end, so a reading is missing only where its own instant is outside the range. `TIMESTAMP` is an instant and `DATETIME` a wall clock, through hand-written questions too (`nativeTime`). `ORDER BY` refers to outputs by their expressions (`orderByOutputs`): MariaDB reads an alias inside an expression as the input's column. Median and percentiles are not offered: MySQL has no such aggregate, and MariaDB's are window functions only. MariaDB's dialect runs against a server in the tests; MySQL's is written from its documentation and has not. |
 | ClickHouse | 24.3 or later, with the analyzer; `test()` checks the version. Each statement is sent with the settings the meaning of the dialect's SQL depends on (its `session.settings`: missing join sides are `NULL`, `ALL` join strictness, `NULL` never matches in `IN`, an empty aggregate is `NULL`, positional `ORDER BY`, the session zone UTC, and an error rather than a partial answer when reading, grouping, sorting, or joining outgrows a limit, and text read as the nearest double), and with `readonly = 2`; the user's settings profile must allow changing them ([Connecting ClickHouse](running.md#clickhouse)). Values are typed query parameters (`{p1:String}`), sent apart from the text, each as a field of the request's form beside the statement's; ClickHouse's HTTP interface takes 1,000 values and fields of 128 KiB (its server settings `http_max_fields` and `http_max_field_value_size`, which a request cannot raise), so the dialect states those limits (`maxParams`, `maxStatementBytes`) and the driver refuses past them before sending; the choices of a list (`in`, `not-in`) are one `Array` value (`x IN {p1:Array(Int64)}`), so a list of any length is one of the 1,000, and one longer than 128 KiB of text is refused in the person's words; a whole number compared with a double column is bound as a `Float64`, since ClickHouse uses a `Float64` sort key only against one. Aggregates use the `-OrNull` forms; whole-number and decimal arithmetic, sums, rounding, and bins are computed in a type that holds every result they can have (from `Int64` to `Int256`, `Decimal64` to `Decimal256`, by the operands' digits), and refused past 76 digits, since ClickHouse's own wraps; floats are rounded half away from zero through `Decimal128`, where ClickHouse rounds half to even; text matching is `position`, `startsWith`, and `endsWith`, so no pattern escaping is involved; variance is the stable form, median and percentiles `quantileExactInclusive`, an exact distinct count `uniqExact`, an approximate one `uniq`. `DateTime` and `DateTime64` are instants whatever their zone; there is no type for a local date and time, so a column marked as one is read as its wall clock in UTC. Converting to a zone corrects ClickHouse's reading of wall-clock times a clock change skips. |
 | Redshift | Provisioned clusters and serverless workgroups alike, over the PostgreSQL protocol; `test()` checks that the server is Redshift. Every run's transaction sets the session zone to UTC, `extra_float_digits` to 2 (a double arrives as it is stored; rounding and text work on its 15 significant digits, as Redshift shows it, apart from that setting), `enable_numeric_rounding` (a decimal cast to a whole number rounds rather than truncates), and `enable_case_sensitive_identifier` (a quoted name keeps its case). Functions that run only on the leader node (`SUBSTR`, `LOG`, `NOW`, `GENERATE_SERIES`) are not used, nor `IS TRUE`, which Redshift takes only in a `WHERE` clause. A wall-clock time is read as an instant with `CONVERT_TIMEZONE` from UTC only (the offset a day before and a day after, checked), since Redshift does not document what a conversion from a zone gives at a clock change. Case is mapped, and text matched ignoring case, with Unicode tables written into the statement (`TRANSLATE`), and text matched with case under the `case_sensitive` collation, so neither depends on the database's collation. Equality, grouping, and ordering of text follow Redshift's rules, which Novi does not override: trailing spaces are not significant, and a database or column created `CASE_INSENSITIVE` ignores case. Whole-number sums, differences, products, and bins are computed as `BIGINT`s; a result past that fails. Variance and standard deviation are not offered (Redshift promises no stable computation, and its results vary between clusters); medians and percentiles are `PERCENTILE_CONT` of doubles, and Redshift computes only those of one value in a statement, and none beside a distinct count, which is refused before it runs. Text is matched under one collation on both sides, with no length cast that could cut a pattern; a `CHAR` column is read as text without its padding. A `REAL` is sent as the double that is exactly its value, since its eight digits do not always identify it. An exact number is bound as a `DECIMAL` that holds it (20 digits where 19 exceed 64 bits). An approximate distinct count is `APPROXIMATE COUNT(DISTINCT …)`. The dialect is tested on PostgreSQL with stand-ins for Redshift's functions (`packages/sql/test/redshift-stand-ins.ts`) and has not run against a cluster. |
+| InfluxDB | InfluxDB 3 Core or Enterprise, whose SQL is Apache DataFusion's, over the HTTP query API; `test()` checks the product and version (`/ping`) and that the token reads the database. Values are `$n` parameters in the request's JSON body, each cast to its type in the statement. Rows arrive as JSON lines named by column, so a statement is first described (`DESCRIBE`) for its columns' types, and one with two columns of a name is refused. A table's `time` holds nanoseconds: it is read cut to the millisecond, and compared as stored with the millisecond a constant names (`TimeDialect.finerThanMilliseconds`: equality is the range to the next millisecond), so a click on a shown time selects every row it stands for ([InfluxDB](running.md#influxdb)). A timestamp without a zone is an instant on UTC. A zone's name is written into the statement as a literal, checked against Node's zones and a grammar with no quote, since DataFusion takes no parameter for `AT TIME ZONE`. A wall-clock reading is read as an instant with conversions from UTC only (the offset a day before and a day after), since DataFusion's conversion from a zone fails on a reading a clock change skips or shows twice; an interval is read from text, since DataFusion multiplies none by a number. Whole-number arithmetic, rounding, and bins are computed as `DECIMAL(38, 0)` and sums of exact numbers as `DECIMAL(76, s)`, since DataFusion's whole numbers and sums wrap without an error. DataFusion compares, groups, and sorts doubles by IEEE 754's total order (`-0` below `0`, not a number equal to itself and above infinity): a double is made finite with zero's sign dropped where it is used (`finite`), a stored double is compared with a constant by its value and never compared as a key or with a list as stored, and a double beside a decimal in a comparison, `COALESCE`, or `CASE` is compared as a double (DataFusion makes both decimals there, and fails on a large double). Case is mapped one character to one, around `UPPER` and `LOWER`, which apply Unicode's full mappings, and `TRANSLATE`, which replaces grapheme clusters; text is matched with `strpos`, `starts_with`, and `ends_with`, which take no pattern. A double is rounded through its shortest text, taken apart where DataFusion writes it with an exponent. Medians and percentiles are `median` and `percentile_cont` of doubles; an approximate distinct count is `approx_distinct`. Variance and standard deviation are not offered: DataFusion's `var_samp` loses digits far from zero (1e14 + 1, 2, and 4 give 2.3398 for 2.3333). `ORDER BY` keys that are not outputs are computed in a select of their own (`orderByInputs`), since DataFusion finds an output's name ambiguous beside an input column of that name. A statement is parsed at most 50 levels deep. Times hold 1677-09-21 to 2262-04-11: a constant past them is refused, and text past them reads as missing. The query API plans reads only. InfluxDB has no time limit for a statement and cannot confirm a stop, so a stopped statement's place is held until the run's own time limit has passed (`capabilities.cancellation` is `disconnect`). Hand-written questions may also be InfluxQL (`influxql`, sent to `/api/v3/query_influxql`): `SELECT` and `SHOW` only, values as `$n` parameters (text, numbers, true or false, and times as ISO text; whole numbers past 2^53 sent as JSON numbers, which InfluxDB reads as 64-bit integers), and its columns' types from the plan's schema (`EXPLAIN VERBOSE`), since InfluxQL has no `DESCRIBE`; a column name that makes that list readable two ways is refused. Regular expressions (`/…/`) are text no tag is found in. |
 
 Engines map the case of letters by the Unicode tables they were built
 with. They agree on every letter that has another case except letters
@@ -963,7 +988,7 @@ written in, registered with the server as one entry
 
 | Capability | Says |
 | --- | --- |
-| `structured`, `native` | Whether it runs compiled questions, and SQL people write. |
+| `structured`, `native` | Whether it runs compiled questions, and queries people write in its languages. |
 | `schemas`, `foreignKeys` | Whether tables live in schemas, and whether it reports foreign keys. |
 | `cancellation` | How cancelling reaches the engine: `confirmed` (the engine says the statement stopped), `disconnect` (the connection is destroyed and the engine is expected to stop), or `abandon` (the engine may run it to its end). The engines route answers it; showing it on the admin screen is planned. Nothing promises more. |
 | `readOnly` | How firmly a run is kept from writing: a read-only transaction rolled back, a connection opened read-only, each statement in the engine's read-only mode, or only the credentials. |
@@ -972,9 +997,10 @@ written in, registered with the server as one entry
 | `billsByRead` | Whether the engine bills by the data a statement reads; profiling is off by default for its sources. |
 | `resumesListing` | Whether a listing can begin after a given table, so a sync that stopped goes on from there. Every built-in driver does; a pass of a driver that cannot lists from the start. |
 
-- A request is `{ kind: "sql", text, params, kinds }` or a kind of the
-  driver's own, so engines that are not SQL fit the same contract with
-  native queries only. `kinds` says what each value is (text, a whole
+- A request is `{ kind: "sql", text, params, kinds }`, or the same shape
+  with the id of another of the engine's languages as its kind
+  (`influxql`), or a kind of the driver's own, so engines that are not SQL
+  fit the same contract with native queries only. `kinds` says what each value is (text, a whole
   number, a number, an exact number, a boolean, a day, a wall-clock time,
   an instant, a zone), as the compiler knew it, so an engine with typed
   parameters declares each from that rather than from the value.
@@ -1055,10 +1081,14 @@ written in, registered with the server as one entry
   which answers once the statement has ended. MySQL and MariaDB destroy
   the run's connection, send `KILL QUERY`, and read the process list
   until the thread is idle or gone. DuckDB interrupts the query in its own process.
+  InfluxDB closes the run's request, which it notices and stops the
+  statement on, but cannot say that it did.
   A stop not confirmed within 5 seconds, or whose connection was cut,
   keeps the places until the engine's own time limit for the statement
-  has passed; the pipeline counts stops (`Pipeline.stops`) and logs each
-  that was not confirmed.
+  has passed; where the engine has none (InfluxDB), until the run's own
+  time limit with its margin has passed (`RunControl.engineLimit`), the
+  longest Novi would have let the statement run. The pipeline counts
+  stops (`Pipeline.stops`) and logs each that was not confirmed.
 - SQLite runs in worker threads and DuckDB on its own threads, so a long
   query does not hold up the server. SQLite cannot be interrupted from
   outside: a stopped run ends at once for the caller, but its thread
@@ -1096,7 +1126,8 @@ says how to add one.
 | `mariadb` | MariaDB 10.6 and later | First release, tested against a MariaDB 10.6 server |
 | `clickhouse` | ClickHouse 24.3 and later, over HTTP or HTTPS | First release |
 | `redshift` | Amazon Redshift, provisioned and serverless, over its PostgreSQL protocol | First release, experimental until tested against a cluster |
-| `influxdb` | InfluxDB 3 (SQL and InfluxQL), which Amazon Timestream for InfluxDB also runs; InfluxDB 1 and 2 with InfluxQL as native queries | First release, planned |
+| `influxdb` | InfluxDB 3 Core and Enterprise over HTTP, with SQL, and InfluxQL for hand-written questions | First release, tested against InfluxDB 3 Core 3.12 |
+| | InfluxDB 1 and 2 with InfluxQL; InfluxDB Cloud (Arrow Flight) | Planned |
 | `bigquery`, `snowflake`, `athena`, `trino`, `databricks`, `mssql` | | [Roadmap](roadmap.md) |
 
 **Reading only.** Novi never needs to write to a data source, and says so
@@ -1105,7 +1136,7 @@ each statement runs in a read-only transaction that is rolled back where
 the engine has one (which also undoes session changes), or in the engine's
 own read-only mode where it has no transactions (ClickHouse's
 `readonly = 2`, which refuses writes and schema changes whatever the
-account may do); and only one statement is accepted per run, through the
+account may do; InfluxDB's query API, which plans reads only); and only one statement is accepted per run, through the
 engine's prepared statement protocol or its single-statement requests. A
 driver's `capabilities` say which of these it enforces. The admin
 screen warns where only the credentials keep a run from writing; showing
@@ -2289,13 +2320,20 @@ too, for scheduled reports.
   - Setting a password (accepting an invitation, a reset, a change) ends
     every other invitation and reset link the person has.
 - **Sessions.** 32 random bytes in an `HttpOnly`, `SameSite=Lax`, host-only
-  cookie (`Secure` when the site URL is HTTPS); only a hash is stored. A
-  new token at each sign-in; an idle and an absolute lifetime (7 and 30
-  days by default); all of a user's sessions end when their password
-  changes, they are deactivated, or they choose "sign out everywhere".
-  Signing out of Novi ends Novi's session only, not the person's session
-  at their provider. A session records how it began: `password` (a
-  password or a one-time link), or the id of the provider it came through.
+  cookie (`__Host-` and `Secure` when the site URL is HTTPS); only a hash
+  is stored. A new token at each sign-in; an idle and an absolute lifetime
+  (7 and 30 days by default); all of a user's sessions end when their
+  password changes, they are deactivated, or they choose "sign out
+  everywhere". Signing out of Novi ends Novi's session only, not the
+  person's session at their provider. A session records how it began:
+  `password` (a password or a one-time link), or the id of the provider it
+  came through.
+  - A session begun through a provider also ends at the provider's own
+    lifetime ("Sign in again after", a week by default), when the provider
+    is turned off or deleted, and when the person is disconnected from it.
+    Lowering the lifetime shortens sessions already open. So a person the
+    provider removes, or gives less, keeps what Novi gave them at most
+    that long: their next sign-in asks the provider again.
 - **Providers** come in three shapes behind one registry
   (`identity/providers.ts`): redirect (OpenID Connect; later SAML),
   credentials (passwords; later LDAP), and per-request (later: API keys, a
@@ -2326,13 +2364,17 @@ nonce; the client is confidential (`client_secret_basic`, or
    the PKCE verifier (sealed), the return path (only a path of this site,
    never a sign-in page: `core`'s `safeReturnPath`), the provider's
    revision, and the hash of a value in a cookie that binds it to this
-   browser (`HttpOnly`, `SameSite=Lax`, `Secure` on HTTPS, path `/auth`,
-   ten minutes). It answers with the provider's authorization address.
+   browser (`HttpOnly`, `SameSite=Lax`, ten minutes; over HTTPS a
+   `__Host-` cookie, so `Secure`, path `/`, and no `Domain`, which no
+   other host under the same parent domain can set). It answers with the
+   provider's authorization address.
 2. **Callback.** `GET /auth/<slug>/callback` finds the transaction by its
    state, requires the cookie, and marks it used in the same statement,
    before the provider is contacted, so a callback replayed or raced
    finds it used. A transaction older than ten minutes, from another
    browser, or made before the provider's settings changed is refused.
+   Until the cookie has matched, a callback costs a lookup and is counted
+   nowhere (see [Limits](#limits)).
 3. **Checks.** The response's `iss` (RFC 9207) where the provider
    publishes it, the code exchanged with the verifier, and the ID token's
    signature (asymmetric keys from the issuer's `jwks_uri`; none and
@@ -2341,7 +2383,17 @@ nonce; the client is confidential (`client_secret_basic`, or
 4. **Who gets in** (below), in one transaction with the session it
    starts. The browser goes to the return path, signed in; or to
    `/auth/sign-in?failed=<kind>&provider=<id>`, where the page says in
-   Novi's words what happened and what to do (`SIGN_IN_FAILURES`).
+   Novi's words what happened and what to do (`SIGN_IN_FAILURES`). Every
+   refusal by the provider's rules is told as `not-admitted`, so the words
+   never say whether an account has the person's address; the log and a
+   trial say which it was. A first sign-in made twice at once (two
+   servers, two tabs) meets the other's account and signs in to it.
+
+The return path is resolved as a browser resolves it (`.` and `..`
+segments, encoded unreserved characters) and refused when what results
+could name another host: a leading `//` afterwards, a backslash, an
+encoded slash or backslash, or an encoded control character in the path.
+It is its own answer when checked again.
 
 What a provider or a callback sends is never shown, logged, stored, or
 put in an error: not its `error_description`, a code, a token, or a
@@ -2353,18 +2405,44 @@ never reached), to the address the rules checked, with a time limit (ten
 seconds) and a size limit (1 MiB), and follows no redirect. An issuer is
 `https`, except a loopback address over plain `http` where the operator
 allows it (`NOVI_SIGN_IN_LOOPBACK_HTTP`). Starts and callbacks are limited
-per address in the application database.
+per address in the application database ([Limits](#limits)).
+
+The settings that say whose subjects a provider's identities are (a
+kind's `identifies`: for OpenID Connect the issuer, where a subject is
+unique, and the client ID, which pairwise subjects such as Entra ID's
+depend on) do not change while anyone has an identity there: the same
+subject at another issuer is another person. Another issuer is another
+provider.
 
 ### Who gets in
 
 An identity is (provider, subject). Someone with an identity signs in to
-its account, if the account is active. Without one:
+its account, if the account is active. Without one, their address counts
+only if it is **verified**: the provider says so (`email_verified` true,
+or the text "true"), or the provider's rules vouch for its addresses at
+the named domains ("addresses at these domains are the provider's own")
+and it does not say otherwise. Addresses are held to the schema an
+invitation's address is, and compared by `core`'s `normalizeEmail`, which
+folds ASCII letters only: a look-alike (the Kelvin sign for `K`, a dotless
+`i`, fullwidth letters) is another address.
 
 | Case | Rule |
 | --- | --- |
-| An account has the address | Refused by default, with words saying what to ask an administrator for: an address alone never opens an account. A provider's "people who have an account here sign in to it" joins them when the provider says the address is verified, its domain is one of the provider's named domains (the setting needs at least one), and the account has no identity at that provider yet. Each joining is an audit event. |
-| No account has it | A new account (no password, in Everyone) only as the provider's rules allow: anyone it signs in, people with a verified address at its named domains, or no one. Otherwise refused. |
+| A verified address an account has | Refused by default: an address alone never opens an account. A provider's "people who have an account here sign in to it" joins them when the address's domain is one of the provider's named domains (the setting needs at least one) and the account has no identity at that provider yet. Each joining is an audit event. |
+| No account has it, or it is not verified | A new account (no password, in Everyone) only as the provider's rules allow: anyone it signs in, people with a verified address at its named domains, or no one. Otherwise refused. |
 | A required claim | When set, must hold its value (equal it, or list it) at every sign-in through the provider. |
+
+**An address nobody verified is proof of nothing**, and never keeps its
+real owner out. It is never matched to an account: it joins none, and
+blocks no one. A new account made with it keeps it as *unverified*
+(`users.email_verified`), shown so wherever the person is listed. Unique
+addresses are the verified ones: an invitation for the address, or a
+verified sign-in with it, makes the real owner's account beside it, and
+the unverified account keeps the text as a label it does not own. Novi
+makes no invitation or reset link for it; password sign-in and the
+recovery command find the verified account. Its address becomes verified
+when an administrator sets it, or when its provider later vouches for it
+and no other account has it.
 
 People can be added before they first sign in (name, address, groups);
 with the joining setting, their first sign-in through the provider is
@@ -2374,12 +2452,15 @@ that account.
   the value or lists it. The memberships a provider gave are replaced at
   each sign-in through it; those an administrator gave are kept. A
   sign-in never takes Administrators from the last active administrator
-  (it is kept, and a warning logged).
+  who can sign in (it is kept, and a warning logged).
 - **Attributes.** A mapping is a claim and an attribute. Each sign-in sets
   every mapped attribute from its claim, and removes one the claims no
   longer hold. Attributes a provider gives are shown on the person's page
   and cannot be changed there; they are security data (row policies read
-  them).
+  them). A whole number a double cannot hold exactly (above 2^53) is kept
+  as its digits, as text, from the ID token and from user information.
+- **Names.** Control characters and the marks that change the direction
+  text is drawn in are taken out of a provider's name for a person.
 - A sign-in that changes groups or attributes raises the person's revision.
 
 ### Trying a provider
@@ -2408,9 +2489,58 @@ already open, a password's included, go on until they end.
   domain no such provider joins.
 - While it is on, the last provider that is on can be neither turned off
   nor deleted.
-- Deleting a provider removes its people's identities there and the groups
-  and attributes it gave, after asking, with how many people sign in
-  through it.
+
+### Taking a way in away
+
+| Change | What goes with it |
+| --- | --- |
+| Turning a provider off | The sessions begun through it; their people's tokens until they sign in again, and while they have no other way in. |
+| Deleting a provider | Its identities, attempts, and sessions, the memberships it gave (each audited as one removed by hand is), and the attributes it gave; the tokens of the people it signs out until they sign in again, and of anyone left with no way in. |
+| Disconnecting a person from a provider (their page) | Their identity there, with the memberships, attributes, and sessions it gave them, and their tokens until they sign in again (a wrong join may have made them); their next sign-in through it is treated as their first, and the provider's rules of who gets in decide again. Audited. |
+| Mapping nothing to Administrators from a provider | Nothing at once; the Administrators it gave go at each person's next sign-in. |
+
+Each asks first, saying what it does now
+(`GET /api/v1/sign-in-providers/:id/impact`: who is signed out, the
+administrator asking included when their session began through it, who
+has no other way in, which memberships and attributes go, and in which
+groups). Each is **refused when it would leave no active administrator
+who can sign in**, under the lock every change that can remove an
+administrator takes. An administrator counts when they are active, in
+Administrators, and have a way in that the change leaves: a password
+while single sign-on is not required, or an identity at another enabled
+provider. The refusal says what to do first. If Novi ends up without one
+anyway (a database restored without a provider), the recovery command
+makes its person an administrator ([Running Novi](running.md#locked-out)).
+
+### Limits
+
+Every limit is kept in the application database (one statement counts
+and reads, so attempts at once cannot pass together), counts a refused
+attempt nowhere, and is shaped so that only the person it limits can fill
+it. Its windows begin and end on the database's clock, which every server
+shares: a server whose own clock runs fast cannot end one early. An address is counted by itself (IPv4) or by its /64 (IPv6), the
+block one subscriber is given.
+
+| Limit | At most, in 15 minutes | Counted |
+| --- | --- | --- |
+| Password sign-in, one account from one address | 10 failures | Before the password is hashed; a success gives its attempt back. |
+| Password sign-in, one account from anywhere | 100 failures | As above. Its tripping is audited (`user.sign-in-limited`, with the address) once per window. |
+| Password sign-in, one address | 50 failures | As above. |
+| Changing a password, one account | 10 wrong current passwords | Before the check; a change that goes through gives it back. |
+| Sign-ins through a provider begun, one address | 200 that did not end in a sign-in | At the start; given back when the callback signs someone in. |
+| Callbacks from a provider, one address | 50 that did not sign anyone in | Only once the binding cookie matched a live attempt: a page elsewhere can make its visitors' browsers send callbacks, and none of them is counted. |
+| Setup, one address | 20 | Before the link is checked. |
+
+Ten guesses from another address never keep an account's owner out. The
+account's own ceiling bounds guessing spread over many addresses: 100 in
+15 minutes is 9,600 a day and 3.5 million a year. Novi asks for 8
+characters at least; 8 lowercase letters alone are 26^8, about 2×10^11
+passwords, which at that ceiling take some 60,000 years to try, and 600
+years for 1% of them. The ceiling does not protect a password people
+commonly choose: Novi takes any password of 8 characters or more, and a
+guess at "password1" is among the first anyone makes. Someone guessing
+from 10 addresses or more can keep an owner out for 15 minutes at a
+time; the audit event says from where.
 
 Who is asking is a *subject*: a user, or the system itself (profiling);
 later an API key, an embedded view, or a public link. Access rules take a
@@ -2598,13 +2728,23 @@ checker decides as for the person, then narrows:
 | `find_content` | `content:read` | metadata | Questions, dashboards, collections by words, a part at a time. With metadata only it searches names alone. |
 | `read_question` | `content:read` | metadata | One question: its query document, columns, sentence, revision. Stored SQL only where results may hold rows. |
 | `read_dashboard` | `content:read` | metadata | Filters, tabs, cards, and its own questions. A text card's text only where results may hold rows. |
-| `list_data_sources` | `content:read` | metadata | What the agent may read, and whether it may send SQL there. |
+| `list_data_sources` | `content:read` | metadata | What the agent may read; whether questions can be built on each source; the languages queries may be written in by hand there, by the engine's own names; and whether it may send such queries. |
 | `list_tables` | `content:read` | metadata | Tables of a source, a part at a time. |
-| `describe_table` | `content:read` | metadata | Fields, keys, and what the engine supports. Profiles and value lists only where results may hold rows. |
+| `describe_table` | `content:read` | metadata | Fields, keys, and what the engine supports: whether questions can be built on it, its functions, and its languages. Profiles and value lists only where results may hold rows. |
 | `check_query` | `content:read` | metadata | Resolves and compiles a query document for its engine as running it would, and says what the query library or the compiler refuses, where, in their words. Runs nothing. |
 | `run_query` | `data:read` | rows | A query document, or a saved question, through the pipeline: at most the rows per answer and 64 KB, saying what was left out, and, from a [synced source](#synced-sources), when its copy was taken (`asOf`). |
 | `draft_question`, `draft_dashboard` | `drafts:write` | metadata | Saves a draft and answers with its link. |
 | `publish_draft` | `content:publish` | metadata | Saves one of the token's own drafts, into the person's own collection or the collections the token is limited to. |
+
+A query written by hand names its `language` as the source's languages
+list it, or is in the engine's first, as everywhere ([Native
+queries](#native-queries)). What the tools say of an engine and what they
+refuse come from its declaration: `check_query` and `run_query` refuse a
+language the engine does not take, and a question built without SQL on an
+engine with no dialect, in the pipeline's words, naming the languages it
+takes. A dashboard's own question written by hand keeps its language
+through a draft and its publishing; `draft_question` takes questions built
+without SQL only.
 
 A tool that holds rows is not offered where results may hold metadata
 alone. A call goes through `callTool`: the call is counted against the
@@ -2695,7 +2835,9 @@ answers any request. In order:
    with `WWW-Authenticate: Bearer resource_metadata="…"`. One that is not a
    live token of a person who may sign in: `401` with
    `error="invalid_token"`, the same whether it is not a token, revoked,
-   expired, or its person deactivated; these are limited per address.
+   expired, or its person may not act through one (see the token's
+   **Ends** below); these are limited per address (an IPv6 address by its
+   /64), and a live token is never refused by that limit.
 4. The SDK answers the protocol, offering only the tools the token's
    scopes and the results' choice allow, each with its input and output
    schemas, annotations, and an answer both as structured content and as
@@ -2730,7 +2872,8 @@ logged by its kind alone.
 | Belongs to | A person and a client: personal tokens to the one built-in `personal` client, so tokens a registered client is issued later fit the same rows. |
 | Lifetime | 30 days unless the person chooses (at most the administrator's longest, 90 by default). |
 | At most | 50 live tokens per person, counted under a lock on the person. |
-| Ends | Revoked by its person or an administrator, at once on every server; expired; or its person deactivated. Revoked and expired tokens are deleted 30 days later. |
+| Ends | Revoked by its person or an administrator, at once on every server; expired; or revoked with its person's deactivation, for good. Revoked and expired tokens are deleted 30 days later. |
+| Acts | Only while its person could sign in at all (active, with a password or an identity at a provider that is on; whether single sign-on is required is not asked), and, once an administrator ended their sessions (`users.sessions_ended_at`: **Sign out everywhere** on their page, **Disconnect**, turning off or deleting the provider a session began through), only after they signed in since. Decided where a token becomes a subject, on every request. |
 
 ## Security
 
@@ -2740,7 +2883,9 @@ logged by its kind alone.
 | Seeing data without a grant | One access module; separate operations for saved and ad-hoc runs; every table of the resolved query authorized; row policies applied where tables are read; field values, drills, and downloads through the same pipeline; authorization before every cache read. |
 | Learning of what one may not see from a list | Lists hold only what the person may see, judged on bounded batches of candidates; a part gives a cursor only when something visible follows or after a thousand candidates the person may not see; a cursor, which holds the place of the last candidate judged, is sealed with the installation's key, padded to one length, and bound to its list and its person. |
 | Writes to a data source | Read-only credentials asked for; read-only transactions rolled back; one prepared statement per run. |
-| Taking over an account through SSO | Identities keyed by provider and subject; no joining by address unless an administrator turns it on for named domains and the provider says the address is verified; single-use sign-in transactions with state, nonce, and PKCE, bound to the browser, marked used before the provider is contacted; ID tokens checked for signature, issuer, audience, expiry, and nonce. |
+| Taking over an account through SSO | Identities keyed by provider and subject, and the provider's issuer and client fixed while it has any; no joining by address unless an administrator turns it on for named domains, and only by a verified address compared without Unicode case folding; an unverified address matched to no account; single-use sign-in transactions with state, nonce, and PKCE, bound to the browser by a `__Host-` cookie, marked used before the provider is contacted; ID tokens checked for signature against published key pairs, issuer, audience, expiry, and nonce. |
+| Staying in after being put out | Sessions begun through a provider end when it is turned off or deleted, when the person is disconnected from it, and at its own lifetime; deactivating someone ends their sessions and links. |
+| Locking an installation out | Turning off, deleting, unmapping, and disconnecting refused when no administrator who can sign in would be left; the recovery command makes one when none can. |
 | Reaching internal hosts through a sign-in provider | Every request to a provider through the operator's host rules, to the checked address, with time and size limits and no redirects followed; `https` only, but loopback where the operator allows plain `http`. |
 | Provider text in pages and logs | What a provider or a callback sends is never shown, logged, or stored; failures are said in Novi's own words. |
 | Stolen or stale sessions | Hashed tokens, idle and absolute expiry, rotation at sign-in, revocation on password change and deactivation. |
@@ -2750,7 +2895,7 @@ logged by its kind alone.
 | Server files and internal hosts through connections | File roots and host rules set by the operator, not the administrator; file engines locked down. |
 | Cross-site requests | State-changing requests must carry the site's own `Origin` and a custom header; sign-in and sign-out included. |
 | Script injection | Text from databases and users rendered as text; Markdown through a sanitizer; links limited to `http`, `https`, and `mailto`; a [content security policy](#content-security-policy). |
-| Password guessing | Limits by account and by address, kept in the database so replicas share them, each attempt counted in one statement before its password is hashed, so attempts made at once cannot pass the limit together; forwarded addresses trusted only from configured proxies. |
+| Password guessing, and limits turned on a victim | [Limits](#limits) by account and address, by account, and by address (IPv6 by /64), kept in the database so replicas share them, each attempt counted in one statement before its password is hashed, refused attempts counted nowhere; callbacks counted only once they match an attempt of their browser; forwarded addresses trusted only from configured proxies. |
 | Runaway queries | Time, row, and byte limits; cancellation that reaches the engine; bounded pools and queues; limits per user and per source. See [Large data](#large-data). |
 | Leaks through logs and errors | No SQL parameters, rows, or secrets in logs: a failed statement is logged by its SQLSTATE, constraint, and operation, and a driver's error by its code, never by their text; database error text only for people with native access. Where a source is, and what its driver said of reaching it (a sync's failure and progress, a run that could not reach it, a connection test), only for administrators: anyone else gets the state alone. |
 | Formulas in exported files | Cells that start a formula are escaped in CSV. |
@@ -3037,8 +3182,9 @@ Every response carries one (`apps/server/src/http/security.ts`).
   shoot each state on the way.
   `apps/web/scripts/walkthroughs/` holds the walkthroughs, with a script
   that prepares the server where one is needed, and a program one needs
-  running beside it (the sign-in walkthrough's provider), started first
-  and stopped when it ends. `pnpm walkthroughs` builds the app, starts the
+  running beside it (the sign-in walkthrough's provider, an InfluxDB),
+  started first, whose printed variables the preparation and the steps
+  read, and stopped when it ends. `pnpm walkthroughs` builds the app, starts the
   server on an empty data directory, and runs them all with `--strict` on
   that one new installation, in the order that lets each build on the
   last.

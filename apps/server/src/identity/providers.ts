@@ -1,10 +1,11 @@
-import type {
-  FormSpec,
-  FormValue,
-  Json,
-  ProviderCheck,
-  SignInFailure,
-  TrialProblem,
+import {
+  type FormSpec,
+  type FormValue,
+  type Json,
+  normalizeEmail,
+  type ProviderCheck,
+  type SignInFailure,
+  type TrialProblem,
 } from "@novi/core";
 import { and, eq } from "drizzle-orm";
 import type { Executor } from "../db/database.ts";
@@ -58,10 +59,14 @@ export interface CredentialsCheck {
 export interface ExternalIdentity {
   /** The provider's stable id for the person; with the provider, it identifies them. */
   subject: string;
-  /** Their address as the provider gives it, lower case; null when it gives none. */
+  /**
+   * Their address as the provider gives it, held to the schema invitations
+   * use (`core`'s `emailSchema`) and normalized as it does; null when it
+   * gives none or gives one that schema refuses.
+   */
   email: string | null;
-  /** Whether the provider says `email` is the person's, verified. */
-  emailVerified: boolean;
+  /** Whether the provider says `email` is verified: yes, no, or null when it says nothing. */
+  emailVerified: boolean | null;
   name: string | null;
   /** Every claim, for admission rules and group and attribute mappings. */
   claims: Record<string, Json>;
@@ -115,6 +120,14 @@ export interface RedirectProvider {
   displayName: string;
   /** The settings an administrator enters, drawn by the admin screen as a data source's form is. */
   form: FormSpec;
+  /**
+   * The keys of `form` whose values say whose subjects a provider's
+   * identities are (for OpenID Connect, the issuer, and the client ID,
+   * which pairwise subjects depend on). While anyone has an identity at a
+   * provider, a change to any of them is refused: a subject means a person
+   * only at the settings it was given at.
+   */
+  identifies: readonly string[];
   /**
    * The form's value as it is kept: checked and tidied. Throws a
    * `NoviError` (`invalid-request`, with `details.field`) naming what is
@@ -197,11 +210,12 @@ export const passwordProvider: CredentialsProvider = {
   id: "password",
   displayName: "Email and password",
   async authenticate(services, { identifier, secret }) {
-    const email = identifier.trim().toLowerCase();
+    const email = normalizeEmail(identifier.trim());
+    // The account whose address it is: verified, as only one account's is.
     const [user] = await services.db
       .select({ id: users.id, passwordHash: users.passwordHash, active: users.active })
       .from(users)
-      .where(eq(users.email, email));
+      .where(and(eq(users.email, email), eq(users.emailVerified, true)));
     if (!user?.active || user.passwordHash === null) {
       await services.passwords.burn(secret);
       return null;

@@ -767,9 +767,10 @@ function sortedCategories(
     if (label === undefined) continue;
     const value = values[row] ?? Number.NaN;
     const before = totals.get(label);
+    // A missing value is never zero: a category of none sorts after the others.
     if (Number.isNaN(value)) {
-      if (before === undefined) totals.set(label, adds ? 0 : Number.NEGATIVE_INFINITY);
-    } else if (before === undefined) {
+      if (before === undefined) totals.set(label, Number.NEGATIVE_INFINITY);
+    } else if (before === undefined || before === Number.NEGATIVE_INFINITY) {
       totals.set(label, value);
     } else {
       totals.set(label, adds ? before + value : Math.max(before, value));

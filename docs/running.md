@@ -173,7 +173,7 @@ are under the form's "Advanced options".
 
 ### Encryption
 
-PostgreSQL, MySQL, MariaDB, ClickHouse, and Redshift offer the same choices, and
+PostgreSQL, MySQL, MariaDB, ClickHouse, Redshift, and InfluxDB offer the same choices, and
 a new data source starts at "Encrypted and verified". A data source keeps
 the choice it was saved with.
 
@@ -208,6 +208,7 @@ database says the statement has ended.
 | PostgreSQL, Redshift | The protocol's cancel request, on a short connection of its own. |
 | MySQL, MariaDB | `KILL QUERY`, then the process list until the statement has ended, on one connection kept for stopping, besides "Connections at most". |
 | ClickHouse | `KILL QUERY … SYNC`, on one connection kept for stopping, besides "Connections at most". |
+| InfluxDB | Its request is closed. InfluxDB cannot say that the statement ended, and has no time limit of its own: the question keeps its place until its own time limit has passed. |
 | DuckDB, SQLite | In Novi's own process. |
 
 A stop the database does not confirm within 5 seconds is logged as "A
@@ -613,6 +614,121 @@ a cluster shows:
   exact one;
 - external tables of the current database only.
 
+### InfluxDB
+
+InfluxDB 3 Core and Enterprise, over their HTTP query API
+(`/api/v3/query_sql`, and `/api/v3/query_influxql` for InfluxQL), on port
+8181 unless the server was started with another. Tested against InfluxDB 3 Core 3.12.3. InfluxDB 1 and 2, and
+InfluxDB Cloud (Serverless, Dedicated, Clustered), which answer SQL over
+Arrow Flight only, are not supported yet.
+
+| Setting | Default | Means |
+| --- | --- | --- |
+| Host | | The server's name or address, as Novi's server reaches it. |
+| Port | 8181 | |
+| Database | | The database Novi reads. Each data source reads one. |
+| Token | | A token that can read the database (below). |
+| Encryption (TLS) | Encrypted and verified | [Encryption](#encryption). InfluxDB serves plain HTTP unless it was started with `--tls-cert` and `--tls-key`; for a server without them, choose "Off (trusted networks only)". |
+| CA certificate (PEM) (advanced) | | [Encryption](#encryption). |
+| Connections at most (advanced) | 5 | How many statements Novi runs on the server at once. |
+
+**A token that can only read.** InfluxDB 3 Enterprise makes tokens
+limited to one database; make one that may only read it (not tried
+against an Enterprise server here):
+
+```sh
+influxdb3 create token --permission "db:sensors:read" --name novi_reader --expiry 1y
+```
+
+InfluxDB 3 Core has only administrator tokens, which may do anything on
+every database. Novi still cannot write with one: its query API plans
+reads only, and refuses inserts, `COPY`, tables made or dropped, and
+settings whatever the token may do. But the token itself is the
+administrator's, so keep a Core data source's token to people who could
+be given the server.
+
+**Tables.** InfluxDB makes a table's columns as data arrives: its tags
+(text, which charts group by), its fields (what is measured, by their
+types), and its `time`. Sync finds new tables and columns. A table's files
+are partitioned by time and sorted by its tags and then time, which Novi
+records as the table's partition and sort keys. A table's row count is
+what InfluxDB has written to files (`system.parquet_files`), which leaves
+out rows still in its write buffer; Novi never counts rows itself. A
+table InfluxDB has deleted but not yet removed is listed by the server
+under its name and the time of deletion (`cpu-20261210T044821`); Novi
+leaves such names out.
+
+**Listing many tables.** Sync reads tables by name a hundred at a time,
+after the last name it read, so a sync that stopped goes on from there:
+each page is three statements (its names, their columns, their files'
+row counts), each about its own names. InfluxDB 3 Core holds at most 2000
+tables; on 3.12.3 those list in 20 pages, about 4 ms a page and under
+0.2 s in all, and a page late in the list costs what the first does.
+
+**Times finer than milliseconds.** `time` holds nanoseconds; Novi's
+results carry instants in milliseconds. A time is shown, grouped, sorted,
+and downloaded as the millisecond it falls in, cut rather than rounded:
+`04:59:59.999999999` is `04:59:59.999`. Filters compare `time` as it is
+stored, as ranges, so the server prunes by them, and are exact: a day
+holds its last nanosecond, and a click on a shown time selects every row
+in that millisecond. To keep the nanoseconds in a hand-written question,
+select them as a number (`CAST(time AS BIGINT)`) or as text.
+
+**Limits and stopping.** InfluxDB has no time limit for a statement:
+Novi stops one by closing its request, which InfluxDB notices and stops
+the work on, but it cannot say that it did. So a stopped question keeps
+its place among the source's queries until its own time limit has passed,
+and the stop is logged as not confirmed (see
+[Stopping queries](#stopping-queries)). A query past the memory InfluxDB
+gives queries (`--exec-mem-pool-size`, 20% of memory by default) fails
+with a message saying so. A request is at most 10 MB
+(`--max-http-request-size`): a question whose filters hold more values
+than that is refused.
+
+**How far back a question reaches on Core.** InfluxDB 3 Core writes a
+table's data in files of ten minutes of its time each and reads at most
+432 files in one query (`--query-file-limit`): about three days of a
+table. A question over more of it (a count over all time, a chart by
+month) is refused with a message saying to filter it to a shorter time
+or raise the limit. Raising it makes such questions work, more slowly;
+InfluxDB 3 Enterprise compacts files and has no such limit.
+
+**InfluxQL.** A question written by hand may be in InfluxQL instead of
+SQL (its `language` is `influxql`). Novi runs `SELECT` and `SHOW`
+statements, one at a time. Variables are value tags (`{{host}}`), sent as
+parameters: text, numbers, true or false, and times, which InfluxQL reads
+as times where they are compared with `time`. Field filters, which Novi
+writes as SQL, are refused in InfluxQL, as is a question built on an
+InfluxQL question: write those in SQL. Every result has the measurement
+each row came from (`iox::measurement`) and its `time`; `tz('…')` shows
+times with that zone's offset, and they are read as the instants they
+are. A tag inside a string or a regular expression (`=~ /…/`) is text.
+
+**Values and zones.** Every value travels apart from the statement, as a
+parameter. A time zone cannot be one in InfluxDB's SQL (`AT TIME ZONE`
+takes only a literal), so a zone's name is written into the statement,
+after it is checked to be one Node knows and to hold nothing but letters,
+digits, `/`, `_`, `+`, and `-`.
+
+**Checking Novi against a server.** The tests start InfluxDB 3 Core from
+`tmp/engines/influxdb3/influxdb3` of the main checkout, or from the path
+in `NOVI_TEST_INFLUXDB`, on a free port from 8191 to 8199, with a data
+directory under `tmp/` that is removed afterwards. To get the binary
+(about 100 MB to download, 300 MB unpacked, with the Python it brings):
+
+```sh
+mkdir -p tmp/engines/influxdb3
+curl -fLO https://dl.influxdata.com/influxdb/releases/influxdb3-core-3.12.3_darwin_arm64.tar.gz
+tar -xzf influxdb3-core-3.12.3_darwin_arm64.tar.gz -C tmp/engines/influxdb3 --strip-components 1
+pnpm --filter @novi/sql test          # the compiler's suites on the server
+pnpm --filter @novi/connectors test   # the driver's conformance suite
+pnpm --filter @novi/server test       # an agent's question in InfluxQL
+```
+
+Without it, those tests are skipped and say so, and so are the
+walkthroughs that use it: adding an InfluxDB source (`admin-influxdb`),
+and writing InfluxQL in the SQL editor on one (`influxdb-sql`).
+
 ### Azure DevOps Boards
 
 Experimental: built against Microsoft's documentation and a stand-in
@@ -753,7 +869,10 @@ checks and who gets in.
    the domains you name, or anyone the provider signs in. **People who
    have an account here sign in to it** joins existing accounts by a
    verified address at those domains: turn it on to move people who began
-   with passwords or invitations.
+   with passwords or invitations. **Addresses at these domains are the
+   provider's own** takes its addresses there as verified when it does
+   not say (see [Verified addresses](#common-providers)). **Sign in again
+   after** is how long a sign-in through it lasts (a week by default).
 5. **Try it**: sign in at the provider; Novi shows who it said you are,
    every claim it sent, and what it would do, and changes nothing. Map a
    claim's value to a group, or a claim to an attribute, from there, and
@@ -761,6 +880,34 @@ checks and who gets in.
 6. **Turn on**. The sign-in page now offers "Continue with" the provider.
 
 Signing out of Novi does not sign anyone out of the provider.
+
+### What an administrator relies on
+
+- **Removing someone at the provider takes effect at their next sign-in
+  through it, at most "Sign in again after" later.** Until then their
+  session goes on with the groups and attributes it gave them at their
+  last sign-in. To end it at once, **Sign out everywhere** or
+  **Disconnect from** the provider on their page, or deactivate them.
+- **Turning a provider off** signs out everyone who signed in through it.
+  **Deleting** it does too, and removes their identities there and the
+  groups and attributes it gave. Each says first how many people that
+  touches and which groups, and whether it signs you out too.
+- **Disconnect from** a provider, on a person's page, undoes a wrong
+  join: their identity there goes, with what it gave them, and their next
+  sign-in through it is treated as their first: the provider's rules of who
+  gets in decide again.
+- Novi refuses any of these that would leave no administrator who can
+  sign in, and says what to do first.
+- A provider's **issuer and client ID** do not change while anyone signs
+  in through it: the same subject at another issuer is someone else. For
+  another issuer, or another app registration, add a new provider and
+  connect people there (joining by verified address does it at their
+  first sign-in).
+- An address the provider gave **unverified** is shown so on the People
+  screen. It is a label, not the account's: an invitation for that
+  address, or someone signing in with it verified, gets an account of
+  their own, and Novi makes no invitation or reset link for it. Setting
+  the address on their page verifies it.
 
 ### What the server must reach
 
@@ -789,10 +936,16 @@ enter the issuer it names in that document.
   Keycloak's `realm_access.roles`) is shown by **Try it** but cannot be
   mapped: have the provider put it in a claim of its own.
 - **Verified addresses.** Joining existing accounts and "people with a
-  verified address at these domains" need the provider to say an address
-  is verified (`email_verified`). Entra ID does not, so with it use
-  "anyone the provider signs in", limited at Entra ID (assignment required
-  on the enterprise app) or by a required claim such as `tid`.
+  verified address at these domains" need the address verified: the
+  provider says so (`email_verified`), or you turn on **Addresses at these
+  domains are the provider's own**. Entra ID never says, so with it name
+  your domains and turn that on, and limit sign-in at Entra ID
+  (assignment required on the enterprise app) or by a required claim such
+  as `tid`. Turning it on trusts whoever can set an address at the
+  provider (its administrators; at some providers, the people themselves)
+  to sign in as that address's account here. With "anyone the provider
+  signs in" and no vouching, an address the provider does not verify is
+  kept as unverified and opens no existing account.
 - Group mappings name a value exactly as the claim holds it: Entra ID's
   group object IDs, Keycloak's names without a leading `/`.
 
@@ -844,6 +997,19 @@ Under **Advanced options**: one data source, one collection (and what it
 holds), and how long it lasts. The token is shown once, with the server's
 address; copy it then. **Revoke** ends it at the agent's next request.
 
+### When a token stops
+
+A token is its person's standing permission: it works while they could
+sign in at all.
+
+| What happens to its person | Their tokens |
+| --- | --- |
+| Deactivated | Revoked, and stay so if they are reactivated. |
+| No way left to sign in: no password, and no identity at a provider that is on (turned off, deleted, or **Disconnect**) | Refused while that lasts. |
+| An administrator ends their sessions: **Sign out everywhere** on their page, **Disconnect from** a provider, or turning off or deleting the provider a session began through | Refused until they sign in again. |
+| They sign out everywhere themselves, or change or reset their password | Go on: revoke them on their account page. |
+| Single sign-on becomes required | Go on, even for someone whose only way in was a password. To stop those, revoke them under **Admin → Agents**. |
+
 ### Connecting a client
 
 Any client that speaks the protocol over Streamable HTTP and can send a
@@ -870,8 +1036,15 @@ connect yet.
 Novi serves plain HTTP on one port. Put a proxy or load balancer that
 terminates TLS in front of it.
 
-- Set `NOVI_SITE_URL` to the public HTTPS address. Cookies are then marked
-  `Secure`.
+- Set `NOVI_SITE_URL` to the public HTTPS address. Sign-in's cookies (the
+  session's, and the one that binds a sign-in through a provider to its
+  browser) are then `__Host-` cookies: `Secure`, path `/`, and no
+  `Domain`. A browser takes them only over HTTPS from this exact host, so
+  no other host under the same parent domain can set one. The proxy must
+  pass `Set-Cookie` as Novi writes it: rewriting its path or adding a
+  `Domain` makes the browser drop it, and signing in stops working. Over
+  plain `http` (as on a loopback address while trying Novi) the cookies
+  have no prefix.
 - Set `NOVI_TRUSTED_PROXIES` to the proxy's address, so sign-in limits
   count each person's own address and not the proxy's. Keep it narrow:
   anything at a trusted address can claim to be any address.
@@ -905,7 +1078,7 @@ until they are replaced.
 | From the moment the new version's migration… | A server of the old version… |
 | --- | --- |
 | begins | finishes the changes it had begun; one it begins waits for the migration. |
-| commits | refuses every change it begins, and within 5 seconds answers every request but `/api/v1/health/*` (its API, `/mcp`, and sign-in callbacks) with 503: *This Novi server is older than its database, which Novi X has upgraded, so it does not serve it. Tell whoever runs Novi to replace this server with Novi X or later.* Its background work pauses: a job under way stops within 30 seconds, and a server of the new version takes it up once its lease runs out (2 minutes). |
+| commits | refuses every change it begins, and within 5 seconds answers every request but `/api/v1/health/*` (its API, `/mcp`, and sign-in callbacks) with 503: *This Novi server is older than its database, which Novi X has upgraded, so it does not serve it. Tell whoever runs Novi to replace this server with Novi X or later.* A sign-in through a provider that returns to it in those 5 seconds gets the same words at once. Its background work pauses: a job under way stops within 30 seconds, and a server of the new version takes it up once its lease runs out (2 minutes). |
 
 1. Back up ([Backups](#backups)).
 2. Start the new image in place of the old one. It brings its database up
@@ -954,6 +1127,12 @@ active again: whoever can run commands on the server can sign in as
 anyone. It works while single sign-on is required, which stops every
 other link and password sign-in: it signs the person in once, to fix the
 provider or stop requiring single sign-on.
+
+When no active administrator can sign in (none has a password they may
+use, nor an identity at a provider that is on), the command also makes
+its person an administrator, says so, and records it in the audit log.
+Run it for the person who should fix things, whoever they are; their
+password is set when they open the link.
 
 ```sh
 # PostgreSQL mode: beside the running server

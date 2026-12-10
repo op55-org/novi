@@ -1,6 +1,7 @@
 import type { QueryColumn, ResultSet, ToolColumn } from "@novi/core";
 import type { ResolvedQuery } from "@novi/query";
 import { type SentencePart, sentenceOf } from "@novi/query";
+import { type EngineDefinition, engineLanguages } from "../engines.ts";
 
 /**
  * Pieces of tools' answers: columns as tools describe them, rows read out
@@ -13,6 +14,26 @@ import { type SentencePart, sentenceOf } from "@novi/query";
  * with the row limit, no answer is large.
  */
 export const ROW_BYTES_PER_CALL = 64 * 1024;
+
+/**
+ * What a data source's engine takes, as the tools that describe a data
+ * source say it, read from the engine's declaration: whether questions can
+ * be built on it, and its languages for queries written by hand, by their
+ * own names. Nothing for an engine this server does not have.
+ */
+export function engineTakes(engine: EngineDefinition | undefined): {
+  structured: boolean;
+  languages: { id: string; name: string }[];
+} {
+  if (engine === undefined) return { structured: false, languages: [] };
+  const { capabilities } = engine.driver;
+  return {
+    structured: capabilities.structured && engine.dialect !== undefined,
+    languages: capabilities.native
+      ? engineLanguages(engine).map((language) => ({ id: language.id, name: language.displayName }))
+      : [],
+  };
+}
 
 /** A column as tools describe it. */
 export function toolColumn(column: QueryColumn): ToolColumn {
