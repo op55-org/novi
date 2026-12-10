@@ -41,10 +41,11 @@ const LANGUAGES: [string, Dialect | NativeLanguage][] = [
 
 const options = { reportTimeZone: "UTC", weekStart: 1, now: Date.parse("2026-03-10T15:00:00Z") };
 
-const native = (text: string) => ({
+/** `text` as a question in `language` (an engine's SQL where it is a dialect). */
+const native = (text: string, language: Dialect | NativeLanguage) => ({
   type: "native" as const,
   version: 1 as const,
-  language: "sql",
+  language: "target" in language ? language.id : "sql",
   datasourceId: DATASOURCE,
   text,
   tags: [],
@@ -53,7 +54,7 @@ const native = (text: string) => ({
 /** What reaches the engine for text with no tags, or the refusal's words. */
 function rendered(text: string, language: Dialect | NativeLanguage): string {
   try {
-    const result = renderNative(native(text), {}, language, options);
+    const result = renderNative(native(text, language), {}, language, options);
     expect(result.params).toEqual([]);
     return result.text;
   } catch (error) {
@@ -193,7 +194,7 @@ describe("a nested array on the engines that take one", () => {
     for (const engine of engines) {
       for (const { text, engines: takes, answer } of NESTED) {
         if (!takes.includes(engine.id)) continue;
-        const request = renderNative(native(text), {}, engine.dialect, options);
+        const request = renderNative(native(text, engine.dialect), {}, engine.dialect, options);
         expect(request.text, `${engine.name}: ${text}`).toBe(text);
         const rows = await engine.raw(request.text, request.params, request.kinds);
         expect(rows.map(leaves), `${engine.name}: ${text}`).toEqual([answer]);

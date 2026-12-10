@@ -1,5 +1,5 @@
 import type { NativeQuery, ParameterValues, TemplateTag } from "@novi/core";
-import { isNoviError } from "@novi/core";
+import { isNoviError, nativeQuerySchema } from "@novi/core";
 import { lex, templateTags } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -175,7 +175,9 @@ describe("renderNative", () => {
 
   it("renders the engine's SQL, named or not, and refuses another language", () => {
     const text = "SELECT id FROM orders";
-    expect(renderNative(native(text, []), {}, sqlite, options).text).toBe(text);
+    // As stored before languages, naming none: read as SQL.
+    const { language: _language, ...unnamed } = native(text, []);
+    expect(renderNative(nativeQuerySchema.parse(unnamed), {}, sqlite, options).text).toBe(text);
     expect(renderNative({ ...native(text, []), language: "sql" }, {}, sqlite, options).text).toBe(
       text,
     );
@@ -184,7 +186,7 @@ describe("renderNative", () => {
         renderNative({ ...native(text, []), language: "influxql" }, {}, sqlite, options),
       ),
     ).toBe(
-      "invalid-query: This data source does not take questions written in influxql. Write it in one its engine takes.",
+      "invalid-query: This data source does not take questions written in “influxql”. Write it in one its engine takes.",
     );
   });
 
