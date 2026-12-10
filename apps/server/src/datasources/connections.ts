@@ -161,11 +161,15 @@ export function createConnectionManager(deps: {
   retireAfterMs: number;
   /**
    * Where synced sources keep their copies (a folder per source, removed
-   * with the source), and the loopback places their services may be at,
-   * over plain `http` too (`NOVI_SYNC_LOOPBACK_HTTP`). Without it, no
-   * synced source opens.
+   * with the source), the loopback places their services may be at, over
+   * plain `http` too (`NOVI_SYNC_LOOPBACK_HTTP`), and whether a source may
+   * sign in as the server itself (`NOVI_SYNC_SERVER_CREDENTIALS`). Without
+   * it, no synced source opens.
    */
-  synced?: { folder: string; loopbackHttp: readonly LoopbackPlace[] } | null | undefined;
+  synced?:
+    | { folder: string; loopbackHttp: readonly LoopbackPlace[]; serverCredentials?: boolean }
+    | null
+    | undefined;
 }): ConnectionManager {
   /** Each source's current pool. */
   const current = new Map<string, Pool>();
@@ -217,6 +221,7 @@ export function createConnectionManager(deps: {
     }
     const service = {
       fetch: createServiceFetch(context, { loopbackHttp: synced.loopbackHttp }),
+      serverCredentials: synced.serverCredentials === true,
     };
     if (datasourceId === null || copy?.file == null) return { copy: null, service };
     const file = join(copyFolder(synced.folder, datasourceId), copy.file);
@@ -422,6 +427,7 @@ export function createConnectionManager(deps: {
           loopbackHttp: deps.synced?.loopbackHttp ?? [],
           ...(options.onRequest ? { onRequest: options.onRequest } : {}),
         }),
+        serverCredentials: deps.synced?.serverCredentials === true,
       };
     },
     async closeAll() {

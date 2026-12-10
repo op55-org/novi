@@ -182,6 +182,12 @@ describe("Amazon DynamoDB", { timeout: 120_000 }, () => {
       ["bo", 2n, "7.000", false, null, null, null, null, "41", "1E+40"],
       ["cy", 3n, "0.125", null, null, null, null, null, null, null],
     ]);
+    // SQL written by hand reads inside lists and maps with DuckDB's JSON functions.
+    expect(
+      await harness.query(
+        "SELECT lines->>'$[0].sku', json_array_length(tags), CAST(lines->'$[0].qty' AS INTEGER) FROM orders WHERE customer = 'ann'",
+      ),
+    ).toEqual([["A-1", 2n, 2]]);
     // A null is missing: no column holds only nulls.
     expect(table?.columns.some((column) => column.name === "note")).toBe(false);
     expect(refused).toEqual([]);

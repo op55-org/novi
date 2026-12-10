@@ -61,6 +61,8 @@ class Ledger {
   /** The next pull asks Novi to wait this many seconds. */
   throttleNext: number | null = null;
   pulls = 0;
+  /** Whether each connection was told the operator lets a source sign in as the server. */
+  serverCredentials: (boolean | undefined)[] = [];
 
   put(...rows: SyncedRow[]): void {
     for (const row of rows) this.rows.set(Number(row.id), { row, version: ++this.version });
@@ -96,7 +98,8 @@ function ledgerKind(ledger: Ledger): SyncedKind {
       book: String(config.book ?? ""),
       address: String(config.address ?? ""),
     }),
-    async connect(config) {
+    async connect(config, context) {
+      ledger.serverCredentials.push(context.serverCredentials);
       return {
         async test() {
           if (config.key !== LEDGER_KEY) throw new Error("wrong key");
@@ -371,6 +374,42 @@ describe("a synced source", () => {
     });
     expect(after.copy?.asOf).toBe(before);
     expect(existsSync(join(syncDir, id))).toBe(false);
+  });
+
+  it("tells its kind whether the operator lets a source sign in as the server, off unless set", async () => {
+    ledger.serverCredentials = [];
+    const id = await addLedger("Own role");
+    await admin.ok(datasourceRoutes.testSaved, { params: { id } });
+    await runJobs();
+    expect(ledger.serverCredentials.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(ledger.serverCredentials)).toEqual(new Set([false]));
+
+    const folder = mkdtempSync(join(tmpdir(), "novi-synced-own-"));
+    const allowing = await createTestServer({
+      engines: [syncedEngine(ledgerKind(ledger))],
+      env: { NOVI_SYNC_DIR: folder, NOVI_SYNC_SERVER_CREDENTIALS: "true" },
+    });
+    try {
+      const its = await allowing.setupAdmin();
+      ledger.serverCredentials = [];
+      const source = await its.ok(datasourceRoutes.create, {
+        body: {
+          name: "Own role",
+          engine: "ledger",
+          settings: { book: "own", key: LEDGER_KEY },
+          access: "query",
+        },
+      });
+      await its.ok(datasourceRoutes.testSaved, { params: { id: source.id } });
+      while (await allowing.services.jobs.runNext()) {
+        // Next.
+      }
+      expect(ledger.serverCredentials.length).toBeGreaterThanOrEqual(2);
+      expect(new Set(ledger.serverCredentials)).toEqual(new Set([true]));
+    } finally {
+      await allowing.stop();
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 
   it("removes the copies with the source, and the copies no run reads any more", async () => {

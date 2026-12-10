@@ -173,7 +173,11 @@ export function createApp(deps: AppDependencies): NoviApp {
       connectContext: deps.connectContext,
       logger: deps.logger,
       workRoot: join(deps.config.dataDir, "work"),
-      synced: { folder: deps.config.syncDir, loopbackHttp: deps.config.syncLoopbackHttp },
+      synced: {
+        folder: deps.config.syncDir,
+        loopbackHttp: deps.config.syncLoopbackHttp,
+        serverCredentials: deps.config.syncServerCredentials,
+      },
       // The longest a use of a pool may last: a run, a download, or a sync pass, with a margin.
       retireAfterMs:
         Math.max(

@@ -1,4 +1,5 @@
 import {
+  amazonDynamoDb,
   azureDevOpsBoards,
   clickhouseDriver,
   type Driver,
@@ -173,7 +174,7 @@ export function sessionNeeds(engine: EngineDefinition): SessionNeeds {
  * adding one is its folder and a line here.
  */
 export function builtinSyncedKinds(): SyncedKind[] {
-  return [azureDevOpsBoards()];
+  return [azureDevOpsBoards(), amazonDynamoDb()];
 }
 
 /**
