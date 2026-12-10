@@ -85,6 +85,7 @@ export async function decodeResult(bytes: Buffer): Promise<CachedResult | null> 
     typeof value !== "object" ||
     typeof value.durationMs !== "number" ||
     typeof value.computedAt !== "number" ||
+    (value.asOf !== undefined && typeof value.asOf !== "number") ||
     typeof value.collected !== "object" ||
     value.collected === null ||
     !Array.isArray(value.collected.columns)

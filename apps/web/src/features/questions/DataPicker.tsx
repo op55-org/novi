@@ -1,4 +1,4 @@
-import type { DatasourceSummary, TableMetadata } from "@novi/core";
+import type { TableMetadata } from "@novi/core";
 import { useQueries } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Table2 } from "lucide-react";
@@ -6,16 +6,18 @@ import { useMemo } from "react";
 import { useMe } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
 import { ButtonLink, EmptyState, ErrorState, Loading, SkeletonText } from "../../ui/index.ts";
+import { DataList, type DataSourceTables, dataOptionId } from "./DataList.tsx";
 import { tablesQuery, useDatasources } from "./metadata.ts";
 import { recentTables, rememberTable } from "./recent.ts";
-import { type Choice, ChoiceList } from "./sentence/ChoiceList.tsx";
+import type { Choice } from "./sentence/ChoiceList.tsx";
 import { newQuestionSearch, queryableTables } from "./start.ts";
 
 /**
  * "New question" asks one thing: what data? Every data source's tables the
  * person may build on, searchable, the ones they used recently first, each
- * with its description. `forDashboard` is the dashboard the question is
- * built for, kept in the address of the question that follows.
+ * with its description, then the saved questions they may build on.
+ * `forDashboard` is the dashboard the question is built for, kept in the
+ * address of the question that follows.
  */
 export function DataPicker({ forDashboard }: { forDashboard?: string | undefined } = {}) {
   const navigate = useNavigate();
@@ -28,32 +30,40 @@ export function DataPicker({ forDashboard }: { forDashboard?: string | undefined
   const tables = useQueries({ queries: usable.map((source) => tablesQuery(source.id)) });
   const loaded = tables.every((entry) => entry.data !== undefined || entry.isError);
 
-  const choices = useMemo(() => {
-    const byId = new Map<string, { source: DatasourceSummary; table: TableMetadata }>();
-    const listed: Choice[] = [];
-    usable.forEach((source, index) => {
-      for (const table of queryableTables(tables[index]?.data?.tables ?? [])) {
-        const id = JSON.stringify([source.id, table.schema, table.name]);
-        byId.set(id, { source, table });
-        listed.push({
-          id,
-          label: table.displayName,
-          description: table.description ?? undefined,
-          group: usable.length > 1 || source.name ? source.name : undefined,
-          keywords: `${table.name} ${table.schema ?? ""}`,
-          icon: <Table2 aria-hidden />,
-        });
+  const sources = useMemo<DataSourceTables[]>(
+    () =>
+      usable.map((source, index) => ({
+        id: source.id,
+        name: source.name,
+        tables: tables[index]?.data?.tables ?? [],
+      })),
+    // Each table list's answer is read through `loaded` and the lists themselves.
+    [usable, tables, loaded],
+  );
+  const recent = useMemo(() => {
+    const listed = new Map<string, TableMetadata>();
+    for (const source of sources) {
+      for (const table of queryableTables(source.tables)) {
+        listed.set(dataOptionId({ kind: "table", datasourceId: source.id, table }), table);
       }
-    });
-    const recent: Choice[] = [];
+    }
+    const choices: Choice[] = [];
     for (const entry of recentTables()) {
       const id = JSON.stringify([entry.datasourceId, entry.schema, entry.table]);
-      const found = listed.find((choice) => choice.id === id);
-      if (found) recent.push({ ...found, id: `recent:${id}`, group: t("Recently used") });
+      const table = listed.get(id);
+      if (!table) continue;
+      choices.push({
+        id: `recent:${id}`,
+        label: table.displayName,
+        description: table.description ?? undefined,
+        group: t("Recently used"),
+        keywords: `${table.name} ${table.schema ?? ""}`,
+        icon: <Table2 aria-hidden />,
+      });
     }
-    return { all: [...recent, ...listed], byId };
-    // Each table list's answer is read through `loaded` and the lists themselves.
-  }, [usable, tables, loaded]);
+    return choices;
+  }, [sources]);
+  const anyTable = sources.some((source) => queryableTables(source.tables).length > 0);
 
   if (datasources.isPending || !loaded) {
     return (
@@ -71,7 +81,7 @@ export function DataPicker({ forDashboard }: { forDashboard?: string | undefined
       />
     );
   }
-  if (choices.all.length === 0) {
+  if (!anyTable) {
     return (
       <EmptyState
         title={t("No data to ask about yet")}
@@ -89,23 +99,39 @@ export function DataPicker({ forDashboard }: { forDashboard?: string | undefined
 
   return (
     <div className="question-picker">
-      <ChoiceList
+      <DataList
         className="question-picker__list"
-        choices={choices.all}
-        label={t("Tables")}
-        searchLabel={t("Search tables")}
-        emptyText={t("No table matches.")}
-        onChoose={(choice) => {
-          const entry = choices.byId.get(choice.id.replace(/^recent:/, ""));
-          if (!entry) return;
+        sources={sources}
+        headed
+        leading={recent}
+        emptyText={t("No table or saved question matches.")}
+        onChoose={(option) => {
+          if (option.kind === "question") {
+            // SQL whose columns are not known yet is opened, to be run first.
+            if (!option.question.columnsKnown) {
+              void navigate({ to: "/question/$id", params: { id: option.question.id } });
+              return;
+            }
+            void navigate({
+              to: "/question/new",
+              search: {
+                ...newQuestionSearch(option.datasourceId, { questionId: option.question.id }),
+                dashboard: forDashboard,
+              },
+            });
+            return;
+          }
           rememberTable({
-            datasourceId: entry.source.id,
-            schema: entry.table.schema,
-            table: entry.table.name,
+            datasourceId: option.datasourceId,
+            schema: option.table.schema,
+            table: option.table.name,
           });
           void navigate({
             to: "/question/new",
-            search: { ...newQuestionSearch(entry.source.id, entry.table), dashboard: forDashboard },
+            search: {
+              ...newQuestionSearch(option.datasourceId, option.table),
+              dashboard: forDashboard,
+            },
           });
         }}
       />

@@ -28,7 +28,7 @@ export function NewDatasourcePage() {
   const engines = useQuery(enginesQuery());
   const chosen = engines.data?.engines.find((engine) => engine.id === search.engine);
   const title = chosen
-    ? t("Add a {engine} data source", { engine: chosen.displayName })
+    ? t("New data source: {engine}", { engine: chosen.displayName })
     : t("Add a data source");
   const crumbs = [
     <Link key="sources" to="/admin/datasources" quiet>

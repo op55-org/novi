@@ -90,7 +90,9 @@ docker compose -f deploy/compose.yaml logs novi   # the setup link
 - With your own PostgreSQL (15 or later), set `NOVI_DATABASE_URL` and
   `NOVI_SECRET_KEY` on the `novi` container and leave the `db` service out.
   Give Novi a database of its own; it creates its tables at startup.
-- Any number of Novi containers may share one database.
+- Any number of Novi containers may share one database. Give them one
+  shared folder for `NOVI_SYNC_DIR` (a shared volume) if they serve
+  [synced sources](#azure-devops-boards): each copy is a file there.
 
 **What several servers share.** Servers on one database share nothing but
 it, and through it they act as one installation:
@@ -572,6 +574,123 @@ a cluster shows:
 - a median refused beside an approximate distinct count, as beside an
   exact one;
 - external tables of the current database only.
+
+### Azure DevOps Boards
+
+Experimental: built against Microsoft's documentation and a stand-in
+serving its shapes, not yet against a real organization
+([Trying it against an organization](#trying-it-against-an-organization)).
+
+Novi copies work items, their history, and the boards' cumulative flow
+from Azure DevOps Analytics (its OData feed, version 2.0) into a store of
+its own, and asks questions there; nothing a dashboard shows spends the
+organization's allowance of requests. It is a
+[synced source](architecture.md#synced-sources): the copy is as old as
+its last sync, and every answer says so ("Data as of 14:05").
+
+| Setting | Default | Means |
+| --- | --- | --- |
+| Organization | | The name in `dev.azure.com/fabrikam`. |
+| Projects | Every project the account can read | Or chosen projects, by name, one per line. An account that cannot read every project must choose. |
+| Sign in with | Personal access token | Or a Microsoft Entra service principal. |
+| Token | | A personal access token with the **Analytics (Read)** scope (`vso.analytics`), and no other. |
+| Tenant ID, Client ID, Client secret | | A service principal's (below). |
+| Service (advanced) | Azure DevOps Services | Or Azure DevOps Server 2020 or later, with its collection address (`https://devops.example.com/tfs/DefaultCollection`). Server takes a personal access token only. |
+| Days of board history (advanced) | 365 | How far back `board_days` goes. Changing it reads `board_days` again. |
+| Sync (advanced) | Every hour | At most every 15 minutes. |
+
+**The account.** A personal access token acts as the person who made it,
+who needs Basic access or higher and the **View analytics** permission in
+each project read (members of a project's Contributors have it). Tokens
+expire; make one for as long as your organization allows and put a
+reminder where you keep such things. A service principal:
+
+1. Register an application in Microsoft Entra ID and make it a client
+   secret.
+2. In Azure DevOps, Organization settings, Users: add the application
+   with Basic access, and to each project's Readers group (or another
+   with View analytics).
+3. Put the directory (tenant) ID, the application (client) ID, and the
+   secret in the form. Novi asks Entra for a token for Azure DevOps
+   (`499b84ac-1321-427f-aa17-267ca6975798`) itself, and keeps it until
+   shortly before it expires.
+
+Azure DevOps' own OAuth apps are not offered: Microsoft is retiring them.
+
+**Who sees what.** Novi reads everything the token or service principal
+can read, and everyone Novi lets see this data source sees all of it.
+Azure DevOps' area path permissions do not carry over. Decide who sees
+what with Novi's grants and row policies: a row policy on `area_path`,
+for example.
+
+**The tables.**
+
+| Table | Holds | Key |
+| --- | --- | --- |
+| `work_items` | Each work item as it is now: the common fields by the names people know (`title`, `state`, `assigned_to`, `story_points`, `area_path`, `iteration_path`, `parent_id`), and every other field, custom ones included, under its display name (`Risk Level` is `risk_level`) | `id` |
+| `work_item_revisions` | Every revision: who changed what and when, `revised_date` (when the next replaced it), `is_current` | `work_item_id`, `revision` |
+| `work_item_links` | Links between work items as they are now, with their type | `link_key` |
+| `board_days` | How many work items were in each column and lane of each board at the end of each day, by type: a cumulative flow | `day`, `board_id`, `column`, `lane`, `done`, `work_item_type` |
+| `projects`, `teams`, `areas`, `team_areas`, `iterations`, `tags`, `users` | What work items refer to | Their `*_key` |
+
+Each table's keys and the columns that refer to other tables are
+declared, so the query builder offers the joins. A new custom field
+arrives as a column at the next sync; one removed goes.
+
+**Times and days.** Times are instants: Analytics writes them in the
+organization's time zone (Organization settings, Overview), with its
+offset, and Novi keeps the instant they stand for. Days (an iteration's
+`start_date` and `end_date`, `board_days.day`) are days in the
+organization's time zone.
+
+**What a sync reads.** The first reads everything; later ones read what
+Analytics changed since, from five minutes before the last change
+copied, and the IDs of every work item still there: an item deleted, or
+moved to a project not copied, is gone from the copy, with its revisions
+and links. Once a week each table is read in full again. Analytics takes
+in changes within a few minutes, so a copy is that much behind the
+service at least. When Azure DevOps asks Novi to wait, it waits; a long
+wait stops the sync, and the next starts when the wait is over. "Stop
+sync" on the data source's page stops one within a batch; the next goes
+on from there.
+
+**Reaching it.** Novi's server must reach `analytics.dev.azure.com`
+(and `login.microsoftonline.com` for a service principal) over HTTPS;
+add them to `NOVI_ALLOWED_HOSTS` where the operator limits hosts
+([What data sources may reach](#what-data-sources-may-reach)).
+
+**Memory.** A sync holds one page from Analytics at a time, of at most
+1,000 work items or revisions (Novi asks for pages that size), and its
+copy's writer uses at most 64 MB, spilling to the copy's folder beyond
+it. On an organization of 30,000 work items and 300,000 revisions, a
+first sync held about 250 MB more than the server holds otherwise; a
+sync of a day's changes, about 10 MB more. Should Analytics not take the
+preference for pages of 1,000, a sync holds more while it reads one of
+its own pages.
+
+**Its copy on disk.** Copies are kept in `NOVI_SYNC_DIR` (the data
+directory's `synced` folder by default), one folder per data source,
+removed with it. Several servers on one database must share that folder
+(a shared volume); a server that cannot find a copy refuses its
+questions and its syncs, saying so.
+
+#### Trying it against an organization
+
+With a read-only token (Analytics (Read)) of an organization you may
+read:
+
+```sh
+NOVI_TEST_AZURE_DEVOPS_ORG=fabrikam \
+NOVI_TEST_AZURE_DEVOPS_TOKEN=... \
+NOVI_TEST_AZURE_DEVOPS_PROJECTS="Fabrikam Fiber" \
+pnpm --filter @novi/connectors exec vitest run test/azure-devops.live.test.ts
+```
+
+`NOVI_TEST_AZURE_DEVOPS_PROJECTS` (optional, one per line or by commas)
+limits it to chosen projects. It signs in, copies every table into a
+temporary folder, syncs again to read only the changes, checks what it
+copied, and prints how long each took, how many requests it sent, and
+the copy's size. It changes nothing in the organization.
 
 ## Single sign-on
 

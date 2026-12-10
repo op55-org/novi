@@ -10,6 +10,7 @@ import {
   resolveSettings,
   resultStats,
   type StoredSettings,
+  shownWhen,
   staleSettings,
   storedColumns,
   type VisualizationImplementation,
@@ -39,7 +40,7 @@ function shown(control: ColumnControl, settings: unknown): boolean {
     settings !== null && typeof settings === "object"
       ? (settings as Record<string, unknown>)[control.visibleWhen.key]
       : undefined;
-  return control.visibleWhen.in.some((allowed) => allowed === value);
+  return shownWhen(control.visibleWhen, value);
 }
 
 /** The settings a person makes by choosing `name` with a picker, from `stored` and what it holds now. */

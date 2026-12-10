@@ -5,14 +5,13 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
 import { nameSortKey, ROOT_COLLECTION_ID } from "@novi/core";
-import { drizzle as drizzlePostgres } from "drizzle-orm/node-postgres";
-import { migrate as migratePostgres } from "drizzle-orm/node-postgres/migrator";
+import { drizzle as drizzleNodePg } from "drizzle-orm/node-postgres";
+import { migrate as migrateNodePg } from "drizzle-orm/node-postgres/migrator";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import pg from "pg";
 import { afterEach, describe, expect, it } from "vitest";
-import { type DatabaseHandle, embeddedDatabase, openPostgresDatabase } from "../src/db/database.ts";
-import { POSTGRES_URL } from "./support/cluster.ts";
+import { embeddedDatabase, openPostgresDatabase } from "../src/db/database.ts";
 
 /**
  * Migrations that change saved documents: a database at the release before
@@ -21,6 +20,9 @@ import { POSTGRES_URL } from "./support/cluster.ts";
 
 const FOLDER = fileURLToPath(new URL("../drizzle", import.meta.url));
 
+/** The PostgreSQL server upgrades are also tried on; null when none is named. */
+const POSTGRES_URL: string | null = process.env.NOVI_TEST_POSTGRES_URL ?? null;
+
 type Journal = { entries: { tag: string }[] };
 
 const cleanup: (() => Promise<void>)[] = [];
@@ -28,7 +30,7 @@ afterEach(async () => {
   for (const step of cleanup.splice(0)) await step();
 });
 
-/** The migrations up to, but not including, migration `tag`, in a folder of their own. */
+/** A copy of the migrations folder that ends before migration `tag`. */
 async function migrationsBefore(tag: string): Promise<string> {
   const folder = await mkdtemp(join(tmpdir(), "novi-migrations-"));
   cleanup.push(() => rm(folder, { recursive: true, force: true }));
@@ -52,58 +54,30 @@ async function databaseBefore(tag: string) {
   return { client, upgrade: () => migrate(db, { migrationsFolder: FOLDER }) };
 }
 
-/** What an upgrade test asks of a database, on PGlite or on a PostgreSQL server. */
-interface Before {
-  query<Row extends Record<string, unknown>>(
-    text: string,
-    params?: unknown[],
-  ): Promise<{ rows: Row[] }>;
-  /** Migrates it as Novi does when it starts. */
-  upgrade(): Promise<void>;
-}
+type Query = (text: string, params?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }>;
 
 /**
- * A database before migration `tag`: in PGlite, or a new database on the
- * PostgreSQL server `NOVI_TEST_POSTGRES_URL` names, dropped afterwards.
+ * A database made on the PostgreSQL server at `POSTGRES_URL`, migrated up
+ * to, but not including, migration `tag`; dropped after the test.
  */
-async function before(kind: "pglite" | "postgres", tag: string): Promise<Before> {
-  if (kind === "pglite") {
-    const { client } = await databaseBefore(tag);
-    return {
-      query: (text, params) => client.query(text, params),
-      upgrade: () => embeddedDatabase(client).migrate(),
-    };
-  }
-  const server = new pg.Client({ connectionString: POSTGRES_URL as string });
-  await server.connect();
-  const name = `novi_upgrade_${randomBytes(6).toString("hex")}`;
-  // Made here of letters and digits; quoted as an identifier all the same.
-  await server.query(`create database "${name}"`);
-  await server.end();
-  const url = new URL(POSTGRES_URL as string);
-  url.pathname = `/${name}`;
-  const client = new pg.Client({ connectionString: url.toString() });
+async function postgresBefore(url: string, tag: string) {
+  const admin = new pg.Client({ connectionString: url });
+  await admin.connect();
+  const name = `novi_test_${randomBytes(6).toString("hex")}`;
+  // The name is made here of letters and digits; quoted as an identifier all the same.
+  await admin.query(`create database "${name}"`);
+  const target = new URL(url);
+  target.pathname = `/${name}`;
+  const client = new pg.Client({ connectionString: target.toString() });
   await client.connect();
-  let handle: DatabaseHandle | null = null;
   cleanup.push(async () => {
     await client.end();
-    await handle?.close();
-    const dropping = new pg.Client({ connectionString: POSTGRES_URL as string });
-    await dropping.connect();
-    await dropping.query(`drop database "${name}" with (force)`);
-    await dropping.end();
+    await admin.query(`drop database "${name}" with (force)`);
+    await admin.end();
   });
-  await migratePostgres(drizzlePostgres({ client }), {
-    migrationsFolder: await migrationsBefore(tag),
-  });
-  return {
-    query: <Row extends Record<string, unknown>>(text: string, params?: unknown[]) =>
-      client.query<Row>(text, params),
-    async upgrade() {
-      handle = await openPostgresDatabase(url.toString(), { poolSize: 2, name });
-      await handle.migrate();
-    },
-  };
+  await migrateNodePg(drizzleNodePg({ client }), { migrationsFolder: await migrationsBefore(tag) });
+  const query: Query = (text, params) => client.query(text, params);
+  return { url: target.toString(), query };
 }
 
 describe("encryption saved before verified was every engine's default", () => {
@@ -228,56 +202,121 @@ describe("a dashboard's own questions on no card", () => {
   });
 });
 
-describe.each(POSTGRES_URL === null ? (["pglite"] as const) : (["pglite", "postgres"] as const))(
-  "addresses and providers saved before sign-in's security fixes, on %s",
-  (kind) => {
-    it("keep every address as verified and still unique, and give providers a week's sign-in", async () => {
-      const database = await before(kind, "0019_signin_security");
-      const ann = "0193a000-0000-7000-8000-0000000000d1";
-      const bo = "0193a000-0000-7000-8000-0000000000d2";
-      const provider = "0193a000-0000-7000-8000-0000000000d3";
-      await database.query(
-        `INSERT INTO users (id, email, name, sort_key, attributes, created_at, updated_at) VALUES
+describe("synced copies, on a database at the release before them", () => {
+  const source = "0193a000-0000-7000-8000-0000000000d1";
+
+  /**
+   * Gives the database a data source as the release before saved one,
+   * upgrades it with `upgrade` (the way a server does at start), and checks
+   * the source is kept, has no copy, and takes its copy with it when removed.
+   */
+  async function upgradesKeepingSources(
+    query: Query,
+    upgrade: () => Promise<void>,
+    ready: () => Promise<{ ok: boolean }>,
+  ) {
+    await query(
+      `INSERT INTO data_sources (id, name, engine, settings, secrets, created_at, updated_at)
+       VALUES ($1, 'Ledger', 'ledger', '{"book": "main"}', '{}', now(), now())`,
+      [source],
+    );
+    expect(await ready()).toMatchObject({ ok: false });
+    await upgrade();
+    expect(await ready()).toEqual({ ok: true });
+    const sources = await query("SELECT id, settings FROM data_sources");
+    expect(sources.rows).toEqual([{ id: source, settings: { book: "main" } }]);
+    expect((await query("SELECT * FROM synced_copies")).rows).toEqual([]);
+    await query(
+      `INSERT INTO synced_copies (datasource_id, marks, superseded, updated_at)
+       VALUES ($1, '{}', '[]', now())`,
+      [source],
+    );
+    const copies = await query("SELECT generation, file, as_of FROM synced_copies");
+    expect(copies.rows).toEqual([{ generation: 0, file: null, as_of: null }]);
+    await query("DELETE FROM data_sources WHERE id = $1", [source]);
+    expect((await query("SELECT * FROM synced_copies")).rows).toEqual([]);
+  }
+
+  it("upgrades an embedded database", async () => {
+    const { client } = await databaseBefore("0019_synced_copies");
+    const database = embeddedDatabase(client);
+    await upgradesKeepingSources(
+      (text, params) => client.query(text, params),
+      () => database.migrate(),
+      () => database.ready(),
+    );
+  });
+
+  it.skipIf(POSTGRES_URL === null)("upgrades a PostgreSQL database", async () => {
+    const { url, query } = await postgresBefore(POSTGRES_URL as string, "0019_synced_copies");
+    const database = await openPostgresDatabase(url, { poolSize: 2, name: "novi-upgrade-test" });
+    cleanup.unshift(() => database.close());
+    await upgradesKeepingSources(
+      query,
+      () => database.migrate(),
+      () => database.ready(),
+    );
+  });
+});
+
+describe("addresses and providers saved before sign-in's security fixes", () => {
+  const ann = "0193a000-0000-7000-8000-0000000000e1";
+  const bo = "0193a000-0000-7000-8000-0000000000e2";
+
+  /**
+   * Gives the database people and a provider as the release before saved
+   * them, upgrades it with `upgrade` (the way a server does at start), and
+   * checks every address is kept as verified and still unique, and the
+   * provider has a week's sign-in.
+   */
+  async function upgradesKeepingAddresses(query: Query, upgrade: () => Promise<void>) {
+    await query(
+      `INSERT INTO users (id, email, name, sort_key, attributes, created_at, updated_at) VALUES
        ($1, 'ann@example.com', 'Ann', 'ann', '{}', now(), now()),
        ($2, 'bo@example.com', 'Bo', 'bo', '{}', now(), now())`,
-        [ann, bo],
-      );
-      await database.query(
-        `INSERT INTO sign_in_providers
+      [ann, bo],
+    );
+    await query(
+      `INSERT INTO sign_in_providers
        (id, type, name, slug, settings, admission, group_mappings, attribute_mappings, created_at, updated_at)
-       VALUES ($1, 'oidc', 'Acme', 'acme', '{}', '{}', '[]', '[]', now(), now())`,
-        [provider],
-      );
-      await database.upgrade();
-
-      const people = await database.query<{
-        id: string;
-        email_verified: boolean;
-        sessions_ended_at: Date | null;
-      }>("SELECT id, email_verified, sessions_ended_at FROM users ORDER BY id");
-      expect(people.rows).toEqual([
-        { id: ann, email_verified: true, sessions_ended_at: null },
-        { id: bo, email_verified: true, sessions_ended_at: null },
-      ]);
-      const providers = await database.query<{ session_hours: number }>(
-        "SELECT session_hours FROM sign_in_providers",
-      );
-      expect(providers.rows).toEqual([{ session_hours: 168 }]);
-
-      const another = (verified: boolean) =>
-        database.query(
-          `INSERT INTO users (id, email, email_verified, name, sort_key, attributes, created_at, updated_at)
+       VALUES ('0193a000-0000-7000-8000-0000000000e3', 'oidc', 'Acme', 'acme', '{}', '{}', '[]', '[]', now(), now())`,
+    );
+    await upgrade();
+    const people = await query(
+      "SELECT id, email_verified, sessions_ended_at FROM users ORDER BY id",
+    );
+    expect(people.rows).toEqual([
+      { id: ann, email_verified: true, sessions_ended_at: null },
+      { id: bo, email_verified: true, sessions_ended_at: null },
+    ]);
+    const providers = await query("SELECT session_hours FROM sign_in_providers");
+    expect(providers.rows).toEqual([{ session_hours: 168 }]);
+    const another = (id: string, verified: boolean) =>
+      query(
+        `INSERT INTO users (id, email, email_verified, name, sort_key, attributes, created_at, updated_at)
          VALUES ($1, 'ann@example.com', $2, 'Ann again', 'ann again', '{}', now(), now())`,
-          [
-            verified
-              ? "0193a000-0000-7000-8000-0000000000d4"
-              : "0193a000-0000-7000-8000-0000000000d5",
-            verified,
-          ],
-        );
-      // The address stays Ann's: a verified one is refused, an unverified one stands beside it.
-      await expect(another(true)).rejects.toThrow(/users_email_key/);
-      await another(false);
-    });
-  },
-);
+        [id, verified],
+      );
+    // The address stays Ann's: a verified one is refused, an unverified one stands beside it.
+    await expect(another("0193a000-0000-7000-8000-0000000000e4", true)).rejects.toThrow(
+      /users_email_key/,
+    );
+    await another("0193a000-0000-7000-8000-0000000000e5", false);
+  }
+
+  it("upgrades an embedded database", async () => {
+    const { client } = await databaseBefore("0020_signin_security");
+    const database = embeddedDatabase(client);
+    await upgradesKeepingAddresses(
+      (text, params) => client.query(text, params),
+      () => database.migrate(),
+    );
+  });
+
+  it.skipIf(POSTGRES_URL === null)("upgrades a PostgreSQL database", async () => {
+    const { url, query } = await postgresBefore(POSTGRES_URL as string, "0020_signin_security");
+    const database = await openPostgresDatabase(url, { poolSize: 2, name: "novi-upgrade-test" });
+    cleanup.unshift(() => database.close());
+    await upgradesKeepingAddresses(query, () => database.migrate());
+  });
+});

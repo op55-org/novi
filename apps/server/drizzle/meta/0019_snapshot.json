@@ -1,5 +1,5 @@
 {
-  "id": "ae0c36f1-b703-41af-97cc-1e86532ca38d",
+  "id": "bae4ab1f-b1d5-49ef-a7b3-1b8717270749",
   "prevId": "564dab6f-5ff7-46c8-a3c4-781625708e67",
   "version": "7",
   "dialect": "postgresql",
@@ -3816,13 +3816,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "session_hours": {
-          "name": "session_hours",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 168
-        },
         "revision": {
           "name": "revision",
           "type": "integer",
@@ -3860,10 +3853,6 @@
         "sign_in_providers_type_not_password": {
           "name": "sign_in_providers_type_not_password",
           "value": "\"sign_in_providers\".\"type\" <> 'password'"
-        },
-        "sign_in_providers_session_hours_check": {
-          "name": "sign_in_providers_session_hours_check",
-          "value": "\"sign_in_providers\".\"session_hours\" between 1 and 8760"
         }
       },
       "isRLSEnabled": false
@@ -4348,6 +4337,112 @@
       },
       "isRLSEnabled": false
     },
+    "public.synced_copies": {
+      "name": "synced_copies",
+      "schema": "",
+      "columns": {
+        "datasource_id": {
+          "name": "datasource_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "generation": {
+          "name": "generation",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "file": {
+          "name": "file",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "as_of": {
+          "name": "as_of",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "bytes": {
+          "name": "bytes",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "scope": {
+          "name": "scope",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "marks": {
+          "name": "marks",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "working": {
+          "name": "working",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "superseded": {
+          "name": "superseded",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "last_run": {
+          "name": "last_run",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "stop_job_id": {
+          "name": "stop_job_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "wait_until": {
+          "name": "wait_until",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "synced_copies_datasource_id_data_sources_id_fk": {
+          "name": "synced_copies_datasource_id_data_sources_id_fk",
+          "tableFrom": "synced_copies",
+          "tableTo": "data_sources",
+          "columnsFrom": [
+            "datasource_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.tables": {
       "name": "tables",
       "schema": "",
@@ -4634,13 +4729,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "email_verified": {
-          "name": "email_verified",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": true
-        },
         "name": {
           "name": "name",
           "type": "text",
@@ -4702,12 +4790,6 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
-        },
-        "sessions_ended_at": {
-          "name": "sessions_ended_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
@@ -4731,42 +4813,19 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "users_email_key": {
-          "name": "users_email_key",
-          "columns": [
-            {
-              "expression": "email",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"users\".\"email_verified\"",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "users_email_idx": {
-          "name": "users_email_idx",
-          "columns": [
-            {
-              "expression": "email",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {},
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "users_email_key": {
+          "name": "users_email_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "email"
+          ]
+        }
+      },
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false

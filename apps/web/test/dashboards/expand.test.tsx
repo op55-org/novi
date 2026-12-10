@@ -8,7 +8,7 @@ import { FakeDashboardApi, openDashboard, QUESTIONS, shownOf } from "./harness.t
 /**
  * A card's "Expand": the answer on screen, with the dashboard's filters, at
  * the window's size inside the dashboard, with its table view, download,
- * and drills, built from the same reading and answer as the card; closed
+ * picture, and drills, built from the same reading and answer as the card; closed
  * by Escape and by Back. "Open the question" goes to the question as saved.
  */
 
@@ -98,6 +98,40 @@ describe("expanding a card", () => {
     expect(tab.router.state.location.search).not.toHaveProperty("expand");
   });
 
+  it("offers the chart on screen as a picture, saved under the card's title, and none for its table", async () => {
+    URL.createObjectURL = vi.fn(() => "blob:novi");
+    URL.revokeObjectURL = vi.fn();
+    const saved: string[] = [];
+    const clicked = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      saved.push(this.download);
+    });
+    try {
+      const api = shop();
+      openDashboard(api);
+      const user = userEvent.setup();
+      const dialog = await expand(user);
+      await waitFor(() => expect(dialog.querySelector("[role=figure]")).not.toBeNull());
+      await user.click(within(dialog).getByRole("button", { name: "Download" }));
+      const menu = await screen.findByRole("menu");
+      expect(within(menu).getByText("Picture of the chart")).toBeDefined();
+      await user.click(within(menu).getByRole("menuitem", { name: "SVG" }));
+      await waitFor(() => expect(saved).toEqual(["Orders by status.svg"]));
+      const file = vi.mocked(URL.createObjectURL).mock.calls.at(-1)?.[0];
+      expect(file instanceof Blob ? file.type : undefined).toBe("image/svg+xml");
+
+      // A table is not a picture: its rows are downloaded instead.
+      await user.click(within(dialog).getByRole("radio", { name: "Table" }));
+      await within(dialog).findByRole("grid");
+      await user.click(within(dialog).getByRole("button", { name: "Download" }));
+      await screen.findByRole("menuitem", { name: "CSV" });
+      expect(screen.queryByRole("menuitem", { name: "SVG" })).toBeNull();
+    } finally {
+      clicked.mockRestore();
+    }
+  });
+
   it("is closed by Back, and opened again by Forward", async () => {
     const api = shop();
     const tab = openDashboard(api);
@@ -154,5 +188,25 @@ describe("expanding a card on a phone", () => {
     } finally {
       (window as Happy).happyDOM?.setViewport({ width: 1024, height: 768 });
     }
+  });
+});
+
+describe("a card on a source Novi copies", () => {
+  useBoxes(1200, 800);
+
+  it("says how old its data is in its menu and when expanded", async () => {
+    const api = shop();
+    const asOf = "2026-03-02T09:05:00.000Z";
+    api.answer = () => ({ ...QUESTIONS.byStatus.answer(), asOf });
+    openDashboard(api, `/dashboard/${DASHBOARD_ID}`);
+    const user = userEvent.setup();
+    const card = await screen.findByRole("region", { name: "Orders by status" });
+    await waitFor(() => expect(card.querySelector("[role=figure]")).not.toBeNull());
+    await user.click(within(card).getByRole("button", { name: "Options for Orders by status" }));
+    const menu = await screen.findByRole("menu");
+    const said = within(menu).getByText(/^Data as of /).textContent;
+    await user.keyboard("{Escape}");
+    const dialog = await expand(user);
+    expect(within(dialog).getByText(/^Data as of /).textContent).toBe(said);
   });
 });

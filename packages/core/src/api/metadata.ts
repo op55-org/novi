@@ -81,6 +81,25 @@ export function toRelationInfo(
   };
 }
 
+/**
+ * A saved question the builder offers as data beside tables: to start a
+ * question on, or to join.
+ */
+export const sourceQuestionSchema = z.strictObject({
+  id: idSchema,
+  name: z.string(),
+  description: z.string().nullable(),
+  /** Whether it is written in SQL. */
+  native: z.boolean(),
+  /**
+   * Whether the columns it returns are known. A question written in SQL
+   * has none known until it is run after its SQL last changed, and a
+   * question built on it is refused until then.
+   */
+  columnsKnown: z.boolean(),
+});
+export type SourceQuestion = z.infer<typeof sourceQuestionSchema>;
+
 const TABLE_EDIT_COUNT = tableEditSchema.options.length;
 const FIELD_EDIT_COUNT = fieldEditSchema.options.length;
 
@@ -105,6 +124,19 @@ export const metadataRoutes = {
     response: z.strictObject({ tables: z.array(tableSummarySchema), ...partShape }),
     summary:
       "The active tables of a data source that the person may see, without their fields, by schema and name, a part at a time.",
+  }),
+  questions: defineRoute({
+    method: "GET",
+    path: "/api/v1/datasources/:id/questions",
+    params: idParamsSchema,
+    query: z.strictObject({
+      /** Words to find in a question's name or description, ignoring case. */
+      q: z.string().trim().min(1).max(200).optional(),
+      ...partQueryShape,
+    }),
+    response: z.strictObject({ questions: z.array(sourceQuestionSchema), ...partShape }),
+    summary:
+      "The saved questions of a data source that the person may build a question on, by name, a part at a time: those they may see that are in a collection and not in the trash, with `query` on everything they read, and SQL on the source for one that reads SQL.",
   }),
   table: defineRoute({
     method: "GET",

@@ -30,6 +30,10 @@ export interface ChoiceListProps {
   emptyText?: string;
   /** The choice the list starts on, by id; the selected one or the first by default. */
   initialId?: string | undefined;
+  /** Told what is typed in the search field, for a list that asks the server for more. */
+  onSearch?: ((search: string) => void) | undefined;
+  /** What follows the choices: the state of a part of them still on its way. */
+  footer?: ReactNode;
   className?: string | undefined;
 }
 
@@ -45,6 +49,8 @@ export function ChoiceList({
   searchLabel,
   emptyText,
   initialId,
+  onSearch,
+  footer,
   className,
 }: ChoiceListProps) {
   const listId = useId();
@@ -91,11 +97,14 @@ export function ChoiceList({
           value={search}
           autoComplete="off"
           spellCheck={false}
-          onChange={(event) => setSearch(event.target.value)}
+          onChange={(event) => {
+            setSearch(event.target.value);
+            onSearch?.(event.target.value);
+          }}
           onKeyDown={nav.onKeyDown}
         />
       </div>
-      {visible.length === 0 ? (
+      {visible.length === 0 && footer === undefined ? (
         <p className="ui-listbox__empty" role="status">
           {emptyText ?? t("Nothing matches “{search}”.", { search })}
         </p>
@@ -160,6 +169,7 @@ export function ChoiceList({
           );
         })}
       </div>
+      {footer}
     </div>
   );
 }

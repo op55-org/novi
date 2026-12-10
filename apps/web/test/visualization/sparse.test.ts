@@ -1,6 +1,12 @@
 import type { StoredSettings } from "@novi/viz";
 import { describe, expect, it } from "vitest";
-import { isChanged, removeAt, setAt, storedAt } from "../../src/features/visualization/index.ts";
+import {
+  isChanged,
+  removeAt,
+  setAt,
+  storedAt,
+  storedVisualization,
+} from "../../src/features/visualization/index.ts";
 
 const stored: StoredSettings = {
   markers: true,
@@ -53,5 +59,16 @@ describe("stored settings stay sparse", () => {
     expect(removeAt(stored, ["legend"])).toBe(stored);
     expect(removeAt(stored, ["seriesSettings", "Garden", "color"])).toBe(stored);
     expect(removeAt(stored, ["markers", "deeper"])).toBe(stored);
+  });
+});
+
+describe("a visualization as it is stored", () => {
+  it("keeps the version of its settings, and leaves out 1", () => {
+    expect(storedVisualization("bar", { sort: "desc" }, undefined)).toEqual({
+      type: "bar",
+      settings: { sort: "desc" },
+    });
+    expect(storedVisualization("bar", {}, 1)).toEqual({ type: "bar", settings: {} });
+    expect(storedVisualization("bar", {}, 3)).toEqual({ type: "bar", settings: {}, version: 3 });
   });
 });

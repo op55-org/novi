@@ -109,8 +109,11 @@
   box-shadow: var(--focus-ring);
 }
 
+/* An editor taller than the room left on screen (a phone, 200% zoom) scrolls. */
 .ui-phrase__editor {
   width: 340px;
+  max-height: var(--radix-popover-content-available-height);
+  overflow-y: auto;
 }
 
 .ui-phrase__editor-footer {

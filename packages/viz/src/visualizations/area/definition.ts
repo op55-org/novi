@@ -3,6 +3,7 @@ import {
   type VisualizationDefinition,
   type VisualizationImplementation,
 } from "../../contracts.ts";
+import { shopExample } from "../../examples.ts";
 import { lineFit } from "../../suitability.ts";
 
 /** Area. Its icon is Lucide's "chart-area" (ISC License; see ../ICONS-LICENSE.txt). */
@@ -22,4 +23,5 @@ export const area: VisualizationDefinition = {
   suitability: (columns, stats) => lineFit(columns, stats, true),
   load: async () =>
     (await import("./implementation.ts")).implementation as VisualizationImplementation,
+  example: shopExample((shop) => shop.revenueByMonthAndCategory(), "Revenue by month and category"),
 };
