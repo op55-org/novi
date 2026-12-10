@@ -1,4 +1,5 @@
 import {
+  addUnits,
   type ColumnInfo,
   call,
   col,
@@ -7,9 +8,13 @@ import {
   lit,
   metadataFrom,
   type NativeQuery,
+  parseIsoText,
   type RelationInfo,
   type StructuredQuery,
+  startOf,
   type TemplateTag,
+  TIME_UNITS,
+  type TimeUnit,
 } from "@novi/core";
 import { drills, lex, resolve, templateTags } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -80,10 +85,14 @@ const compiled = (query: StructuredQuery, dialect = influxdb) => {
 
 /** The `WHERE` clause of a statement. */
 const where = (text: string) => /\nWHERE (.*)/.exec(text)?.[1] ?? "";
-/** The `n`th parameter, as the dialect binds a time. */
-const time = (n: number) => `CAST($${n} AS TIMESTAMP)`;
+/** The `n`th parameter, as the dialect binds a time: its text, read as milliseconds. */
+const time = (n: number) => `arrow_cast(CAST($${n} AS VARCHAR), 'Timestamp(ms)')`;
+/** The `n`th parameter as a constant of `time` as stored: its nanoseconds' digits. */
+const stored = (n: number) => `arrow_cast(CAST(CAST($${n} AS VARCHAR) AS BIGINT), 'Timestamp(ns)')`;
+/** An instant's nanoseconds, as `stored` binds them. */
+const ns = (iso: string) => String(BigInt(Date.parse(iso)) * 1_000_000n);
 /** A range on `time` as stored, from the first parameter to before the second. */
-const RANGE = `((t0."time" >= ${time(1)}) AND (t0."time" < ${time(2)}))`;
+const RANGE = `((t0."time" >= ${stored(1)}) AND (t0."time" < ${stored(2)}))`;
 
 const byMonth = cpuQuery({
   breakouts: [{ name: "month", expr: call("time-bucket", [col("time")], { unit: "month" }) }],
@@ -111,8 +120,8 @@ describe("InfluxDB statements", () => {
     expect(request.text).not.toContain("DROP TABLE");
     expect(request.text).not.toContain("10.5");
     expect(request.text).not.toContain("2026");
-    expect(request.params).toEqual(["a'); DROP TABLE cpu; --", "10.5", "2026-01-15T10:00:00.000"]);
-    expect(request.text).toContain(time(3));
+    expect(request.params).toEqual(["a'); DROP TABLE cpu; --", "10.5", ns("2026-01-15T10:00:00Z")]);
+    expect(request.text).toContain(stored(3));
   });
 
   it("give a missing value a type, and refuse an exact number past 38 digits", () => {
@@ -122,10 +131,17 @@ describe("InfluxDB statements", () => {
     expect(() => render(sql`${param("1".repeat(39), "exact")}`, influxdb)).toThrow(/38 digits/);
   });
 
-  it("refuse an instant InfluxDB cannot hold", () => {
+  it("decide a comparison with a time past what `time` holds, and refuse one DataFusion cannot read", () => {
+    const after = lit("2300-01-01T00:00:00Z", "datetime");
+    const before = lit("1600-01-01T00:00:00Z", "datetime");
+    const on = (operator: string, constant: Expr) =>
+      where(compiled(rowsWhere([call(operator, [col("time"), constant])])).request.text);
+    expect(on(">=", after)).toBe(on("<", before));
+    expect(on("<", after)).toBe(`(t0."time" IS NOT NULL)`);
+    expect(on(">", before)).toBe(`(t0."time" IS NOT NULL)`);
     expect(() =>
-      compiled(rowsWhere([call(">=", [col("time"), lit("2300-01-01T00:00:00Z", "datetime")])])),
-    ).toThrow(/1677-09-21 to 2262-04-11/);
+      render(sql`${param(Date.parse("+010000-01-01T00:00:00Z"), "instant")}`, influxdb),
+    ).toThrow(/year 1 to 9999/);
   });
 
   it("filter a period as a range on `time` as stored", () => {
@@ -137,39 +153,42 @@ describe("InfluxDB statements", () => {
     );
     expect(where(request.text)).toBe(RANGE);
     // The first moment of March 1st and of April 1st in New York.
-    expect(request.params).toEqual(["2026-03-01T05:00:00.000", "2026-04-01T04:00:00.000"]);
+    expect(request.params).toEqual([ns("2026-03-01T05:00:00Z"), ns("2026-04-01T04:00:00Z")]);
   });
 
   it("filter a day as a range on `time` as stored, the clock change included", () => {
     const { request } = compiled(rowsWhere([call("=", [col("time"), lit("2026-03-08", "date")])]));
     expect(where(request.text)).toBe(RANGE);
     // New York's March 8th has 23 hours.
-    expect(request.params).toEqual(["2026-03-08T05:00:00.000", "2026-03-09T04:00:00.000"]);
+    expect(request.params).toEqual([ns("2026-03-08T05:00:00Z"), ns("2026-03-09T04:00:00Z")]);
   });
 
   it("filter the rows behind a clicked month bar as a range on `time` as stored", () => {
     const { request } = compiled(clickedMonth(Date.parse("2026-03-01T05:00:00Z")));
     expect(where(request.text)).toBe(RANGE);
-    expect(request.params).toEqual(["2026-03-01T05:00:00.000", "2026-04-01T04:00:00.000"]);
+    expect(request.params).toEqual([ns("2026-03-01T05:00:00Z"), ns("2026-04-01T04:00:00Z")]);
   });
 
   it("compare a shown time with the millisecond it stands for", () => {
     const shown = lit("2026-03-01T04:59:59.999Z", "datetime");
     const at = (operator: string) =>
       compiled(rowsWhere([call(operator, [col("time"), shown])])).request;
-    expect(where(at("=").text)).toBe(`(t0."time" >= ${time(1)} AND t0."time" < ${time(2)})`);
-    expect(at("=").params).toEqual(["2026-03-01T04:59:59.999", "2026-03-01T05:00:00.000"]);
-    expect(where(at("<=").text)).toBe(`(t0."time" < ${time(1)})`);
-    expect(at("<=").params).toEqual(["2026-03-01T05:00:00.000"]);
-    expect(where(at(">").text)).toBe(`(t0."time" >= ${time(1)})`);
-    expect(at(">").params).toEqual(["2026-03-01T05:00:00.000"]);
-    expect(where(at(">=").text)).toBe(`(t0."time" >= ${time(1)})`);
-    expect(at(">=").params).toEqual(["2026-03-01T04:59:59.999"]);
+    expect(where(at("=").text)).toBe(RANGE);
+    expect(at("=").params).toEqual([ns("2026-03-01T04:59:59.999Z"), ns("2026-03-01T05:00:00Z")]);
+    expect(where(at("<=").text)).toBe(`(t0."time" < ${stored(1)})`);
+    expect(at("<=").params).toEqual([ns("2026-03-01T05:00:00Z")]);
+    expect(where(at(">").text)).toBe(`(t0."time" >= ${stored(1)})`);
+    expect(at(">").params).toEqual([ns("2026-03-01T05:00:00Z")]);
+    expect(where(at(">=").text)).toBe(`(t0."time" >= ${stored(1)})`);
+    expect(at(">=").params).toEqual([ns("2026-03-01T04:59:59.999Z")]);
   });
 
   it("read and group `time` at the millisecond it is shown at", () => {
     const { request } = compiled(cpuQuery({ fields: [col("time")] }));
-    expect(request.text).toContain(`date_trunc('millisecond', t0."time")`);
+    // Its nanoseconds divided toward the past, which holds at 1677's first millisecond too.
+    expect(request.text).toContain(
+      `(CAST(t0."time" AS BIGINT) / 1000000 - CASE WHEN CAST(t0."time" AS BIGINT) % 1000000 < 0 THEN 1 ELSE 0 END)`,
+    );
   });
 
   it("find DataFusion's placeholders and quoted names in native text", () => {
@@ -402,6 +421,18 @@ describe("InfluxDB `time` on a server", () => {
     expect(march.map((row) => row[1])).toEqual(["a", "b"]);
   });
 
+  it("says what to do where the filters on time leave no time, which InfluxDB refuses", async (context) => {
+    if (engine === null) context.skip();
+    const refusal = await countWhere([
+      call(">=", [col("time"), lit("2026-03-02", "date")]),
+      call("<", [col("time"), lit("2026-03-01", "date")]),
+    ]).then(
+      () => "no error",
+      (error: unknown) => influxdb.mapError(error).message,
+    );
+    expect(refusal).toMatch(/filters on time leave no time at all/);
+  });
+
   it("selects every row a shown time stands for, and none it does not", async (context) => {
     if (engine === null) context.skip();
     const shown = lit("2026-03-01T04:59:59.999Z", "datetime");
@@ -417,5 +448,306 @@ describe("InfluxDB `time` on a server", () => {
       [Date.parse("2026-03-01T05:00:00.000Z")],
       [Date.parse("2026-03-02T05:00:00.000Z")],
     ]);
+  });
+});
+
+/**
+ * The first and last two milliseconds InfluxDB stores: from the first
+ * nanosecond a timestamp holds (1677-09-21T00:12:43.145224192, in a
+ * millisecond that starts before it) to the last one it takes on write
+ * (2262-04-11T23:39:59.999999999). Each thing the dialect writes on them
+ * gives core's answer, past either end too: no operation on a time wraps.
+ * InfluxDB's zone data holds each zone's rules through 2099, so from 2100
+ * on a time is not read on a zone's clock but UTC's: what is read there is
+ * missing, as on MariaDB past its range.
+ */
+describe("InfluxDB `time` at the ends of what it stores", () => {
+  const STORED = [
+    "-9223372036854775808",
+    "-9223372036854000001",
+    "-9223372036854000000",
+    "-9223372036853000001",
+    "9223371599998000000",
+    "9223371599998999999",
+    "9223371599999000000",
+    "9223371599999999999",
+  ];
+  /** Each stored time's millisecond, toward the past. */
+  const SHOWN = STORED.map((digits) => {
+    const ns = BigInt(digits);
+    const ms = ns / 1_000_000n;
+    return Number(ns % 1_000_000n < 0n ? ms - 1n : ms);
+  });
+  const EDGES: RelationInfo = {
+    schema: null,
+    name: "edges",
+    displayName: "Edges",
+    columns: [column("id", "integer", "Int64"), column("time", "datetime", "Timestamp(ns)")],
+  };
+  const edgeMetadata = metadataFrom([EDGES]);
+  /** UTC, a zone west of it, and the one furthest east. */
+  const ZONES = ["UTC", NY, "Pacific/Kiritimati"];
+  /** The first instant InfluxDB reads on no zone's clock but UTC's. */
+  const ZONES_END = Date.UTC(2100, 0, 1);
+  /** Whether a time is read on `zone`'s clock: minutes are spans, not read on a clock. */
+  const onClock = (zone: string, at: number, unit: TimeUnit) =>
+    zone === "UTC" || unit === "minute" || at < ZONES_END;
+  const byId = { orderBy: [{ by: col("id"), direction: "asc" as const }] };
+
+  let engine: Engine | null = null;
+  beforeAll(async () => {
+    engine = await openInfluxdb();
+    await engine?.create(
+      "edges",
+      [
+        ["id", "Int64"],
+        ["time", "Timestamp(ns)"],
+      ],
+      STORED.map((ns, index) => [index + 1, ns]),
+    );
+  });
+  afterAll(async () => {
+    await engine?.close();
+  });
+
+  /** A stage's rows on `zone`'s clock, numbers and instants as numbers. */
+  const rows = async (
+    stage: StructuredQuery["stages"][number],
+    zone: string,
+  ): Promise<(number | null)[][]> => {
+    if (engine === null) return [];
+    const resolved = resolve(
+      {
+        type: "structured",
+        version: 1,
+        datasourceId: DATASOURCE,
+        source: { type: "table", schema: null, table: "edges" },
+        stages: [stage],
+      },
+      edgeMetadata,
+    );
+    expect(resolved.diagnostics).toEqual([]);
+    const { request, decoding } = compile(resolved, engine.dialect, {
+      reportTimeZone: zone,
+      weekStart: 0,
+    });
+    const found = await run(engine, request, decoding, {
+      reportTimeZone: zone,
+      sourceTimeZone: "UTC",
+    });
+    return found.map((row) => row.map((value) => (value === null ? null : Number(value))));
+  };
+  const custom = (exprs: [string, Expr][]) => ({
+    ...byId,
+    fields: [col("id"), ...exprs.map(([name]) => ({ type: "custom" as const, name }))],
+    custom: exprs.map(([name, expr]) => ({ name, expr })),
+  });
+
+  it("reads each time at its millisecond and puts it in core's bucket of every unit", async (context) => {
+    if (engine === null) context.skip();
+    for (const zone of ZONES) {
+      const buckets = TIME_UNITS.map((unit): [string, Expr] => [
+        unit,
+        call("time-bucket", [col("time")], { unit }),
+      ]);
+      expect({ zone, rows: await rows(custom([["time", col("time")], ...buckets]), zone) }).toEqual(
+        {
+          zone,
+          rows: SHOWN.map((at, index) => [
+            index + 1,
+            at,
+            ...TIME_UNITS.map((unit) =>
+              onClock(zone, at, unit) ? startOf(at, unit, zone, 0) : null,
+            ),
+          ]),
+        },
+      );
+    }
+  });
+
+  it("moves each time past either end as core moves it", async (context) => {
+    if (engine === null) context.skip();
+    const moves = TIME_UNITS.flatMap((unit) => [-1, 1].map((amount) => ({ unit, amount })));
+    for (const zone of ZONES) {
+      const exprs = moves.map(({ unit, amount }, index): [string, Expr] => [
+        `m${index}`,
+        call("time-add", [col("time"), lit(amount)], { unit }),
+      ]);
+      expect({ zone, rows: await rows(custom(exprs), zone) }).toEqual({
+        zone,
+        rows: SHOWN.map((at, index) => [
+          index + 1,
+          // An hour is sixty minutes, moved on no clock.
+          ...moves.map(({ unit, amount }) =>
+            onClock(zone, at, unit === "hour" ? "minute" : unit)
+              ? addUnits(at, amount, unit, zone)
+              : null,
+          ),
+        ]),
+      });
+    }
+  });
+
+  it("compares each time as the millisecond it shows with a constant, past either end too", async (context) => {
+    if (engine === null) context.skip();
+    const count = async (filter: Expr, zone: string) =>
+      (
+        await rows(
+          { filters: [filter], aggregations: [{ name: "n", expr: call("count", []) }] },
+          zone,
+        )
+      )[0]?.[0];
+    const constants = [
+      ...new Set(SHOWN.flatMap((at) => [at - 1, at, at + 1])),
+      Date.parse("1600-01-01T00:00:00Z"),
+      Date.parse("2300-01-01T00:00:00Z"),
+    ];
+    const holds: Record<string, (at: number, constant: number) => boolean> = {
+      "=": (at, constant) => at === constant,
+      "<": (at, constant) => at < constant,
+      "<=": (at, constant) => at <= constant,
+      ">": (at, constant) => at > constant,
+      ">=": (at, constant) => at >= constant,
+    };
+    const found: string[] = [];
+    const expected: string[] = [];
+    for (const constant of constants) {
+      const shown = lit(new Date(constant).toISOString(), "datetime");
+      for (const [operator, test] of Object.entries(holds)) {
+        const n = await count(call(operator, [col("time"), shown]), "UTC");
+        found.push(`${operator} ${new Date(constant).toISOString()}: ${n}`);
+        expected.push(
+          `${operator} ${new Date(constant).toISOString()}: ${SHOWN.filter((at) => test(at, constant)).length}`,
+        );
+      }
+    }
+    // A time moved past either end, compared with a constant there, which is bound as a time.
+    for (const amount of [-1, 1]) {
+      const moved = call("time-add", [col("time"), lit(amount)], { unit: "year" });
+      const targets = SHOWN.map((at) => addUnits(at, amount, "year", "UTC"));
+      for (const constant of new Set(targets.flatMap((at) => [at - 1, at, at + 1]))) {
+        const shown = lit(new Date(constant).toISOString(), "datetime");
+        for (const [operator, test] of Object.entries(holds)) {
+          const label = `moved ${amount} year ${operator} ${new Date(constant).toISOString()}`;
+          found.push(`${label}: ${await count(call(operator, [moved, shown]), "UTC")}`);
+          expected.push(`${label}: ${targets.filter((at) => test(at, constant)).length}`);
+        }
+      }
+    }
+    // A bucket compared with its start, as a click on it filters, east and west of UTC.
+    for (const zone of ZONES) {
+      for (const unit of TIME_UNITS) {
+        for (const start of new Set(SHOWN.map((at) => startOf(at, unit, zone, 0)))) {
+          const bucket = call("time-bucket", [col("time")], { unit });
+          const n = await count(
+            call("=", [bucket, lit(new Date(start).toISOString(), "datetime")]),
+            zone,
+          );
+          const label = `${zone} ${unit} ${new Date(start).toISOString()}`;
+          found.push(`${label}: ${n}`);
+          expected.push(
+            `${label}: ${SHOWN.filter((at) => onClock(zone, at, unit) && startOf(at, unit, zone, 0) === start).length}`,
+          );
+        }
+      }
+    }
+    expect(found).toEqual(expected);
+  });
+});
+
+/**
+ * Text an administrator marked as a time, read at the instant it names for
+ * every text of the grammar: its years 1 to 9999, the 1680s and 1690s
+ * among them, and an offset that carries a time past year 1 or 9999. On a
+ * zone's clock, a reading is read as on every other (the zone's range,
+ * which ends in 2100, applying).
+ */
+describe("InfluxDB text read as a time", () => {
+  const TEXTS = [
+    "1680-06-15T00:00:00Z",
+    "1685-01-01",
+    "1687-12-31T23:59:59.999",
+    "1690-01-01T00:00:00+05:00",
+    "1697-07-04 12:00",
+    "0001-01-01T00:00:00",
+    "0001-01-01T00:30:00+01:00",
+    "0001-01-01T00:00:00-14:00",
+    "9999-12-31T23:59:59.999",
+    "9999-12-31T23:00:00-05:00",
+    "9999-12-31T13:00:00+14:00",
+    "2099-12-31T18:59:59.999",
+    "2099-12-31T19:00:00",
+    "not a time",
+  ];
+  const TEXT_TABLE: RelationInfo = {
+    schema: null,
+    name: "texts",
+    displayName: "Texts",
+    columns: [
+      column("id", "integer", "Int64"),
+      { ...column("at", "datetime", "Utf8"), temporalStorage: "iso-text" },
+    ],
+  };
+  let engine: Engine | null = null;
+  beforeAll(async () => {
+    engine = await openInfluxdb();
+    await engine?.create(
+      "texts",
+      [
+        ["id", "Int64"],
+        ["at", "Utf8"],
+        ["time", "Timestamp(ns)"],
+      ],
+      // A time each: InfluxDB keeps one row for each series and time.
+      TEXTS.map((text, index) => [index + 1, text, String(index + 1)]),
+    );
+  });
+  afterAll(async () => {
+    await engine?.close();
+  });
+
+  it("reads each text at core's instant, in UTC and on a zone's clock", async (context) => {
+    const server = engine;
+    if (server === null) return context.skip();
+    for (const zone of ["UTC", NY]) {
+      const resolved = resolve(
+        {
+          type: "structured",
+          version: 1,
+          datasourceId: DATASOURCE,
+          source: { type: "table", schema: null, table: "texts" },
+          stages: [
+            {
+              fields: [col("id"), col("at")],
+              orderBy: [{ by: col("id"), direction: "asc" }],
+            },
+          ],
+        },
+        metadataFrom([TEXT_TABLE]),
+      );
+      const { request, decoding } = compile(resolved, server.dialect, {
+        reportTimeZone: "UTC",
+        sourceTimeZone: zone,
+        weekStart: 0,
+      });
+      const rows = await run(server, request, decoding, {
+        reportTimeZone: "UTC",
+        sourceTimeZone: zone,
+      });
+      // A reading without an offset on New York's clock is read only before 2100.
+      const expected = TEXTS.map((text, index) => {
+        const at = parseIsoText(text, zone);
+        const zoned = /([Zz]|[+-]\d\d:?\d\d)$/.test(text);
+        const read = at !== null && (zone === "UTC" || zoned || at < Date.UTC(2100, 0, 1));
+        return [index + 1, read ? at : null];
+      });
+      expect({
+        zone,
+        rows: rows.map((row) => row.map((v) => (v === null ? null : Number(v)))),
+      }).toEqual({
+        zone,
+        rows: expected,
+      });
+    }
   });
 });

@@ -675,6 +675,17 @@ holds its last nanosecond, and a click on a shown time selects every row
 in that millisecond. To keep the nanoseconds in a hand-written question,
 select them as a number (`CAST(time AS BIGINT)`) or as text.
 
+**Times from 2100 in a zone.** InfluxDB's zone data holds each zone's
+rules through 2099. A time from 2100-01-01 on is shown on UTC's clock
+only: in a question asked in another zone it, its bucket, and a move of
+it are empty, and a filter on such a bucket selects nothing. Every other
+time, back to the first InfluxDB stores (1677), reads in every zone as on
+the other engines.
+
+**Filters that leave no time.** InfluxDB refuses a question whose filters
+on `time` leave no time at all (from one day to an earlier one) rather
+than answer with no rows; Novi says to check the question's time filters.
+
 **Limits and stopping.** InfluxDB has no time limit for a statement:
 Novi stops one by closing its request, which InfluxDB notices and stops
 the work on, but it cannot say that it did. So a stopped question keeps
@@ -706,8 +717,9 @@ times with that zone's offset, and they are read as the instants they
 are. A tag inside a string or a regular expression (`=~ /…/`) is text.
 
 **Values and zones.** Every value travels apart from the statement, as a
-parameter. A time zone cannot be one in InfluxDB's SQL (`AT TIME ZONE`
-takes only a literal), so a zone's name is written into the statement,
+parameter. A time zone cannot be one in InfluxDB's SQL (it is named in
+the type `arrow_cast` converts to, which is a literal), so a zone's name
+is written into the statement,
 after it is checked to be one Node knows and to hold nothing but letters,
 digits, `/`, `_`, `+`, and `-`.
 

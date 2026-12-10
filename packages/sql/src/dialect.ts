@@ -370,11 +370,25 @@ export interface TimeDialect {
    */
   finerThanMilliseconds?: ((databaseType: string) => boolean) | undefined;
   /**
+   * An instant as the engine compares it with a column stored as instants
+   * of `databaseType`, where a bound instant (`ParamKind` `instant`) is of
+   * another type than the column and the engine would convert one to the
+   * other, wrongly past the narrower one's range and without an error
+   * (InfluxDB's nanosecond column beside its millisecond constants):
+   * `before` or `after` where the instant lies past every value the column
+   * can hold, so the comparison is decided without a constant. A bound
+   * instant where absent.
+   */
+  storedInstant?:
+    | ((at: number, databaseType: string | undefined) => Sql | "before" | "after")
+    | undefined;
+  /**
    * Where a conversion with a zone other than UTC holds only a range of
-   * instants (MySQL's and MariaDB's `CONVERT_TZ`), so a time outside it
-   * reads as missing wherever such a zone reads it. `surely` is a span
-   * every server of the engine converts (epoch milliseconds, both ends
-   * included); `from` (included) and `to` (not included) are the range as
+   * instants (MySQL's and MariaDB's `CONVERT_TZ`, InfluxDB's zone data),
+   * so a time outside it reads as missing wherever such a zone reads it.
+   * `surely` is a span every server of the engine converts (epoch
+   * milliseconds, both ends included; the first `-Infinity` where every
+   * instant before the second converts); `from` (included) and `to` (not included) are the range as
    * the server running the statement has it, instants written as the
    * engine compares them with a column stored as instants, and `readings`
    * the same range as readings of a zone's clock, for a column of
@@ -389,6 +403,13 @@ export interface TimeDialect {
   zoneRange?:
     | {
         surely: readonly [number, number];
+        /**
+         * Whether no server converts more than `surely`, so a condition all
+         * of whose instants lie outside it holds nowhere and is written as
+         * false, never as an empty range of the stored column (InfluxDB
+         * refuses a statement with one).
+         */
+        exact?: boolean | undefined;
         from: Sql;
         to: Sql;
         readings(zone: string): { from: Sql; to: Sql };

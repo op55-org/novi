@@ -350,7 +350,9 @@ const joined = (engine: EngineId, select: Sql, on: Sql) =>
  * as its instant does and two to show the moved one; SQLite calls two
  * functions Novi gives it;
  * MariaDB and MySQL convert from UTC alone, checking the offsets either
- * side of each reading, and compute each copy of a repeated part.
+ * side of each reading, and compute each copy of a repeated part; so does
+ * InfluxDB, whose text grows too with the check that a time is before
+ * 2100, where its zone data ends, written on each copy of a reading.
  * `docs/architecture.md`, "What the rules cost", has the numbers.
  */
 const MOVES: Record<number, Pick<Question, "aim" | "text" | "refusedOn" | "pairs" | "untimed">> = {
@@ -366,7 +368,7 @@ const MOVES: Record<number, Pick<Question, "aim" | "text" | "refusedOn" | "pairs
       mysql: 45,
       influxdb: 4,
     },
-    text: { mariadb: 130, mysql: 150, redshift: 50, influxdb: 45 },
+    text: { mariadb: 130, mysql: 150, redshift: 50, influxdb: 65 },
     pairs: MOVE_PAIRS,
     untimed: { redshift: "a run takes 45 s on the stand-in, whose planner copies each part" },
   },
@@ -382,7 +384,7 @@ const MOVES: Record<number, Pick<Question, "aim" | "text" | "refusedOn" | "pairs
       mysql: 110,
       influxdb: 9,
     },
-    text: { postgres: 35, mariadb: 300, mysql: 350, influxdb: 120 },
+    text: { postgres: 35, mariadb: 300, mysql: 350, influxdb: 180 },
     refusedOn: { redshift: /too deeply for Amazon Redshift/ },
     pairs: MOVE_PAIRS,
   },

@@ -124,6 +124,8 @@ function throughBuckets(condition: Condition, buckets: Buckets): Condition {
 }
 
 const FALSE = (): Sql => raw("(1 = 0)");
+/** A column that holds a value: what a comparison with a constant past its every value holds for. */
+const present = (column: Sql): Sql => sql`(${column} IS NOT NULL)`;
 
 /** The conversions and comparisons of times for one statement. */
 export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
@@ -152,7 +154,7 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
     if (straddles !== undefined) return straddles;
     straddles = [];
     const first = t.zoneRange?.surely[0];
-    if (first === undefined || report === "UTC") return straddles;
+    if (first === undefined || !Number.isFinite(first) || report === "UTC") return straddles;
     const seen = new Set<string>();
     for (const unit of ["hour", "day", "week", "month", "quarter", "year"] as const) {
       const at = startOf(first, unit, report, weekStart);
@@ -306,7 +308,11 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
     if (!t.ordered.has(stored.storage)) return undefined;
     switch (stored.storage) {
       case "instant":
-        if (databaseType !== undefined && t.finerThanMilliseconds?.(databaseType) === true) {
+        // In the column's own terms where the dialect has them (`compareStored`).
+        if (
+          t.storedInstant !== undefined ||
+          (databaseType !== undefined && t.finerThanMilliseconds?.(databaseType) === true)
+        ) {
           return undefined;
         }
         return databaseType !== undefined && t.instantAs?.(databaseType) === "local"
@@ -353,21 +359,29 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
     switch (stored.storage) {
       case "instant": {
         const local = databaseType !== undefined && t.instantAs?.(databaseType) === "local";
-        const bound = (instant: number) =>
-          local ? param(formatLocal(instant, "UTC"), "local") : param(instant, "instant");
+        // The column compared with an instant, in the column's own terms where the dialect
+        // has them (`TimeDialect.storedInstant`): decided outright past what it can hold.
+        const compare = (how: Comparison, instant: number): Sql => {
+          const own = local ? undefined : t.storedInstant?.(instant, databaseType);
+          if (own === "before") return how === ">" || how === ">=" ? present(column) : FALSE();
+          if (own === "after") return how === "<" || how === "<=" ? present(column) : FALSE();
+          const bound =
+            own ??
+            (local ? param(formatLocal(instant, "UTC"), "local") : param(instant, "instant"));
+          return sql`(${column} ${raw(how)} ${bound})`;
+        };
         if (databaseType !== undefined && t.finerThanMilliseconds?.(databaseType) === true) {
           // The millisecond `at` names, as the column's values are shown.
-          const next = bound(at + 1);
           switch (operator) {
             case "=":
-              return sql`(${column} >= ${bound(at)} AND ${column} < ${next})`;
+              return sql`(${compare(">=", at)} AND ${compare("<", at + 1)})`;
             case "<=":
-              return sql`(${column} < ${next})`;
+              return compare("<", at + 1);
             case ">":
-              return sql`(${column} >= ${next})`;
+              return compare(">=", at + 1);
           }
         }
-        return sql`(${column} ${op} ${bound(at)})`;
+        return compare(operator, at);
       }
       case "epoch-seconds": {
         const seconds = at / 1000;
@@ -529,14 +543,21 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
       return written;
     }
     const [first, last] = range.surely;
-    const inside =
+    // The condition's first and last instants, either open.
+    const lowest =
       condition.kind === "point"
-        ? condition.at >= first && condition.at <= last
-        : condition.from !== undefined &&
-          condition.to !== undefined &&
-          condition.from.at >= first &&
-          (condition.to.inclusive ? condition.to.at <= last : condition.to.at <= last + 1);
-    if (inside) return written;
+        ? condition.at
+        : condition.from === undefined
+          ? Number.NEGATIVE_INFINITY
+          : condition.from.at + (condition.from.inclusive ? 0 : 1);
+    const highest =
+      condition.kind === "point"
+        ? condition.at
+        : condition.to === undefined
+          ? Number.POSITIVE_INFINITY
+          : condition.to.at - (condition.to.inclusive ? 0 : 1);
+    if (lowest >= first && highest <= last) return written;
+    if (range.exact === true && (highest < first || lowest > last)) return FALSE();
     const bounds = storedBounds(value, range);
     const kept = bounds ?? sql`(${toReportLocal(value)} IS NOT NULL)`;
     return sql`(${written} AND ${kept})`;
