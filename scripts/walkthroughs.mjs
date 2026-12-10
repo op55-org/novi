@@ -112,7 +112,7 @@ const WALKTHROUGHS = [
     name: "admin-influxdb",
     script: "admin-influxdb.steps",
     sizes: "desktop",
-    serve: { cwd: WEB, script: "scripts/walkthroughs/influxdb-serve.mjs" },
+    serve: { cwd: ROOT, script: "scripts/influxdb-walkthrough-serve.mjs" },
   },
   {
     name: "admin-people",

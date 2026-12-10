@@ -1,18 +1,19 @@
 #!/usr/bin/env node
 // Serves a real InfluxDB 3 Core for the InfluxDB walkthrough
-// (admin-influxdb.steps), with a `sensors` database holding a `cpu` table:
-// started from the binary the tests use (scripts/influxdb-test-server.mjs,
-// which says where it is looked for), on a port of its own, its data in a
-// folder under `tmp/` that is removed when it stops.
+// (apps/web/scripts/walkthroughs/admin-influxdb.steps), with a `sensors`
+// database holding a `cpu` table: started from the binary the tests use
+// (influxdb-test-server.mjs, which says where it is looked for), on a port
+// of its own, its data in a folder under `tmp/` that is removed when it
+// stops.
 //
-//   node scripts/walkthroughs/influxdb-serve.mjs --base <url>
+//   node scripts/influxdb-walkthrough-serve.mjs --base <url>
 //
 // It prints the `export NAME=value` lines the steps read, then `ready`; it
 // stops the server by its process id when it is stopped itself. Without the
 // binary it prints `skip` and why, and the walkthrough is skipped, as the
 // tests are.
 
-import { setup, teardown } from "../../../../scripts/influxdb-test-server.mjs";
+import { setup, teardown } from "./influxdb-test-server.mjs";
 
 const provided = {};
 await setup({ provide: (key, value) => Object.assign(provided, { [key]: value }) });
