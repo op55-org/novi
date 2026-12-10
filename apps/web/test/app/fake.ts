@@ -1,4 +1,5 @@
 import {
+  type AccessToken,
   AUDIENCE_NAMES,
   authRoutes,
   type Collection,
@@ -10,10 +11,14 @@ import {
   type DataAudience,
   type Item,
   type Me,
+  meRoutes,
   nameSortKey,
   type Question,
   ROOT_COLLECTION_ID,
+  SIGN_IN_AGAIN,
   safeReturnPath,
+  type TokenPolicy,
+  tokenRoutes,
 } from "@novi/core";
 import { type Answer, type Call, messageOf, ok, partOf, refuse, Wire } from "../wire.ts";
 
@@ -27,8 +32,11 @@ import { type Answer, type Call, messageOf, ok, partOf, refuse, Wire } from "../
  * Sign-in through a provider starts only at one that is on, keeps where to
  * return only when it is a path of this site, and is limited per address;
  * while single sign-on is required, the password form is not offered and
- * password sign-in is refused. Every answer passes the real contracts (the
- * client checks each one).
+ * password sign-in is refused. Making a token asks for the person's
+ * password when they may sign in with one, and otherwise for a recent
+ * sign-in; signing out everywhere and changing a password revoke the
+ * person's tokens unless told not to. Every answer passes the real
+ * contracts (the client checks each one).
  */
 
 const NOW = "2026-12-05T10:00:00.000Z";
@@ -131,6 +139,17 @@ export class FakeBrowserNovi {
   startsLeft = Number.POSITIVE_INFINITY;
   /** How each person signs in, where it is not their password alone. */
   signInWays = new Map<string, Me["signIn"]>();
+  /** Every person's tokens for agents, oldest first, with whose each is. */
+  tokens: { ownerId: string; token: AccessToken }[] = [];
+  /** What the administrator chose for tokens. */
+  tokenPolicy: TokenPolicy = {
+    enabled: true,
+    results: "rows",
+    tokenDefaultDays: 30,
+    tokenMaxDays: 90,
+  };
+  /** Whether the browser's session began recently enough to vouch for its person. */
+  signedInRecently = true;
   readonly wire = new Wire((call) => this.answer(call));
   readonly fetch = this.wire.fetch;
 
@@ -158,6 +177,39 @@ export class FakeBrowserNovi {
     };
     this.people.set(id, person);
     return person;
+  }
+
+  /** Adds a token of `person`'s, live unless said otherwise. */
+  addToken(person: Person, name: string, options: { revoked?: boolean } = {}): AccessToken {
+    const token: AccessToken = {
+      id: newId(),
+      name,
+      scopes: ["content:read"],
+      dataSources: null,
+      collections: null,
+      createdAt: "2026-11-20T09:00:00.000Z",
+      expiresAt: "2099-01-01T00:00:00.000Z",
+      lastUsedAt: null,
+      lastClient: null,
+      revokedAt: options.revoked ? NOW : null,
+    };
+    this.tokens.push({ ownerId: person.id, token });
+    return token;
+  }
+
+  /** `person`'s tokens that still let an agent in. */
+  liveTokens(person: Person): AccessToken[] {
+    return this.tokens
+      .filter((each) => each.ownerId === person.id && each.token.revokedAt === null)
+      .map((each) => each.token);
+  }
+
+  private revokeTokens(person: Person): void {
+    for (const each of this.tokens) {
+      if (each.ownerId === person.id && each.token.revokedAt === null) {
+        each.token = { ...each.token, revokedAt: NOW };
+      }
+    }
   }
 
   /** Adds a collection inside another. */
@@ -524,6 +576,7 @@ export class FakeBrowserNovi {
     const start = this.starts.at(-1);
     if (!start) throw new Error("No sign-in through a provider was begun");
     this.signedIn = person.id;
+    this.signedInRecently = true;
     return start.returnTo;
   }
 
@@ -589,6 +642,7 @@ export class FakeBrowserNovi {
         return refuse(401, "invalid-credentials", "That email and password do not match.");
       }
       this.signedIn = person.id;
+      this.signedInRecently = true;
       return ok(this.me(person));
     }
     if (route === "POST /api/v1/auth/sign-out") {
@@ -617,6 +671,7 @@ export class FakeBrowserNovi {
       this.links.delete(String(body.token));
       person.password = String(body.password);
       this.signedIn = person.id;
+      this.signedInRecently = true;
       return ok(this.me(person));
     }
 
@@ -625,8 +680,50 @@ export class FakeBrowserNovi {
     const who = person.id;
 
     if (route === "POST /api/v1/auth/sign-out-everywhere") {
+      const parsed = authRoutes.signOutEverywhere.body?.safeParse(body);
+      if (!parsed?.success) return refuse(400, "invalid-request", "That request is not valid.");
+      if (parsed.data.revokeTokens) this.revokeTokens(person);
       this.signedIn = null;
       return ok({ ok: true });
+    }
+    if (route === "GET /api/v1/me/tokens") {
+      const own = this.tokens.filter((each) => each.ownerId === who).map((each) => each.token);
+      return ok({ policy: this.tokenPolicy, tokens: own.reverse() });
+    }
+    if (route === "POST /api/v1/me/tokens") {
+      const parsed = tokenRoutes.create.body?.safeParse(body);
+      if (!parsed?.success) return refuse(400, "invalid-request", "That request is not valid.");
+      if (!this.tokenPolicy.enabled) {
+        return refuse(403, "forbidden", "Agents are turned off here.");
+      }
+      // As the server does: the password from someone who may sign in with one, else a recent sign-in.
+      if (this.me(person).signIn.password) {
+        if (parsed.data.password === undefined) {
+          return refuse(400, "invalid-request", "Enter your password.", {
+            issues: [{ path: "body.password", message: "Enter your password." }],
+          });
+        }
+        if (parsed.data.password !== person.password) {
+          return refuse(403, "forbidden", "That password is not right.", { field: "password" });
+        }
+      } else if (!this.signedInRecently) {
+        return refuse(
+          403,
+          "forbidden",
+          "Sign in again to make a token: it needs a sign-in in the last ten minutes, to know it is you.",
+          { reason: SIGN_IN_AGAIN },
+        );
+      }
+      const token = this.addToken(person, parsed.data.name);
+      token.createdAt = NOW;
+      return ok({ token, secret: `novi_pat_${token.id}` });
+    }
+    const revoke = /^\/api\/v1\/me\/tokens\/([^/]+)\/revoke$/.exec(path);
+    if (method === "POST" && revoke) {
+      const own = this.tokens.find((each) => each.ownerId === who && each.token.id === revoke[1]);
+      if (!own) return refuse(404, "not-found", "There is no such token.");
+      own.token = { ...own.token, revokedAt: own.token.revokedAt ?? NOW };
+      return ok(own.token);
     }
     if (route === "GET /api/v1/me") return ok(this.me(person));
     if (route === "PATCH /api/v1/me") {
@@ -634,10 +731,13 @@ export class FakeBrowserNovi {
       return ok(this.me(person));
     }
     if (route === "PUT /api/v1/me/password") {
-      if (body.currentPassword !== person.password) {
+      const parsed = meRoutes.changePassword.body?.safeParse(body);
+      if (!parsed?.success) return refuse(400, "invalid-request", "That request is not valid.");
+      if (parsed.data.currentPassword !== person.password) {
         return refuse(403, "forbidden", "That is not your current password.");
       }
-      person.password = String(body.newPassword);
+      person.password = parsed.data.newPassword;
+      if (parsed.data.revokeTokens) this.revokeTokens(person);
       return ok(this.me(person));
     }
     if (route === "GET /api/v1/recents") {

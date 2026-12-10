@@ -1,0 +1,237 @@
+import {
+  authRoutes,
+  meRoutes,
+  RECENT_SIGN_IN_MS,
+  SIGN_IN_AGAIN,
+  signInSettingsRoutes,
+  tokenRoutes,
+} from "@novi/core";
+import { and, eq } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { accessTokens, auditEvents, sessions } from "../src/db/schema.ts";
+import { MAX_SESSIONS_PER_PERSON } from "../src/identity/sessions.ts";
+import { initializeMessage, makeToken, rawMcp, turnOnAgents } from "./support/agents.ts";
+import { freshDatabase, hasPostgres, ON_REAL_SESSIONS } from "./support/postgres.ts";
+import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
+import { clientOf, person, ssoWorld } from "./support/sso.ts";
+
+/**
+ * A person's own account against someone holding one of their sessions:
+ * making a token, which outlasts the session, asks who is asking; signing
+ * out everywhere and changing the password end the person's tokens too,
+ * unless they say not to; and the sessions one person holds are bounded.
+ */
+
+/** Whether a token acts at the agents' endpoint now: 200, or 401 when it may not. */
+async function acts(server: Pick<TestServer, "app">, secret: string): Promise<boolean> {
+  const response = await rawMcp(server, {
+    body: initializeMessage(),
+    headers: { authorization: `Bearer ${secret}` },
+  });
+  if (response.status !== 200 && response.status !== 401) {
+    throw new Error(`The endpoint answered ${response.status}.`);
+  }
+  return response.status === 200;
+}
+
+let server: TestServer;
+let admin: TestClient;
+
+beforeAll(async () => {
+  server = await createTestServer();
+  admin = await server.setupAdmin();
+  await turnOnAgents(admin);
+});
+
+afterAll(async () => {
+  await server?.stop();
+});
+
+let people = 0;
+async function someone(): Promise<{ client: TestClient; id: string; email: string }> {
+  people += 1;
+  const email = `person-${people}@example.com`;
+  const client = await server.addUser(admin, { email, name: `Person ${people}` });
+  return { client, id: (await client.me()).user.id, email };
+}
+
+describe("making a token", () => {
+  it("asks someone with a password for it again, and counts a wrong one with changing it", async () => {
+    const { client } = await someone();
+    const make = (password?: string) =>
+      client.call(tokenRoutes.create, {
+        body: { name: "Laptop", scopes: [], ...(password === undefined ? {} : { password }) },
+      });
+    const missing = await make();
+    expect(missing.status).toBe(400);
+    expect(JSON.stringify(missing.body)).toContain('"path":"body.password"');
+    expect((await make("a good password")).status).toBe(200);
+
+    const wrong = await make("a guess");
+    expect(wrong.status).toBe(403);
+    expect(wrong.body).toMatchObject({ error: { details: { field: "password" } } });
+    for (let i = 0; i < 9; i++) expect((await make(`guess ${i}`)).status).toBe(403);
+    // One limit for both: a session someone took guesses no more through changing it.
+    const change = await client.call(meRoutes.changePassword, {
+      body: { currentPassword: "another guess", newPassword: "a newer good password" },
+    });
+    expect(change.status).toBe(429);
+    expect((await make("a good password")).status).toBe(429);
+  });
+
+  it("asks someone who signs in only through a provider for a sign-in in the last ten minutes", async () => {
+    const world = await ssoWorld({ admission: { newPeople: "anyone" } });
+    try {
+      await turnOnAgents(world.admin);
+      const atAcme = person("cy-1", { email: "cy@example.com", email_verified: true });
+      const cy = await world.signIn(atAcme);
+      await makeToken(clientOf(world.server, cy.browser), []);
+      world.server.clock.advance(RECENT_SIGN_IN_MS + 1000);
+      const refused = await clientOf(world.server, cy.browser).call(tokenRoutes.create, {
+        body: { name: "Later", scopes: [] },
+      });
+      expect(refused.status).toBe(403);
+      expect(refused.body).toMatchObject({ error: { details: { reason: SIGN_IN_AGAIN } } });
+      // A password is not what it asks of someone who has none.
+      const guessed = await clientOf(world.server, cy.browser).call(tokenRoutes.create, {
+        body: { name: "Later", scopes: [], password: "anything" },
+      });
+      expect(guessed.status).toBe(403);
+      expect((await world.signIn(atAcme, { browser: cy.browser })).failed).toBeNull();
+      await makeToken(clientOf(world.server, cy.browser), []);
+    } finally {
+      await world.stop();
+    }
+  });
+
+  it("asks for a recent sign-in, not the password, while single sign-on is required", async () => {
+    const world = await ssoWorld({
+      admission: { newPeople: "none", domains: ["example.com"], existingAccounts: true },
+    });
+    try {
+      await turnOnAgents(world.admin);
+      const ada = await world.signIn(
+        person("ada-1", { email: "admin@example.com", email_verified: true }),
+      );
+      expect(ada.failed).toBeNull();
+      const settings = await ada.browser.ok(signInSettingsRoutes.get, {});
+      await ada.browser.ok(signInSettingsRoutes.update, {
+        body: { revision: settings.revision, required: true },
+      });
+      const through = clientOf(world.server, ada.browser);
+      await through.ok(tokenRoutes.create, { body: { name: "Now", scopes: [] } });
+      world.server.clock.advance(RECENT_SIGN_IN_MS + 1000);
+      const refused = await through.call(tokenRoutes.create, {
+        body: { name: "Later", scopes: [], password: "correct horse" },
+      });
+      expect(refused.status).toBe(403);
+      expect(refused.body).toMatchObject({ error: { details: { reason: SIGN_IN_AGAIN } } });
+    } finally {
+      await world.stop();
+    }
+  });
+});
+
+describe("a person's own answer to a session someone took", () => {
+  it("signing out everywhere revokes their tokens, unless they say not to", async () => {
+    const { client, id, email } = await someone();
+    const first = await makeToken(client, []);
+    const second = await makeToken(client, ["data:read"]);
+    // Sent as it always was, with no body: their tokens go too.
+    await client.ok(authRoutes.signOutEverywhere, {});
+    expect([await acts(server, first.secret), await acts(server, second.secret)]).toEqual([
+      false,
+      false,
+    ]);
+    const rows = await server.services.db
+      .select({ revokedBy: accessTokens.revokedBy })
+      .from(accessTokens)
+      .where(eq(accessTokens.userId, id));
+    expect(rows).toEqual([{ revokedBy: id }, { revokedBy: id }]);
+    const [event] = await server.services.db
+      .select({ details: auditEvents.details })
+      .from(auditEvents)
+      .where(and(eq(auditEvents.action, "user.sign-out-everywhere"), eq(auditEvents.entityId, id)));
+    expect(event?.details).toEqual({ tokensRevoked: 2 });
+
+    await client.ok(authRoutes.signIn, { body: { email, password: "a good password" } });
+    const kept = await makeToken(client, []);
+    await client.ok(authRoutes.signOutEverywhere, { body: { revokeTokens: false } });
+    expect(await acts(server, kept.secret)).toBe(true);
+  });
+
+  it("changing their password revokes their tokens, unless they say not to", async () => {
+    const { client } = await someone();
+    const gone = await makeToken(client, []);
+    await client.ok(meRoutes.changePassword, {
+      body: { currentPassword: "a good password", newPassword: "a second good password" },
+    });
+    expect(await acts(server, gone.secret)).toBe(false);
+    const kept = await makeToken(client, []);
+    await client.ok(meRoutes.changePassword, {
+      body: {
+        currentPassword: "a second good password",
+        newPassword: "a third good password",
+        revokeTokens: false,
+      },
+    });
+    expect(await acts(server, kept.secret)).toBe(true);
+  });
+});
+
+describe("the sessions one person holds", () => {
+  it(`are at most ${MAX_SESSIONS_PER_PERSON}: a sign-in past them ends the oldest`, async () => {
+    const { client: oldest, id, email } = await someone();
+    const other = await someone();
+    const signedIn: TestClient[] = [];
+    for (let i = 0; i < MAX_SESSIONS_PER_PERSON; i++) {
+      server.clock.advance(1000);
+      const client = server.client();
+      await client.ok(authRoutes.signIn, { body: { email, password: "a good password" } });
+      signedIn.push(client);
+    }
+    expect((await oldest.call(meRoutes.get, {})).status).toBe(401);
+    for (const client of [signedIn[0], signedIn.at(-1)]) await client?.ok(meRoutes.get, {});
+    const held = await server.services.db
+      .select({ id: sessions.id })
+      .from(sessions)
+      .where(eq(sessions.userId, id));
+    expect(held).toHaveLength(MAX_SESSIONS_PER_PERSON);
+    // Another person's are their own.
+    await other.client.ok(meRoutes.get, {});
+  }, 120_000);
+});
+
+describe.skipIf(!hasPostgres)(ON_REAL_SESSIONS, () => {
+  it(`hold one person to ${MAX_SESSIONS_PER_PERSON} sessions when they sign in on two servers at once`, async () => {
+    const database = await freshDatabase();
+    try {
+      const a = await createTestServer({ database: await database.open({ poolSize: 6 }) });
+      const b = await createTestServer({ database: await database.open({ poolSize: 6 }) });
+      try {
+        const first = await a.setupAdmin();
+        const { user } = await first.me();
+        // Ten at a time, five on each server: the server hashes only so many passwords at once.
+        for (let batch = 0; batch < 13; batch++) {
+          await Promise.all(
+            Array.from({ length: 10 }, (_, i) =>
+              (i % 2 === 0 ? a : b).client().ok(authRoutes.signIn, {
+                body: { email: "admin@example.com", password: "correct horse" },
+              }),
+            ),
+          );
+        }
+        const held = await a.services.db
+          .select({ id: sessions.id })
+          .from(sessions)
+          .where(eq(sessions.userId, user.id));
+        expect(held).toHaveLength(MAX_SESSIONS_PER_PERSON);
+      } finally {
+        await a.stop();
+        await b.stop();
+      }
+    } finally {
+      await database.drop();
+    }
+  }, 300_000);
+});

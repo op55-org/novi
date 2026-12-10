@@ -184,8 +184,11 @@ export const authRoutes = {
     method: "POST",
     path: "/api/v1/auth/sign-out-everywhere",
     access: "user",
+    // Sent with no body, it revokes the person's tokens too.
+    body: z.strictObject({ revokeTokens: z.boolean().default(true) }).prefault({}),
     response: okSchema,
-    summary: "Ends every session of the signed-in person, this one included.",
+    summary:
+      "Ends every session of the signed-in person, this one included, and revokes their tokens for agents unless `revokeTokens` is false.",
   }),
   inspectLink: defineRoute({
     method: "POST",
@@ -229,9 +232,11 @@ export const meRoutes = {
     body: z.strictObject({
       currentPassword: z.string().min(1).max(256),
       newPassword: newPasswordSchema,
+      /** Whether their tokens for agents are revoked too; they are unless this is false. */
+      revokeTokens: z.boolean().default(true),
     }),
     response: meSchema,
     summary:
-      "Changes the signed-in person's password, ends all their sessions, and starts a new one here.",
+      "Changes the signed-in person's password, ends all their sessions, starts a new one here, and revokes their tokens for agents unless `revokeTokens` is false.",
   }),
 };

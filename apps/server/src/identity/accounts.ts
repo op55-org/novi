@@ -29,6 +29,7 @@ import { transaction } from "../db/transactions.ts";
 import { audit } from "../services/audit.ts";
 import { readSignInRequired, writeInstanceSettings } from "../services/settings.ts";
 import type { RequestInfo, Services } from "../services.ts";
+import { revokePersonTokens } from "./access-tokens.ts";
 import { administratorsWhoCanSignIn } from "./administrators.ts";
 import { consumeLink, findPersonLink, isLiveLink, issueLink, revokePersonLinks } from "./links.ts";
 import { ADMIN_LOCK } from "./people.ts";
@@ -37,7 +38,7 @@ import {
   type Attempt,
   addressKey,
   firstInWindow,
-  PASSWORD_CHANGE_PER_ACCOUNT,
+  PASSWORD_CHECK_PER_ACCOUNT,
   type RateLimit,
   SETUP_PER_ADDRESS,
   SIGN_IN_PER_ACCOUNT,
@@ -411,7 +412,7 @@ export async function completePersonLink(
 export async function changePassword(
   services: Services,
   subject: UserSubject,
-  input: { currentPassword: string; newPassword: string },
+  input: { currentPassword: string; newPassword: string; revokeTokens: boolean },
   request: RequestInfo,
 ): Promise<SignedIn> {
   const [user] = await services.db
@@ -426,7 +427,7 @@ export async function changePassword(
   }
   if (await readSignInRequired(services.db)) throw ssoRequired();
   // Counted before the slow check, as sign-in is; a change that goes through gives it back.
-  const attempt = await takeAttempt(services, PASSWORD_CHANGE_PER_ACCOUNT, subject.userId);
+  const attempt = await takeAttempt(services, PASSWORD_CHECK_PER_ACCOUNT, subject.userId);
   const check = await services.passwords.verify(input.currentPassword, user.passwordHash);
   if (!check.ok) {
     throw new NoviError("forbidden", "Your current password is not right.", {
@@ -452,6 +453,10 @@ export async function changePassword(
     }
     await revokePersonLinks(tx, subject.userId);
     await endUserSessions(tx, subject.userId);
+    // As signing out everywhere does: what a taken session could have made ends too, unless they say not to.
+    const tokensRevoked = input.revokeTokens
+      ? await revokePersonTokens(tx, subject.userId, subject.userId, services.clock.now())
+      : 0;
     const started = await createSession(services, tx, subject.userId, passwordProvider.id, request);
     await audit(
       services,
@@ -461,6 +466,7 @@ export async function changePassword(
         action: "user.change-password",
         entityType: "user",
         entityId: subject.userId,
+        details: { tokensRevoked },
       },
     );
     return { userId: subject.userId, ...started };

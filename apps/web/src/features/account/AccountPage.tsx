@@ -1,9 +1,9 @@
 import "./account.css";
-import { isNoviError, type Me, meRoutes } from "@novi/core";
+import { isNoviError, type Me, meRoutes, tokenRoutes } from "@novi/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { LogOut } from "lucide-react";
 import { type FormEvent, useState } from "react";
-import { call, useMe } from "../../api/index.ts";
+import { apiKey, call, useMe } from "../../api/index.ts";
 import { useSubmit } from "../../app/saving.tsx";
 import { Page } from "../../app/shell/Page.tsx";
 import { themeOptions } from "../../app/shell/UserMenu.tsx";
@@ -24,13 +24,16 @@ import {
   useToast,
 } from "../../ui/index.ts";
 import { rememberMe, useSignOut } from "../auth/session.ts";
-import { Tokens } from "./Tokens.tsx";
+import { RevokeTokensChoice, Tokens, useLiveTokens } from "./Tokens.tsx";
 
 /**
  * The signed-in person's own settings: who they are, how they sign in, and
  * their name; their password, where they have one of their own; the theme;
  * their sessions; and their tokens for agents. Each group is told apart by the
- * space around it; its labels and buttons say what it is.
+ * space around it; its labels and buttons say what it is. Changing the
+ * password and signing out everywhere each offer, checked at first, to
+ * revoke the person's tokens too: what a session someone took made goes
+ * with it.
  */
 export function AccountPage() {
   const me = useMe();
@@ -174,8 +177,10 @@ function PasswordForm() {
   const queryClient = useQueryClient();
   const toast = useToast();
   const change = useSubmit();
+  const liveTokens = useLiveTokens();
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
+  const [revokeTokens, setRevokeTokens] = useState(true);
   const [tried, setTried] = useState(false);
 
   const wrongCurrent = isNoviError(change.error) && change.error.code === "forbidden";
@@ -192,29 +197,36 @@ function PasswordForm() {
   const nextError =
     tried && next.length < 8 ? t("A password needs at least 8 characters.") : server.newPassword;
 
-  const changed = () =>
+  const changed = (revoked: boolean) => {
+    if (revoked) void queryClient.invalidateQueries({ queryKey: apiKey(tokenRoutes.list) });
     toast({
       tone: "success",
       title: t("Password changed"),
-      description: t("You were signed out everywhere else."),
+      description: revoked
+        ? t("You were signed out everywhere else, and your tokens were revoked.")
+        : t("You were signed out everywhere else."),
     });
+  };
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setTried(true);
     if (current === "" || next.length < 8) return;
-    const body = { currentPassword: current, newPassword: next };
+    const body = { currentPassword: current, newPassword: next, revokeTokens };
+    // What the toast says is what was sent: the person had tokens and chose to revoke them.
+    const revoking = revokeTokens && liveTokens !== 0;
     void change.run(() => call(meRoutes.changePassword, { body }), {
       done: (updated) => {
         rememberMe(queryClient, updated);
         setCurrent("");
         setNext("");
+        setRevokeTokens(true);
         setTried(false);
-        changed();
+        changed(revoking);
       },
       doneAfterLeaving: (updated) => {
         rememberMe(queryClient, updated);
-        changed();
+        changed(revoking);
       },
     });
   };
@@ -236,6 +248,11 @@ function PasswordForm() {
           onChange={(event) => setNext(event.target.value)}
         />
       </Field>
+      <RevokeTokensChoice
+        count={liveTokens}
+        checked={revokeTokens}
+        onCheckedChange={setRevokeTokens}
+      />
       <DialogError error={change.error && !currentError && !nextError ? change.error : null} />
       <div className="account__form-actions">
         <Button type="submit" loading={change.busy}>
@@ -264,7 +281,9 @@ function Sessions() {
   const me = useMe();
   const signOut = useSignOut();
   const toast = useToast();
+  const liveTokens = useLiveTokens();
   const [confirming, setConfirming] = useState(false);
+  const [revokeTokens, setRevokeTokens] = useState(true);
   const [busy, setBusy] = useState(false);
   return (
     <>
@@ -286,7 +305,14 @@ function Sessions() {
         >
           {t("Sign out")}
         </Button>
-        <Button onClick={() => setConfirming(true)}>{t("Sign out everywhere")}</Button>
+        <Button
+          onClick={() => {
+            setRevokeTokens(true);
+            setConfirming(true);
+          }}
+        >
+          {t("Sign out everywhere")}
+        </Button>
       </div>
       <ConfirmDialog
         open={confirming}
@@ -303,8 +329,14 @@ function Sessions() {
               )
         }
         confirmLabel={t("Sign out everywhere")}
-        onConfirm={() => signOut({ everywhere: true })}
-      />
+        onConfirm={() => signOut({ everywhere: true, revokeTokens })}
+      >
+        <RevokeTokensChoice
+          count={liveTokens}
+          checked={revokeTokens}
+          onCheckedChange={setRevokeTokens}
+        />
+      </ConfirmDialog>
     </>
   );
 }

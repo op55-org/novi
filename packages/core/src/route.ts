@@ -83,7 +83,12 @@ export type RouteInput<R extends RouteContract> = (Given<R["params"]> extends tr
   ? { params: InputOf<R["params"]> }
   : { params?: undefined }) &
   (Given<R["query"]> extends true ? { query?: InputOf<R["query"]> } : { query?: undefined }) &
-  (Given<R["body"]> extends true ? { body: InputOf<R["body"]> } : { body?: undefined });
+  (Given<R["body"]> extends true
+    ? // A body its contract takes as absent (one with defaults throughout) may be left out.
+      undefined extends InputOf<R["body"]>
+      ? { body?: InputOf<R["body"]> }
+      : { body: InputOf<R["body"]> }
+    : { body?: undefined });
 
 /** What a handler receives: the same, validated. */
 export interface RouteRequest<R extends RouteContract> {

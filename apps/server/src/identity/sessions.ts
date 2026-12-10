@@ -1,5 +1,5 @@
 import { newId } from "@novi/core";
-import { and, eq, lt, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, lt, ne, notInArray, or, sql } from "drizzle-orm";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { sessions, users } from "../db/schema.ts";
@@ -16,6 +16,15 @@ import type { RequestInfo, Services } from "../services.ts";
 /** `last_seen_at` is written at most this often, so reads do not each write. */
 const TOUCH_INTERVAL_MS = 60_000;
 
+/**
+ * The most sessions one person holds at once; a sign-in past it ends their
+ * oldest. Sessions idle out after a week by default, so someone signing in
+ * four times a day on three devices, never signing out (private windows,
+ * cleared cookies), holds at most 84. It bounds what signing in without
+ * end can store.
+ */
+export const MAX_SESSIONS_PER_PERSON = 100;
+
 export interface SessionInfo {
   id: string;
   userId: string;
@@ -26,6 +35,12 @@ export interface SessionInfo {
  * Starts a session and returns its token, which only the cookie holds. It
  * ends at the absolute lifetime, or at `lifetimeMs` when that is shorter
  * (a provider's own, after which the person signs in through it again).
+ * When it would pass `MAX_SESSIONS_PER_PERSON`, the person's oldest
+ * session ends. `executor` must be a transaction: the person's row is
+ * locked before the oldest are counted (every sign-in locks it to check
+ * the person, and writing their last sign-in here locks it too), so two
+ * sign-ins of one person at once, on any servers, take turns and the
+ * ceiling holds.
  */
 export async function createSession(
   services: Pick<Services, "clock" | "config">,
@@ -40,6 +55,7 @@ export async function createSession(
   const lifetime = Math.min(services.config.sessions.absoluteMs, lifetimeMs ?? Infinity);
   const expiresAt = new Date(now.getTime() + lifetime);
   const id = newId(now.getTime());
+  await executor.update(users).set({ lastSignInAt: now }).where(eq(users.id, userId));
   await executor.insert(sessions).values({
     id,
     tokenHash: hashToken(token),
@@ -51,8 +67,38 @@ export async function createSession(
     ipAddress: request?.ipAddress ?? null,
     userAgent: request?.userAgent?.slice(0, 500) ?? null,
   });
-  await executor.update(users).set({ lastSignInAt: now }).where(eq(users.id, userId));
+  await executor
+    .delete(sessions)
+    .where(
+      and(
+        eq(sessions.userId, userId),
+        notInArray(
+          sessions.id,
+          executor
+            .select({ id: sessions.id })
+            .from(sessions)
+            .where(eq(sessions.userId, userId))
+            .orderBy(desc(sessions.createdAt), desc(sessions.id))
+            .limit(MAX_SESSIONS_PER_PERSON),
+        ),
+      ),
+    );
   return { token, session: { id, userId, expiresAt } };
+}
+
+/** Whether a session began within the last `ms`: a sign-in recent enough to vouch for its person. */
+export async function sessionBeganWithin(
+  services: Pick<Services, "clock">,
+  executor: Executor,
+  sessionId: string,
+  ms: number,
+): Promise<boolean> {
+  const since = new Date(services.clock.now().getTime() - ms);
+  const [row] = await executor
+    .select({ id: sessions.id })
+    .from(sessions)
+    .where(and(eq(sessions.id, sessionId), gt(sessions.createdAt, since)));
+  return row !== undefined;
 }
 
 /**

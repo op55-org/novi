@@ -234,18 +234,21 @@ sampled yet is sampled after the next sync, if sampling is on.
 
 - Your name is shown on what you make and change.
 - A password needs at least 8 characters; its length is what makes it
-  strong. Changing it signs you out everywhere else.
+  strong. Changing it signs you out everywhere else, and revokes your
+  tokens unless you uncheck it.
 - The theme applies to this browser. *Same as system* follows the
   computer's light or dark setting.
 - *Sign out everywhere* ends your sessions on every device and browser,
-  this one included. Do it after signing in on a computer that is not
-  yours.
+  this one included, and revokes your tokens unless you uncheck it. Do it
+  after signing in on a computer that is not yours.
 - **Tokens** let an agent (an assistant in a chat app or an editor, a
   script) use Novi as you, through the Model Context Protocol. It can do
   nothing you cannot, and only what you allow: reading is every token's;
   running queries, writing SQL, saving drafts, and publishing drafts are
   chosen. Under Advanced options it can be kept to one data source or one
-  collection, and given a shorter life.
+  collection, and given a shorter life. Making one asks for your password,
+  or, if you sign in through your organization, for a sign-in in the last
+  ten minutes.
 - What an agent reads with a token leaves Novi: it goes to the agent and
   to whatever model it uses, and Novi cannot take it back.
 - A token is shown once. Keep it as you would a password; if it is lost or

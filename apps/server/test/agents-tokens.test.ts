@@ -95,7 +95,7 @@ describe("the settings", () => {
 describe("a person's tokens", () => {
   it("are shown once and kept as a hash", async () => {
     const made = await ann.ok(tokenRoutes.create, {
-      body: { name: "Laptop", scopes: ["data:read"] },
+      body: { name: "Laptop", scopes: ["data:read"], password: "a good password" },
     });
     expect(made.secret).toMatch(personalTokenPattern);
     expect(made.token).toMatchObject({
@@ -120,12 +120,12 @@ describe("a person's tokens", () => {
   it("refuse a scope without what it needs, and a lifetime past the longest", async () => {
     await ann.fails(
       tokenRoutes.create,
-      { body: { name: "Publisher", scopes: ["content:publish"] } },
+      { body: { name: "Publisher", scopes: ["content:publish"], password: "a good password" } },
       "invalid-request",
     );
     await ann.fails(
       tokenRoutes.create,
-      { body: { name: "Forever", scopes: [], expiresInDays: 91 } },
+      { body: { name: "Forever", scopes: [], expiresInDays: 91, password: "a good password" } },
       "invalid-request",
     );
   });
@@ -144,12 +144,19 @@ describe("a person's tokens", () => {
 
   it(`are at most ${MAX_TOKENS_PER_PERSON} at once`, async () => {
     const carl = await server.addUser(admin, { email: "carl@example.com", name: "Carl" });
+    const make = (index: number) =>
+      carl.call(tokenRoutes.create, {
+        body: { name: `Token ${index}`, scopes: [], password: "a good password" },
+      });
+    // Making one asks for the password, checked at most ten at a time for one person: the
+    // first are made in turns, and the last ten at once, across the ceiling.
+    for (let index = 0; index < MAX_TOKENS_PER_PERSON - 5; index++) {
+      expect((await make(index)).status).toBe(200);
+    }
     const made = await Promise.all(
-      Array.from({ length: MAX_TOKENS_PER_PERSON + 5 }, (_, index) =>
-        carl.call(tokenRoutes.create, { body: { name: `Token ${index}`, scopes: [] } }),
-      ),
+      Array.from({ length: 10 }, (_, index) => make(MAX_TOKENS_PER_PERSON - 5 + index)),
     );
-    expect(made.filter((result) => result.status === 200)).toHaveLength(MAX_TOKENS_PER_PERSON);
+    expect(made.filter((result) => result.status === 200)).toHaveLength(5);
     expect(made.filter((result) => result.status === 409)).toHaveLength(5);
   });
 
@@ -158,7 +165,7 @@ describe("a person's tokens", () => {
     // Made and revoked in a loop: never more than one at once, so the limit at once never refuses.
     for (let index = 0; index < TOKENS_MADE_PER_PERSON.max; index++) {
       const made = await dora.ok(tokenRoutes.create, {
-        body: { name: `Loop ${index}`, scopes: [] },
+        body: { name: `Loop ${index}`, scopes: [], password: "a good password" },
       });
       await dora.ok(tokenRoutes.revoke, { params: { id: made.token.id } });
     }
@@ -167,7 +174,9 @@ describe("a person's tokens", () => {
       events: (await server.services.db.select().from(auditEvents)).length,
     });
     const before = await rows();
-    const refused = await dora.call(tokenRoutes.create, { body: { name: "One more", scopes: [] } });
+    const refused = await dora.call(tokenRoutes.create, {
+      body: { name: "One more", scopes: [], password: "a good password" },
+    });
     expect(refused.status).toBe(429);
     expect(JSON.stringify(refused.body)).toMatch(/made 100 tokens today/);
     // Refused on a read: nothing is written for it.

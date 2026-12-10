@@ -1305,8 +1305,11 @@ last used, and revokes any of them.
 | Publish its drafts | `content:publish`, with the one before: into your own collection, or into the collection the token is limited to |
 
 Under **Advanced options**: one data source, one collection (and what it
-holds), and how long it lasts. The token is shown once, with the server's
-address; copy it then. **Revoke** ends it at the agent's next request.
+holds), and how long it lasts. Making it asks for the person's password;
+someone who signs in only through a provider must have signed in within
+the last 10 minutes, and is sent through the provider and back if not. The
+token is shown once, with the server's address; copy it then. **Revoke**
+ends it at the agent's next request.
 
 ### When a token stops
 
@@ -1318,7 +1321,8 @@ sign in at all.
 | Deactivated | Revoked, and stay so if they are reactivated. |
 | No way left to sign in: no password, and no identity at a provider that is on (turned off, deleted, or **Disconnect**) | Refused while that lasts. |
 | An administrator ends their sessions: **Sign out everywhere** on their page, **Disconnect from** a provider, or turning off or deleting the provider a session began through | Refused until they sign in again. |
-| They sign out everywhere themselves, or change or reset their password | Go on: revoke them on their account page. |
+| They sign out everywhere themselves, or change their password | Revoked, unless they uncheck **Revoke your tokens for agents too**. |
+| Their password is reset by a link | Go on: revoke them on their account page. |
 | Single sign-on becomes required | Go on, even for someone whose only way in was a password. To stop those, revoke them under **Admin → Agents**. |
 
 ### Connecting a client

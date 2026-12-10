@@ -56,9 +56,13 @@ export const SIGN_IN_PER_ADDRESS: RateLimit = {
   windowMs: WINDOW_MS,
 };
 
-/** Wrong current passwords given to change a password, per account: 10 in 15 minutes. */
-export const PASSWORD_CHANGE_PER_ACCOUNT: RateLimit = {
-  name: "password-change-account",
+/**
+ * Wrong passwords a signed-in person gives again (to change it, or to make
+ * a token), per account: 10 in 15 minutes. One limit for both, so a taken
+ * session cannot guess at the password through either.
+ */
+export const PASSWORD_CHECK_PER_ACCOUNT: RateLimit = {
+  name: "password-check-account",
   max: 10,
   windowMs: WINDOW_MS,
 };

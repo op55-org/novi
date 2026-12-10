@@ -208,6 +208,10 @@ const draftRoute = createRoute({
 const accountRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "account",
+  validateSearch: (search: { token?: string } & SearchSchemaInput) => ({
+    // Back from signing in again to make a token: the New token dialog opens.
+    token: search.token === "new" ? ("new" as const) : undefined,
+  }),
   component: AccountPage,
 });
 

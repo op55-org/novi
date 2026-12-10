@@ -3,7 +3,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { auditEvents, rateLimits, users } from "../src/db/schema.ts";
 import { ensureSetupLink } from "../src/identity/accounts.ts";
-import { PASSWORD_CHANGE_PER_ACCOUNT } from "../src/identity/rate-limit.ts";
+import { PASSWORD_CHECK_PER_ACCOUNT } from "../src/identity/rate-limit.ts";
 import { countSessions } from "../src/identity/sessions.ts";
 import { createPasswordHasher, type PasswordHasher } from "../src/platform/passwords.ts";
 import { hashToken } from "../src/platform/tokens.ts";
@@ -254,7 +254,7 @@ describe("sign-in limits", () => {
     const [counted] = await server.services.db
       .select({ count: rateLimits.count })
       .from(rateLimits)
-      .where(eq(rateLimits.key, `${PASSWORD_CHANGE_PER_ACCOUNT.name}:${hashToken(id)}`));
+      .where(eq(rateLimits.key, `${PASSWORD_CHECK_PER_ACCOUNT.name}:${hashToken(id)}`));
     expect(counted?.count).toBe(10);
   });
 });

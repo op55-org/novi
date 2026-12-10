@@ -2794,6 +2794,12 @@ too, for scheduled reports.
   person's session at their provider. A session records how it began:
   `password` (a password or a one-time link), or the id of the provider it
   came through.
+  - A person holds at most 100 sessions (`MAX_SESSIONS_PER_PERSON`); a
+    sign-in past them ends their oldest, and says so nowhere. Signing in
+    four times a day on three devices, never signing out, holds at most 84
+    within the idle lifetime. The count is taken under the lock on the
+    person's row that every sign-in holds, so sign-ins at once on several
+    servers cannot pass it together.
   - A session begun through a provider also ends at the provider's own
     lifetime ("Sign in again after", a week by default), when the provider
     is turned off or deleted, and when the person is disconnected from it.
@@ -2992,7 +2998,7 @@ block one subscriber is given.
 | Password sign-in, one account from one address | 10 failures | Before the password is hashed; a success gives its attempt back. |
 | Password sign-in, one account from anywhere | 100 failures | As above. Its tripping is audited (`user.sign-in-limited`, with the address) once per window. |
 | Password sign-in, one address | 50 failures | As above. |
-| Changing a password, one account | 10 wrong current passwords | Before the check; a change that goes through gives it back. |
+| Checking a person's own password, one account (changing it; making a token) | 10 wrong passwords | Before the check; a right one gives it back. |
 | Sign-ins through a provider begun, one address | 200 that did not end in a sign-in | At the start; given back when the callback signs someone in. |
 | Callbacks from a provider, one address | 50 that did not sign anyone in | Only once the binding cookie matched a live attempt: a page elsewhere can make its visitors' browsers send callbacks, and none of them is counted. |
 | Setup, one address | 20 | Before the link is checked. |
@@ -3460,7 +3466,8 @@ logged by its kind alone.
 | Belongs to | A person and a client: personal tokens to the one built-in `personal` client, so tokens a registered client is issued later fit the same rows. |
 | Lifetime | 30 days unless the person chooses (at most the administrator's longest, 90 by default). |
 | At most | 50 live tokens per person, counted under a lock on the person; and 100 made by a person a day (`rate_limits`), revoked ones counted, so making and revoking in a loop cannot grow the rows of tokens (kept 30 days once revoked) and their audit events without bound. |
-| Ends | Revoked by its person or an administrator, at once on every server; expired; or revoked with its person's deactivation, for good. Revoked and expired tokens are deleted 30 days later. |
+| Made | Only once the person shows it is them, since a token outlasts the session it is made in: their password again when they may sign in with one (a password, and single sign-on not required), counted with changing it; otherwise a session begun in the last 10 minutes (`RECENT_SIGN_IN_MS`), and the page sends them through their provider and back. |
+| Ends | Revoked by its person or an administrator, at once on every server; expired; revoked with its person's deactivation, for good; or revoked when the person signs out everywhere or changes their password, unless they uncheck it (`revokeTokens`; the API's default is to revoke). Revoked and expired tokens are deleted 30 days later. |
 | Acts | Only while its person could sign in at all (active, with a password or an identity at a provider that is on; whether single sign-on is required is not asked), and, once an administrator ended their sessions (`users.sessions_ended_at`: **Sign out everywhere** on their page, **Disconnect**, turning off or deleting the provider a session began through), only after they signed in since. Decided where a token becomes a subject, on every request. |
 
 ## Security

@@ -154,6 +154,8 @@ export interface ConfirmDialogProps {
   onConfirm: () => Promise<unknown> | undefined;
   /** True while the action cannot be taken: what it would do is not known yet, or it is refused. */
   confirmDisabled?: boolean;
+  /** A choice the action takes, such as a checkbox, between the description and the buttons. */
+  children?: ReactNode;
 }
 
 /**
@@ -171,6 +173,7 @@ export function ConfirmDialog({
   tone = "default",
   onConfirm,
   confirmDisabled = false,
+  children,
 }: ConfirmDialogProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -213,6 +216,7 @@ export function ConfirmDialog({
             </div>
           </div>
           <div className="ui-dialog__body">
+            {children}
             <DialogError error={error} />
             <DialogFooter>
               <AlertDialog.Cancel asChild>
