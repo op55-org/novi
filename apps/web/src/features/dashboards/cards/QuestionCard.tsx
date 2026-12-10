@@ -1,4 +1,5 @@
 import { isNoviError, newId } from "@novi/core";
+import type { VisualizationRegistry } from "@novi/viz";
 import { useNavigate } from "@tanstack/react-router";
 import {
   ChartColumnBig,
@@ -6,6 +7,7 @@ import {
   Download,
   ExternalLink,
   History,
+  Maximize2,
   Paintbrush,
   Pencil,
   Replace,
@@ -28,6 +30,7 @@ import {
 import { useDashboard } from "../context.ts";
 import { cardTitle, type QuestionCard as QuestionCardData } from "../document.ts";
 import { type Box, MIN_SIZES } from "../layout.ts";
+import type { CardRunState } from "../runs.ts";
 import { expectedType } from "../shape.ts";
 import { CardFrame, type CardFrameProps } from "./CardFrame.tsx";
 import { TitleDialog } from "./TitleDialog.tsx";
@@ -57,6 +60,73 @@ export interface QuestionCardProps {
 /** A card not asked for yet: its skeleton, and nothing busy. */
 const WAITING: VisualizationRun = { status: "waiting" };
 
+type CardQuestionVisualization = Extract<
+  QuestionCardData["question"],
+  { available: true }
+>["visualization"];
+
+/** What a card's answer comes to, as the card and its expanded view both draw it. */
+export interface CardAnswer {
+  title: string;
+  visualization: CardQuestionVisualization;
+  run: VisualizationRun;
+  /** The type to draw: the question's, or what an automatic one will be before its answer. */
+  type: string;
+  /**
+   * An answer to another revision of the question, or to what the page
+   * asked before: drawn as out of date, taking no clicks, downloading
+   * nothing, until it is run again.
+   */
+  outOfDate: boolean;
+  /** The data it reads is not the person's to see. */
+  refused: boolean;
+  failure: unknown;
+  /**
+   * For a card on a source Novi copies: when the copy its answer read was
+   * taken; null otherwise, and for an answer out of date.
+   */
+  asOf: string | null;
+}
+
+/**
+ * A card's answer from its run state and what the page plans for it: one
+ * reading for the card and its expanded view, so both draw the same answer
+ * and offer the same things from it. Null for a question the person may
+ * not see.
+ */
+export function cardAnswer(
+  card: QuestionCardData,
+  state: CardRunState,
+  planned: string | null,
+  registry: VisualizationRegistry,
+): CardAnswer | null {
+  const question = card.question;
+  if (!question.available) return null;
+  const visualization = card.overrides.visualization ?? question.visualization;
+  const run = state.run ?? WAITING;
+  const result = run.status === "failed" ? undefined : run.result;
+  // Until an answer arrives, the skeleton takes the shape of what will be drawn.
+  const type =
+    result === undefined && visualization.type === "auto"
+      ? (expectedType(registry, visualization, question.resultColumns) ?? "auto")
+      : visualization.type;
+  const failure = run.status === "failed" ? run.error : undefined;
+  const outOfDate =
+    run.status === "done" &&
+    (state.outOfDate ||
+      (planned !== null && state.answered !== null && state.answered !== planned));
+  return {
+    title: cardTitle(card) ?? question.name,
+    visualization,
+    run,
+    type,
+    outOfDate,
+    refused: isNoviError(failure) && failure.code === "forbidden",
+    failure,
+    asOf: result?.asOf !== undefined && !outOfDate ? result.asOf : null,
+  };
+}
+
 /**
  * A card that shows a question: its title, its answer drawn as the
  * question's visualization (or the card's own), its own progress, error,
@@ -73,7 +143,7 @@ export const QuestionCard = memo(function QuestionCard({
   planned,
   onPlace,
 }: QuestionCardProps) {
-  const { runner, dispatch, actions } = useDashboard();
+  const { runner, dispatch, actions, phone } = useDashboard();
   const registry = useVisualizationRegistry();
   const navigate = useNavigate();
   const [table, setTable] = useState(false);
@@ -100,7 +170,7 @@ export const QuestionCard = memo(function QuestionCard({
             label: t("Remove"),
             icon: <Trash2 aria-hidden />,
             danger: true,
-            onSelect: () => dispatch({ type: "remove-card", id: card.id }),
+            onSelect: () => actions.remove(card.id),
           },
         ]
       : [];
@@ -135,35 +205,27 @@ export const QuestionCard = memo(function QuestionCard({
     );
   }
 
-  const title = cardTitle(card) ?? question.name;
-  const visualization = card.overrides.visualization ?? question.visualization;
-  const run = state.run ?? WAITING;
+  const answer = cardAnswer(card, state, planned, registry);
+  if (!answer) return null;
+  const { title, visualization, run, type, outOfDate, refused, failure, asOf } = answer;
   const result = run.status === "failed" ? undefined : run.result;
-  // Until an answer arrives, the skeleton takes the shape of what will be drawn.
-  const type =
-    result === undefined && visualization.type === "auto"
-      ? (expectedType(registry, visualization, question.resultColumns) ?? "auto")
-      : visualization.type;
-  const failure = run.status === "failed" ? run.error : undefined;
-  // An answer to another revision of the question, or to what the page asked before, takes no
-  // clicks until it is run again.
-  const outOfDate =
-    run.status === "done" &&
-    (state.outOfDate ||
-      (planned !== null && state.answered !== null && state.answered !== planned));
-  const refused = isNoviError(failure) && failure.code === "forbidden";
   // The page says once that the cards' streams failed; this card stays quiet.
   const quiet = failure !== undefined && shared !== null && state.failedWithStream;
 
   const menu: MenuEntry[] = [];
   if (!editing) {
     // A card on a source Novi copies says how old its copy is.
-    if (result?.asOf && !outOfDate) {
+    if (asOf !== null) {
       menu.push(
-        { kind: "label", label: t("Data as of {when}", { when: formatAsOf(result.asOf) }) },
+        { kind: "label", label: t("Data as of {when}", { when: formatAsOf(asOf) }) },
         { kind: "separator" },
       );
     }
+    menu.push({
+      label: t("Expand"),
+      icon: <Maximize2 aria-hidden />,
+      onSelect: () => actions.expand(card.id),
+    });
     menu.push({
       label: t("Open the question"),
       icon: <ExternalLink aria-hidden />,
@@ -230,14 +292,21 @@ export const QuestionCard = memo(function QuestionCard({
       {
         label: t("Duplicate"),
         icon: <Copy aria-hidden />,
-        onSelect: () => dispatch({ type: "duplicate-card", id: card.id, newId: newId() }),
+        // On a phone, a copy goes last, where a phone shows what was added.
+        onSelect: () =>
+          dispatch({
+            type: "duplicate-card",
+            id: card.id,
+            newId: newId(),
+            ...(phone ? { at: "end" as const } : {}),
+          }),
       },
       { kind: "separator" },
       {
         label: t("Remove"),
         icon: <Trash2 aria-hidden />,
         danger: true,
-        onSelect: () => dispatch({ type: "remove-card", id: card.id }),
+        onSelect: () => actions.remove(card.id),
       },
     );
   }

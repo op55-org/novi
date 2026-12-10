@@ -59,6 +59,10 @@ from the admin screens.
 
 - Whoever opens the link first becomes the administrator: until setup is
   done, treat the log as a secret.
+- A new installation lets everyone save in the shared collections: Everyone
+  may edit the root collection, so what one person saves there their
+  colleagues can open. Narrow it in Admin, Permissions, Collections. Seeing
+  a question still needs access to its data.
 - The link is not printed when `NOVI_LOG_LEVEL` is `error`.
 
 ## With PostgreSQL
@@ -214,7 +218,7 @@ limit has passed, which Novi sets a little above the question's.
 
 | Setting | Default | Means |
 | --- | --- | --- |
-| Database file | | The full path of the file on Novi's server, such as `/data/files/shop.db`. It must be in a folder [the operator allows](#what-data-sources-may-reach). |
+| File on the server that runs Novi | | The full path of the file on Novi's server, such as `/data/files/shop.db`. It must be in a folder [the operator allows](#what-data-sources-may-reach), which the form lists under it; a file on someone's own computer must be copied there, or mounted into Novi's container. |
 | Queries at once (advanced) | 2 | How many queries may read the file at the same time. Each runs in a background thread of its own. |
 
 Novi opens the file read-only, with extensions off.
@@ -226,8 +230,8 @@ read-only, and queries cannot read any other file.
 
 | Setting | Default | Means |
 | --- | --- | --- |
-| Database file | | The full path of a DuckDB file on Novi's server, such as `/data/files/analytics.duckdb`. Leave it empty to query only data files. |
-| Data files | | CSV, Parquet, or JSON files to query as tables, one full path per line. Each becomes a table named after its file: `/data/files/sales.csv` becomes `sales`. |
+| File on the server that runs Novi | | The full path of a DuckDB file on Novi's server, such as `/data/files/analytics.duckdb`. Leave it empty to query only data files. |
+| Data files on the server that runs Novi | | CSV, Parquet, or JSON files to query as tables, one full path per line. Each becomes a table named after its file: `/data/files/sales.csv` becomes `sales`. |
 | Queries at once (advanced) | 2 | How many queries may run at the same time. |
 | Memory limit (MB) (advanced) | 2048 | The most memory the source's queries may use together. A query that needs more fails instead of slowing the server. |
 | Use disk when memory runs out (advanced) | Off | Lets a query that needs more memory than the limit (a top 10 by a column with many values, an exact distinct count over a very large table) finish by writing its work to a folder Novi makes for this source in its data directory. The source's data is then on the server's disk while the query runs. The folder is emptied when the source opens and closes. |
@@ -321,9 +325,11 @@ against one.
 - `TINYINT(1)` and `BIT(1)` are true or false, and any number but 0 is
   true: a column holding -1, 1, and 2 is one group of true, and a filter
   for true finds all three.
-- A product of two decimals with many digits on both sides of the point
-  can be wrong: the server multiplies in 81 digits and drops digits it
-  has no room for without saying so.
+- A product, sum, or total of decimals whose declared digits are more
+  than the server computes exactly (a `DECIMAL(38, 10)` squared, a total
+  of a `DECIMAL(65, 30)`) is refused, whatever its values: the server
+  would drop digits without saying so. A hand-written question's decimal
+  column the server reports no digits for is not computed with.
 - Median and percentiles are not offered: neither server has them as an
   aggregate.
 - Row counts are not shown in the data model: reading them makes the
@@ -362,11 +368,15 @@ each was written from its documentation.
 | --- | --- |
 | A double's shortest text, and `round` over the whole range, halves included | Typed-column vectors (`packages/sql/test/typed-vectors.test.ts`) |
 | Arithmetic on unsigned columns, `BIGINT UNSIGNED` at its ends | The same |
-| Decimals at their limits: `DECIMAL(65, 30)` at its ends, and `12345678901234567890.12345678901234567891` squared in a `DECIMAL(40, 20)`, which MariaDB gets wrong in its whole part | The same, and by hand: is MySQL's product exact or wrong in the same way |
+| Decimals at their limits: `DECIMAL(65, 30)` at its ends; products, sums, differences, and totals of generated decimal types are exact or refused, never near (`dialects/mysql-exact.ts`, MySQL's places 30 where MariaDB's are 38); a hand-written question's decimal column carries the digits the protocol reports | The same, `decimals.test.ts`, and `packages/connectors/test/mysql-family.test.ts`; by hand: MySQL multiplies and adds in nine words as MariaDB does |
 | A `TIMESTAMP` is an instant and a `DATETIME` a wall-clock time, through a table, a hand-written question, a saved question, and a join of the two | `time.test.ts`, `clock.test.ts`; the join by hand |
 | `TINYINT(1)` and `BIT(1)` holding 0, 1, 2, -1, and missing: one group of true, a filter for true finds all three, and its plan is a range of the index | Typed-column vectors (booleans stored as numbers); the plan by `EXPLAIN` |
 | The zero date, `2024-00-10`, `2024-02-31` (`ALLOW_INVALID_DATES`), and year 0 are missing through a table, a hand-written question, a saved question, and a field filter; `LAST_DAY` gives missing for a month it cannot read | `time.test.ts` (times the server holds that name no day) |
 | Times within two days of each end of the converted range (to 3001-01-18), east and west of UTC; `CONVERT_TZ` returns its input past the end | `zones.test.ts` (times near the ends of the range a server converts) |
+| A filter on a bucket or a day, and a click on a bucket's bar, within two days of each end of the converted range, east and west of UTC, select exactly the rows whose bucket is shown, for instants and for wall-clock times | `zones.test.ts` (days near each end, and the generated property) |
+| The upper end of the range against the guard: the manual gives `CONVERT_TZ`'s end as 3001-01-18 23:59:59 UTC in one place and 3001-01-19 03:14:07.999999 in another. Which instants the server converts, and that `lastConvertible` (`dialects/mysql.ts`) names the last of them | `zones.test.ts` at that end; by hand with `CONVERT_TZ` either side of both |
+| An unsigned `TINYINT(1)` holding 0, 1, 2, 255, and missing: offered as true or false, one group of true, and a filter for true finds 1, 2, and 255 | Typed-column vectors (booleans stored as numbers), with the unsigned type added |
+| The cost of chains of moved times: one, two, five, and ten moves over a million rows, each layer a derived table that carries one column (`EXPLAIN FORMAT=JSON`), against the same moves in UTC; and of a `DATETIME` read in a named zone, which MariaDB takes 12 s to move once | `NOVI_COST_REPORT=… NOVI_COST_ONLY='moved' NOVI_COST_ENGINES=mysql pnpm --filter @novi/sql exec vitest run test/cost.test.ts`; the `DATETIME` by hand |
 | Chains of five and ten moved times answer, and the `LIMIT` fence materializes each step (`EXPLAIN` shows a derived table) | `zones.test.ts`; the plan by hand |
 | Table names are read a page at a time, under `lower_case_table_names` 0, 1, and 2; a cancelled catalog read stops waiting for a connection | `packages/connectors/test/mariadb.test.ts`, MySQL's part |
 | The connection test's probes: `ICU_VERSION()`, `REGEXP_LIKE('a', 'A', 'c')`, and `CONVERT_TZ` in 2999 answer as recorded, and an 8.0.27 is refused as too old | `mysql-family.test.ts` (recorded answers) against the server's own |
@@ -547,7 +557,12 @@ a cluster shows:
   data;
 - whether filters written as ranges of a stored column skip blocks by
   their zone maps;
-- how custom columns are planned without a fence;
+- how custom columns are planned without a fence: whether the planner
+  merges each select of parts computed once into the selects that read it,
+  and how many moved times, guarded sums, products, and quotients of
+  aggregates a question may chain before it runs out of memory, against the
+  limit the compiler refuses past (`MAX_MERGED_SIZE`: three moved times in
+  a zone, five sums, two products, three quotients on the stand-in);
 - cancelling over the protocol;
 - the type OIDs of Redshift's own types;
 - the catalog on a serverless workgroup;

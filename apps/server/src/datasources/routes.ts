@@ -25,7 +25,10 @@ import {
 
 /** Engines, data sources, connection tests, sync, and metadata. */
 export function registerDatasourceRoutes(router: Router, services: Services): void {
-  router.route(datasourceRoutes.engines, async () => ({ engines: listEngines(services) }));
+  router.route(datasourceRoutes.engines, async () => ({
+    engines: listEngines(services),
+    fileRoots: [services.config.filesDir, ...services.config.fileRoots],
+  }));
   router.route(datasourceRoutes.list, async ({ subject }) => ({
     datasources: await listDatasources(services, accessFor(services, subject)),
   }));

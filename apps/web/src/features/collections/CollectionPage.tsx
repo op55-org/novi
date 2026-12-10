@@ -43,6 +43,7 @@ import {
   type TableSort,
   useToast,
 } from "../../ui/index.ts";
+import { audienceSubject } from "./audience.ts";
 import {
   invalidateContent,
   MoveDialog,
@@ -137,7 +138,7 @@ export function CollectionPage() {
     <Page title={name} crumbs={crumbs}>
       <CollectionHeader collection={data} name={name} />
       {data.archived ? <ArchivedNotice collection={data} /> : null}
-      {items.error ? (
+      {items.error && !items.moreFailed ? (
         <ErrorState
           title={t("Novi could not load what is in this collection")}
           error={items.error}
@@ -161,7 +162,12 @@ export function CollectionPage() {
               <ListSkeleton />
             </Loading>
           ) : (
-            <LoadMore hasMore={items.hasMore} onMore={items.loadMore} loading={items.loadingMore} />
+            <LoadMore
+              hasMore={items.hasMore}
+              onMore={items.loadMore}
+              loading={items.loadingMore}
+              failed={items.moreFailed}
+            />
           )}
         </>
       )}
@@ -183,6 +189,7 @@ function ListSkeleton() {
 }
 
 function CollectionHeader({ collection, name }: { collection: Collection; name: string }) {
+  const me = useMe();
   const shell = useShell();
   const navigate = useNavigate();
   const toast = useToast();
@@ -234,7 +241,12 @@ function CollectionHeader({ collection, name }: { collection: Collection; name: 
     <>
       <PageHeader
         title={name}
-        description={collection.description}
+        description={
+          <span className="app-facts">
+            {collection.description ? <span>{collection.description}</span> : null}
+            <span>{t("{who} can open it", { who: audienceSubject(collection, me) })}</span>
+          </span>
+        }
         actions={
           <>
             {manage.length > 0 ? (

@@ -22,12 +22,22 @@ export interface CardActions {
   replaceQuestion(cardId: string): void;
   /** Opens the dashboard's own question a card shows on the question page, to change it. */
   editQuestion(cardId: string): void;
+  /** Removes a card from the draft, saying so with Undo. */
+  remove(cardId: string): void;
+  /** Shows a card's answer at the window's size, inside the dashboard, until Escape or Back. */
+  expand(cardId: string): void;
   /** Says something to assistive technology: where a card moved. */
   announce(text: string): void;
 }
 
 export interface DashboardEnvironment {
   dashboardId: string;
+  /**
+   * Whether the page shows a phone's layout, cards stacked in reading
+   * order: then a card is moved a step in that order from its menu, and
+   * not placed on the grid.
+   */
+  phone: boolean;
   runner: DashboardRunner;
   /** Follows a card's element: whether it is in the window, near it, or far. */
   observe(element: HTMLElement, id: string): () => void;
@@ -36,6 +46,14 @@ export interface DashboardEnvironment {
 }
 
 export const DashboardContext = createContext<DashboardEnvironment | null>(null);
+
+/** The cards of the tab shown, by id, in reading order: the order a phone stacks them in. */
+export const CardOrderContext = createContext<readonly string[]>([]);
+
+/** The cards of the tab shown in reading order, for a card to know its place among them. */
+export function useCardOrder(): readonly string[] {
+  return useContext(CardOrderContext);
+}
 
 /** The dashboard a card is on; a card outside one is a mistake in the code. */
 export function useDashboard(): DashboardEnvironment {

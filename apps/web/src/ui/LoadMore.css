@@ -1,7 +1,10 @@
 /* The end of a long list: where scrolling asks for more, and the button that does. */
 .ui-load-more {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: center;
+  gap: var(--space-2);
   min-height: 1px;
   padding: var(--space-2) 0;
 }
@@ -13,4 +16,8 @@
 /* Holds focus when the button that had it goes; nothing to show for it. */
 .ui-load-more:focus {
   outline: none;
+}
+
+.ui-load-more__error {
+  color: var(--danger);
 }

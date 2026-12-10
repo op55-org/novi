@@ -206,14 +206,14 @@ export function createConnectContext(options: ConnectContextOptions = {}): Conne
         "datasource-unavailable",
         code === "EACCES"
           ? `Novi's server is not allowed to read "${given}". Check the file's permissions.`
-          : `There is no file at "${given}". Check the path.`,
+          : `Novi looked for "${given}" on the server that runs it, and there is no file there. The file must be on that server, or mounted into its container, in one of these folders: ${fileRoots.join(", ")}.`,
       );
     }
     const roots = await Promise.all(fileRoots.map(realOrResolved));
     if (!roots.some((root) => isInside(real, root))) {
       throw new NoviError(
         "forbidden",
-        `"${given}" is outside the folders this server may open files from. Its operator lists them in NOVI_FILE_ROOTS.`,
+        `"${given}" is outside the folders this server may open files from: ${fileRoots.join(", ")}. Its operator lists more in NOVI_FILE_ROOTS.`,
       );
     }
     // A root the operator placed inside a denied directory is the more

@@ -3,6 +3,7 @@ import {
   type Diagnostic,
   type DiagnosticCode,
   expandCall,
+  expansionBuilder,
   type FunctionRegistry,
   type ResolvedCall,
   type ResolvedExpr,
@@ -69,24 +70,46 @@ export type Use = "value" | "condition";
 
 /**
  * The functions whose double result can leave a double's range from finite
- * arguments; on an engine that holds infinity, their result passes through
- * `Dialect.finite`, so a statement never holds one.
+ * arguments: on an engine whose arithmetic gives infinity there
+ * (`Dialect.overflow`), their result may be one (`Compiled.nonFinite`).
  */
-const OVERFLOWS = new Set([
-  "+",
-  "-",
-  "*",
-  "/",
-  "power",
-  "exp",
-  "to-number",
-  "sum",
-  "avg",
-  "variance",
-  "stddev",
-  "median",
-  "percentile",
-]);
+const OVERFLOWS = new Set(["+", "-", "*", "/", "power", "exp", "to-number"]);
+
+/**
+ * The aggregates of doubles whose result may be an infinity or not a
+ * number: a running total past the range, or a value that is one. Their
+ * result is made missing where it is used, once for each group.
+ */
+const AGGREGATES_CARRYING = new Set(["sum", "avg", "variance", "stddev", "min", "max"]);
+
+/**
+ * Where a function reads a double as it is, an infinity or not a number
+ * included: arithmetic, which carries such a value on to its result (or
+ * makes one of it), a division, whose writer makes a divisor that is not
+ * finite missing (`Dialect.divide`), and the aggregates that carry it on or
+ * count it. Every other use (a comparison, a function that would make one
+ * finite, a text, a choice between values) reads it through
+ * `Dialect.finite` first.
+ */
+function readsAsIs(call: ResolvedCall): boolean {
+  switch (call.fn.name) {
+    case "+":
+    case "-":
+    case "*":
+    case "abs":
+    case "floor":
+    case "ceil":
+    case "to-number":
+    case "count":
+    case "count-distinct":
+    case "approx-distinct":
+      return true;
+    case "/":
+      return true;
+    default:
+      return AGGREGATES_CARRYING.has(call.fn.name);
+  }
+}
 
 /** How a function's arguments are used, by position. */
 function argumentUse(call: ResolvedCall, index: number): Use {
@@ -115,16 +138,40 @@ export type CallObserver = (
   compiled: Compiled,
 ) => Compiled;
 
+/**
+ * A double that may be an infinity or not a number (`Compiled.nonFinite`)
+ * made missing, for a use that would tell it from missing; any other value
+ * as it is.
+ */
+export function bounded(value: Compiled, dialect: Dialect): Compiled {
+  if (value.nonFinite !== true) return value;
+  return { ...value, sql: dialect.finite(value.sql), nonFinite: false };
+}
+
+/** How an `ExprCompiler` compiles, beyond its statement and reader. */
+export interface CompileMode {
+  /** Told of each call a writer compiled (`share.ts`). */
+  observe?: CallObserver | undefined;
+  /** Whether what it compiles is computed once for each group (`CallContext.perGroup`). */
+  perGroup?: boolean | undefined;
+  /** Whether its aggregates are over the groups of a step's groupings (`CallContext.inGroups`). */
+  inGroups?: boolean | undefined;
+}
+
 /** Compiles expressions of one scope. */
 export class ExprCompiler {
   private readonly statement: Statement;
   private readonly reader: ColumnReader;
   private readonly observe: CallObserver | undefined;
+  private readonly perGroup: boolean;
+  private readonly inGroups: boolean;
 
-  constructor(statement: Statement, reader: ColumnReader, observe?: CallObserver) {
+  constructor(statement: Statement, reader: ColumnReader, mode: CompileMode = {}) {
     this.statement = statement;
     this.reader = reader;
-    this.observe = observe;
+    this.observe = mode.observe;
+    this.perGroup = mode.perGroup === true;
+    this.inGroups = mode.inGroups === true;
   }
 
   compile(expr: ResolvedExpr, use: Use = "value"): Compiled {
@@ -184,23 +231,44 @@ export class ExprCompiler {
 
   private call(call: ResolvedCall, use: Use): Compiled {
     const { dialect } = this.statement;
+    const formula = dialect.expansions?.[call.fn.name]?.(
+      call,
+      expansionBuilder(this.statement.functions, call.path),
+    );
+    if (formula !== undefined) return this.compile(formula, use);
     const writer = writerFor(call.fn, dialect);
     let compiled: Compiled;
     if (writer) {
+      const args = call.args.map((arg, index) => {
+        const value = this.compile(arg, argumentUse(call, index));
+        return readsAsIs(call) ? value : bounded(value, dialect);
+      });
       const context: CallContext = {
         call,
-        args: call.args.map((arg, index) => this.compile(arg, argumentUse(call, index))),
+        args,
         dialect,
         settings: this.statement.settings,
         time: this.statement.time,
+        perGroup: this.perGroup,
+        inGroups: this.inGroups,
         unsupported: (message) => {
           this.statement.report(call.path, "unsupported-function", message);
           return { sql: raw("NULL"), type: call.type };
         },
       };
       compiled = writer(context);
-      if (compiled.type === "float" && dialect.finite && OVERFLOWS.has(call.fn.name)) {
-        compiled = { ...compiled, sql: dialect.finite(compiled.sql) };
+      if (compiled.type === "float" && compiled.nonFinite === undefined) {
+        // A divisor that is not finite makes the quotient missing (`Dialect.divide`).
+        const carriers = call.fn.name === "/" ? args.slice(0, 1) : args;
+        const carried =
+          readsAsIs(call) &&
+          call.fn.kind !== "aggregate" &&
+          carriers.some((arg) => arg.nonFinite === true);
+        const overflows = dialect.overflow === "infinity" && OVERFLOWS.has(call.fn.name);
+        const aggregate =
+          AGGREGATES_CARRYING.has(call.fn.name) &&
+          (args[0]?.type === "float" || args[0]?.nonFinite === true);
+        if (carried || overflows || aggregate) compiled = { ...compiled, nonFinite: true };
       }
       if (this.observe !== undefined) compiled = this.observe(call, context.args, compiled);
     } else {

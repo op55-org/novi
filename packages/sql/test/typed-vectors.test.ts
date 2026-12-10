@@ -690,15 +690,29 @@ const ENGINES: EngineId[] = [
 ];
 
 /**
- * Engines whose products of decimals are not exact near the type's ends:
- * MySQL and MariaDB multiply in 81 digits and, where the operands' digits
- * do not fit, drop digits of their fractions without an error, so the
- * largest `DECIMAL(38, 10)` squared, which no `DECIMAL` holds, is a near
- * number rather than a failure (docs/architecture.md, their row of the
- * data sources). Their decimals' `x * x` is not held until the dialect
- * guards it.
+ * What MySQL and MariaDB refuse before it runs, with the message for a
+ * number past what the engine holds, by vector and type: the servers
+ * multiply and add decimals by their declared digits, in nine words of nine
+ * digits, and drop digits where a result needs more; and a result past 65
+ * digits that a select passes on becomes the type's largest value, without
+ * an error. So a `DECIMAL(38, 10)` or a `DECIMAL(65, 30)` squared, and a
+ * `DECIMAL(65, 30)` doubled, moved by one, or totalled, whatever its values,
+ * is not computed (`dialects/mysql-exact.ts`). Everything else of theirs is
+ * exact.
  */
-const INEXACT_DECIMAL_PRODUCTS: ReadonlySet<EngineId> = new Set(["mariadb", "mysql"]);
+const MYSQL_REFUSED: Readonly<Record<string, ReadonlySet<string>>> = {
+  "x * x": new Set(["decimal(38,10)", "decimal(65,30)"]),
+  "x + 1": new Set(["decimal(65,30)"]),
+  "x - 1": new Set(["decimal(65,30)"]),
+  "x + x": new Set(["decimal(65,30)"]),
+  "x * 2": new Set(["decimal(65,30)"]),
+  sum: new Set(["decimal(65,30)"]),
+};
+const REFUSED: Partial<Record<EngineId, Readonly<Record<string, ReadonlySet<string>>>>> = {
+  mariadb: MYSQL_REFUSED,
+  mysql: MYSQL_REFUSED,
+};
+const PAST_THE_LARGEST = "past the largest the database holds";
 
 describe.each(ENGINES.flatMap((id) => THROUGH.map((through) => ({ id, through }))))(
   "typed-column vectors on $id, read as a $through",
@@ -708,13 +722,6 @@ describe.each(ENGINES.flatMap((id) => THROUGH.map((through) => ({ id, through })
       if (engine === undefined) return;
       const wrong: string[] = [];
       for (const [index, type] of TYPES[id].entries()) {
-        if (
-          scalar.name === "x * x" &&
-          type.kind === "decimal" &&
-          INEXACT_DECIMAL_PRODUCTS.has(id)
-        ) {
-          continue;
-        }
         const values = valuesOf(type);
         const stage = (row?: number): Stage => ({
           custom: [{ name: "v", expr: scalar.expr(col(`n${index}`)) }],
@@ -735,6 +742,11 @@ describe.each(ENGINES.flatMap((id) => THROUGH.map((through) => ({ id, through })
             each.push("refused" in single ? single : (single[0] as Outcome));
           }
           outcomes = each;
+        }
+        if (REFUSED[id]?.[scalar.name]?.has(type.sql) === true) {
+          const refused = "refused" in outcomes ? outcomes.refused : "";
+          if (!refused.includes(PAST_THE_LARGEST)) wrong.push(`${type.sql}: not refused`);
+          continue;
         }
         values.forEach((value, row) => {
           const expected = scalar.expect(value, type);
@@ -793,6 +805,11 @@ describe.each(ENGINES.flatMap((id) => THROUGH.map((through) => ({ id, through })
             [{ aggregations: [{ name: "v", expr: aggregate.expr(col(`n${index}`)) }] }],
             through,
           );
+          if (REFUSED[id]?.[aggregate.name]?.has(type.sql) === true) {
+            const refused = "refused" in outcomes ? outcomes.refused : "";
+            if (!refused.includes(PAST_THE_LARGEST)) wrong.push(`${type.sql}: not refused`);
+            continue;
+          }
           const outcome = "refused" in outcomes ? outcomes : outcomes[0];
           const values = valuesOf(type);
           const expected = aggregate.expect(values, type);

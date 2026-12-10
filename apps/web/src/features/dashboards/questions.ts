@@ -1,4 +1,6 @@
 import {
+  type CardQuestion as CardQuestionShown,
+  type Dashboard,
   datasourceRoutes,
   type OwnedQuestion,
   type QueryColumn,
@@ -7,8 +9,8 @@ import {
   type StructuredQuery,
 } from "@novi/core";
 import { requiredMetadata } from "@novi/query";
-import { type QueryClient, useQueries } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { type QueryClient, useQueries, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useMemo } from "react";
 import { apiQuery } from "../../api/index.ts";
 import {
   type QuestionMetadata,
@@ -35,6 +37,14 @@ export interface CardQuestions {
   byId: ReadonlyMap<string, CardQuestion>;
   /** Whether every question asked for, and its metadata, has arrived (or failed). */
   ready: boolean;
+  /**
+   * Why a question, or its metadata, could not be read, by question id: a
+   * failed reading is a state of its own, not one still on its way. Absent
+   * while it is being read again.
+   */
+  failures: ReadonlyMap<string, unknown>;
+  /** Reads again what failed. */
+  retry: () => void;
 }
 
 /**
@@ -132,6 +142,27 @@ export function useCardQuestions(
     return map;
   }, [loadedKey, tablesKey, sourcesKey, datasources.data]);
 
+  const failures = new Map<string, unknown>();
+  const failed = (entry: { data?: unknown; isError: boolean; isFetching: boolean }) =>
+    entry.isError && entry.data === undefined && !entry.isFetching;
+  unique.forEach((id, index) => {
+    const entry = questions[index];
+    if (entry && failed(entry)) failures.set(id, entry.error);
+  });
+  for (const question of loaded) {
+    if (question.query.type !== "structured" || byId.has(question.id)) continue;
+    const read = tables[datasourceIds.indexOf(question.datasourceId)];
+    if (read && failed(read)) failures.set(question.id, read.error);
+    else if (failed(datasources)) failures.set(question.id, datasources.error);
+  }
+  const queryClient = useQueryClient();
+  const retry = useCallback(() => {
+    void queryClient.refetchQueries({
+      type: "active",
+      predicate: (query) => query.state.status === "error",
+    });
+  }, [queryClient]);
+
   const settled = (entry: { data?: unknown; isError: boolean }) =>
     entry.data !== undefined || entry.isError;
   const ready =
@@ -140,7 +171,7 @@ export function useCardQuestions(
       sourceQuestions.every(settled) &&
       tables.every(settled) &&
       (datasources.data !== undefined || datasources.isError));
-  return { byId, ready };
+  return { byId, ready, failures, retry };
 }
 
 /**
@@ -192,6 +223,17 @@ export async function withMetadata(
 const NONE: ReadonlyMap<string, Question> = new Map();
 
 /**
+ * How many questions built on a card's question stop running when the card
+ * is removed and the dashboard saved: only the dashboard's own question
+ * goes with its card (to the trash). Read through here alone: the count
+ * comes with the card now and will come from a route of its own.
+ */
+export function stopsRunning(card: { question: CardQuestionShown }): number {
+  const question = card.question;
+  return question.available && question.ownedByDashboard ? (question.dependents ?? 0) : 0;
+}
+
+/**
  * One of the dashboard's own questions as its draft has it, in the shape
  * the page reads saved questions in: for wiring and drills on a card whose
  * question is not saved yet. `columns` are its columns as described where
@@ -199,7 +241,7 @@ const NONE: ReadonlyMap<string, Question> = new Map();
  */
 export function draftQuestion(
   owned: OwnedQuestion,
-  dashboardId: string,
+  dashboard: Pick<Dashboard, "id" | "audience">,
   columns: QueryColumn[],
 ): Question {
   return {
@@ -207,7 +249,7 @@ export function draftQuestion(
     name: owned.name,
     description: owned.description,
     collectionId: null,
-    dashboardId,
+    dashboardId: dashboard.id,
     datasourceId: owned.query.datasourceId,
     query: owned.query,
     visualization: owned.visualization,
@@ -221,6 +263,8 @@ export function draftQuestion(
     actions: { rename: false, edit: false, move: false, trash: false, restore: false },
     canEditQuery: false,
     dependents: 0,
+    // It is opened by whoever may open its dashboard.
+    audience: dashboard.audience,
   };
 }
 

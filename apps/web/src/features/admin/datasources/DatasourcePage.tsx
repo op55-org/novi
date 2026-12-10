@@ -149,13 +149,15 @@ export function DatasourcePage() {
 
 /**
  * The source's name, its engine and where its sync stands (announced as it
- * changes), and its actions: its tables, a sync, and removing it. `unread`
+ * changes), and its actions: once its tables are read, a question about it
+ * first, then describing its tables, a sync, and removing it. `unread`
  * is why the latest read of the source failed, when it did: what is shown
  * may then be behind, and the row says why.
  */
 function DatasourceHeader({ detail, unread }: { detail: DatasourceDetail; unread: unknown }) {
   const [removing, setRemoving] = useState(false);
   const words = syncWords(detail.sync, detail.tableCount, undefined, detail.schemas);
+  const asked = detail.sync.lastSyncedAt !== null && (detail.tableCount ?? 0) > 0;
   return (
     <>
       <PageHeader
@@ -175,6 +177,12 @@ function DatasourceHeader({ detail, unread }: { detail: DatasourceDetail; unread
         }
         actions={
           <>
+            {/* Once its tables are read, what the person came for first: a question about it. */}
+            {asked ? (
+              <ButtonLink to="/browse" hash={`browse-${detail.id}`} variant="primary">
+                {t("Ask a question")}
+              </ButtonLink>
+            ) : null}
             <ButtonLink to="/admin/data-model/$datasourceId" params={{ datasourceId: detail.id }}>
               {t("Describe its tables")}
             </ButtonLink>

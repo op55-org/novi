@@ -426,9 +426,13 @@ function EmptyFilters({
   );
 }
 
+/** How long a run takes before the line under its answer says how long: a second. */
+const WORTH_SAYING_MS = 1000;
+
 /**
  * What the run of the answer shown came to: its rows (unless cut short,
- * which the drawing says), how long it took, and when it ran; and Refresh
+ * which the drawing says), how long it took when that was a second or
+ * more, and when it ran; and Refresh
  * for an answer from the cache. Shown only under an answer to the question
  * as it stands: one that is out of date says nothing of its own run.
  */
@@ -447,7 +451,10 @@ function ResultFooter({
     <p className="question-result__footer">
       {/* A result cut short says so under its drawing ("Showing the first 2,000 rows"), once. */}
       {result.truncated ? null : <span>{t("{count} rows", { count: result.rowCount })}</span>}
-      <span>{t("Took {duration}", { duration: formatDuration(result.durationMs) })}</span>
+      {/* How long it took is worth saying only when someone waited for it. */}
+      {result.durationMs >= WORTH_SAYING_MS ? (
+        <span>{t("Took {duration}", { duration: formatDuration(result.durationMs) })}</span>
+      ) : null}
       {/* A source Novi copies: how old its copy is. */}
       {result.asOf ? (
         <span>{t("Data as of {when}", { when: formatAsOf(result.asOf) })}</span>
