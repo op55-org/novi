@@ -1,0 +1,1 @@
+ALTER TABLE "questions" DROP COLUMN "named_tables";

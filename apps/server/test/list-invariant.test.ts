@@ -16,6 +16,7 @@ import { callTool } from "../src/agents/registry.ts";
 import { readAgentSettings } from "../src/agents/settings.ts";
 import { verifyAccessToken } from "../src/identity/access-tokens.ts";
 import { makeToken, turnOnAgents } from "./support/agents.ts";
+import { type CountedDatabase, openCountedDatabase } from "./support/counted-database.ts";
 import { type FreshDatabase, freshDatabase, hasPostgres } from "./support/postgres.ts";
 import { insertCollections } from "./support/rows.ts";
 import { makeGroup, type TestClient } from "./support/server.ts";
@@ -30,7 +31,10 @@ import { buildWorld, type World } from "./support/world.ts";
  * of a collection with none of its own), named to fall between and around
  * theirs; every list and search answers the same, part for part: the
  * same things, cursors of the same length, the same word on whether more
- * follow. A token's tools read the same lists.
+ * follow. A token's tools read the same lists. And on a database that
+ * counts what it answers, each list's statements answer the same rows
+ * for the judge to read: what is hidden is never read to be left out, so
+ * neither the work nor the time of a list tells of it.
  */
 
 /** One part as its reader receives it, without the cursor's own bytes, which are sealed anew each time. */
@@ -63,10 +67,21 @@ async function walk(read: Read, limit: number, name: string): Promise<Seen[]> {
   throw new Error(`The list ${name} did not end.`);
 }
 
+/**
+ * The rows a walk's lists answered to be judged: those of the statements
+ * that read a list's candidates a part at a time (`db/pages.ts`,
+ * `readKeyed`), which end in their key's order, by id last, and a limit.
+ */
+function candidateRows(queries: readonly { text: string; rows: number }[]): number {
+  const keyed = /"(questions|collections|dashboards|tables)"\."id" (asc|desc) limit \$\d+\s*$/;
+  return queries.filter((query) => keyed.test(query.text)).reduce((n, q) => n + q.rows, 0);
+}
+
 const DATABASES = hasPostgres ? (["PGlite", "PostgreSQL"] as const) : (["PGlite"] as const);
 
 describe.each(DATABASES)("what a part of a list says, on %s", (database) => {
   let fresh: FreshDatabase | null = null;
+  let counted: CountedDatabase | null = null;
   let world: World;
   let eve: TestClient;
   let box: string;
@@ -78,7 +93,10 @@ describe.each(DATABASES)("what a part of a list says, on %s", (database) => {
 
   beforeAll(async () => {
     if (database === "PostgreSQL") fresh = await freshDatabase();
-    world = await buildWorld(fresh ? { database: await fresh.open() } : {});
+    else counted = await openCountedDatabase();
+    world = await buildWorld({
+      database: fresh ? await fresh.open() : (counted as CountedDatabase).database,
+    });
     const { admin } = world;
     editors = await makeGroup(admin, "Box editors");
     eve = await world.server.addUser(admin, {
@@ -122,6 +140,13 @@ describe.each(DATABASES)("what a part of a list says, on %s", (database) => {
             scope: { kind: "schema", schema: "hr" },
             level: "none",
           },
+          // Customers, which questions on orders reach through its key, is shut to both.
+          ...[EVERYONE_GROUP_ID, editors].map((groupId) => ({
+            groupId,
+            datasourceId: world.ids.source,
+            scope: { kind: "table" as const, tableId: world.ids.customers },
+            level: "none" as const,
+          })),
         ],
       },
     });
@@ -175,9 +200,23 @@ describe.each(DATABASES)("what a part of a list says, on %s", (database) => {
     await fresh?.drop();
   });
 
-  /** Every list and search each reader may ask for, part by part. */
-  async function readEverything(): Promise<Record<string, Seen[]>> {
+  /**
+   * Every list and search each reader may ask for, part by part, and the
+   * rows each one's statements answered for its judge (on the counting
+   * database).
+   */
+  async function readEverything(): Promise<{
+    seen: Record<string, Seen[]>;
+    work: Record<string, number>;
+  }> {
     const seen: Record<string, Seen[]> = {};
+    const work: Record<string, number> = {};
+    const walked = async (name: string, read: Read, limit: number) => {
+      if (counted === null) return walk(read, limit, name);
+      const measured = await counted.measure(() => walk(read, limit, name));
+      work[name] = candidateRows(measured.queries);
+      return measured.value;
+    };
     const lists: [string, TestClient, Read][] = [];
     for (const [who, client] of [
       ["viewer", world.viewer],
@@ -277,19 +316,22 @@ describe.each(DATABASES)("what a part of a list says, on %s", (database) => {
       ]);
     }
     for (const [name, , read] of lists) {
-      for (const limit of [2, 50]) seen[`${name} by ${limit}`] = await walk(read, limit, name);
+      for (const limit of [2, 50]) {
+        seen[`${name} by ${limit}`] = await walked(`${name} by ${limit}`, read, limit);
+      }
     }
     for (const words of [undefined, "report", "e"]) {
       for (const limit of [1, 25]) {
-        seen[`eve's token find_content ${words} by ${limit}`] = await walk(
+        const name = `eve's token find_content ${words} by ${limit}`;
+        seen[name] = await walked(
+          name,
           (cursor, size) =>
             tool({ ...(words ? { words } : {}), limit: size, ...(cursor ? { cursor } : {}) }),
           limit,
-          `find_content ${words}`,
         );
       }
     }
-    return seen;
+    return { seen, work };
   }
 
   /** A great deal neither reader may see, named to fall among what they may. */
@@ -300,30 +342,57 @@ describe.each(DATABASES)("what a part of a list says, on %s", (database) => {
     const names = (prefix: string, count: number) =>
       Array.from({ length: count }, (_, index) => `${prefix} ${String(index).padStart(4, "0")}`);
     // Questions on hr, which neither may see, in Shared and in the box, ranking with theirs.
-    const copy = async (collectionId: string, list: string[]) =>
+    const copy = async (collectionId: string, list: string[], of = world.ids.salariesQuestion) =>
       db.execute(sql`
         insert into questions (id, collection_id, name, sort_key, datasource_id, query_type, query,
-          named_tables, built_on, visualization, result_columns, revision, created_at, updated_at)
+          read_tables, reads_basis, built_on, visualization, result_columns, revision, created_at,
+          updated_at)
         select n.id, ${collectionId}::uuid, n.name, n.key, q.datasource_id, q.query_type, q.query,
-          q.named_tables, q.built_on, q.visualization, q.result_columns, 1, q.created_at, q.updated_at
+          q.read_tables, q.reads_basis, q.built_on, q.visualization, q.result_columns, 1,
+          q.created_at, q.updated_at
         from questions q, unnest(${sql.param(list.map(() => newId()))}::uuid[],
           ${sql.param(list)}::text[], ${sql.param(list.map((name) => nameSortKey(name)))}::text[]) as n(id, name, key)
-        where q.id = ${world.ids.salariesQuestion}::uuid`);
+        where q.id = ${of}::uuid`);
     await copy(world.ids.shared, [
       ...names("Report e", 700),
       ...names("e", 300),
       ...names("Zeta e", 200),
     ]);
     await copy(box, [...names("Report e", 600), ...names("e report", 500), ...names("aaa e", 100)]);
-    // Questions whose reads are not written (as a newer release's might not be), which the
-    // statements let through and the judge after reading leaves out.
+    // Questions on orders that read customers through its key, which neither may see.
+    await copy(
+      world.ids.shared,
+      [...names("Report e key", 500), ...names("e key", 300)],
+      world.ids.viaQuestion,
+    );
+    await copy(box, names("e report key", 400), world.ids.viaQuestion);
+    // Questions whose reads are not written (as a newer release's might not be), and some
+    // whose reads through keys are stale: hidden by the statements from all but their own.
     await copy(box, names("e unread", 1100));
-    await db.execute(sql`update questions set named_tables = null, built_on = null
+    await db.execute(sql`update questions set read_tables = null, reads_basis = null, built_on = null
       where name like 'e unread %'`);
+    await copy(box, names("e stale key", 300), world.ids.viaQuestion);
+    await db.execute(sql`update questions
+      set reads_basis = jsonb_set(reads_basis, '{generation}', '-5'::jsonb)
+      where name like 'e stale key %'`);
+    // Questions on orders, which both may read, saved by a newer release in a document of a
+    // version this one cannot read: no one here may open them, nor one built on them.
+    await copy(world.ids.shared, names("Report e newer", 200), world.ids.ordersQuestion);
+    await copy(box, names("e newer", 200), world.ids.ordersQuestion);
+    await db.execute(sql`update questions set query = jsonb_set(query, '{version}', '2'::jsonb)
+      where name like 'Report e newer %' or name like 'e newer %'`);
+    await db.execute(sql`
+      insert into questions (id, collection_id, name, sort_key, datasource_id, query_type, query,
+        read_tables, built_on, visualization, result_columns, revision, created_at, updated_at)
+      select ${newId()}::uuid, ${box}::uuid, 'Report e on newer', ${nameSortKey("Report e on newer")}, q.datasource_id,
+        'structured', jsonb_build_object('type', 'structured', 'version', 1, 'datasourceId', q.datasource_id,
+          'source', jsonb_build_object('type', 'question', 'questionId', q.id), 'stages', jsonb_build_array('{}'::jsonb)),
+        '[]'::jsonb, array[q.id], q.visualization, '[]'::jsonb, 1, q.created_at, q.updated_at
+      from questions q where q.name = 'e newer 0000'`);
     // Questions built on that one: what they read is hidden too.
     await db.execute(sql`
       insert into questions (id, collection_id, name, sort_key, datasource_id, query_type, query,
-        named_tables, built_on, visualization, result_columns, revision, created_at, updated_at)
+        read_tables, built_on, visualization, result_columns, revision, created_at, updated_at)
       select ${newId()}::uuid, ${box}::uuid, 'Report e built', ${nameSortKey("Report e built")}, q.datasource_id,
         'structured', jsonb_build_object('type', 'structured', 'version', 1, 'datasourceId', q.datasource_id,
           'source', jsonb_build_object('type', 'question', 'questionId', q.id), 'stages', jsonb_build_array('{}'::jsonb)),
@@ -406,9 +475,15 @@ describe.each(DATABASES)("what a part of a list says, on %s", (database) => {
     const after = await readEverything();
     // Something of each was read: the lists are not all empty.
     expect(
-      Object.values(before).filter((parts) => parts.some((part) => part.items !== "[]")).length,
+      Object.values(before.seen).filter((parts) => parts.some((part) => part.items !== "[]"))
+        .length,
     ).toBeGreaterThan(80);
-    for (const name of Object.keys(before))
-      expect({ name, parts: after[name] }).toEqual({ name, parts: before[name] });
+    for (const name of Object.keys(before.seen))
+      expect({ name, parts: after.seen[name] }).toEqual({ name, parts: before.seen[name] });
+    if (counted === null) return;
+    // And so is the work: what each list's statements answered for its judge to read.
+    expect(Object.values(before.work).filter((rows) => rows > 0).length).toBeGreaterThan(80);
+    for (const name of Object.keys(before.work))
+      expect({ name, rows: after.work[name] }).toEqual({ name, rows: before.work[name] });
   }, 600_000);
 });

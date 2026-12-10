@@ -417,3 +417,118 @@ describe("something a person may not see", () => {
     }
   });
 });
+
+describe("an id named as a dashboard's own question", () => {
+  let world: World;
+  beforeAll(async () => {
+    world = await buildWorld();
+  });
+  afterAll(() => world.server.stop());
+
+  it("is answered one way when another question has it, whatever it is and whoever may see it", async () => {
+    const { admin, ids } = world;
+    const card = (questionId: string) => ({
+      id: newId(),
+      tabId: null,
+      kind: "question" as const,
+      questionId,
+      x: 0,
+      y: 0,
+      w: 6,
+      h: 4,
+      overrides: {},
+      wiring: [],
+    });
+    // A dashboard's own question, on a board in Finance (hidden from the seller) and one in Shared.
+    const ownOf = async (collectionId: string) => {
+      const board = await admin.ok(dashboardRoutes.create, {
+        body: { name: "Board", collectionId },
+      });
+      const id = newId();
+      await admin.ok(dashboardRoutes.save, {
+        params: { id: board.id },
+        body: {
+          revision: board.revision,
+          name: "Board",
+          description: null,
+          parameters: [],
+          tabs: [],
+          cards: [card(id)],
+          questions: [
+            {
+              id,
+              name: "Its own",
+              description: null,
+              query: world.orders(),
+              visualization: { type: "table", settings: {} },
+            },
+          ],
+        },
+      });
+      return id;
+    };
+    const trashed = await admin.ok(questionRoutes.create, {
+      body: { name: "Gone", collectionId: ids.shared, query: world.orders() },
+    });
+    await admin.ok(questionRoutes.trash, {
+      params: { id: trashed.id },
+      body: { revision: trashed.revision },
+    });
+    const taken: [string, string][] = [
+      ["a question in a collection they may not open", ids.financeQuestion],
+      ["a question they may see", ids.ordersQuestion],
+      ["a question whose data they may not see", ids.salariesQuestion],
+      ["another dashboard's, which they may not open", await ownOf(ids.finance)],
+      ["another dashboard's, which they may see", await ownOf(ids.shared)],
+      ["a question in the trash", trashed.id],
+    ];
+    const personal = (await world.seller.me()).user.personalCollectionId;
+    const save = async (questionId: string, revision?: number) => {
+      const board = await world.seller.ok(dashboardRoutes.create, {
+        body: { name: "Probe", collectionId: personal },
+      });
+      const answer = await world.seller.call(dashboardRoutes.save, {
+        params: { id: board.id },
+        body: {
+          revision: board.revision,
+          name: "Probe",
+          description: null,
+          parameters: [],
+          tabs: [],
+          cards: [card(questionId)],
+          questions: [
+            {
+              id: questionId,
+              ...(revision === undefined ? {} : { revision }),
+              name: "Mine",
+              description: null,
+              query: world.orders(),
+              visualization: { type: "table", settings: {} },
+            },
+          ],
+        },
+      });
+      return { status: answer.status, body: answer.body };
+    };
+    const answers = new Map<string, string[]>();
+    for (const [what, id] of taken) {
+      for (const revision of [undefined, 1, 5]) {
+        const answer = JSON.stringify(await save(id, revision));
+        answers.set(answer, [...(answers.get(answer) ?? []), `${what}, revision ${revision}`]);
+      }
+    }
+    expect([...answers.values()]).toHaveLength(1);
+    expect(JSON.parse([...answers.keys()][0] ?? "{}")).toEqual({
+      status: 409,
+      body: {
+        error: {
+          code: "conflict",
+          message:
+            "The dashboard's question “Mine” has an id another question has. Give it a new id, then save again.",
+        },
+      },
+    });
+    // An id nothing has makes the question.
+    expect((await save(newId())).status).toBe(200);
+  });
+});

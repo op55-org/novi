@@ -33,7 +33,7 @@ export function registerAccessRoutes(router: Router, services: Services): void {
   router.route(activityRoutes.list, async ({ subject, query }) =>
     listActivity(services, accessFor(services, subject), query),
   );
-  router.route(userRoutes.invitationAccess, async ({ subject }) =>
-    invitationAccess(services, accessFor(services, subject)),
+  router.route(userRoutes.invitationAccess, async ({ subject, query }) =>
+    invitationAccess(services, accessFor(services, subject), query.groupIds),
   );
 }

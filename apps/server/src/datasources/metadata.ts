@@ -17,6 +17,7 @@ import {
 import { and, asc, eq, getTableColumns, ilike, or, sql } from "drizzle-orm";
 import { type AccessChecker, dataAllows, unseenSource } from "../access/checker.ts";
 import { tableAllows } from "../access/statements.ts";
+import { queueReads } from "../content/reads.ts";
 import { inIds, inTexts } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { cursorSeal, judgedPart, type KeyPart, likeLiteral, readKeyed } from "../db/pages.ts";
@@ -367,8 +368,16 @@ export async function holdSource(executor: Executor, datasourceId: string): Prom
   return held.length > 0;
 }
 
-/** Raises a source's metadata generation: what its tables and fields are has changed. */
+/**
+ * Raises a source's metadata generation: what its tables and fields are
+ * has changed. What questions read through its keys may have changed too,
+ * and until that is worked out again a list hides those questions from
+ * everyone but their own person, so the working out (`content/reads.ts`,
+ * `queueReads`) is queued here, in the same transaction: no caller can
+ * raise the generation and leave it to the schedule.
+ */
 export async function advanceMetadataGeneration(
+  services: Pick<Services, "jobs">,
   executor: Executor,
   datasourceId: string,
 ): Promise<void> {
@@ -376,6 +385,7 @@ export async function advanceMetadataGeneration(
     .update(dataSources)
     .set({ metadataGeneration: sql`${dataSources.metadataGeneration} + 1` })
     .where(eq(dataSources.id, datasourceId));
+  await queueReads(services, executor, datasourceId);
 }
 
 /**
@@ -447,7 +457,7 @@ export async function updateTable(
       })
       .where(eq(tables.id, id))
       .returning();
-    await advanceMetadataGeneration(tx, current.datasourceId);
+    await advanceMetadataGeneration(services, tx, current.datasourceId);
     await audit(services, tx, actor, {
       action: "table.update",
       entityType: "table",
@@ -572,7 +582,7 @@ export async function updateField(
       })
       .where(eq(fields.id, id))
       .returning();
-    await advanceMetadataGeneration(tx, owner.datasourceId);
+    await advanceMetadataGeneration(services, tx, owner.datasourceId);
     await audit(services, tx, actor, {
       action: "field.update",
       entityType: "field",

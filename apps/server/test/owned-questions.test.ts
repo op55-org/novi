@@ -214,7 +214,13 @@ describe("the dashboard's save", () => {
         ],
       },
     });
-    expect(theirs.body).toMatchObject({ error: { code: "invalid-request" } });
+    expect(theirs.body).toEqual({
+      error: {
+        code: "conflict",
+        message:
+          "The dashboard's question “Taken over” has an id another question has. Give it a new id, then save again.",
+      },
+    });
     expect(
       (await world.admin.ok(questionRoutes.get, { params: { id: world.ids.ordersQuestion } })).name,
     ).toBe("Orders by region");
@@ -497,7 +503,8 @@ describe("a dashboard's own question its saver may not see", () => {
       });
     }
     expect(missing.body).toEqual(answers[0]?.body);
-    // A question of a collection they may not see, listed as the dashboard's own, the same.
+    // A question of a collection they may not see, listed as the dashboard's own, as any id
+    // another question has: one answer, whatever that question is (test/unseen.test.ts).
     const elsewhere = await world.seller.call(dashboardRoutes.save, {
       params: { id: board.id },
       body: {
@@ -526,7 +533,13 @@ describe("a dashboard's own question its saver may not see", () => {
         ],
       },
     });
-    expect(elsewhere.body).toEqual(answers[0]?.body);
+    expect(elsewhere.body).toEqual({
+      error: {
+        code: "conflict",
+        message:
+          "The dashboard's question “x” has an id another question has. Give it a new id, then save again.",
+      },
+    });
     // Their save of the rest keeps it, and its card, as they are.
     const saved = await world.seller.ok(dashboardRoutes.save, {
       params: { id: board.id },

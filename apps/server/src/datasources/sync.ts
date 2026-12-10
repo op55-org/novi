@@ -554,7 +554,9 @@ export async function syncDatasource(
           .update(dataSources)
           .set({ syncProgress: { ...progress, tables: progress.tables + result.read } })
           .where(eq(dataSources.id, datasourceId));
-        if (changed) await advanceMetadataGeneration(tx, datasourceId);
+        if (changed) {
+          await advanceMetadataGeneration(services, tx, datasourceId);
+        }
         return result.read;
       });
       if (applied === null) {
@@ -584,7 +586,7 @@ export async function syncDatasource(
     const finished = await transaction(services.db, async (tx) => {
       if (!(await holds(tx)) || !(await holdRound(tx, datasourceId, round))) return false;
       if (await retireUnread(tx, now, datasourceId, round)) {
-        await advanceMetadataGeneration(tx, datasourceId);
+        await advanceMetadataGeneration(services, tx, datasourceId);
       }
       await tx
         .update(dataSources)

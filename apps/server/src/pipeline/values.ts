@@ -302,7 +302,10 @@ export async function fieldValues(
     .from(fields)
     .innerJoin(tables, eq(tables.id, fields.tableId))
     .where(and(eq(fields.id, fieldId), eq(fields.active, true), eq(tables.active, true)));
-  if (!row) throw new NoviError("not-found", "There is no such field.");
+  // A field of a source the person may not use answers as one that does not exist.
+  if (!row || !(await env.scope.checker.hasAnyDataAccess(row.datasourceId))) {
+    throw new NoviError("not-found", "There is no such field.");
+  }
   // Decided before anything else, so a field of a table the person may not see says no more than this.
   const access = await env.scope.checker.tableAccess(row.datasourceId, {
     tableId: row.tableId,

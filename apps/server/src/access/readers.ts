@@ -30,11 +30,14 @@ import { type AccessChecker, type Openers, toDataGrant } from "./checker.ts";
  * where each question it is built on is), applied to each group as a
  * member of it alone would have them: that group's grants and Everyone's.
  * What a question reads is resolved once, as the person asking may see it;
- * each group is then judged in memory. Only data the person asking may
- * see is spoken of: a question whose data they may not see themselves (as
- * a run of it as saved would decide), or that cannot be resolved for them,
- * is left out, so the answer tells nobody of grants on data they are
- * denied, nor whether a data source they may not use exists.
+ * each group is then judged in memory. Only what the person asking may see
+ * is spoken of, decided here and nowhere else, so no caller can hand it
+ * what they may not: a question is judged as a dashboard judges its cards
+ * (shown, as available, only when it is there, not in the trash, where the
+ * person may open it, and reading data they may see, as a run of it as
+ * saved would decide); any other is left out, so the answer tells nobody of
+ * a question they may not open, of grants on data they are denied, nor
+ * whether a data source they may not use exists.
  */
 
 /** What one question reads, as far as deciding who may see it goes. */
@@ -108,29 +111,53 @@ const opens = (openers: Openers | undefined, groupId: string): boolean =>
       (openers.groupIds.includes(groupId) || openers.groupIds.includes(EVERYONE_GROUP_ID))));
 
 /**
+ * The query of a question, when the person asking sees it as a dashboard
+ * shows them a card as available: it is there and not in the trash, they
+ * may open where it is, and they may see the data it reads (`readingOf`
+ * decides that last). Null for any other.
+ */
+async function shownQuery(
+  services: Services,
+  checker: AccessChecker,
+  questionId: string,
+): Promise<Query | null> {
+  const scope = scopeFor(services, checker);
+  try {
+    const row = await scope.question(questionId);
+    return row && (await scope.canViewQuestion(row)) ? row.query : null;
+  } catch (error) {
+    // One this version cannot read is shown as unavailable, and said nothing of.
+    if (isNoviError(error)) return null;
+    throw error;
+  }
+}
+
+/**
  * Of those who can open a thing in collection `collectionId`, which groups
- * can see the data its questions read (one question; a dashboard's cards'):
- * null where everyone who can open it can see all of it, where it is in
- * someone's own items, where administrators alone can open it, or where
- * the person asking may see the data of none of its questions. `checker`
- * is the person asking: only questions whose data they may see are judged,
- * and groups are named only where they may otherwise know them by name
- * (`DataAudience`).
+ * can see the data its questions read (one question; the questions a
+ * dashboard's cards show, by id): null where everyone who can open it can
+ * see all of it, where it is in someone's own items, where administrators
+ * alone can open it, or where the person asking sees none of its questions.
+ * `checker` is the person asking: only the questions they see, as a
+ * dashboard shows them its cards as available (`shownQuery`), are judged
+ * and counted, and groups are named only where they may otherwise know
+ * them by name (`DataAudience`).
  */
 export async function dataAudience(
   services: Services,
   checker: AccessChecker,
   collectionId: string,
-  queries: readonly Query[],
+  questionIds: readonly string[],
 ): Promise<DataAudience | null> {
   const openers = await checker.openers(collectionId);
   if (openers.kind === "personal") return null;
   if (openers.kind === "groups" && openers.groupIds.length === 0) return null;
-  if (queries.length === 0) return null;
+  if (questionIds.length === 0) return null;
 
   const readings: Reading[] = [];
-  for (const query of queries) {
-    const reading = await readingOf(services, checker, query);
+  for (const id of new Set(questionIds)) {
+    const query = await shownQuery(services, checker, id);
+    const reading = query === null ? null : await readingOf(services, checker, query);
     if (reading !== null) readings.push(reading);
   }
   if (readings.length === 0) return null;

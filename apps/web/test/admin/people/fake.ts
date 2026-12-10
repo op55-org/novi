@@ -89,6 +89,8 @@ export class FakePeopleNovi {
     [ADMIN_GROUP_ID, { id: ADMIN_GROUP_ID, name: "Administrators", kind: "administrators" }],
   ]);
   memberships: MembershipRow[] = [];
+  /** The groups each question of what an invitation gives was asked for, in order. */
+  invitationAsks: string[][] = [];
   sources: DatasourceSummary[] = [];
   tables = new Map<string, TableMetadata[]>();
   dataGrants = new Map<string, { revision: number; grants: DataGrant[] }>();
@@ -599,13 +601,20 @@ export class FakePeopleNovi {
     if (route === "GET /api/v1/invitations/access") {
       if (!this.isAdmin(ME_ID))
         return refuse(403, "forbidden", "Only administrators invite people.");
+      // As the server decides it: Everyone and the chosen groups, each of which must exist.
+      this.invitationAsks.push(query?.getAll("groupIds") ?? []);
+      const chosen = (query?.getAll("groupIds") ?? []).filter((id) => id !== EVERYONE_GROUP_ID);
+      if (chosen.some((id) => !this.groups.has(id))) {
+        return refuse(400, "invalid-request", "One of the chosen groups does not exist.");
+      }
       const root = this.collections.find((node) => node.id === ROOT_COLLECTION_ID);
       if (!root) return refuse(404, "not-found", "There is no shared collection.");
+      const memberOf = new Set([EVERYONE_GROUP_ID, ...chosen]);
       return ok({
         collection: { id: root.id, name: root.name },
-        level: resolveContentLevel(this.content.grants, new Set([EVERYONE_GROUP_ID]), [
-          ROOT_COLLECTION_ID,
-        ]),
+        level: memberOf.has(ADMIN_GROUP_ID)
+          ? "edit"
+          : resolveContentLevel(this.content.grants, memberOf, [ROOT_COLLECTION_ID]),
       });
     }
     const identity = /^\/api\/v1\/users\/([^/]+)\/identities\/([^/]+)$/.exec(path);
