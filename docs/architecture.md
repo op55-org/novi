@@ -2226,7 +2226,13 @@ says how.
   every panel as a wrong value of its kind and holds that it is drawn or
   said.
 - **A picker offers only what its chart takes there.** What a picker
-  needs of a column is its filter (`ColumnFilter`); which pickers may not
+  needs of a column is its filter (`ColumnFilter`), read against the
+  result's values: a column its chart would refuse for this result is not
+  offered (bars along single times, a radar of fewer than three spokes, a
+  funnel summing steps of a number that does not add up, an axis along
+  which rows would be drawn over each other); a column stored before is
+  still drawn or refused in place of the drawing, saying what to change.
+  Which pickers may not
   share a column is declared once, on either of a pair
   (`ColumnControl.apartFrom`: a chart's X axis and Split by, a pivot's
   Rows and Columns, a Sankey's From and To, a scatter's bubble size and
@@ -2250,7 +2256,7 @@ says how.
   nothing up: it takes any measure, with one row for each step where the
   measure does not add up. Under such a measure a table's totals cell is
   empty; its accessible name says the measure is not totalled ("Average
-  is not totalled"). "Total" stands under the first shown column that is
+  is not totalled", Herceg's `noTotalName`). "Total" stands under the first shown column that is
   not a measure, wherever columns are moved or hidden, and under no
   measure; with none shown, the row alone is named "Total".
 - **No mark covers another.** A chart along an axis fits where each row
@@ -2261,28 +2267,52 @@ says how.
   value ("Revenue, North"); stacked, each number stacks apart. Lines and
   areas are drawn in the axis's order whatever the rows' order. Bars along
   times need times grouped by a unit: Herceg makes bars as wide as the two
-  closest times allow. A combo's bars on both axes stand side by side
-  along names; along times or numbers Herceg would draw them over each
-  other, so its right axis' bars are drawn as a line, and the settings say
-  so. Bars and areas start at zero, which a logarithmic axis does not
-  have: an axis with either on it stays linear, and the settings say so.
+  closest times allow. A combo's bars on both axes stand side by side,
+  along names, times, and numbers alike. Bars and areas start at zero,
+  which a logarithmic axis does not have: an axis with either on it stays
+  linear, and the settings say so.
 - **A pair of a number and a value** is a series of its own: its key is
-  `pairKey(measure, value)` (`["sum_cost","North"]`), and it takes a color
-  and no name (Herceg names it by its parts). Up to the palette's eight
+  `pairKey(measure, value)` (`["sum_cost","North"]`), and it takes a name
+  and a color of its own. Herceg's scale and names take it by its parts
+  (`seriesPair`: `{ field, value }`), never by its written name, which two
+  pairs may share. Unnamed, it is its number's name and its value's,
+  number first ("Revenue, North", `pairName`): pairs are listed, colored,
+  and stacked number by number, so a legend reads in runs of one number.
+  Up to the palette's eight
   pairs each has its own color, the first number's pairs those of their
   values; past it, each value's color, the numbers told apart by the
   legend and their stacks (a color saved for a pair or a number, which
   is not shown then, is said). A color saved for a value or for a number
   still applies to its pairs, a pair's own first.
   Past twenty series the picker ranks such a chart low.
-- **Every series is named, at every size.** On a phone and in the
-  smallest card the legend stays, above or below the plot, its names
+- **Every series is named where there is room to name it.** On a phone
+  and in a small card the legend goes above or below the plot, its names
   wrapped or shortened (`isSmall`); axis titles, a pie's names in place,
-  and a scatter's key of sizes give way first. Charts that name their
-  parts where they draw them (funnel, treemap, sunburst, Sankey) need no
-  legend. `test/small.test.ts` holds it for every visualization.
-- **A time axis names each bucket so it can be read alone** ("Jan 2026",
-  not "2026" under a lone January): its ticks take the field's format.
+  and a scatter's key of sizes give way first. A legend that would take
+  more than a third of the drawing's height (or beside the plot, of its
+  width) is left out of a card, so the marks keep their room; a drawing
+  as tall as an expanded card, on a phone too, always has it
+  (`legendOption`). The legend's room is estimated with Herceg's text
+  estimate, as Herceg exports no measure of a legend. Charts that name
+  their parts where they draw them (funnel, treemap, sunburst, Sankey)
+  need no legend. `test/small.test.ts` and `test/sizes.ts` hold it for
+  every visualization, measuring a legend by drawing one.
+- **An axis may shorten; nothing that names one value does.** A value
+  axis of large numbers writes its ticks short ("20K", "1.5M"); a
+  tooltip, the keyboard, a value label a person turned on, a table, and a
+  download write each value as its column does, in full (`axisFormats`).
+- **A time axis says its year once, and each bucket reads with it**
+  (`timeAxisFormat`). Minutes, hours, days, and months take Herceg's
+  calendar labels: the first written whole, the others to the unit, a
+  boundary as the larger unit ("Feb 2024 · Mar · Apr", "Mar 10, 2024,
+  09:00 · 10:00"), and a lone bucket as finely as it needs ("Jan 2026",
+  not "2026" under a lone January), ticked by the buckets' count so no
+  tick is finer than the unit. Years ("2026"), quarters ("Q1 2024"),
+  weeks (by their first day), and a format a person chose are written as
+  the column writes them, whole at each tick.
+- **A combined chart writes no values** and offers no "Show values": a
+  bar's values and a line's do not keep off one another, so they would be
+  written over each other wherever a line meets its bars.
 - **Lines and a combo's lines and areas** draw a dot at each value ("Dots
   at each value") by default where a series has at most 24 values; an area
   only where it has one series, or series of one value each (an area of one
@@ -2295,7 +2325,10 @@ says how.
 - **Clicks** are read from Herceg's events by one resolver, which gives the
   column values an item stands for (a value, a range for a time bucket
   or a bin, or null for the empty group); `drills` in `@novi/query` turns
-  them into actions.
+  them into actions. A scatter's point stands for its row: every grouping
+  of a summary, or of rows each row's own values, so a click offers what
+  the library offers for that row (see these rows, or filters by its
+  values).
 - **Series colors are assigned by value**: each value hashes to a color of
   Herceg's palette, and values that land on the same color take the next
   free one, so the series present always differ (up to the palette's
@@ -2346,6 +2379,7 @@ How each visualization draws a missing measure:
 | Histogram | A row with no number is in no bin, counted; a bin of the query with no height has no bar, counted; a row's height, where a measure is chosen for rows binned here, of none or below zero is counted. Bins start at the smallest bin's edge, aligned to the binning's origin |
 | Box plot | Not in its box's spread, counted |
 | Candlestick | No candle without all four prices, or with an open or close outside its low and high, counted |
+| Waterfall | No step, counted; the total is carried past it. A step with no time or number is counted too; one with no name is the empty group's step. The last step as the closing total needs no amount: it draws the total so far |
 | Number, progress, gauge | "–"; rows after the first, which is the one shown, are counted |
 | Trend | A gap in its line; a row with no period is counted. With its line off, the periods before the two it compares are counted |
 | Table | The column's missing text ("–") |
@@ -2358,7 +2392,12 @@ What a chart leaves out it leaves out itself, before Herceg sees its
 rows: Herceg's own report of what a mark left out (`report: true`) is
 empty for every drawing, but for what Novi draws on purpose, a missing
 measure as a gap or an empty place and an infinite one beside the row's
-other measures (`test/report.test.ts`).
+other measures (`test/report.test.ts`). A line or an area of one measure
+hands Herceg its missing values as gaps (`continuity.defined`), which
+Herceg neither counts nor names in its description; a bar's, a heatmap
+cell's, a radar vertex's, and a line's of several measures Herceg counts,
+and its description says "Not drawn: 1 row missing Count." where the
+notices say nothing, as Herceg has no option to leave them out.
 `packages/viz/test/accounting.ts` reads what each mark hands Herceg by
 Herceg's own rules, `prepared.ts` that it holds the result's values
 exactly, and `read.ts` and `placed.ts` the SVG Herceg draws of it against
@@ -2371,10 +2410,21 @@ wrong, under every setting a person can set ([Tests](extending.md#tests)).
 | --- | --- |
 | Tables | Table (Herceg grid), pivot table (one grouping down by one across, with totals when every measure adds up) |
 | Numbers | Number, trend, gauge, progress |
-| Time and comparison | Line, area, bar, row, combo (bars and lines, two axes) |
+| Time and comparison | Line, area, bar, row, combo (bars and lines, two axes), waterfall |
 | Part of a whole | Pie and donut, funnel, treemap, sunburst |
 | Distribution and relation | Scatter and bubble, histogram, box plot, heatmap |
 | Flow and other | Sankey, radar, candlestick, map of points |
+
+**A waterfall** carries a running total along the steps of one grouping
+in the result's order (a time or a number named as its column writes
+it), for a number that adds up, one row a step. It is offered for one
+grouping and one number and never chosen of itself. Settings: the first
+step as a starting balance (the total is set to it); the total at the end
+added by Novi ("Total", which a click names nothing of), taken from the
+result's last step (its amount ignored: Herceg draws the total so far),
+or none; values at each step, the running total, or both; lines between
+steps; and colors for increase, decrease, and total, the theme's unless
+chosen. A click on a step stands for its row.
 
 **A chart as a picture.** "Download" on a question's answer, on a
 dashboard card, and on a card's expanded view offers the drawing on
@@ -2386,8 +2436,8 @@ settings, by the registry alone (`drawPicture`, `Visualization`'s
 | --- | --- |
 | Size | 960 by 540 CSS pixels, a 16:9 slide's size in points, so on a whole slide its text reads at the size it has on screen; taller where its words need room. PNG at twice that (1920 by 1080). |
 | Theme | The mode on screen, in literal colors on Novi's card surface. |
-| Title | The settings' title, else the question's or card's name; the settings' description under it. Wrapped to the width, three lines at most. |
-| Drawing | Drawn again at the room left, with no title of its own: a chart's Herceg static SVG (its legend among it), a tile written by Novi, or a self-drawn visualization's `toSVG`. |
+| Title | The settings' title, else the question's or card's name; the settings' description under it. Novi's text over the drawing, as a card's or a question page's title is the page's own on screen, not Herceg's title in the chart. Wrapped to the width, three lines at most, measured as Herceg measures: in a page, the page's fonts (`measurer(document)`), and Herceg's estimate without one; the chart in it lays out its words with the same measure. |
+| Drawing | Drawn again at the room left, with no title of its own: a chart's Herceg static SVG (its legend among it), a tile written by Novi, or a self-drawn visualization's `toSVG`. Its values are not written as titles a browser shows on hover (Herceg's `tooltip: "title"`): they would make the file two to four times as large (a line of 175 points from 6 KB to 27 KB, a scatter of 400 from 19 KB to 78 KB) for a hover only a browser opening the SVG gives, and past 5,000 items Herceg writes none. |
 | Notices | Every notice the drawing says of itself (`Drawn.notices`), under it in its words, wrapped, in the quieter ink, which holds 4.5:1 on the surface in both modes. Herceg's own caption of what it left out (`omissionCaption`) is not drawn: Novi's notices say more. |
 | File | `<name>.svg` or `<name>.png`, the question's name without what file systems refuse. |
 

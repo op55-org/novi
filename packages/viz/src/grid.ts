@@ -67,6 +67,8 @@ export function columnWidth(column: Pick<VizColumn, "baseType" | "semanticType">
  * The totals row's label ("Total") stands under the first shown column
  * that is not a measure, wherever columns are moved, hidden, or pinned;
  * with none shown there is no label, and the row keeps its accessible name.
+ * A measure that is not totalled names its empty totals cell for
+ * assistive technology (`GridDrawing.untotalled`, Herceg's `noTotalName`).
  */
 export function gridModelOptions(
   drawing: GridDrawing,
@@ -74,7 +76,11 @@ export function gridModelOptions(
   view: RowView<Schema> = rowView(table),
 ): GridModelOptions {
   const data = view;
+  const untotalled = new Map(
+    (drawing.untotalled ?? []).map(({ column, name }) => [column, name] as const),
+  );
   const columns: GridColumn[] = drawing.columns.map((description) => {
+    const noTotalName = untotalled.get(description.column);
     const column: GridColumn = {
       field: description.column,
       hidden: description.hidden,
@@ -85,6 +91,7 @@ export function gridModelOptions(
       ...(drawing.totals?.[description.column] !== undefined
         ? { aggregate: description.column }
         : {}),
+      ...(noTotalName !== undefined ? { noTotalName } : {}),
     };
     return column;
   });

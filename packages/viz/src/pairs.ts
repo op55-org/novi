@@ -1,7 +1,8 @@
 /**
  * The series of a chart split by a grouping with several measures: a pair
  * of a measure and a value of the grouping each ("Revenue, North"), as
- * Herceg draws them. Settings set for one are stored by its key.
+ * Herceg draws them. Settings set for one are stored by its key; Herceg's
+ * scales and names take it by its parts (`seriesPair`).
  */
 
 /**
@@ -33,9 +34,23 @@ export function pairOf(key: string): { measure: string; value: string } | undefi
 }
 
 /**
- * How Herceg names a pair where a color scale looks it up: its measure's
- * column name and its value, as stored, joined by a comma and a space.
+ * How a pair is named where no name is set for it: its measure's name,
+ * then its value's ("Revenue, North"). The measure comes first because
+ * pairs are listed, colored, and stacked measure by measure, so a legend
+ * reads in runs of one measure. Herceg writes it from the parts
+ * (`PAIR_LABEL`); Novi writes it the same way where it names a pair itself.
  */
-export function pairLookup(measure: string, value: string): string {
+export function pairName(measure: string, value: string): string {
   return `${measure}, ${value}`;
+}
+
+/** `pairName` as the label parts of a Herceg mark that draws pairs. */
+export const PAIR_LABEL = [{ seriesPart: "field" }, ", ", { seriesPart: "series" }] as const;
+
+/**
+ * A pair as a Herceg scale and `pairNames` name it: by its parts, the
+ * measure's column name and the value as the chart's table holds it.
+ */
+export function seriesPair(measure: string, value: string): { field: string; value: string } {
+  return { field: measure, value };
 }

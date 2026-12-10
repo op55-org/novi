@@ -1,5 +1,6 @@
 import { boxplot, type ChartConfig } from "herceg";
 import {
+  axisFormats,
   axisTitle,
   baseOptions,
   categoryValues,
@@ -117,13 +118,14 @@ export const implementation: VisualizationImplementation<BoxPlotSettings> = {
     const { result, settings, context, stats } = input;
     const x = requireColumn(result.columns, settings.x, "a grouping of names for the boxes");
     const y = requireColumn(result.columns, settings.y, "a number whose spread to show");
-    const yFormat = valueAxisFormat([y], settings.columns, stats);
+    const yFormats = axisFormats(valueAxisFormat([y], settings.columns, stats), [y], input.fields);
     // A row with no number has no place in its group's spread: counted. A
     // row with no group is in the "(empty)" box.
     const issues = new IssueList(input);
     rowsMeeting(input.table, [{ column: y.name, need: "value" }], issues);
     const options: ChartConfig = {
       ...baseOptions(input, settings),
+      fields: [...input.fields, ...yFormats.fields],
       marks: [
         // One box a category, in the accent: the axis names each box, and
         // series would put the boxes side by side, each a slice of its band.
@@ -140,7 +142,7 @@ export const implementation: VisualizationImplementation<BoxPlotSettings> = {
       x: { ...axisTitle(settings.xTitle, context), domain: categoryValues(input.table, x.name) },
       y: {
         ...axisTitle(settings.yTitle, context),
-        ...(yFormat ? { format: yFormat } : {}),
+        ...yFormats.axis,
       },
     };
     return {

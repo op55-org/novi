@@ -22,6 +22,7 @@ import { sunburst } from "./visualizations/sunburst/definition.ts";
 import { table } from "./visualizations/table/definition.ts";
 import { treemap } from "./visualizations/treemap/definition.ts";
 import { trend } from "./visualizations/trend/definition.ts";
+import { waterfall } from "./visualizations/waterfall/definition.ts";
 
 /**
  * The built-in visualizations, in the picker's order within each group.
@@ -42,6 +43,7 @@ const BUILTIN: readonly VisualizationDefinition[] = [
   bar,
   row,
   combo,
+  waterfall,
   pie,
   funnel,
   treemap,

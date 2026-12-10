@@ -240,7 +240,11 @@ export const implementation: VisualizationImplementation<MapSettings> = {
       ...baseOptions(input, settings),
       fields,
       projection: projectionFor(stats, latitude.name, longitude.name),
-      legend: legendOption(settings.legend, keys.length, context),
+      legend: legendOption(
+        settings.legend,
+        series.map((one) => one.label),
+        context,
+      ),
       ...(color ? { scales: { color: scale } } : {}),
       marks: [
         geoshape(worldTable(), {

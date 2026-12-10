@@ -190,13 +190,6 @@ describe("what changes the reading", () => {
     words: string;
   }[] = [
     {
-      name: "bars asked for on both axes, drawn as a line",
-      type: "combo",
-      result: fixtures.revenueByMonth,
-      settings: { seriesSettings: { count: { display: "bar" } } },
-      words: "Bars on both axes would cover each other along times; Count is drawn as a line.",
-    },
-    {
       name: "a logarithmic axis asked for with bars, drawn linear",
       type: "bar",
       result: fixtures.revenueByCategory,

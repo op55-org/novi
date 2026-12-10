@@ -132,9 +132,8 @@ describe("the panel's fields", () => {
       <Panel result={fixtures.revenueByMonth()} type="line" start={{ y: ["sum_total"] }} />,
     );
     const user = userEvent.setup();
-    const data = await screen.findByRole("button", { name: /^Data/ });
-    // Someone chose the measure: the mapping is open.
-    expect(data.getAttribute("aria-expanded")).toBe("true");
+    // The only grouping leaves the X axis no choice: the mapping is the measures alone.
+    expect(screen.queryByLabelText("X axis")).toBeNull();
     const y = await screen.findByRole("group", { name: /^Y axis/ });
     expect(within(y).queryByRole("button", { name: /^Move / })).toBeNull();
     expect(within(y).queryByRole("button", { name: /^Take / })).toBeNull();

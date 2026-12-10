@@ -1,5 +1,7 @@
 import type { FormControl, Json, TypeFamily } from "@novi/core";
-import { family, isAdditive, isBinned, type VizColumn } from "./columns.ts";
+import { family, isAdditive, isBinned, isTemporal, type VizColumn } from "./columns.ts";
+import { type ResultStats, statsOf } from "./stats.ts";
+import { covering, onePerPlace } from "./suitability.ts";
 
 /**
  * The settings panel vocabulary: sections of controls, as `core`'s forms
@@ -18,13 +20,52 @@ export type PanelVisibility =
   | { key: string; set: true; in?: undefined };
 
 /**
- * Whether a control shown by `when` shows, given the value its key's
- * setting resolved to: always without `when`.
+ * A panel over one result: what decides whether a control shows
+ * (`shownWhen`) and which columns a picker offers (`offeredColumns`).
  */
-export function shownWhen(when: PanelVisibility | undefined, value: unknown): boolean {
-  if (when === undefined) return true;
-  if ("set" in when && when.set) return value !== undefined && value !== null && value !== "";
-  return (when.in ?? []).some((allowed) => allowed === value);
+export interface PanelState<C extends VizColumn = VizColumn> {
+  panel: SettingsPanel;
+  /** The result's columns. */
+  columns: readonly C[];
+  /** The result's statistics (`resultStats`): what a picker offers may depend on its values. */
+  stats: ResultStats;
+  /** The settings as stored. */
+  stored: Readonly<Record<string, Json>>;
+  /** What a setting resolved to, by its key. */
+  resolved: (key: string) => unknown;
+}
+
+/**
+ * Whether a control shows: while its `visibleWhen` holds for the value its
+ * key's setting resolved to, and, for a column picker, while it has a
+ * choice to make over this result: more than one column it takes (a
+ * column another picker holds counts, since choosing it moves that one),
+ * one it can also be left without, one it does not hold, or a column
+ * stored for it that it no longer holds. A picker that can only ever hold
+ * the column it holds cannot act, and does not show.
+ */
+export function shownWhen<C extends VizColumn>(
+  control: PanelControl,
+  context: PanelState<C>,
+): boolean {
+  const when = "visibleWhen" in control ? control.visibleWhen : undefined;
+  if (when !== undefined) {
+    const value = context.resolved(when.key);
+    const holds =
+      "set" in when && when.set
+        ? value !== undefined && value !== null && value !== ""
+        : (when.in ?? []).some((allowed) => allowed === value);
+    if (!holds) return false;
+  }
+  if (control.kind !== "column") return true;
+  const taken = fitting(control, context);
+  const held = heldBy(context, control.key);
+  return (
+    taken.length > 1 ||
+    (control.min === 0 && taken.length > 0) ||
+    taken.some((column) => !held.includes(column.name)) ||
+    storedColumns(context.stored[control.key]).some((name) => !held.includes(name))
+  );
 }
 
 /** A form's control as a panel takes it: shown by a `PanelVisibility`. */
@@ -52,6 +93,28 @@ export interface ColumnFilter {
    * in bins already; not a grouping's single values (`isBinned`).
    */
   binnable?: boolean | undefined;
+  /**
+   * Times only where grouped by a unit (by day, by month), not single
+   * times: a bar at each single time is too thin to see (`barsAlong`).
+   */
+  grouped?: boolean | undefined;
+  /** Only columns with at least this many values in the result: a radar's spokes. */
+  minValues?: number | undefined;
+  /**
+   * Only columns along which the result's rows each have a place of their
+   * own (`"alone"`), or of their own within the values of another grouping
+   * the chart splits them by (`"split"`): elsewhere they would be drawn
+   * over each other (`covering`).
+   */
+  rowsPlaced?: "alone" | "split" | undefined;
+  /**
+   * The key of the picker whose column places this number, where the
+   * chart sums the rows of one place: a number that does not add up is
+   * offered only where each value of that column has one row of the
+   * result (`onePerPlace`), and while this picker holds such a number,
+   * that picker offers only columns of one row a value.
+   */
+  summedAt?: string | undefined;
 }
 
 /** Choosing columns of the result: one (stores a name) or several (stores a list of names). */
@@ -206,9 +269,12 @@ export function accepts(
     additive?: boolean | undefined;
     /** Whether the query put its values in bins (`isBinned`). */
     binned?: boolean | undefined;
+    /** Whether its values are single times: times grouped by no unit. */
+    single?: boolean | undefined;
   },
 ): boolean {
   if (filter.role !== undefined && filter.role !== column.role) return false;
+  if (filter.grouped === true && column.single === true) return false;
   if (filter.binnable === true && column.role === "dimension" && column.binned !== true) {
     return false;
   }
@@ -255,27 +321,76 @@ export function storedColumns(value: Json | undefined): string[] {
 }
 
 /**
- * The columns a picker offers: those its filter takes (`accepts`), less
+ * The columns a picker offers: those its filter takes of this result
+ * (`accepts`, and what its values allow: `minValues`, `summedAt`), less
  * those a picker apart from it (`apartKeys`) stores. Choosing one of these
- * is never refused by `resolve`; a picker whose column is only chosen
- * automatically moves off a column chosen here.
+ * is never refused by `resolve`, and its chart draws it; a picker whose
+ * column is only chosen automatically moves off a column chosen here.
  */
 export function offeredColumns<C extends VizColumn>(
-  panel: SettingsPanel,
   control: ColumnControl,
-  columns: readonly C[],
-  stored: Readonly<Record<string, Json>>,
+  state: PanelState<C>,
 ): C[] {
-  const taken = new Set(apartKeys(panel, control.key).flatMap((key) => storedColumns(stored[key])));
-  return columns.filter(
+  const taken = new Set(
+    apartKeys(state.panel, control.key).flatMap((key) => storedColumns(state.stored[key])),
+  );
+  return fitting(control, state).filter((column) => !taken.has(column.name));
+}
+
+/** The columns of this result a picker's filter takes, whatever other pickers hold. */
+function fitting<C extends VizColumn>(control: ColumnControl, state: PanelState<C>): C[] {
+  const filter = control.accepts;
+  const byName = new Map(state.columns.map((column) => [column.name, column]));
+  const oneRowEach = (column: C | undefined) =>
+    column === undefined || onePerPlace(state.stats, column);
+  // While a number that does not add up is summed at this picker's places,
+  // each of its columns must give one row a place.
+  const summedHere = columnPickers(state.panel).some(
+    (other) =>
+      other.accepts.summedAt === control.key &&
+      heldBy(state, other.key).some((name) => {
+        const held = byName.get(name);
+        return held !== undefined && !isAdditive(held);
+      }),
+  );
+  const places = filter.summedAt === undefined ? [] : heldBy(state, filter.summedAt);
+  return state.columns.filter(
     (column) =>
-      !taken.has(column.name) &&
-      accepts(control.accepts, {
+      accepts(filter, {
         role: column.role,
         family: family(column),
         semanticType: column.semanticType,
         additive: isAdditive(column),
         binned: isBinned(column),
-      }),
+        single: isTemporal(column) && column.unit === undefined,
+      }) &&
+      (filter.minValues === undefined || valuesOf(state.stats, column) >= filter.minValues) &&
+      (filter.rowsPlaced === undefined ||
+        state.stats.columns[column.name] === undefined ||
+        covering(state.columns, state.stats, column, filter.rowsPlaced === "split") ===
+          undefined) &&
+      (filter.summedAt === undefined ||
+        isAdditive(column) ||
+        places.every((name) => oneRowEach(byName.get(name)))) &&
+      (!summedHere || oneRowEach(column)),
+  );
+}
+
+/**
+ * How many values a column has in the result, the empty group one of
+ * them; as many as any picker asks where the statistics know none.
+ */
+function valuesOf(stats: ResultStats, column: VizColumn): number {
+  if (stats.columns[column.name] === undefined) return Number.POSITIVE_INFINITY;
+  const { distinct, distinctCapped, missing } = statsOf(stats, column.name);
+  if (distinctCapped) return Number.POSITIVE_INFINITY;
+  return distinct + (missing > 0 ? 1 : 0);
+}
+
+/** The column names a setting resolved to, as a picker holds them. */
+function heldBy(state: PanelState, key: string): string[] {
+  const resolved = state.resolved(key);
+  return storedColumns(
+    typeof resolved === "string" || Array.isArray(resolved) ? (resolved as Json) : undefined,
   );
 }
