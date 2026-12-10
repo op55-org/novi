@@ -114,6 +114,8 @@ export interface ClusterServer {
   name: string | null;
   /** What holds its statements (PGlite only). */
   stage: Stage;
+  /** Its signals to the others, and theirs to it. */
+  signals: Signals;
   logs: ReturnType<typeof memoryLogger>;
   /** Whether it was killed or retired: it no longer reaches the database. */
   dead: boolean;
@@ -477,7 +479,15 @@ export async function startCluster(options: ClusterOptions): Promise<Cluster> {
       ...(options.runLimits ? { runLimits: options.runLimits } : {}),
     });
     await novi.start();
-    const server = { novi, database, name: reach.name, stage: reach.stage, logs, dead: false };
+    const server = {
+      novi,
+      database,
+      name: reach.name,
+      stage: reach.stage,
+      signals: reach.signals,
+      logs,
+      dead: false,
+    };
     servers.push(server);
     return server;
   };

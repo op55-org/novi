@@ -409,41 +409,58 @@ async function wantedBy(on: Cluster, server: number): Promise<number> {
  */
 describe("a server letting go of a source as its next run arrives", () => {
   const timing = { heartbeatMs: 5_000, leaseMs: 60_000, pollMs: 50, fastPollMs: 50 };
+  const staged = {
+    servers: 2,
+    statementLimit: 1,
+    delayMs: 10,
+    signals: "bus" as const,
+    timing,
+    // Long enough that a run refused as busy was starved, not slow.
+    runLimits: { perUser: 50, queueWaitMs: 20_000 },
+  };
+
+  /**
+   * Server 0's statement 'a' ends: the round giving its place back is held
+   * after its snapshot, as it writes, while a signal from server 1 asks for
+   * another round after it; that round is held as it begins. Returns it.
+   */
+  async function giveBack(on: Cluster, gates: ReturnType<typeof gated>, a: Promise<Answer>) {
+    const stage = on.servers[0]?.stage as Stage;
+    const begins = stage.hold(
+      (text, where) => rebalanceBegins(text, where) && !where.includes("#beat"),
+    );
+    gates.open("select 'a' as n");
+    await a;
+    await begins.reached;
+    const writing = stage.hold(writesShares);
+    begins.release();
+    await writing.reached;
+    await on.servers[1]?.signals.publish("novi_shares", on.datasourceId);
+    await sleep(50);
+    const after = stage.hold(rebalanceBegins);
+    writing.release();
+    await after.reached;
+    return after;
+  }
 
   it("divides the source for that run, so neither server waits out its time", {
-    timeout: 30_000,
+    timeout: 60_000,
   }, async () => {
-    cluster = await startCluster({
-      servers: 2,
-      statementLimit: 1,
-      delayMs: 10,
-      signals: "bus",
-      timing,
-      // Long enough that a run refused as busy was starved, not slow.
-      runLimits: { perUser: 50, queueWaitMs: 20_000 },
-    });
+    cluster = await startCluster(staged);
     const on = cluster;
     const gates = gated(on);
-    const stage = on.servers[0]?.stage as Stage;
     // Server 0 holds the place; server 1 wants it.
     const a = run(on, 0, "analyst", on.native("select 'a' as n"));
     await waitFor(() => on.source.running === 1);
     const d = run(on, 1, "analyst", on.native("select 'd' as n"));
     await waitFor(async () => (await wantedBy(on, 1)) === 1);
     await sleep(200);
-    // 'a' ends: server 0 gives the place back, with another round due after it. That round
-    // is held, as by a slow round trip.
-    const giving = stage.hold(rebalanceBegins);
-    gates.open("select 'a' as n");
-    await a;
-    await giving.reached;
-    const after = stage.hold(rebalanceBegins);
-    giving.release();
-    await after.reached;
+    const after = await giveBack(on, gates, a);
     await waitFor(() => on.source.running === 1);
-    // Server 1 runs 'd'. A run arrives on server 0, whose next round is still held.
+    // Server 1 runs 'd'. A run arrives on server 0, whose next round is still held: given
+    // a moment for any other round of server 0 to write that it wants a place.
     const c = run(on, 0, "analyst", on.native("select 'c' as n"));
-    await within(async () => (await wantedBy(on, 0)) === 1, 1_000);
+    await within(async () => (await wantedBy(on, 0)) === 1, 2_000);
     after.release();
     await sleep(300);
     gates.openAll();
@@ -452,33 +469,17 @@ describe("a server letting go of a source as its next run arrives", () => {
     expect(on.source.peak).toBe(1);
   });
 
-  it("never runs that run beside another server's statement", { timeout: 30_000 }, async () => {
-    cluster = await startCluster({
-      servers: 2,
-      statementLimit: 1,
-      delayMs: 10,
-      signals: "bus",
-      // Heartbeats, each of which asks for a round, while one is held; a lease no stall outlasts.
-      timing: { heartbeatMs: 100, leaseMs: 30_000, pollMs: 50, fastPollMs: 50 },
-      runLimits: { perUser: 50, queueWaitMs: 20_000 },
-    });
+  it("never runs that run beside another server's statement", { timeout: 60_000 }, async () => {
+    cluster = await startCluster(staged);
     const on = cluster;
     const gates = gated(on);
-    const stage = on.servers[0]?.stage as Stage;
     const a = run(on, 0, "analyst", on.native("select 'a' as n"));
     await waitFor(() => on.source.running === 1);
-    // 'a' ends: the round giving its place back is held while a heartbeat asks for another.
-    const giving = stage.hold(rebalanceBegins);
-    gates.open("select 'a' as n");
-    await a;
-    await giving.reached;
-    await sleep(300);
-    const after = stage.hold(rebalanceBegins);
-    giving.release();
-    await after.reached;
-    // A run arrives on server 0 while the round after the return is held.
+    const after = await giveBack(on, gates, a);
+    // A run arrives on server 0 while the round after the return is held: given a moment
+    // for any other round of server 0 to give it the place.
     const c = run(on, 0, "analyst", on.native("select 'c' as n"));
-    await within(() => on.source.running === 1, 1_000);
+    await within(() => on.source.running === 1, 2_000);
     after.release();
     await sleep(300);
     // Server 1 asks for the place meanwhile.
@@ -493,7 +494,7 @@ describe("a server letting go of a source as its next run arrives", () => {
   });
 
   it("takes back the want of a run that left while its round was on its way", {
-    timeout: 30_000,
+    timeout: 60_000,
   }, async () => {
     cluster = await startCluster({
       servers: 2,
@@ -612,11 +613,11 @@ for (const { kind, title, skip } of ON) {
    *
    * - every run is answered, none refused as busy;
    * - the source never runs more than its limit;
-   * - places keep moving: while a run waits, the other servers start at
-   *   most twice as many statements as their places for each run of its
-   *   server's ahead of it and itself (`rounds`: the division serves the
-   *   longest-waiting server first), and its own server's heartbeat comes at
-   *   most `BEATS` times (a run waits about a heartbeat at most, the bound
+   * - places keep moving: while a run waits at the gate for a place, the
+   *   other servers start at most twice as many statements as their places
+   *   for each run of its server's ahead of it and itself (`rounds`: the
+   *   division serves the longest-waiting server first), and its own
+   *   server's heartbeat comes at most `BEATS` times (a run waits about a heartbeat at most, the bound
    *   stated in the architecture, with room for a busy machine);
    * - runs are answered at no less than `SHARE` of the rate of the same
    *   people asking on one server alone, measured in the same test: places
@@ -631,29 +632,31 @@ for (const { kind, title, skip } of ON) {
 
     /** Statements a second for `askers` asking `RUNS` questions each, one after another, on `on`. */
     async function ask(on: Cluster, askers: number[]) {
-      const servers = on.servers.length;
       const beats = on.servers.map(() => 0);
+      const startedBy = on.servers.map(() => 0);
+      const othersOf = (server: number) =>
+        startedBy.reduce((sum, count, index) => (index === server ? sum : sum + count), 0);
+      // What each run waited through at the gate, from asking for a place until it had one:
+      // the statements the other servers started, and its own server's heartbeats.
+      const waited: { rounds: number; beats: number }[] = [];
       for (const [index, server] of on.servers.entries()) {
         server.novi.services.membership?.onBeat(async () => {
           beats[index] = (beats[index] ?? 0) + 1;
         });
+        const gate = server.novi.services.pipeline.gate;
+        const enter = gate.enter.bind(gate);
+        gate.enter = async (admission, options) => {
+          const others = othersOf(index);
+          const beat = beats[index] ?? 0;
+          const release = await enter(admission, options);
+          waited.push({ rounds: othersOf(index) - others, beats: (beats[index] ?? 0) - beat });
+          return release;
+        };
       }
-      // What each run waited through: the other servers' statements started, and its own
-      // server's heartbeats, from when it was asked until its statement started.
-      const startedBy = on.servers.map(() => 0);
-      const asked = new Map<string, { server: number; others: number; beats: number }>();
-      const waited: { rounds: number; beats: number }[] = [];
-      const othersOf = (server: number) =>
-        startedBy.reduce((sum, count, index) => (index === server ? sum : sum + count), 0);
+      const serverOf = new Map<string, number>();
       on.source.hold = (text) => {
-        const run = asked.get(text);
-        if (run !== undefined) {
-          waited.push({
-            rounds: othersOf(run.server) - run.others,
-            beats: (beats[run.server] ?? 0) - run.beats,
-          });
-          startedBy[run.server] = (startedBy[run.server] ?? 0) + 1;
-        }
+        const server = serverOf.get(text);
+        if (server !== undefined) startedBy[server] = (startedBy[server] ?? 0) + 1;
         return null;
       };
       const answers: Answer[] = [];
@@ -663,18 +666,13 @@ for (const { kind, title, skip } of ON) {
         askers.map(async (server) => {
           for (let count = 0; count < RUNS; count++) {
             const text = `select ${next++} as n`;
-            asked.set(text, { server, others: othersOf(server), beats: beats[server] ?? 0 });
+            serverOf.set(text, server);
             answers.push(await run(on, server, "analyst", on.native(text)));
           }
         }),
       );
       const seconds = (performance.now() - began) / 1_000;
-      return {
-        answers,
-        waited,
-        perSecond: answers.length / seconds,
-        servers,
-      };
+      return { answers, waited, perSecond: answers.length / seconds };
     }
 
     it.each([

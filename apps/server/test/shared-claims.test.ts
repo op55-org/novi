@@ -300,3 +300,26 @@ describe("a server that loses the application database while it runs a claimed s
     expect(logged).not.toContain("EMEA");
   });
 });
+
+describe("a statement a server claims again", () => {
+  it("stays its own while its earlier claim of the statement ends late", {
+    timeout: 30_000,
+  }, async () => {
+    cluster = await startCluster({ servers: 1, statementLimit: 2 });
+    const on = cluster;
+    const claims = on.servers[0]?.novi.services.pipeline.claims;
+    if (!claims) throw new Error("No claims on a server of a cluster.");
+    const deadline = Date.now() + 60_000;
+    const first = await claims.claim("a statement", on.datasourceId, deadline);
+    // Its lease lapses (its server was slow), and the server claims the statement again.
+    await on.db.update(sharedExecutions).set({ leaseExpiresAt: sql`now() - interval '1 second'` });
+    const second = await claims.claim("a statement", on.datasourceId, deadline);
+    expect(first).not.toBeNull();
+    expect(second).not.toBeNull();
+    // The first claim's runner learns only now that its claim was taken over.
+    first?.write.lost();
+    // Stopping gives up every claim the server holds: the second one too.
+    await claims.stop();
+    expect(await on.db.select().from(sharedExecutions)).toEqual([]);
+  });
+});

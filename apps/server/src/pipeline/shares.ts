@@ -263,6 +263,13 @@ interface SharedSource {
   /** The rebalance under way, if any, and whether another must follow it. */
   balancing: Promise<void> | null;
   again: boolean;
+  /**
+   * Whether the rebalance under way has begun reading the other servers'
+   * rows. One asked for before then needs no round of its own: those rows
+   * (committed before another server signalled) and the snapshot of what
+   * runs, taken after them, include whatever asked for it.
+   */
+  snapshotted: boolean;
   /** A rebalance due soon, to give back places no statement is using. */
   idle: NodeJS.Timeout | null;
   /** A rebalance due again after one that failed (its lock not had in time, the database lost). */
@@ -390,6 +397,7 @@ export class SharedPlaces implements Places {
         capOwner: null,
         balancing: null,
         again: false,
+        snapshotted: false,
         idle: null,
         retry: null,
         published: null,
@@ -511,13 +519,14 @@ export class SharedPlaces implements Places {
       source.retry = null;
     }
     if (source.balancing) {
-      source.again = true;
+      if (source.snapshotted) source.again = true;
       return;
     }
     source.balancing = (async () => {
       let failed = false;
       do {
         source.again = false;
+        source.snapshotted = false;
         try {
           await this.#balance(id, source);
         } catch (error) {
@@ -606,6 +615,9 @@ export class SharedPlaces implements Places {
           if (!row.current) throw new Lapsed();
           const limit = this.#limitOf(row.engine, row.statementLimit);
           const caps = classCaps(limit, this.#maintenancePerSource);
+          // From here a round asked for needs a round of its own: what asked for it may come
+          // after the rows read next, or after the snapshot of what runs.
+          source.snapshotted = true;
           const others = await tx
             .select({
               server: sourceShares.serverId,
@@ -721,16 +733,18 @@ export class SharedPlaces implements Places {
     source.target = outcome.target;
     source.published = outcome.wanted;
     const gaveBack = WORK_CLASSES.some((c) => outcome.held[c] < before[c]);
-    const short = WORK_CLASSES.some((c) => outcome.held[c] < outcome.target[c]);
+    const unmet = WORK_CLASSES.some((c) => outcome.held[c] < outcome.wanted[c]);
     const wantsChanged =
       publishedBefore === null ||
       WORK_CLASSES.some((c) => outcome.wanted[c] !== publishedBefore[c]);
     const wantsLess =
       publishedBefore !== null && WORK_CLASSES.some((c) => outcome.wanted[c] < publishedBefore[c]);
     this.#tell(id, source);
-    // Others act on what changed: places given back, a want they must make room for, or a
-    // want that no longer keeps them from room.
-    if (gaveBack || (wantsChanged && (short || wantsLess))) {
+    // Others act on what changed: places given back; a want this server holds too little for,
+    // which a server holding places must know of even when the division owes this one
+    // nothing yet (it then divides again as each of its statements ends); or a want that no
+    // longer keeps them from room.
+    if (gaveBack || (wantsChanged && (unmet || wantsLess))) {
       await this.#signals.publish("novi_shares", id);
     }
     // What its runs did meanwhile, judged against what was committed: a want the row lacks or

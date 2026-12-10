@@ -1407,11 +1407,24 @@ that waits longer is given up and tried again a poll interval later.
   [With PostgreSQL](running.md#with-postgresql)); meanwhile the other
   servers keep what they hold, their heartbeats go on, and a run that needs
   a new place at that source waits.
-- **How fast places move.** With three servers asking one 20 ms question
+- **How fast places move.** The division serves the longest-waiting
+  server first, and a server that wants more than it holds tells the
+  others at once, so a server holding a place divides again as each of
+  its statements ends. With three servers each asking one 20 ms question
   after another on a source limited to one or two statements, at the
-  timings Novi ships with, no run is refused and none waits more than
-  2 seconds (one heartbeat); in the tests the longest wait was under half
-  a second, and the source ran 40 to 85% of what it could.
+  timings Novi ships with, no run is refused, and while a run waits for a
+  place the other servers start at most a few statements (two or three
+  with one person asking on each server, six to nine with three, in the
+  tests on PGlite and on PostgreSQL) and its server's heartbeat comes at
+  most once or twice. A signal that is lost (`NOTIFY` reaches only a server
+  listening when it is sent) delays a place by at most a heartbeat, when
+  the server holding it divides again.
+- **The price of strict order.** At a limit of one, every statement moves
+  the place to another server: a round and a signal of the giver's, and a
+  round of the taker's, each a few round trips to the application
+  database. Against statements of a few tens of milliseconds that is much
+  of what the source could run; it is not a fault. The tests print it
+  beside the same people on one server, which needs no division.
 - Places follow demand: a server holds none at a source it does not use,
   so one busy server may use the whole limit, and a limit smaller than
   the number of servers is shared by the servers that want it.
