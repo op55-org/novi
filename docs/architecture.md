@@ -134,8 +134,12 @@ The application database holds:
   collection, a person, the instance settings (a counter kept with them), or
   grants,
   each of which writes only the properties it names; and a change to a
-  data source's connection (its `settingsVersion`); any other change to a
-  data source writes only the fields it names.
+  data source, which writes only the fields it names: its connection under
+  `settingsVersion` (raised only by a change to the connection, which also
+  reopens its pool), everything else (name, description, sync interval,
+  sampling, schemas, statement limit, result lifetime) under its
+  `revision`. A form sends the revisions of what it changes, so a change
+  to the connection does not refuse a rename read before it.
 - A change to a person is one request in one transaction: their details
   and the groups an administrator chose for them (replacing those, and
   leaving what a sign-in provider gives) succeed or fail together.

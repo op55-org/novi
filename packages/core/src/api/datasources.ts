@@ -192,6 +192,13 @@ export const datasourceDetailSchema = datasourceSummarySchema.extend({
    * revision it was based on.
    */
   settingsVersion: z.number().int().min(1),
+  /**
+   * The revision of its other properties (name, description, sync
+   * interval, sampling, schemas, statement limit, result lifetime), raised
+   * by each change to them. A change to one sends back the revision it was
+   * based on.
+   */
+  revision: z.number().int().min(1),
   /** Whether each secret setting of the engine's form has a value. */
   secrets: z.record(z.string(), z.strictObject({ set: z.boolean() })),
   /** The zone dates and times without one are read in; null for UTC. */
@@ -306,6 +313,12 @@ export const datasourceRoutes = {
        * based on an older revision is refused with `conflict`.
        */
       settingsVersion: z.number().int().min(1).optional(),
+      /**
+       * The revision of its other properties (`revision`) the change is
+       * based on: needed with any of them, and a change based on an older
+       * revision is refused with `conflict`.
+       */
+      revision: z.number().int().min(1).optional(),
       syncIntervalMinutes: syncIntervalSchema.optional(),
       /** Whether its tables are sampled for field profiles after each sync. */
       profiling: z.boolean().optional(),
@@ -321,7 +334,7 @@ export const datasourceRoutes = {
     }),
     response: datasourceDetailSchema,
     summary:
-      "Changes the fields it is given. Changing the connection needs the revision it was based on, and reopens its pool.",
+      "Changes the fields it is given. Each change names the revision it was based on: the connection's (`settingsVersion`), the other properties' (`revision`), or both. Changing the connection reopens its pool.",
   }),
   delete: defineRoute({
     method: "DELETE",

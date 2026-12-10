@@ -520,6 +520,7 @@ describe("changing a data source", () => {
         name: "Shop warehouse",
         timeZone: "Europe/Podgorica",
         settingsVersion: kept.settingsVersion,
+        revision: kept.revision,
       },
     });
     expect(renamed).toMatchObject({ name: "Shop warehouse", timeZone: "Europe/Podgorica" });
@@ -580,10 +581,11 @@ describe("changing a data source", () => {
       },
       "conflict",
     );
-    // A change that leaves the connection alone needs no revision, and keeps the new password.
+    // A change that leaves the connection alone needs only the source's own revision, and keeps
+    // the new password.
     const renamed = await admin.ok(datasourceRoutes.update, {
       params: { id: sourceId },
-      body: { name: "Shop warehouse 2", timeZone: changed.timeZone },
+      body: { name: "Shop warehouse 2", timeZone: changed.timeZone, revision: changed.revision },
     });
     expect(renamed.settingsVersion).toBe(changed.settingsVersion);
     await admin.ok(datasourceRoutes.testSaved, { params: { id: sourceId } }).catch(() => null);
@@ -594,6 +596,65 @@ describe("changing a data source", () => {
         settings: { host: before.settings.host ?? null, database: "shop", password: PASSWORD },
         settingsVersion: renamed.settingsVersion,
       },
+    });
+  });
+
+  it("needs the source's own revision to change its other properties, and refuses an older one", async () => {
+    const before = await read();
+    await admin.fails(
+      datasourceRoutes.update,
+      { params: { id: sourceId }, body: { description: "Orders and refunds" } },
+      "invalid-request",
+    );
+    // One administrator renames it; another, who read it before, changes its description.
+    const renamed = await admin.ok(datasourceRoutes.update, {
+      params: { id: sourceId },
+      body: { name: "Shop orders", revision: before.revision },
+    });
+    expect(renamed.revision).toBe(before.revision + 1);
+    for (const body of [
+      { description: "Orders and refunds" },
+      { syncIntervalMinutes: 30 },
+      { profiling: !before.profiling },
+      { schemas: ["public"] },
+      { statementLimit: 3 },
+      { cacheTtlSeconds: 60 },
+    ]) {
+      const refused = await admin.fails(
+        datasourceRoutes.update,
+        { params: { id: sourceId }, body: { ...body, revision: before.revision } },
+        "conflict",
+      );
+      expect(refused.message).toBe(
+        "Someone changed this data source while you were editing. Reload it and make your changes again.",
+      );
+    }
+    const after = await read();
+    expect(after).toMatchObject({
+      name: "Shop orders",
+      description: before.description,
+      syncIntervalMinutes: before.syncIntervalMinutes,
+      profiling: before.profiling,
+      schemas: before.schemas,
+      statementLimit: before.statementLimit,
+      cacheTtlSeconds: before.cacheTtlSeconds,
+    });
+    // A change to the connection is not one of them: a form read before it still saves them.
+    await admin.ok(datasourceRoutes.update, {
+      params: { id: sourceId },
+      body: {
+        settings: { host: before.settings.host ?? null, database: "shop" },
+        settingsVersion: after.settingsVersion,
+      },
+    });
+    const described = await admin.ok(datasourceRoutes.update, {
+      params: { id: sourceId },
+      body: { description: "Orders and refunds", revision: after.revision },
+    });
+    expect(described).toMatchObject({ name: "Shop orders", description: "Orders and refunds" });
+    await admin.ok(datasourceRoutes.update, {
+      params: { id: sourceId },
+      body: { name: before.name, description: before.description, revision: described.revision },
     });
   });
 
@@ -615,7 +676,7 @@ describe("changing a data source", () => {
       const held = gate.hold({ transaction: true });
       const renaming = owner.call(datasourceRoutes.update, {
         params: { id: created.id },
-        body: { name: "Shop warehouse" },
+        body: { name: "Shop warehouse", revision: created.revision },
       });
       await held.reached;
       await owner.ok(datasourceRoutes.update, {

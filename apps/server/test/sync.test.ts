@@ -5,7 +5,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { queueDueSyncs, SYNC_ROUND_MS, syncDatasource } from "../src/datasources/sync.ts";
 import { fields, jobs, tables } from "../src/db/schema.ts";
 import { createFakeDriver, type FakeTable, fakeState } from "./support/fake-driver.ts";
-import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
+import {
+  changeSource,
+  createTestServer,
+  type TestClient,
+  type TestServer,
+} from "./support/server.ts";
 
 /**
  * Sync in passes: a pass that stops early (out of time, stopped, or the
@@ -202,10 +207,7 @@ describe("choosing schemas", () => {
     await syncDatasource(server.services, id);
     const before = await admin.ok(datasourceRoutes.get, { params: { id } });
     expect(before.schemas).toBeNull();
-    const limited = await admin.ok(datasourceRoutes.update, {
-      params: { id },
-      body: { schemas: ["b"] },
-    });
+    const limited = await changeSource(admin, id, { schemas: ["b"] });
     expect(limited.schemas).toEqual(["b"]);
     expect(await server.services.db.select().from(jobs).where(eq(jobs.kind, "sync"))).toHaveLength(
       1,
@@ -221,7 +223,7 @@ describe("choosing schemas", () => {
       "b.t3",
     ]);
 
-    await admin.ok(datasourceRoutes.update, { params: { id }, body: { schemas: null } });
+    await changeSource(admin, id, { schemas: null });
     await syncDatasource(server.services, id);
     expect(server.fake.listings.at(-1)).toBeUndefined();
     expect(await shown(id)).toEqual(["a.t1", "a.t2", "a.t3", "b.t1", "b.t2", "b.t3"]);
@@ -382,7 +384,7 @@ describe("a round and the connection it reads", () => {
       server.fake.beforePage = async (page) => {
         if (page !== 1 || chosen) return;
         chosen = true;
-        await admin.ok(datasourceRoutes.update, { params: { id }, body: { schemas: ["b"] } });
+        await changeSource(admin, id, { schemas: ["b"] });
         await server.services.db.delete(jobs);
       };
       await syncDatasource(server.services, id);

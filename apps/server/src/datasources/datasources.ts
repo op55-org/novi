@@ -142,6 +142,7 @@ function detail(
     ...summary,
     settings: row.settings,
     settingsVersion: row.settingsVersion,
+    revision: row.revision,
     secrets: Object.fromEntries(
       [...secretKeys].map((key) => [key, { set: row.secrets[key] !== undefined }]),
     ),
@@ -278,12 +279,25 @@ export async function createDatasource(
   return describeDatasource(services, checker, id);
 }
 
+/** A data source's properties under its `revision`: everything an update changes but the connection. */
+const PROPERTIES = [
+  "name",
+  "description",
+  "syncIntervalMinutes",
+  "profiling",
+  "schemas",
+  "statementLimit",
+  "cacheTtlSeconds",
+] as const;
+
 /**
  * Changes a data source: only the fields given, written in one transaction
  * that holds the source's row, so a concurrent change is neither lost nor
  * written back. Secrets are merged with those stored under that lock. A
  * change to the connection (its settings, or a different time zone) must
- * say which revision of it it was based on, and is refused over a newer one.
+ * say which revision of it it was based on (`settingsVersion`), and a
+ * change to any other property the source's `revision`; each is refused
+ * over a newer one.
  */
 export async function updateDatasource(
   services: Services,
@@ -296,6 +310,7 @@ export async function updateDatasource(
     settings?: FormValue;
     timeZone?: string | null;
     settingsVersion?: number;
+    revision?: number;
     syncIntervalMinutes?: number;
     profiling?: boolean;
     schemas?: string[] | null;
@@ -303,7 +318,8 @@ export async function updateDatasource(
     cacheTtlSeconds?: number | null;
   },
 ): Promise<DatasourceDetail> {
-  const { settingsVersion: basedOn, ...fields } = changes;
+  const { settingsVersion: basedOn, revision: readAt, ...fields } = changes;
+  const changesProperties = PROPERTIES.some((key) => fields[key] !== undefined);
   let lifetimeChanged = false;
   const connectionChanged = await transaction(services.db, async (tx) => {
     // The source first (`holdSource`'s order); no key of it changes, so runs recording
@@ -334,6 +350,21 @@ export async function updateDatasource(
         throw new NoviError(
           "conflict",
           "Someone changed this data source's connection while you were editing. Reload it and make your changes again.",
+        );
+      }
+    }
+    if (changesProperties) {
+      if (readAt === undefined) {
+        throw new NoviError(
+          "invalid-request",
+          "A change to a data source must say which revision of it it is based on (revision).",
+          { details: { field: "revision" } },
+        );
+      }
+      if (readAt !== current.revision) {
+        throw new NoviError(
+          "conflict",
+          "Someone changed this data source while you were editing. Reload it and make your changes again.",
         );
       }
     }
@@ -381,6 +412,7 @@ export async function updateDatasource(
           ...(changesConnection
             ? { settingsVersion: sql`${dataSources.settingsVersion} + 1` }
             : {}),
+          ...(changesProperties ? { revision: sql`${dataSources.revision} + 1` } : {}),
           updatedAt: services.clock.now(),
         })
         .where(eq(dataSources.id, id));
