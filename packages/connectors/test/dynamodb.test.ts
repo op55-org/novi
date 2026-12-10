@@ -496,6 +496,12 @@ describe("Amazon DynamoDB", { timeout: 120_000 }, () => {
       tables: "all",
       endpoint,
     });
+    // Where the operator has not allowed the server's role, that is what the form is told first.
+    expect(await testFails(server(standIn.origin))).toMatchObject({
+      code: "invalid-request",
+      message: expect.stringContaining("NOVI_SYNC_SERVER_CREDENTIALS"),
+      details: { field: "signIn" },
+    });
     for (const endpoint of [
       "https://dynamodb.eu-west-1.amazonaws.com.evil.example",
       "https://dynamodb.eu-west-1.amazonaws.com.",

@@ -373,6 +373,15 @@ function firstLine(error: unknown): string {
   return line.length > 200 ? `${line.slice(0, 199)}…` : line || "no reason given";
 }
 
+/** The refusal of the server's own role where the operator has not allowed it, on the sign-in field. */
+export function serverRoleRefused(): NoviError {
+  return new NoviError(
+    "invalid-request",
+    "This server's operator has not let data sources sign in with the server's own AWS role (NOVI_SYNC_SERVER_CREDENTIALS). Sign in with an access key.",
+    { details: { field: "signIn" } },
+  );
+}
+
 /**
  * The credentials a source signs with: the form's access key, or the
  * server's own (the SDK's default chain), and then a role assumed with
@@ -393,13 +402,7 @@ export function credentialsFor(
     };
     return async () => credentials;
   }
-  if (context.serverCredentials !== true) {
-    throw new NoviError(
-      "invalid-request",
-      "This server's operator has not let data sources sign in with the server's own AWS role (NOVI_SYNC_SERVER_CREDENTIALS). Sign in with an access key.",
-      { details: { field: "signIn" } },
-    );
-  }
+  if (context.serverCredentials !== true) throw serverRoleRefused();
   const own: CredentialSource = serverCredentials;
   const roleArn = signIn.roleArn;
   if (roleArn === null) return own;

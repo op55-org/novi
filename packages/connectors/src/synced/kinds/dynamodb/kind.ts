@@ -26,6 +26,7 @@ import {
   regionEndpoint,
   SCAN_ANSWER_BYTES,
   type SignIn,
+  serverRoleRefused,
 } from "./aws.ts";
 import { ItemColumns } from "./items.ts";
 import { BYTES_PER_UNIT, planScan, type ScanOptions, scanTable } from "./scan.ts";
@@ -246,7 +247,11 @@ function endpointOf(value: unknown): URL | null {
 }
 
 /** A form's value, read and checked; `dynamoEndpoint` stands for the region's endpoint (`DynamoDbOptions`). */
-function settings(config: FormValue, dynamoEndpoint?: string): Settings {
+function settings(
+  config: FormValue,
+  options: { dynamoEndpoint?: string | undefined; serverAllowed: boolean },
+): Settings {
+  const dynamoEndpoint = options.dynamoEndpoint;
   const region = text(config.region);
   if (!REGION.test(region)) {
     throw invalid("Write the region as AWS names it, such as eu-west-1.", "region");
@@ -264,6 +269,8 @@ function settings(config: FormValue, dynamoEndpoint?: string): Settings {
     if (externalId !== "" && !/^[\w+=,.@:/-]{2,1224}$/.test(externalId)) {
       throw invalid("The external ID has characters AWS does not take.", "externalId");
     }
+    // The operator's word first: nothing else of a form that cannot sign in so matters.
+    if (!options.serverAllowed) throw serverRoleRefused();
     signIn = {
       kind: "server",
       roleArn: roleArn === "" ? null : roleArn,
@@ -626,7 +633,10 @@ export function amazonDynamoDb(options: DynamoDbOptions = {}): SyncedKind {
       };
     },
     async connect(config, context: SyncedContext) {
-      const read = settings(config, options.dynamoEndpoint);
+      const read = settings(config, {
+        dynamoEndpoint: options.dynamoEndpoint,
+        serverAllowed: context.serverCredentials === true,
+      });
       // The connection's own signal: a call that gives none is stopped when the connection closes.
       const closing = new AbortController();
       const credentials = credentialsFor(read, context, closing.signal, {
