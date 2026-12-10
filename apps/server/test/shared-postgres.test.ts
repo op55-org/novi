@@ -117,7 +117,9 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
     // A transaction of the server's pool waits between two statements, as one of a suspended
     // server does, and the database ends its session meanwhile.
     const ended = opening();
-    const transaction = (server?.database.db as Database).transaction(async (tx) => {
+    const database: Database | undefined = server?.database.db;
+    if (!database) throw new Error("The cluster has no server.");
+    const transaction = database.transaction(async (tx) => {
       await tx.execute(sql`select 1`);
       await ended.promise;
       await tx.execute(sql`select 2`);
