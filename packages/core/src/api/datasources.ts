@@ -59,6 +59,17 @@ export const engineSchema = z.strictObject({
   displayName: z.string(),
   form: formSpecSchema,
   capabilities: engineCapabilitiesSchema,
+  /**
+   * Present for a service Novi copies into a store of its own and queries
+   * there (a synced source): how often its sources sync, in minutes, unless
+   * an administrator says, and the shortest interval it allows.
+   */
+  synced: z
+    .strictObject({
+      defaultIntervalMinutes: z.number().int().min(1),
+      minIntervalMinutes: z.number().int().min(1),
+    })
+    .optional(),
 });
 export type Engine = z.infer<typeof engineSchema>;
 
@@ -80,8 +91,14 @@ export const syncProgressSchema = z.strictObject({
   schemas: z.number().int().min(0),
   /** The last table read; the next pass goes on after it. */
   through: z.strictObject({ schema: z.string().nullable(), name: z.string() }).nullable(),
-  /** Why the last pass stopped: its time ran out, it was stopped, or the database failed. */
-  stoppedBy: z.enum(["time-limit", "stopped", "error"]),
+  /**
+   * Why the last pass stopped: its time ran out, its server stopped it (both
+   * go on in the next pass), the database failed, or an administrator
+   * stopped it (it goes on with the next sync).
+   */
+  stoppedBy: z.enum(["time-limit", "stopped", "error", "requested"]),
+  /** For a synced source: rows written to its next copy so far. */
+  rows: z.number().int().min(0).optional(),
 });
 export type SyncProgress = z.infer<typeof syncProgressSchema>;
 
@@ -101,6 +118,37 @@ export const syncStateSchema = z.strictObject({
   progress: syncProgressSchema.nullable(),
 });
 export type SyncState = z.infer<typeof syncStateSchema>;
+
+/**
+ * A synced source's copy: the store of its service's data that its
+ * questions read, and the sync that writes the next one.
+ */
+export const copyStateSchema = z.strictObject({
+  /** When the copy questions read was taken from the service; null until the first is. */
+  asOf: instantSchema.nullable(),
+  /** Its size on disk, in bytes; null until the first. */
+  bytes: z.number().int().min(0).nullable(),
+  /** The last sync of the copy that ended: when, what it wrote, how many requests it sent, how. */
+  lastRun: z
+    .strictObject({
+      startedAt: instantSchema,
+      endedAt: instantSchema,
+      rows: z.number().int().min(0),
+      requests: z.number().int().min(0),
+      /**
+       * It made a new copy; it was stopped, or is waiting because the
+       * service asked Novi to wait (both go on from where they were); or it
+       * failed, and the copy before is kept.
+       */
+      outcome: z.enum(["published", "stopped", "waiting", "failed"]),
+    })
+    .nullable(),
+  /** Whether the sync under way was asked to stop and has not yet. */
+  stopping: z.boolean(),
+  /** While the service has asked Novi to wait: when the sync goes on. */
+  waitUntil: instantSchema.nullable(),
+});
+export type CopyState = z.infer<typeof copyStateSchema>;
 
 /** A schema an administrator limits a source to, by its name in the database. */
 const schemaNameSchema = z.string().min(1).max(255);
@@ -202,6 +250,8 @@ export const datasourceDetailSchema = datasourceSummarySchema.extend({
   defaultStatementLimit: z.number().int().min(1),
   /** Seconds a result is kept and served again; null when its results are not kept. */
   cacheTtlSeconds: z.number().int().min(1).nullable(),
+  /** For a synced source, its copy; null for a database Novi queries where it is. */
+  copy: copyStateSchema.nullable(),
   createdAt: instantSchema,
   updatedAt: instantSchema,
 });
@@ -362,5 +412,14 @@ export const datasourceRoutes = {
     response: syncRequestSchema,
     summary:
       "Queues a sync of a data source's tables and fields now, or says which sync is already waiting or running.",
+  }),
+  stopSync: defineRoute({
+    method: "POST",
+    path: "/api/v1/datasources/:id/sync/stop",
+    access: "admin",
+    params: idParamsSchema,
+    response: okSchema,
+    summary:
+      "Stops a synced source's sync under way, within a batch: its copy stays as it was, and the next sync goes on from where this one stopped.",
   }),
 };

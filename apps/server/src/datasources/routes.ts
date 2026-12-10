@@ -10,6 +10,7 @@ import {
   listDatasources,
   listEngines,
   requestSync,
+  stopSync,
   testSaved,
   testSettings,
   updateDatasource,
@@ -50,6 +51,10 @@ export function registerDatasourceRoutes(router: Router, services: Services): vo
   router.route(datasourceRoutes.sync, async ({ actor, params }) =>
     requestSync(services, actor, params.id),
   );
+  router.route(datasourceRoutes.stopSync, async ({ actor, params }) => {
+    await stopSync(services, actor, params.id);
+    return { ok: true as const };
+  });
 
   router.route(metadataRoutes.tables, async ({ subject, params }) => ({
     datasourceId: params.id,

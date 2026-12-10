@@ -17,7 +17,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { memo, type ReactNode, useCallback, useState, useSyncExternalStore } from "react";
-import { formatRelative } from "../../../i18n/format.ts";
+import { formatAsOf, formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
 import {
   Button,
@@ -91,6 +91,11 @@ export interface CardAnswer {
   /** The data it reads is not the person's to see. */
   refused: boolean;
   failure: unknown;
+  /**
+   * For a card on a source Novi copies: when the copy its answer read was
+   * taken; null otherwise, and for an answer out of date.
+   */
+  asOf: string | null;
 }
 
 /**
@@ -128,6 +133,7 @@ export function cardAnswer(
     outOfDate,
     refused: isNoviError(failure) && failure.code === "forbidden",
     failure,
+    asOf: result?.asOf !== undefined && !outOfDate ? result.asOf : null,
   };
 }
 
@@ -214,13 +220,20 @@ export const QuestionCard = memo(function QuestionCard({
 
   const answer = cardAnswer(card, state, planned, registry);
   if (!answer) return null;
-  const { title, visualization, run, type, outOfDate, refused, failure } = answer;
+  const { title, visualization, run, type, outOfDate, refused, failure, asOf } = answer;
   const result = run.status === "failed" ? undefined : run.result;
   // The page says once that the cards' streams failed; this card stays quiet.
   const quiet = failure !== undefined && shared !== null && state.failedWithStream;
 
   const menu: MenuEntry[] = [];
   if (!editing) {
+    // A card on a source Novi copies says how old its copy is.
+    if (asOf !== null) {
+      menu.push(
+        { kind: "label", label: t("Data as of {when}", { when: formatAsOf(asOf) }) },
+        { kind: "separator" },
+      );
+    }
     menu.push({
       label: t("Expand"),
       icon: <Maximize2 aria-hidden />,

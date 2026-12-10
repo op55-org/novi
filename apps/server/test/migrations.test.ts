@@ -1,13 +1,17 @@
+import { randomBytes } from "node:crypto";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
 import { nameSortKey, ROOT_COLLECTION_ID } from "@novi/core";
+import { drizzle as drizzleNodePg } from "drizzle-orm/node-postgres";
+import { migrate as migrateNodePg } from "drizzle-orm/node-postgres/migrator";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
+import pg from "pg";
 import { afterEach, describe, expect, it } from "vitest";
-import { embeddedDatabase } from "../src/db/database.ts";
+import { embeddedDatabase, openPostgresDatabase } from "../src/db/database.ts";
 
 /**
  * Migrations that change saved documents: a database at the release before
@@ -16,6 +20,9 @@ import { embeddedDatabase } from "../src/db/database.ts";
 
 const FOLDER = fileURLToPath(new URL("../drizzle", import.meta.url));
 
+/** The PostgreSQL server upgrades are also tried on; null when none is named. */
+const POSTGRES_URL: string | null = process.env.NOVI_TEST_POSTGRES_URL ?? null;
+
 type Journal = { entries: { tag: string }[] };
 
 const cleanup: (() => Promise<void>)[] = [];
@@ -23,8 +30,8 @@ afterEach(async () => {
   for (const step of cleanup.splice(0)) await step();
 });
 
-/** A database migrated up to, but not including, migration `tag`. */
-async function databaseBefore(tag: string) {
+/** A copy of the migrations folder that ends before migration `tag`. */
+async function migrationsBefore(tag: string): Promise<string> {
   const folder = await mkdtemp(join(tmpdir(), "novi-migrations-"));
   cleanup.push(() => rm(folder, { recursive: true, force: true }));
   await cp(FOLDER, folder, { recursive: true });
@@ -34,11 +41,43 @@ async function databaseBefore(tag: string) {
   expect(index).toBeGreaterThan(0);
   journal.entries = journal.entries.slice(0, index);
   await writeFile(path, JSON.stringify(journal));
+  return folder;
+}
+
+/** A database migrated up to, but not including, migration `tag`. */
+async function databaseBefore(tag: string) {
+  const folder = await migrationsBefore(tag);
   const client = new PGlite();
   cleanup.push(() => client.close());
   const db = drizzle({ client });
   await migrate(db, { migrationsFolder: folder });
   return { client, upgrade: () => migrate(db, { migrationsFolder: FOLDER }) };
+}
+
+type Query = (text: string, params?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }>;
+
+/**
+ * A database made on the PostgreSQL server at `POSTGRES_URL`, migrated up
+ * to, but not including, migration `tag`; dropped after the test.
+ */
+async function postgresBefore(url: string, tag: string) {
+  const admin = new pg.Client({ connectionString: url });
+  await admin.connect();
+  const name = `novi_test_${randomBytes(6).toString("hex")}`;
+  // The name is made here of letters and digits; quoted as an identifier all the same.
+  await admin.query(`create database "${name}"`);
+  const target = new URL(url);
+  target.pathname = `/${name}`;
+  const client = new pg.Client({ connectionString: target.toString() });
+  await client.connect();
+  cleanup.push(async () => {
+    await client.end();
+    await admin.query(`drop database "${name}" with (force)`);
+    await admin.end();
+  });
+  await migrateNodePg(drizzleNodePg({ client }), { migrationsFolder: await migrationsBefore(tag) });
+  const query: Query = (text, params) => client.query(text, params);
+  return { url: target.toString(), query };
 }
 
 describe("encryption saved before verified was every engine's default", () => {
@@ -160,5 +199,62 @@ describe("a dashboard's own questions on no card", () => {
       { revision: 1, snapshot: { version: 1, name: "Own", archived: false } },
       { revision: 2, snapshot: { version: 1, name: "Own", archived: true } },
     ]);
+  });
+});
+
+describe("synced copies, on a database at the release before them", () => {
+  const source = "0193a000-0000-7000-8000-0000000000d1";
+
+  /**
+   * Gives the database a data source as the release before saved one,
+   * upgrades it with `upgrade` (the way a server does at start), and checks
+   * the source is kept, has no copy, and takes its copy with it when removed.
+   */
+  async function upgradesKeepingSources(
+    query: Query,
+    upgrade: () => Promise<void>,
+    ready: () => Promise<{ ok: boolean }>,
+  ) {
+    await query(
+      `INSERT INTO data_sources (id, name, engine, settings, secrets, created_at, updated_at)
+       VALUES ($1, 'Ledger', 'ledger', '{"book": "main"}', '{}', now(), now())`,
+      [source],
+    );
+    expect(await ready()).toMatchObject({ ok: false });
+    await upgrade();
+    expect(await ready()).toEqual({ ok: true });
+    const sources = await query("SELECT id, settings FROM data_sources");
+    expect(sources.rows).toEqual([{ id: source, settings: { book: "main" } }]);
+    expect((await query("SELECT * FROM synced_copies")).rows).toEqual([]);
+    await query(
+      `INSERT INTO synced_copies (datasource_id, marks, superseded, updated_at)
+       VALUES ($1, '{}', '[]', now())`,
+      [source],
+    );
+    const copies = await query("SELECT generation, file, as_of FROM synced_copies");
+    expect(copies.rows).toEqual([{ generation: 0, file: null, as_of: null }]);
+    await query("DELETE FROM data_sources WHERE id = $1", [source]);
+    expect((await query("SELECT * FROM synced_copies")).rows).toEqual([]);
+  }
+
+  it("upgrades an embedded database", async () => {
+    const { client } = await databaseBefore("0019_synced_copies");
+    const database = embeddedDatabase(client);
+    await upgradesKeepingSources(
+      (text, params) => client.query(text, params),
+      () => database.migrate(),
+      () => database.ready(),
+    );
+  });
+
+  it.skipIf(POSTGRES_URL === null)("upgrades a PostgreSQL database", async () => {
+    const { url, query } = await postgresBefore(POSTGRES_URL as string, "0019_synced_copies");
+    const database = await openPostgresDatabase(url, { poolSize: 2, name: "novi-upgrade-test" });
+    cleanup.unshift(() => database.close());
+    await upgradesKeepingSources(
+      query,
+      () => database.migrate(),
+      () => database.ready(),
+    );
   });
 });

@@ -35,8 +35,12 @@ function intervalLabel(minutes: number): string {
 }
 
 /** The choices for how often to sync, with the current one even when it is not a usual one. */
-export function syncIntervalChoices(current: number): { value: string; label: string }[] {
-  const values: number[] = [...SYNC_INTERVALS];
+export function syncIntervalChoices(
+  current: number,
+  least = 0,
+): { value: string; label: string }[] {
+  // A source Novi copies may not sync more often than its service allows.
+  const values: number[] = SYNC_INTERVALS.filter((minutes) => minutes >= least);
   if (!values.includes(current)) values.push(current);
   return values
     .sort((a, b) => a - b)

@@ -265,7 +265,28 @@ async function download(
   name: string,
 ): Promise<Response> {
   const open = await openDownload(env, { ...spec, kind: "download" });
-  return fileResponse(env, open, format === "csv" ? CSV : jsonLines(), name);
+  const named =
+    open.asOf === null ? name : `${name} (as of ${wallClock(open.asOf, open.timeZone)})`;
+  return fileResponse(env, open, format === "csv" ? CSV : jsonLines(), named);
+}
+
+/**
+ * An instant as the report zone's clock shows it, for a file's name:
+ * `2026-12-10 14.05` (no colon, which some systems refuse in names).
+ */
+export function wallClock(instant: Date, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(instant);
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((each) => each.type === type)?.value ?? "";
+  return `${part("year")}-${part("month")}-${part("day")} ${part("hour")}.${part("minute")}`;
 }
 
 /** A saved question's name, for its file; the run itself decides whether it may be read. */

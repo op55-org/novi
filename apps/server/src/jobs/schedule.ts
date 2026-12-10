@@ -1,7 +1,8 @@
-import { and, inArray, lt, sql } from "drizzle-orm";
+import { and, eq, inArray, lt, sql } from "drizzle-orm";
 import { HISTORY_JOB, pruneHistoryOf, pruneOldHistory } from "../content/history.ts";
 import { queueDueSyncs, SYNC_JOB_TIMEOUT_MS, syncDatasource } from "../datasources/sync.ts";
-import { recentViews, sharedExecutions, signInTransactions } from "../db/schema.ts";
+import { syncCopy, tidyCopies } from "../datasources/synced.ts";
+import { dataSources, recentViews, sharedExecutions, signInTransactions } from "../db/schema.ts";
 import { pruneLinks } from "../identity/links.ts";
 import { pruneRateLimits } from "../identity/rate-limit.ts";
 import { pruneSessions } from "../identity/sessions.ts";
@@ -16,7 +17,7 @@ import { pruneJobs } from "./queue.ts";
  *
  * | Job | Does | Queued |
  * | --- | --- | --- |
- * | `sync` | Introspects one data source | After it is added or its connection changes; then every `syncIntervalMinutes` |
+ * | `sync` | Introspects one data source; a synced source's copy is read from its service and published first (`datasources/synced.ts`) | After it is added or its connection changes; then every `syncIntervalMinutes` |
  * | `profile` | Samples each field of one data source for its fingerprint (`pipeline/profile.ts`) | After each sync that succeeds |
  * | `prune` | Deletes expired sessions, links, counters, sign-in attempts, old jobs, recent items, stored results past their time or the bound, claims of statements ended an hour ago, and history older than a year | Hourly |
  * | `history` | Keeps one question's or dashboard's last 100 snapshots (`content/history.ts`) | After a save past its 100th revision |
@@ -27,6 +28,15 @@ export function registerJobs(services: Services): void {
     async (payload, run) => {
       const id = payload.datasourceId;
       if (typeof id !== "string") throw new Error("A sync job needs a datasourceId.");
+      const [source] = await services.db
+        .select({ engine: dataSources.engine })
+        .from(dataSources)
+        .where(eq(dataSources.id, id));
+      if (source && services.syncedKinds.get(source.engine)) {
+        // The tables are read again only from a copy just published.
+        const outcome = await syncCopy(services, id, { jobId: run.id, signal: run.signal });
+        if (outcome !== "published") return;
+      }
       await syncDatasource(services, id, { signal: run.signal });
     },
     { timeoutMs: SYNC_JOB_TIMEOUT_MS },
@@ -71,6 +81,8 @@ export function registerJobs(services: Services): void {
   );
 
   services.jobs.schedule("queue-syncs", 60_000, () => queueDueSyncs(services));
+  // Each server, on the folder it has: copies no run reads any more, and those of sources gone.
+  services.jobs.schedule("tidy-copies", 5 * 60_000, () => tidyCopies(services));
   services.jobs.schedule("queue-prune", 60 * 60_000, async () => {
     await services.jobs.enqueue(services.db, { kind: "prune", dedupeKey: "prune", maxAttempts: 1 });
   });
