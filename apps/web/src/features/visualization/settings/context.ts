@@ -1,10 +1,12 @@
 import type { Json, ResultSet } from "@novi/core";
-import type { SeriesInfo, SettingsPanel, StoredSettings } from "@novi/viz";
+import type { PanelState, ResultStats, SeriesInfo, SettingsPanel, StoredSettings } from "@novi/viz";
 import type { SettingPath } from "../sparse.ts";
 
 /** What every control of the panel reads and writes through. */
 export interface PanelContext {
   result: ResultSet;
+  /** The result's statistics: what a picker offers may depend on its values. */
+  stats: ResultStats;
   /** The visualization's panel: what its pickers offer depends on one another (`offeredColumns`). */
   panel: SettingsPanel;
   /** The settings as stored: sparse. */
@@ -25,6 +27,17 @@ export function resolvedAt(resolved: unknown, path: SettingPath): unknown {
     value = (value as Record<string, unknown>)[key];
   }
   return value;
+}
+
+/** The panel over its result, as the visualization's own rules read it (`shownWhen`, `offeredColumns`). */
+export function panelState(context: PanelContext): PanelState {
+  return {
+    panel: context.panel,
+    columns: context.result.columns,
+    stats: context.stats,
+    stored: context.stored,
+    resolved: (key) => resolvedAt(context.resolved, [key]),
+  };
 }
 
 /** A choice's value as the strings selects and radio buttons hold. */

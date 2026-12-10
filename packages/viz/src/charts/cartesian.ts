@@ -403,7 +403,13 @@ export function cartesianPanel(kind: CartesianKind): SettingsPanel {
       kind: "column",
       key: "x",
       label: kind === "row" ? "Bars for" : "X axis",
-      accepts: { role: "dimension" },
+      // Bars along single times would have no width to be seen; rows
+      // that share a place would be drawn over each other.
+      accepts: {
+        role: "dimension",
+        rowsPlaced: kind === "combo" ? "alone" : "split",
+        ...(kind === "bar" || kind === "row" ? { grouped: true } : {}),
+      },
       min: 1,
       max: 1,
       owns: [kind === "row" ? "yTitle" : "xTitle"],

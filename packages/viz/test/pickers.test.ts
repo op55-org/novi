@@ -22,15 +22,24 @@ import { fixtureResults, registry, staticContext } from "./helpers.ts";
  * every result it fits, each column a picker offers (`offeredColumns`, as
  * the panel reads it), once chosen, is drawn there, and no two pickers
  * apart from each other (`apartKeys`) ever hold one column. What a chart
- * cannot draw of its rows once a column is chosen (rows that share a
- * place, single times as bars) it says in place of the drawing, and is
- * not held here.
+ * then needs of another picker (rows that share a place to be split, a
+ * picker left empty by the choice to be filled) it says in place of the
+ * drawing, and is not held here; what it refuses of the column itself
+ * (single times as bars, a radar's two spokes, a funnel's summed steps of
+ * a number that does not add up) it is not offered (`every.ts`).
  */
 
 /** What resolved settings hold for a picker, as names. */
 function held(settings: unknown, key: string): string[] {
   if (settings === null || typeof settings !== "object") return [];
   return storedColumns((settings as Record<string, Json | undefined>)[key]);
+}
+
+/** What resolved settings hold for a key. */
+function resolvedOf(settings: unknown, key: string): unknown {
+  return settings !== null && typeof settings === "object"
+    ? (settings as Record<string, unknown>)[key]
+    : undefined;
 }
 
 /** Whether a picker shows for these resolved settings, as the panel shows it. */
@@ -44,11 +53,9 @@ function shown(
   return shownWhen(control, {
     panel: implementation.panel,
     columns: result.columns,
+    stats: resultStats(result),
     stored,
-    resolved: (key) =>
-      settings !== null && typeof settings === "object"
-        ? (settings as Record<string, unknown>)[key]
-        : undefined,
+    resolved: (key) => resolvedOf(settings, key),
   });
 }
 
@@ -99,12 +106,13 @@ describe("a picker offers only what its chart takes", () => {
           for (const picker of columnPickers(implementation.panel)) {
             if (!shown(implementation, picker, result, start, before.settings)) continue;
             const now = held(before.settings, picker.key);
-            for (const column of offeredColumns(
-              implementation.panel,
-              picker,
-              result.columns,
-              start,
-            )) {
+            for (const column of offeredColumns(picker, {
+              panel: implementation.panel,
+              columns: result.columns,
+              stats,
+              stored: start,
+              resolved: (key) => resolvedOf(before.settings, key),
+            })) {
               if (now.includes(column.name)) continue;
               for (const stored of choosing(picker, column.name, start, now)) {
                 const after = resolveSettings(implementation, result.columns, stats, stored);
@@ -120,9 +128,8 @@ describe("a picker offers only what its chart takes", () => {
                 for (const pair of sharing(implementation, after.settings)) {
                   faults.push(`${where}: ${pair}`);
                 }
-                // What a chart cannot draw of the rows it is given (rows sharing
-                // a place, single times as bars) it says in its place; a
-                // column it would not take there is refused as stale.
+                // What a chart needs of another picker it says in its place;
+                // a column it would not take there is refused as stale.
                 try {
                   drawWith(implementation, definition.id, result, stored, staticContext(), stats);
                 } catch (error) {
@@ -167,7 +174,13 @@ describe("pickers that may not share a column", () => {
       if (first === undefined || second === undefined) throw new Error("no such picker");
       // A column both take.
       const offered = (control: ColumnControl, stored: StoredSettings) =>
-        offeredColumns(panel, control, result.columns, stored).map((column) => column.name);
+        offeredColumns(control, {
+          panel,
+          columns: result.columns,
+          stats: resultStats(result),
+          stored,
+          resolved: (key) => stored[key],
+        }).map((column) => column.name);
       const both = offered(first, {}).filter((name) => offered(second, {}).includes(name));
       const name = both[0];
       if (name === undefined) throw new Error("no column both take");

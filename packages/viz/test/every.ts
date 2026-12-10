@@ -2,7 +2,6 @@ import type { Json, ResultSet } from "@novi/core";
 import { renderToSVG } from "herceg";
 import { describe, expect, it } from "vitest";
 import {
-  accepts,
   type ColumnControl,
   type Drawing,
   type Drawn,
@@ -11,13 +10,12 @@ import {
   drawsAsImage,
   drawsAsPicture,
   drawWith,
-  family,
   fieldKind,
-  isAdditive,
-  isBinned,
   noticeTexts,
+  offeredColumns,
   type PanelControl,
   type ResultStats,
+  resolveSettings,
   resultStats,
   type SettingsPanel,
   type StoredSettings,
@@ -176,7 +174,7 @@ function madeSettings(
     );
     for (const picker of pickers) {
       const value = drawnSettings[picker.key];
-      const offered = offeredBy(picker, result);
+      const offered = offeredBy(panel, picker, result, first.settings);
       // A picker that chose for itself is moved: to another column it
       // offers, and a list reversed and grown by one.
       if (typeof value === "string") {
@@ -222,8 +220,8 @@ function madeSettings(
         const mine = String(drawnSettings[one.key]);
         const theirs = String(drawnSettings[other.key]);
         if (
-          offeredBy(one, result).some((column) => column.name === theirs) &&
-          offeredBy(other, result).some((column) => column.name === mine)
+          offeredBy(panel, one, result, first.settings).some((column) => column.name === theirs) &&
+          offeredBy(panel, other, result, first.settings).some((column) => column.name === mine)
         ) {
           made.push({ [one.key]: theirs, [other.key]: mine });
         }
@@ -287,17 +285,27 @@ function madeSettings(
   return made;
 }
 
-/** The columns of a result a picker offers, by the panel's filter. */
-function offeredBy(picker: ColumnControl, result: ResultSet): ResultSet["columns"] {
-  return result.columns.filter((one) =>
-    accepts(picker.accepts, {
-      role: one.role,
-      family: family(one),
-      semanticType: one.semanticType,
-      additive: isAdditive(one),
-      binned: isBinned(one),
-    }),
-  );
+/**
+ * The columns of a result a picker offers, as the panel offers them
+ * (`offeredColumns`) over settings `resolved` and none stored: a column
+ * another picker holds is offered, as choosing it moves that one.
+ */
+function offeredBy(
+  panel: SettingsPanel,
+  picker: ColumnControl,
+  result: ResultSet,
+  resolved: unknown,
+): ResultSet["columns"] {
+  return offeredColumns(picker, {
+    panel,
+    columns: result.columns,
+    stats: resultStats(result),
+    stored: {},
+    resolved: (key) =>
+      resolved !== null && typeof resolved === "object"
+        ? (resolved as Record<string, unknown>)[key]
+        : undefined,
+  });
 }
 
 /** A display a column of a kind takes: a format and a missing text, or a missing text alone. */
@@ -565,7 +573,14 @@ function moveTheRest(
         // A picker chooses among the run's own columns.
         const own =
           control.kind === "column"
-            ? new Set(offeredBy(control, run.result).map((column) => column.name))
+            ? new Set(
+                offeredBy(
+                  implementation.panel,
+                  control,
+                  run.result,
+                  resolveSettings(implementation, run.result.columns, run.stats, {}).settings,
+                ).map((column) => column.name),
+              )
             : undefined;
         const fit = values.filter(
           (value) =>
@@ -891,6 +906,7 @@ export function heldToSuite(
       const context = {
         panel: implementation.panel,
         columns: result.columns,
+        stats,
         stored: {},
         resolved: (key: string) => resolved?.[key],
       };

@@ -54,7 +54,7 @@ export const implementation: VisualizationImplementation<RadarSettings> = {
             kind: "column",
             key: "spokes",
             label: "Spokes",
-            accepts: { role: "dimension", families: ["string", "boolean"] },
+            accepts: { role: "dimension", families: ["string", "boolean"], minValues: 3 },
             min: 1,
             max: 1,
           },

@@ -18,6 +18,7 @@ import * as fixtures from "../src/fixtures.ts";
 import {
   type BuildInput,
   type ChartDrawing,
+  type ColumnFilter,
   chartTable,
   type Drawing,
   drawWith,
@@ -773,6 +774,120 @@ describe("controls made to change nothing", () => {
     };
     expect(faults(mutant)).toContain("“title” is moved by no setting");
   });
+
+  // A picker that offers a column its chart refuses there: each of the
+  // declarations taken off its picker, the suite chooses the column and
+  // the chart refuses it.
+  const offering = (panel: SettingsPanel, key: string, filter: ColumnFilter): SettingsPanel => ({
+    sections: panel.sections.map((section) => ({
+      ...section,
+      controls: section.controls.map((control) =>
+        control.kind === "column" && control.key === key
+          ? { ...control, accepts: filter }
+          : control,
+      ),
+    })),
+  });
+  const refusals = (implementation: VisualizationImplementation, id: string, result: ResultSet) =>
+    heldToSuite(implementation, id, [{ name: "result", result }], () => true).faults.map(
+      ({ fault }) => fault,
+    );
+  const stepsAndVisitors = () =>
+    fixtures.makeResult(
+      [
+        { name: "step", displayName: "Step", baseType: "string" },
+        {
+          name: "count",
+          displayName: "Count",
+          baseType: "integer",
+          kind: "aggregation",
+          additive: true,
+        },
+        {
+          name: "visitors",
+          displayName: "Distinct values of Visitor",
+          baseType: "integer",
+          kind: "aggregation",
+          additive: false,
+        },
+      ],
+      [
+        ["Visited", 120, 80],
+        ["Visited", 60, 50],
+        ["Added to cart", 40, 30],
+        ["Paid", 20, 15],
+      ],
+    );
+  it.each([
+    {
+      name: "bars along single times",
+      id: "bar",
+      key: "x",
+      filter: { role: "dimension" } satisfies ColumnFilter,
+      result: () => fixtures.rawOrders(40),
+      refused: /^Needs times grouped by a unit/,
+    },
+    {
+      name: "a grouping along which rows share places",
+      id: "row",
+      key: "x",
+      filter: { role: "dimension", grouped: true } satisfies ColumnFilter,
+      result: () => fixtures.rawOrders(40),
+      // Split by each row's own key, its bars are drawn over one another.
+      refused: /bars are drawn/,
+    },
+    {
+      name: "a radar of two spokes",
+      id: "radar",
+      key: "spokes",
+      filter: { role: "dimension", families: ["string", "boolean"] } satisfies ColumnFilter,
+      result: () =>
+        fixtures.makeResult(
+          [
+            { name: "team", displayName: "Team", baseType: "string" },
+            { name: "side", displayName: "Side", baseType: "string" },
+            {
+              name: "count",
+              displayName: "Count",
+              baseType: "integer",
+              kind: "aggregation",
+              additive: true,
+            },
+          ],
+          [
+            ["A", "Home", 3],
+            ["B", "Away", 5],
+            ["C", "Home", 4],
+            ["D", "Away", 6],
+          ],
+        ),
+      refused: /^A radar needs at least three spokes/,
+    },
+    {
+      name: "a funnel summing steps of a number that does not add up",
+      id: "funnel",
+      key: "value",
+      filter: { role: "measure", families: ["number"] } satisfies ColumnFilter,
+      result: stepsAndVisitors,
+      refused: /^Needs one row for each step/,
+    },
+  ])(
+    "a picker offering $name fails: the chart refuses or misdraws what it offered",
+    async (each) => {
+      const own = await registry.load(each.id);
+      const result = each.result();
+      expect(refusals(own, each.id, result).filter((fault) => each.refused.test(fault))).toEqual(
+        [],
+      );
+      const mutant: VisualizationImplementation = {
+        ...own,
+        panel: offering(own.panel, each.key, each.filter),
+      };
+      expect(refusals(mutant, each.id, result).some((fault) => each.refused.test(fault))).toBe(
+        true,
+      );
+    },
+  );
 
   it("a combined chart that offers Show values it does not write fails: it is moved by no setting", async () => {
     const result = fixtures.revenueByMonth();

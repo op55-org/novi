@@ -56,9 +56,11 @@ describe("the settings panel", () => {
 
   it("shows what the visualization draws with now, while nothing is stored", async () => {
     renderWithRegistry(<Page result={fixtures.revenueByMonthAndCategory()} type="line" />);
-    await userEvent.setup().click(await screen.findByRole("button", { name: "Data" }));
-    const x = await screen.findByLabelText("X axis");
-    expect(x.textContent).toContain("Created at: Month");
+    // A line runs along the months: by category, its rows would share
+    // places no split by a time can part, so there is no X axis to choose.
+    const split = await screen.findByLabelText(/^Split by/);
+    expect(split.textContent).toContain("Product → Category");
+    expect(screen.queryByLabelText("X axis")).toBeNull();
     const shape = screen.getByRole("radiogroup", { name: "Line shape" });
     expect(within(shape).getByRole<HTMLInputElement>("radio", { name: "Straight" }).checked).toBe(
       true,

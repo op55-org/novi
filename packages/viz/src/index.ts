@@ -147,6 +147,7 @@ export type {
   FormatControl,
   PanelControl,
   PanelSection,
+  PanelState,
   PanelVisibility,
   PerColumnControl,
   PerSeriesControl,

@@ -2226,7 +2226,13 @@ says how.
   every panel as a wrong value of its kind and holds that it is drawn or
   said.
 - **A picker offers only what its chart takes there.** What a picker
-  needs of a column is its filter (`ColumnFilter`); which pickers may not
+  needs of a column is its filter (`ColumnFilter`), read against the
+  result's values: a column its chart would refuse for this result is not
+  offered (bars along single times, a radar of fewer than three spokes, a
+  funnel summing steps of a number that does not add up, an axis along
+  which rows would be drawn over each other); a column stored before is
+  still drawn or refused in place of the drawing, saying what to change.
+  Which pickers may not
   share a column is declared once, on either of a pair
   (`ColumnControl.apartFrom`: a chart's X axis and Split by, a pivot's
   Rows and Columns, a Sankey's From and To, a scatter's bubble size and

@@ -26,7 +26,7 @@ import {
   TextField,
 } from "../../../ui/index.ts";
 import { isChanged, type SettingPath, storedAt } from "../sparse.ts";
-import { type PanelContext, token } from "./context.ts";
+import { type PanelContext, panelState, token } from "./context.ts";
 import { SettingRow } from "./SettingRow.tsx";
 
 /** What every control is given: where its setting is, what it draws with now, and the panel. */
@@ -239,7 +239,7 @@ export function ColumnSetting({ control, path, current, context }: ControlProps<
         : typeof current === "string"
           ? current
           : null;
-  const columns = offeredColumns(context.panel, control, context.result.columns, context.stored);
+  const columns = offeredColumns(control, panelState(context));
   const options = [
     ...(control.min === 0 ? [{ value: NONE, label: t("None") }] : []),
     ...columns.map((column) => ({ value: column.name, label: column.displayName })),
@@ -285,7 +285,7 @@ export function ColumnListSetting({
   const names = (Array.isArray(stored) ? stored : Array.isArray(current) ? current : []).filter(
     (name): name is string => typeof name === "string",
   );
-  const columns = offeredColumns(context.panel, control, context.result.columns, context.stored);
+  const columns = offeredColumns(control, panelState(context));
   const byName = new Map(context.result.columns.map((column) => [column.name, column]));
   const chosen = names.filter((name) => byName.has(name));
   const rest = columns.filter((column) => !chosen.includes(column.name));

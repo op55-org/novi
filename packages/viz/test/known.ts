@@ -68,19 +68,6 @@ export const KNOWN: readonly KnownFault[] = [
     },
   },
   {
-    name: "a picker offers only columns its chart can use as things stand",
-    reason:
-      "X axis offers a time no unit groups, Spokes a grouping of two values, and a funnel's Value a number that does not add up where a step has two rows: each chart then refuses the column just chosen, as things stand. One rule for what a picker offers and what its chart takes is the charts' (the third re-check's finding 6).",
-    visualizations: ["bar", "row", "radar", "funnel"],
-    fault:
-      /^(Needs times grouped by a unit, .+|A radar needs at least three spokes.*|Needs one row for each step: .+)$/,
-    example: {
-      type: "bar",
-      result: () => fixtures.rawOrders(40),
-      settings: { x: "created_at" },
-    },
-  },
-  {
     name: "a scatter's point stands for its row when clicked",
     reason:
       "A scatter declares only its groupings of names as what its points stand for, and every axis as a measure: over a result with no grouping of names (bins of totals, a month and a size) a click on a point names nothing, and where an axis holds a grouping (a latitude) it names no measure. What a point stands for is the charts'.",

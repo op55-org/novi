@@ -85,11 +85,12 @@ export function hierarchyPanel(kind: HierarchyKind): SettingsPanel {
             kind: "column",
             key: "value",
             label: "Sized by",
-            // A funnel compares its steps and adds none up; a tree's groups are sums.
+            // A funnel compares its steps and adds none up, but Herceg sums
+            // the rows of one step; a tree's groups are sums.
             accepts: {
               role: "measure",
               families: ["number"],
-              ...(kind === "funnel" ? {} : { additive: true }),
+              ...(kind === "funnel" ? { summedAt: "path" } : { additive: true }),
             },
             min: 1,
             max: 1,
