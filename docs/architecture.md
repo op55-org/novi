@@ -2291,6 +2291,9 @@ says how.
   download write each value as its column does, in full (`axisFormats`).
 - **A time axis names each bucket so it can be read alone** ("Jan 2026",
   not "2026" under a lone January): its ticks take the field's format.
+- **A combined chart writes no values** and offers no "Show values": a
+  bar's values and a line's do not keep off one another, so they would be
+  written over each other wherever a line meets its bars.
 - **Lines and a combo's lines and areas** draw a dot at each value ("Dots
   at each value") by default where a series has at most 24 values; an area
   only where it has one series, or series of one value each (an area of one

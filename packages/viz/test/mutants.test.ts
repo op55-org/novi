@@ -774,6 +774,33 @@ describe("controls made to change nothing", () => {
     expect(faults(mutant)).toContain("“title” is moved by no setting");
   });
 
+  it("a combined chart that offers Show values it does not write fails: it is moved by no setting", async () => {
+    const result = fixtures.revenueByMonth();
+    const own = await registry.load("combo");
+    const faults = (implementation: VisualizationImplementation) =>
+      unmoved(
+        heldToSuite(implementation, "combo", [{ name: "months", result }], () => true).faults,
+      );
+    expect(faults(own)).not.toContain("“labels” is moved by no setting");
+    const mutant: VisualizationImplementation = {
+      ...own,
+      panel: {
+        sections: own.panel.sections.map((section) =>
+          section.title === "Display"
+            ? {
+                ...section,
+                controls: [
+                  ...section.controls,
+                  { kind: "toggle", key: "labels", label: "Show values" },
+                ],
+              }
+            : section,
+        ),
+      },
+    };
+    expect(faults(mutant)).toContain("“labels” is moved by no setting");
+  });
+
   it("bars that write their values whatever is set fail: Show values is moved by no setting", async () => {
     const result = byTeam();
     const own = await registry.load("bar");

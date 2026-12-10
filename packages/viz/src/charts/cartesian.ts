@@ -312,8 +312,10 @@ export function resolveCartesian(
     (kind === "bar" || kind === "row") && !several && bars > 0 && bars <= 12 && stack === "none";
 
   // Values are written at their own height, which in a stack is not where
-  // the layer is: a stacked area writes none.
-  let labels = reader.boolean("labels", labelsDefault);
+  // the layer is: a stacked area writes none. A combined chart writes none
+  // either: a bar's values and a line's do not keep off one another, so
+  // they would be written over each other where a line meets its bars.
+  let labels = kind === "combo" ? false : reader.boolean("labels", labelsDefault);
   if (labels && kind === "area" && stack !== "none") {
     reader.issues.push({ key: "labels", message: "Values are not written on stacked areas." });
     labels = false;
@@ -484,11 +486,8 @@ export function cartesianPanel(kind: CartesianKind): SettingsPanel {
       ],
     });
   }
-  display.push(
-    { kind: "toggle", key: "labels", label: "Show values" },
-    legendControl(),
-    ...goalControls(),
-  );
+  if (kind !== "combo") display.push({ kind: "toggle", key: "labels", label: "Show values" });
+  display.push(legendControl(), ...goalControls());
   const sections: PanelSection[] = [
     { title: "Data", controls: data },
     { title: "Display", controls: display },

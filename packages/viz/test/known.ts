@@ -89,12 +89,4 @@ export const KNOWN: readonly KnownFault[] = [
       /^\d+ clicks on points stand for (nothing|other rows than they are drawn from \(.*: it does not name the \S+ it shows\))$/,
     example: { type: "scatter", result: () => fixtures.ordersByTotalBins(), settings: {} },
   },
-  {
-    name: "a combo writes its values when Show values is on",
-    reason:
-      "Combo offers Show values and draws the same with it on or off: its bars and lines are drawn without labels whatever is set. Writing them is the charts'.",
-    visualizations: ["combo"],
-    fault: /^“labels” is moved by no setting$/,
-    example: { type: "combo", result: () => fixtures.revenueByMonth(), settings: {}, every: true },
-  },
 ];
