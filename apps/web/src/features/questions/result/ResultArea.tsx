@@ -1,5 +1,6 @@
 import type {
   DownloadFormat,
+  Query,
   ResultSet,
   Visualization as StoredVisualization,
   StructuredQuery,
@@ -52,8 +53,19 @@ export interface ResultAreaProps {
   runner: QuestionRunner;
   /** What the page asks now; an answer to anything else is out of date. */
   request: RunRequest | null;
-  query: StructuredQuery;
-  metadata: QuestionMetadata;
+  query: Query;
+  /**
+   * What the query library knows of a built question's data, for its
+   * drills, header sorts, and the filters that left every row out. A
+   * question written in SQL has none: its answer offers nothing that needs
+   * to know which field a column came from.
+   */
+  metadata?: QuestionMetadata | undefined;
+  /**
+   * The table first, until a visualization is chosen: an answer to SQL,
+   * whose columns are what the query wrote.
+   */
+  tableFirst?: boolean | undefined;
   /** The stored visualization. */
   visualization: StoredVisualization;
   /** Stores a visualization; absent when the person may not change it. `merge` joins a run of settings changes into one step. */
@@ -101,8 +113,10 @@ export function ResultArea({
   onDrill,
   onDownload,
   notice,
+  tableFirst = false,
 }: ResultAreaProps) {
-  const [view, setView] = useState<"chart" | "table">("chart");
+  const [chosenView, setView] = useState<"chart" | "table" | null>(null);
+  const view = chosenView ?? (tableFirst && visualization.type === "auto" ? "table" : "chart");
   const [panel, setPanel] = useState<"picker" | "settings" | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
   // The drawing on screen as a picture, while it can be one.
@@ -138,7 +152,7 @@ export function ResultArea({
   const onClick = useCallback((event: VisualizationClickEvent) => {
     const { metadata: known, onDrill: drill } = latest.current;
     const { query: asked, timeZone: zone } = latestAnswer.current;
-    if (!drill || !asked) return;
+    if (!drill || !known || asked?.type !== "structured") return;
     // A bucket is filtered as the zone the answer was cut in reads it.
     const found = drills(asked, event.values, known.provider, { timeZone: zone });
     const returnTo =
@@ -161,21 +175,30 @@ export function ResultArea({
 
   // The table's headers show the order its rows arrived in: the question's, or while the answer
   // is out of date, that of the question it answers. A result cut short is sorted by the question.
+  // SQL says its own order, which the headers cannot change.
   const drawn = current || answered === undefined ? query : answered;
-  const sorted = useMemo(() => resultSort(drawn, metadata.provider), [drawn, metadata]);
+  const sorted = useMemo(
+    () => (drawn.type === "structured" && metadata ? resultSort(drawn, metadata.provider) : []),
+    [drawn, metadata],
+  );
   const truncated = result?.truncated === true;
-  const canSort = onEdit !== undefined;
+  const canSort = onEdit !== undefined && query.type === "structured";
   const headerSort = useMemo<HeaderSort>(() => {
     // An answer that is out of date takes no clicks: a header neither changes the question
-    // as it stands now nor sorts rows that answer another one.
-    if (!current) return { sorted, onSort: () => {} };
-    return truncated && canSort
+    // as it stands now nor sorts rows that answer another one. Rows cut short are sorted by
+    // the question or not at all, never on screen, where the rows left out would be missed.
+    if (!current || (truncated && !canSort)) return { sorted, onSort: () => {} };
+    return truncated
       ? {
           sorted,
-          onSort: (next: ColumnSort[]) =>
-            latest.current.onEdit?.((edited) =>
-              sortByColumns(edited, next, { metadata: latest.current.metadata.provider }),
-            ),
+          onSort: (next: ColumnSort[]) => {
+            const known = latest.current.metadata;
+            if (known) {
+              latest.current.onEdit?.((edited) =>
+                sortByColumns(edited, next, { metadata: known.provider }),
+              );
+            }
+          },
         }
       : { sorted };
   }, [sorted, truncated, canSort, current]);
@@ -183,6 +206,8 @@ export function ResultArea({
   // "No rows match", with the filters that left every row out; nothing more when there are none.
   const emptyDescription = useMemo(
     () =>
+      query.type === "structured" &&
+      metadata &&
       sentence(query, metadata.provider).some((part) => part.kind === "filter") ? (
         <EmptyFilters query={query} metadata={metadata} onEdit={onEdit} />
       ) : undefined,

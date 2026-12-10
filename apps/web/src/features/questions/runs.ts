@@ -1,4 +1,4 @@
-import { type ResultSet, routeUrl, runRoutes, type StructuredQuery } from "@novi/core";
+import { type ParameterValues, type Query, type ResultSet, routeUrl, runRoutes } from "@novi/core";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { runStream } from "../../api/index.ts";
 import { type RunPhase, runError, runPhaseAfter } from "../runs/events.ts";
@@ -17,17 +17,26 @@ export type { RunPhase } from "../runs/events.ts";
 /**
  * What to run: a saved question as saved (at a revision, with its query),
  * or a query the page composed. Either way the request names the query its
- * answer is to, so the answer's clicks are worked out from it.
+ * answer is to, so the answer's clicks are worked out from it. A question
+ * written in SQL is run with values for its tags, by tag name: a tag
+ * absent from them takes its default, and one given as `null` is cleared.
  */
 export type RunRequest =
-  | { kind: "question"; questionId: string; revision: number; query: StructuredQuery }
-  | { kind: "query"; query: StructuredQuery };
+  | {
+      kind: "question";
+      questionId: string;
+      revision: number;
+      query: Query;
+      parameters?: ParameterValues | undefined;
+    }
+  | { kind: "query"; query: Query; parameters?: ParameterValues | undefined };
 
 /** A request as one key: two requests with one key ask the same. */
 export function requestKey(request: RunRequest): string {
+  const values = request.parameters === undefined ? "" : `:${JSON.stringify(request.parameters)}`;
   return request.kind === "question"
-    ? `question:${request.questionId}:${request.revision}`
-    : `query:${JSON.stringify(request.query)}`;
+    ? `question:${request.questionId}:${request.revision}${values}`
+    : `query:${JSON.stringify(request.query)}${values}`;
 }
 
 export interface RunSnapshot {
@@ -55,9 +64,10 @@ export interface RunSnapshot {
 export function runBody(
   request: RunRequest,
   fresh: boolean,
-): { query?: StructuredQuery; fresh?: true } {
-  const body: { query?: StructuredQuery; fresh?: true } =
+): { query?: Query; parameters?: ParameterValues; fresh?: true } {
+  const body: { query?: Query; parameters?: ParameterValues; fresh?: true } =
     request.kind === "query" ? { query: request.query } : {};
+  if (request.parameters !== undefined) body.parameters = request.parameters;
   if (fresh) body.fresh = true;
   return body;
 }

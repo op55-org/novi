@@ -18,6 +18,5 @@ export {
 } from "./dialects/common.ts";
 export * from "./dialects/index.ts";
 export * from "./functions.ts";
-export * from "./native/lexer.ts";
 export * from "./native/render.ts";
 export * from "./sql.ts";

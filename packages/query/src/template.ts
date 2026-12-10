@@ -1,0 +1,476 @@
+import type { NativeSyntax, TemplateTag } from "@novi/core";
+import type { Diagnostic } from "./diagnostics.ts";
+
+/**
+ * Reading native queries: text in a data source's own language with
+ * template tags. The lexer knows a dialect's strings, quoted names, and
+ * comments (`NativeSyntax`, which each engine declares), so `{{name}}`
+ * inside a string or a comment is text, not a tag. It finds tags, optional
+ * clauses (`[[ … ]]`), statement separators, and placeholders the engine
+ * itself would read, which native text may not hold (their values could
+ * not be bound safely). The server renders with it and the SQL editor
+ * finds tags with it, so both read a template the same way.
+ */
+
+export type TemplateToken =
+  /**
+   * SQL text, strings, identifiers, and comments, kept as written; `blank`
+   * when it is only space and comments.
+   */
+  | { kind: "text"; text: string; start: number; blank: boolean }
+  /** `;` outside strings and comments: the end of a statement. */
+  | { kind: "separator"; start: number }
+  | { kind: "tag"; name: string; start: number; end: number }
+  /** `[[` */
+  | { kind: "open"; start: number }
+  /** `]]` */
+  | { kind: "close"; start: number }
+  | { kind: "placeholder"; text: string; start: number };
+
+/** What is wrong at a place in the text, in words for the person. */
+export interface LexProblem {
+  start: number;
+  message: string;
+}
+
+const IDENT_CHAR = /[A-Za-z0-9_$]/;
+const TAG = /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/y;
+const DOLLAR_TAG = /\$([A-Za-z_][A-Za-z0-9_]*)?\$/y;
+const DOLLAR_NUMBER = /\$\d+/y;
+const NAMED = /[:@$][A-Za-z_][A-Za-z0-9_]*/y;
+const QUESTION = /\?\d*/y;
+const BRACES = /\{\s*[A-Za-z_][A-Za-z0-9_]*\s*:[^}]*\}?/y;
+/** What a regular expression may follow (`NativeSyntax.regexes`), as the last word or run of signs before it. */
+const BEFORE_REGEX = /(^|^SELECT|^FROM|^BY|,|=~|!~)$/i;
+/** The last word or run of signs before a regular expression, when it is not one of these. */
+const OPERAND = "\u0000";
+
+/** Splits native text into SQL text, statement separators, tags, optional-clause markers, and placeholders. */
+export function lex(
+  text: string,
+  syntax: NativeSyntax,
+): { tokens: TemplateToken[]; problems: LexProblem[] } {
+  const tokens: TemplateToken[] = [];
+  const problems: LexProblem[] = [];
+  let buffer = "";
+  let bufferStart = 0;
+  let bufferBlank = true;
+  const flush = () => {
+    if (buffer !== "")
+      tokens.push({ kind: "text", text: buffer, start: bufferStart, blank: bufferBlank });
+    buffer = "";
+    bufferBlank = true;
+  };
+  /** Keeps text as written; `blank` when it is space or a comment. */
+  const keep = (from: number, to: number, blank = false) => {
+    if (buffer === "") bufferStart = from;
+    buffer += text.slice(from, to);
+    if (!blank) bufferBlank = false;
+  };
+  const matchAt = (pattern: RegExp, at: number): RegExpExecArray | null => {
+    pattern.lastIndex = at;
+    return pattern.exec(text);
+  };
+  // The last word, or run of signs, outside space and comments, for
+  // `regexes`: a string, a name, a tag, or a number is an operand, after
+  // which `/` divides.
+  let before = "";
+  let beforeEnd = -1;
+  const operand = (end: number) => {
+    before = OPERAND;
+    beforeEnd = end;
+  };
+  const sign = (at: number) => {
+    const char = text[at] as string;
+    const word = IDENT_CHAR.test(char);
+    const last = before[before.length - 1];
+    const joins =
+      beforeEnd === at &&
+      last !== undefined &&
+      before !== OPERAND &&
+      IDENT_CHAR.test(last) === word;
+    before = joins ? before + char : char;
+    beforeEnd = at + 1;
+  };
+
+  let i = 0;
+  while (i < text.length) {
+    const char = text[i] as string;
+    const next = text[i + 1];
+    const previous = i > 0 ? text[i - 1] : undefined;
+
+    // Comments.
+    if (char === "-" && next === "-") {
+      const after = text[i + 2];
+      if (!syntax.dashCommentNeedsSpace || after === undefined || /\s/.test(after)) {
+        const end = lineEnd(text, i);
+        keep(i, end, true);
+        i = end;
+        continue;
+      }
+    }
+    if (char === "#" && syntax.hashComments) {
+      const end = lineEnd(text, i);
+      keep(i, end, true);
+      i = end;
+      continue;
+    }
+    if (char === "/" && next === "*") {
+      const end = blockCommentEnd(text, i, syntax.nestedBlockComments);
+      keep(i, end, true);
+      i = end;
+      continue;
+    }
+
+    // Regular expressions (InfluxQL).
+    if (char === "/" && syntax.regexes === true && BEFORE_REGEX.test(before)) {
+      const end = regexEnd(text, i);
+      keep(i, end);
+      operand(end);
+      i = end;
+      continue;
+    }
+
+    // Strings.
+    const stringSyntax = syntax.strings.find((candidate) => candidate.quote === char);
+    if (stringSyntax) {
+      const escaped =
+        stringSyntax.backslash ||
+        (syntax.escapeStrings &&
+          char === "'" &&
+          (previous === "E" || previous === "e") &&
+          !(i > 1 && IDENT_CHAR.test(text[i - 2] as string)));
+      const end = quotedEnd(text, i, char, escaped);
+      keep(i, end);
+      operand(end);
+      i = end;
+      continue;
+    }
+    if (char === "$" && syntax.dollarQuotes && !(previous && IDENT_CHAR.test(previous))) {
+      const open = matchAt(DOLLAR_TAG, i);
+      if (open) {
+        const close = text.indexOf(open[0], i + open[0].length);
+        const end = close === -1 ? text.length : close + open[0].length;
+        keep(i, end);
+        operand(end);
+        i = end;
+        continue;
+      }
+    }
+
+    // Optional clauses and tags (before bracketed identifiers: `[[` is never one).
+    if (char === "[" && next === "[") {
+      flush();
+      tokens.push({ kind: "open", start: i });
+      i += 2;
+      continue;
+    }
+    if (char === "]" && next === "]") {
+      flush();
+      tokens.push({ kind: "close", start: i });
+      i += 2;
+      continue;
+    }
+    if (char === "{" && next === "{") {
+      const tag = matchAt(TAG, i);
+      flush();
+      if (tag) {
+        tokens.push({ kind: "tag", name: tag[1] as string, start: i, end: i + tag[0].length });
+        i += tag[0].length;
+        operand(i);
+      } else {
+        problems.push({ start: i, message: "`{{` must start a tag such as {{name}}." });
+        keep(i, i + 2);
+        i += 2;
+      }
+      continue;
+    }
+
+    // Quoted identifiers.
+    if ((char === '"' || char === "`") && syntax.identifiers.includes(char)) {
+      const end = quotedEnd(text, i, char, syntax.identifierBackslash === true);
+      keep(i, end);
+      operand(end);
+      i = end;
+      continue;
+    }
+    if (char === "[" && syntax.identifiers.includes("[")) {
+      const close = text.indexOf("]", i + 1);
+      const end = close === -1 ? text.length : close + 1;
+      keep(i, end);
+      operand(end);
+      i = end;
+      continue;
+    }
+
+    // Placeholders the engine would read.
+    const placeholder =
+      (char === "?" && syntax.placeholders.question ? matchAt(QUESTION, i) : null) ??
+      (char === "$" && syntax.placeholders.dollarNumber ? matchAt(DOLLAR_NUMBER, i) : null) ??
+      (char === "{" && syntax.placeholders.braces === true ? matchAt(BRACES, i) : null) ??
+      ((char === ":" || char === "@" || char === "$") &&
+      syntax.placeholders.named.includes(char) &&
+      !(char === ":" && (next === ":" || previous === ":")) &&
+      !(previous && IDENT_CHAR.test(previous))
+        ? matchAt(NAMED, i)
+        : null);
+    if (placeholder) {
+      flush();
+      tokens.push({ kind: "placeholder", text: placeholder[0], start: i });
+      i += placeholder[0].length;
+      operand(i);
+      continue;
+    }
+
+    if (char === ";") {
+      flush();
+      tokens.push({ kind: "separator", start: i });
+      i += 1;
+      before = "";
+      continue;
+    }
+
+    const space = /\s/.test(char);
+    keep(i, i + 1, space);
+    if (!space) sign(i);
+    i += 1;
+  }
+  flush();
+  return { tokens, problems };
+}
+
+function lineEnd(text: string, from: number): number {
+  const end = text.indexOf("\n", from);
+  return end === -1 ? text.length : end;
+}
+
+function blockCommentEnd(text: string, from: number, nested: boolean): number {
+  let depth = 0;
+  let i = from;
+  while (i < text.length) {
+    if (text[i] === "/" && text[i + 1] === "*" && (nested || depth === 0)) {
+      depth += 1;
+      i += 2;
+    } else if (text[i] === "*" && text[i + 1] === "/") {
+      depth -= 1;
+      i += 2;
+      if (depth === 0) return i;
+    } else i += 1;
+  }
+  return text.length;
+}
+
+/** The index after a regular expression `/…/` starting at `from`, where a backslash escapes the next character. */
+function regexEnd(text: string, from: number): number {
+  let i = from + 1;
+  while (i < text.length) {
+    if (text[i] === "\\") i += 2;
+    else if (text[i] === "/") return i + 1;
+    else i += 1;
+  }
+  return text.length;
+}
+
+/** The index after a quoted run starting at `from`; a doubled quote stands for one. */
+function quotedEnd(text: string, from: number, quote: string, backslash: boolean): number {
+  let i = from + 1;
+  while (i < text.length) {
+    const char = text[i];
+    if (backslash && char === "\\") {
+      i += 2;
+      continue;
+    }
+    if (char === quote) {
+      if (text[i + 1] === quote) {
+        i += 2;
+        continue;
+      }
+      return i + 1;
+    }
+    i += 1;
+  }
+  return text.length;
+}
+
+/** A tag's use in the text. */
+export interface TagUse {
+  name: string;
+  /** Inside an optional clause. */
+  optional: boolean;
+  /** Where `{{` starts. */
+  start: number;
+  /** Where the tag ends, after `}}`. */
+  end: number;
+}
+
+/**
+ * The tags a native query's text uses, in order, their names once each in
+ * the order they first appear, and what is wrong with the text: a `{{`
+ * that starts no tag, nested or unclosed optional clauses, and the engine's
+ * own placeholders. A diagnostic's path is `text[start]`, the place in the
+ * text it is about.
+ */
+export function templateTags(
+  text: string,
+  syntax: NativeSyntax,
+): { uses: TagUse[]; names: string[]; diagnostics: Diagnostic[] } {
+  const { tokens, problems } = lex(text, syntax);
+  const diagnostics: Diagnostic[] = problems.map((problem) =>
+    textProblem(problem.start, problem.message),
+  );
+  const uses: TagUse[] = [];
+  let open: number | undefined;
+  for (const token of tokens) {
+    if (token.kind === "open") {
+      if (open !== undefined)
+        diagnostics.push(textProblem(token.start, "Optional clauses `[[ … ]]` cannot be nested."));
+      open = token.start;
+    } else if (token.kind === "close") {
+      if (open === undefined)
+        diagnostics.push(textProblem(token.start, "`]]` closes no optional clause."));
+      open = undefined;
+    } else if (token.kind === "tag") {
+      uses.push({
+        name: token.name,
+        optional: open !== undefined,
+        start: token.start,
+        end: token.end,
+      });
+    } else if (token.kind === "placeholder") {
+      diagnostics.push(
+        textProblem(
+          token.start,
+          `Write a tag such as {{value}} instead of the placeholder ${token.text}.`,
+        ),
+      );
+    }
+  }
+  if (open !== undefined)
+    diagnostics.push(textProblem(open, "An optional clause `[[` is not closed with `]]`."));
+  const names = [...new Set(uses.map((use) => use.name))];
+  return { uses, names, diagnostics };
+}
+
+/** A diagnostic about the place `start` in a native query's text. */
+export function textProblem(start: number, message: string): Diagnostic {
+  return { path: `text[${start}]`, code: "invalid-clause", message, severity: "error" };
+}
+
+/** The place in the text a diagnostic's path names (`text[12]`); undefined for any other path. */
+export function textPlace(path: string): number | undefined {
+  const match = /^text\[(\d+)\]$/.exec(path);
+  return match ? Number(match[1]) : undefined;
+}
+
+/**
+ * Whether lexed text holds more than one statement: a separator anywhere
+ * but at the end, after which only space and comments may follow. Gives
+ * the last separator's place when it does; undefined for one statement,
+ * with or without a `;` at its end.
+ */
+export function extraStatement(tokens: readonly TemplateToken[]): number | undefined {
+  const separators = tokens.filter((token) => token.kind === "separator");
+  const last = separators[separators.length - 1];
+  if (last === undefined) return undefined;
+  const after = tokens.filter((token) => token.start > last.start);
+  const trailing = after.every((token) => token.kind === "text" && token.blank);
+  return separators.length > 1 || !trailing ? last.start : undefined;
+}
+
+/**
+ * Words some engine reserves, which a name written bare could be read as.
+ * A name among them is quoted; quoting one an engine does not reserve is
+ * harmless, so the list errs towards more.
+ */
+const RESERVED = new Set(
+  (
+    "all alter analyse analyze and any array as asc asymmetric authorization between both by " +
+    "case cast check collate column constraint create cross current current_catalog " +
+    "current_date current_role current_schema current_time current_timestamp current_user " +
+    "database default deferrable delete desc distinct div do drop else end except exists " +
+    "false fetch for foreign from full grant group groups having ilike in index inner insert " +
+    "intersect interval into is isnull join key keys lateral leading left like limit " +
+    "localtime localtimestamp mod natural not notnull null offset on only or order outer " +
+    "over overlaps partition placing primary range rank references returning right row rows " +
+    "schema select session_user similar some symmetric system table tablesample then to " +
+    "trailing true union unique update user using values variadic verbose when where window with"
+  ).split(" "),
+);
+
+/**
+ * A table's or a column's name as SQL of this syntax writes it: bare when
+ * it is a plain lower-case name that no engine reserves, else in the
+ * syntax's first identifier quote, its quotes escaped. A bare name of
+ * lower-case letters is read as itself by engines that fold unquoted names
+ * to lower case and by those that keep or ignore case; an engine that
+ * folded them to upper case would need to say so in its syntax.
+ */
+export function sqlName(name: string, syntax: NativeSyntax): string {
+  if (/^[a-z_][a-z0-9_]*$/.test(name) && !RESERVED.has(name)) return name;
+  const quote = syntax.identifiers[0] ?? '"';
+  if (quote === "[") return `[${name.replaceAll("]", "]]")}]`;
+  const escaped = syntax.identifierBackslash
+    ? name.replaceAll("\\", "\\\\").replaceAll(quote, `\\${quote}`)
+    : name.replaceAll(quote, quote + quote);
+  return `${quote}${escaped}${quote}`;
+}
+
+/** A table as SQL of this syntax names it: in its schema, when it has one. */
+export function sqlTableName(
+  table: { schema: string | null; name: string },
+  syntax: NativeSyntax,
+): string {
+  const name = sqlName(table.name, syntax);
+  return table.schema === null ? name : `${sqlName(table.schema, syntax)}.${name}`;
+}
+
+/** A value bound to a compiled statement's placeholder. */
+type BoundValue = string | number | boolean | null;
+
+/**
+ * A compiled statement (text with the engine's placeholders, and the values
+ * bound to them) as a native query's text and tags: each placeholder
+ * becomes a value tag (`{{value1}}`, …) whose default is the value it was
+ * bound to, typed by that value, so the values stay bound and nothing is
+ * written into the text. A placeholder bound to nothing is written `NULL`.
+ * The same placeholder written twice is one tag.
+ */
+export function templateFromStatement(
+  statement: { text: string; params: readonly BoundValue[] },
+  syntax: NativeSyntax,
+): { text: string; tags: TemplateTag[] } {
+  const { tokens } = lex(statement.text, syntax);
+  const tags = new Map<number, TemplateTag>();
+  let text = "";
+  let sequence = 0;
+  for (const token of tokens) {
+    if (token.kind === "text") text += token.text;
+    else if (token.kind === "separator") text += ";";
+    else if (token.kind === "open") text += "[[";
+    else if (token.kind === "close") text += "]]";
+    else if (token.kind === "tag") text += statement.text.slice(token.start, token.end);
+    else {
+      const numbered = /(\d+)/.exec(token.text);
+      sequence += 1;
+      const index = numbered && token.text[0] !== ":" ? Number(numbered[1]) : sequence;
+      const value = statement.params[index - 1];
+      if (value === undefined || value === null) {
+        text += "NULL";
+        continue;
+      }
+      let tag = tags.get(index);
+      if (!tag) {
+        tag = {
+          name: `value${tags.size + 1}`,
+          kind: "value",
+          type:
+            typeof value === "number" ? "number" : typeof value === "boolean" ? "boolean" : "text",
+          default: value,
+        };
+        tags.set(index, tag);
+      }
+      text += `{{${tag.name}}}`;
+    }
+  }
+  return { text, tags: [...tags.values()] };
+}

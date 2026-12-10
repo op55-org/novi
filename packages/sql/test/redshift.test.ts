@@ -1,8 +1,8 @@
 import type { ColumnInfo, Expr, Stage } from "@novi/core";
 import { call, col, custom, isNoviError, lit, metadataFrom } from "@novi/core";
-import { resolve } from "@novi/query";
+import { lex, resolve } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { compile, lex, redshift, tryCompile } from "../src/index.ts";
+import { compile, redshift, tryCompile } from "../src/index.ts";
 import { type Engine, openEngines } from "./engines.ts";
 import { DATASOURCE, relations, SCHEMAS, tableQuery } from "./fixtures.ts";
 
