@@ -69,6 +69,7 @@ function toyDriver(id: string, options: ToyOptions): Driver {
       binds: options.binds,
       limits: { time: false, rows: false, bytes: false, read: false },
       billsByRead: true,
+      resumesListing: false,
     },
     async connect(config, context): Promise<Connection> {
       const db = new DatabaseSync(":memory:");

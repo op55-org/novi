@@ -47,6 +47,11 @@ export interface FakeState {
   introspectError?: NoviError;
   /** When set, introspection fails with `introspectError` after this many pages. */
   introspectFailAfter?: number;
+  /**
+   * When set, introspection fails with `introspectError` as it reaches this
+   * table, wherever the listing began: a catalog that cannot be read there.
+   */
+  introspectFailAt?: { schema: string | null; name: string };
   /** Tables per page of a listing; half of them when absent (two pages). */
   pageSize?: number;
   /** The schemas each listing was asked for, newest last. */
@@ -60,10 +65,14 @@ export interface FakeState {
   databases?: Record<string, FakeTable[]>;
   /** Called before each page of a listing is given, with the page's number from 0: a listing can be made to wait. */
   beforePage?: (page: number) => void | Promise<void>;
+  /** Whether the driver can begin a listing after a table (`resumesListing`); true unless set false. */
+  resumes?: boolean;
+  /** Where each listing was asked to begin (`after`), newest last. */
+  starts: ({ schema: string | null; name: string } | undefined)[];
 }
 
 export function fakeState(tables: FakeTable[] = []): FakeState {
-  return { tables, password: "right", connects: [], closes: 0, listings: [] };
+  return { tables, password: "right", connects: [], closes: 0, listings: [], starts: [] };
 }
 
 export function createFakeDriver(state: FakeState, id = "fake"): Driver {
@@ -93,6 +102,9 @@ export function createFakeDriver(state: FakeState, id = "fake"): Driver {
       binds: true,
       limits: { time: false, rows: false, bytes: false, read: false },
       billsByRead: false,
+      get resumesListing() {
+        return state.resumes !== false;
+      },
     },
     async connect(config, context): Promise<Connection> {
       state.connects.push({ config, context });
@@ -108,17 +120,27 @@ export function createFakeDriver(state: FakeState, id = "fake"): Driver {
         },
         async *introspect(options = {}) {
           state.listings.push(options.schemas);
-          if (state.introspectError && state.introspectFailAfter === undefined) {
+          state.starts.push(options.after);
+          if (
+            state.introspectError &&
+            state.introspectFailAfter === undefined &&
+            state.introspectFailAt === undefined
+          ) {
             throw state.introspectError;
           }
           const chosen = options.schemas;
+          const order = (a: { schema: string | null; name: string }, b: typeof a) =>
+            (a.schema ?? "").localeCompare(b.schema ?? "") || a.name.localeCompare(b.name);
+          // A driver that cannot begin after a table is not asked to.
+          if (state.resumes === false && options.after !== undefined) {
+            throw new Error("A listing was asked to begin after a table.");
+          }
+          const after = options.after;
           // Each schema's tables together, in order of schema and name, as the contract says.
           const listed = (state.databases?.[String(config.host)] ?? state.tables)
             .filter((table) => chosen === undefined || chosen.includes(table.schema ?? ""))
-            .sort(
-              (a, b) =>
-                (a.schema ?? "").localeCompare(b.schema ?? "") || a.name.localeCompare(b.name),
-            );
+            .filter((table) => after === undefined || order(table, after) > 0)
+            .sort(order);
           const tables: IntrospectedTable[] = listed.map((table) => ({
             schema: table.schema,
             name: table.name,
@@ -146,6 +168,16 @@ export function createFakeDriver(state: FakeState, id = "fake"): Driver {
               throw new NoviError("query-cancelled", "Reading the tables was cancelled.");
             }
             if (state.introspectError && page === state.introspectFailAfter) {
+              throw state.introspectError;
+            }
+            const failAt = state.introspectFailAt;
+            if (
+              state.introspectError &&
+              failAt !== undefined &&
+              tables
+                .slice(start, start + size)
+                .some((table) => table.schema === failAt.schema && table.name === failAt.name)
+            ) {
               throw state.introspectError;
             }
             await state.beforePage?.(page);

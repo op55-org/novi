@@ -29,6 +29,7 @@ const NEWCOMER: Engine = {
     binds: true,
     limits: { time: false, rows: false, bytes: false, read: false },
     billsByRead: false,
+    resumesListing: true,
   },
   form: {
     sections: [

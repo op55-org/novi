@@ -146,6 +146,13 @@ export interface DriverCapabilities {
    * then off by default for its data sources.
    */
   billsByRead: boolean;
+  /**
+   * Whether `introspect` can begin after a given table
+   * (`IntrospectOptions.after`), each page in time proportional to the
+   * page rather than to the catalog, so a sync that stopped goes on from
+   * there. Without it, each pass of a sync lists from the start.
+   */
+  resumesListing: boolean;
 }
 
 /** What the operator allows connections to reach. The server supplies it; drivers must use it. */
@@ -243,6 +250,13 @@ export interface Connection {
 export interface IntrospectOptions {
   /** Only these schemas; every schema people's tables live in when absent. */
   schemas?: readonly string[];
+  /**
+   * Only the tables after this one in the listing's order (schema, then
+   * name, as the engine sorts them), whether or not it still exists: a
+   * listing that stopped there goes on. Drivers that declare
+   * `resumesListing` honour it; others are not given it.
+   */
+  after?: { schema: string | null; name: string };
   signal?: AbortSignal;
 }
 

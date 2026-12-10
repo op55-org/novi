@@ -307,6 +307,7 @@ export function clickhouseDriver(): Driver {
       // without saying so: Novi's own measure is the only byte limit.
       limits: { time: true, rows: true, bytes: false, read: true },
       billsByRead: false,
+      resumesListing: true,
     },
     async connect(config, context) {
       return new ClickHouseConnection(readSettings(config), context);
@@ -692,7 +693,10 @@ class ClickHouseConnection implements Connection {
   async *introspect(options: IntrospectOptions = {}): AsyncIterable<IntrospectedTable[]> {
     const schemas =
       options.schemas === undefined || options.schemas.length === 0 ? null : [...options.schemas];
-    let after: [string, string] = ["", ""];
+    // Databases and names compare as ClickHouse orders them, so a listing goes on after `after`.
+    let after: [string, string] = options.after
+      ? [options.after.schema ?? "", options.after.name]
+      : ["", ""];
     while (true) {
       if (options.signal?.aborted) {
         throw new NoviError("query-cancelled", "Reading the tables was cancelled.");
@@ -711,9 +715,13 @@ class ClickHouseConnection implements Connection {
     schemas: string[] | null,
     after: [string, string],
   ): Promise<IntrospectedTable[]> {
-    const only = schemas === null ? "" : "AND database IN {p3:Array(String)}";
-    const params: SqlParam[] = [after[0], after[1]];
-    if (schemas !== null) params.push(arrayText(schemas));
+    // One text parameter per schema: a parameter's value is sent escaped, which an array's
+    // quoted items would be escaped by twice.
+    const only =
+      schemas === null
+        ? ""
+        : `AND database IN (${schemas.map((_, index) => `{p${index + 3}:String}`).join(", ")})`;
+    const params: SqlParam[] = [after[0], after[1], ...(schemas ?? [])];
     const tables = await this.#rows(
       `SELECT database, name, engine, comment, total_rows, partition_key, sorting_key
        FROM system.tables
@@ -1057,10 +1065,6 @@ const escapeText = (text: string): string => {
   for (const char of text) escaped += ESCAPES[char] ?? char;
   return escaped;
 };
-
-/** A list of text as an `Array(String)` parameter's value. */
-const arrayText = (values: readonly string[]): string =>
-  `[${values.map((value) => `'${escapeText(value)}'`).join(",")}]`;
 
 /** What kind of relation an engine makes. */
 function kindOf(engine: string): IntrospectedTable["kind"] {

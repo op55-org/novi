@@ -130,6 +130,7 @@ export function duckdbDriver(): Driver {
       binds: true,
       limits: { time: false, rows: false, bytes: false, read: false },
       billsByRead: false,
+      resumesListing: true,
     },
     async connect(config, context) {
       return new DuckdbSource(readSettings(config), context);
@@ -418,7 +419,13 @@ class DuckdbSource implements Connection {
   async *introspect(options: IntrospectOptions = {}): AsyncIterable<IntrospectedTable[]> {
     const connection = await this.#pool.acquire();
     try {
-      const tables = await readCatalog(connection, options.schemas);
+      // DuckDB's catalog functions read the whole catalog at each call, so it is read once
+      // per listing, from `after` on, and handed over a page at a time.
+      const tables = await readCatalog(
+        connection,
+        options.schemas,
+        options.after ? [options.after.schema ?? "", options.after.name] : null,
+      );
       for (let start = 0; start < tables.length; start += PAGE_SIZE) {
         if (options.signal?.aborted) {
           throw new NoviError("query-cancelled", "Reading the tables was cancelled.");
@@ -555,27 +562,43 @@ class DuckdbSource implements Connection {
   }
 }
 
-/** Every table and view people can read, with columns and keys; system catalogs left out. */
+/**
+ * The tables and views people can read after `after` (schema, name), in
+ * that order, with their columns and keys; system catalogs left out.
+ */
 async function readCatalog(
   connection: DuckDBConnection,
   schemas: readonly string[] | undefined,
+  after: [string, string] | null,
 ): Promise<IntrospectedTable[]> {
-  const rows = async (sql: string) => (await connection.runAndReadAll(sql)).getRowsJson();
+  const rows = async (sql: string, values: string[] = []) =>
+    (await connection.runAndReadAll(sql, values)).getRowsJson();
   const where = "database_name IN (current_database(), 'temp') AND NOT internal";
+  const only = schemas === undefined || schemas.length === 0 ? [] : [...schemas];
+  const chosen = only.length === 0 ? "" : `AND schema_name IN (${only.map(() => "?").join(", ")})`;
+  const from =
+    after === null ? "" : "AND (schema_name > ? OR (schema_name = ? AND table_name > ?))";
+  const fromValues = after === null ? [] : [after[0], after[0], after[1]];
   const relations = await rows(
-    `SELECT schema_name, table_name, 'table', comment, estimated_size FROM duckdb_tables() WHERE ${where}
-     UNION ALL
-     SELECT schema_name, view_name, 'view', comment, NULL FROM duckdb_views() WHERE ${where}
+    `SELECT schema_name, table_name, kind, comment, estimated_size FROM (
+       SELECT schema_name, table_name, 'table' AS kind, comment, estimated_size FROM duckdb_tables() WHERE ${where}
+       UNION ALL
+       SELECT schema_name, view_name, 'view', comment, NULL FROM duckdb_views() WHERE ${where}
+     ) WHERE true ${chosen} ${from}
      ORDER BY 1, 2`,
+    [...only, ...fromValues],
   );
+  if (relations.length === 0) return [];
   const columns = await rows(
     `SELECT schema_name, table_name, column_name, data_type, is_nullable, comment
-     FROM duckdb_columns() WHERE ${where} ORDER BY schema_name, table_name, column_index`,
+     FROM duckdb_columns() WHERE ${where} ${from} ORDER BY schema_name, table_name, column_index`,
+    fromValues,
   );
   const constraints = await rows(
     `SELECT schema_name, table_name, constraint_type, constraint_column_names, referenced_table, referenced_column_names
      FROM duckdb_constraints()
-     WHERE database_name = current_database() AND constraint_type IN ('PRIMARY KEY', 'FOREIGN KEY')`,
+     WHERE database_name = current_database() AND constraint_type IN ('PRIMARY KEY', 'FOREIGN KEY') ${from}`,
+    fromValues,
   );
   const key = (schema: unknown, table: unknown) => `${String(schema)}\u0000${String(table)}`;
   const primary = new Map<string, Set<string>>();
@@ -622,22 +645,20 @@ async function readCatalog(
     });
     columnsOf.set(id, list);
   }
-  const wanted = schemas === undefined || schemas.length === 0 ? null : new Set(schemas);
-  return relations
-    .filter(([schema]) => wanted === null || wanted.has(String(schema)))
-    .map(([schema, table, kind, comment, estimate]) => {
-      const id = key(schema, table);
-      const rowEstimate = estimate === null || estimate === undefined ? null : Number(estimate);
-      return {
-        schema: String(schema),
-        name: String(table),
-        kind: kind === "view" ? "view" : "table",
-        description: typeof comment === "string" && comment !== "" ? comment : null,
-        rowEstimate: rowEstimate !== null && Number.isFinite(rowEstimate) ? rowEstimate : null,
-        columns: columnsOf.get(id) ?? [],
-        foreignKeys: foreign.get(id) ?? [],
-        partitionKey: [],
-        sortKey: [],
-      };
-    });
+  const tables = relations.map(([schema, table, kind, comment, estimate]): IntrospectedTable => {
+    const id = key(schema, table);
+    const rowEstimate = estimate === null || estimate === undefined ? null : Number(estimate);
+    return {
+      schema: String(schema),
+      name: String(table),
+      kind: kind === "view" ? "view" : "table",
+      description: typeof comment === "string" && comment !== "" ? comment : null,
+      rowEstimate: rowEstimate !== null && Number.isFinite(rowEstimate) ? rowEstimate : null,
+      columns: columnsOf.get(id) ?? [],
+      foreignKeys: foreign.get(id) ?? [],
+      partitionKey: [],
+      sortKey: [],
+    };
+  });
+  return tables;
 }

@@ -50,6 +50,8 @@ export const engineCapabilitiesSchema = z.strictObject({
   }),
   /** Whether the engine bills by the data a statement reads (profiling is then off by default). */
   billsByRead: z.boolean(),
+  /** Whether a sync that stopped can go on from where it stopped, rather than list from the start. */
+  resumesListing: z.boolean(),
 });
 export type EngineCapabilities = z.infer<typeof engineCapabilitiesSchema>;
 
@@ -64,9 +66,19 @@ export type Engine = z.infer<typeof engineSchema>;
 /**
  * Where a source's sync stands: waiting, running, finished (`ok`), stopped
  * before reading every table (`incomplete`: it continues on the next pass,
- * and what it has not read yet is kept as it was), or `failed`.
+ * and what it has not read yet is kept as it was), ended before reading
+ * every table (`unfinished`: a pass made no progress, or it went on too
+ * long; what it read is kept, and the next sync reads every table from the
+ * start), or `failed` (it could read nothing).
  */
-export const SYNC_STATUSES = ["pending", "running", "ok", "incomplete", "failed"] as const;
+export const SYNC_STATUSES = [
+  "pending",
+  "running",
+  "ok",
+  "incomplete",
+  "unfinished",
+  "failed",
+] as const;
 
 /**
  * What an unfinished sync has read so far. Tables are read schema by
