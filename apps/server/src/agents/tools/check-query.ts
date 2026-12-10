@@ -1,7 +1,7 @@
 import { checkQueryInput, checkQueryOutput, isNoviError } from "@novi/core";
 import { outputColumns } from "@novi/query";
 import { z } from "zod";
-import { authorizeOnly } from "../../pipeline/run.ts";
+import { authorizeOnly, checkOnly } from "../../pipeline/run.ts";
 import { scopeFor } from "../../pipeline/scope.ts";
 import { resolvedSentence, toolColumn } from "../answers.ts";
 import { defineTool } from "../registry.ts";
@@ -28,16 +28,24 @@ A query document is JSON: {"type":"structured","version":1,"datasourceId":"<id>"
   output: checkQueryOutput,
   async handler(context, input) {
     try {
-      const graph = await authorizeOnly(
-        {
-          services: context.services,
-          subject: context.subject,
-          scope: scopeFor(context.services, context.checker),
-          signal: context.signal,
-          now: context.now,
-        },
-        { kind: "ad-hoc", origin: "composed", source: { type: "query", query: input.query } },
-      );
+      const env = {
+        services: context.services,
+        subject: context.subject,
+        scope: scopeFor(context.services, context.checker),
+        signal: context.signal,
+        now: context.now,
+      };
+      const spec = {
+        kind: "ad-hoc" as const,
+        origin: "composed" as const,
+        source: { type: "query" as const, query: input.query },
+      };
+      // A structured query is compiled for its engine too, so what the engine cannot compute is
+      // told now; SQL waits for its variables' values, which only a run has.
+      const graph =
+        input.query.type === "structured"
+          ? await checkOnly(env, spec)
+          : await authorizeOnly(env, spec);
       const resolved = graph.root.resolved;
       if (!resolved) {
         return {
@@ -63,7 +71,10 @@ A query document is JSON: {"type":"structured","version":1,"datasourceId":"<id>"
         note: "It would run. Nothing was run.",
       };
     } catch (error) {
-      if (!isNoviError(error) || error.code !== "invalid-query") throw error;
+      // The query library's and the compiler's refusals, as they word them, with their paths.
+      if (!isNoviError(error) || (error.code !== "invalid-query" && error.code !== "unsupported")) {
+        throw error;
+      }
       const listed = diagnosticsSchema.safeParse(error.details?.diagnostics);
       const problems = listed.success
         ? listed.data.map((problem) => ({

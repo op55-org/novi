@@ -2310,7 +2310,7 @@ checker decides as for the person, then narrows:
 | `list_data_sources` | `content:read` | metadata | What the agent may read, and whether it may send SQL there. |
 | `list_tables` | `content:read` | metadata | Tables of a source, a part at a time. |
 | `describe_table` | `content:read` | metadata | Fields, keys, and what the engine supports. Profiles and value lists only where results may hold rows. |
-| `check_query` | `content:read` | metadata | Resolves a query document as running it would, and says what is wrong where. Runs nothing. |
+| `check_query` | `content:read` | metadata | Resolves and compiles a query document for its engine as running it would, and says what the query library or the compiler refuses, where, in their words. Runs nothing. |
 | `run_query` | `data:read` | rows | A query document, or a saved question, through the pipeline: at most the rows per answer and 64 KB, saying what was left out. |
 | `draft_question`, `draft_dashboard` | `drafts:write` | metadata | Saves a draft and answers with its link. |
 | `publish_draft` | `content:publish` | metadata | Saves one of the token's own drafts. |

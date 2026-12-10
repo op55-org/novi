@@ -4,6 +4,7 @@ import {
   col,
   collectionRoutes,
   dashboardRoutes,
+  lit,
   metadataRoutes,
   newId,
   questionRoutes,
@@ -277,5 +278,53 @@ describe("results that hold rows", () => {
     });
     expect(checked.value).toMatchObject({ ok: false });
     expect(placesOf(checked.value, HOSTILE).length).toBeGreaterThan(0);
+  });
+
+  it("tell what the query library refuses in its words, before and instead of a run", async () => {
+    const median = {
+      ...world.table("orders"),
+      stages: [{ aggregations: [{ name: "m", expr: call("median", [col("total")]) }] }],
+    };
+    const problem = {
+      path: "stages[0].aggregations[0].expr",
+      message: "This data source cannot compute Median.",
+      severity: "error",
+    };
+    const checked = await callChecked("check_query", { query: median });
+    expect(checked.value).toMatchObject({ ok: false, data: { problems: [problem] } });
+    const ran = await callChecked("run_query", { query: median });
+    expect(ran).toMatchObject({
+      isError: true,
+      value: { error: { code: "invalid-query" }, data: { problems: [problem] } },
+    });
+  });
+
+  it("tell a number past what the engine holds, with its words only to those who may write SQL", async () => {
+    // A sum of whole numbers past 64 bits: SQLite fails it as it runs.
+    const past = {
+      ...world.table("orders"),
+      stages: [
+        {
+          aggregations: [
+            {
+              name: "s",
+              expr: call("sum", [call("*", [col("id"), lit("4611686018427387904", "number")])]),
+            },
+          ],
+        },
+      ],
+    };
+    expect((await callChecked("check_query", { query: past })).value).toMatchObject({ ok: true });
+    const failed = await callChecked("run_query", { query: past });
+    expect(failed.value).toMatchObject({ error: { code: "query-failed" } });
+    expect(JSON.stringify(failed.value)).toMatch(/integer overflow/);
+    const plain = await makeToken(world.clients.analyst, ["data:read"]);
+    const client = await connect(world.server, plain.secret);
+    const without = structured(
+      await client.callTool({ name: "run_query", arguments: { query: past } }),
+    );
+    expect(without).toMatchObject({ error: { code: "query-failed" } });
+    expect(JSON.stringify(without)).not.toMatch(/overflow/);
+    await client.close();
   });
 });

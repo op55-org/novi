@@ -1,5 +1,5 @@
-import { datasourceRoutes, type StructuredQuery } from "@novi/core";
-import { postgres } from "@novi/sql";
+import { call, col, datasourceRoutes, type StructuredQuery } from "@novi/core";
+import { mysql, postgres } from "@novi/sql";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -71,6 +71,8 @@ let server: TestServer;
 let admin: TestClient;
 let source: CountingState;
 let datasourceId: string;
+const mysqlSource = countingState(5);
+let mysqlSourceId: string;
 
 beforeAll(async () => {
   source = countingState(5);
@@ -78,7 +80,11 @@ beforeAll(async () => {
   tools.register(whoAmI);
   tools.register(broken);
   server = await createTestServer({
-    engines: [{ driver: createCountingDriver(source), dialect: postgres }],
+    engines: [
+      { driver: createCountingDriver(source), dialect: postgres },
+      // MySQL's dialect over a source that counts what reaches it: the compiler's refusals.
+      { driver: createCountingDriver(mysqlSource, "counting-mysql"), dialect: mysql },
+    ],
     tools,
   });
   admin = await server.setupAdmin();
@@ -92,6 +98,16 @@ beforeAll(async () => {
     },
   });
   datasourceId = created.id;
+  const onMysql = await admin.ok(datasourceRoutes.create, {
+    body: {
+      name: "Shop",
+      engine: "counting-mysql",
+      settings: { host: "shop" },
+      access: "query",
+      profiling: false,
+    },
+  });
+  mysqlSourceId = onMysql.id;
   await server.services.jobs.runDue();
   await turnOnAgents(admin, { results: "rows" });
 });
@@ -123,6 +139,47 @@ describe("a tool added by a build", () => {
     const tools = createToolRegistry(builtinTools());
     expect(() => tools.register({ ...whoAmI, name: "find_content" })).toThrow(/already/);
     expect(() => tools.register({ ...whoAmI, name: "Who Am I" })).toThrow(/lower-case/);
+  });
+});
+
+describe("what the compiler refuses", () => {
+  it("is told by check_query and run_query in its own words, and nothing runs", async () => {
+    const token = await makeToken(admin, ["data:read"]);
+    const client = await connect(server, token.secret);
+    const orders = { type: "table", schema: "public", table: "orders" };
+    const full = {
+      type: "structured",
+      version: 1,
+      datasourceId: mysqlSourceId,
+      source: orders,
+      stages: [
+        {
+          joins: [
+            {
+              alias: "o",
+              source: orders,
+              strategy: "full",
+              on: call("=", [col("region"), col("region", { join: "o" })]),
+            },
+          ],
+        },
+      ],
+    };
+    const problem = {
+      path: "stages[0].joins[0]",
+      message: "MySQL cannot do a full join.",
+      severity: "error",
+    };
+    const checked = await client.callTool({ name: "check_query", arguments: { query: full } });
+    expect(structured(checked)).toMatchObject({ ok: false, data: { problems: [problem] } });
+    const ran = await client.callTool({ name: "run_query", arguments: { query: full } });
+    expect(ran.isError).toBe(true);
+    expect(structured(ran)).toMatchObject({
+      error: { code: "unsupported" },
+      data: { reason: problem.message, problems: [problem] },
+    });
+    expect(mysqlSource.received).toEqual([]);
+    await client.close();
   });
 });
 
