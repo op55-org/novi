@@ -294,7 +294,12 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
     const options: ChartConfig = {
       ...baseOptions(input, settings),
       fields: [...fields, ...formats.fields],
-      legend: legendOption(settings.legend, 3, context),
+      legend: legendOption(
+        settings.legend,
+        // Herceg's names for the colors it draws.
+        ["Increase or unchanged", "Decrease", "Total or reset"],
+        context,
+      ),
       x: {
         show: settings.showXAxis,
         ...axisTitle(settings.xTitle, context),

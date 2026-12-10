@@ -2285,12 +2285,18 @@ says how.
   is not shown then, is said). A color saved for a value or for a number
   still applies to its pairs, a pair's own first.
   Past twenty series the picker ranks such a chart low.
-- **Every series is named, at every size.** On a phone and in the
-  smallest card the legend stays, above or below the plot, its names
+- **Every series is named where there is room to name it.** On a phone
+  and in a small card the legend goes above or below the plot, its names
   wrapped or shortened (`isSmall`); axis titles, a pie's names in place,
-  and a scatter's key of sizes give way first. Charts that name their
-  parts where they draw them (funnel, treemap, sunburst, Sankey) need no
-  legend. `test/small.test.ts` holds it for every visualization.
+  and a scatter's key of sizes give way first. A legend that would take
+  more than a third of the drawing's height (or beside the plot, of its
+  width) is left out of a card, so the marks keep their room; a drawing
+  as tall as an expanded card, on a phone too, always has it
+  (`legendOption`). The legend's room is estimated with Herceg's text
+  estimate, as Herceg exports no measure of a legend. Charts that name
+  their parts where they draw them (funnel, treemap, sunburst, Sankey)
+  need no legend. `test/small.test.ts` and `test/sizes.ts` hold it for
+  every visualization, measuring a legend by drawing one.
 - **An axis may shorten; nothing that names one value does.** A value
   axis of large numbers writes its ticks short ("20K", "1.5M"); a
   tooltip, the keyboard, a value label a person turned on, a table, and a

@@ -165,7 +165,11 @@ export const implementation: VisualizationImplementation<RadarSettings> = {
       ...baseOptions(input, settings),
       fields: rules,
       scales: { color: scale },
-      legend: legendOption(settings.legend, keys.length, context),
+      legend: legendOption(
+        settings.legend,
+        info.map((one) => one.label),
+        context,
+      ),
       marks: [
         radar(rows, {
           id: "radar",

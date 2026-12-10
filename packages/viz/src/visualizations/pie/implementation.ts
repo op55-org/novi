@@ -303,7 +303,7 @@ export const implementation: VisualizationImplementation<PieSettings> = {
         settings.legend === "none" && settings.labels && isSmall(context)
           ? "bottom"
           : settings.legend,
-        keys.length,
+        series.map((one) => one.label),
         context,
       ),
       marks,

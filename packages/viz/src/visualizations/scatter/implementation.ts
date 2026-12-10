@@ -343,7 +343,15 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
       fields: [...fields, ...xFormats.fields, ...yFormats.fields],
       marks,
       scales: { color: scale },
-      legend: smallKey(legendOption(settings.legend, keys.length, context), size, context),
+      legend: smallKey(
+        legendOption(
+          settings.legend,
+          series.length > 0 ? series.map((one) => one.label) : keys,
+          context,
+        ),
+        size,
+        context,
+      ),
       x: {
         show: settings.showXAxis,
         zero: false,

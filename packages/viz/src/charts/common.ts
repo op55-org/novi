@@ -3,6 +3,7 @@ import {
   type ChartConfig,
   type ColumnInput,
   encodedCategory,
+  estimateText,
   type Format,
   table,
   time,
@@ -216,7 +217,7 @@ export function timeAxisFormat(
  * Whether a drawing is for a small card or a phone. Below 360 by 220
  * pixels charts keep their room for the data: no axis titles, no names
  * beside pie slices (a legend names them instead), and no values written
- * along lines. A legend stays: a chart of several series always names them.
+ * along lines. A legend stays where it takes its share (`legendOption`).
  */
 export function isSmall(context: Pick<VizContext, "width" | "height">): boolean {
   return context.width < 360 || context.height < 220;
@@ -266,21 +267,70 @@ export function nonNegative(stats: ResultStats, column: string): boolean {
 export { formatOf };
 
 /**
- * The legend for a placement: none for one series. On a small card or a
- * phone a legend beside the plot goes below it, where Herceg wraps its
- * entries and shortens their names to the width, and the plot gives up the
- * height they take: the names are kept before the room for the marks.
+ * The most of a drawing a legend takes: of its height above or below the
+ * plot, of its width beside it. Past it the legend is left out, so the
+ * marks keep their room.
+ */
+export const LEGEND_SHARE = 1 / 3;
+
+/**
+ * A drawing at least this tall keeps its legend whatever share it takes:
+ * an expanded card, on a phone too, and a question's page are a closer
+ * look, where the series are always named.
+ */
+export const ALWAYS_A_LEGEND = 400;
+
+/**
+ * The legend for a placement, naming `names` (one entry each): none for
+ * one series. On a small card or a phone a legend beside the plot goes
+ * below it, where Herceg wraps its entries; one beside the plot wider than
+ * its share goes below it too. A legend that would take more than its
+ * share of the drawing (`LEGEND_SHARE`) is left out, but in a drawing as
+ * tall as an expanded card (`ALWAYS_A_LEGEND`).
  */
 export function legendOption(
   place: "top" | "bottom" | "right" | "none",
-  count: number,
+  names: readonly string[],
   context: Pick<VizContext, "width" | "height">,
 ): false | { place: { side: "top" | "bottom" | "right" } } {
-  if (place === "none" || count < 2) return false;
-  if (isSmall(context)) return { place: { side: place === "top" ? "top" : "bottom" } };
-  if (place === "right") return { place: { side: "right" } };
-  if (place === "bottom") return { place: { side: "bottom" } };
-  return { place: { side: "top" } };
+  if (place === "none" || names.length < 2) return false;
+  let side = isSmall(context) && place === "right" ? "bottom" : place;
+  if (side === "right" && legendWidth(names) > context.width * LEGEND_SHARE) side = "bottom";
+  if (side === "right") return { place: { side } };
+  return context.height < ALWAYS_A_LEGEND &&
+    legendHeight(names, context.width) > context.height * LEGEND_SHARE
+    ? false
+    : { place: { side } };
+}
+
+/*
+ * A legend's room, estimated as Herceg lays its entries out: a 10 px
+ * swatch and 6 px before each name, written at 12 px; 16 px between
+ * entries of a row, which wraps at the drawing's width less its edges;
+ * rows 4 px apart, 8 px from the plot. Herceg exports no measure of a
+ * legend, so the estimate is Novi's, with Herceg's text estimate.
+ */
+const LEGEND_FONT = "12px sans-serif";
+const entryWidth = (name: string) => 10 + 6 + estimateText(name, LEGEND_FONT);
+
+/** The width a legend beside the plot takes: its widest entry and its gap. */
+function legendWidth(names: readonly string[]): number {
+  return Math.max(...names.map(entryWidth)) + 8;
+}
+
+/** The height a legend above or below the plot takes, wrapped at `width`. */
+function legendHeight(names: readonly string[], width: number): number {
+  const wrap = width - 16;
+  let rows = 0;
+  let row = Number.POSITIVE_INFINITY;
+  for (const name of names) {
+    const own = entryWidth(name);
+    if (row + 16 + own > wrap) {
+      rows++;
+      row = own;
+    } else row += 16 + own;
+  }
+  return rows * 15 + (rows - 1) * 4 + 8;
 }
 
 /**

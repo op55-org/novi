@@ -1321,7 +1321,26 @@ describe("charts made to be wrong when small", () => {
     expect(smallFaults("line", drawing, result, settings, size)).toEqual([]);
     const dropped = { ...drawing, options: { ...drawing.options, legend: false } };
     expect(smallFaults("line", dropped, result, settings, size)).toEqual([
-      "2 of 2 series are named nowhere (East)",
+      expect.stringMatching(
+        /^2 of 2 series are named nowhere \(East\), where a legend would take \d+ of 260 pixels$/,
+      ),
     ]);
+  });
+
+  it("a row chart that keeps a legend of eight pairs in the smallest card fails: it takes the plot's room", async () => {
+    const result = fixtures.revenueByCategoryAndStatus();
+    const size = SMALL[SMALL.length - 1] ?? { width: 240, height: 160 };
+    const context = { ...staticContext(), width: size.width, height: size.height };
+    const own = await registry.load("row");
+    const drawing = chart(drawWith(own, "row", result, {}, context).drawing);
+    expect(drawing.series.length).toBe(8);
+    expect(smallFaults("row", drawing, result, {}, size)).toEqual([]);
+    const kept: ChartDrawing = {
+      ...drawing,
+      options: { ...drawing.options, legend: { place: { side: "top" } } },
+    };
+    expect(smallFaults("row", kept, result, {}, size)).toContainEqual(
+      expect.stringMatching(/^its legend takes \d+ of 160 pixels$/),
+    );
   });
 });

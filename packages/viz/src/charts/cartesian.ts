@@ -1271,7 +1271,11 @@ export function buildCartesian(
       ? measures.filter((column) => settings.seriesSettings[column.name]?.axis === "right")
       : [];
   const rightFormats = axisFormats(valueAxisFormat(right, settings.columns, stats), right, fields);
-  const legend = legendOption(settings.legend, seriesInfo.length, context);
+  const legend = legendOption(
+    settings.legend,
+    seriesInfo.map((one) => one.label),
+    context,
+  );
   const options: ChartConfig = {
     ...baseOptions(input, settings),
     fields: [...fields, ...leftFormats.fields, ...rightFormats.fields],
