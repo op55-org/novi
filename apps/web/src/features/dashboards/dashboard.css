@@ -64,6 +64,31 @@
   margin-left: auto;
 }
 
+/*
+ * While editing, the name, Add, Discard, and Save stay in reach under the
+ * app's top bar (at the top of full screen, which has none). Its padding is
+ * taken back by its margin, so entering the editor moves nothing.
+ */
+.dash[data-editing] > .dash__header {
+  position: sticky;
+  top: var(--header-height);
+  /* Over a card being dragged, under the top bar. */
+  z-index: 4;
+  padding-block: var(--space-2);
+  margin-block: calc(-1 * var(--space-2));
+  background: var(--stone-0);
+}
+
+.dash[data-editing][data-full-screen] > .dash__header {
+  top: 0;
+}
+
+/* What is focused or scrolled to below the bar comes to rest below it. */
+.dash[data-editing] > :not(.dash__header),
+.dash[data-editing] > :not(.dash__header) * {
+  scroll-margin-top: var(--dash-bar-height, 0px);
+}
+
 /* -- Tabs ------------------------------------------------------------------------------- */
 
 .dash-tabs {

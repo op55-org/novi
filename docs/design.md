@@ -306,14 +306,16 @@ A question is shown, and edited, as a sentence of parts:
   under its title), as a chart or a table, with its download (its rows,
   and the chart as a picture) and the drills a click offers, from the same
   reading and answer as the card. The
-  address names it (`expand`), so Back closes it as Escape does; on a phone
+  address names it (`~expand`), so Back closes it as Escape does; on a phone
   it fills the screen. "Open the question" goes to the saved question as
   saved.
 - **Editing** is the same page: nothing moves. The header's actions become
   Undo, Redo, **Add** (a saved question, a new question, text, a heading,
-  a link, a tab), **Discard**, and **Save**; cards are dragged by their
-  header and resized from a corner or edge, with a guide where they land.
-  Nothing changes for other people until Save.
+  a link, a tab), **Discard**, and **Save**, and the header that holds
+  them stays in view under the top bar however far the page scrolls;
+  cards are dragged by their header and resized from a corner or edge,
+  with a guide where they land. Nothing changes for other people until
+  Save.
 - **On a phone** a dashboard is edited in the layout a phone shows: cards
   in one column, each moved a step up or down from its menu, what is added
   going last. There is no dragging or resizing there; each card keeps its
@@ -435,6 +437,9 @@ more, a count ("4 more") that opens them all.
   mimosa over a 2 px surface gap).
 - Controls are native elements or follow the ARIA Authoring Practices
   patterns; popovers return focus to what opened them.
+- What is focused or scrolled to comes to rest below the top bar and any
+  bar that stays in view, never under them; a menu whose control is partly
+  out of view brings it into view before it opens.
 - Color is never the only signal: states also change an icon, a label, or
   a shape.
 - Charts are Herceg's: keyboard navigable, with screen-reader descriptions

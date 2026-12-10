@@ -71,6 +71,8 @@
   --control-height: 32px;
   --control-height-compact: 28px;
   --sidebar-width: 232px;
+  /* The app's top bar, which stays at the top of the window. */
+  --header-height: 56px;
   --measure: 1200px;
 
   /* Depth: only for what floats */

@@ -94,6 +94,22 @@ function renderEntries(entries: readonly MenuEntry[], parts: Parts): ReactNode {
   });
 }
 
+/** The keys that open a dropdown from its control, as the primitive takes them. */
+const OPENING_KEYS = new Set(["Enter", " ", "ArrowDown"]);
+
+/**
+ * Brings a menu's control fully into view, below what stays at the top of
+ * the page (the scroll padding and margins under a sticky bar), before its
+ * menu opens beside it: one placed beside a control half out of view can
+ * open out of reach, with scrolling locked. The least scroll that does it
+ * keeps a pointer that pressed the control over it, not over an item.
+ */
+function reveal(control: Element): void {
+  if (typeof control.scrollIntoView === "function") {
+    control.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+}
+
 export interface MenuProps {
   /** The button that opens it. Give an icon-only trigger a label. */
   trigger: ReactElement;
@@ -106,7 +122,10 @@ export interface MenuProps {
   onOpenChange?: (open: boolean) => void;
 }
 
-/** A dropdown menu of actions. Arrow keys move, Enter chooses, Escape closes and returns focus. */
+/**
+ * A dropdown menu of actions. Arrow keys move, Enter chooses, Escape closes
+ * and returns focus. Its control is brought into view before it opens.
+ */
 export function Menu({
   trigger,
   entries,
@@ -119,7 +138,17 @@ export function Menu({
   const container = useFloatingContainer();
   return (
     <Primitive.Root open={open} onOpenChange={onOpenChange}>
-      <Primitive.Trigger asChild>{trigger}</Primitive.Trigger>
+      <Primitive.Trigger
+        asChild
+        onPointerDown={(event) => {
+          if (event.button === 0 && !event.ctrlKey) reveal(event.currentTarget);
+        }}
+        onKeyDown={(event) => {
+          if (OPENING_KEYS.has(event.key)) reveal(event.currentTarget);
+        }}
+      >
+        {trigger}
+      </Primitive.Trigger>
       <Primitive.Portal container={container}>
         <Primitive.Content
           className="ui-floating"

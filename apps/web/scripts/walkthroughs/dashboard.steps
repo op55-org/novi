@@ -75,6 +75,10 @@
   click=role=option[name="Latest orders" s]
   expect=role=region[name="Latest orders" s]
   wait=1500
+  # While editing, Add, Discard, and Save stay in the window below the top bar, the page scrolled to its end.
+  eval=window.scrollTo(0, document.documentElement.scrollHeight)
+  wait=300
+  eval=(() => { if (scrollY < 60) throw new Error("The page did not scroll, so the editing bar was not tried."); const below = document.querySelector(".app-header").getBoundingClientRect().bottom; for (const name of ["Add", "Discard", "Save"]) { const button = [...document.querySelectorAll(".dash__actions button")].find((each) => each.textContent.trim() === name); if (!button) throw new Error(`There is no ${name} while editing.`); const box = button.getBoundingClientRect(); if ([box.top < below - 1, box.bottom > innerHeight + 1].includes(true)) throw new Error(`${name} is out of view while editing: ${box.top} to ${box.bottom}, under a top bar ending at ${below}.`); } })()
   eval=window.scrollTo(0, 0)
   shot=04-editor
   # Drag a card by its header: the guide shows where it lands; the others make room.

@@ -73,4 +73,34 @@ describe("floating parts", () => {
     const popover = await screen.findByRole("dialog", { name: "Filter" });
     expect(popover.closest("body > div")?.parentElement).toBe(document.body);
   });
+
+  it("bring a menu's control fully into view before the menu opens, by pointer or key", async () => {
+    render(
+      <Menu
+        trigger={<button type="button">Add</button>}
+        entries={[{ label: "Heading", onSelect: () => {} }]}
+      />,
+    );
+    const control = screen.getByRole("button", { name: "Add" });
+    // The page has no layout here: what is asked of the control, and when, is what is seen.
+    const asked: { options: unknown; open: boolean }[] = [];
+    control.scrollIntoView = (options?: boolean | ScrollIntoViewOptions) => {
+      asked.push({ options, open: screen.queryByRole("menu") !== null });
+    };
+    const user = userEvent.setup();
+
+    await user.click(control);
+    await screen.findByRole("menu");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).toBeNull();
+    control.focus();
+    await user.keyboard("{Enter}");
+    await screen.findByRole("menu");
+
+    const least = { block: "nearest", inline: "nearest" };
+    expect(asked).toEqual([
+      { options: least, open: false },
+      { options: least, open: false },
+    ]);
+  });
 });

@@ -441,6 +441,8 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   useAutoRefresh(runner, refreshMinutes);
   const root = useRef<HTMLDivElement>(null);
   const fullScreen = useFullScreen(root);
+  const [header, setHeader] = useState<HTMLElement | null>(null);
+  useBarHeight(editing ? header : null, root);
 
   // -- What each card's question offers (wiring, clicks, drills) --
   const questionIds = useMemo(
@@ -1604,7 +1606,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
               data-editing={editing ? "" : undefined}
               data-full-screen={fullScreen.on ? "" : undefined}
             >
-              <header className="dash__header">
+              <header ref={setHeader} className="dash__header">
                 {editing ? (
                   <input
                     className="dash__name dash__name--field"
@@ -1959,4 +1961,24 @@ function useCardRun(runner: DashboardRunner, cardId: string | null): CardRunStat
   return useSyncExternalStore(subscribe, () =>
     cardId === null ? null : runner.snapshot(cardId).run,
   );
+}
+
+/**
+ * Keeps the height of a bar that stays in view (`bar`, while there is one)
+ * in `--dash-bar-height` on `root`, so what is focused or scrolled to below
+ * it comes to rest below it, not under it.
+ */
+function useBarHeight(bar: HTMLElement | null, root: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const holder = root.current;
+    if (!bar || !holder) return;
+    const measure = () => holder.style.setProperty("--dash-bar-height", `${bar.offsetHeight}px`);
+    measure();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(bar);
+    return () => {
+      observer?.disconnect();
+      holder.style.removeProperty("--dash-bar-height");
+    };
+  }, [bar, root]);
 }
