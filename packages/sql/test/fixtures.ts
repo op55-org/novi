@@ -11,7 +11,9 @@ import { metadataFrom } from "@novi/core";
 
 /**
  * The test data source: the same tables and rows in every engine. Column
- * types differ only where engines differ (SQLite keeps times as text).
+ * types differ only where engines differ (SQLite keeps times as text; so
+ * does InfluxDB, whose tables hold one timestamp, `time`, and whose
+ * numbers are 64-bit whole numbers and doubles).
  */
 
 export type EngineId =
@@ -21,7 +23,8 @@ export type EngineId =
   | "clickhouse"
   | "redshift"
   | "mariadb"
-  | "mysql";
+  | "mysql"
+  | "influxdb";
 
 export const DATASOURCE = "0193a000-0000-7000-8000-000000000001";
 
@@ -37,6 +40,8 @@ export const SCHEMAS: Record<EngineId, string | null> = {
   // Databases of this test process's own, on the servers the tests were given.
   mariadb: `novi_test_${process.pid}`,
   mysql: `novi_test_${process.pid}`,
+  // A database of this test process's own; InfluxDB's tables are offered without a schema.
+  influxdb: null,
 };
 
 type ColumnSpec = {
@@ -57,6 +62,7 @@ export const INTEGER = {
   redshift: "integer",
   mariadb: "int",
   mysql: "int",
+  influxdb: "Int64",
 };
 const INT = INTEGER;
 const BIG = {
@@ -67,6 +73,7 @@ const BIG = {
   redshift: "bigint",
   mariadb: "bigint",
   mysql: "bigint",
+  influxdb: "Int64",
 };
 /** Text, in each engine. Redshift's TEXT is VARCHAR(256), counted in bytes. */
 export const TEXT = {
@@ -77,6 +84,7 @@ export const TEXT = {
   redshift: "varchar(1024)",
   mariadb: "varchar(255) character set utf8mb4 collate utf8mb4_unicode_ci",
   mysql: "varchar(255) character set utf8mb4 collate utf8mb4_unicode_ci",
+  influxdb: "Utf8",
 };
 const MONEY = {
   postgres: "numeric(10,2)",
@@ -86,6 +94,7 @@ const MONEY = {
   redshift: "numeric(10,2)",
   mariadb: "decimal(10,2)",
   mysql: "decimal(10,2)",
+  influxdb: "Float64",
 };
 const FLOAT = {
   postgres: "double precision",
@@ -95,6 +104,7 @@ const FLOAT = {
   redshift: "double precision",
   mariadb: "double",
   mysql: "double",
+  influxdb: "Float64",
 };
 const BOOL = {
   postgres: "boolean",
@@ -104,6 +114,7 @@ const BOOL = {
   redshift: "boolean",
   mariadb: "tinyint(1)",
   mysql: "tinyint(1)",
+  influxdb: "Boolean",
 };
 const DATE = {
   postgres: "date",
@@ -113,6 +124,7 @@ const DATE = {
   redshift: "date",
   mariadb: "date",
   mysql: "date",
+  influxdb: "Utf8",
 };
 const DATE32 = { ...DATE, clickhouse: "Date32" };
 // ClickHouse: a zone-less column, which the server's own zone (not UTC) would read.
@@ -124,6 +136,7 @@ const INSTANT = {
   redshift: "timestamptz",
   mariadb: "timestamp(3)",
   mysql: "timestamp(3)",
+  influxdb: "Utf8",
 };
 const LOCAL = {
   postgres: "timestamp",
@@ -133,7 +146,11 @@ const LOCAL = {
   redshift: "timestamp",
   mariadb: "datetime(3)",
   mysql: "datetime(3)",
+  influxdb: "Utf8",
 };
+
+/** Text InfluxDB keeps as a tag, which it reads as a dictionary of text. */
+const TAG = { ...TEXT, influxdb: "Dictionary(Int32, Utf8)" };
 
 const fk = (table: string) => ({ foreignKey: { schema: "", table, column: "id" } });
 
@@ -151,7 +168,7 @@ export const TABLES: TableSpec[] = [
     columns: [
       { name: "id", type: "integer", sql: INT, info: { primaryKey: true } },
       { name: "name", type: "string", sql: TEXT },
-      { name: "country", type: "string", sql: TEXT },
+      { name: "country", type: "string", sql: TAG },
     ],
     rows: [
       [1, "Acme", "US"],
@@ -164,7 +181,7 @@ export const TABLES: TableSpec[] = [
     columns: [
       { name: "id", type: "integer", sql: INT, info: { primaryKey: true } },
       { name: "title", type: "string", sql: TEXT },
-      { name: "category", type: "string", sql: TEXT, info: { semanticType: "category" } },
+      { name: "category", type: "string", sql: TAG, info: { semanticType: "category" } },
       { name: "price", type: "float", sql: FLOAT },
       { name: "vendor_id", type: "integer", sql: INT, info: fk("vendors") },
     ],
@@ -193,6 +210,7 @@ export const TABLES: TableSpec[] = [
           redshift: "date",
           mariadb: "date",
           mysql: "date",
+          influxdb: "date",
         },
       },
       { name: "active", type: "boolean", sql: BOOL },
@@ -212,7 +230,7 @@ export const TABLES: TableSpec[] = [
       { name: "user_id", type: "integer", sql: INT, info: fk("people") },
       { name: "total", type: "decimal", sql: MONEY, info: { semanticType: "currency" } },
       { name: "quantity", type: "integer", sql: INT },
-      { name: "status", type: "string", sql: TEXT, info: { semanticType: "category" } },
+      { name: "status", type: "string", sql: TAG, info: { semanticType: "category" } },
       {
         name: "created_at",
         type: "datetime",
@@ -225,6 +243,7 @@ export const TABLES: TableSpec[] = [
           redshift: "instant",
           mariadb: "instant",
           mysql: "instant",
+          influxdb: "instant",
         },
       },
     ],
@@ -256,6 +275,7 @@ export const TABLES: TableSpec[] = [
           redshift: "local",
           mariadb: "local",
           mysql: "local",
+          influxdb: "local",
         },
       },
       {
@@ -270,6 +290,7 @@ export const TABLES: TableSpec[] = [
           redshift: "iso-text",
           mariadb: "iso-text",
           mysql: "iso-text",
+          influxdb: "iso-text",
         },
       },
       {
@@ -284,6 +305,7 @@ export const TABLES: TableSpec[] = [
           redshift: "epoch-seconds",
           mariadb: "epoch-seconds",
           mysql: "epoch-seconds",
+          influxdb: "epoch-seconds",
         },
       },
       {
@@ -298,6 +320,7 @@ export const TABLES: TableSpec[] = [
           redshift: "epoch-ms",
           mariadb: "epoch-ms",
           mysql: "epoch-ms",
+          influxdb: "epoch-ms",
         },
       },
       {
@@ -312,6 +335,7 @@ export const TABLES: TableSpec[] = [
           redshift: "date",
           mariadb: "date",
           mysql: "date",
+          influxdb: "date",
         },
       },
       { name: "label", type: "string", sql: TEXT },

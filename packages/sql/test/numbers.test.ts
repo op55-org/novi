@@ -44,6 +44,7 @@ const TYPES: Record<EngineId, Record<Kind, string>> = {
     double: "double",
     text: "varchar(1024) character set utf8mb4 collate utf8mb4_unicode_ci",
   },
+  influxdb: { int: "Int64", bigint: "Int64", double: "Float64", text: "Utf8" },
 };
 
 const BASE: Record<Kind, BaseType> = {
@@ -388,8 +389,9 @@ describe("whole-number arithmetic", () => {
   it("fails past the widest whole number the engine holds, with one message", async () => {
     for (const engine of engines) {
       const outcome = await answer(engine, held(call("+", [col("i64"), lit(1)])));
-      if (engine.id === "clickhouse" || engine.id === "duckdb") {
-        // ClickHouse and DuckDB compute it in a wider type that holds it (Int128, HUGEINT).
+      if (engine.id === "clickhouse" || engine.id === "duckdb" || engine.id === "influxdb") {
+        // ClickHouse, DuckDB, and InfluxDB compute it in a wider type that holds
+        // it (Int128, HUGEINT, DECIMAL(38, 0)).
         expect({ engine: engine.id, outcome }).toEqual({
           engine: engine.id,
           outcome: { rows: [[2 ** 63, false, true]] },

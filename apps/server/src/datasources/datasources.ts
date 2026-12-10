@@ -3,15 +3,16 @@ import {
   type DatasourceDetail,
   type DatasourceSummary,
   type Engine,
+  type EngineLanguage,
   type FormValue,
   isNoviError,
   JOIN_STRATEGIES,
   NoviError,
   newId,
+  type SourceLanguage,
   type SyncRequest,
   type SyncState,
 } from "@novi/core";
-import { SQL_LANGUAGE } from "@novi/sql";
 import { and, asc, count, eq, sql } from "drizzle-orm";
 import type { AccessChecker } from "../access/checker.ts";
 import { writeInitialGrant } from "../access/grants.ts";
@@ -19,7 +20,7 @@ import { inIds } from "../db/arrays.ts";
 import { isUniqueViolation } from "../db/errors.ts";
 import { dataSources, storedResults, tables } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
-import type { EngineDefinition } from "../engines.ts";
+import { type EngineDefinition, engineLanguages } from "../engines.ts";
 import { DEFAULT_STATEMENT_LIMIT } from "../pipeline/shares.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
@@ -42,6 +43,7 @@ const NOT_FOUND = "There is no such data source.";
 /** How long a connection test may take before it is reported as unreachable. */
 const TEST_TIMEOUT_MS = 30_000;
 
+/** An engine as the admin screens see it. */
 export function describeEngine(engine: EngineDefinition): Engine {
   const { driver, synced } = engine;
   return {
@@ -49,8 +51,34 @@ export function describeEngine(engine: EngineDefinition): Engine {
     displayName: driver.displayName,
     form: driver.form,
     capabilities: driver.capabilities,
+    languages: describeLanguages(engine),
     ...(synced ? { synced: { ...synced.limits } } : {}),
   };
+}
+
+/** The languages an engine's questions may be written in, as people see them. */
+function describeLanguages(engine: EngineDefinition): EngineLanguage[] {
+  if (!engine.driver.capabilities.native) return [];
+  return engineLanguages(engine).map((language) => ({
+    id: language.id,
+    displayName: language.displayName,
+  }));
+}
+
+/**
+ * The languages a data source's questions may be written in, as the editor
+ * reads them, from the engine's declaration: how each is written, and
+ * whether it is the engine's SQL (the one with a dialect), whose questions
+ * alone take field filters and may be built on.
+ */
+function sourceLanguages(engine: EngineDefinition): SourceLanguage[] {
+  if (!engine.driver.capabilities.native) return [];
+  return engineLanguages(engine).map((language) => ({
+    id: language.id,
+    displayName: language.displayName,
+    syntax: language.syntax,
+    sql: language.dialect !== undefined,
+  }));
 }
 
 export function listEngines(services: Pick<Services, "engines">): Engine[] {
@@ -144,22 +172,12 @@ async function summarize(
     ...(engine?.dialect
       ? {
           functions: [...services.pipeline.supported(engine.dialect)].sort(),
-          // An engine with a dialect takes its SQL, the one language here, when it runs SQL.
-          languages: driver?.capabilities.native
-            ? [
-                {
-                  id: SQL_LANGUAGE,
-                  displayName: "SQL",
-                  syntax: engine.dialect.syntax,
-                  sql: true,
-                },
-              ]
-            : [],
           joinStrategies: JOIN_STRATEGIES.filter((strategy) =>
             engine.dialect?.joinStrategies.has(strategy),
           ),
         }
       : {}),
+    ...(engine ? { languages: sourceLanguages(engine) } : {}),
     ...(checker.isAdmin ? { tableCount: counts.get(row.id) ?? 0 } : {}),
   };
 }

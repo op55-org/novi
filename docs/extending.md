@@ -732,7 +732,10 @@ In short:
   to `RunOptions.lingering`, once, as a promise that never rejects and
   settles with a `StopOutcome`: `CONFIRMED` when the engine said the
   statement ended, `unconfirmed(reason)` otherwise, waited out to the
-  engine's own time limit for the statement (`waitedOut`). The request to
+  engine's own time limit for the statement (`waitedOut`). An engine with
+  no time limit of its own that cannot confirm a stop (InfluxDB) waits
+  out the run's own instead (`RunControl.engineLimit` from the run's
+  start), and says why in the reason. The request to
   stop goes on a connection of its own, not one a statement holds, and
   of a fixed number the source's form or docs state.
 - **What a run may still read bounds what the driver holds.** At most the
@@ -935,6 +938,16 @@ covers. What most often needs care:
   time moved several times grows the statement by a step a move, not a
   multiple. `packages/sql/test/zones.test.ts` holds both to core in zones
   whose changes are two hours, half an hour, and a day.
+- **Times finer than milliseconds** (`finerThanMilliseconds`): where a
+  stored instant type holds more than Novi carries (InfluxDB's
+  nanoseconds), say so, and read the column cut to the millisecond
+  (`storedRead`): a comparison of it as stored with a constant then
+  compares the millisecond the constant names, so a click on a shown time
+  selects every row it stands for and a day holds its last nanosecond.
+- **Sort keys the select does not output** (`orderByInputs`): where the
+  engine finds an output's name ambiguous beside a column of the input
+  with that name which `ORDER BY` reads (DataFusion), `subquery` computes
+  such keys in a select of their own, which the statement sorts by.
 - **A conversion range** (`zoneRange`): where the engine converts with a
   zone only within a range of instants and reads a time outside it as
   missing, name the range, so a filter on a bucket or a day rewritten to a
@@ -972,6 +985,41 @@ needs none of these, and must meet what they are for:
 - Values reach the engine as values, never as text of the query.
 - A filter on a stored column reaches the engine as a condition on that
   column, so the engine can skip data.
+
+### A language of the engine's own
+
+An engine's hand-written questions may be in more than its SQL. It lists
+them as `languages` beside its driver and dialect, its SQL first
+(`sqlLanguage(dialect)`), since every question saved without a language
+was written in it:
+
+```ts
+{ driver: influxdbDriver(), dialect: influxdb, languages: [sqlLanguage(influxdb), influxql] }
+```
+
+A `NativeLanguage` (`packages/sql/src/native/language.ts`) is the id a
+question stores (`language`), the name people see, the `NativeSyntax` its
+text is read with (data, in `packages/core`, which the server's renderer
+and the app's SQL editor both read with `@novi/query`'s lexer), and a
+render target: how names are quoted and values bound. Only the engine's
+SQL has a `dialect`: the data source's summary calls a language SQL by
+that, and only SQL takes field filters and is built on. A language
+without one takes value tags only, and the editor offers no field
+filters there. The driver runs a request whose `kind` is the language's
+id, with `text`, `params`, and `kinds` as for SQL. An engine with no
+dialect at all lists its own languages, the first the default, and runs
+native questions only.
+
+Things to settle for a language, as InfluxQL did:
+
+| Question | InfluxQL's answer |
+| --- | --- |
+| What hides `{{` from the lexer | `'…'` and `"…"` with backslash escapes, `--` and `/* */` comments, and regular expressions `/…/` where a pattern may begin (`NativeSyntax.regexes`); anywhere else `/` divides |
+| How values are bound | Named parameters `$1`, `$2`, … in the request's body; the engine's own placeholders in the text are refused |
+| What a value may be | Text, numbers, true or false, and times as text; a number the language cannot hold exactly and a missing value are refused |
+| What the columns are | A run's types from the engine (InfluxQL: the plan's schema from `EXPLAIN VERBOSE`); a result whose columns cannot be told apart is refused |
+| What only reads | Statements the driver lets through (`SELECT`, `SHOW`), with the server the second lock |
+| Built on | Never: only SQL is embedded in SQL |
 
 ### Differences to look for
 
@@ -1051,6 +1099,39 @@ What MySQL and MariaDB taught, first run against a server:
 | Which catalog reads open tables? | MariaDB scans a whole schema for a list of names, and opens each table's definition for its kind, comment, `TABLE_ROWS`, and keys | Names a page at a time after the last page's, by code point (`Skip_open_table`), then one `SELECT` a table by equality, joined by `UNION ALL`, for that page's kinds, columns, and keys; no row estimates |
 | Does cancelling reach a statement waiting for a connection? | The pool's wait knows nothing of it | The wait ends with the cancel, a connection that arrives later is given back, and the read says it was cancelled |
 
+What InfluxDB taught, beside the others' answers:
+
+| Ask | InfluxDB 3 (DataFusion) | Novi |
+| --- | --- | --- |
+| Do whole numbers and sums wrap? | Yes, both, without an error; decimals fail past 38 digits, and their sums wrap past what their type holds | Whole numbers computed as `DECIMAL(38, 0)`, sums as `DECIMAL(76, s)` |
+| How do doubles compare? | By IEEE 754's total order: `-0` is below `0`, not a number equals itself and sorts above infinity | Made finite with zero's sign dropped where used (`finite`); stored doubles compared with constants by value, never as keys or with lists as stored; division tests the divisor with `abs` |
+| What is a double beside a decimal? | Both become `DECIMAL(38, 15)` in comparisons, `COALESCE`, and `CASE`, which fails on a large double | The decimal is cast to a double there |
+| Does the planner compute every branch of a `CASE`? | Over constants, yes, so a cast in an untaken branch fails the statement | `TRY_CAST` in such branches |
+| Which case mappings? | Unicode's full ones; `TRANSLATE` replaces grapheme clusters | One character to one around them |
+| Which escape does `LIKE` take? | Only a backslash | `strpos`, `starts_with`, `ends_with`: no pattern |
+| Can a zone be a parameter? | Not in `AT TIME ZONE` | Its name checked and written as a literal |
+| What does a conversion from a zone give at a clock change? | An error for a reading skipped or shown twice | Conversions from UTC only, a day before and after |
+| Can an interval be multiplied? | No | Read from text |
+| How fine are times? | Nanoseconds, from 1677 to 2262 | Read cut to milliseconds; filters as ranges of the stored column; constants outside refused |
+| Is variance stable? | `var_samp` loses digits far from zero | Not offered |
+| Is an output's alias ambiguous? | Beside an input column of its name that `ORDER BY` reads | `orderByInputs: "subquery"` |
+| How deep may a statement be? | 50 levels (the parser's limit) | The writers stay shallow; deeper is refused by the server with its own message |
+| How do rows arrive? | JSON lines named by column, nulls left out, numbers as written, no types | `DESCRIBE` for the types; numbers kept as text (`JSON.rawJSON`); two columns of one name refused |
+| Can an error arrive after rows? | Yes: the chunked response ends without its last chunk, and the error is only in the server's log | A response that ends so fails the result |
+| How is a statement stopped? | By closing its request, which the server notices; nothing confirms it, and there is no time limit | Held to the run's own time limit (`StopOutcome` not confirmed) |
+| What does a read-only token allow? | Core has administrator tokens only; Enterprise has tokens for reading a database | The query API plans reads only, whatever the token |
+| Where are keys and estimates? | `information_schema`; files in `system.parquet_files`, partitioned by time and sorted by tags | Partition key `time`, sort key the tags and `time`; row estimates from the files |
+| How does a deleted table look? | Listed as `name-YYYYMMDDTHHMMSS` until removed | Left out |
+
+An engine whose SQL cannot write (InfluxDB's query API) loads the tests'
+tables another way: its test engine gives `append`, and suites that load
+a table with `INSERT` give it the rows instead. An engine whose tables
+cannot hold the conformance fixture's shape (every table has a time; no
+views, keys, decimals, or columns that cannot be missing) gives the
+conformance suite a statement that makes `types_demo` (`typesDemo`) and
+its own check of the listing (`listing`); the suite's checks of what
+every listing must be still run.
+
 An engine that cannot start here runs the compiler's suites on another
 with stand-ins: Redshift's run on PGlite with SQL functions that imitate
 the Redshift functions PostgreSQL lacks, each linked to the documentation
@@ -1070,8 +1151,12 @@ the global setup of both packages), found at `NOVI_TEST_CLICKHOUSE` or
 (`scripts/mariadb-test-server.mjs`, the same packages' global setup),
 found at `NOVI_TEST_MARIADB` or `tmp/engines/mariadb`, with a data
 directory of its own under `tmp/`, the time zone tables loaded, and a
-certificate for TLS. Without either, its tests are skipped with a message
-saying so. MySQL runs on a server named by `NOVI_TEST_MYSQL_URL`.
+certificate for TLS. InfluxDB 3 Core starts from its binary
+(`scripts/influxdb-test-server.mjs`, the same packages' global setup),
+found at `NOVI_TEST_INFLUXDB` or `tmp/engines/influxdb3/influxdb3`, with
+an administrator token of its own; Core holds five databases, so the
+compiler's suites share one and each test process prefixes its tables.
+Without one of these, its tests are skipped with a message saying so. MySQL runs on a server named by `NOVI_TEST_MYSQL_URL`.
 Redshift runs on a cluster named by `NOVI_TEST_REDSHIFT_URL`
 ([Connecting Redshift](running.md#amazon-redshift)), and otherwise on
 PGlite with stand-ins; its conformance suite is skipped without one.
@@ -1090,11 +1175,12 @@ PGlite with stand-ins; its conformance suite is skipped without one.
 | Injection | `packages/sql/test/injection.test.ts` | Names and values cannot change a statement's structure. |
 | Native queries | `packages/sql/test/native.test.ts` | The lexer, template tags, optional clauses, field filters. |
 | SQL text | `packages/sql/test/compile.test.ts`, `<id>.test.ts` | The SQL as text. |
-| Registration | `apps/server/test/engines.test.ts` | An engine added from outside goes the whole way. |
+| Registration | `apps/server/test/engines.test.ts` | An engine added from outside goes the whole way, in SQL and in a language of its own, with and without a dialect. |
 
 ```sh
 export NOVI_TEST_CLICKHOUSE=/path/to/clickhouse    # optional: ClickHouse's suites
 export NOVI_TEST_MARIADB=/path/to/mariadb          # optional: MariaDB's, from an unpacked installation
+export NOVI_TEST_INFLUXDB=/path/to/influxdb3       # optional: InfluxDB's, from its release archive
 export NOVI_TEST_MYSQL_URL=mysql://…               # optional: MySQL's, on a server
 export NOVI_TEST_REDSHIFT_URL=postgres://…         # optional: Redshift's, on a cluster
 pnpm --filter @novi/connectors test                # the drivers

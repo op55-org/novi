@@ -3,7 +3,7 @@ import { call, col, lit, metadataFrom } from "@novi/core";
 import { builtinFunctions, type FunctionDef, resolve } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { NUMBER_OVERFLOW } from "../src/dialects/common.ts";
-import { compile, supportedFunctions } from "../src/index.ts";
+import { compile, type SqlParam, supportedFunctions } from "../src/index.ts";
 import { type Engine, openEngines, run, type Value } from "./engines.ts";
 import { DATASOURCE, type EngineId, SCHEMAS } from "./fixtures.ts";
 
@@ -119,6 +119,7 @@ const DOUBLE: Record<EngineId, string> = {
   clickhouse: "Float64",
   mariadb: "double",
   mysql: "double",
+  influxdb: "Float64",
 };
 const INT: Record<EngineId, string> = {
   sqlite: "INTEGER",
@@ -128,10 +129,13 @@ const INT: Record<EngineId, string> = {
   clickhouse: "Int32",
   mariadb: "int",
   mysql: "int",
+  influxdb: "Int64",
 };
 
 /** MySQL and MariaDB hold neither an infinity nor not a number in a `DOUBLE`. */
 const FINITE_ONLY: ReadonlySet<EngineId> = new Set(["mariadb", "mysql"]);
+/** Engines whose tables are given only finite doubles: those, and InfluxDB, whose line protocol writes none. */
+const FINITE_WRITES: ReadonlySet<EngineId> = new Set([...FINITE_ONLY, "influxdb"]);
 
 function tableName(engine: EngineId): string {
   const quote = (part: string) => (FINITE_ONLY.has(engine) ? `\`${part}\`` : `"${part}"`);
@@ -209,7 +213,7 @@ function relation(engine: EngineId): RelationInfo {
 
 /** The groups each engine holds: on those that hold only finite doubles, the finite ones. */
 const heldBy = (engine: EngineId) =>
-  GROUPS.filter((group) => !FINITE_ONLY.has(engine) || group.placement === "spread");
+  GROUPS.filter((group) => !FINITE_WRITES.has(engine) || group.placement === "spread");
 
 let engines: Engine[] = [];
 beforeAll(async () => {
@@ -225,8 +229,17 @@ beforeAll(async () => {
       [],
     );
     let id = 0;
+    const { append } = engine;
     const insert = async (part: 0 | 1 | 2) => {
-      const rows = heldBy(engine.id).flatMap((group) =>
+      const held = heldBy(engine.id);
+      if (append !== undefined) {
+        const rows = held.flatMap((group) =>
+          group.parts[part].map((value): SqlParam[] => [++id, group.g, value]),
+        );
+        if (rows.length > 0) await append.call(engine, "spread", rows);
+        return;
+      }
+      const rows = held.flatMap((group) =>
         group.parts[part].map((value) => `(${++id}, ${group.g}, ${constant(engine.id, value)})`),
       );
       if (rows.length > 0) {
@@ -236,13 +249,25 @@ beforeAll(async () => {
         );
       }
     };
+    const fill = async (from: number) => {
+      if (append === undefined) {
+        await engine.raw(filler(engine.id, from), []);
+        return;
+      }
+      // The rows of `filler`, given as values.
+      const rows = Array.from({ length: FILLER }, (_, index): SqlParam[] => {
+        const n = from + index;
+        return [n, 0, (n % 1000) / 10 + 0.5];
+      });
+      await append.call(engine, "spread", rows);
+    };
     // Three parts: the first values, ordinary rows; the values apart, ordinary
     // rows; ordinary rows, the last values.
     await insert(0);
-    await engine.raw(filler(engine.id, 1_000_000), []);
+    await fill(1_000_000);
     await insert(1);
-    await engine.raw(filler(engine.id, 2_000_000), []);
-    await engine.raw(filler(engine.id, 3_000_000), []);
+    await fill(2_000_000);
+    await fill(3_000_000);
     await insert(2);
   }
 }, 600_000);

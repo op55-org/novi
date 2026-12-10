@@ -254,6 +254,7 @@ const TYPES: Record<EngineId, NumberType[]> = {
     float("float", FLOAT32),
     float("double", FLOAT64),
   ],
+  influxdb: [int("Int64", 64, true), int("UInt64", 64, false), float("Float64", FLOAT64)],
 };
 
 // ---------------------------------------------------------------------------
@@ -530,6 +531,7 @@ const TEXT: Record<EngineId, (column: string) => string> = {
   clickhouse: (c) => `toString(${c})`,
   mariadb: (c) => `CAST(${c} AS CHAR)`,
   mysql: (c) => `CAST(${c} AS CHAR)`,
+  influxdb: (c) => `CAST(${c} AS VARCHAR)`,
 };
 
 type Outcome = { value: unknown; text: unknown } | { failed: string } | { refused: string };

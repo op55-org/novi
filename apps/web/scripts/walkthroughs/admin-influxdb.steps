@@ -1,0 +1,33 @@
+# Adding an InfluxDB data source, walked through against a real InfluxDB 3
+# Core that scripts/influxdb-walkthrough-serve.mjs starts beside the
+# server, with a `sensors` database holding a `cpu` table. Run by
+# scripts/walkthroughs.mjs, which starts that program first; without
+# InfluxDB's binary the walkthrough is skipped.
+#
+# The walkthrough adds the source and removes it at the end, so it can run
+# again (and runs once per size and theme).
+
+# Choosing the engine, a token the server refuses, the right one, saving.
+/admin/datasources|shot=list
+  |click=role=link[name="Add a data source"]|expect=text=InfluxDB|shot=engines
+  |click=role=link[name=/InfluxDB/]|expect=role=textbox[name=/^Host/]|shot=form
+  |fill=role=textbox[name="Name" s]::Sensors
+  |fill=role=textbox[name=/^Host/]::127.0.0.1
+  |fill=role=spinbutton[name=/^Port/]::${NOVI_WALKTHROUGH_INFLUXDB_PORT}
+  |fill=role=textbox[name=/^Database/]::sensors
+  |fill=input[type=password]::apiv3_not-the-token
+  |click=role=radio[name=/^Off/]|shot=filled
+  |expect-error=**/api/v1/datasources/test
+  |click=role=button[name="Connect" s]|expect=text=refused the token|shot=test-failed
+  |fill=input[type=password]::${NOVI_WALKTHROUGH_INFLUXDB_TOKEN}
+  |click=role=button[name="Test connection"]|expect=text=Connected|shot=test-passed
+  |click=role=button[name="Connect" s]|expect=role=heading[name="Sensors" s]|shot=added
+  |expect=text=1 table|shot=synced
+# Its table as sync found it: the tag and the time with the field.
+  |click=role=link[name="Describe its tables"]|expect=role=link[name=/^Cpu/i]|shot=tables
+  |click=role=link[name=/^Cpu/i]|expect=text=usage|shot=table
+# Removing it again, from its title row's menu, which asks for its name.
+  |goto=/admin/datasources|click=role=link[name="Sensors" s]|expect=role=heading[name="Sensors" s]
+  |click=role=button[name="More"]|click=role=menuitem[name="Remove data source"]
+  |fill=role=dialog >> role=textbox::Sensors|shot=remove
+  |click=role=dialog >> role=button[name="Remove data source"]|expect=text=Removed|wait=300|shot=removed

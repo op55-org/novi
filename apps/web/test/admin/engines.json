@@ -83,7 +83,8 @@
       "limits": { "time": true, "rows": false, "bytes": false, "read": false },
       "billsByRead": false,
       "resumesListing": true
-    }
+    },
+    "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {
     "id": "mysql",
@@ -169,7 +170,8 @@
       "limits": { "time": true, "rows": false, "bytes": false, "read": false },
       "billsByRead": false,
       "resumesListing": true
-    }
+    },
+    "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {
     "id": "mariadb",
@@ -255,7 +257,8 @@
       "limits": { "time": true, "rows": false, "bytes": false, "read": false },
       "billsByRead": false,
       "resumesListing": true
-    }
+    },
+    "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {
     "id": "sqlite",
@@ -297,7 +300,8 @@
       "limits": { "time": false, "rows": false, "bytes": false, "read": false },
       "billsByRead": false,
       "resumesListing": true
-    }
+    },
+    "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {
     "id": "duckdb",
@@ -375,7 +379,8 @@
       "limits": { "time": false, "rows": false, "bytes": false, "read": false },
       "billsByRead": false,
       "resumesListing": true
-    }
+    },
+    "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {
     "id": "clickhouse",
@@ -469,7 +474,8 @@
       "limits": { "time": true, "rows": true, "bytes": false, "read": true },
       "billsByRead": false,
       "resumesListing": true
-    }
+    },
+    "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {
     "id": "redshift",
@@ -561,7 +567,97 @@
       "limits": { "time": true, "rows": false, "bytes": false, "read": false },
       "billsByRead": false,
       "resumesListing": true
-    }
+    },
+    "languages": [{ "id": "sql", "displayName": "SQL" }]
+  },
+  {
+    "id": "influxdb",
+    "displayName": "InfluxDB",
+    "form": {
+      "sections": [
+        {
+          "controls": [
+            {
+              "key": "host",
+              "kind": "text",
+              "label": "Host",
+              "placeholder": "influxdb.example.com",
+              "required": true
+            },
+            {
+              "key": "port",
+              "kind": "number",
+              "label": "Port",
+              "min": 1,
+              "max": 65535,
+              "integer": true,
+              "default": 8181
+            },
+            {
+              "key": "database",
+              "kind": "text",
+              "label": "Database",
+              "placeholder": "sensors",
+              "required": true
+            },
+            { "key": "token", "kind": "secret", "label": "Token", "required": true }
+          ]
+        },
+        {
+          "controls": [
+            {
+              "key": "tls",
+              "kind": "choice",
+              "label": "Encryption (TLS)",
+              "options": [
+                { "value": "verify", "label": "Encrypted and verified" },
+                { "value": "require", "label": "Encrypted, certificate not checked" },
+                { "value": "disable", "label": "Off (trusted networks only)" }
+              ],
+              "default": "verify"
+            },
+            {
+              "key": "caCertificate",
+              "kind": "secret",
+              "multiline": true,
+              "label": "CA certificate (PEM)",
+              "visibleWhen": { "key": "tls", "in": ["verify"] },
+              "advanced": true
+            }
+          ]
+        },
+        {
+          "controls": [
+            {
+              "key": "maxConnections",
+              "kind": "number",
+              "label": "Connections at most",
+              "min": 1,
+              "max": 50,
+              "integer": true,
+              "default": 5,
+              "advanced": true
+            }
+          ]
+        }
+      ]
+    },
+    "capabilities": {
+      "structured": true,
+      "native": true,
+      "schemas": false,
+      "foreignKeys": false,
+      "cancellation": "disconnect",
+      "readOnly": "statement",
+      "binds": true,
+      "limits": { "time": false, "rows": false, "bytes": false, "read": false },
+      "billsByRead": false,
+      "resumesListing": true
+    },
+    "languages": [
+      { "id": "sql", "displayName": "SQL" },
+      { "id": "influxql", "displayName": "InfluxQL" }
+    ]
   },
   {
     "id": "azure-devops-boards",
@@ -684,6 +780,7 @@
       "billsByRead": false,
       "resumesListing": true
     },
+    "languages": [{ "id": "sql", "displayName": "SQL" }],
     "synced": { "defaultIntervalMinutes": 60, "minIntervalMinutes": 15 }
   }
 ]

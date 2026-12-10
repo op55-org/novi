@@ -24,6 +24,8 @@ const TYPES: Record<EngineId, { id: string; x: string; at: string }> = {
   redshift: { id: "integer", x: "double precision", at: "timestamptz" },
   mariadb: { id: "int", x: "double", at: "timestamp(3)" },
   mysql: { id: "int", x: "double", at: "timestamp(3)" },
+  // A time stored as text, as SQLite stores one: InfluxDB's tables hold one timestamp, `time`.
+  influxdb: { id: "Int64", x: "Float64", at: "Utf8" },
 };
 
 const ROWS: [number, number | null, string | null][] = [

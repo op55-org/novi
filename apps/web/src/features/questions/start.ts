@@ -1,5 +1,16 @@
-import type { TableMetadata } from "@novi/core";
+import type { DatasourceSummary, TableMetadata } from "@novi/core";
 import { startAddress } from "./draft.ts";
+
+/**
+ * Whether the person may build questions on a data source, as the server
+ * says: they may query it, and its engine builds questions (an engine with
+ * no SQL of its own takes only questions written by hand).
+ */
+export function buildsQuestions(
+  source: Pick<DatasourceSummary, "access" | "capabilities">,
+): boolean {
+  return source.access.canQuery && source.capabilities?.structured === true;
+}
 
 /**
  * The address of a new question on a table or a saved question (its
