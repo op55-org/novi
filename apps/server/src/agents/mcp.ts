@@ -83,6 +83,15 @@ export const AGENT_TOKEN_PER_ADDRESS: RateLimit = {
   windowMs: 15 * 60_000,
 };
 
+/**
+ * Bodies of one token's requests read at once on one server. A body is
+ * read once the request has counted against the requests a minute; one
+ * that never finishes holds its connection until Node's bound on a
+ * request's arrival (`HTTP_TIMING` in `start.ts`), so a token holds at most
+ * these meanwhile.
+ */
+export const MCP_BODIES_AT_ONCE = 8;
+
 /** What a server built for one request knows of its caller. */
 interface Caller {
   subject: UserSubject & { invocation: Invocation };
@@ -233,6 +242,8 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
    * server finds nothing, and the call runs to its end or its time limit.
    */
   const running = new Map<string, Set<AbortController>>();
+  /** Bodies being read on this server, by token (`MCP_BODIES_AT_ONCE`). */
+  const reading = new Map<string, number>();
   /** Each tool's schemas for the SDK, made once. */
   const schemas = new Map<AnyTool, SdkSchemas>();
   const schemasOf = (tool: AnyTool) => {
@@ -396,8 +407,23 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
 
     let body: unknown;
     if (c.req.method === "POST") {
+      const held = reading.get(live.id) ?? 0;
+      if (held >= MCP_BODIES_AT_ONCE) {
+        return c.text("Too many requests with this token at once. Wait, then try again.", 429, {
+          "Retry-After": "1",
+        });
+      }
+      reading.set(live.id, held + 1);
+      let text: string;
       try {
-        body = JSON.parse(await c.req.text());
+        text = await c.req.text();
+      } finally {
+        const left = (reading.get(live.id) ?? 1) - 1;
+        if (left > 0) reading.set(live.id, left);
+        else reading.delete(live.id);
+      }
+      try {
+        body = JSON.parse(text);
       } catch {
         return parseError();
       }

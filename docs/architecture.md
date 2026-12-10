@@ -2897,7 +2897,9 @@ answers any request. In order:
    **Ends** below); these are limited per address (an IPv6 address by its
    /64), and a live token is never refused by that limit.
 4. The request counts against the [requests a minute](#requests-a-minute):
-   past them, `429`, before the body is read.
+   past them, `429`, before the body is read. A token's bodies are read
+   at most 8 at once on a server (`429` past them), and a body must
+   arrive within the server's bound on a request (30 seconds, `408`).
 5. One JSON-RPC message: a batch (a JSON array) is refused whole with
    `400`, as every revision served says a POST's body is a single
    message. A request without `MCP-Protocol-Version` is refused with
@@ -2948,6 +2950,7 @@ logged by its kind alone.
 | --- | --- |
 | SQL injection | The compiler quotes every identifier and binds every value; names people type never become identifiers; native tags bind as parameters. |
 | Seeing data without a grant | One access module; separate operations for saved and ad-hoc runs; every table of the resolved query authorized; row policies applied where tables are read; field values, drills, and downloads through the same pipeline; authorization before every cache read. |
+| Requests that never finish arriving | Node's HTTP server answers `408` and closes a request whose headers have not arrived in 15 seconds, or whose whole (body included) has not in 30, checked each second, on every route; the API's bodies are at most 4 MB, which arrive in that time over any link of 1.1 Mbit/s or more, and the app takes no larger uploads. A token holds at most 8 bodies being read at once on a server (`429` past them). Answers are not bounded so: a run streams as long as it runs. |
 | Learning of a data source or table from its id | Access is decided before either is looked for: one that is not there and one the person (or the token) may not use answer alike, in the pipeline, the tables' metadata, and the tools. |
 | Learning of what one may not see from a list | Lists hold only what the person may see, judged on bounded batches of candidates; a part gives a cursor only when something visible follows or after a thousand candidates the person may not see; a cursor, which holds the place of the last candidate judged, is sealed with the installation's key, padded to one length, and bound to its list and its person. |
 | Writes to a data source | Read-only credentials asked for; read-only transactions rolled back; one prepared statement per run. |
