@@ -495,7 +495,9 @@ describe("Amazon DynamoDB", { timeout: 120_000 }, () => {
         service: watched(),
       });
       expect(await role.pass()).toMatchObject({ finished: true });
-      const [[keyId, session]] = [...standIn.sessions.entries()];
+      const sessions = [...standIn.sessions.entries()];
+      expect(sessions).toHaveLength(1);
+      const [keyId, session] = sessions[0] ?? ["", undefined];
       expect(keyId).toMatch(/^ASIA/);
       // The server's own, which signed the request to STS, and the role's session, which signed DynamoDB's.
       expect(new Set(named)).toEqual(

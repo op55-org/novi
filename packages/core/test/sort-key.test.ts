@@ -372,7 +372,9 @@ describe("a name", () => {
       "Mallory _gnp.exe___x_y",
     );
     const flag = "🏴\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}";
-    expect(withHiddenCharactersAs(`${flag}\u{E0041} a\u200Db\uD800`, "_")).toBe(`${flag}_ a\u200Db_`);
+    expect(withHiddenCharactersAs(`${flag}\u{E0041} a\u200Db\uD800`, "_")).toBe(
+      `${flag}_ a\u200Db_`,
+    );
   });
 
   it("holds no control characters", () => {
