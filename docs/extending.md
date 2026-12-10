@@ -1480,7 +1480,10 @@ const whoAmI = defineTool({
   effects: { readOnly: true, idempotent: true },
   input: z.strictObject({}),
   output: z.strictObject({
-    data: z.strictObject({ name: z.string(), scopes: z.array(z.string()) }),
+    data: z.strictObject({
+      name: holds("name", z.string()),
+      scopes: holds("structure", z.array(z.string())),
+    }),
   }),
   async handler(context) {
     return {

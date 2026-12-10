@@ -1,4 +1,11 @@
-import { call, col, datasourceRoutes, ROOT_COLLECTION_ID, type StructuredQuery } from "@novi/core";
+import {
+  call,
+  col,
+  datasourceRoutes,
+  holds,
+  ROOT_COLLECTION_ID,
+  type StructuredQuery,
+} from "@novi/core";
 import { mysql, postgres } from "@novi/sql";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -40,7 +47,10 @@ const whoAmI = defineTool({
   effects: { readOnly: true, idempotent: true },
   input: z.strictObject({}),
   output: z.strictObject({
-    data: z.strictObject({ name: z.string(), scopes: z.array(z.string()) }),
+    data: z.strictObject({
+      name: holds("name", z.string()),
+      scopes: holds("structure", z.array(z.string())),
+    }),
   }),
   async handler(context) {
     return {
