@@ -4,6 +4,7 @@ import { requireColumn } from "../../charts/common.ts";
 import { columnNamed, isAdditive, isDimension, isMeasure, type VizColumn } from "../../columns.ts";
 import type { PivotDrawing, VisualizationImplementation } from "../../contracts.ts";
 import { fieldKind, missingText } from "../../fields.ts";
+import { columnWidth } from "../../grid.ts";
 import { IssueList } from "../../issues.ts";
 import {
   type CommonSettings,
@@ -144,10 +145,15 @@ export const implementation: VisualizationImplementation<PivotSettings> = {
       kind: "pivot",
       rows: rows.name,
       pivot: pivot.name,
-      measures: settings.measures.map((name) => ({
-        column: name,
-        title: columnTitle(result.columns, settings.columns, name),
-      })),
+      measures: settings.measures.map((name) => {
+        const column = columnNamed(result.columns, name);
+        return {
+          column: name,
+          title: columnTitle(result.columns, settings.columns, name),
+          ...(column !== undefined ? { width: columnWidth(column) } : {}),
+        };
+      }),
+      rowsWidth: columnWidth(rows),
       ...(apart.length > 0 ? { apart } : {}),
       totals: settings.totals,
       fields: named,

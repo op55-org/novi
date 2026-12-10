@@ -3,7 +3,11 @@ import type { StoredSettings } from "@novi/viz";
 import { useCallback, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n/index.ts";
 import { Button, SegmentedControl } from "../../ui/index.ts";
-import { VisualizationPicker, VisualizationSettings } from "../visualization/index.ts";
+import {
+  storedVisualization,
+  VisualizationPicker,
+  VisualizationSettings,
+} from "../visualization/index.ts";
 import { Drawer } from "./Drawer.tsx";
 import { cardTitle, type QuestionCard } from "./document.ts";
 import type { EditorAction } from "./editor.ts";
@@ -80,15 +84,18 @@ export function VisualizationDrawer({
         <VisualizationPicker
           result={result}
           value={visualization.type}
-          onValueChange={(type) => set({ type, settings: visualization.settings })}
+          onValueChange={(type) =>
+            set(storedVisualization(type, visualization.settings, visualization.version))
+          }
         />
       ) : (
         <VisualizationSettings
           result={result}
           type={visualization.type}
           settings={visualization.settings}
-          onChange={(settings: StoredSettings) =>
-            set({ type: visualization.type, settings }, "settings")
+          version={visualization.version}
+          onChange={(settings: StoredSettings, version) =>
+            set(storedVisualization(visualization.type, settings, version), "settings")
           }
         />
       )}

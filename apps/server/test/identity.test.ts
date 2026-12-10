@@ -295,7 +295,18 @@ describe("security headers", () => {
     expect(csp).toContain("script-src 'self'");
     expect(csp).toContain("style-src-attr 'none'");
     expect(csp).not.toContain("unsafe-");
-    expect(csp).not.toMatch(/data:|blob:/);
+    // Images alone may come from a blob: address the page made (a chart's picture); nothing from data:.
+    const directives = new Map(
+      csp.split("; ").map((part) => {
+        const [name = "", ...sources] = part.split(" ");
+        return [name, sources.join(" ")] as const;
+      }),
+    );
+    expect(directives.get("img-src")).toBe("'self' blob:");
+    for (const [name, sources] of directives) {
+      if (name !== "img-src") expect(sources, name).not.toMatch(/blob:/);
+    }
+    expect(csp).not.toMatch(/data:/);
     expect(result.headers.get("x-content-type-options")).toBe("nosniff");
     expect(result.headers.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/);
     expect(result.headers.get("cache-control")).toBe("no-store");
