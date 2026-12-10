@@ -356,10 +356,14 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
   const functions: Record<string, FunctionWriter> = {
     ...without(STANDARD_FUNCTIONS),
     ...arithmetic,
-    "*": exactProduct(arithmetic["*"], product.decimalScale),
-    "+": exactSum(arithmetic["+"], product.decimalScale),
-    "-": exactSum(arithmetic["-"], product.decimalScale),
-    sum: exactTotal(STANDARD_FUNCTIONS.sum as FunctionWriter, product.decimalScale),
+    "*": exactProduct(arithmetic["*"], product.decimalScale, product.displayName),
+    "+": exactSum(arithmetic["+"], product.decimalScale, product.displayName),
+    "-": exactSum(arithmetic["-"], product.decimalScale, product.displayName),
+    sum: exactTotal(
+      STANDARD_FUNCTIONS.sum as FunctionWriter,
+      product.decimalScale,
+      product.displayName,
+    ),
     min: neverInfinite(STANDARD_FUNCTIONS.min),
     max: neverInfinite(STANDARD_FUNCTIONS.max),
     bin: binWriter(undefined, (value) => (value.type === "integer" ? wide(value) : value.sql)),

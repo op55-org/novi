@@ -712,7 +712,7 @@ const REFUSED: Partial<Record<EngineId, Readonly<Record<string, ReadonlySet<stri
   mariadb: MYSQL_REFUSED,
   mysql: MYSQL_REFUSED,
 };
-const PAST_THE_LARGEST = "past the largest the database holds";
+const PAST_THE_LARGEST = "declared with more digits than it computes exactly";
 
 describe.each(ENGINES.flatMap((id) => THROUGH.map((through) => ({ id, through }))))(
   "typed-column vectors on $id, read as a $through",

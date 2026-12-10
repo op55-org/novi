@@ -1,7 +1,7 @@
+import type { ResolvedExpr } from "@novi/query";
 import { roundDigits } from "../compile/functions.ts";
 import type { CallContext, Compiled, FunctionWriter } from "../dialect.ts";
 import { raw, type Sql, sql } from "../sql.ts";
-import { NUMBER_OVERFLOW } from "./common.ts";
 
 /**
  * Decimals in MySQL and MariaDB. Both multiply decimals in nine words of
@@ -162,6 +162,38 @@ const declaredArgs = (context: CallContext): CallContext => ({
   args: context.args.map(declared),
 });
 
+/** How a person names what an operand reads: its columns and custom columns, in order, once each. */
+function namesIn(exprs: readonly ResolvedExpr[]): string[] {
+  const names: string[] = [];
+  const visit = (expr: ResolvedExpr) => {
+    if (expr.kind === "column") {
+      const { prefix, displayName } = expr.column;
+      names.push(prefix === undefined ? displayName : `${prefix} → ${displayName}`);
+    } else if (expr.kind === "custom") names.push(expr.name);
+    else if (expr.kind === "call") expr.args.forEach(visit);
+  };
+  exprs.forEach(visit);
+  return [...new Set(names)];
+}
+
+/** Names joined as a person lists them: “A”, “A and B”, “A, B, and C”. */
+function listed(names: readonly string[]): string {
+  const quoted = names.map((name) => `“${name}”`);
+  if (quoted.length <= 2) return quoted.join(" and ");
+  return `${quoted.slice(0, -1).join(", ")}, and ${quoted.at(-1)}`;
+}
+
+/**
+ * Why a product, sum, or total of decimals is refused: not a value but the
+ * digits the columns are declared with, which together pass what the
+ * server computes exactly; and what a person can do about it.
+ */
+function tooManyDigits(engine: string, verb: string, context: CallContext): string {
+  const names = namesIn(context.call.args);
+  const what = names.length === 0 ? "these numbers" : listed(names);
+  return `${engine} cannot ${verb} ${what} exactly: together they are declared with more digits than it computes exactly. ${verb === "total" ? "Ask an administrator for a column type with fewer digits" : `${verb[0]?.toUpperCase()}${verb.slice(1)} fewer of them in one step, or ask an administrator for column types with fewer digits`}, or use “As a number” on one of them to compute approximately.`;
+}
+
 const WIDTH_UNKNOWN =
   "The database did not say how many digits these numbers have, so Novi does not compute with them here: the database could round the result without saying so.";
 
@@ -171,13 +203,17 @@ const WIDTH_UNKNOWN =
  * and for a decimal, refused where the server would not compute it
  * exactly (`productDigits`).
  */
-export function exactProduct(writer: FunctionWriter, places: number): FunctionWriter {
+export function exactProduct(
+  writer: FunctionWriter,
+  places: number,
+  engine: string,
+): FunctionWriter {
   return (context: CallContext) => {
     if (context.call.type !== "decimal") return writer(context);
     const digits = context.args.map(digitsOf);
     if (digits.some((each) => each === null)) return context.unsupported(WIDTH_UNKNOWN);
     const needed = productDigits(digits as Digits[], places);
-    if (needed === null) return context.unsupported(NUMBER_OVERFLOW);
+    if (needed === null) return context.unsupported(tooManyDigits(engine, "multiply", context));
     return { ...writer(declaredArgs(context)), digits: needed };
   };
 }
@@ -188,7 +224,7 @@ export function exactProduct(writer: FunctionWriter, places: number): FunctionWr
  * Negation and whole-number arithmetic, which fails past 64 bits, are the
  * family's own.
  */
-export function exactSum(writer: FunctionWriter, places: number): FunctionWriter {
+export function exactSum(writer: FunctionWriter, places: number, engine: string): FunctionWriter {
   return (context: CallContext) => {
     if (context.call.type !== "decimal") return writer(context);
     const digits = context.args.map(digitsOf);
@@ -201,7 +237,10 @@ export function exactSum(writer: FunctionWriter, places: number): FunctionWriter
     }
     if (digits.some((each) => each === null)) return context.unsupported(WIDTH_UNKNOWN);
     const needed = sumDigits(digits as Digits[], places);
-    if (needed === null) return context.unsupported(NUMBER_OVERFLOW);
+    if (needed === null) {
+      const verb = context.call.fn.name === "-" ? "subtract" : "add";
+      return context.unsupported(tooManyDigits(engine, verb, context));
+    }
     return { ...writer(declaredArgs(context)), digits: needed };
   };
 }
@@ -211,14 +250,16 @@ export function exactSum(writer: FunctionWriter, places: number): FunctionWriter
  * total over as many rows as a table may hold could need more than the
  * servers add exactly.
  */
-export function exactTotal(writer: FunctionWriter, places: number): FunctionWriter {
+export function exactTotal(writer: FunctionWriter, places: number, engine: string): FunctionWriter {
   return (context: CallContext) => {
     const value = context.args[0];
     if (value === undefined || value.type !== "decimal") return writer(context);
     const digits = digitsOf(value);
     if (digits === null) return context.unsupported(WIDTH_UNKNOWN);
     const whole = digits.precision - digits.scale + ROW_DIGITS;
-    if (!adds(whole, digits.scale, places)) return context.unsupported(NUMBER_OVERFLOW);
+    if (!adds(whole, digits.scale, places)) {
+      return context.unsupported(tooManyDigits(engine, "total", context));
+    }
     return {
       ...writer(declaredArgs(context)),
       digits: { precision: whole + 1 + digits.scale, scale: digits.scale },
