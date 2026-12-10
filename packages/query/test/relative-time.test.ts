@@ -53,6 +53,34 @@ describe("relative periods", () => {
     }
   }
 
+  it("compare the bucket at an end a change of the clock crosses back, and stay a range elsewhere", () => {
+    const hour = relative("current", "hour", 1, true);
+    const at = (text: string) => lit(text, "datetime");
+    // New York's 01:00 hour the night its clock goes back is one span.
+    expect(
+      resolveRelativeTimesIn(hour, Date.parse("2026-11-01T05:30:00Z"), "America/New_York", 1),
+    ).toEqual(
+      call("time-range", [
+        col("created_at"),
+        at("2026-11-01T05:00:00.000Z"),
+        at("2026-11-01T07:00:00.000Z"),
+      ]),
+    );
+    // Chatham's going back from 03:45 to 02:45 crosses 03:00: from that end
+    // on, the instants are not the 03:00 hour's alone. 04:00 is not crossed.
+    expect(
+      resolveRelativeTimesIn(hour, Date.parse("2026-04-04T13:30:00Z"), "Pacific/Chatham", 1),
+    ).toEqual(
+      call("and", [
+        call("time-range", [col("created_at"), lit(null), at("2026-04-04T15:15:00.000Z")]),
+        call(">=", [
+          call("time-bucket", [col("created_at")], { unit: "hour" }),
+          at("2026-04-04T13:15:00.000Z"),
+        ]),
+      ]),
+    );
+  });
+
   it("keep ends a person gave exactly, to the millisecond", () => {
     const exact = "2026-03-02T09:15:30.250Z";
     const range = call("time-range", [col("created_at"), lit(exact, "datetime"), lit(null)]);

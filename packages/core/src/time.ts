@@ -289,16 +289,14 @@ export function shiftBucket(
   weekStart: WeekStart = 1,
 ): number {
   if (unit === "minute") return startOf(epochMs, unit, timeZone) + amount * MINUTE;
-  let label = moveLabel(bucketLabel(epochMs, unit, timeZone, weekStart), amount, unit);
-  let start = clockStart(label, timeZone);
-  // A bucket skipped whole starts where the next one does. A clock skips at
-  // most a day at once, so a couple of steps back always find a bucket.
-  for (let step = 0; amount < 0 && step < 3; step++) {
-    if (sameLabel(bucketLabel(start, unit, timeZone, weekStart), label)) break;
-    label = moveLabel(label, -1, unit);
-    start = clockStart(label, timeZone);
-  }
-  return start;
+  const label = moveLabel(bucketLabel(epochMs, unit, timeZone, weekStart), amount, unit);
+  const start = clockStart(label, timeZone);
+  // A bucket skipped whole starts where the next one does: at the change
+  // that skips it. Stepping back, the bucket before it is the one holding
+  // the instant before that change, however many buckets the clock skipped
+  // (Apia skipped a day of hours).
+  if (amount >= 0 || sameLabel(bucketLabel(start, unit, timeZone, weekStart), label)) return start;
+  return clockStart(bucketLabel(start - 1, unit, timeZone, weekStart), timeZone);
 }
 
 /**
@@ -343,6 +341,109 @@ export function bucketIsSpan(bucketStart: number, unit: TimeUnit, timeZone: stri
   const label = bucketLabel(bucketStart, unit, timeZone, weekStart);
   return !crossedBack(label, timeZone) && !crossedBack(moveLabel(label, 1, unit), timeZone);
 }
+
+/** The span `skippedLabelDistances` reads a zone's changes over: before it the zone database holds none, after it its rules repeat. */
+const SCAN_FROM = Date.UTC(1800, 0, 1);
+const SCAN_TO = Date.UTC(2100, 0, 1);
+/**
+ * The step the scan reads the offset at. Two changes of a zone's clock in
+ * the zone database are at least seven days apart (Recife's summer time of
+ * 2000), so none is undone within a step.
+ */
+const SCAN_STEP = 3 * DAY;
+
+/** The changes forward of each zone's clock over the span of the scan, found once per zone. */
+const forwardChanges = new Map<string, ClockChange[]>();
+
+/** The changes of `timeZone`'s clock that skip readings, from 1800 to 2100, to the millisecond. */
+function changesForward(timeZone: string): ClockChange[] {
+  const known = forwardChanges.get(timeZone);
+  if (known !== undefined) return known;
+  const changes: ClockChange[] = [];
+  let from = SCAN_FROM;
+  let before = zoneOffset(from, timeZone);
+  while (from < SCAN_TO && Number.isFinite(before)) {
+    const to = from + SCAN_STEP;
+    const after = zoneOffset(to, timeZone);
+    if (after === before || !Number.isFinite(after)) {
+      from = to;
+      before = after;
+      continue;
+    }
+    // The first change in the step; the scan goes on from it, so a second is found too.
+    let low = from;
+    let high = to;
+    while (high - low > 1) {
+      const middle = Math.floor((low + high) / 2);
+      if (zoneOffset(middle, timeZone) === before) low = middle;
+      else high = middle;
+    }
+    const next = zoneOffset(high, timeZone);
+    if (next > before) changes.push({ at: high, before, after: next });
+    from = high;
+    before = next;
+  }
+  forwardChanges.set(timeZone, changes);
+  return changes;
+}
+
+/** `skippedLabelDistances` by zone and week start. */
+const labelDistances = new Map<string, number[]>();
+
+const CLOCK_UNITS: readonly Exclude<TimeUnit, "minute">[] = [
+  "hour",
+  "day",
+  "week",
+  "month",
+  "quarter",
+  "year",
+];
+
+/**
+ * How far past the start of a change that skips readings a bucket's first
+ * reading can lie, where the bucket still holds readings after the change:
+ * in Chatham the clock goes from 02:45 to 03:45, so the 03:00 hour's first
+ * reading lies 15 minutes into the change, and its first moment is the
+ * change (`clockStart`). Distinct distances in milliseconds, largest first,
+ * over every unit of an hour or longer; empty for most zones (a change that
+ * starts on an hour skips no hour's first reading but its own).
+ *
+ * A reading `r` the clock skips, read with the offset before the change
+ * (as `zonedToEpoch` and R2 read it), is `d` past the change, where `d` is
+ * how far `r` lies past the change's first skipped reading; so the first
+ * moment of a bucket whose first reading is skipped is that instant less
+ * the largest of these distances at which the clock reads `r` or later.
+ * SQL computes it so, since no engine names a zone's changes.
+ */
+export function skippedLabelDistances(timeZone: string, weekStart: WeekStart = 1): number[] {
+  if (timeZone === "UTC") return [];
+  const key = `${timeZone}\u0000${weekStart}`;
+  const known = labelDistances.get(key);
+  if (known !== undefined) return known;
+  const distances = new Set<number>();
+  for (const change of changesForward(timeZone)) {
+    const first = change.at + change.before;
+    const after = change.at + change.after;
+    for (const unit of CLOCK_UNITS) {
+      const label = wallMs(bucketLabel(change.at, unit, timeZone, weekStart));
+      if (label > first && label < after) distances.add(label - first);
+    }
+  }
+  const sorted = [...distances].sort((a, b) => b - a);
+  labelDistances.set(key, sorted);
+  return sorted;
+}
+
+/**
+ * The instants every engine reads on a zone's clock, both ends included.
+ * MySQL and MariaDB convert with a zone other than UTC only within a range
+ * (at least this one: the 32-bit `TIMESTAMP`'s), and read a time outside it
+ * as missing there, so its bucket is missing too (`TimeDialect.zoneRange`).
+ */
+export const ZONED_EVERYWHERE: readonly [number, number] = [
+  Date.parse("1970-01-01T00:00:01Z"),
+  Date.parse("2038-01-19T03:14:07.999Z"),
+];
 
 const sameLabel = (a: WallClockReading, b: WallClockReading): boolean =>
   a.year === b.year && a.month === b.month && a.day === b.day && (a.hour ?? 0) === (b.hour ?? 0);

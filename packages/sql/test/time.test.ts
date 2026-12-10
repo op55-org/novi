@@ -586,6 +586,19 @@ describe("times the server holds that name no day", () => {
               call("between", [x, lit("2024-02-01", "date"), lit("2024-02-29", "date")]),
             ),
           }).toEqual({ ...label, february: [9] });
+          // A range across months holds a day the month does not have (2024-02-31
+          // sorts between 29 February and 1 March), and leaves it out; one
+          // within a month holds none, and needs no check.
+          const range = (from: string, to: string) =>
+            filtered(call("time-range", [x, lit(from, "date"), lit(to, "date")]));
+          expect({ ...label, across: await range("2024-02-28", "2024-03-02") }).toEqual({
+            ...label,
+            across: [9],
+          });
+          expect({ ...label, may: await range("2024-05-01", "2024-06-01") }).toEqual({
+            ...label,
+            may: [1],
+          });
           const years = await ask(
             engine,
             {
@@ -599,6 +612,30 @@ describe("times the server holds that name no day", () => {
             years: [
               [utc("2024-01-01T00:00:00Z"), DAYS.length],
               [null, ROWS.length - DAYS.length],
+            ],
+          });
+          // Grouped by the column itself: by the stored column first, each
+          // group checked after, and those that name no day merged into one.
+          const grouped = await ask(
+            engine,
+            {
+              breakouts: [{ name: "v", expr: x }],
+              aggregations: [
+                { name: "n", expr: call("count", []) },
+                { name: "least", expr: call("min", [col("id")]) },
+              ],
+            },
+            through,
+          );
+          expect({
+            ...label,
+            grouped: grouped.raw.map((row) => [row[0] === null, Number(row[1]), Number(row[2])]),
+          }).toEqual({
+            ...label,
+            grouped: [
+              [false, 1, 9],
+              [false, 1, 1],
+              [true, ROWS.length - DAYS.length, Math.min(...others)],
             ],
           });
         }

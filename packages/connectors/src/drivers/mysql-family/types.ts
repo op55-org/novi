@@ -56,6 +56,8 @@ export type Reading = "as-is" | "date" | "local" | "instant" | "flag" | "bits" |
 export interface MysqlField {
   columnType?: number | undefined;
   columnLength?: number | undefined;
+  /** Places after the point, for a decimal. */
+  decimals?: number | undefined;
   characterSet?: number | undefined;
   flags?: number | string[] | undefined;
 }
@@ -72,6 +74,20 @@ const field = (baseType: BaseType, name: string, reading: Reading = "as-is"): Fi
   reading,
   name,
 });
+
+/**
+ * A decimal column's type with its digits, so a dialect can work out the
+ * digits arithmetic on it needs: the protocol gives a decimal's length as
+ * its digits, one for a sign unless it is unsigned, and one for a point
+ * where it has places. `decimal` where they are not given.
+ */
+function decimalType(column: MysqlField, unsigned: boolean): string {
+  const { columnLength: length, decimals: scale } = column;
+  if (length === undefined || scale === undefined) return "decimal";
+  const precision = length - (scale > 0 ? 1 : 0) - (unsigned ? 0 : 1);
+  const fits = precision >= 1 && precision <= 65 && scale >= 0 && scale <= precision;
+  return fits ? `decimal(${precision},${scale})` : "decimal";
+}
 
 /**
  * A result column's type. The name is the server's for the type, with
@@ -102,7 +118,7 @@ export function mysqlFieldType(column: MysqlField): FieldType {
       return field("integer", "year");
     case T.DECIMAL:
     case T.NEWDECIMAL:
-      return field("decimal", `decimal${unsigned}`);
+      return field("decimal", `${decimalType(column, unsigned !== "")}${unsigned}`);
     case T.FLOAT:
       return field("float", "float");
     case T.DOUBLE:
