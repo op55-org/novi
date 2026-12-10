@@ -581,6 +581,50 @@ export class FakeDashboardApi {
           "You can see this collection but not change it. Ask an administrator for edit access.",
         );
       }
+      // The questions named with it move in the same change: every one, or none of them.
+      const along = (body.questions ?? []) as { id: string; revision: number }[];
+      const shown = new Set(
+        this.board.cards.flatMap((card) => (card.kind === "question" ? [card.questionId] : [])),
+      );
+      for (const named of along) {
+        const found = this.questions.get(named.id);
+        if (!found) {
+          return refuse(
+            404,
+            "not-found",
+            "There is no such question, or you do not have access to it.",
+          );
+        }
+        if (!shown.has(named.id)) {
+          return refuse(
+            400,
+            "invalid-request",
+            "A question named to move with the dashboard is not on one of its cards.",
+          );
+        }
+        if (named.revision !== found.revision) {
+          return refuse(409, "conflict", "Someone changed this question since you opened it.");
+        }
+      }
+      for (const named of along) {
+        const found = this.questions.get(named.id);
+        if (!found) continue;
+        const moved = {
+          ...found,
+          collectionId: to.id,
+          audience: to.audience,
+          revision: found.revision + 1,
+        };
+        this.questions.set(moved.id, moved);
+        this.board = {
+          ...this.board,
+          cards: this.board.cards.map((card) =>
+            card.kind === "question" && card.questionId === moved.id
+              ? { ...card, question: shownOf(moved) }
+              : card,
+          ),
+        };
+      }
       this.board = {
         ...this.board,
         collectionId: to.id,

@@ -12,7 +12,14 @@ import {
   type Visualization,
 } from "@novi/core";
 import { eq, sql } from "drizzle-orm";
-import { actionsOf, type ContentAction, isTrashed, requireAction } from "../access/actions.ts";
+import {
+  actionsOf,
+  type ContentAction,
+  type ContentFacts,
+  isTrashed,
+  requireAction,
+  requireMove,
+} from "../access/actions.ts";
 import {
   type AccessChecker,
   accessFor,
@@ -31,8 +38,9 @@ import type { UserSubject } from "../identity/subject.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import { requireWritableCollection } from "./collections.ts";
+import { Decided } from "./decided.ts";
 import { type QuestionRow, recordView } from "./items.ts";
-import { ownerDashboards, questionFacts } from "./placement.ts";
+import { intoOf, makingOf, ownerDashboards, questionFacts } from "./placement.ts";
 import { writePlacedRevision, writeQuestionRevision } from "./revisions.ts";
 import { newerVersion } from "./unreadable.ts";
 
@@ -390,60 +398,14 @@ async function changeQuestion(
   checker: AccessChecker,
   actor: Actor & { subject: UserSubject },
   id: string,
-  revision: number,
+  revision: number | null,
   action: ContentAction,
-  change: (
-    tx: Executor,
-    decide: AccessChecker,
-    current: PlacedQuestion,
-  ) => Promise<Partial<typeof questions.$inferInsert>>,
+  change: QuestionChange,
   within?: WithinChange,
 ): Promise<ChangedQuestion> {
-  const placed = await treeChange(services.db, "shared", async (tx) => {
-    // Locks in the one order (`db/transactions.ts`): its dashboard's row before its own. Which
-    // dashboard a question belongs to never changes, so it is read before either is locked.
-    const [placed] = await tx
-      .select({ dashboardId: questions.dashboardId })
-      .from(questions)
-      .where(eq(questions.id, id));
-    if (!placed) throw unseen("question");
-    const owners = await ownerDashboards(tx, [placed], true);
-    const [current] = await tx
-      .select(placeColumns)
-      .from(questions)
-      .where(eq(questions.id, id))
-      .for("update");
-    if (!current) throw unseen("question");
-    const decide = accessFor({ db: tx }, checker.subject);
-    const owner = owners.get(current.dashboardId ?? "");
-    const facts = await questionFacts(decide, current, owner);
-    // Someone who may not change it is told so before anything of its state.
-    if (!contentAllows(facts.level, "edit")) requireAction(facts, action);
-    if (current.revision !== revision) throw new NoviError("conflict", STALE);
-    requireAction(facts, action);
-    const set = await change(tx, decide, current);
-    const [updated] = await tx
-      .update(questions)
-      .set({
-        ...set,
-        revision: sql`${questions.revision} + 1`,
-        updatedBy: actor.subject.userId,
-        updatedAt: services.clock.now(),
-      })
-      .where(eq(questions.id, id))
-      .returning(placeColumns);
-    const userId = actor.subject.userId;
-    if (PLACE_ACTIONS.has(action)) {
-      // The last snapshot with the new place: nothing else of the question is read, so one whose
-      // documents this version cannot read can still be put away.
-      await writePlacedRevision(services, tx, "question", updated!, userId);
-    } else {
-      const [whole] = await tx.select().from(questions).where(eq(questions.id, id));
-      await writeQuestionRevision(services, tx, whole!, userId);
-    }
-    await within?.(tx, { id, revision: updated!.revision });
-    return updated!;
-  });
+  const placed = await treeChange(services.db, "shared", (tx) =>
+    changeQuestionIn(tx, services, checker, actor, id, revision, action, change, within),
+  );
   const checkerAfter = accessFor(services, actor.subject);
   try {
     const [row] = await services.db.select().from(questions).where(eq(questions.id, id));
@@ -452,6 +414,76 @@ async function changeQuestion(
     if (!isUnreadableDocument(error)) throw error;
     return outlineOf(services, checkerAfter, placed);
   }
+}
+
+/** What a change to a question writes, decided in its transaction on its place and facts. */
+type QuestionChange = (
+  tx: Executor,
+  decide: AccessChecker,
+  current: PlacedQuestion,
+  facts: ContentFacts,
+) => Promise<Partial<typeof questions.$inferInsert>>;
+
+/**
+ * `changeQuestion`'s work, in a transaction that holds the collection
+ * tree's lock already: a dashboard's move runs it for the questions it
+ * takes along. A null `revision` decides on the question as it is (a
+ * move's account, which writes nothing).
+ */
+async function changeQuestionIn(
+  tx: Executor,
+  services: Services,
+  checker: AccessChecker,
+  actor: Actor & { subject: UserSubject },
+  id: string,
+  revision: number | null,
+  action: ContentAction,
+  change: QuestionChange,
+  within?: WithinChange,
+): Promise<PlacedQuestion> {
+  // Locks in the one order (`db/transactions.ts`): its dashboard's row before its own. Which
+  // dashboard a question belongs to never changes, so it is read before either is locked.
+  const [placed] = await tx
+    .select({ dashboardId: questions.dashboardId })
+    .from(questions)
+    .where(eq(questions.id, id));
+  if (!placed) throw unseen("question");
+  const owners = await ownerDashboards(tx, [placed], true);
+  const [current] = await tx
+    .select(placeColumns)
+    .from(questions)
+    .where(eq(questions.id, id))
+    .for("update");
+  if (!current) throw unseen("question");
+  const decide = accessFor({ db: tx }, checker.subject);
+  const owner = owners.get(current.dashboardId ?? "");
+  const facts = await questionFacts(decide, current, owner);
+  // Someone who may not change it is told so before anything of its state.
+  if (!contentAllows(facts.level, "edit")) requireAction(facts, action);
+  if (revision !== null && current.revision !== revision) throw new NoviError("conflict", STALE);
+  requireAction(facts, action);
+  const set = await change(tx, decide, current, facts);
+  const [updated] = await tx
+    .update(questions)
+    .set({
+      ...set,
+      revision: sql`${questions.revision} + 1`,
+      updatedBy: actor.subject.userId,
+      updatedAt: services.clock.now(),
+    })
+    .where(eq(questions.id, id))
+    .returning(placeColumns);
+  const userId = actor.subject.userId;
+  if (PLACE_ACTIONS.has(action)) {
+    // The last snapshot with the new place: nothing else of the question is read, so one whose
+    // documents this version cannot read can still be put away.
+    await writePlacedRevision(services, tx, "question", updated!, userId);
+  } else {
+    const [whole] = await tx.select().from(questions).where(eq(questions.id, id));
+    await writeQuestionRevision(services, tx, whole!, userId);
+  }
+  await within?.(tx, { id, revision: updated!.revision });
+  return updated!;
 }
 
 export async function updateQuestion(
@@ -554,9 +586,9 @@ export function moveQuestion(
   checker: AccessChecker,
   actor: Actor & { subject: UserSubject },
   id: string,
-  input: { revision: number; collectionId: string },
+  input: { revision: number | null; collectionId: string },
+  options: { decideOnly?: boolean } = {},
 ): Promise<ChangedQuestion> {
-  const { collectionId } = input;
   return changeQuestion(
     services,
     checker,
@@ -564,17 +596,59 @@ export function moveQuestion(
     id,
     input.revision,
     "move",
-    async (tx, decide, current) => {
-      await requireWritableCollection(decide, collectionId);
-      await audit(services, tx, actor, {
-        action: "question.move",
-        entityType: "question",
-        entityId: id,
-        details: { from: current.collectionId, to: collectionId },
-      });
-      return { collectionId };
-    },
+    moving(services, actor, id, input.collectionId, options),
   );
+}
+
+/**
+ * Moves a question in a transaction that holds the collection tree's lock
+ * already, as `moveQuestion` decides it: a dashboard's move takes the
+ * questions named with it so, all in its one transaction.
+ */
+export function moveQuestionIn(
+  tx: Executor,
+  services: Services,
+  checker: AccessChecker,
+  actor: Actor & { subject: UserSubject },
+  id: string,
+  input: { revision: number; collectionId: string },
+): Promise<PlacedQuestion> {
+  return changeQuestionIn(
+    tx,
+    services,
+    checker,
+    actor,
+    id,
+    input.revision,
+    "move",
+    moving(services, actor, id, input.collectionId, {}),
+  );
+}
+
+/** A question's move to a collection: decided on where it goes and who made it, then written. */
+function moving(
+  services: Services,
+  actor: Actor & { subject: UserSubject },
+  id: string,
+  collectionId: string,
+  options: { decideOnly?: boolean },
+): QuestionChange {
+  return async (tx, decide, current, facts) => {
+    await requireWritableCollection(decide, collectionId);
+    requireMove(
+      facts,
+      await makingOf(tx, decide, "question", id, current.collectionId ?? ""),
+      await intoOf(decide, collectionId),
+    );
+    if (options.decideOnly) throw new Decided();
+    await audit(services, tx, actor, {
+      action: "question.move",
+      entityType: "question",
+      entityId: id,
+      details: { from: current.collectionId, to: collectionId },
+    });
+    return { collectionId };
+  };
 }
 
 export function setQuestionTrashed(

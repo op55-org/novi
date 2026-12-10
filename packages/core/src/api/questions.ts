@@ -4,7 +4,12 @@ import { querySchema } from "../query.ts";
 import { queryColumnSchema } from "../result.ts";
 import { defineRoute } from "../route.ts";
 import { jsonSchema } from "../types.ts";
-import { collectionAudienceSchema, contentActionsSchema } from "./collections.ts";
+import {
+  collectionAudienceSchema,
+  contentActionsSchema,
+  movePreviewQuerySchema,
+  movePreviewSchema,
+} from "./collections.ts";
 import {
   descriptionSchema,
   entityNameSchema,
@@ -174,6 +179,15 @@ export const questionRoutes = {
     response: changedQuestionSchema,
     summary:
       "Saves changes and writes a revision. Refused with `conflict` when it changed since `revision`.",
+  }),
+  movePreview: defineRoute({
+    method: "GET",
+    path: "/api/v1/questions/:id/move-preview",
+    params: idParamsSchema,
+    query: movePreviewQuerySchema,
+    response: movePreviewSchema,
+    summary:
+      "What moving a question to `to` would do: whether the person may, decided as the move is, and who can open it there.",
   }),
   move: defineRoute({
     method: "POST",

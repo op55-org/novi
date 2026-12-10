@@ -139,6 +139,55 @@ function decideAction(facts: ContentFacts, action: ContentAction): NoviError | n
   return null;
 }
 
+/**
+ * Who made a thing, as a move into someone's own items asks: a person may
+ * make private only what is theirs to take from everyone's sight.
+ */
+export interface Making {
+  /** The person moving it is an administrator, who may move anything. */
+  administrator: boolean;
+  /** It is in their own items already. */
+  theirs: boolean;
+  /**
+   * They made it and everything in it: a dashboard's own questions, and
+   * everything a collection holds at any depth.
+   */
+  made: boolean;
+}
+
+/**
+ * Whether a person may move a thing into a place: the move's own rules
+ * (`decideActions`), then whose items it goes into. Into their own items
+ * goes only what they made, or what is theirs already; an administrator
+ * moves anything. Answers say it (a move's account), and the route refuses
+ * with it.
+ */
+export function decideMove(
+  facts: ContentFacts,
+  making: Making,
+  into: { theirOwn: boolean },
+): NoviError | null {
+  const refused = decideAction(facts, "move");
+  if (refused) return refused;
+  if (into.theirOwn && !making.administrator && !making.theirs && !making.made) {
+    return new NoviError(
+      "forbidden",
+      "Only the person who made it or an administrator can make this private.",
+    );
+  }
+  return null;
+}
+
+/** Refuses a move into a place unless the person may make it, with the reason. */
+export function requireMove(
+  facts: ContentFacts,
+  making: Making,
+  into: { theirOwn: boolean },
+): void {
+  const refused = decideMove(facts, making, into);
+  if (refused) throw refused;
+}
+
 /** Why something in the trash cannot be changed. */
 function inTheTrash(facts: ContentFacts, action: ContentAction): NoviError {
   if (facts.kind === "collection" && action === "edit") {

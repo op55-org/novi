@@ -351,14 +351,30 @@ describe("what `actions` says against what the routes do", () => {
 
     const disagreements: string[] = [];
     let rows = 0;
+    /** What the account of the move this row tries says: allowed or not; false when refused. */
+    const preview = async (client: TestClient, item: Thing): Promise<boolean> => {
+      const got = await client.call(
+        routesOf[item.kind].movePreview as typeof collectionRoutes.movePreview,
+        {
+          params: { id: item.id },
+          query: { to: await item.moveTo(client) },
+        },
+      );
+      return got.status === 200 && (got.body as { allowed: boolean }).allowed;
+    };
     const row = async (who: string, client: TestClient, item: Thing) => {
       const actions = await said(client, item);
+      // A move depends on where it goes: its account says, decided as the move is.
+      const moving = await preview(client, item);
+      if (moving && !actions?.move)
+        disagreements.push(`${who} / ${item.label}: account against actions.move`);
       const differs: string[] = [];
       for (const action of ACTIONS) {
         const status = await attempt(client, item, action);
         const done = status === 200;
         // What a person cannot read offers nothing, and nothing of it may be done.
-        if ((actions?.[action] ?? false) !== done) differs.push(`${action} (${status})`);
+        const offered = action === "move" ? moving : (actions?.[action] ?? false);
+        if (offered !== done) differs.push(`${action} (${status})`);
       }
       rows++;
       if (differs.length > 0) disagreements.push(`${who} / ${item.label}: ${differs.join(", ")}`);
@@ -464,5 +480,156 @@ describe("what `actions` says against what the routes do", () => {
       { available: false, message: "The dashboard this question belongs to is in the trash." },
       expect.objectContaining({ available: true, canEdit: false }),
     ]);
+  });
+});
+
+describe("who may move something into their own items", () => {
+  let world: World;
+  beforeAll(async () => {
+    world = await buildWorld();
+  });
+  afterAll(() => world.server.stop());
+
+  it("is its maker, or an administrator, as its account and the route both say", async () => {
+    const admin = world.admin;
+    // Eve and Fay may both edit Shared (through the analysts' edit on the root, as Analysts).
+    const eve = await world.server.addUser(admin, {
+      email: "eve@example.com",
+      name: "Eve",
+      groupIds: [world.ids.analysts],
+    });
+    const fay = await world.server.addUser(admin, {
+      email: "fay@example.com",
+      name: "Fay",
+      groupIds: [world.ids.analysts],
+    });
+    const people = { eve, fay, admin };
+    const own = async (who: TestClient) => (await who.me()).user.personalCollectionId;
+    const made = {
+      eveQuestion: (
+        await eve.ok(questionRoutes.create, {
+          body: { name: "Eve's question", collectionId: world.ids.shared, query: world.orders() },
+        })
+      ).id,
+      eveDashboard: (
+        await eve.ok(dashboardRoutes.create, {
+          body: { name: "Eve's board", collectionId: world.ids.shared },
+        })
+      ).id,
+      eveCollection: (
+        await eve.ok(collectionRoutes.create, {
+          body: { name: "Eve's", parentId: world.ids.shared },
+        })
+      ).id,
+      mixedCollection: (
+        await eve.ok(collectionRoutes.create, {
+          body: { name: "Eve's and Fay's", parentId: world.ids.shared },
+        })
+      ).id,
+      sharedDashboard: (
+        await eve.ok(dashboardRoutes.create, {
+          body: { name: "Eve's, Fay's card", collectionId: world.ids.shared },
+        })
+      ).id,
+    };
+    await eve.ok(questionRoutes.create, {
+      body: { name: "Inside Eve's", collectionId: made.eveCollection, query: world.orders() },
+    });
+    await fay.ok(questionRoutes.create, {
+      body: { name: "Fay's, inside", collectionId: made.mixedCollection, query: world.orders() },
+    });
+    // Fay adds a question of her own to Eve's dashboard: it belongs to the dashboard.
+    await addOwnedQuestion(fay, made.sharedDashboard, {
+      name: "Fay's own card",
+      query: world.orders(),
+    });
+    const elsewhere = (
+      await admin.ok(collectionRoutes.create, {
+        body: { name: "Elsewhere", parentId: world.ids.shared },
+      })
+    ).id;
+
+    const kindOf = (thing: keyof typeof made): Kind =>
+      thing.endsWith("Question")
+        ? "question"
+        : thing.endsWith("Dashboard")
+          ? "dashboard"
+          : "collection";
+    const rows: [keyof typeof people, keyof typeof made, "own" | "elsewhere", number][] = [
+      ["eve", "eveQuestion", "own", 200],
+      ["fay", "eveQuestion", "own", 403],
+      ["fay", "eveQuestion", "elsewhere", 200],
+      ["admin", "eveQuestion", "own", 200],
+      ["eve", "eveDashboard", "own", 200],
+      ["fay", "eveDashboard", "own", 403],
+      ["eve", "sharedDashboard", "own", 403],
+      ["admin", "sharedDashboard", "own", 200],
+      ["eve", "eveCollection", "own", 200],
+      ["fay", "eveCollection", "own", 403],
+      ["fay", "eveCollection", "elsewhere", 200],
+      ["eve", "mixedCollection", "own", 403],
+      ["admin", "mixedCollection", "own", 200],
+    ];
+    const table: string[] = [];
+    for (const [who, thing, where, expected] of rows) {
+      const client = people[who];
+      const kind = kindOf(thing);
+      const id = made[thing];
+      const to = where === "own" ? await own(client) : elsewhere;
+      const account = await client.ok(
+        routesOf[kind].movePreview as typeof collectionRoutes.movePreview,
+        {
+          params: { id },
+          query: { to },
+        },
+      );
+      const revision = await revisionOf(world.server, kind, id);
+      const before = await admin.ok(routesOf[kind].get as typeof collectionRoutes.get, {
+        params: { id },
+      });
+      const place =
+        kind === "collection"
+          ? (before as unknown as { parentId: string }).parentId
+          : (before as unknown as { collectionId: string }).collectionId;
+      const body = (target: string, at: number) =>
+        kind === "collection"
+          ? { revision: at, parentId: target }
+          : { revision: at, collectionId: target };
+      const moved = await client.call(
+        routesOf[kind].move as typeof collectionRoutes.move,
+        { params: { id }, body: body(to, revision) } as never,
+      );
+      table.push(`${who} ${thing} ${where}: ${moved.status} (account ${account.allowed})`);
+      expect({ who, thing, where, status: moved.status }).toEqual({
+        who,
+        thing,
+        where,
+        status: expected,
+      });
+      expect(account.allowed).toBe(moved.status === 200);
+      expect(account.destination.theirOwn).toBe(where === "own");
+      if (moved.status === 403) {
+        expect(moved.body).toMatchObject({
+          error: {
+            message: "Only the person who made it or an administrator can make this private.",
+          },
+        });
+        expect(account.refusal).toBe(
+          "Only the person who made it or an administrator can make this private.",
+        );
+      }
+      if (moved.status === 200) {
+        await admin.ok(
+          routesOf[kind].move as typeof collectionRoutes.move,
+          { params: { id }, body: body(place, await revisionOf(world.server, kind, id)) } as never,
+        );
+      }
+    }
+    expect(table).toHaveLength(rows.length);
+    // Putting a colleague's work in the trash stays as it was: the trash is where others find it.
+    await fay.ok(questionRoutes.trash, {
+      params: { id: made.eveQuestion },
+      body: { revision: await revisionOf(world.server, "question", made.eveQuestion) },
+    });
   });
 });

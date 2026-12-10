@@ -31,6 +31,7 @@ import {
   setDashboardTrashed,
 } from "./dashboards.ts";
 import { recentItems, trashItems } from "./items.ts";
+import { previewMove } from "./moves.ts";
 import {
   createQuestion,
   getQuestion,
@@ -116,6 +117,15 @@ export function registerContentRoutes(router: Router, services: Services): void 
   router.route(dashboardRoutes.save, async ({ subject, actor, params, body }) =>
     saveDashboard(services, accessFor(services, subject), actor, params.id, body),
   );
+  for (const [kind, routes] of [
+    ["collection", collectionRoutes],
+    ["question", questionRoutes],
+    ["dashboard", dashboardRoutes],
+  ] as const) {
+    router.route(routes.movePreview, async ({ subject, actor, params, query }) =>
+      previewMove(services, accessFor(services, subject), actor, kind, params.id, query.to),
+    );
+  }
   router.route(dashboardRoutes.move, async ({ subject, actor, params, body }) =>
     moveDashboard(services, accessFor(services, subject), actor, params.id, body),
   );

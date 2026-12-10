@@ -12,7 +12,14 @@ import {
   ROOT_COLLECTION_ID,
 } from "@novi/core";
 import { and, eq, isNull, sql } from "drizzle-orm";
-import { actionsOf, type ContentAction, isTrashed, requireAction } from "../access/actions.ts";
+import {
+  actionsOf,
+  type ContentAction,
+  type ContentFacts,
+  isTrashed,
+  requireAction,
+  requireMove,
+} from "../access/actions.ts";
 import { type AccessChecker, accessFor, contentAllows, unseen } from "../access/checker.ts";
 import { collectionAllows } from "../access/statements.ts";
 import { type Executor, rowsOf } from "../db/database.ts";
@@ -22,6 +29,7 @@ import { treeChange } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
+import { Decided } from "./decided.ts";
 import {
   DEFAULT_PART,
   judgeRows,
@@ -30,7 +38,7 @@ import {
   readsAllow,
   recordView,
 } from "./items.ts";
-import { collectionFacts, collectionTrash } from "./placement.ts";
+import { collectionFacts, collectionTrash, intoOf, makingOf } from "./placement.ts";
 
 /**
  * Collections: one shared tree under the root, and a personal tree per
@@ -469,13 +477,14 @@ async function changeCollection(
   services: Services,
   checker: AccessChecker,
   id: string,
-  revision: number,
+  revision: number | null,
   tree: "shared" | "exclusive",
   action: ContentAction,
   change: (
     tx: Executor,
     decide: AccessChecker,
     current: { parentId: string | null },
+    facts: ContentFacts,
   ) => Promise<Record<string, unknown>>,
 ): Promise<Collection> {
   await treeChange(services.db, tree, async (tx) => {
@@ -488,9 +497,9 @@ async function changeCollection(
     const decide = accessFor({ db: tx }, checker.subject);
     const facts = await collectionFacts(decide, id);
     if (!contentAllows(facts.level, "edit")) requireAction(facts, action);
-    if (current.revision !== revision) throw new NoviError("conflict", STALE);
+    if (revision !== null && current.revision !== revision) throw new NoviError("conflict", STALE);
     requireAction(facts, action);
-    const set = await change(tx, decide, current);
+    const set = await change(tx, decide, current, facts);
     await tx
       .update(collections)
       .set({ ...set, revision: sql`${collections.revision} + 1` })
@@ -548,12 +557,18 @@ export function updateCollection(
   });
 }
 
+/**
+ * Moves a collection, with everything in it, into another. With
+ * `decideOnly`, decides it under the tree's shared lock and writes
+ * nothing (a move's account, `moves.ts`).
+ */
 export function moveCollection(
   services: Services,
   checker: AccessChecker,
   actor: Actor,
   id: string,
-  input: { revision: number; parentId: string },
+  input: { revision: number | null; parentId: string },
+  options: { decideOnly?: boolean } = {},
 ): Promise<Collection> {
   const { parentId } = input;
   return changeCollection(
@@ -561,9 +576,9 @@ export function moveCollection(
     checker,
     id,
     input.revision,
-    "exclusive",
+    options.decideOnly ? "shared" : "exclusive",
     "move",
-    async (tx, decide, current) => {
+    async (tx, decide, current, facts) => {
       await requireWritableCollection(decide, parentId);
       const destination = await decide.collectionPath(parentId);
       if (destination.some((step) => step.id === id)) {
@@ -573,6 +588,12 @@ export function moveCollection(
       if (destination.length + (await heightBelow(tx, id)) > MAX_COLLECTION_DEPTH) {
         throw tooDeep();
       }
+      requireMove(
+        facts,
+        await makingOf(tx, decide, "collection", id, id),
+        await intoOf(decide, parentId),
+      );
+      if (options.decideOnly) throw new Decided();
       // What it holds goes with it into the tree it now is in.
       await setPlace(tx, id, destination.map((node) => node.id).reverse(), {
         from: (await decide.collectionPath(id)).at(-1)?.ownerId ?? null,

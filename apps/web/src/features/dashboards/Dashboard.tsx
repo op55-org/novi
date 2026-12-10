@@ -1260,20 +1260,19 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     },
     [dashboard.cards],
   );
-  /** Moves the questions given, then the dashboard unless it is there: the routes Move uses. */
+  /**
+   * Moves the dashboard and the questions given with it, in one request: all of it or nothing.
+   * Where it is already, only the questions move.
+   */
   const shareTo = async (to: string, along: readonly LeftBehind[]) => {
-    for (const question of along) {
-      await call(questionRoutes.move, {
-        params: { id: question.id },
-        body: { revision: question.revision, collectionId: to },
-      });
-    }
-    if (to !== dashboard.collectionId) {
-      await call(dashboardRoutes.move, {
-        params: { id: dashboard.id },
-        body: { revision: dashboard.revision, collectionId: to },
-      });
-    }
+    await call(dashboardRoutes.move, {
+      params: { id: dashboard.id },
+      body: {
+        revision: dashboard.revision,
+        collectionId: to,
+        questions: along.map((question) => ({ id: question.id, revision: question.revision })),
+      },
+    });
     await Promise.all([
       invalidateContent(queryClient),
       queryClient.invalidateQueries({

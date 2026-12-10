@@ -2560,6 +2560,7 @@ and by the admin screens to explain):
 | Build or change a query, preview it, or drill through | `query` on every table read; `native` for native queries. |
 | Edit a question's name, description, or chart; move or archive it | `edit` on its collection (and on the destination's, to move). |
 | Move, trash, or restore a collection | `edit` on it, on its parent (and on the destination, to move), and on every collection inside it. |
+| Move something into one's own items (one's personal collection) | What a move needs, and having made it: a question or dashboard (with every question that belongs to the dashboard), or a collection and everything in it at any depth. An administrator moves anything; what is in one's own items already moves within them. Anyone else is refused: "Only the person who made it or an administrator can make this private." Putting a colleague's work in the trash is not limited so: the trash is where others find it. |
 | Rename the root collection | Being an administrator. |
 | Wire a dashboard filter to a card (a new or changed wire) | `edit` on the dashboard's collection, and what composing the card's question with that filter needs: `query` on everything it reads, `native` for a SQL question's tag. Seeing the question is not enough. |
 | Choose values in a saved dashboard's filter | What seeing the wired cards needs; values are fetched with the person's row policies. |
@@ -2596,6 +2597,20 @@ and by the admin screens to explain):
 An agent is decided as its person is, then narrowed by its token's scopes
 and limits ([Who an agent is](#who-an-agent-is)): it never gets what its
 person would be refused.
+
+**Moves.** A page asks for a move's account before moving
+(`GET /api/v1/{collections,dashboards,questions}/:id/move-preview?to=`):
+whether the person may make it, in the words the move would be refused
+with, decided by running the move itself as far as its decisions
+(`content/moves.ts`); whether the destination is their own items, and who
+can open it there. For a dashboard it lists the questions its cards show
+that are in someone's own items and that the person may see, each with
+whose items it is in, whether it is offered checked (only the person's
+own are), whether that person can open the destination, and whether the
+move may take it; questions in shared collections are not listed and stay
+where they are. A dashboard moves with the questions named in its move
+(`questions`, each at the revision read) in one transaction: all of it or
+nothing.
 
 All decisions go through one module in the server. Routes never test
 groups themselves, and API responses carry what the person may do

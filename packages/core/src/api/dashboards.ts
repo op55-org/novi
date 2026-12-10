@@ -3,7 +3,12 @@ import { idSchema } from "../ids.ts";
 import { parameterSchema, parameterTargetSchema, querySchema } from "../query.ts";
 import { queryColumnSchema } from "../result.ts";
 import { defineRoute } from "../route.ts";
-import { collectionAudienceSchema, contentActionsSchema } from "./collections.ts";
+import {
+  collectionAudienceSchema,
+  contentActionsSchema,
+  movePreviewQuerySchema,
+  movePreviewSchema,
+} from "./collections.ts";
 import {
   descriptionSchema,
   entityNameSchema,
@@ -307,13 +312,34 @@ export const dashboardRoutes = {
     summary:
       "Saves the whole document and writes a revision. Refused with `conflict` when someone saved since `revision`.",
   }),
+  movePreview: defineRoute({
+    method: "GET",
+    path: "/api/v1/dashboards/:id/move-preview",
+    params: idParamsSchema,
+    query: movePreviewQuerySchema,
+    response: movePreviewSchema,
+    summary:
+      "What moving a dashboard to `to` would do: whether the person may, decided as the move is, who can open it there, and the questions in someone's own items that its cards show, which may move with it.",
+  }),
   move: defineRoute({
     method: "POST",
     path: "/api/v1/dashboards/:id/move",
     params: idParamsSchema,
-    body: z.strictObject({ revision: z.number().int().min(1), collectionId: idSchema }),
+    body: z.strictObject({
+      revision: z.number().int().min(1),
+      collectionId: idSchema,
+      /**
+       * Questions its cards show to move with it to the same collection,
+       * each at the revision read: all of it is moved, or nothing.
+       */
+      questions: z
+        .array(z.strictObject({ id: idSchema, revision: z.number().int().min(1) }))
+        .max(200)
+        .optional(),
+    }),
     response: changedDashboardSchema,
-    summary: "Moves a dashboard, with the questions that belong to it, to another collection.",
+    summary:
+      "Moves a dashboard, with the questions that belong to it and those named in `questions`, to a collection, in one change: all of it or nothing. Where it is already, only the named questions move.",
   }),
   trash: defineRoute({
     method: "POST",

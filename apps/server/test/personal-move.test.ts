@@ -198,11 +198,11 @@ describe("a collection that holds what its mover may not see", () => {
     });
   });
 
-  it("moves into its mover's own collection when they may edit all of it, and becomes theirs alone", async () => {
-    const drafts = await world.admin.ok(collectionRoutes.create, {
+  it("moves into its mover's own collection when they made all of it, and becomes theirs alone", async () => {
+    const drafts = await eve.ok(collectionRoutes.create, {
       body: { name: "Eve's drafts", parentId: world.ids.shared },
     });
-    const inside = await world.admin.ok(collectionRoutes.create, {
+    const inside = await eve.ok(collectionRoutes.create, {
       body: { name: "Zebra notes", parentId: drafts.id },
     });
     const personal = (await eve.me()).user.personalCollectionId;
