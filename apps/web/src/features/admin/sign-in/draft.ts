@@ -13,6 +13,7 @@ import {
   type SignInProvider,
   type signInProviderRoutes,
 } from "@novi/core";
+import { type ConflictChange, shortValues } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import { formControls, formValueToSubmit, initialFormValue } from "../../../ui/formValue.ts";
 
@@ -230,24 +231,48 @@ export function rebaseDraft(from: ProviderDraft, mine: ProviderDraft, to: Provid
   } satisfies ProviderDraft;
 }
 
-/** What differs between two reads of a provider, by the labels its page shows. */
-export function changedBetween(spec: FormSpec, before: SignInProvider, after: SignInProvider) {
-  const labels: string[] = [];
-  if (before.name !== after.name) labels.push(t("Name"));
+/**
+ * What differs between two reads of a provider, by the labels its page
+ * shows; the name, each setting but a secret, and how long a session lasts
+ * with the person's value (`yours`) and theirs where they are short text.
+ */
+export function changedBetween(
+  spec: FormSpec,
+  before: SignInProvider,
+  after: SignInProvider,
+  yours: Pick<ProviderDraft, "name" | "settings" | "sessionHours">,
+) {
+  const labels: (string | ConflictChange)[] = [];
+  if (before.name !== after.name) {
+    labels.push({ label: t("Name"), values: shortValues(yours.name, after.name) });
+  }
   for (const control of formControls(spec)) {
     // A secret is never sent back: only whether one is stored can differ.
     const changed =
       control.kind === "secret"
         ? before.secrets[control.key]?.set !== after.secrets[control.key]?.set
         : !same(before.settings[control.key], after.settings[control.key]);
-    if (changed) labels.push(control.label);
+    if (!changed) continue;
+    labels.push(
+      control.kind === "secret"
+        ? control.label
+        : {
+            label: control.label,
+            values: shortValues(yours.settings[control.key], after.settings[control.key]),
+          },
+    );
   }
   if (!same(before.admission, after.admission)) labels.push(t("Who gets an account"));
   if (!same(before.groupMappings, after.groupMappings)) labels.push(t("Groups from claims"));
   if (!same(before.attributeMappings, after.attributeMappings)) {
     labels.push(t("Attributes from claims"));
   }
-  if (before.sessionHours !== after.sessionHours) labels.push(t("Sign in again after"));
+  if (before.sessionHours !== after.sessionHours) {
+    labels.push({
+      label: t("Sign in again after"),
+      values: shortValues(yours.sessionHours, after.sessionHours),
+    });
+  }
   // A new revision with nothing to show replaced a secret with another.
   if (labels.length === 0) labels.push(t("Settings"));
   return labels;

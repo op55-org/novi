@@ -12,6 +12,7 @@ import { t } from "../../i18n/index.ts";
 import {
   Button,
   cx,
+  ListFailure,
   LoadMore,
   Popover,
   PopoverContent,
@@ -267,12 +268,9 @@ function Found({
   }
   if (parts.error && parts.items.length === 0) {
     return (
-      <div className="app-tree__error">
-        <span>{t("Novi could not search the collections.")}</span>{" "}
-        <Button size="compact" variant="quiet" onClick={parts.refetch}>
-          {t("Retry")}
-        </Button>
-      </div>
+      <ListFailure onRetry={parts.refetch} retrying={parts.refetching}>
+        {t("Novi could not search the collections.")}
+      </ListFailure>
     );
   }
   if (parts.items.length === 0) {

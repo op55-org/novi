@@ -5,10 +5,13 @@ import {
   decodeValue,
   encodeValue,
   needsValue,
+  PAGE_KEYS,
+  pageValue,
   readValues,
   resetValues,
   slugFor,
   uniqueName,
+  withPageValue,
   writeValue,
 } from "../../src/features/dashboards/filters.ts";
 import {
@@ -114,8 +117,44 @@ describe("filters in the address", () => {
 
   it("resets every filter and keeps the page's own keys", () => {
     expect(
-      resetValues({ status: "Paid", total: 3, tab: "t", refresh: 5 }, [status, total]),
-    ).toEqual({ tab: "t", refresh: 5 });
+      resetValues({ status: "Paid", total: 3, "~tab": "t", "~refresh": 5 }, [status, total]),
+    ).toEqual({ "~tab": "t", "~refresh": 5 });
+  });
+
+  it("keeps the page's own keys where no filter's slug can be, whatever a filter is called", () => {
+    // A slug is `[a-z0-9_-]`: none can begin with the page's `~`.
+    for (const key of Object.values(PAGE_KEYS)) expect(key.startsWith("~")).toBe(true);
+    const named = ["tab", "refresh", "add", "expand"].map((slug) =>
+      parameter(slug, "text", { slug }),
+    );
+    const search = { tab: "North", refresh: "x", add: "a", expand: "e", "~expand": "card" };
+    expect(readValues(named, search)).toEqual(
+      Object.fromEntries(named.map((each, index) => [each.id, ["North", "x", "a", "e"][index]])),
+    );
+    expect(pageValue(search, "expand", named)).toBe("card");
+    expect(pageValue(search, "tab", named)).toBeUndefined();
+    expect(withPageValue(search, "expand", undefined, named)).toEqual({
+      tab: "North",
+      refresh: "x",
+      add: "a",
+      expand: "e",
+    });
+  });
+
+  it("reads the tab and auto-refresh of an older address where no filter is called that", () => {
+    expect(pageValue({ tab: "t2", refresh: 5 }, "tab", [status])).toBe("t2");
+    expect(pageValue({ tab: "t2", refresh: 5 }, "refresh", [status])).toBe(5);
+    // Written again, it moves to the page's own key.
+    expect(withPageValue({ tab: "t2", status: "Paid" }, "tab", "t3", [status])).toEqual({
+      "~tab": "t3",
+      status: "Paid",
+    });
+    // A filter called tab keeps its value; the page's key wins over an older one.
+    const tabFilter = parameter("Tab", "text", { slug: "tab" });
+    expect(pageValue({ tab: "North" }, "tab", [tabFilter])).toBeUndefined();
+    expect(pageValue({ tab: "t2", "~tab": "t3" }, "tab", [status])).toBe("t3");
+    // Never an older address's key for the page's other values.
+    expect(pageValue({ expand: "card" }, "expand", [status])).toBeUndefined();
   });
 
   it("knows when a required filter waits for a value", () => {
@@ -125,7 +164,7 @@ describe("filters in the address", () => {
     expect(needsValue({ ...required, default: "Paid" }, {})).toBe(false);
   });
 
-  it("names filters uniquely, with slugs clear of the page's keys", () => {
+  it("names filters uniquely, with slugs clear of an older address's page keys", () => {
     expect(slugFor("Created at", [])).toBe("created-at");
     expect(slugFor("Tab", [])).toBe("tab-2");
     expect(slugFor("Créé", ["cree"])).toBe("cree-2");

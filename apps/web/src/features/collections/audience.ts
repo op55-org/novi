@@ -1,4 +1,4 @@
-import type { CollectionAudience, Me } from "@novi/core";
+import type { CollectionAudience, DataAudience, Me } from "@novi/core";
 import { locale, t } from "../../i18n/index.ts";
 
 /**
@@ -47,6 +47,45 @@ export function audienceSubject(collection: Audienced, me: Me): string {
       : t("People in {groups}", { groups: groupNames(audience) });
   }
   return audienceWords(collection, me);
+}
+
+/**
+ * Who can open a question or a dashboard in a collection, and, where some
+ * of them cannot see its data, who can: one sentence, as the server says it
+ * (`MovePreview.data`). "Everyone can open this question, but only Analysts
+ * and Sales can see its data."
+ */
+export function readersSentence(
+  kind: "question" | "dashboard",
+  place: Audienced,
+  data: DataAudience | null,
+  me: Me,
+): string {
+  const who = audienceSubject(place, me);
+  if (data === null) {
+    return kind === "dashboard"
+      ? t("{who} can open this dashboard.", { who })
+      : t("{who} can open this question.", { who });
+  }
+  const groups = seeingWords(data);
+  return kind === "dashboard"
+    ? t(
+        "{who} can open this dashboard, but only {groups} can see the data of {count} of its cards.",
+        {
+          who,
+          groups,
+          count: data.questions,
+        },
+      )
+    : t("{who} can open this question, but only {groups} can see its data.", { who, groups });
+}
+
+/** The groups that can see the data, by the names the person may know: "Analysts and other groups". */
+export function seeingWords(data: DataAudience): string {
+  const names = data.groups.map((group) => group.name);
+  if (names.length === 0) return data.others ? t("some groups") : t("administrators");
+  if (data.others) names.push(t("other groups"));
+  return new Intl.ListFormat(locale(), { style: "long", type: "conjunction" }).format(names);
 }
 
 /** Whether people other than its owner (and administrators) can open what is in it. */

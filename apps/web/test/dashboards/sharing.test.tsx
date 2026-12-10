@@ -15,6 +15,9 @@ import { FakeDashboardApi, openDashboard, QUESTIONS, shownOf } from "./harness.t
 
 const MINE = "0193b000-0000-7000-8000-0000000f0001";
 const TEAM = "0193b000-0000-7000-8000-0000000f0002";
+const CASEYS = "0193b000-0000-7000-8000-0000000f0003";
+const CASEY = "0193b000-0000-7000-8000-0000000f0004";
+const ANALYSTS = "0193b000-0000-7000-8000-0000000f0005";
 
 /** The person signed in, whose own collection My items is. */
 const ME = new FakeDashboardApi().person?.user.id ?? null;
@@ -73,7 +76,7 @@ describe("sharing a dashboard", () => {
     await pickCollection(user, ["Team"]);
     // The questions in My items move with it; the one already in Team is not named.
     const along = within(dialog).getByRole("group", {
-      name: "These questions on it move with it:",
+      name: "These questions on it can move with it:",
     });
     expect(within(along).getByRole("checkbox", { name: "Orders" })).toBeTruthy();
     expect(within(along).getByRole("checkbox", { name: "Customers" })).toBeTruthy();
@@ -89,9 +92,10 @@ describe("sharing a dashboard", () => {
         {
           revision: 1,
           collectionId: TEAM,
+          // In the order the server's account lists them: by name.
           questions: [
-            { id: orders.id, revision: 1 },
             { id: customers.id, revision: 1 },
+            { id: orders.id, revision: 1 },
           ],
         },
       ],
@@ -139,6 +143,70 @@ describe("sharing a dashboard", () => {
     ).toEqual([`/api/v1/dashboards/${DASHBOARD_ID}/move`]);
     await user.click(within(dialog).getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByText(/People who open it cannot see/)).toBeNull());
+  });
+
+  it("says who of those who can open it can see the data of its cards", async () => {
+    const { api } = office("team");
+    api.dataSeen.set(TEAM, {
+      groups: [{ id: ANALYSTS, name: "Analysts" }],
+      others: false,
+      questions: 2,
+    });
+    openDashboard(api);
+    const user = userEvent.setup();
+    // The page's own Share, not the notice's.
+    const [share] = await screen.findAllByRole("button", { name: "Share" });
+    await user.click(share as HTMLElement);
+    const dialog = await screen.findByRole("dialog", { name: "Share “Shop overview”" });
+    expect(
+      await within(dialog).findByText(
+        "Everyone can open this dashboard, but only Analysts can see the data of 2 of its cards.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("lists someone else's question unchecked, says they will lose it, and moves it when checked", async () => {
+    const { api, orders } = office("mine");
+    const theirs: CollectionNode = {
+      id: CASEYS,
+      name: "Casey Sales's items",
+      parentId: null,
+      personalOwnerId: CASEY,
+      canEdit: true,
+      hasChildren: false,
+      audience: { kind: "personal" },
+    };
+    api.collections = [...api.collections, theirs];
+    api.names.set(CASEY, "Casey Sales");
+    api.opens = () => false;
+    const customers = at(QUESTIONS.customers.question, theirs);
+    api.questions.set(customers.id, customers);
+    openDashboard(api);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Share" }));
+    const dialog = await screen.findByRole("dialog", { name: "Share “Shop overview”" });
+    await user.click(await within(dialog).findByRole("button", { name: /Move it to/ }));
+    await pickCollection(user, ["Team"]);
+    const along = within(dialog).getByRole("group", {
+      name: "These questions on it can move with it:",
+    });
+    const casey = within(along).getByRole("checkbox", { name: /^Customers/ }) as HTMLInputElement;
+    expect(casey.checked).toBe(false);
+    expect(within(along).getByText("Casey Sales will no longer be able to open it.")).toBeTruthy();
+    // The person's own question goes with it as before.
+    expect(
+      (within(along).getByRole("checkbox", { name: "Orders" }) as HTMLInputElement).checked,
+    ).toBe(true);
+    await user.click(casey);
+    await user.click(within(dialog).getByRole("button", { name: "Move" }));
+    await within(dialog).findByText("Everyone can open this dashboard.");
+    const move = api.calls.find((call) => call.path.endsWith("/move"));
+    expect(move?.body).toMatchObject({
+      questions: [
+        { id: customers.id, revision: 1 },
+        { id: orders.id, revision: 1 },
+      ],
+    });
   });
 
   it("is refused as the server refuses a dashboard someone else changed, and says so", async () => {

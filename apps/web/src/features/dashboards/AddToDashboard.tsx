@@ -13,6 +13,7 @@ import {
   SkeletonText,
   useListNavigation,
 } from "../../ui/index.ts";
+import { PAGE_KEYS } from "./filters.ts";
 import { NewDashboardDialog } from "./NewDashboardDialog.tsx";
 
 /**
@@ -65,7 +66,7 @@ export function AddToDashboardDialog({
     void navigate({
       to: "/dashboard/$id",
       params: { id: dashboard.id },
-      search: { add: questionId },
+      search: { [PAGE_KEYS.add]: questionId },
     });
   };
   const nav = useListNavigation({

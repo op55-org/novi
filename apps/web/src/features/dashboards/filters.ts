@@ -31,8 +31,71 @@ import { t } from "../../i18n/index.ts";
  * fit its filter is left out, so the filter falls back on its default.
  */
 
-/** Keys of the address the page itself uses; a filter is never given one of these as its slug. */
-export const PAGE_KEYS = ["tab", "refresh", "add", "expand"] as const;
+/**
+ * Keys of the address the page itself keeps: the tab shown, the
+ * auto-refresh interval, a question being placed, and a card expanded.
+ * Each starts with `~`, which a filter's slug never holds (`[a-z0-9_-]`,
+ * `parameterSchema`), so what the page keeps never meets a filter's value,
+ * whatever a filter is called.
+ */
+export const PAGE_KEYS = {
+  tab: "~tab",
+  refresh: "~refresh",
+  add: "~add",
+  expand: "~expand",
+} as const;
+
+/** One of the page's own values in the address. */
+export type PageKey = keyof typeof PAGE_KEYS;
+
+/**
+ * The keys an older address kept the tab and the auto-refresh under: read
+ * where no filter of the dashboard has one as its slug, so a link from
+ * before (a wall display refreshing itself) still works, and never given
+ * to a new filter.
+ */
+const OLDER_PAGE_KEYS: Partial<Record<PageKey, string>> = { tab: "tab", refresh: "refresh" };
+
+/** Where `search` holds the page's own `key` from an older address; undefined when a filter has it. */
+function olderKey(
+  search: Record<string, unknown>,
+  key: PageKey,
+  parameters: readonly Pick<Parameter, "slug">[],
+): string | undefined {
+  const older = OLDER_PAGE_KEYS[key];
+  if (older === undefined || !Object.hasOwn(search, older)) return undefined;
+  return parameters.some((parameter) => parameter.slug === older) ? undefined : older;
+}
+
+/** The page's own value for `key` in the address, as the address has it. */
+export function pageValue(
+  search: Record<string, unknown>,
+  key: PageKey,
+  parameters: readonly Pick<Parameter, "slug">[],
+): unknown {
+  if (Object.hasOwn(search, PAGE_KEYS[key])) return search[PAGE_KEYS[key]];
+  const older = olderKey(search, key, parameters);
+  return older === undefined ? undefined : search[older];
+}
+
+/**
+ * The address with the page's own `key` set to `value`, or taken out
+ * (undefined), and out from under an older address's key too; filters'
+ * values untouched.
+ */
+export function withPageValue(
+  search: Record<string, unknown>,
+  key: PageKey,
+  value: string | number | undefined,
+  parameters: readonly Pick<Parameter, "slug">[],
+): Record<string, unknown> {
+  const next = { ...search };
+  const older = olderKey(search, key, parameters);
+  if (older !== undefined) delete next[older];
+  if (value === undefined) delete next[PAGE_KEYS[key]];
+  else next[PAGE_KEYS[key]] = value;
+  return next;
+}
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -194,7 +257,7 @@ export function kindName(type: ParameterType): string {
   return filterKinds().find((kind) => kind.type === type)?.label ?? type;
 }
 
-/** A slug for a filter's name: lower case, dashes, unique among the others and the page's own keys. */
+/** A slug for a filter's name: lower case, dashes, unique among the others and an older address's page keys. */
 export function slugFor(name: string, taken: Iterable<string>): string {
   const base =
     name
@@ -204,7 +267,7 @@ export function slugFor(name: string, taken: Iterable<string>): string {
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "")
       .slice(0, 48) || "filter";
-  const used = new Set([...taken, ...PAGE_KEYS]);
+  const used = new Set([...taken, ...Object.values(OLDER_PAGE_KEYS)]);
   if (!used.has(base)) return base;
   for (let n = 2; ; n++) {
     const candidate = `${base}-${n}`;

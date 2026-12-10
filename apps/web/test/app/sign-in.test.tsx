@@ -259,3 +259,32 @@ describe("signing in through a provider", () => {
     expect(screen.queryByText("Forgot your password? Ask an administrator.")).toBeNull();
   });
 });
+
+describe("a link sent to someone", () => {
+  const TOKEN = "invitation-token-0001";
+
+  it("signs an invited person in at home, with no toast to say what the page does", async () => {
+    const { api, bo } = browser();
+    api.links.set(TOKEN, { kind: "invitation", personId: bo.id });
+    const tab = openTab(api, `/auth/invitation#token=${TOKEN}`);
+    const user = userEvent.setup();
+    await tab.page().findByRole("heading", { name: "Welcome, Bo" });
+    await user.type(tab.page().getByLabelText(/New password/), "a long password");
+    await user.click(tab.page().getByRole("button", { name: "Set password and sign in" }));
+    await waitFor(() => expect(tab.path()).toBe("/"));
+    expect(api.links.has(TOKEN)).toBe(false);
+    expect(document.querySelector(".ui-toast")).toBeNull();
+  });
+
+  it("says a new password was set, and what it did elsewhere", async () => {
+    const { api, bo } = browser();
+    api.links.set(TOKEN, { kind: "password-reset", personId: bo.id });
+    const tab = openTab(api, `/auth/reset-password#token=${TOKEN}`);
+    const user = userEvent.setup();
+    await tab.page().findByRole("heading", { name: "Choose a new password" });
+    await user.type(tab.page().getByLabelText(/New password/), "a long password");
+    await user.click(tab.page().getByRole("button", { name: "Save password and sign in" }));
+    expect(await screen.findByText("Password changed")).toBeTruthy();
+    expect(screen.getByText("You were signed out everywhere else.")).toBeTruthy();
+  });
+});

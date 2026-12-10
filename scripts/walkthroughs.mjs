@@ -84,6 +84,13 @@ const WALKTHROUGHS = [
     needs: ["dashboard"],
   },
   {
+    name: "dashboard-address",
+    script: "dashboard-address.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+    needs: ["dashboard"],
+  },
+  {
     name: "sql",
     script: "sql.steps",
     sizes: "desktop",
@@ -110,6 +117,27 @@ const WALKTHROUGHS = [
     sizes: "desktop",
     viewportOnly: true,
     prepare: { script: "colleague-prepare.mjs" },
+  },
+  {
+    name: "several",
+    script: "several.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+    prepare: { script: "several-prepare.mjs" },
+  },
+  {
+    name: "several-phone",
+    script: "several.steps",
+    sizes: "phone",
+    viewportOnly: true,
+    prepare: { script: "several-prepare.mjs" },
+  },
+  {
+    name: "sharing",
+    script: "sharing.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+    prepare: { script: "sharing-prepare.mjs" },
   },
   {
     name: "policy-nothing",

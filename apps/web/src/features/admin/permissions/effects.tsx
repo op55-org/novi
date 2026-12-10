@@ -120,7 +120,7 @@ export function effectLine(
     : widerName;
   const text =
     effect.kind === "nothing"
-      ? t("Changes nothing: {grant}, and everyone in {group} is in {wider}.", {
+      ? t("Changes nothing for {group}: {grant}, and everyone in {group} is in {wider}.", {
           grant: grantSentence,
           group,
           wider: widerName,
@@ -135,4 +135,38 @@ export function effectLine(
       {deciding ? <GoTo target={grantTarget(deciding)} group={widerName} /> : null}
     </span>
   );
+}
+
+/**
+ * A change as the list before saving says it, by one rule for every kind
+ * of change another grant overrides. Where it changes nothing for anyone
+ * in the group, the line leads with that and says no effect it will not
+ * have: "Changes nothing for Sales: Everyone can build questions on Shop,
+ * and everyone in Sales is in Everyone.", going to that grant; where the
+ * group's own wider grants are why, it says so. Where it changes nothing
+ * for some of them, what it does (`said`), then for whom it does not.
+ * Otherwise what it does.
+ */
+export function changeLine(
+  context: EffectContext,
+  effect: GrantChangeEffect,
+  change: { groupId: string; scope: DataScope; after: readonly DataGrant[] },
+  said: string,
+): ReactNode {
+  switch (effect.kind) {
+    case "changes":
+      return said;
+    case "own":
+      return t("Changes nothing for {group}: its wider grants give the same.", {
+        group: context.groupName(change.groupId),
+      });
+    case "nothing":
+      return effectLine(context, effect, change);
+    case "some":
+      return (
+        <>
+          {said} {effectLine(context, effect, change)}
+        </>
+      );
+  }
 }

@@ -13,7 +13,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { apiQuery, call } from "../../../api/index.ts";
-import { type Attempt, ConflictDialog, isAbort, useAttempts } from "../../../app/saving.tsx";
+import {
+  type Attempt,
+  type ConflictChange,
+  ConflictDialog,
+  isAbort,
+  shortValues,
+  useAttempts,
+} from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import { formControls } from "../../../ui/formValue.ts";
 import {
@@ -211,11 +218,27 @@ function rebaseDraft(from: Draft, mine: Draft, to: Draft): Draft {
   };
 }
 
-/** What differs between two reads of a source, by the labels the form shows. */
-function changedBetween(engine: Engine, before: DatasourceDetail, after: DatasourceDetail) {
-  const labels: string[] = [];
-  if (before.name !== after.name) labels.push(t("Name"));
-  if (before.description !== after.description) labels.push(t("Description"));
+/**
+ * What differs between two reads of a source, by the labels the form shows;
+ * the name, the description, and each setting but a secret with the
+ * person's value (`yours`) and theirs where they are short text.
+ */
+function changedBetween(
+  engine: Engine,
+  before: DatasourceDetail,
+  after: DatasourceDetail,
+  yours: Pick<Draft, "name" | "description" | "settings">,
+) {
+  const labels: (string | ConflictChange)[] = [];
+  if (before.name !== after.name) {
+    labels.push({ label: t("Name"), values: shortValues(yours.name, after.name) });
+  }
+  if (before.description !== after.description) {
+    labels.push({
+      label: t("Description"),
+      values: shortValues(yours.description, after.description),
+    });
+  }
   let connection = false;
   for (const control of formControls(engine.form)) {
     // A secret is never sent back: only whether one is stored can differ.
@@ -224,7 +247,14 @@ function changedBetween(engine: Engine, before: DatasourceDetail, after: Datasou
         ? before.secrets[control.key]?.set !== after.secrets[control.key]?.set
         : !same(before.settings[control.key], after.settings[control.key]);
     if (changed) {
-      labels.push(control.label);
+      labels.push(
+        control.kind === "secret"
+          ? control.label
+          : {
+              label: control.label,
+              values: shortValues(yours.settings[control.key], after.settings[control.key]),
+            },
+      );
       connection = true;
     }
   }
@@ -323,9 +353,10 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
   const [check, setCheck] = useState<Check>({ state: "idle" });
   const [server, setServer] = useState<ServerErrors>(NO_ERRORS);
   const [saveError, setSaveError] = useState<unknown>(null);
-  const [conflict, setConflict] = useState<{ theirs: DatasourceDetail; changed: string[] } | null>(
-    null,
-  );
+  const [conflict, setConflict] = useState<{
+    theirs: DatasourceDetail;
+    changed: (string | ConflictChange)[];
+  } | null>(null);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -488,7 +519,7 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
       apiQuery(datasourceRoutes.get, { params: { id: from.id } }).queryKey,
       theirs,
     );
-    setConflict({ theirs, changed: changedBetween(engine, from, theirs) });
+    setConflict({ theirs, changed: changedBetween(engine, from, theirs, draft) });
   };
 
   const submit = async (event?: FormEvent, anyway = false) => {

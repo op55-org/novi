@@ -7,6 +7,7 @@ import {
   type ContentActions,
   compareSortKeys,
   type Dashboard,
+  type DataAudience,
   type Item,
   type Me,
   nameSortKey,
@@ -14,7 +15,7 @@ import {
   ROOT_COLLECTION_ID,
   safeReturnPath,
 } from "@novi/core";
-import { type Answer, type Call, ok, partOf, refuse, Wire } from "../wire.ts";
+import { type Answer, type Call, messageOf, ok, partOf, refuse, Wire } from "../wire.ts";
 
 /**
  * Novi's sign-in, account, and content in memory, as one browser sees it:
@@ -72,6 +73,8 @@ interface StoredThing {
   id: string;
   name: string;
   collectionId: string;
+  /** Who made it, where a test says; a person may make private only what they made. */
+  createdBy: string | null;
   archived: boolean;
   updatedAt: string;
   revision: number;
@@ -103,6 +106,13 @@ export class FakeBrowserNovi {
     ],
   ]);
   things = new Map<string, StoredThing>();
+  /**
+   * Who of those who can open a question or dashboard (by id) in a
+   * collection (by id) can see its data, keyed `"<thing> <collection>"`,
+   * as the server would decide it from data grants, which the fake does
+   * not keep; absent where everyone who can open it can.
+   */
+  dataSeen = new Map<string, DataAudience>();
   /** Content grants: a collection's id, then each person's level there. */
   grants = new Map<string, Map<string, Level>>();
   /** Whose the browser's session cookie is; null when no one is signed in. */
@@ -111,6 +121,8 @@ export class FakeBrowserNovi {
   recents = new Map<string, string[]>();
   /** The sign-in providers, by name. */
   providers: { id: string; name: string; enabled: boolean }[] = [];
+  /** Invitation and password reset links not used yet, by token: whom each is for. */
+  links = new Map<string, { kind: "invitation" | "password-reset"; personId: string }>();
   /** Whether single sign-on is required: the sign-in page offers providers only. */
   ssoRequired = false;
   /** Sign-ins begun through a provider, oldest first: whose, and where they return to. */
@@ -164,15 +176,25 @@ export class FakeBrowserNovi {
     return id;
   }
 
-  /** Adds a question or dashboard to a collection. */
+  /** Adds a question or dashboard to a collection, made by `createdBy` where given. */
   addThing(
     type: "question" | "dashboard",
     name: string,
     collectionId: string,
     updatedAt = NOW,
+    createdBy: string | null = null,
   ): string {
     const id = newId();
-    this.things.set(id, { type, id, name, collectionId, archived: false, updatedAt, revision: 1 });
+    this.things.set(id, {
+      type,
+      id,
+      name,
+      collectionId,
+      createdBy,
+      archived: false,
+      updatedAt,
+      revision: 1,
+    });
     return id;
   }
 
@@ -440,13 +462,19 @@ export class FakeBrowserNovi {
       questions: [],
       revision: row.revision,
       archived: row.archived,
-      createdBy: null,
+      createdBy: this.summaryOf(row.createdBy),
       updatedBy: null,
       createdAt: NOW,
       updatedAt: NOW,
       actions: this.thingActions(personId, row),
       audience: this.audience(row.collectionId),
     };
+  }
+
+  /** A person as answers name them, where the fake knows them. */
+  private summaryOf(personId: string | null): { id: string; name: string } | null {
+    const person = personId === null ? undefined : this.people.get(personId);
+    return person ? { id: person.id, name: person.name } : null;
   }
 
   private question(personId: string, row: StoredThing): Question {
@@ -462,7 +490,7 @@ export class FakeBrowserNovi {
       resultColumns: [],
       revision: row.revision,
       archived: row.archived,
-      createdBy: null,
+      createdBy: this.summaryOf(row.createdBy),
       updatedBy: null,
       createdAt: NOW,
       updatedAt: NOW,
@@ -559,6 +587,30 @@ export class FakeBrowserNovi {
     if (route === "POST /api/v1/auth/sign-out") {
       this.signedIn = null;
       return ok({ ok: true });
+    }
+    if (route === "POST /api/v1/auth/link" || route === "POST /api/v1/auth/link/complete") {
+      const link = this.links.get(String(body.token));
+      const person = link ? this.people.get(link.personId) : undefined;
+      if (!link || !person) {
+        return refuse(
+          404,
+          "not-found",
+          "This link has expired or was already used. Ask an administrator for a new one.",
+        );
+      }
+      if (route === "POST /api/v1/auth/link") {
+        return ok({
+          kind: link.kind,
+          email: person.email,
+          name: person.name,
+          expiresAt: "2026-12-17T12:00:00.000Z",
+        });
+      }
+      // Used once: the person has the password and a session, and the link is gone.
+      this.links.delete(String(body.token));
+      person.password = String(body.password);
+      this.signedIn = person.id;
+      return ok(this.me(person));
     }
 
     const person = this.signedIn ? this.people.get(this.signedIn) : undefined;
@@ -658,6 +710,12 @@ export class FakeBrowserNovi {
       return row ? ok(this.dashboard(who, row)) : refuse(500, "internal", "Lost.");
     }
 
+    const preview = /^\/api\/v1\/(collections|questions|dashboards)\/([^/]+)\/move-preview$/.exec(
+      path,
+    );
+    if (preview?.[1] && preview[2] && method === "GET") {
+      return this.previewMove(who, preview[1], preview[2], query?.get("to") ?? "");
+    }
     const collection = /^\/api\/v1\/collections\/([^/]+)(?:\/([a-z]+))?$/.exec(path);
     if (collection?.[1])
       return this.onCollection(who, method, collection[1], collection[2], body, query);
@@ -839,6 +897,46 @@ export class FakeBrowserNovi {
     return refuse(404, "not-found", "No such action.");
   }
 
+  /**
+   * A move's account, as the server gives it: the move's own decision, run
+   * on the fake as it is and undone, in its own words; who can open the
+   * destination where the person may see it, and who of them can see the
+   * data (`dataSeen`, as a test says it); and whose own items the thing is
+   * in, where someone else's, with whether they can open the destination.
+   */
+  private previewMove(who: string, kind: string, id: string, to: string): Answer {
+    const collection = kind === "collections" ? this.collections.get(id) : undefined;
+    const thing = kind === "collections" ? undefined : this.things.get(id);
+    const place = collection?.id ?? thing?.collectionId;
+    if (place === undefined || this.level(who, place) === "none") {
+      return refuse(404, "not-found", "There is no such item.");
+    }
+    const collections = structuredClone(this.collections);
+    const things = structuredClone(this.things);
+    const decided = collection
+      ? this.onCollection(who, "POST", id, "move", { revision: collection.revision, parentId: to })
+      : this.onThing(who, id, "move", { revision: thing?.revision, collectionId: to });
+    this.collections = collections;
+    this.things = things;
+    const sees = this.collections.has(to) && this.level(who, to) !== "none";
+    const ownerId = this.path(place).at(-1)?.ownerId ?? null;
+    const owner = ownerId === null || ownerId === who ? undefined : this.people.get(ownerId);
+    return ok({
+      allowed: decided.status === 200,
+      refusal: decided.status === 200 ? null : messageOf(decided),
+      destination: {
+        id: to,
+        theirOwn: this.path(to).at(-1)?.ownerId === who,
+        audience: sees ? this.audience(to) : null,
+      },
+      data: sees && kind !== "collections" ? (this.dataSeen.get(`${id} ${to}`) ?? null) : null,
+      owner: owner
+        ? { id: owner.id, name: owner.name, canOpen: this.level(owner.id, to) !== "none" }
+        : null,
+      questions: [],
+    });
+  }
+
   private onThing(
     who: string,
     id: string,
@@ -868,6 +966,20 @@ export class FakeBrowserNovi {
       const to = String(body.collectionId);
       const toLevel = this.level(who, to);
       if (toLevel !== "edit") return this.refusal(toLevel, "collection");
+      // Into their own items goes only what they made or what is theirs already.
+      const ownerOf = (collectionId: string) => this.path(collectionId).at(-1)?.ownerId ?? null;
+      if (
+        ownerOf(to) === who &&
+        !this.people.get(who)?.isAdmin &&
+        ownerOf(row.collectionId) !== who &&
+        row.createdBy !== who
+      ) {
+        return refuse(
+          403,
+          "forbidden",
+          "Only the person who made it or an administrator can make this private.",
+        );
+      }
       row.collectionId = to;
     } else if (action === "trash") {
       row.archived = true;

@@ -126,6 +126,7 @@ describe("editing a dashboard", () => {
     await user.click(screen.getByRole("menuitem", { name: "Saved question" }));
     await user.type(screen.getByRole("combobox", { name: "Search questions" }), "Rev");
     await user.click(await screen.findByRole("option", { name: /Revenue/ }));
+    await user.click(screen.getByRole("button", { name: "Add 1" }));
     expect(await screen.findByRole("region", { name: "Revenue" })).toBeDefined();
 
     // Text, written in Markdown in place.
@@ -180,6 +181,91 @@ describe("editing a dashboard", () => {
     expect(added[1]).toMatchObject({ text: "Refunds show as **Returned**.", w: 12, h: 3 });
     expect(added[2]).toMatchObject({ text: "Customers", w: 24, h: 1 });
     expect(added[3]).toMatchObject({ url: "https://example.com/pricing", title: "Pricing guide" });
+  });
+
+  it("adds several saved questions at once, in the order checked, as one step of undo", async () => {
+    const api = shop();
+    const made = ["Revenue", "Refunds", "Margin"].map((name, index) =>
+      question(
+        `0193b000-0000-7000-8000-00000000a0${20 + index}`,
+        name,
+        QUESTIONS.orders.question.query,
+      ),
+    );
+    for (const each of made) api.questions.set(each.id, each);
+    const [revenue, refunds, margin] = made;
+    const { user } = await editing(api);
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("menuitem", { name: "Saved question" }));
+    const picker = await screen.findByRole("dialog", { name: "Add a question" });
+    expect(within(picker).getByRole("listbox").getAttribute("aria-multiselectable")).toBe("true");
+    const option = (name: string) =>
+      within(picker).findByRole("option", { name: new RegExp(name) });
+    // Nothing checked, nothing to add.
+    expect(within(picker).getByRole("button", { name: "Add" }).hasAttribute("disabled")).toBe(true);
+
+    // Checked by a click, unchecked by another, and checked again.
+    await user.click(await option("Refunds"));
+    expect((await option("Refunds")).getAttribute("aria-selected")).toBe("true");
+    await user.click(await option("Revenue"));
+    await user.click(await option("Refunds"));
+    expect((await option("Refunds")).getAttribute("aria-selected")).toBe("false");
+    await user.click(await option("Refunds"));
+    // A search keeps what is checked, and Enter checks the option the keyboard is on.
+    const field = within(picker).getByRole("combobox", { name: "Search questions" });
+    await user.type(field, "Marg");
+    await waitFor(() => expect(within(picker).getAllByRole("option")).toHaveLength(1));
+    await user.keyboard("{Enter}");
+    expect((await option("Margin")).getAttribute("aria-selected")).toBe("true");
+    expect(screen.queryByRole("region", { name: "Margin" })).toBeNull();
+    await user.click(within(picker).getByRole("button", { name: "Add 3" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    for (const name of ["Revenue", "Refunds", "Margin"]) {
+      expect(await screen.findByRole("region", { name })).toBeDefined();
+    }
+    // One Undo takes all three back, and one Redo brings them.
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    for (const name of ["Revenue", "Refunds", "Margin"]) {
+      expect(screen.queryByRole("region", { name })).toBeNull();
+    }
+    expect(screen.getByRole("region", { name: "Orders" })).toBeDefined();
+    await user.click(screen.getByRole("button", { name: "Redo" }));
+    expect(await screen.findByRole("region", { name: "Margin" })).toBeDefined();
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("button", { name: "Edit" });
+    const added = saved(api).cards.slice(4);
+    expect(added.map((card) => ("questionId" in card ? card.questionId : card.kind))).toEqual([
+      revenue?.id,
+      refunds?.id,
+      margin?.id,
+    ]);
+  });
+
+  it("adds the questions it can read, and says by name which one it could not", async () => {
+    const api = shop();
+    const made = ["Revenue", "Refunds"].map((name, index) =>
+      question(
+        `0193b000-0000-7000-8000-00000000a0${30 + index}`,
+        name,
+        QUESTIONS.orders.question.query,
+      ),
+    );
+    for (const each of made) api.questions.set(each.id, each);
+    const { user } = await editing(api);
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("menuitem", { name: "Saved question" }));
+    const picker = await screen.findByRole("dialog", { name: "Add a question" });
+    await user.click(await within(picker).findByRole("option", { name: /Revenue/ }));
+    await user.click(await within(picker).findByRole("option", { name: /Refunds/ }));
+    // Someone put Revenue in the trash since the list was read.
+    api.questions.delete(made[0]?.id ?? "");
+    await user.click(within(picker).getByRole("button", { name: "Add 2" }));
+
+    expect(await screen.findByRole("region", { name: "Refunds" })).toBeDefined();
+    expect(await screen.findByText("Novi could not add Revenue")).toBeDefined();
+    expect(screen.queryByRole("region", { name: "Revenue" })).toBeNull();
   });
 
   it("offers the questions a person may see before they have opened or typed anything", async () => {
@@ -476,6 +562,9 @@ describe("placing a question on a dashboard that has filters", () => {
     const picker = await screen.findByRole("dialog");
     await user.type(within(picker).getByRole("combobox", { name: "Search questions" }), name);
     await user.click(await within(picker).findByRole("option", { name: new RegExp(name) }));
+    // Adding takes several, and adds them on Add; replacing takes the one clicked.
+    const add = within(picker).queryByRole("button", { name: "Add 1" });
+    if (add) await user.click(add);
   }
 
   it("wires a question added to the filters at once, and Undo takes back the card and its wires", async () => {

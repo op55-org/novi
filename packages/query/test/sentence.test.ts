@@ -209,4 +209,48 @@ describe("the sentence of the rest of the builder", () => {
       ),
     ).toBe("Sum of Total from Orders by Created at: Month , then Average of Sum of Total");
   });
+
+  it("says a range of whole days, months, or years in the report's zone as those, and any other as its times", () => {
+    const filtered = (from: string | null, to: string | null) =>
+      ordersQuery({
+        filters: [
+          call("time-range", [
+            col("created_at"),
+            lit(from, from?.includes("T") ? "datetime" : "date"),
+            lit(to, to?.includes("T") ? "datetime" : "date"),
+          ]),
+        ],
+      });
+    const said = (from: string | null, to: string | null, timeZone?: string) =>
+      sentence(filtered(from, to), metadata, { timeZone }).find((part) => part.kind === "filter")
+        ?.text;
+    // A month drilled into in UTC, and in New York, where its days start at 05:00 or 04:00 UTC.
+    expect(said("2026-01-01T00:00:00.000Z", "2026-02-01T00:00:00.000Z")).toBe(
+      "Created at is in January 2026",
+    );
+    expect(said("2026-01-01T05:00:00.000Z", "2026-02-01T05:00:00.000Z", "America/New_York")).toBe(
+      "Created at is in January 2026",
+    );
+    expect(said("2026-03-01T05:00:00.000Z", "2026-04-01T04:00:00.000Z", "America/New_York")).toBe(
+      "Created at is in March 2026",
+    );
+    // The same instants in UTC are not whole days there: their times are said.
+    expect(said("2026-01-01T05:00:00.000Z", "2026-02-01T05:00:00.000Z")).toBe(
+      "Created at is from January 1, 2026 at 05:00 up to February 1, 2026 at 05:00",
+    );
+    expect(said("2026-01-01", "2026-04-01")).toBe(
+      "Created at is from January 2026 through March 2026",
+    );
+    expect(said("2026-01-01", "2027-01-01")).toBe("Created at is in 2026");
+    expect(said("2025-01-01", "2027-01-01")).toBe("Created at is from 2025 through 2026");
+    expect(said("2026-03-05", "2026-03-06")).toBe("Created at is on March 5, 2026");
+    expect(said("2026-03-05", "2026-03-12")).toBe(
+      "Created at is from March 5, 2026 through March 11, 2026",
+    );
+    expect(said("2026-03-05", null)).toBe("Created at is on or after March 5, 2026");
+    expect(said(null, "2026-03-05")).toBe("Created at is before March 5, 2026");
+    expect(said("2026-03-05T09:30:00.000Z", "2026-03-05T17:00:00.000Z")).toBe(
+      "Created at is from March 5, 2026 at 09:30 up to March 5, 2026 at 17:00",
+    );
+  });
 });

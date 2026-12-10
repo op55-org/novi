@@ -114,18 +114,20 @@ function ChoosePassword({
 
   const complete = useMutation({
     mutationFn: () => call(authRoutes.completeLink, { body: { token, password } }),
-    // The page starts clean at home, in place of the used link and its token.
+    // The page starts clean at home, in place of the used link and its token. A new password
+    // is said, with what it did elsewhere; an accepted invitation is the home page itself.
     onSuccess: (me) =>
-      session.signedIn(me, "/", {
-        tone: "success",
-        title:
-          kind === "invitation"
-            ? t("Welcome to Novi, {name}", { name: me.user.name })
-            : t("Password changed"),
-        ...(kind === "invitation"
-          ? {}
-          : { description: t("You were signed out everywhere else.") }),
-      }),
+      session.signedIn(
+        me,
+        "/",
+        kind === "invitation"
+          ? undefined
+          : {
+              tone: "success",
+              title: t("Password changed"),
+              description: t("You were signed out everywhere else."),
+            },
+      ),
   });
 
   const server =

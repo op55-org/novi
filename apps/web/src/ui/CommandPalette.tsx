@@ -4,14 +4,14 @@ import "./Dialog.css";
 import "./CommandPalette.css";
 import { Search } from "lucide-react";
 import { Dialog as Primitive } from "radix-ui";
-import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { t } from "../i18n/index.ts";
 import { useFloatingContainer } from "./floating.tsx";
 import { Kbd } from "./Kbd.tsx";
 import { matches, useListNavigation } from "./listbox.ts";
 import { useReturnFocus } from "./returnFocus.ts";
 import { Spinner } from "./Spinner.tsx";
-import { errorMessage } from "./States.tsx";
+import { errorMessage, ListFailure } from "./States.tsx";
 
 export interface Command {
   /** Unique among the palette's commands and results. */
@@ -85,6 +85,9 @@ export function CommandPalette({
   const listId = useId();
   const [text, setText] = useState("");
   const [found, setFound] = useState<SearchState>({ status: "idle" });
+  // Raised by Retry: the same words searched again.
+  const [attempt, setAttempt] = useState(0);
+  const field = useRef<HTMLInputElement>(null);
   const returnFocus = useReturnFocus(open);
 
   useEffect(() => {
@@ -116,7 +119,7 @@ export function CommandPalette({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [text, search, open]);
+  }, [text, search, open, attempt]);
 
   const shown = useMemo(() => {
     const query = text.trim();
@@ -162,6 +165,7 @@ export function CommandPalette({
           <div className="ui-palette__search">
             {found.status === "searching" ? <Spinner size={18} /> : <Search aria-hidden />}
             <input
+              ref={field}
               role="combobox"
               aria-label={t("Search and commands")}
               aria-expanded="true"
@@ -224,9 +228,8 @@ export function CommandPalette({
               </div>
             ))}
             <div role="status" aria-live="polite">
-              {found.status === "failed" ? (
-                <p className="ui-palette__status">{errorMessage(found.error)}</p>
-              ) : (found.status === "done" || found.status === "idle") &&
+              {found.status === "failed" ? null : (found.status === "done" ||
+                  found.status === "idle") &&
                 text.trim() !== "" &&
                 shown.length === 0 ? (
                 <p className="ui-palette__status">
@@ -237,6 +240,18 @@ export function CommandPalette({
               ) : null}
             </div>
           </div>
+          {found.status === "failed" ? (
+            <ListFailure
+              className="ui-palette__status"
+              onRetry={() => {
+                setAttempt((count) => count + 1);
+                // Retry goes as the search does; the keyboard stays in the field.
+                field.current?.focus();
+              }}
+            >
+              {errorMessage(found.error)}
+            </ListFailure>
+          ) : null}
           <div className="ui-palette__footer" aria-hidden>
             <span>
               <Kbd>↑</Kbd>

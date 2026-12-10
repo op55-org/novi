@@ -13,7 +13,7 @@ import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useState } from "react";
 import { apiKey, call } from "../../api/index.ts";
-import { type Conflict, SavingDialog, useSubmit } from "../../app/saving.tsx";
+import { type Conflict, SavingDialog, shortValues, useSubmit } from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
 import {
   Button,
@@ -28,6 +28,7 @@ import {
 } from "../../ui/index.ts";
 import { CollectionPicker } from "./CollectionPicker.tsx";
 import { collectionParam } from "./items.tsx";
+import { ThereLines, useMovePreview } from "./preview.tsx";
 
 /** Marks everything that lists content as stale, after something was made, moved, renamed, or trashed. */
 export function invalidateContent(queryClient: QueryClient): Promise<void> {
@@ -341,8 +342,17 @@ export function RenameCollectionDialog({
           ? {
               title: t("Someone else changed this collection"),
               changed: [
-                ...(theirs.name !== base.name ? [t("Name")] : []),
-                ...((theirs.description ?? "") !== base.description ? [t("Description")] : []),
+                ...(theirs.name !== base.name
+                  ? [{ label: t("Name"), values: shortValues(name, theirs.name) }]
+                  : []),
+                ...((theirs.description ?? "") !== base.description
+                  ? [
+                      {
+                        label: t("Description"),
+                        values: shortValues(description, theirs.description),
+                      },
+                    ]
+                  : []),
               ],
               onClose: () => setTheirs(null),
               onTakeTheirs: () => {
@@ -462,6 +472,9 @@ export function MoveDialog({
 
   // Where it is now is no choice, but it opens: what it holds may be.
   const here = item.collectionId;
+  // The server's account of the move chosen: why it may not be made, and whose items it is taken from.
+  const account = useMovePreview(item.type, item.id, target, open).data;
+  const refused = account?.allowed === false;
 
   return (
     <SavingDialog
@@ -513,12 +526,18 @@ export function MoveDialog({
             noneText={t("No other collection you can add to.")}
           />
         </Field>
+        {account && target !== null ? <ThereLines kind={item.type} account={account} /> : null}
         <DialogError error={move.error ? withWhoCanChange(move.error) : null} />
         <DialogFooter>
           <Button disabled={move.busy} onClick={close}>
             {t("Cancel")}
           </Button>
-          <Button type="submit" variant="primary" loading={move.busy} disabled={target === null}>
+          <Button
+            type="submit"
+            variant="primary"
+            loading={move.busy}
+            disabled={target === null || refused}
+          >
             {t("Move")}
           </Button>
         </DialogFooter>

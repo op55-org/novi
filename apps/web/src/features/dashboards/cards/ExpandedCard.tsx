@@ -47,7 +47,7 @@ export interface ExpandedCardProps {
  * or as a table, with its download, its picture, and the drills a click
  * on it offers, all from the same reading and answer as the card
  * (`cardAnswer`). Closed
- * by Escape, its close button, or Back; "Open the question" goes to the
+ * by Escape, its close button, or Back; "Open saved question" goes to the
  * saved question as saved.
  */
 export function ExpandedCard({
@@ -144,7 +144,7 @@ export function ExpandedCard({
               })
             }
           >
-            {t("Open the question")}
+            {t("Open saved question")}
           </Button>
           {running && state.startedAt !== null ? (
             <RunStatus startedAt={state.startedAt} phase={state.phase} />

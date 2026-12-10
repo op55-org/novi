@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { contentLevelSchema } from "../access.ts";
 import { idSchema } from "../ids.ts";
 import { defineRoute } from "../route.ts";
 import {
@@ -138,6 +139,18 @@ export const groupMemberSchema = z.strictObject({
 });
 export type GroupMember = z.infer<typeof groupMemberSchema>;
 
+/**
+ * What an invitation gives on the shared root collection: the level a
+ * person invited has there before an administrator adds them to a group
+ * (Everyone's), with the collection's name. A new installation lets
+ * everyone edit it; `none` where an administrator has taken that away.
+ */
+export const invitationAccessSchema = z.strictObject({
+  collection: z.strictObject({ id: idSchema, name: z.string() }),
+  level: contentLevelSchema,
+});
+export type InvitationAccess = z.infer<typeof invitationAccessSchema>;
+
 const memberParams = z.strictObject({ id: idSchema, userId: idSchema });
 const identityParams = z.strictObject({ id: idSchema, providerId: idSchema });
 
@@ -218,6 +231,14 @@ export const userRoutes = {
     response: userDetailSchema,
     summary:
       "Changes what is given of a person (email, name, attributes, groups an administrator chose, whether they are active) at once, leaving the rest. Refused with `conflict` when someone changed them since `revision`. The last administrator cannot be deactivated or leave Administrators.",
+  }),
+  invitationAccess: defineRoute({
+    method: "GET",
+    path: "/api/v1/invitations/access",
+    access: "admin",
+    response: invitationAccessSchema,
+    summary:
+      "What a person invited may do in the shared root collection before they are in any group: Everyone's level there, as their own access will decide it.",
   }),
   invite: defineRoute({
     method: "POST",

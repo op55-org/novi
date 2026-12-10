@@ -1,4 +1,4 @@
-import { ADMIN_GROUP_ID } from "@novi/core";
+import { ADMIN_GROUP_ID, EVERYONE_GROUP_ID, ROOT_COLLECTION_ID } from "@novi/core";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -57,6 +57,59 @@ describe("people", () => {
     expect(await screen.findByRole("link", { name: "Dario Ilić" })).toBeTruthy();
     expect(within(rowOf("Dario Ilić")).getByText("Invited")).toBeTruthy();
     expect(screen.queryByDisplayValue(/invitation#token/)).toBeNull();
+  });
+
+  it("says what anyone invited may do in the shared collection, as the server says it, with the way to change it", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    const everyone = (level: "edit" | "view" | "none") => {
+      api.content.grants = [
+        { groupId: EVERYONE_GROUP_ID, collectionId: ROOT_COLLECTION_ID, level },
+      ];
+    };
+    const openInvite = async () => {
+      await user.click(await screen.findByRole("button", { name: "Invite someone" }));
+      return await screen.findByRole("dialog", { name: "Invite someone" });
+    };
+    const close = async (dialog: HTMLElement) => {
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    };
+
+    everyone("edit");
+    openApp("/admin/people", api);
+    let dialog = await openInvite();
+    expect(
+      await within(dialog).findByText(
+        "They will be able to open and change what is in Our analytics.",
+      ),
+    ).toBeTruthy();
+    const change = within(dialog).getByRole("link", {
+      name: "Change what everyone may do in Our analytics",
+    });
+    expect(change.getAttribute("href")).toBe("/admin/permissions/collections");
+    await close(dialog);
+
+    // Changed since: the dialog asks again on opening, and says what is true now.
+    everyone("view");
+    dialog = await openInvite();
+    expect(
+      await within(dialog).findByText("They will be able to open what is in Our analytics."),
+    ).toBeTruthy();
+    expect(within(dialog).queryByText(/open and change/)).toBeNull();
+    await close(dialog);
+
+    // Nothing there for everyone: no line at all.
+    everyone("none");
+    const asked = api.callsTo("GET", /^\/api\/v1\/invitations\/access$/).length;
+    dialog = await openInvite();
+    await waitFor(() =>
+      expect(api.callsTo("GET", /^\/api\/v1\/invitations\/access$/).length).toBe(asked + 1),
+    );
+    // Its answer has had time to arrive, and says nothing.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(within(dialog).queryByText(/They will be able/)).toBeNull();
+    expect(within(dialog).queryByRole("link", { name: /Change what everyone/ })).toBeNull();
   });
 
   it("says an email already in use beside the email", async () => {

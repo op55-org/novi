@@ -71,7 +71,7 @@ import {
 } from "../../ui/index.ts";
 import { isShared, reaches } from "../collections/audience.ts";
 import { invalidateContent } from "../collections/dialogs.tsx";
-import { type LeftBehind, ShareDialog } from "../collections/ShareDialog.tsx";
+import { type MovedAlong, ShareDialog } from "../collections/ShareDialog.tsx";
 import { DrillMenu } from "../drills/index.ts";
 import { fieldValuesSource, useReportZone, type ValuesSource } from "../filters/index.ts";
 import { draftAddress, draftOf as questionDraft } from "../questions/draft.ts";
@@ -120,11 +120,13 @@ import {
   currentValue,
   kindName,
   needsValue,
+  pageValue,
   readValues,
   resetValues,
   slugFor,
   uniqueName,
   valuesFor,
+  withPageValue,
   writeValue,
 } from "./filters.ts";
 import type { EditGridItem } from "./grid/EditGrid.tsx";
@@ -322,11 +324,15 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   }, [navigate, draft.parameters]);
 
   // -- Tabs --
-  const tabId = currentTab(draft.tabs, typeof search.tab === "string" ? search.tab : undefined);
+  const shownTab = pageValue(search, "tab", draft.parameters);
+  const tabId = currentTab(draft.tabs, typeof shownTab === "string" ? shownTab : undefined);
   const selectTab = useCallback(
     (id: string) =>
-      void navigate({ to: ".", search: (previous: DashboardSearch) => ({ ...previous, tab: id }) }),
-    [navigate],
+      void navigate({
+        to: ".",
+        search: (previous: DashboardSearch) => withPageValue(previous, "tab", id, draft.parameters),
+      }),
+    [navigate, draft.parameters],
   );
 
   // -- Running --
@@ -428,10 +434,15 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   }, [planKey, cardIds]);
 
   // -- Refresh, auto-refresh, full screen --
-  const refreshMinutes = REFRESH_MINUTES.find((minutes) => minutes === Number(search.refresh)) ?? 0;
+  const refreshMinutes =
+    REFRESH_MINUTES.find(
+      (minutes) => minutes === Number(pageValue(search, "refresh", draft.parameters)),
+    ) ?? 0;
   useAutoRefresh(runner, refreshMinutes);
   const root = useRef<HTMLDivElement>(null);
   const fullScreen = useFullScreen(root);
+  const [header, setHeader] = useState<HTMLElement | null>(null);
+  useBarHeight(editing ? header : null, root);
 
   // -- What each card's question offers (wiring, clicks, drills) --
   const questionIds = useMemo(
@@ -616,6 +627,36 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     await place(added, shownOf(added.question), replacing === undefined ? {} : { replacing });
   };
 
+  /**
+   * Places saved questions on new cards in the order given, as one step of
+   * undo. They are read with their metadata all at once; one that cannot be
+   * read is said by name and left out, and the rest are placed.
+   */
+  const addQuestions = async (items: readonly Pick<Item, "id" | "name">[]) => {
+    const read = await Promise.allSettled(
+      items.map((item) => fetchCardQuestion(queryClient, item.id)),
+    );
+    const merge = `add-${newId()}`;
+    let first: string | undefined;
+    for (const [index, result] of read.entries()) {
+      if (result.status === "rejected") {
+        toast({
+          title: t("Novi could not add {name}", { name: items[index]?.name ?? "" }),
+          description: messageOf(result.reason),
+          tone: "error",
+        });
+        continue;
+      }
+      const id = await place(result.value, shownOf(result.value.question), {
+        merge,
+        focus: false,
+      });
+      first ??= id;
+    }
+    // The first of them takes the focus: the rest follow it in reading order.
+    if (first !== undefined) setFocusCard(first);
+  };
+
   /** A saved question as a card shows it. The dashboard's own may be changed by its editors. */
   const shownOf = (question: Question): ShownQuestion => ({
     available: true,
@@ -654,13 +695,15 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   /**
    * Places a question on a new card, or on a card in place of its question,
    * wired to the filters as the cards already wired to them are. `owned` is
-   * a question the dashboard makes with the card.
+   * a question the dashboard makes with the card; cards placed with one
+   * `merge` are one step of undo. The card takes the focus unless `focus`
+   * is false. Says the card's id.
    */
   const place = async (
     added: CardQuestion & { failed?: unknown },
     shownQuestion: ShownQuestion,
-    options: { replacing?: string; owned?: OwnedQuestion },
-  ) => {
+    options: { replacing?: string; owned?: OwnedQuestion; merge?: string; focus?: boolean },
+  ): Promise<string> => {
     const { question } = added;
     const replacing = options.replacing;
     // The dashboard as it is now: the person may have gone on editing while the question came.
@@ -695,7 +738,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         wiring,
       });
       setFocusCard(replacing);
-      return;
+      return replacing;
     }
     const id = newId();
     const probe: DraftCard = {
@@ -725,8 +768,10 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       size: DEFAULT_SIZES[cardShape(registry, probe)],
       // A phone adds it last, where a phone shows what was added.
       ...(phone ? { at: "end" as const } : {}),
+      ...(options.merge === undefined ? {} : { merge: options.merge }),
     });
-    setFocusCard(id);
+    if (options.focus !== false) setFocusCard(id);
+    return id;
   };
 
   /**
@@ -865,7 +910,8 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   };
 
   // Back from building a question for this dashboard: it is placed, or its cards changed.
-  const added = typeof search.add === "string" ? search.add : null;
+  const adding = pageValue(search, "add", draft.parameters);
+  const added = typeof adding === "string" ? adding : null;
   const taken = useRef<string | null>(null);
   useEffect(() => {
     if (!added || taken.current === added) return;
@@ -873,10 +919,8 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     if (!editing) setEditing(true);
     void navigate({
       to: ".",
-      search: (previous: DashboardSearch) => {
-        const { add: _add, ...rest } = previous;
-        return rest;
-      },
+      search: (previous: DashboardSearch) =>
+        withPageValue(previous, "add", undefined, draft.parameters),
       replace: true,
     });
     const returned = takeReturnedQuestion(keep, dashboard.id, added);
@@ -1144,7 +1188,8 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
 
   // -- A card's answer at the window's size, named in the address so Back closes it --
   const router = useRouter();
-  const expandedId = typeof search.expand === "string" ? search.expand : null;
+  const expanding = pageValue(search, "expand", draft.parameters);
+  const expandedId = typeof expanding === "string" ? expanding : null;
   // The card this page opened, which Back leaves; one opened from an address is closed in place.
   const expandedHere = useRef<string | null>(null);
   useEffect(() => {
@@ -1154,7 +1199,8 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     expandedHere.current = cardId;
     void navigate({
       to: ".",
-      search: (previous: DashboardSearch) => ({ ...previous, expand: cardId }),
+      search: (previous: DashboardSearch) =>
+        withPageValue(previous, "expand", cardId, draft.parameters),
     });
   };
   const closeExpanded = () => {
@@ -1165,10 +1211,8 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     }
     void navigate({
       to: ".",
-      search: (previous: DashboardSearch) => {
-        const { expand: _expand, ...rest } = previous;
-        return rest;
-      },
+      search: (previous: DashboardSearch) =>
+        withPageValue(previous, "expand", undefined, draft.parameters),
       replace: true,
     });
   };
@@ -1178,6 +1222,18 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         (each): each is QuestionCardData =>
           each.id === expandedId && each.kind === "question" && each.question.available,
       );
+  // A card that cannot be expanded (gone, its question out of the person's sight, or the page being
+  // edited) closes, and takes its key out of the address.
+  useEffect(() => {
+    if (expandedId === null || expanded !== undefined) return;
+    expandedHere.current = null;
+    void navigate({
+      to: ".",
+      search: (previous: DashboardSearch) =>
+        withPageValue(previous, "expand", undefined, draft.parameters),
+      replace: true,
+    });
+  }, [expandedId, expanded === undefined]);
   // What floats over the expanded answer (the menu a click on it opens) goes inside it.
   const [expandedBox, setExpandedBox] = useState<HTMLElement | null>(null);
 
@@ -1268,18 +1324,13 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   const [sharing, setSharing] = useState(false);
   /** The questions on it, as saved, that people who can open what `readers` can open could not. */
   const leftBehind = useCallback(
-    (readers: Dashboard["audience"]): LeftBehind[] => {
-      const behind = new Map<string, LeftBehind>();
+    (readers: Dashboard["audience"]): { id: string; name: string }[] => {
+      const behind = new Map<string, { id: string; name: string }>();
       for (const card of dashboard.cards) {
         if (card.kind !== "question" || !card.question.available) continue;
         const question = card.question;
         if (question.ownedByDashboard || reaches(question.audience, readers)) continue;
-        behind.set(card.questionId, {
-          id: card.questionId,
-          name: question.name,
-          revision: question.revision,
-          canMove: question.canEdit,
-        });
+        behind.set(card.questionId, { id: card.questionId, name: question.name });
       }
       return [...behind.values()];
     },
@@ -1289,7 +1340,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
    * Moves the dashboard and the questions given with it, in one request: all of it or nothing.
    * Where it is already, only the questions move.
    */
-  const shareTo = async (to: string, along: readonly LeftBehind[]) => {
+  const shareTo = async (to: string, along: readonly MovedAlong[]) => {
     await call(dashboardRoutes.move, {
       params: { id: dashboard.id },
       body: {
@@ -1448,10 +1499,13 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
             onValueChange: (next) =>
               void navigate({
                 to: ".",
-                search: (previous: DashboardSearch) => {
-                  const { refresh: _refresh, ...rest } = previous;
-                  return next === "0" ? rest : { ...rest, refresh: Number(next) };
-                },
+                search: (previous: DashboardSearch) =>
+                  withPageValue(
+                    previous,
+                    "refresh",
+                    next === "0" ? undefined : Number(next),
+                    draft.parameters,
+                  ),
                 replace: true,
               }),
             options: REFRESH_MINUTES.map((minutes) => ({
@@ -1586,7 +1640,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
               data-editing={editing ? "" : undefined}
               data-full-screen={fullScreen.on ? "" : undefined}
             >
-              <header className="dash__header">
+              <header ref={setHeader} className="dash__header">
                 {editing ? (
                   <input
                     className="dash__name dash__name--field"
@@ -1700,11 +1754,21 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
               )?.questionId
             : undefined
         }
-        onChoose={(item) => {
-          const replacing = picker?.mode === "replace" ? picker.cardId : undefined;
-          setPicker(null);
-          void addQuestion(item, replacing);
-        }}
+        choice={
+          picker?.mode === "replace"
+            ? {
+                one: (item) => {
+                  setPicker(null);
+                  void addQuestion(item, picker.cardId);
+                },
+              }
+            : {
+                several: (items) => {
+                  setPicker(null);
+                  void addQuestions(items);
+                },
+              }
+        }
       />
       {linking ? (
         <LinkDialog
@@ -1773,11 +1837,11 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         open={sharing}
         onOpenChange={setSharing}
         kind="dashboard"
+        id={dashboard.id}
         name={dashboard.name}
         collectionId={dashboard.collectionId}
         path={`/dashboard/${dashboard.id}`}
         canMove={dashboard.actions.move}
-        leftBehind={leftBehind}
         move={shareTo}
       />
       <ConflictDialog
@@ -1941,4 +2005,24 @@ function useCardRun(runner: DashboardRunner, cardId: string | null): CardRunStat
   return useSyncExternalStore(subscribe, () =>
     cardId === null ? null : runner.snapshot(cardId).run,
   );
+}
+
+/**
+ * Keeps the height of a bar that stays in view (`bar`, while there is one)
+ * in `--dash-bar-height` on `root`, so what is focused or scrolled to below
+ * it comes to rest below it, not under it.
+ */
+function useBarHeight(bar: HTMLElement | null, root: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const holder = root.current;
+    if (!bar || !holder) return;
+    const measure = () => holder.style.setProperty("--dash-bar-height", `${bar.offsetHeight}px`);
+    measure();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(bar);
+    return () => {
+      observer?.disconnect();
+      holder.style.removeProperty("--dash-bar-height");
+    };
+  }, [bar, root]);
 }
