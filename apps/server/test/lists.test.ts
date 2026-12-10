@@ -16,7 +16,7 @@ import {
   trashRoutes,
   userRoutes,
 } from "@novi/core";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { questions } from "../src/db/schema.ts";
 import type { TestClient } from "./support/server.ts";
@@ -178,6 +178,27 @@ describe("lists read a part at a time", () => {
       world.admin.ok(trashRoutes.list, { query: { limit: 2, ...(cursor ? { cursor } : {}) } }),
     );
     expect(parts.items.map((item) => item.id)).toEqual([...seen].reverse());
+  });
+
+  it("answers an empty trash at once, however much others put there", async () => {
+    // 20,000 questions put in the trash in Shared, which the viewer may see and not restore.
+    const names = Array.from({ length: 20_000 }, (_, index) => `Old report ${index + 1}`);
+    await world.server.services.db.execute(sql`
+      insert into questions (id, collection_id, name, sort_key, datasource_id, query_type, query,
+        named_tables, built_on, visualization, result_columns, revision, created_at, updated_at,
+        archived_at)
+      select gen_random_uuid(), q.collection_id, n.name, n.key, q.datasource_id, q.query_type,
+        q.query, q.named_tables, q.built_on, q.visualization, q.result_columns, 1, now(), now(),
+        now() - (n.ordinality || ' seconds')::interval
+      from questions q, unnest(${sql.param(names)}::text[],
+        ${sql.param(names.map((name) => nameSortKey(name)))}::text[]) with ordinality as n(name, key, ordinality)
+      where q.id = ${world.ids.ordersQuestion}::uuid`);
+    const viewers = await world.viewer.ok(trashRoutes.list, {});
+    expect(viewers).toEqual({ items: [], nextCursor: null });
+    // Someone who may restore them reads them a part at a time.
+    const analysts = await world.analyst.ok(trashRoutes.list, { query: { limit: 50 } });
+    expect(analysts.items).toHaveLength(50);
+    expect(analysts.nextCursor).not.toBeNull();
   });
 
   it("refuses a cursor that is not one it gave", async () => {
