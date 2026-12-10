@@ -296,6 +296,12 @@ export interface TimeOps {
    * undefined where the comparison is written otherwise.
    */
   storedEqual(value: Compiled, constant: Compiled): ListChoice | "none" | undefined;
+  /**
+   * The value moved by whole days or months on the report zone's clock, as
+   * an instant, where the dialect does it in one call
+   * (`TimeDialect.moveInstant`); undefined where it does not.
+   */
+  moveInstant(value: Compiled, amount: Sql, unit: "day" | "month"): Sql | undefined;
 }
 
 /** Parts of a wall-clock time a dialect can extract, as whole numbers. */
@@ -404,6 +410,16 @@ export interface TimeDialect {
    * last). Missing when `amount` is missing.
    */
   addLocal(local: Sql, amount: Sql, unit: "day" | "month"): Sql;
+  /**
+   * An instant moved by whole days or months on `zone`'s clock, the
+   * reading it lands on read as `fromLocal` reads it, in one call where the
+   * engine has one: `fromLocal(addLocal(toLocal(instant)))` is three, and
+   * where each is a function Novi gives the engine, most of a move's cost.
+   * Undefined to have the three composed. Missing when `amount` is missing.
+   */
+  moveInstant?:
+    | ((instant: Sql, amount: Sql, unit: "day" | "month", zone: string) => Sql | undefined)
+    | undefined;
   /** An instant moved by whole minutes. Missing when `minutes` is missing. */
   addMinutes(instant: Sql, minutes: Sql): Sql;
   /** Seconds since 1970: of an instant, or of a wall-clock time read as if on UTC. */

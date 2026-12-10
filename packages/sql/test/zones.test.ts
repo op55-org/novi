@@ -356,6 +356,42 @@ describe("wall-clock readings in zones whose changes are not an hour (R2)", () =
     }
   });
 
+  it("move each reading on its own zone's clock as core moves the instant it stands for", async () => {
+    const moved = (amount: number, unit: TimeUnit) =>
+      call("time-add", [col("wall"), lit(amount)], { unit });
+    const custom = (exprs: Record<string, Expr>) => ({
+      ...byId,
+      fields: [col("id"), ...Object.keys(exprs).map((name) => ({ type: "custom" as const, name }))],
+      custom: Object.entries(exprs).map(([name, expr]) => ({ name, expr })),
+    });
+    for (const zone of ZONES) {
+      const instants = READINGS.map((wall) => parseTime(wall, zone) as number);
+      // Read by one function, the column is read as that function reads it;
+      // by several, as one instant they share.
+      const alone = await everywhere("walls", custom({ day: moved(1, "day") }), zone, zone);
+      const shared = await everywhere(
+        "walls",
+        custom({
+          day: moved(1, "day"),
+          month: moved(-1, "month"),
+          hour: call("time-part", [col("wall")], { part: "hour-of-day" }),
+        }),
+        zone,
+        zone,
+      );
+      expect({ zone, alone, shared }).toEqual({
+        zone,
+        alone: instants.map((at, index) => [index + 1, addUnits(at, 1, "day", zone)]),
+        shared: instants.map((at, index) => [
+          index + 1,
+          addUnits(at, 1, "day", zone),
+          addUnits(at, -1, "month", zone),
+          zonedParts(at, zone).hour,
+        ]),
+      });
+    }
+  });
+
   it("compare readings with instants the same on the stored column and on its value", async () => {
     for (const zone of ZONES) {
       const instants = READINGS.map((wall) => parseTime(wall, zone) as number);

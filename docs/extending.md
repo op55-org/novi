@@ -778,6 +778,11 @@ covers. What most often needs care:
   time moved several times grows the statement by a step a move, not a
   multiple. `packages/sql/test/zones.test.ts` holds both to core in zones
   whose changes are two hours, half an hour, and a day.
+- **A move in one call** (`moveInstant`): where the zone's conversions are
+  functions Novi gives the engine (SQLite's), give one function that moves
+  an instant by days or months on the zone's clock and reads the reading
+  it lands on by R2, so a move is one call and not three. Leave it out
+  where the engine converts natively.
 - **A conversion range** (`zoneRange`): where the engine converts with a
   zone only within a range of instants and reads a time outside it as
   missing, name the range, so a filter on a bucket or a day rewritten to a

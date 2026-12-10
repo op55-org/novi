@@ -13,7 +13,8 @@ import type { CallContext, Compiled, Dialect, TimeOps, TimeSettings } from "../d
 import { writerFor } from "../functions.ts";
 import { numberParam, param, raw } from "../sql.ts";
 import { affirmation } from "./functions.ts";
-import { timeOps } from "./time.ts";
+import { AS_INSTANT } from "./share.ts";
+import { asInstant, timeOps } from "./time.ts";
 
 /**
  * Compiling expressions: a resolved expression becomes SQL for a dialect,
@@ -243,7 +244,7 @@ export class ExprCompiler {
       expansionBuilder(this.statement.functions, call.path),
     );
     if (formula !== undefined) return this.compile(formula, use);
-    const writer = writerFor(call.fn, dialect);
+    const writer = call.fn === AS_INSTANT ? asInstant : writerFor(call.fn, dialect);
     let compiled: Compiled;
     if (writer) {
       const args = call.args.map((arg, index) => {

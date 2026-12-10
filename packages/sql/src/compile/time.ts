@@ -243,12 +243,15 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
             ? t.toLocal(firstMoment(value.sql), report)
             : shown(value.sql),
         );
-      case "source-local":
-        // A reading the zone skips becomes the reading it stands for, so even
-        // in the same zone a stored reading is read as an instant first.
-        return source === report && source === "UTC"
-          ? value.sql
-          : t.toLocal(t.fromLocal(value.sql, source), report);
+      case "source-local": {
+        // A reading the zone skips becomes the reading it stands for: in the
+        // same zone, the reading its instant shows, written the shorter way.
+        const through = t.toLocal(t.fromLocal(value.sql, source), report);
+        if (source !== report) return through;
+        if (report === "UTC") return value.sql;
+        const direct = shown(value.sql);
+        return direct.size <= through.size ? direct : through;
+      }
       case "date":
         return t.dateToLocal(value.sql);
     }
@@ -707,7 +710,10 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
     return storedPoint(value.stored, condition.at, value.databaseType);
   };
 
-  return { toInstant, toReportLocal, shown, compare, between, sortable, storedEqual };
+  const moveInstant = (value: Compiled, amount: Sql, unit: "day" | "month"): Sql | undefined =>
+    t.moveInstant?.(toInstant(value), amount, unit, report);
+
+  return { toInstant, toReportLocal, shown, compare, between, sortable, storedEqual, moveInstant };
 }
 
 /**
@@ -1025,7 +1031,12 @@ const timeDiff: FunctionWriter = (context) => {
  * minutes and hours are spans of the instant; days and longer move the
  * reading on the report zone's clock, which is then read as the instant it
  * stands for (R2), so a reading the move lands on that the zone skips is
- * never kept as a time. A date moved by days or longer stays a date.
+ * never kept as a time. Where the dialect shows a reading as the zone
+ * does in one step (`shownLocal`), the result is that reading; elsewhere
+ * a reading shown is the instant read back, and the result is the instant:
+ * a later move, an aggregate, or a comparison takes it as it is, and it is
+ * read on the report zone's clock once, where it is shown. A date moved by
+ * days or longer stays a date.
  */
 const timeAdd: FunctionWriter = (context) => {
   const [value, amount] = context.args as [Compiled, Compiled];
@@ -1044,16 +1055,33 @@ const timeAdd: FunctionWriter = (context) => {
   const scale = unit === "week" ? 7 : unit === "quarter" ? 3 : unit === "year" ? 12 : 1;
   const steps = scale === 1 ? count : sql`(${count} * ${raw(String(scale))})`;
   const step = unit === "day" || unit === "week" ? "day" : "month";
+  if (context.call.type !== "date") {
+    const inOneCall = context.time.moveInstant(value, steps, step);
+    if (inOneCall !== undefined) return { sql: inOneCall, type: "datetime", time: "instant" };
+  }
   const moved = t.addLocal(context.time.toReportLocal(value), steps, step);
   if (context.call.type === "date")
     return { sql: t.localToDate(moved), type: "date", time: "date" };
-  return {
-    sql: context.time.shown(moved),
-    type: "datetime",
-    time: "report-local",
-    reading: "shown",
-  };
+  // Where the engine shows a reading as the zone does in one step
+  // (`shownLocal`), the reading is kept: it takes fewer conversions, and
+  // repeats the moved reading fewer times, than reading it as an instant.
+  if (t.shownLocal !== undefined) {
+    return {
+      sql: context.time.shown(moved),
+      type: "datetime",
+      time: "report-local",
+      reading: "shown",
+    };
+  }
+  return { sql: context.time.toInstant(asReading(moved)), type: "datetime", time: "instant" };
 };
+
+/** A reading of the report zone's clock Novi computed, as a value. */
+const asReading = (local: Sql): Compiled => ({
+  sql: local,
+  type: "datetime",
+  time: "report-local",
+});
 
 /** A time in a half-open range: from (included) up to (not included). */
 const timeRange: FunctionWriter = (context) => {
@@ -1081,6 +1109,12 @@ const timeRelative: FunctionWriter = (context) =>
   context.unsupported(
     "Relative dates are turned into ranges before a query is compiled (resolveRelativeTimes).",
   );
+
+/** `AS_INSTANT` of `share.ts`: a stored time as the instant it stands for. */
+export const asInstant: FunctionWriter = (context) => {
+  const [value] = context.args as [Compiled];
+  return { sql: context.time.toInstant(value), type: "datetime", time: "instant" };
+};
 
 /** The time functions, written the same way for every dialect on its primitives. */
 export const TIME_WRITERS: Record<string, FunctionWriter> = {
