@@ -277,6 +277,22 @@ describe("an area's period alone between periods with no rows", () => {
     expect(dots.filter((dot) => Math.abs(dot.x - march) < 1 && dot.r >= 3)).toHaveLength(1);
   });
 
+  it("draws no dots on areas of several series unless asked: their edges show each value", async () => {
+    const shown = teams([
+      [1, "A", 10],
+      [1, "B", 20],
+      [2, "A", 30],
+      [2, "B", 40],
+      [3, "A", 10],
+      [3, "B", 20],
+    ]);
+    const automatic = await draw("area", shown);
+    expect(automatic.settings).toMatchObject({ stack: "stacked", markers: false });
+    expect(markers(render(automatic.drawing, shown))).toEqual([]);
+    const asked = await draw("area", shown, { markers: true });
+    expect(markers(render(asked.drawing, shown))).toHaveLength(6);
+  });
+
   it("draws no dots where they are turned off", async () => {
     const shown = result();
     const drawn = await draw("area", shown, { markers: false });

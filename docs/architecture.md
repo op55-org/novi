@@ -1797,8 +1797,10 @@ says how.
   legend. `test/small.test.ts` holds it for every visualization.
 - **A time axis names each bucket so it can be read alone** ("Jan 2026",
   not "2026" under a lone January): its ticks take the field's format.
-- **Lines, areas, and a combo's lines and areas** draw a dot at each value
-  ("Dots at each value") by default where a series has at most 24 values.
+- **Lines and a combo's lines and areas** draw a dot at each value ("Dots
+  at each value") by default where a series has at most 24 values; an area
+  only where it has one series, or series of one value each (an area of one
+  value is its dot). The edges of several areas show their values.
 - **Tables and field displays are made once per result**, outside the
   definitions: `toHercegTable(result)` and `fieldRules(columns, settings)`.
   Formats are Herceg's field displays, stored as they are, so one setting

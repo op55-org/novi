@@ -310,6 +310,10 @@ export function resolveCartesian(
     series === null
       ? stats.rowCount
       : stats.rowCount / Math.max(1, statsOf(stats, series).distinct);
+  // Dots at each value where they read: up to two dozen values a series; on
+  // an area only for one series, or series of one value each, which an area
+  // draws as its dot alone. The edges of several areas show their values.
+  const dots = rowsPerSeries <= 24 && (kind !== "area" || !several || rowsPerSeries <= 1);
   const bars = stats.rowCount * (series === null ? yDrawn.length : 1);
   const labelsDefault =
     (kind === "bar" || kind === "row") && !several && bars > 0 && bars <= 12 && stack === "none";
@@ -333,7 +337,7 @@ export function resolveCartesian(
     stack,
     missing: reader.choice("missing", ["gap", "zero", "connect"] as const, "gap"),
     curve: reader.choice("curve", ["linear", "monotone", "step"] as const, "linear"),
-    markers: reader.boolean("markers", rowsPerSeries <= 24),
+    markers: reader.boolean("markers", dots),
     labels,
     legend: reader.choice("legend", LEGEND_PLACES, several ? "top" : "none"),
     sort: reader.choice(
