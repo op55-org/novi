@@ -56,7 +56,9 @@ async function said(entry: NoticeCase): Promise<{
       instead: stale.map((entry) =>
         entry.reason === "gone"
           ? "{setting}: “{column}” is no longer in the results."
-          : "{setting}: {column} can no longer be used there.",
+          : entry.otherLabel !== undefined
+            ? "{setting} and {other} cannot both be {column}."
+            : "{setting}: {column} can no longer be used there.",
       ),
       drawing: [],
     };

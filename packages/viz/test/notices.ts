@@ -86,6 +86,24 @@ export const NOTICES: readonly NoticeCase[] = [
     settings: {},
   },
   {
+    source: "{count} rows have a {column} that no place has and are not shown.",
+    where: "beside",
+    type: "map",
+    result: () =>
+      fixtures.makeResult(
+        [
+          { name: "city", displayName: "City", baseType: "string" },
+          { name: "lat", displayName: "Lat", baseType: "float", semanticType: "latitude" },
+          { name: "lon", displayName: "Lon", baseType: "float", semanticType: "longitude" },
+        ],
+        [
+          ["Kotor", 42.425, 18.771],
+          ["Budva", 142.291, 18.84],
+        ],
+      ),
+    settings: {},
+  },
+  {
     source: "{count} rows have no {column} and are not shown.",
     where: "beside",
     type: "line",
@@ -552,6 +570,13 @@ export const NOTICES: readonly NoticeCase[] = [
     type: "bar",
     result: byTeam,
     settings: { y: ["team"] },
+  },
+  {
+    source: "{setting} and {other} cannot both be {column}.",
+    where: "instead",
+    type: "bar",
+    result: averages,
+    settings: { x: "team", series: "team" },
   },
   // Written in the drawing itself.
   {

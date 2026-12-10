@@ -147,7 +147,7 @@ export type {
   PerSeriesControl,
   SettingsPanel,
 } from "./panel.ts";
-export { accepts } from "./panel.ts";
+export { accepts, apartKeys, columnPickers, offeredColumns, storedColumns } from "./panel.ts";
 export {
   createVisualizationRegistry,
   type RankedVisualization,

@@ -146,28 +146,31 @@ export function resolveCartesian(
     x: VizColumn | undefined,
   ) => Record<string, SeriesSettings>,
 ): Resolved<CartesianSettings> {
-  const reader = new SettingsReader(columns, stored);
+  const reader = new SettingsReader(columns, stored, cartesianPanel(kind));
   const common = readCommon(reader);
-  const x = reader.column("x", xCandidate, () => axisGrouping(columns, stats, kind)?.name ?? null);
-  const measures = columns.filter((column) => yCandidate(column) && column.name !== x);
+  const x = reader.column(
+    "x",
+    xCandidate,
+    (free) => axisGrouping(columns.filter(free), stats, kind)?.name ?? null,
+  );
   const y = reader.columnList(
     "y",
-    (column) => yCandidate(column) && column.name !== x,
-    () => {
+    yCandidate,
+    (free) => {
+      const measures = columns.filter((column) => yCandidate(column) && free(column));
       const preferred = measures.filter(isMeasure);
       return (preferred.length > 0 ? preferred : measures).map((column) => column.name);
     },
     kind === "combo" ? 2 : 1,
   );
-  const seriesCandidate = (column: VizColumn) =>
-    isDimension(column) && column.name !== x && !isTemporal(column);
+  const seriesCandidate = (column: VizColumn) => isDimension(column) && !isTemporal(column);
   const series =
     kind === "combo"
       ? null
       : reader.column(
           "series",
           seriesCandidate,
-          () => {
+          (free) => {
             if (x === null) return null;
             // Bars of the values inside another grouping take its colors:
             // of one measure, since bars of several need their own colors.
@@ -187,7 +190,7 @@ export function resolveCartesian(
             // unsplit, a line zigzags through every row at each x and bars
             // overlap. Past the palette, colors repeat; the picker ranks such
             // charts low.
-            return columns.find(seriesCandidate)?.name ?? null;
+            return columns.find((column) => seriesCandidate(column) && free(column))?.name ?? null;
           },
           true,
         );
@@ -414,6 +417,7 @@ export function cartesianPanel(kind: CartesianKind): SettingsPanel {
       min: kind === "combo" ? 2 : 1,
       max: 12,
       owns: [kind === "row" ? "xTitle" : "yTitle"],
+      apartFrom: ["x"],
     },
   ];
   if (kind !== "combo") {
@@ -426,6 +430,7 @@ export function cartesianPanel(kind: CartesianKind): SettingsPanel {
       max: 1,
       // Its values are the series: what is set for each is set for them.
       owns: ["seriesSettings"],
+      apartFrom: ["x"],
     });
   }
   const display: PanelControl[] = [];

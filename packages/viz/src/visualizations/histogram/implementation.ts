@@ -3,7 +3,7 @@ import { type ChartConfig, type ChartMark, type ColumnInput, histogram, table } 
 import { axisTitle, baseOptions, requireColumn, valueAxisFormat } from "../../charts/common.ts";
 import { columnNamed, isBinned, isDimension, isNumber, type VizColumn } from "../../columns.ts";
 import type { ChartDrawing, StoredSettings, VisualizationImplementation } from "../../contracts.ts";
-import { IssueList, type Needed, rowsMeeting } from "../../issues.ts";
+import { IssueList, keptRows, type Needed, rowsMeeting } from "../../issues.ts";
 import {
   type CommonSettings,
   columnsSection,
@@ -18,7 +18,10 @@ import { paletteColor } from "../../theme.ts";
 export interface HistogramSettings extends CommonSettings {
   /** The number binned: a grouping already binned, or a column of rows. */
   x: string | null;
-  /** The count (or other measure) of each bin of a binned grouping; null counts rows. */
+  /**
+   * What a bin's height adds up: a measure of each row, or of each bin the
+   * query made (its count); null counts rows, where they are binned here.
+   */
   value: string | null;
   /** Bins, about this many, where the rows are binned here; null for automatic. */
   bins: number | null;
@@ -39,7 +42,7 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
             kind: "column",
             key: "x",
             label: "Values",
-            accepts: { families: ["number"] },
+            accepts: { families: ["number"], binnable: true },
             min: 1,
             max: 1,
             owns: ["xTitle"],
@@ -53,6 +56,7 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
             min: 0,
             max: 1,
             owns: ["yTitle"],
+            apartFrom: ["x"],
           },
           {
             kind: "number",
@@ -78,24 +82,25 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
   },
 
   resolve(columns, _stats, stored) {
-    const reader = new SettingsReader(columns, stored);
+    const reader = new SettingsReader(columns, stored, implementation.panel);
     const common = readCommon(reader);
-    const x = reader.column(
-      "x",
-      binnable,
-      () => (columns.find(isBinned) ?? columns.find(binnable))?.name ?? null,
-    );
+    const x = reader.column("x", binnable, (free) => {
+      const open = columns.filter(free);
+      return (open.find(isBinned) ?? open.find(binnable))?.name ?? null;
+    });
     const xColumn = columnNamed(columns, x);
     const binned = xColumn !== undefined && isBinned(xColumn);
-    const value = binned
-      ? reader.column(
-          "value",
-          (column) => isAdditiveMeasure(column) && column.name !== x,
-          () =>
-            columns.find((column) => isAdditiveMeasure(column) && column.name !== x)?.name ?? null,
-          true,
-        )
-      : null;
+    // A bin the query made is a row, whose height is a measure of it; rows
+    // binned here are counted unless a measure of each is chosen.
+    const value = reader.column(
+      "value",
+      isAdditiveMeasure,
+      (free) =>
+        binned
+          ? (columns.find((column) => isAdditiveMeasure(column) && free(column))?.name ?? null)
+          : null,
+      true,
+    );
     const bins = reader.number("bins", null);
     return {
       settings: {
@@ -124,8 +129,8 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
     // its height, which must be a number of zero or more.
     const issues = new IssueList(input);
     const needs: Needed[] = [{ column: x.name, need: "value" }];
-    if (x.binning !== undefined && value) needs.push({ column: value.name, need: "zero-or-more" });
-    rowsMeeting(input.table, needs, issues);
+    if (value) needs.push({ column: value.name, need: "zero-or-more" });
+    const kept = rowsMeeting(input.table, needs, issues);
     let data = input.table;
     let mark: ChartMark;
     if (x.binning !== undefined) {
@@ -166,9 +171,12 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
         fillOpacity: 0.9,
       });
     } else {
+      // Rows binned here, each adding its measure where one is chosen.
+      if (value) data = keptRows(input.table, kept, [x.name, value.name]);
       mark = histogram(data, {
         id: "histogram",
         x: x.name,
+        ...(value ? { weight: value.name } : {}),
         ...(settings.bins !== null ? { bins: settings.bins } : {}),
         fill: color,
         fillOpacity: 0.9,

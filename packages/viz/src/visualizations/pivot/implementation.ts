@@ -54,6 +54,7 @@ export const implementation: VisualizationImplementation<PivotSettings> = {
             accepts: { role: "dimension" },
             min: 1,
             max: 1,
+            apartFrom: ["rows"],
           },
           {
             kind: "column",
@@ -72,18 +73,14 @@ export const implementation: VisualizationImplementation<PivotSettings> = {
   },
 
   resolve(columns, stats, stored) {
-    const reader = new SettingsReader(columns, stored);
+    const reader = new SettingsReader(columns, stored, implementation.panel);
     const dimensions = columns.filter(isDimension);
     // More values down than across: the grouping with fewer values goes across.
     const byValues = [...dimensions].sort(
       (a, b) => statsOf(stats, b.name).distinct - statsOf(stats, a.name).distinct,
     );
-    const rows = reader.column("rows", isDimension, () => byValues[0]?.name ?? null);
-    const pivot = reader.column(
-      "pivot",
-      (column) => isDimension(column) && column.name !== rows,
-      () => byValues.find((column) => column.name !== rows)?.name ?? null,
-    );
+    const rows = reader.column("rows", isDimension, (free) => byValues.find(free)?.name ?? null);
+    const pivot = reader.column("pivot", isDimension, (free) => byValues.find(free)?.name ?? null);
     // Numbers first: other measures where the result has no number.
     const measures = reader.columnList("measures", isCellMeasure, () => {
       const numbers = columns.filter(isMeasure);

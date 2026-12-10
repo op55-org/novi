@@ -202,3 +202,28 @@ describe("what is set for a series", () => {
     expect(stored()).toEqual({ seriesSettings: { A: { title: "Team Alpha" } }, color: "team" });
   });
 });
+
+describe("pickers that may not share a column", () => {
+  useBoxes();
+
+  it("offers for Split by no column the X axis holds as chosen", async () => {
+    renderWithRegistry(<Page result={teamsAndRegions()} type="bar" start={{ x: "team" }} />);
+    const user = userEvent.setup();
+    const panel = within(screen.getByTestId("panel"));
+    await user.click(await panel.findByLabelText(/^Split by/));
+    expect(await screen.findByRole("option", { name: "Region" })).toBeDefined();
+    expect(screen.queryByRole("option", { name: "Team" })).toBeNull();
+  });
+
+  it("moves an X axis chosen automatically off the column chosen for Split by", async () => {
+    renderWithRegistry(<Page result={teamsAndRegions()} type="bar" />);
+    const user = userEvent.setup();
+    const panel = within(screen.getByTestId("panel"));
+    await waitFor(() => expect(panel.getByLabelText("X axis").textContent).toContain("Team"));
+    await user.click(await panel.findByLabelText(/^Split by/));
+    await user.click(await screen.findByRole("option", { name: "Team" }));
+    expect(stored()).toEqual({ series: "team" });
+    await waitFor(() => expect(panel.getByLabelText("X axis").textContent).toContain("Region"));
+    expect(panel.queryByRole("alert")).toBeNull();
+  });
+});

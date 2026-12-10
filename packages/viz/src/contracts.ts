@@ -124,7 +124,7 @@ export type StoredSettings = Readonly<Record<string, Json>>;
  * | Reason | The setting |
  * | --- | --- |
  * | `gone` | Named a column for a part of the drawing (an axis, the slices, a size) that the result no longer has. |
- * | `unfit` | Named a column the result has, but that cannot be used for that part. |
+ * | `unfit` | Named a column the result has, but that cannot be used for that part, or that a picker apart from it holds (`heldBy`). |
  * | `dropped` | Was one entry of a list that keeps the rest (a table's column order, a column's title or format) for a column the result no longer has. |
  * | `invalid` | Held a value of the wrong kind. |
  * | `unmet` | Asked for what the result cannot be drawn as (a stack of values that do not add up, a logarithmic axis over zero), and was drawn otherwise. The default. |
@@ -153,6 +153,11 @@ export interface SettingIssue {
   message: string;
   /** Values of the message's placeholders, other than `{column}`. */
   values?: MessageValues | undefined;
+  /**
+   * Where `unfit` because a picker apart from this one holds the column
+   * (`ColumnControl.apartFrom`): that picker's key.
+   */
+  heldBy?: string | undefined;
   /**
    * For a setting repeated per series or per column (`per-series`,
    * `per-column`): the series' key or the column's name, and the key of the
@@ -196,6 +201,7 @@ export interface BuildInput<S> {
  * | `infinite` | Have an infinite number there. |
  * | `negative` | Have a negative amount where only zero or more can be drawn (a slice, a rectangle of a treemap). |
  * | `not-positive` | Have zero or less where only more than zero can be drawn (a flow's width). |
+ * | `no-place` | Have a latitude or a longitude that no place has: beyond 90° or 180° either way. |
  * | `repeated` | Share their place with a later row, which is the one drawn (a radar's spoke, a heatmap's cell). |
  * | `cycle` | Flow back to where they came from (a Sankey diagram). |
  * | `outside-range` | Have an open or a close outside their low and high: a candle cannot be drawn of them. |
@@ -210,6 +216,7 @@ export type DrawingIssueReason =
   | "infinite"
   | "negative"
   | "not-positive"
+  | "no-place"
   | "repeated"
   | "cycle"
   | "outside-range"

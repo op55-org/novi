@@ -51,6 +51,7 @@ export const implementation: VisualizationImplementation<HeatmapSettings> = {
             min: 1,
             max: 1,
             owns: ["yTitle"],
+            apartFrom: ["x"],
           },
           {
             kind: "column",
@@ -75,7 +76,7 @@ export const implementation: VisualizationImplementation<HeatmapSettings> = {
   },
 
   resolve(columns, stats, stored) {
-    const reader = new SettingsReader(columns, stored);
+    const reader = new SettingsReader(columns, stored, implementation.panel);
     const common = readCommon(reader);
     const dimensions = columns.filter(isDimension);
     // Time across; otherwise the grouping with more values across, fewer down.
@@ -83,12 +84,8 @@ export const implementation: VisualizationImplementation<HeatmapSettings> = {
       if (isTemporal(a) !== isTemporal(b)) return isTemporal(a) ? -1 : 1;
       return statsOf(stats, b.name).distinct - statsOf(stats, a.name).distinct;
     });
-    const x = reader.column("x", isDimension, () => ranked[0]?.name ?? null);
-    const y = reader.column(
-      "y",
-      (column) => isDimension(column) && column.name !== x,
-      () => ranked.find((column) => column.name !== x)?.name ?? null,
-    );
+    const x = reader.column("x", isDimension, (free) => ranked.find(free)?.name ?? null);
+    const y = reader.column("y", isDimension, (free) => ranked.find(free)?.name ?? null);
     const color = reader.column("color", isMeasure, () => columns.find(isMeasure)?.name ?? null);
     return {
       settings: {

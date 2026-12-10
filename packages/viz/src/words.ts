@@ -39,6 +39,10 @@ export const VIZ_MESSAGES: Readonly<Record<string, { one: string; other: string 
     one: "{count} row has a {column} of zero or less and is not shown.",
     other: "{count} rows have a {column} of zero or less and are not shown.",
   },
+  "{count} rows have a {column} that no place has and are not shown.": {
+    one: "{count} row has a {column} that no place has and is not shown.",
+    other: "{count} rows have a {column} that no place has and are not shown.",
+  },
   "{count} rows have the same {place} as a later row; the later one is shown.": {
     one: "{count} row has the same {place} as a later row; the later one is shown.",
     other: "{count} rows have the same {place} as a later row; the later one is shown.",

@@ -68,6 +68,7 @@ export const implementation: VisualizationImplementation<SankeySettings> = {
             min: 1,
             max: 1,
             owns: ["seriesSettings"],
+            apartFrom: ["source"],
           },
           {
             kind: "column",
@@ -87,13 +88,17 @@ export const implementation: VisualizationImplementation<SankeySettings> = {
   },
 
   resolve(columns, _stats, stored) {
-    const reader = new SettingsReader(columns, stored);
+    const reader = new SettingsReader(columns, stored, implementation.panel);
     const names = columns.filter(isNameGrouping);
-    const source = reader.column("source", isNameGrouping, () => names[0]?.name ?? null);
+    const source = reader.column(
+      "source",
+      isNameGrouping,
+      (free) => names.find(free)?.name ?? null,
+    );
     const target = reader.column(
       "target",
-      (column) => isNameGrouping(column) && column.name !== source,
-      () => names.find((column) => column.name !== source)?.name ?? null,
+      isNameGrouping,
+      (free) => names.find(free)?.name ?? null,
     );
     const value = reader.column("value", isPartMeasure, () => defaultMeasure(columns));
     return {

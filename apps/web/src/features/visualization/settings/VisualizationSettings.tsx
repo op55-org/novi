@@ -120,6 +120,7 @@ export function VisualizationSettings({
 
   const context: PanelContext = {
     result,
+    panel: ready.panel,
     stored: settings,
     resolved: resolved.settings,
     series,

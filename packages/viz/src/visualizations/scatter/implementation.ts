@@ -101,6 +101,7 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
             accepts: { families: ["number"], exceptSemanticTypes: KEYS },
             min: 0,
             max: 1,
+            apartFrom: ["x", "y"],
           },
           {
             kind: "column",
@@ -137,24 +138,24 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
   },
 
   resolve(columns, stats, stored) {
-    const reader = new SettingsReader(columns, stored);
+    const reader = new SettingsReader(columns, stored, implementation.panel);
     const common = readCommon(reader);
     const numbers = columns.filter(numeric);
     const measures = numbers.filter(isMeasure);
     const pool = measures.length >= 2 ? measures : numbers;
-    const x = reader.column("x", numeric, () => pool[0]?.name ?? null);
+    const x = reader.column("x", numeric, (free) => pool.find(free)?.name ?? null);
     const y = reader.column(
       "y",
       numeric,
-      () => pool.find((column) => column.name !== x)?.name ?? null,
+      (free) => pool.find((column) => column.name !== x && free(column))?.name ?? null,
     );
     const size = reader.column(
       "size",
-      (column) => numeric(column) && column.name !== x && column.name !== y,
+      numeric,
       // Bubbles for a summary of three measures; rows are points.
-      () =>
+      (free) =>
         measures.length >= 3 && columns.some((column) => column.kind === "aggregation")
-          ? (measures.find((column) => column.name !== x && column.name !== y)?.name ?? null)
+          ? (measures.find(free)?.name ?? null)
           : null,
       true,
     );

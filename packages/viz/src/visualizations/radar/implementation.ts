@@ -74,6 +74,7 @@ export const implementation: VisualizationImplementation<RadarSettings> = {
             min: 0,
             max: 1,
             owns: ["seriesSettings"],
+            apartFrom: ["spokes"],
           },
         ],
       },
@@ -85,24 +86,23 @@ export const implementation: VisualizationImplementation<RadarSettings> = {
   },
 
   resolve(columns, stats, stored) {
-    const reader = new SettingsReader(columns, stored);
+    const reader = new SettingsReader(columns, stored, implementation.panel);
     const names = columns.filter(isNameGrouping);
     const fits = (column: VizColumn) => {
       const { distinct } = statsOf(stats, column.name);
       return distinct >= 3 && distinct <= MAX_SPOKES;
     };
-    const spokes = reader.column(
-      "spokes",
-      isNameGrouping,
-      () => (names.find(fits) ?? names[0])?.name ?? null,
-    );
+    const spokes = reader.column("spokes", isNameGrouping, (free) => {
+      const open = names.filter(free);
+      return (open.find(fits) ?? open[0])?.name ?? null;
+    });
     const value = reader.column("value", isMeasure, () => columns.find(isMeasure)?.name ?? null);
     const series = reader.column(
       "series",
-      (column) => isNameGrouping(column) && column.name !== spokes,
-      () =>
-        names.find((column) => column.name !== spokes && statsOf(stats, column.name).distinct <= 8)
-          ?.name ?? null,
+      isNameGrouping,
+      (free) =>
+        names.find((column) => free(column) && statsOf(stats, column.name).distinct <= 8)?.name ??
+        null,
       true,
     );
     return {
