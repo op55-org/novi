@@ -370,7 +370,7 @@ each was written from its documentation.
 | A filter on a bucket or a day, and a click on a bucket's bar, within two days of each end of the converted range, east and west of UTC, select exactly the rows whose bucket is shown, for instants and for wall-clock times | `zones.test.ts` (days near each end, and the generated property) |
 | The upper end of the range against the guard: the manual gives `CONVERT_TZ`'s end as 3001-01-18 23:59:59 UTC in one place and 3001-01-19 03:14:07.999999 in another. Which instants the server converts, and that `lastConvertible` (`dialects/mysql.ts`) names the last of them | `zones.test.ts` at that end; by hand with `CONVERT_TZ` either side of both |
 | An unsigned `TINYINT(1)` holding 0, 1, 2, 255, and missing: offered as true or false, one group of true, and a filter for true finds 1, 2, and 255 | Typed-column vectors (booleans stored as numbers), with the unsigned type added |
-| The cost of chains of moved times: one, two, five, and ten moves over a million rows, each layer a derived table that carries one column (`EXPLAIN FORMAT=JSON`), against the same moves in UTC; and of a `DATETIME` read in a named zone, which MariaDB takes 12 s to move once | `NOVI_COST_REPORT=… NOVI_COST_ONLY='moved' NOVI_COST_ENGINES=mysql pnpm --filter @novi/sql exec vitest run test/cost.test.ts`; the `DATETIME` by hand |
+| The cost of moved times: a `DATETIME` read in a named zone moved once and five times (budgeted), and chains of two, three, and ten moves of it and of a `TIMESTAMP`, over a million rows, the stored time read once in a derived table (`EXPLAIN FORMAT=JSON`), against the same moves with no zone | `NOVI_COST_REPORT=… NOVI_COST_ONLY='moved\|moves' NOVI_COST_ENGINES=mysql pnpm --filter @novi/sql exec vitest run test/cost.test.ts` |
 | Chains of five and ten moved times answer, and the `LIMIT` fence materializes each step (`EXPLAIN` shows a derived table) | `zones.test.ts`; the plan by hand |
 | Table names are read a page at a time, under `lower_case_table_names` 0, 1, and 2; a cancelled catalog read stops waiting for a connection | `packages/connectors/test/mariadb.test.ts`, MySQL's part |
 | The connection test's probes: `ICU_VERSION()`, `REGEXP_LIKE('a', 'A', 'c')`, and `CONVERT_TZ` in 2999 answer as recorded, and an 8.0.27 is refused as too old | `mysql-family.test.ts` (recorded answers) against the server's own |
@@ -555,8 +555,9 @@ a cluster shows:
   merges each select of parts computed once into the selects that read it,
   and how many moved times, guarded sums, products, and quotients of
   aggregates a question may chain before it runs out of memory, against the
-  limit the compiler refuses past (`MAX_MERGED_SIZE`: three moved times in
-  a zone, five sums, two products, three quotients on the stand-in);
+  limit the compiler refuses past (`MAX_MERGED_SIZE`: three moves of an
+  instant or two of a wall-clock time in a zone, five sums, two products,
+  three quotients on the stand-in);
 - cancelling over the protocol;
 - the type OIDs of Redshift's own types;
 - the catalog on a serverless workgroup;

@@ -22,51 +22,63 @@ import { type PlanShape, planShape } from "./plans.ts";
 /**
  * What the rules about values ordinary tables do not hold (an infinity, not
  * a number, a double past the range, a date that names no day) cost the
- * questions ordinary tables are asked, on a million rows of ordinary values
- * on every engine here.
+ * questions ordinary tables are asked, and what a time moved in a named
+ * zone costs, on a million rows of ordinary values on every engine here.
  *
  * Asserted, since it is the same on every run: the shape of each budgeted
  * question's plan, read from the engine's own plan (`plans.ts`): each table
  * read once, the aggregate states a person's statement keeps, and no check
  * for such values computed for each row (they run after aggregation, once
- * for each group); and the statement's text within `TEXT_BUDGET` times the
- * plain statement's.
+ * for each group); the statement's text within `TEXT_BUDGET` times the
+ * plain statement's (a question may name its own); and the statement of a
+ * wall-clock time moved in a zone growing by a step for each move.
  *
  * Measured and reported: the time of the compiled statement against the
  * plain statement a person would write, with the same bound parameters
  * (written with the dialect's own `param`), so the two differ only by the
- * checks. They run in `PAIRS` interleaved pairs, each first every other
- * pair, timed by this process's processor time where the engine runs in it
- * (SQLite, DuckDB, PGlite) and by the clock where it is a server
- * (ClickHouse, MariaDB); the ratio is the median of the pairs' ratios, and
- * its spread their quartiles. `BUDGET` is the ratio aimed at. A time fails
- * the suite only past `FAIL_AT`, far outside the noise measured here: with
- * a dozen other processes on the machine (load average 20 to 100), the
- * median ratio of a statement against itself (`NOVI_COST_REPORT` measures
- * it as `same statement`) stays within 0.9 to 1.1 by processor time and
- * 0.85 to 1.2 by the clock, with single pairs from 0.6 to 2.7.
+ * checks; for a moved time, against the same moves with no zone. They run
+ * in `PAIRS` interleaved pairs, each first every other pair, timed by this
+ * process's processor time where the engine runs in it (SQLite, DuckDB,
+ * PGlite) and by the clock where it is a server (ClickHouse, MariaDB); the
+ * ratio is the median of the pairs' ratios, and its spread their
+ * quartiles. Each question aims at a ratio, `BUDGET` unless it names its
+ * own (`MOVES`). A time fails the suite only past its aim times `NOISE`,
+ * far outside the noise measured here: with a dozen other processes on the
+ * machine (load average 20 to 100), the median ratio of a statement
+ * against itself (`NOVI_COST_REPORT` measures it as `same statement`)
+ * stays within 0.9 to 1.1 by processor time and 0.85 to 1.2 by the clock,
+ * with single pairs from 0.6 to 2.7.
  *
  * With `NOVI_COST_REPORT` naming a file, every measurement is written to it
  * as JSON and printed as a table, and other questions (`REPORTED`) are
  * timed for the record and held only to answering or being refused before
- * they run: a join on a double, a chain of ten operations, chains of moved
- * times in a zone. With `NOVI_COST_ONLY` naming a pattern, only the
- * questions whose name it matches are timed, and with `NOVI_COST_ENGINES`
- * (`mariadb,postgres`) only those engines.
+ * they run: a join on a double, a chain of ten operations, chains of moves
+ * of an instant and of a wall-clock time. With `NOVI_COST_ONLY` naming a
+ * pattern, only the questions whose name it matches are timed, and with
+ * `NOVI_COST_ENGINES` (`mariadb,postgres`) only those engines.
  */
 
 const ROWS = 1_000_000;
 /** The time a compiled statement aims at, as a multiple of the plain one's. */
 const BUDGET = 1.15;
-/** Past these multiples a time fails the suite: by processor time, and by the clock. */
-const FAIL_AT = { cpu: 1.5, wall: 2 };
+/**
+ * How far past its aim a time may be before it fails the suite, as a
+ * multiple of the aim: by processor time, and by the clock. For the ratio
+ * of 1.15, 1.5 and 2.
+ */
+const NOISE = { cpu: 1.3, wall: 1.75 };
 /** The most a compiled statement's text may be, as a multiple of the plain one's. */
 const TEXT_BUDGET = 30;
 /** Interleaved pairs of a budgeted question, after a warm run of each. */
 const PAIRS = 11;
 /** Pairs of a reported question. */
 const REPORTED_PAIRS = 5;
+/** Pairs of a budgeted moved time, whose ratios are far above the noise and whose runs take seconds. */
+const MOVE_PAIRS = 3;
+/** The ratio `question` aims at on `engine`. */
+const aimOf = (question: Question, engine: EngineId): number => question.aim?.[engine] ?? BUDGET;
 const REPORT = process.env.NOVI_COST_REPORT;
+const REPORTING = REPORT !== undefined && REPORT !== "";
 const ONLY = process.env.NOVI_COST_ONLY;
 const ENGINES = process.env.NOVI_COST_ENGINES?.split(",").filter((id) => id !== "");
 /** Whether `engine` is timed in this run (`NOVI_COST_ENGINES`). */
@@ -84,16 +96,26 @@ interface Types {
   date: string;
   instant: string;
   text: string;
+  /** A date and time without a zone; ClickHouse has none, and its `DateTime` is an instant. */
+  local: string;
 }
 
 const TYPES: Record<EngineId, Types> = {
-  sqlite: { int: "INTEGER", double: "REAL", date: "TEXT", instant: "TEXT", text: "TEXT" },
+  sqlite: {
+    int: "INTEGER",
+    double: "REAL",
+    date: "TEXT",
+    instant: "TEXT",
+    text: "TEXT",
+    local: "TEXT",
+  },
   duckdb: {
     int: "INTEGER",
     double: "DOUBLE",
     date: "DATE",
     instant: "TIMESTAMPTZ",
     text: "VARCHAR",
+    local: "TIMESTAMP",
   },
   postgres: {
     int: "integer",
@@ -101,6 +123,7 @@ const TYPES: Record<EngineId, Types> = {
     date: "date",
     instant: "timestamptz",
     text: "text",
+    local: "timestamp",
   },
   redshift: {
     int: "integer",
@@ -108,6 +131,7 @@ const TYPES: Record<EngineId, Types> = {
     date: "date",
     instant: "timestamptz",
     text: "varchar(20)",
+    local: "timestamp",
   },
   clickhouse: {
     int: "Int32",
@@ -115,6 +139,7 @@ const TYPES: Record<EngineId, Types> = {
     date: "Date",
     instant: "DateTime",
     text: "String",
+    local: "DateTime",
   },
   mariadb: {
     int: "int",
@@ -122,6 +147,7 @@ const TYPES: Record<EngineId, Types> = {
     date: "date",
     instant: "timestamp(3)",
     text: "varchar(20)",
+    local: "datetime(3)",
   },
   mysql: {
     int: "int",
@@ -129,10 +155,20 @@ const TYPES: Record<EngineId, Types> = {
     date: "date",
     instant: "timestamp(3)",
     text: "varchar(20)",
+    local: "datetime(3)",
   },
 };
 
 const mysqlFamily = (engine: EngineId) => engine === "mariadb" || engine === "mysql";
+
+/**
+ * How each engine's driver reports `lt`: SQLite's text as ISO text, read
+ * as a reading where it has no offset; ClickHouse's as the instant it is.
+ */
+const LOCAL_STORAGE: Partial<Record<EngineId, ColumnInfo["temporalStorage"]>> = {
+  sqlite: "iso-text",
+  clickhouse: "instant",
+};
 
 /** A table name as each engine quotes it. */
 function table(engine: EngineId, name: string): string {
@@ -144,7 +180,8 @@ function table(engine: EngineId, name: string): string {
 /**
  * The million rows of `facts`: `x` ordinary doubles, `i` 1 to 100, `d` a
  * day of three years, `at` an instant 97 seconds after the one before from
- * 2020, `t` one of 50 texts.
+ * 2020, `t` one of 50 texts, and `lt` the reading of UTC's clock at `at`,
+ * stored without a zone.
  */
 function load(engine: EngineId): string {
   const target = table(engine, "facts");
@@ -153,16 +190,16 @@ function load(engine: EngineId): string {
     `${n}, ${cast(`(((${n} % 100000) * 7919) % 100000)`)} / 100 + 0.5, ${n} % 100 + 1`;
   switch (engine) {
     case "sqlite":
-      return `WITH RECURSIVE seq(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM seq WHERE n < ${ROWS - 1}) INSERT INTO ${target} SELECT ${columns("n", (sql) => `CAST(${sql} AS REAL)`)}, DATE('2020-01-01', '+' || (n % 1000) || ' days'), STRFTIME('%Y-%m-%dT%H:%M:%fZ', ${start} + n * 97, 'unixepoch'), 'k' || (n % 50) FROM seq`;
+      return `WITH RECURSIVE seq(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM seq WHERE n < ${ROWS - 1}) INSERT INTO ${target} SELECT ${columns("n", (sql) => `CAST(${sql} AS REAL)`)}, DATE('2020-01-01', '+' || (n % 1000) || ' days'), STRFTIME('%Y-%m-%dT%H:%M:%fZ', ${start} + n * 97, 'unixepoch'), 'k' || (n % 50), STRFTIME('%Y-%m-%d %H:%M:%S', ${start} + n * 97, 'unixepoch') FROM seq`;
     case "duckdb":
-      return `INSERT INTO ${target} SELECT ${columns("range", (sql) => `CAST(${sql} AS DOUBLE)`)}, DATE '2020-01-01' + CAST(range % 1000 AS INTEGER), TIMESTAMPTZ '2020-01-01 00:00:00+00' + to_seconds(range * 97), 'k' || (range % 50) FROM range(${ROWS})`;
+      return `INSERT INTO ${target} SELECT ${columns("range", (sql) => `CAST(${sql} AS DOUBLE)`)}, DATE '2020-01-01' + CAST(range % 1000 AS INTEGER), TIMESTAMPTZ '2020-01-01 00:00:00+00' + to_seconds(range * 97), 'k' || (range % 50), TIMESTAMP '2020-01-01 00:00:00' + to_seconds(range * 97) FROM range(${ROWS})`;
     case "clickhouse":
-      return `INSERT INTO ${target} SELECT ${columns("number", (sql) => `toFloat64(${sql})`)}, toDate('2020-01-01') + (number % 1000), toDateTime(${start} + number * 97), concat('k', toString(number % 50)) FROM numbers(${ROWS})`;
+      return `INSERT INTO ${target} SELECT ${columns("number", (sql) => `toFloat64(${sql})`)}, toDate('2020-01-01') + (number % 1000), toDateTime(${start} + number * 97), concat('k', toString(number % 50)), toDateTime(${start} + number * 97) FROM numbers(${ROWS})`;
     case "mariadb":
     case "mysql":
-      return `INSERT INTO ${target} SELECT ${columns("seq", (sql) => `CAST(${sql} AS DOUBLE)`)}, DATE '2020-01-01' + INTERVAL (seq % 1000) DAY, FROM_UNIXTIME(${start} + seq * 97), CONCAT('k', seq % 50) FROM \`${SCHEMAS[engine]}\`.seq_0_to_${ROWS - 1}`;
+      return `INSERT INTO ${target} SELECT ${columns("seq", (sql) => `CAST(${sql} AS DOUBLE)`)}, DATE '2020-01-01' + INTERVAL (seq % 1000) DAY, FROM_UNIXTIME(${start} + seq * 97), CONCAT('k', seq % 50), FROM_UNIXTIME(${start} + seq * 97) FROM \`${SCHEMAS[engine]}\`.seq_0_to_${ROWS - 1}`;
     default:
-      return `INSERT INTO ${target} SELECT ${columns("n", (sql) => `CAST(${sql} AS double precision)`)}, DATE '2020-01-01' + (n % 1000), TIMESTAMPTZ '2020-01-01 00:00:00+00' + n * 97 * INTERVAL '1 second', 'k' || (n % 50) FROM generate_series(0, ${ROWS - 1}) AS seq(n)`;
+      return `INSERT INTO ${target} SELECT ${columns("n", (sql) => `CAST(${sql} AS double precision)`)}, DATE '2020-01-01' + (n % 1000), TIMESTAMPTZ '2020-01-01 00:00:00+00' + n * 97 * INTERVAL '1 second', 'k' || (n % 50), TIMESTAMP '2020-01-01 00:00:00' + n * 97 * INTERVAL '1 second' FROM generate_series(0, ${ROWS - 1}) AS seq(n)`;
   }
 }
 
@@ -198,6 +235,7 @@ function relations(engine: EngineId): RelationInfo[] {
         column("d", "date", types.date, "date"),
         column("at", "datetime", types.instant, "instant"),
         column("t", "string", types.text),
+        column("lt", "datetime", types.local, LOCAL_STORAGE[engine] ?? "local"),
       ],
     },
     {
@@ -222,6 +260,16 @@ interface Question {
   statesOn?: Partial<Record<EngineId, number>>;
   /** The zone the question is asked in, where not UTC. */
   zone?: string;
+  /** The ratio of its time to the plain statement's aimed at, where not `BUDGET`. */
+  aim?: Partial<Record<EngineId, number>>;
+  /** The most its text may be, as a multiple of the plain statement's, where not `TEXT_BUDGET`. */
+  text?: Partial<Record<EngineId, number>>;
+  /** The engines that refuse it before it runs, and the reason a test finds in the refusal. */
+  refusedOn?: Partial<Record<EngineId, RegExp>>;
+  /** Interleaved pairs it is timed in, where not `PAIRS`. */
+  pairs?: number;
+  /** Engines it is timed on only where `NOVI_COST_REPORT` asks, and why. */
+  untimed?: Partial<Record<EngineId, string>>;
 }
 
 const x = col("x");
@@ -244,6 +292,41 @@ const join = (on: Expr): Stage["joins"] => [
 ];
 const joined = (engine: EngineId, select: Sql, on: Sql) =>
   sql`SELECT ${select} FROM ${named(engine, "facts")} AS f JOIN ${named(engine, "keys")} AS k ON ${on}`;
+
+/**
+ * What a wall-clock time moved in a named zone is held to, against the
+ * same moves of the stored reading with no zone: one move, and five (a day
+ * and an hour in turn). Each aim is what the engine reached, a little
+ * over; 3 is reached on ClickHouse. Where a zone's conversions are the
+ * engine's own (DuckDB's ICU, PostgreSQL's), each costs several plain
+ * moves, and R2 takes two to show the stored reading as its instant does
+ * and two to show the moved one; SQLite calls two functions Novi gives it;
+ * MariaDB and MySQL convert from UTC alone, checking the offsets either
+ * side of each reading, and compute each copy of a repeated part.
+ * `docs/architecture.md`, "What the rules cost", has the numbers.
+ */
+const MOVES: Record<number, Pick<Question, "aim" | "text" | "refusedOn" | "pairs" | "untimed">> = {
+  1: {
+    aim: {
+      sqlite: 4.5,
+      duckdb: 20,
+      postgres: 12,
+      redshift: 550,
+      clickhouse: 3,
+      mariadb: 45,
+      mysql: 45,
+    },
+    text: { mariadb: 130, mysql: 150, redshift: 50 },
+    pairs: MOVE_PAIRS,
+    untimed: { redshift: "a run takes 45 s on the stand-in, whose planner copies each part" },
+  },
+  5: {
+    aim: { sqlite: 11, duckdb: 70, postgres: 70, clickhouse: 7, mariadb: 110, mysql: 110 },
+    text: { postgres: 35, mariadb: 300, mysql: 350 },
+    refusedOn: { redshift: /too deeply for Amazon Redshift/ },
+    pairs: MOVE_PAIRS,
+  },
+};
 
 /** The budgeted questions: the four of the budget, a sum for each group, and ordinary questions on dates, text, and joins. */
 const BUDGETED: Question[] = [
@@ -339,20 +422,30 @@ const BUDGETED: Question[] = [
     tables: 2,
     states: 1,
   },
+  ...[1, 5].map(
+    (steps): Question => ({
+      name: `a wall-clock time moved ${steps === 1 ? "a day" : `${steps} times`}`,
+      stage: { aggregations: [{ name: "m", expr: call("max", [moved(steps, "lt")]) }] },
+      plain: (engine) => plainMoved(engine, Math.ceil(steps / 2), Math.floor(steps / 2), "lt"),
+      states: 1,
+      zone: "America/New_York",
+      ...MOVES[steps],
+    }),
+  ),
 ];
 
-/** `at` moved `steps` times, by a day and an hour in turn. */
-function moved(steps: number): Expr {
-  let expr: Expr = col("at");
+/** `column` moved `steps` times, by a day and an hour in turn. */
+function moved(steps: number, column = "at"): Expr {
+  let expr: Expr = col(column);
   for (let step = 0; step < steps; step++) {
     expr = call("time-add", [expr, lit(1)], { unit: step % 2 === 0 ? "day" : "hour" });
   }
   return expr;
 }
 
-/** The latest `at` moved by `days` and `hours` in UTC, as each engine writes it. */
-function plainMoved(engine: EngineId, days: number, hours: number): Sql {
-  const at = ident("at");
+/** The latest `column` moved by `days` and `hours` with no zone, as each engine writes it. */
+function plainMoved(engine: EngineId, days: number, hours: number, column = "at"): Sql {
+  const at = ident(column);
   switch (engine) {
     case "sqlite":
       return plainFrom(
@@ -407,16 +500,20 @@ const REPORTED: Question[] = [
     plain: (engine) => plainFrom(engine, sql`SUM(${chained().plain})`),
     states: 1,
   },
-  ...[1, 2, 3, 5, 10].map(
-    (steps): Question => ({
-      name: `${steps} moved times`,
-      stage: { aggregations: [{ name: "m", expr: call("max", [moved(steps)]) }] },
-      plain: (engine) => plainMoved(engine, Math.ceil(steps / 2), Math.floor(steps / 2)),
-      states: 1,
-      zone: "America/New_York",
-    }),
-  ),
+  ...[1, 2, 3, 5, 10].map((steps) => movesOf("at", steps)),
+  ...[2, 3, 10].map((steps) => movesOf("lt", steps)),
 ];
+
+/** `steps` moves of `column` in New York, a day and an hour in turn. */
+function movesOf(column: "at" | "lt", steps: number): Question {
+  return {
+    name: `${steps} moves of ${column === "at" ? "an instant" : "a wall-clock time"}`,
+    stage: { aggregations: [{ name: "m", expr: call("max", [moved(steps, column)]) }] },
+    plain: (engine) => plainMoved(engine, Math.ceil(steps / 2), Math.floor(steps / 2), column),
+    states: 1,
+    zone: "America/New_York",
+  };
+}
 
 let engines: Engine[] = [];
 beforeAll(async () => {
@@ -432,6 +529,7 @@ beforeAll(async () => {
         ["d", types.date],
         ["at", types.instant],
         ["t", types.text],
+        ["lt", types.local],
       ],
       [],
     );
@@ -475,7 +573,8 @@ function compiled(engine: Engine, question: Question) {
   expect(resolved.diagnostics).toEqual([]);
   return tryCompile(resolved, engine.dialect, {
     reportTimeZone: question.zone ?? "UTC",
-    sourceTimeZone: "UTC",
+    // The zone `lt`'s readings are read in.
+    sourceTimeZone: question.zone ?? "UTC",
     weekStart: 1,
   });
 }
@@ -573,26 +672,28 @@ interface Measured extends Partial<Timing> {
   chars?: number;
   /** Why the question is refused before it runs. */
   refused?: string;
+  /** The ratio a budgeted question aims at. */
+  aim?: number;
   load?: number;
 }
 
 /** What the run measured, written and printed at the end where `NOVI_COST_REPORT` names a file. */
 const measured: Measured[] = [];
 afterAll(() => {
-  if (REPORT === undefined || REPORT === "") return;
+  if (!REPORTING) return;
   writeFileSync(REPORT, JSON.stringify(measured, null, 1));
   const rows = measured.map((each) => {
     const time =
       each.ratio === undefined
-        ? "refused | | | | "
-        : `${each.ratio} | ${each.low}–${each.high} | ${each.ratio <= BUDGET ? "yes" : "no"} | ${each.plainMs} | ${each.compiledMs}`;
+        ? `${each.refused === undefined ? "not timed" : "refused"} | | | | | `
+        : `${each.ratio} | ${each.low}–${each.high} | ${each.aim ?? ""} | ${each.ratio <= (each.aim ?? Infinity) ? "yes" : "no"} | ${each.plainMs} | ${each.compiledMs}`;
     const chars = `${each.chars ?? ""} / ${each.plainChars}`;
     return `| ${each.question} | ${each.engine} | ${each.clock} | ${time} | ${chars} | ${each.load ?? ""} |`;
   });
   console.log(
     [
-      `| Question | Engine | Clock | Ratio | Quartiles | Within ${BUDGET} | Plain ms | Compiled ms | Characters | Load |`,
-      "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+      "| Question | Engine | Clock | Ratio | Quartiles | Aim | Within | Plain ms | Compiled ms | Characters | Load |",
+      "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
       ...rows,
     ].join("\n"),
   );
@@ -606,6 +707,7 @@ async function measure(
   engine: Engine,
   question: Question,
   count: number,
+  timed = true,
 ): Promise<{ shape?: PlanShape; measured: Measured }> {
   const plain = render(question.plain(engine.id), engine.dialect);
   const clock = IN_PROCESS.has(engine.id) ? ("cpu" as const) : ("wall" as const);
@@ -616,6 +718,7 @@ async function measure(
   }
   const request = result.request;
   const shape = await planShape(engine, request);
+  if (!timed) return { shape, measured: { ...base, chars: request.text.length } };
   const timing = await pairs(engine, plain, request, count);
   return {
     shape,
@@ -627,10 +730,22 @@ describe("what the rules about values ordinary tables do not hold cost", () => {
   it("keeps each budgeted question's plan the plain statement's, its text in budget, and its time far from the plain one's", async () => {
     for (const engine of engines.filter(chosen)) {
       for (const question of BUDGETED.filter(asked)) {
-        const { shape, measured: result } = await measure(engine, question, PAIRS);
-        measured.push(result);
+        const timed = REPORTING || question.untimed?.[engine.id] === undefined;
+        const { shape, measured: result } = await measure(
+          engine,
+          question,
+          question.pairs ?? PAIRS,
+          timed,
+        );
+        measured.push({ ...result, aim: aimOf(question, engine.id) });
         const name = { engine: engine.id, question: question.name };
-        expect.soft({ ...name, refused: result.refused }).toEqual({ ...name, refused: undefined });
+        const refusal = question.refusedOn?.[engine.id];
+        expect
+          .soft({
+            ...name,
+            refused: refusal === undefined ? result.refused : refusal.test(result.refused ?? ""),
+          })
+          .toEqual({ ...name, refused: refusal === undefined ? undefined : true });
         if (shape === undefined) continue;
         expect
           .soft({
@@ -649,21 +764,45 @@ describe("what the rules about values ordinary tables do not hold cost", () => {
           .soft({
             ...name,
             chars: result.chars,
-            within: (result.chars ?? Infinity) <= TEXT_BUDGET * result.plainChars,
+            within:
+              (result.chars ?? Infinity) <=
+              (question.text?.[engine.id] ?? TEXT_BUDGET) * result.plainChars,
           })
           .toEqual({ ...name, chars: result.chars, within: true });
+        if (!timed) continue;
         expect
           .soft({
             ...name,
             ratio: result.ratio,
-            far: (result.ratio ?? Infinity) > FAIL_AT[result.clock],
+            far: (result.ratio ?? Infinity) > aimOf(question, engine.id) * NOISE[result.clock],
           })
           .toEqual({ ...name, ratio: result.ratio, far: false });
       }
     }
   }, 1_800_000);
 
-  it.runIf(REPORT !== undefined && REPORT !== "")(
+  it("grows the statement of a wall-clock time moved in a zone by a step for each move", () => {
+    for (const engine of engines.filter(chosen)) {
+      const sizes = [1, 3, 5].map((steps) => {
+        const result = compiled(engine, movesOf("lt", steps));
+        return result.ok ? result.request.text.length : undefined;
+      });
+      const [one, three, five] = sizes;
+      if (engine.id === "redshift") {
+        // Its planner may copy each move into each of its uses: refused past a size.
+        expect({ engine: engine.id, five }).toEqual({ engine: engine.id, five: undefined });
+        continue;
+      }
+      // A day and an hour more each time: the second pair adds no more than the first.
+      const first = (three ?? Infinity) - (one ?? Infinity);
+      const second = (five ?? Infinity) - (three ?? Infinity);
+      expect
+        .soft({ engine: engine.id, sizes, linear: second <= first * 1.1 })
+        .toEqual({ engine: engine.id, sizes, linear: true });
+    }
+  });
+
+  it.runIf(REPORTING)(
     "measures a statement against itself, for the noise",
     async () => {
       const question = BUDGETED.find((each) => each.name === "ratio of two sums") as Question;
@@ -684,7 +823,7 @@ describe("what the rules about values ordinary tables do not hold cost", () => {
     1_800_000,
   );
 
-  it.runIf(REPORT !== undefined && REPORT !== "")(
+  it.runIf(REPORTING)(
     "times a join on a double, a chain of operations, and chains of moved times, or refuses them",
     async () => {
       for (const engine of engines.filter(chosen)) {
