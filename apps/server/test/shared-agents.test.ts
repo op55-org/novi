@@ -7,8 +7,9 @@ import { opening, waitFor } from "./support/cluster-runs.ts";
 
 /**
  * Agents' runs in the pipeline several servers share: a run asked through
- * a token takes a place and a turn like any other, and one cut by its
- * server stopping tells the agent what it tells a page.
+ * a token takes a place and a turn like any other, a budget of calls is one
+ * count for every server, and a run cut by its server stopping tells the
+ * agent what it tells a page.
  */
 
 let cluster: Cluster | null = null;
@@ -31,13 +32,17 @@ const BUDGET = {
 async function withAgents(options: {
   database: (typeof CLUSTER_DATABASES)[number];
   statementLimit: number;
+  /** Tool calls a day, for the token and its person alike; the budget's own when absent. */
+  calls?: number;
 }) {
-  cluster = await startCluster({ servers: 2, delayMs: 20, ...options });
+  const { calls, ...rest } = options;
+  cluster = await startCluster({ servers: 2, delayMs: 20, ...rest });
   const on = cluster;
+  const budget = { ...BUDGET, ...(calls === undefined ? {} : { calls }) };
   await turnOnAgents(on.client(0, "admin"), {
     results: "rows",
-    tokenBudget: BUDGET,
-    personBudget: BUDGET,
+    tokenBudget: budget,
+    personBudget: budget,
   });
   const token = await makeToken(on.client(0, "analyst"), ["data:read"]);
   const clients: Client[] = [];
@@ -89,6 +94,27 @@ for (const database of CLUSTER_DATABASES) {
       expect(runningThen).toBe(LIMIT);
       expect(on.source.received).toHaveLength(12);
       expect(on.source.peak).toBeLessThanOrEqual(LIMIT);
+    });
+
+    it("pass a budget of calls on neither server: two servers count one budget", {
+      timeout: 120_000,
+    }, async () => {
+      const BUDGET_CALLS = 6;
+      const { clients, runQuery } = await withAgents({
+        database,
+        statementLimit: 4,
+        calls: BUDGET_CALLS,
+      });
+      const answers = await Promise.all(
+        Array.from({ length: 2 * BUDGET_CALLS }, (_, index) =>
+          runQuery(clients[index % 2], `budget ${index}`),
+        ),
+      );
+      const refused = answers.filter((answer) => answer.isError);
+      expect(answers.length - refused.length).toBe(BUDGET_CALLS);
+      for (const answer of refused) {
+        expect(answer.value).toMatchObject({ error: { code: "rate-limited" } });
+      }
     });
 
     it("hear from a run cut by its server stopping that it is restarting, and to run it again", {
