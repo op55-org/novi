@@ -3211,10 +3211,13 @@ answered to that).
   built on, so a question that follows a key keeps what its tables were
   worked out from (`reads_basis`: the source's metadata generation, the
   revision of each question read in working them out, and whether the
-  query resolved). A sync or an administrator's edit, or a change to one
-  of those questions, leaves the row stale until a job works it out again
-  (`question-reads`, `content/reads.ts`), queued by the change, and every
-  five minutes for any source with a stale row a change did not queue.
+  query resolved). A sync, an administrator's edit, a synced copy
+  published or started over, or a change to one of those questions leaves
+  the row stale until a job works it out again (`question-reads`,
+  `content/reads.ts`). Raising a source's metadata generation queues the
+  job in the same transaction, whatever raises it; a question's change
+  queues it for the questions built on it; and it runs every five minutes
+  for any source with a stale row nothing queued.
 - **A row that does not tell what a question reads** (stale, or not
   written), or one built on such a question, hides the question from
   everyone but its own person: who made it, or whose own items hold it.

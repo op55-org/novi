@@ -1,7 +1,6 @@
 import type { IntrospectedColumn, IntrospectedTable } from "@novi/connectors";
 import { type FieldEdit, isNoviError, newId, type SyncProgress, type TableEdit } from "@novi/core";
 import { and, eq, or, sql } from "drizzle-orm";
-import { queueReads } from "../content/reads.ts";
 import { inIds, inTexts, notInIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { dataSources, fields, syncedCopies, tables } from "../db/schema.ts";
@@ -556,8 +555,7 @@ export async function syncDatasource(
           .set({ syncProgress: { ...progress, tables: progress.tables + result.read } })
           .where(eq(dataSources.id, datasourceId));
         if (changed) {
-          await advanceMetadataGeneration(tx, datasourceId);
-          await queueReads(services, tx, datasourceId);
+          await advanceMetadataGeneration(services, tx, datasourceId);
         }
         return result.read;
       });
@@ -588,8 +586,7 @@ export async function syncDatasource(
     const finished = await transaction(services.db, async (tx) => {
       if (!(await holds(tx)) || !(await holdRound(tx, datasourceId, round))) return false;
       if (await retireUnread(tx, now, datasourceId, round)) {
-        await advanceMetadataGeneration(tx, datasourceId);
-        await queueReads(services, tx, datasourceId);
+        await advanceMetadataGeneration(services, tx, datasourceId);
       }
       await tx
         .update(dataSources)
