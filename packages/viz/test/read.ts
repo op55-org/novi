@@ -1,6 +1,6 @@
 import { type ResultSet, valueAt } from "@novi/core";
 import type { ChartConfig } from "herceg";
-import { renderToSVG } from "herceg";
+import { renderToSVG, rule } from "herceg";
 import { displayOf, type FieldRule } from "herceg/fields";
 import { createGridModel } from "herceg/grid/model";
 import { createPivotGridModel } from "herceg/grid/pivot";
@@ -104,10 +104,49 @@ const TOUCHING = 1;
 
 /**
  * The least thickness, in pixels, Herceg gives the bars of one position
- * along a number or time axis: positions closer than that are drawn over
- * each other rather than vanish.
+ * along a number or time axis together (its guide "Marks", Bars): positions
+ * closer than that overlap their neighbours rather than vanish.
  */
 const LEAST_BAR = 2;
+
+/** The color of the rules the suite draws to measure where places stand: no palette's. */
+const PROBE = "#ff00fe";
+
+/**
+ * Where each place along a number or time axis stands, in pixels, in
+ * ascending order of the places: the same chart drawn again with a rule
+ * at each (annotations take no part in an axis' domain), read back.
+ * Undefined where the rules cannot be told apart.
+ */
+function positionPixels(
+  options: ChartConfig,
+  result: ResultSet,
+  fields: readonly string[],
+  along: "x" | "y",
+): number[] | undefined {
+  const values = [
+    ...new Set(fields.flatMap((field) => [...numbersOf(result, field)].filter(Number.isFinite))),
+  ].sort((a, b) => a - b);
+  if (values.length === 0) return undefined;
+  const rules = values.map((value) =>
+    rule(
+      along === "x"
+        ? { x: value, stroke: PROBE, strokeWidth: 1, pick: false }
+        : { y: value, stroke: PROBE, strokeWidth: 1, pick: false },
+    ),
+  );
+  const svg = renderToSVG({ ...options, ...SIZE, marks: [...options.marks, ...rules] });
+  // Herceg writes a rule as a line.
+  const pixels = [...svg.matchAll(/<line([^>]*)\/>/g)].flatMap((match) => {
+    const own = match[1] ?? "";
+    if (!own.includes(`stroke="${PROBE}"`)) return [];
+    const at = new RegExp(`\\s${along}1="([^"]+)"`).exec(own)?.[1];
+    return at === undefined ? [] : [Number(at)];
+  });
+  if (pixels.length !== values.length) return undefined;
+  // Ascending places run right along x and up along y.
+  return pixels.sort((a, b) => (along === "x" ? a - b : b - a));
+}
 
 /** A result's column of numbers by row: NaN where a row has none, or not a number. */
 function numbersOf(result: ResultSet, name: string): Float64Array {
@@ -372,19 +411,43 @@ function barFaults(
 ): string[] {
   const faults: string[] = [];
   const boxes = read.boxes.filter((box) => box.x1 - box.x0 > 0.05 && box.y1 - box.y0 > 0.05);
-  // Positions along a number or time axis closer than the least thickness
-  // Herceg gives a position's bars are drawn over each other: bars no
-  // thicker than that may share pixels.
+  // Along a number or time axis, each position's bars stand in a group at
+  // least LEAST_BAR pixels across, so positions closer than that overlap
+  // their neighbours. Bars of one position never cover each other; bars of
+  // two positions may, only where those positions are that close.
   const along = marks.some(({ spec }) => spec.orient === "y") ? "y" : "x";
-  const crowded = marks.some(({ spec, table }) => {
+  const numbered = marks.flatMap(({ spec, table }) => {
     const position = fieldOf(spec, along);
-    return spec.type === "bar" && position !== undefined && !categorical(table, position);
+    return spec.type === "bar" && position !== undefined && !categorical(table, position)
+      ? [position]
+      : [];
   });
-  const least = (box: Rect) =>
-    (along === "y" ? box.y1 - box.y0 : box.x1 - box.x0) <= LEAST_BAR + PRECISION;
+  // Where the places stand, and the places each bar may stand for: read
+  // only once two bars overlap, since it takes a drawing of its own.
+  let placing: { places: number[]; where: number[][] } | undefined;
+  const placed = () => {
+    if (placing !== undefined) return placing;
+    const places =
+      (numbered.length > 0 ? positionPixels(options, result, numbered, along) : undefined) ?? [];
+    // A position's group is 80% as wide as the smallest gap between places,
+    // at most 64 pixels and at least LEAST_BAR: the places whose group holds
+    // a bar are those it may stand for.
+    const gaps = places.slice(1).map((place, index) => Math.abs(place - (places[index] ?? 0)));
+    const group = Math.min(
+      64,
+      Math.max(LEAST_BAR, 0.8 * Math.min(Number.POSITIVE_INFINITY, ...gaps)),
+    );
+    const where = boxes.map((box) => {
+      const [from, to] = along === "x" ? [box.x0, box.x1] : [box.y0, box.y1];
+      return places.flatMap((place, index) =>
+        from >= place - group / 2 - ROUNDING && to <= place + group / 2 + ROUNDING ? [index] : [],
+      );
+    });
+    placing = { places, where };
+    return placing;
+  };
   for (const [index, box] of boxes.entries()) {
-    for (const other of boxes.slice(index + 1)) {
-      if (crowded && least(box) && least(other)) continue;
+    for (const [offset, other] of boxes.slice(index + 1).entries()) {
       const thinner = Math.min(
         box.x1 - box.x0,
         box.y1 - box.y0,
@@ -393,13 +456,39 @@ function barFaults(
       );
       // Bars side by side meet within rounding: up to a pixel, and for bars
       // under two pixels thick, the tenth of one Herceg writes.
-      if (overlapDepth(box, other) > Math.max(PRECISION, Math.min(TOUCHING, thinner / 2)) + 1e-6) {
-        faults.push("two bars are drawn over each other");
-        return faults;
+      if (overlapDepth(box, other) <= Math.max(PRECISION, Math.min(TOUCHING, thinner / 2)) + 1e-6) {
+        continue;
       }
+      const { places, where } = placed();
+      const own = where[index] ?? [];
+      const theirs = where[index + 1 + offset] ?? [];
+      // Allowed where they stand for two places closer than a group's least
+      // width: neighbours, in Herceg's words, however many lie between.
+      const neighbours = own.some((a) =>
+        theirs.some(
+          (b) => a !== b && Math.abs((places[a] ?? 0) - (places[b] ?? 0)) < LEAST_BAR + ROUNDING,
+        ),
+      );
+      if (neighbours) continue;
+      faults.push(
+        own.some((a) => theirs.includes(a))
+          ? "two bars of one place are drawn over each other"
+          : "two bars are drawn over each other",
+      );
+      return faults;
     }
   }
-  const past = boxes.filter((box) => beyond(box, box.plot) > 0);
+  // No bar passes the plot's edge along its places; along the value axis
+  // only where an end set for the axis cuts it off.
+  const crosswise = (box: (typeof boxes)[number]) =>
+    along === "x"
+      ? box.x0 < box.plot.x0 - ROUNDING || box.x1 > box.plot.x1 + ROUNDING
+      : box.y0 < box.plot.y0 - ROUNDING || box.y1 > box.plot.y1 + ROUNDING;
+  const outside = boxes.filter(crosswise);
+  if (outside.length > 0) {
+    faults.push(`${outside.length} bars pass the plot's edge beside their places`);
+  }
+  const past = boxes.filter((box) => !crosswise(box) && beyond(box, box.plot) > 0);
   if (past.length > 0 && !cutOff) {
     faults.push(`${past.length} bars pass the plot's edge, and no issue says so`);
   }

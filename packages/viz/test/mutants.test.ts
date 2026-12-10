@@ -148,6 +148,30 @@ describe("charts made to be wrong", () => {
     expect(faults).toContain("two bars are drawn over each other");
   });
 
+  it("one that covers a month's bar with another fails: bars of one place are drawn over each other", async () => {
+    const mutant = await changed("bar", (input, build) => {
+      const drawing = chart(build(input));
+      const spec = specOf(drawing.options.marks[0]);
+      const info = drawing.marks.bar;
+      if (spec === undefined || info === undefined) throw new Error("no bar mark");
+      // The same bars again, at the same months, declared as a mark of the
+      // result's rows.
+      const again = bar(info.table, {
+        ...(spec as unknown as Parameters<typeof bar>[1]),
+        id: "again",
+        dodge: false,
+      });
+      return {
+        ...drawing,
+        options: { ...drawing.options, marks: [...drawing.options.marks, again] },
+        marks: { ...drawing.marks, again: info },
+      };
+    });
+    expect(faultsOf(mutant, "bar", byMonth(), {})).toContain(
+      "two bars of one place are drawn over each other",
+    );
+  });
+
   it("one that draws the rows in another order fails: the line follows another order", async () => {
     const result = byMonth();
     const months = fixtures.periods({ year: 2026, month: 1 }, 3, "month");
