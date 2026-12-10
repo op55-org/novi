@@ -44,78 +44,52 @@ interface GridViewProps<D> {
   description?: string | undefined;
 }
 
-/**
- * Marks the totals row's cells under measures that do not add up
- * (`GridDrawing.untotalled`), and names each for assistive technology
- * ("Average is not totalled"); the style sheet shows a marked cell empty.
- * Herceg's grid writes "Total" in the first shown column without a total
- * and names no cell.
- *
- * The cells are Herceg's: it keeps the text node it writes each one's
- * text to, and uses a cell again for another column as columns scroll,
- * move, and hide. So nothing here writes or removes a cell's text (a text
- * node replaced is one Herceg writes to for good, unseen), and a mark is
- * taken off as soon as its cell is drawn for a column that has a total.
- * Returns the marking itself, to run after each of the grid's renders as
- * well as on every change to the row. The totals row is the last of the
- * grid's row groups.
- */
-function useUntotalled(
-  box: RefObject<HTMLDivElement | null>,
-  model: ReturnType<typeof createGridModel>,
-  untotalled: GridDrawing["untotalled"],
-): () => void {
-  const marking = useRef<() => void>(() => {});
-  useEffect(() => {
-    const element = box.current;
-    if (!element || untotalled === undefined || untotalled.length === 0) return;
-    const names = new Map(untotalled.map(({ column, name }) => [column, name]));
-    const totalsCells = () => {
-      const groups = element.querySelectorAll("[role=rowgroup]");
-      return groups[groups.length - 1]?.querySelectorAll("[role=gridcell]") ?? [];
-    };
-    const unmark = (cell: Element) => {
-      if (!cell.hasAttribute(UNTOTALLED)) return;
-      cell.removeAttribute(UNTOTALLED);
-      cell.removeAttribute("aria-label");
-    };
-    const mark = () => {
-      if (model.totalsRow === null) return;
-      for (const cell of totalsCells()) {
-        const index = Number(cell.getAttribute("aria-colindex")) - 1;
-        const name = names.get(model.columnLayout[index]?.field ?? "");
-        if (name === undefined) {
-          unmark(cell);
-          continue;
-        }
-        if (!cell.hasAttribute(UNTOTALLED)) cell.setAttribute(UNTOTALLED, "");
-        if (cell.getAttribute("aria-label") !== name) cell.setAttribute("aria-label", name);
-      }
-    };
-    marking.current = mark;
-    mark();
-    const observer = new MutationObserver(mark);
-    observer.observe(element, {
-      childList: true,
-      subtree: true,
-      characterData: true,
-      attributes: true,
-      attributeFilter: ["aria-colindex"],
-    });
-    return () => {
-      observer.disconnect();
-      marking.current = () => {};
-      for (const cell of totalsCells()) unmark(cell);
-    };
-  }, [box, model, untotalled]);
-  return useCallback(() => marking.current(), []);
-}
+type TableModel = ReturnType<typeof createGridModel>;
 
 /**
- * Marks a totals cell under a measure that is not totalled: the style sheet
- * shows it empty, and the mark is what says its name is this page's to take off.
+ * Names the totals row's cells under measures that do not add up
+ * (`GridDrawing.untotalled`, "Average is not totalled") for assistive
+ * technology. Herceg leaves such a cell empty and names only the row, with
+ * no way to name one of its cells.
+ *
+ * The cells are Herceg's, and it uses one again for another column as
+ * columns scroll, move, and hide; it writes every change in a frame that
+ * ends with its render. So after each render, the cell drawn for such a
+ * measure is named, and a cell this named that is now drawn for another
+ * column loses the name. Nothing else of a cell is touched. Returns the
+ * naming, to run after each of the grid's renders. The totals row is the
+ * last of the grid's row groups.
  */
-const UNTOTALLED = "data-untotalled";
+function useUntotalledNames(
+  box: RefObject<HTMLDivElement | null>,
+  model: TableModel,
+  untotalled: GridDrawing["untotalled"],
+): () => void {
+  /** The cells this has named, so that only those are ever unnamed. */
+  const named = useRef(new WeakSet<Element>());
+  const naming = useCallback(() => {
+    const element = box.current;
+    if (!element) return;
+    const names = new Map((untotalled ?? []).map(({ column, name }) => [column, name]));
+    const groups = element.querySelectorAll("[role=rowgroup]");
+    const cells = groups[groups.length - 1]?.querySelectorAll("[role=gridcell]") ?? [];
+    for (const cell of cells) {
+      const index = Number(cell.getAttribute("aria-colindex")) - 1;
+      const name =
+        model.totalsRow === null ? undefined : names.get(model.columnLayout[index]?.field ?? "");
+      if (name !== undefined) {
+        if (cell.getAttribute("aria-label") !== name) cell.setAttribute("aria-label", name);
+        named.current.add(cell);
+      } else if (named.current.has(cell)) {
+        cell.removeAttribute("aria-label");
+        named.current.delete(cell);
+      }
+    }
+  }, [box, model, untotalled]);
+  // New names without a new frame (a measure's title changed) apply at once.
+  useLayoutEffect(naming, [naming]);
+  return naming;
+}
 
 /**
  * Where a grid's click happened: the pointer's last press in the grid, or
@@ -136,9 +110,9 @@ function useClickPlace() {
 
 /**
  * A table drawing in Herceg's grid. The model is made once per result (and
- * zone and locale) and kept: new settings change its columns, fields, and
- * totals in place, so its sort and scroll stay. Rows are never rendered by
- * React; the grid mounts only those in view.
+ * zone and locale) and kept: new settings change its columns, fields,
+ * totals, and totals label in place, so its sort and scroll stay. Rows are
+ * never rendered by React; the grid mounts only those in view.
  */
 export function GridView({
   drawing,
@@ -164,16 +138,16 @@ export function GridView({
   }, [view, timeZone, locale]);
 
   useLayoutEffect(() => {
-    if (madeWith.get(model) === options) return;
+    const before = madeWith.get(model);
+    if (before === options) return;
     madeWith.set(model, options);
-    model.setColumns(options.columns);
-    model.update({ fields: options.fields, totals: options.totals ?? null });
+    applyOptions(model, before, options);
   }, [model, options]);
 
   useHeaderSort(model, headerSort);
 
   const { box, onPointerDownCapture, place } = useClickPlace();
-  const markUntotalled = useUntotalled(box, model, drawing.untotalled);
+  const nameUntotalled = useUntotalledNames(box, model, drawing.untotalled);
   const handleCellClick = (event: GridEvents["cellClick"]) => {
     if (onClick === undefined) return;
     const click = gridCellClick(model, event);
@@ -198,12 +172,38 @@ export function GridView({
         style={{ width: "100%", height: "100%" }}
         onCellClick={onClick ? handleCellClick : undefined}
         onRender={() => {
-          markUntotalled();
+          nameUntotalled();
           onRender?.();
         }}
       />
     </div>
   );
+}
+
+/**
+ * Gives a model new options in place: columns, fields, totals, and the
+ * totals label. The model refuses columns naming an aggregate its totals
+ * lack, so where the new columns name one the totals in place lack (a
+ * column that adds up, shown again), those totals go first, and the new
+ * ones come with the rest. Totals replaced stop following the view.
+ */
+function applyOptions(
+  model: TableModel,
+  before: GridModelOptions | undefined,
+  options: GridModelOptions,
+): void {
+  const had = new Set(before?.totals?.aggregates.map((aggregate) => aggregate.name));
+  const lacking = options.columns.some(
+    (column) => column.aggregate !== undefined && !had.has(column.aggregate),
+  );
+  if (lacking) model.update({ totals: null });
+  model.setColumns(options.columns);
+  model.update({
+    fields: options.fields,
+    totals: options.totals ?? null,
+    totalsLabel: options.totalsLabel,
+  });
+  if (before?.totals && before.totals !== options.totals) before.totals.dispose();
 }
 
 type SortableModel = Pick<
