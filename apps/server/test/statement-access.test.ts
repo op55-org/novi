@@ -1,6 +1,7 @@
 import {
   type AgentScope,
   type ContentLevel,
+  col,
   type DataLevel,
   dataLevels,
   EVERYONE_GROUP_ID,
@@ -15,8 +16,8 @@ import { type AccessChecker, accessFor, contentAllows } from "../src/access/chec
 import { queryAccess } from "../src/access/query-access.ts";
 import { collectionAllows, tableAllows } from "../src/access/statements.ts";
 import { judgeRows, listedColumns, placeAllows, readsAllow } from "../src/content/items.ts";
+import { questionReads, refreshQuestionReads } from "../src/content/reads.ts";
 import { rowsOf } from "../src/db/database.ts";
-import { questionReads } from "../src/db/question-reads.ts";
 import { questions } from "../src/db/schema.ts";
 import { loadUserSubject, type UserSubject } from "../src/identity/subject.ts";
 import { type FreshDatabase, freshDatabase, hasPostgres } from "./support/postgres.ts";
@@ -58,7 +59,7 @@ describe.each(DATABASES)("a list's statement, on %s", (database) => {
   let world: World;
   let people: UserSubject[];
   let shared: string[];
-  let made: { id: string; depth: number }[] = [];
+  let made: { id: string; depth: number; follows: boolean }[] = [];
 
   beforeAll(async () => {
     if (database === "PostgreSQL") fresh = await freshDatabase();
@@ -141,6 +142,26 @@ describe.each(DATABASES)("a list's statement, on %s", (database) => {
         nullable, primary_key, edited, created_at, updated_at)
       select gen_random_uuid(), t.id, 'id', 'ID', 'integer', 'integer', 0, false, true, '[]'::jsonb, ${at}, ${at}
       from tables t where t.name like 't%' and t.datasource_id = ${world.ids.source}::uuid`);
+    // Half of them with a foreign key to another, which questions follow to read it.
+    const keyed = rowsOf(
+      await db.execute(sql`select id::text as id, schema, name from tables
+        where name like 't%' and datasource_id = ${world.ids.source}::uuid order by name`),
+    );
+    for (const [index, table] of keyed.entries()) {
+      if (index % 2 === 1) continue;
+      const target = rng.pick(keyed);
+      const foreignKey = {
+        schema: target.schema === null ? null : String(target.schema),
+        table: String(target.name),
+        column: "id",
+        declaredBy: "database",
+      };
+      await db.execute(sql`
+        insert into fields (id, table_id, name, display_name, database_type, base_type, position,
+          nullable, primary_key, foreign_key, edited, created_at, updated_at)
+        values (gen_random_uuid(), ${String(table.id)}::uuid, 'ref', 'Ref', 'integer', 'integer', 1,
+          true, false, ${JSON.stringify(foreignKey)}::jsonb, '[]'::jsonb, ${at}, ${at})`);
+    }
     const tableIds = rowsOf(
       await db.execute(
         sql`select id::text as id from tables where datasource_id = ${world.ids.source}::uuid`,
@@ -164,7 +185,8 @@ describe.each(DATABASES)("a list's statement, on %s", (database) => {
     }
 
     // Questions on those tables, a third of them in chains as deep as twelve, some on a
-    // question that is gone, some in SQL, in collections of every kind.
+    // question that is gone, some in SQL, some following a key (from a table, or from a
+    // question's column), in collections of every kind, some made by each person.
     made = [];
     const tableRows = rowsOf(
       await db.execute(
@@ -184,6 +206,9 @@ describe.each(DATABASES)("a list's statement, on %s", (database) => {
       const gone = below === null && rng.chance(0.03);
       const native = below === null && !gone && rng.chance(0.1);
       const table = rng.pick(tableRows);
+      // Through `ref`, where the table (or the question's) has it; a key that is not there
+      // leaves the query unresolved.
+      const follows = !native && rng.chance(0.35);
       const query: Query = native
         ? {
             type: "native",
@@ -205,19 +230,26 @@ describe.each(DATABASES)("a list's statement, on %s", (database) => {
                     schema: table.schema === null ? null : String(table.schema),
                     table: String(table.name),
                   },
-            stages: [{}],
+            stages: follows
+              ? [{ breakouts: [{ name: "via_id", expr: col("id", { via: ["ref"] }) }] }]
+              : [{}],
           } as Query);
-      const reads = questionReads(query);
+      const maker = rng.chance(0.5) ? rng.pick(people).userId : null;
       await db.execute(sql`
         insert into questions (id, collection_id, name, sort_key, datasource_id, query_type, query,
-          named_tables, built_on, visualization, result_columns, revision, created_at, updated_at)
+          built_on, visualization, result_columns, revision, created_by, created_at, updated_at)
         values (${id}::uuid, ${rng.pick(places)}::uuid, ${`Q${index}`}, ${`q${index}`},
-          ${world.ids.source}::uuid, ${query.type}, ${JSON.stringify(query)}::jsonb,
-          ${JSON.stringify(reads.namedTables)}::jsonb,
-          ${reads.builtOn === null ? null : `{${reads.builtOn.join(",")}}`}::uuid[],
+          ${world.ids.source}::uuid, ${query.type}, ${JSON.stringify(query)}::jsonb, null,
           (select visualization from questions where id = ${world.ids.ordersQuestion}::uuid),
-          '[]'::jsonb, 1, ${at}, ${at})`);
-      made.push({ id, depth: below === null ? 0 : below.depth + 1 });
+          '[]'::jsonb, 1, ${maker}::uuid, ${at}, ${at})`);
+      // Worked out as every writer does, once what it is built on is there.
+      const reads = await questionReads(db, query, id);
+      await db.execute(sql`
+        update questions set read_tables = ${JSON.stringify(reads.readTables)}::jsonb,
+          reads_basis = ${reads.readsBasis === null ? null : JSON.stringify(reads.readsBasis)}::jsonb,
+          built_on = ${reads.builtOn === null ? null : `{${reads.builtOn.join(",")}}`}::uuid[]
+        where id = ${id}::uuid`);
+      made.push({ id, depth: below === null ? 0 : below.depth + 1, follows });
     }
   }, 300_000);
 
@@ -341,37 +373,56 @@ describe.each(DATABASES)("a list's statement, on %s", (database) => {
     }
   });
 
-  it("decides every question as the access module does, to the depth a list follows what it is built on", async () => {
+  /** What the statement lets through, and what the access module allows, of every question. */
+  async function decideQuestions(checker: AccessChecker, need: "view" | "query") {
     const db = world.server.services.db;
     const services = world.server.services;
     const all = await db.select(listedColumns.question).from(questions);
+    const where = sql`${await placeAllows(checker, "question", "view")} and ${await readsAllow(checker, need)}`;
+    const decided = new Set(
+      rowsOf(
+        await db.execute(sql`select ${questions.id}::text as id from ${questions} where ${where}`),
+      ).map((row) => String(row.id)),
+    );
+    // The module's judgment: where it is, and what it reads at `need`, at any depth.
+    const seen = await judgeRows(
+      services,
+      checker,
+      all.map((row) => ({ type: "question" as const, row })),
+    );
+    const expected = new Set<string>();
+    for (const [index, item] of seen.entries()) {
+      const row = all[index];
+      if (item === null || row === undefined) continue;
+      const query = querySchema.parse(row.query);
+      if (need === "query" && (await queryAccess(services, checker, query)).level !== "query")
+        continue;
+      expected.add(row.id);
+    }
+    return { decided, expected };
+  }
+
+  /** The questions that are the person's own work: made by them, or in their own items. */
+  async function ownWork(checker: AccessChecker): Promise<Set<string>> {
+    const person = checker.person;
+    if (person === null) return new Set();
+    const rows = rowsOf(
+      await world.server.services.db.execute(sql`
+        select q.id::text as id from questions q left join collections c on c.id = q.collection_id
+        where q.created_by = ${person}::uuid or c.personal_owner_id = ${person}::uuid`),
+    );
+    return new Set(rows.map((row) => String(row.id)));
+  }
+
+  /** Holds the statement's decision to the module's for everyone, but chains deeper than it follows. */
+  async function decidesAsTheModule() {
     const depthOf = new Map(made.map((each) => [each.id, each.depth]));
+    const following = new Set(made.filter((each) => each.follows).map((each) => each.id));
     let refusedForBases = 0;
+    let refusedForKeys = 0;
     for (const { who, checker } of checkers()) {
       for (const need of ["view", "query"] as const) {
-        const where = sql`${await placeAllows(checker, "question", "view")} and ${await readsAllow(checker, need)}`;
-        const decided = new Set(
-          rowsOf(
-            await db.execute(
-              sql`select ${questions.id}::text as id from ${questions} where ${where}`,
-            ),
-          ).map((row) => String(row.id)),
-        );
-        // The module's judgment: where it is, and what it reads at `need`, at any depth.
-        const seen = await judgeRows(
-          services,
-          checker,
-          all.map((row) => ({ type: "question" as const, row })),
-        );
-        const expected = new Set<string>();
-        for (const [index, item] of seen.entries()) {
-          const row = all[index];
-          if (item === null || row === undefined) continue;
-          const query = querySchema.parse(row.query);
-          if (need === "query" && (await queryAccess(services, checker, query)).level !== "query")
-            continue;
-          expected.add(row.id);
-        }
+        const { decided, expected } = await decideQuestions(checker, need);
         // Everything the module allows is decided so; what the statement lets through besides is
         // built on more than it follows, and is judged after reading.
         expect({ who, need, missing: [...expected].filter((id) => !decided.has(id)) }).toEqual({
@@ -385,12 +436,94 @@ describe.each(DATABASES)("a list's statement, on %s", (database) => {
           need,
           shallow: [],
         });
-        refusedForBases += all.filter(
-          (row) => (depthOf.get(row.id) ?? 0) > 0 && !decided.has(row.id),
-        ).length;
+        for (const each of made) {
+          if (decided.has(each.id)) continue;
+          if (each.depth > 0) refusedForBases++;
+          if (following.has(each.id)) refusedForKeys++;
+        }
       }
     }
+    return { refusedForBases, refusedForKeys };
+  }
+
+  it("decides every question as the access module does, to the depth a list follows what it is built on", async () => {
+    const { refusedForBases, refusedForKeys } = await decidesAsTheModule();
     expect(Math.max(...made.map((each) => each.depth))).toBeGreaterThan(9);
     expect(refusedForBases).toBeGreaterThan(100);
+    // Questions refused for a table they reach through a key are decided in the statement too.
+    expect(refusedForKeys).toBeGreaterThan(50);
+  });
+
+  it("hides a question whose tables read may be stale from all but its own person, until they are worked out again", async () => {
+    const db = world.server.services.db;
+    const services = world.server.services;
+    // The keys change: a third of them point elsewhere, a third are gone. And some questions
+    // that others are built on are saved again.
+    const rng = random(23);
+    const keyed = rowsOf(
+      await db.execute(sql`select f.id::text as id from fields f join tables t on t.id = f.table_id
+        where f.name = 'ref' and t.datasource_id = ${world.ids.source}::uuid order by f.id`),
+    );
+    const targets = rowsOf(
+      await db.execute(sql`select schema, name from tables
+        where name like 't%' and datasource_id = ${world.ids.source}::uuid`),
+    );
+    for (const [index, field] of keyed.entries()) {
+      if (index % 3 === 0) {
+        const target = rng.pick(targets);
+        await db.execute(
+          sql`update fields set foreign_key = ${JSON.stringify({
+            schema: target.schema === null ? null : String(target.schema),
+            table: String(target.name),
+            column: "id",
+            declaredBy: "admin",
+          })}::jsonb where id = ${String(field.id)}::uuid`,
+        );
+      } else if (index % 3 === 1) {
+        await db.execute(
+          sql`update fields set foreign_key = null where id = ${String(field.id)}::uuid`,
+        );
+      }
+    }
+    await db.execute(sql`update data_sources set metadata_generation = metadata_generation + 1
+      where id = ${world.ids.source}::uuid`);
+    const bases = made.filter((each) => made.some((other) => other.depth === each.depth + 1));
+    for (const base of bases.slice(0, 20)) {
+      await db.execute(
+        sql`update questions set revision = revision + 1 where id = ${base.id}::uuid`,
+      );
+    }
+
+    let hiddenFromOthers = 0;
+    let judgedForTheirOwn = 0;
+    for (const { who, checker } of checkers()) {
+      const own = await ownWork(checker);
+      for (const need of ["view", "query"] as const) {
+        const { decided, expected } = await decideQuestions(checker, need);
+        const depthOf = new Map(made.map((each) => [each.id, each.depth]));
+        const missing = [...expected].filter((id) => !decided.has(id));
+        const extra = [...decided].filter((id) => !expected.has(id));
+        // Never their own work; what is hidden of everyone else's fails towards hiding.
+        expect({ who, need, ownHidden: missing.filter((id) => own.has(id)) }).toEqual({
+          who,
+          need,
+          ownHidden: [],
+        });
+        expect({
+          who,
+          need,
+          othersLetThrough: extra.filter((id) => !own.has(id) && (depthOf.get(id) ?? 0) <= 9),
+        }).toEqual({ who, need, othersLetThrough: [] });
+        hiddenFromOthers += missing.length;
+        judgedForTheirOwn += extra.filter((id) => own.has(id)).length;
+      }
+    }
+    expect(hiddenFromOthers).toBeGreaterThan(20);
+    expect(judgedForTheirOwn).toBeGreaterThan(5);
+
+    // Worked out again, the statement decides as the module does once more.
+    expect(await refreshQuestionReads(services, world.ids.source)).toBeGreaterThan(20);
+    const { refusedForKeys } = await decidesAsTheModule();
+    expect(refusedForKeys).toBeGreaterThan(20);
   });
 });

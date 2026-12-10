@@ -17,6 +17,7 @@ import {
 import { and, asc, eq, getTableColumns, ilike, or, sql } from "drizzle-orm";
 import { type AccessChecker, dataAllows, unseenSource } from "../access/checker.ts";
 import { tableAllows } from "../access/statements.ts";
+import { queueReads } from "../content/reads.ts";
 import { inIds, inTexts } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { cursorSeal, judgedPart, type KeyPart, likeLiteral, readKeyed } from "../db/pages.ts";
@@ -367,7 +368,12 @@ export async function holdSource(executor: Executor, datasourceId: string): Prom
   return held.length > 0;
 }
 
-/** Raises a source's metadata generation: what its tables and fields are has changed. */
+/**
+ * Raises a source's metadata generation: what its tables and fields are
+ * has changed. What questions read through its keys may have changed too:
+ * a caller with the job queue queues their working out (`content/reads.ts`,
+ * `queueReads`), and a schedule finds what one without it leaves.
+ */
 export async function advanceMetadataGeneration(
   executor: Executor,
   datasourceId: string,
@@ -448,6 +454,7 @@ export async function updateTable(
       .where(eq(tables.id, id))
       .returning();
     await advanceMetadataGeneration(tx, current.datasourceId);
+    await queueReads(services, tx, current.datasourceId);
     await audit(services, tx, actor, {
       action: "table.update",
       entityType: "table",
@@ -573,6 +580,7 @@ export async function updateField(
       .where(eq(fields.id, id))
       .returning();
     await advanceMetadataGeneration(tx, owner.datasourceId);
+    await queueReads(services, tx, owner.datasourceId);
     await audit(services, tx, actor, {
       action: "field.update",
       entityType: "field",

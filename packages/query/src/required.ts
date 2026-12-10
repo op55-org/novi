@@ -54,6 +54,17 @@ export function requiredMetadata(query: Query, metadata?: MetadataProvider): Req
   return { tables: [...tables.values()], questions: [...questions] };
 }
 
+/**
+ * Whether a query follows a foreign key anywhere (`via`, which only its
+ * first stage may): the tables it reads then depend on the data source's
+ * metadata, and on the columns of a question it is built on, not on the
+ * query alone.
+ */
+export function followsForeignKeys(query: Query): boolean {
+  const first = query.type === "structured" ? query.stages[0] : undefined;
+  return first !== undefined && viaPaths(first).length > 0;
+}
+
 /** Every `via` path the first stage uses. */
 function viaPaths(stage: Stage): string[][] {
   const paths: string[][] = [];

@@ -35,7 +35,7 @@ import { authorizeWire } from "../access/query-access.ts";
 import { inIds, notInIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { isUnreadableDocument } from "../db/documents.ts";
-import { questionReads } from "../db/question-reads.ts";
+import type { QuestionReads } from "../db/question-reads.ts";
 import { dashboardCards, dashboards, dashboardTabs, questions, users } from "../db/schema.ts";
 import { treeChange } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
@@ -61,6 +61,7 @@ import {
   moveQuestionIn,
   type WithinChange,
 } from "./questions.ts";
+import { questionReads } from "./reads.ts";
 import { writeDashboardRevision, writePlacedRevision, writeQuestionRevision } from "./revisions.ts";
 import { NEWER_QUESTION, newerVersion } from "./unreadable.ts";
 
@@ -639,6 +640,8 @@ interface OwnedChange {
   stored: QuestionRow | undefined;
   /** For a structured query that is new or changed: its columns, as `describe()` gives them. */
   resultColumns: QueryColumn[] | null;
+  /** For a query that is new or changed: what it reads, for its row (`content/reads.ts`). */
+  reads: QuestionReads | null;
   queryChanged: boolean;
 }
 
@@ -703,7 +706,8 @@ async function ownedChanges(
       ? (await authorizeQueryChange(services, checker, input.query, row ? row.id : undefined))
           .resultColumns
       : null;
-    changes.push({ input, stored: row, resultColumns: described, queryChanged });
+    const reads = queryChanged ? await questionReads(services.db, input.query, input.id) : null;
+    changes.push({ input, stored: row, resultColumns: described, reads, queryChanged });
   }
   return changes;
 }
@@ -729,7 +733,7 @@ function asSaved(dashboardId: string, change: OwnedChange, now: Date): QuestionR
     datasourceId: input.query.datasourceId,
     queryType: input.query.type,
     query: input.query,
-    ...questionReads(input.query),
+    ...(change.reads ?? {}),
     visualization: input.visualization,
     archivedAt: null,
     updatedBy: stored?.updatedBy ?? null,
@@ -1099,7 +1103,7 @@ async function writeOwned(
           datasourceId: input.query.datasourceId,
           queryType: input.query.type,
           query: input.query,
-          ...questionReads(input.query),
+          ...(change.reads ?? {}),
           visualization: input.visualization,
           resultColumns: columns([]),
           revision: 1,
@@ -1141,7 +1145,7 @@ async function writeOwned(
         datasourceId: input.query.datasourceId,
         queryType: input.query.type,
         query: input.query,
-        ...questionReads(input.query),
+        ...(change.reads ?? {}),
         visualization: input.visualization,
         resultColumns: columns(locked.resultColumns),
         archivedAt: null,

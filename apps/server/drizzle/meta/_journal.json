@@ -197,6 +197,20 @@
       "when": 1796909962294,
       "tag": "0027_synced_claims",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1796938643844,
+      "tag": "0028_read_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1796938649857,
+      "tag": "0029_drop_named_tables",
+      "breakpoints": true
     }
   ]
 }

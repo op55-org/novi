@@ -311,12 +311,16 @@ export async function readsAllow(checker: AccessChecker, need: "view" | "query")
   return questionDataAllows(
     await checker.dataReach(need),
     await checker.questionsBuiltOnUnread(need),
+    checker.person,
     {
       id: sql`${questions.id}`,
       datasourceId: sql`${questions.datasourceId}`,
       queryType: sql`${questions.queryType}`,
-      namedTables: sql`${questions.namedTables}`,
+      readTables: sql`${questions.readTables}`,
+      readsBasis: sql`${questions.readsBasis}`,
       builtOn: sql`${questions.builtOn}`,
+      createdBy: sql`${questions.createdBy}`,
+      collectionId: sql`${questions.collectionId}`,
     },
   );
 }

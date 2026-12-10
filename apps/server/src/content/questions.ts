@@ -34,7 +34,6 @@ import { authorizeQuery, canChangeQuery, canSeeData, queryAccess } from "../acce
 import { inIds } from "../db/arrays.ts";
 import { type Executor, rowsOf } from "../db/database.ts";
 import { isUnreadableDocument } from "../db/documents.ts";
-import { questionReads } from "../db/question-reads.ts";
 import { dataSources, questions, users } from "../db/schema.ts";
 import { treeChange } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
@@ -44,6 +43,7 @@ import { requireWritableCollection } from "./collections.ts";
 import { Decided } from "./decided.ts";
 import { type QuestionRow, recordView } from "./items.ts";
 import { intoOf, makingOf, ownerDashboards, questionFacts } from "./placement.ts";
+import { questionReads } from "./reads.ts";
 import { writePlacedRevision, writeQuestionRevision } from "./revisions.ts";
 import { newerVersion } from "./unreadable.ts";
 
@@ -335,6 +335,7 @@ export async function createQuestion(
   const { resultColumns } = await authorizeQueryChange(services, checker, input.query);
   const now = services.clock.now();
   const id = newId(now.getTime());
+  const reads = await questionReads(services.db, input.query, id);
   const row = await treeChange(services.db, "shared", async (tx) => {
     await requireWritableCollection(accessFor({ db: tx }, checker.subject), collectionId);
     const [inserted] = await tx
@@ -349,7 +350,7 @@ export async function createQuestion(
         datasourceId: input.query.datasourceId,
         queryType: input.query.type,
         query: input.query,
-        ...questionReads(input.query),
+        ...reads,
         visualization: input.visualization ?? AUTO_VISUALIZATION,
         resultColumns: resultColumns ?? [],
         revision: 1,
@@ -583,6 +584,7 @@ export async function updateQuestion(
   const described = authorized
     ? (await authorizeQueryChange(services, checker, sent, id)).resultColumns
     : null;
+  const reads = authorized ? await questionReads(services.db, sent, id) : null;
   return changeQuestion(
     services,
     checker,
@@ -618,7 +620,7 @@ export async function updateQuestion(
         ...(writes && sent !== undefined
           ? {
               query: sent,
-              ...questionReads(sent),
+              ...reads,
               queryType: sent.type,
               datasourceId: sent.datasourceId,
               resultColumns: described ?? [],
