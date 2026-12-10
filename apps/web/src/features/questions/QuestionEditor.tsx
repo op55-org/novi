@@ -84,10 +84,10 @@ import { takeChangedQuestion } from "./changes.ts";
 import { changedParts, draftParts, partLabel, partWords, type QuestionPart } from "./conflict.ts";
 import {
   DashboardQuestionDialog,
+  draftColumns,
   SaveDialog,
   SqlDialog,
   SqlTextDialog,
-  savedColumns,
   saveFailure,
   useSaveChanges,
 } from "./dialogs.tsx";
@@ -932,7 +932,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
               loading={saveChanges.isPending}
               onClick={() =>
                 saveChanges.mutate(
-                  { draft: present, metadata, revision: present.revision ?? question.revision },
+                  { draft: present, revision: present.revision ?? question.revision },
                   {
                     onError: (error, sent) => {
                       if (isNoviError(error) && error.code === "conflict") {
@@ -1120,7 +1120,6 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
           open={dialog === "save" || dialog === "save-as"}
           onOpenChange={(open) => setDialog(open ? dialog : null)}
           draft={present}
-          metadata={metadata}
           suggestedName={
             dialog === "save-as" && question
               ? t("{name} (copy)", { name: question.name })
@@ -1166,7 +1165,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
                 query: sent.query,
                 visualization: sent.visualization,
               },
-              resultColumns: savedColumns(sent, metadata).resultColumns ?? [],
+              resultColumns: draftColumns(sent, metadata),
             });
             if (kept === null) {
               toast({

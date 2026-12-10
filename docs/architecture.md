@@ -177,7 +177,9 @@ The application database holds:
   authorized against the query read before the transaction and compared
   again with the locked row: when they differ, the change is refused (a
   conflict if the revision moved), and the result columns written are
-  always those of the query written. A change to a question answers with
+  always those of the query written: the server's, as `describe()` gives
+  them or a run of a SQL question stores them; a request carries none. A
+  change to a question answers with
   the question only to someone who may see it; someone who may change it
   but not read its data gets its outline (where it is, its revision, what
   they may do), and no comparison of a query or a size tells them

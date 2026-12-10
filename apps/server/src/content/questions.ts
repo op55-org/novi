@@ -291,7 +291,6 @@ export async function createQuestion(
     dashboardId?: string;
     query: Query;
     visualization?: Visualization;
-    resultColumns?: QueryColumn[];
   },
   options: { within?: WithinChange } = {},
 ): Promise<Question> {
@@ -521,11 +520,10 @@ export async function updateQuestion(
     description?: string | null;
     query?: Query;
     visualization?: Visualization;
-    resultColumns?: QueryColumn[];
   },
   options: { within?: WithinChange } = {},
 ): Promise<ChangedQuestion> {
-  const { revision, resultColumns: _ignored, ...fields } = changes;
+  const { revision, ...fields } = changes;
   const action =
     fields.query !== undefined || fields.visualization !== undefined ? "edit" : "rename";
   // Access first: nothing of the question is read for, compared with, or told to someone

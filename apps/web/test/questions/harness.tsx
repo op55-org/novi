@@ -572,6 +572,22 @@ export class FakeQuestionApi {
       }
       return ok(this.statement(body.query as StructuredQuery));
     }
+    // As the server's contracts: a change takes only what it names, and refuses anything else.
+    const known =
+      route === "POST /api/v1/questions"
+        ? ["name", "description", "collectionId", "dashboardId", "query", "visualization"]
+        : /^PATCH \/api\/v1\/questions\/[^/]+$/.test(route)
+          ? ["revision", "name", "description", "query", "visualization"]
+          : null;
+    const unknown =
+      known === null ? undefined : Object.keys(body).find((key) => !known.includes(key));
+    if (unknown !== undefined) {
+      return refuse(
+        400,
+        "invalid-request",
+        `The request is not valid: unknown field "${unknown}".`,
+      );
+    }
     if (route === "POST /api/v1/questions") return this.create(body);
     const dependents = /^GET \/api\/v1\/questions\/([^/]+)\/dependents$/.exec(route);
     if (dependents?.[1]) {

@@ -152,7 +152,6 @@ export const questionRoutes = {
         dashboardId: idSchema.optional(),
         query: querySchema,
         visualization: visualizationSchema.optional(),
-        resultColumns: resultColumnsSchema.optional(),
       })
       .refine((body) => (body.collectionId === undefined) !== (body.dashboardId === undefined), {
         message: "A question goes in a collection or on a dashboard: give one of the two.",
@@ -180,7 +179,6 @@ export const questionRoutes = {
       description: descriptionSchema.optional(),
       query: querySchema.optional(),
       visualization: visualizationSchema.optional(),
-      resultColumns: resultColumnsSchema.optional(),
     }),
     response: changedQuestionSchema,
     summary:
