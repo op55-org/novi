@@ -35,10 +35,11 @@ import {
 import { audit } from "../services/audit.ts";
 import { readSignInRequired } from "../services/settings.ts";
 import type { Actor, Services } from "../services.ts";
+import { revokePersonTokens } from "./access-tokens.ts";
 import { insertUser } from "./accounts.ts";
 import { issueLink, revokePersonLinks } from "./links.ts";
 import { originColumns, originOf, providerOfMembership, sortOrigins } from "./memberships.ts";
-import { endUserSessions } from "./sessions.ts";
+import { endUserSessions, noteSessionsEnded } from "./sessions.ts";
 import type { Subject } from "./subject.ts";
 
 /**
@@ -482,8 +483,14 @@ export async function updateUser(
     }
     if (deactivating) {
       await endUserSessions(tx, id);
-      // A link made before stays dead once they are reactivated.
+      // A link or token made before stays dead once they are reactivated.
       await revokePersonLinks(tx, id);
+      await revokePersonTokens(
+        tx,
+        id,
+        actor.subject.type === "user" ? actor.subject.userId : null,
+        now,
+      );
     }
     const changed = Object.keys(changes).filter(
       (key) => key !== "attributes" && key !== "revision",
@@ -597,6 +604,7 @@ export async function signOutUserEverywhere(
     const [user] = await tx.select({ id: users.id }).from(users).where(eq(users.id, id));
     if (!user) throw new NoviError("not-found", "There is no such person.");
     await endUserSessions(tx, id);
+    await noteSessionsEnded(tx, [id], services.clock.now());
     await audit(services, tx, actor, {
       action: "user.sign-out-everywhere",
       entityType: "user",

@@ -9,8 +9,16 @@ import {
 } from "@novi/core";
 import { and, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { auditEvents, identities, memberships, sessions, users } from "../src/db/schema.ts";
+import {
+  accessTokens,
+  auditEvents,
+  identities,
+  memberships,
+  sessions,
+  users,
+} from "../src/db/schema.ts";
 import { recoveryLink } from "../src/identity/accounts.ts";
+import { initializeMessage, makeToken, rawMcp, turnOnAgents } from "./support/agents.ts";
 import { Browser } from "./support/browser.ts";
 import { startTestProvider } from "./support/oidc-provider.ts";
 import { changePerson, makeGroup, ORIGIN } from "./support/server.ts";
@@ -729,6 +737,165 @@ describe("groups' members", () => {
         .where(and(eq(users.id, id), eq(users.emailVerified, false)));
       expect(row).toHaveLength(1);
       void memberships;
+    } finally {
+      await world.stop();
+    }
+  });
+});
+
+/**
+ * A token for agents is its person's standing permission: it acts only while
+ * they could sign in at all, and once an administrator ends their sessions,
+ * only after they sign in again.
+ */
+describe("tokens for agents", () => {
+  async function acts(world: SsoWorld, secret: string): Promise<boolean> {
+    const response = await rawMcp(world.server, {
+      body: initializeMessage(),
+      headers: { authorization: `Bearer ${secret}` },
+    });
+    if (response.status !== 200 && response.status !== 401) {
+      throw new Error(`The endpoint answered ${response.status}.`);
+    }
+    return response.status === 200;
+  }
+
+  const minute = (world: SsoWorld) => world.server.clock.advance(60_000);
+
+  async function withPassword(world: SsoWorld, email: string) {
+    const client = await world.server.addUser(world.admin, {
+      email,
+      name: email.split("@")[0] ?? "",
+    });
+    const id = (await client.me()).user.id;
+    const signInAgain = async () => {
+      minute(world);
+      await client.ok(authRoutes.signIn, { body: { email, password: "a good password" } });
+    };
+    return { client, id, signInAgain };
+  }
+
+  it("die with their person's deactivation, and stay dead after reactivation", async () => {
+    const world = await ssoWorld();
+    try {
+      await turnOnAgents(world.admin);
+      const ann = await withPassword(world, "ann@example.com");
+      const token = await makeToken(ann.client, []);
+      expect(await acts(world, token.secret)).toBe(true);
+      await changePerson(world.admin, ann.id, { active: false });
+      expect(await acts(world, token.secret)).toBe(false);
+      await changePerson(world.admin, ann.id, { active: true });
+      await ann.signInAgain();
+      expect(await acts(world, token.secret)).toBe(false);
+      const [row] = await world.server.services.db
+        .select()
+        .from(accessTokens)
+        .where(eq(accessTokens.id, token.id));
+      expect(row?.revokedBy).toBe((await world.admin.me()).user.id);
+    } finally {
+      await world.stop();
+    }
+  });
+
+  it("stop when an administrator signs their person out everywhere, until they sign in again", async () => {
+    const world = await ssoWorld();
+    try {
+      await turnOnAgents(world.admin);
+      const ann = await withPassword(world, "ann@example.com");
+      const token = await makeToken(ann.client, []);
+      minute(world);
+      await world.admin.ok(userRoutes.signOutEverywhere, { params: { id: ann.id } });
+      expect(await acts(world, token.secret)).toBe(false);
+      await ann.signInAgain();
+      expect(await acts(world, token.secret)).toBe(true);
+      // Signing out everywhere herself ends her sessions, not her tokens: she revokes those.
+      minute(world);
+      await ann.client.ok(authRoutes.signOutEverywhere, {});
+      expect(await acts(world, token.secret)).toBe(true);
+    } finally {
+      await world.stop();
+    }
+  });
+
+  it("stop with their person's only way in, and after turning it off until they sign in again", async () => {
+    const world = await ssoWorld({ admission: { newPeople: "anyone" } });
+    try {
+      await turnOnAgents(world.admin);
+      const id = world.provider.id;
+      const cyAtAcme = person("cy-1", { email: "cy@example.com", email_verified: true });
+      const cy = await world.signIn(cyAtAcme);
+      const cyId = (await cy.browser.ok(meRoutes.get, {})).user.id;
+      const token = await makeToken(clientOf(world.server, cy.browser), []);
+      expect(await acts(world, token.secret)).toBe(true);
+
+      minute(world);
+      await world.admin.ok(signInProviderRoutes.setEnabled, {
+        params: { id },
+        body: { enabled: false },
+      });
+      expect(await acts(world, token.secret)).toBe(false);
+      await world.admin.ok(signInProviderRoutes.setEnabled, {
+        params: { id },
+        body: { enabled: true },
+      });
+      // Signed out by an administrator and not signed in since.
+      expect(await acts(world, token.secret)).toBe(false);
+      minute(world);
+      expect((await world.signIn(cyAtAcme, { browser: cy.browser })).failed).toBeNull();
+      expect(await acts(world, token.secret)).toBe(true);
+
+      // Disconnected, Cy has no way in at all.
+      minute(world);
+      await world.admin.ok(userRoutes.disconnect, { params: { id: cyId, providerId: id } });
+      expect(await acts(world, token.secret)).toBe(false);
+
+      // Deleting the provider ends Dee's only way in. She signed out first, so it ends no
+      // session of hers: losing her way in alone stops the token.
+      const dee = await world.signIn(
+        person("dee-1", { email: "dee@example.com", email_verified: true }),
+      );
+      const deeClient = clientOf(world.server, dee.browser);
+      const deeToken = await makeToken(deeClient, []);
+      await deeClient.ok(authRoutes.signOut, {});
+      expect(await acts(world, deeToken.secret)).toBe(true);
+      await world.admin.ok(signInProviderRoutes.delete, { params: { id } });
+      expect(await acts(world, deeToken.secret)).toBe(false);
+    } finally {
+      await world.stop();
+    }
+  });
+
+  it("stop through Disconnect for someone with a password until they sign in again, and go on when single sign-on is required", async () => {
+    const world = await ssoWorld({
+      admission: { newPeople: "none", domains: ["example.com"], existingAccounts: true },
+    });
+    try {
+      await turnOnAgents(world.admin);
+      const ann = await withPassword(world, "ann@example.com");
+      const joined = await world.signIn(
+        person("ann-1", { email: "ann@example.com", email_verified: true }),
+      );
+      expect(joined.failed).toBeNull();
+      const token = await makeToken(ann.client, []);
+      minute(world);
+      await world.admin.ok(userRoutes.disconnect, {
+        params: { id: ann.id, providerId: world.provider.id },
+      });
+      // A wrong join may have made it: it waits for Ann to sign in herself.
+      expect(await acts(world, token.secret)).toBe(false);
+      await ann.signInAgain();
+      expect(await acts(world, token.secret)).toBe(true);
+
+      // Ada comes through the provider and requires it; Ann's password no longer signs her in.
+      const ada = await world.signIn(
+        person("ada-1", { email: "admin@example.com", email_verified: true }),
+      );
+      expect(ada.failed).toBeNull();
+      const settings = await ada.browser.ok(signInSettingsRoutes.get, {});
+      await ada.browser.ok(signInSettingsRoutes.update, {
+        body: { revision: settings.revision, required: true },
+      });
+      expect(await acts(world, token.secret)).toBe(true);
     } finally {
       await world.stop();
     }

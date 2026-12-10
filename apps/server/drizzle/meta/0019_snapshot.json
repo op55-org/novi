@@ -1,5 +1,5 @@
 {
-  "id": "33b10f69-3c06-4e80-b770-b31aef9aebbc",
+  "id": "ae0c36f1-b703-41af-97cc-1e86532ca38d",
   "prevId": "564dab6f-5ff7-46c8-a3c4-781625708e67",
   "version": "7",
   "dialect": "postgresql",
@@ -4699,6 +4699,12 @@
         },
         "deactivated_at": {
           "name": "deactivated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "sessions_ended_at": {
+          "name": "sessions_ended_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false

@@ -110,6 +110,13 @@ export const users = pgTable(
     updatedAt: updatedAt(),
     lastSignInAt: at("last_sign_in_at"),
     deactivatedAt: at("deactivated_at"),
+    /**
+     * When an administrator last ended their sessions: Sign out everywhere
+     * on their page, Disconnect, or turning off or deleting the provider a
+     * session began through. Their tokens act again only once they sign in
+     * after it (`last_sign_in_at` later).
+     */
+    sessionsEndedAt: at("sessions_ended_at"),
   },
   (t) => [
     index("users_name_idx").on(byBytes(t.sortKey), t.id),

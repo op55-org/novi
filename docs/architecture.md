@@ -2232,9 +2232,9 @@ already open, a password's included, go on until they end.
 
 | Change | What goes with it |
 | --- | --- |
-| Turning a provider off | The sessions begun through it. |
-| Deleting a provider | Its identities, attempts, and sessions, the memberships it gave (each audited as one removed by hand is), and the attributes it gave. |
-| Disconnecting a person from a provider (their page) | Their identity there, with the memberships, attributes, and sessions it gave them; their next sign-in through it is treated as their first, and the provider's rules of who gets in decide again. Audited. |
+| Turning a provider off | The sessions begun through it; their people's tokens until they sign in again, and while they have no other way in. |
+| Deleting a provider | Its identities, attempts, and sessions, the memberships it gave (each audited as one removed by hand is), and the attributes it gave; the tokens of the people it signs out until they sign in again, and of anyone left with no way in. |
+| Disconnecting a person from a provider (their page) | Their identity there, with the memberships, attributes, and sessions it gave them, and their tokens until they sign in again (a wrong join may have made them); their next sign-in through it is treated as their first, and the provider's rules of who gets in decide again. Audited. |
 | Mapping nothing to Administrators from a provider | Nothing at once; the Administrators it gave go at each person's next sign-in. |
 
 Each asks first, saying what it does now
@@ -2554,7 +2554,8 @@ answers any request. In order:
    with `WWW-Authenticate: Bearer resource_metadata="…"`. One that is not a
    live token of a person who may sign in: `401` with
    `error="invalid_token"`, the same whether it is not a token, revoked,
-   expired, or its person deactivated; these are limited per address.
+   expired, or its person may not act through one (see the token's
+   **Ends** below); these are limited per address.
 4. The SDK answers the protocol, offering only the tools the token's
    scopes and the results' choice allow, each with its input and output
    schemas, annotations, and an answer both as structured content and as
@@ -2589,7 +2590,8 @@ logged by its kind alone.
 | Belongs to | A person and a client: personal tokens to the one built-in `personal` client, so tokens a registered client is issued later fit the same rows. |
 | Lifetime | 30 days unless the person chooses (at most the administrator's longest, 90 by default). |
 | At most | 50 live tokens per person, counted under a lock on the person. |
-| Ends | Revoked by its person or an administrator, at once on every server; expired; or its person deactivated. Revoked and expired tokens are deleted 30 days later. |
+| Ends | Revoked by its person or an administrator, at once on every server; expired; or revoked with its person's deactivation, for good. Revoked and expired tokens are deleted 30 days later. |
+| Acts | Only while its person could sign in at all (active, with a password or an identity at a provider that is on; whether single sign-on is required is not asked), and, once an administrator ended their sessions (`users.sessions_ended_at`: **Sign out everywhere** on their page, **Disconnect**, turning off or deleting the provider a session began through), only after they signed in since. Decided where a token becomes a subject, on every request. |
 
 ## Security
 

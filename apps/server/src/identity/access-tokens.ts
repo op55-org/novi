@@ -11,9 +11,9 @@ import {
   PERSONAL_TOKEN_PREFIX,
   personalTokenPattern,
 } from "@novi/core";
-import { and, eq, gt, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, exists, gt, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import type { Executor } from "../db/database.ts";
-import { accessTokens, users } from "../db/schema.ts";
+import { accessTokens, identities, signInProviders, users } from "../db/schema.ts";
 import { hashToken } from "../platform/tokens.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
@@ -242,7 +242,8 @@ export interface VerifiedToken {
 /**
  * The live token a bearer token's text is, with its person, or null: text
  * that is not a token's form, a token that does not exist, was revoked, or
- * has expired, and a person who is deactivated all answer null alike.
+ * has expired, and a person who may not act through one (see
+ * `mayActThroughToken`) all answer null alike.
  */
 export async function verifyAccessToken(
   services: Pick<Services, "db" | "clock">,
@@ -255,9 +256,59 @@ export async function verifyAccessToken(
     .from(accessTokens)
     .where(eq(accessTokens.tokenHash, hashToken(text)));
   if (!row || row.revokedAt !== null || row.expiresAt.getTime() <= now.getTime()) return null;
+  if (!(await mayActThroughToken(services.db, row.userId))) return null;
   const person = await loadUserSubject(services.db, row.userId, null);
   if (!person) return null;
   return { row, subject: { ...person, invocation: invocationOf(row) } };
+}
+
+/**
+ * Whether a person's tokens may act for them now. A token is the person's
+ * standing permission, so it acts only while they could sign in at all:
+ * active, with a password or an identity at a provider that is on. Whether
+ * single sign-on is required is not asked: requiring it does not by itself
+ * stop tokens. And once an administrator ended their sessions, it acts
+ * again only after they signed in since.
+ */
+async function mayActThroughToken(executor: Executor, userId: string): Promise<boolean> {
+  const [found] = await executor
+    .select({ id: users.id })
+    .from(users)
+    .where(
+      and(
+        eq(users.id, userId),
+        eq(users.active, true),
+        or(
+          isNotNull(users.passwordHash),
+          exists(
+            executor
+              .select({ one: sql`1` })
+              .from(identities)
+              .innerJoin(signInProviders, eq(signInProviders.id, identities.providerId))
+              .where(and(eq(identities.userId, users.id), eq(signInProviders.enabled, true))),
+          ),
+        ),
+        or(isNull(users.sessionsEndedAt), gt(users.lastSignInAt, users.sessionsEndedAt)),
+      ),
+    );
+  return found !== undefined;
+}
+
+/**
+ * Revokes every live token of a person, as by `by` (an administrator, or
+ * null for Novi itself). For deactivation: a token dies with its person's
+ * ability to sign in, and stays dead if they are reactivated.
+ */
+export async function revokePersonTokens(
+  executor: Executor,
+  userId: string,
+  by: string | null,
+  at: Date,
+): Promise<void> {
+  await executor
+    .update(accessTokens)
+    .set({ revokedAt: at, revokedBy: by })
+    .where(and(eq(accessTokens.userId, userId), isNull(accessTokens.revokedAt)));
 }
 
 /** The invocation a token gives, between calls. */

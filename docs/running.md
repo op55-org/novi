@@ -724,6 +724,19 @@ Under **Advanced options**: one data source, one collection (and what it
 holds), and how long it lasts. The token is shown once, with the server's
 address; copy it then. **Revoke** ends it at the agent's next request.
 
+### When a token stops
+
+A token is its person's standing permission: it works while they could
+sign in at all.
+
+| What happens to its person | Their tokens |
+| --- | --- |
+| Deactivated | Revoked, and stay so if they are reactivated. |
+| No way left to sign in: no password, and no identity at a provider that is on (turned off, deleted, or **Disconnect**) | Refused while that lasts. |
+| An administrator ends their sessions: **Sign out everywhere** on their page, **Disconnect from** a provider, or turning off or deleting the provider a session began through | Refused until they sign in again. |
+| They sign out everywhere themselves | Go on: revoke them on their account page. |
+| Single sign-on becomes required | Go on, even for someone whose only way in was a password. To stop those, revoke them under **Admin → Agents**. |
+
 ### Connecting a client
 
 Any client that speaks the protocol over Streamable HTTP and can send a

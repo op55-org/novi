@@ -11,7 +11,7 @@ import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import { assertAdministratorRemains } from "./administrators.ts";
 import { getUser } from "./people.ts";
-import { endProviderSessions } from "./sessions.ts";
+import { endProviderSessions, noteSessionsEnded } from "./sessions.ts";
 
 /**
  * Disconnecting a person from a sign-in provider: undoing a wrong join, or
@@ -89,7 +89,9 @@ export async function disconnectIdentity(
         updatedAt: services.clock.now(),
       })
       .where(eq(users.id, userId));
-    const signedOut = await endProviderSessions(tx, providerId, userId);
+    const signedOut = (await endProviderSessions(tx, providerId, userId)).length;
+    // Their tokens too, until they sign in again: a wrong join may have made them.
+    await noteSessionsEnded(tx, [userId], services.clock.now());
     for (const { groupId } of given) {
       await audit(services, tx, actor, {
         action: "group.remove-member",

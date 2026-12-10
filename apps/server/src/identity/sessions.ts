@@ -1,5 +1,6 @@
 import { newId } from "@novi/core";
 import { and, eq, lt, ne, or, sql } from "drizzle-orm";
+import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { sessions, users } from "../db/schema.ts";
 import { hashToken, newToken } from "../platform/tokens.ts";
@@ -109,13 +110,13 @@ export async function endUserSessions(
 
 /**
  * Ends the sessions begun through a provider (`method` is its id), or
- * only `userId`'s; returns how many people were signed out.
+ * only `userId`'s; returns the people signed out.
  */
 export async function endProviderSessions(
   executor: Executor,
   providerId: string,
   userId?: string,
-): Promise<number> {
+): Promise<string[]> {
   const ended = await executor
     .delete(sessions)
     .where(
@@ -124,7 +125,22 @@ export async function endProviderSessions(
         : and(eq(sessions.method, providerId), eq(sessions.userId, userId)),
     )
     .returning({ userId: sessions.userId });
-  return new Set(ended.map((row) => row.userId)).size;
+  return [...new Set(ended.map((row) => row.userId))];
+}
+
+/**
+ * Records that an administrator ended these people's sessions at `at`.
+ * Their tokens for agents act again only once they sign in after it: what
+ * ended a session ends a token's use too, until the person shows they can
+ * still sign in.
+ */
+export async function noteSessionsEnded(
+  executor: Executor,
+  userIds: readonly string[],
+  at: Date,
+): Promise<void> {
+  if (userIds.length === 0) return;
+  await executor.update(users).set({ sessionsEndedAt: at }).where(inIds(users.id, userIds));
 }
 
 /** How many people have a session begun through a provider. */

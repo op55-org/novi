@@ -39,6 +39,7 @@ import {
   countProviderSessions,
   endProviderSessions,
   isProviderSession,
+  noteSessionsEnded,
 } from "./sessions.ts";
 
 /**
@@ -529,7 +530,9 @@ export async function setProviderEnabled(
         { providerId: id, signIn: true, memberships: false },
         `Turning ${current.name} off`,
       );
-      signedOut = await endProviderSessions(tx, id);
+      const ended = await endProviderSessions(tx, id);
+      await noteSessionsEnded(tx, ended, services.clock.now());
+      signedOut = ended.length;
     }
     if (current.enabled !== enabled) {
       await tx
@@ -584,7 +587,9 @@ export async function deleteProvider(services: Services, actor: Actor, id: strin
       { providerId: id, signIn: true, memberships: true },
       `Deleting ${current.name}`,
     );
-    const signedOut = await endProviderSessions(tx, id);
+    const ended = await endProviderSessions(tx, id);
+    await noteSessionsEnded(tx, ended, services.clock.now());
+    const signedOut = ended.length;
     const attributesGiven = await tx
       .select({ userId: providedAttributes.userId, name: providedAttributes.name })
       .from(providedAttributes)
