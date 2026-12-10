@@ -17,7 +17,9 @@ import type { PullBatch, PullEnd, SyncedConnection } from "./types.ts";
  * | `stopped` | Its signal aborted: an administrator stopped it, or its server is stopping. |
  * | `throttled` | The service asked Novi to wait longer than a sync waits in place (`retryAfterMs`). |
  *
- * Any other error ends the pass and is thrown.
+ * Any other error ends the pass and is thrown; so does what `check` throws
+ * between batches (the working copy grew past its largest size, the disk
+ * is nearly full).
  */
 
 /** Where a pass has got, for the record while it runs. */
@@ -30,9 +32,15 @@ export interface PassProgress {
   rows: number;
 }
 
+/** What a pass itself did: batches written and pulls ended, whatever they held. */
+export interface PassWork {
+  batches: number;
+  pullsEnded: number;
+}
+
 export type PassEnd =
-  | { finished: true; tablesRead: number; rows: number }
-  | {
+  | ({ finished: true; tablesRead: number; rows: number } & PassWork)
+  | ({
       finished: false;
       stoppedBy: "time-limit" | "stopped" | "throttled";
       /** For `throttled`: how long the service asked to wait, in milliseconds. */
@@ -41,7 +49,7 @@ export type PassEnd =
       table: string | null;
       tablesRead: number;
       rows: number;
-    };
+    } & PassWork);
 
 export interface PassOptions {
   connection: SyncedConnection;
@@ -52,6 +60,8 @@ export interface PassOptions {
   until: number;
   /** Told after each batch and table. */
   progress?: ((progress: PassProgress) => void) | undefined;
+  /** Run before each table and after each batch; what it throws ends the pass. */
+  check?: (() => Promise<void>) | undefined;
   /** The clock, for tests. */
   now?: (() => number) | undefined;
 }
@@ -61,6 +71,8 @@ export async function runPass(options: PassOptions): Promise<PassEnd> {
   const { connection, copy, signal } = options;
   const now = options.now ?? Date.now;
   let table: string | null = null;
+  const work: PassWork = { batches: 0, pullsEnded: 0 };
+  const check = options.check ?? (async () => undefined);
   const stop = (
     stoppedBy: "time-limit" | "stopped" | "throttled",
     retryAfterMs: number | null = null,
@@ -71,16 +83,18 @@ export async function runPass(options: PassOptions): Promise<PassEnd> {
     table,
     tablesRead: copy.tablesDone,
     rows: copy.rows,
+    ...work,
   });
   const report = () => options.progress?.({ table, tablesRead: copy.tablesDone, rows: copy.rows });
 
   try {
     const tables = await connection.tables(signal);
-    await copy.keepOnly(tables.map((each) => each.name));
+    await copy.declare(tables);
     for (const declared of tables) {
       table = declared.name;
       if (signal.aborted) return stop("stopped");
       if (now() >= options.until) return stop("time-limit");
+      await check();
       const start = await copy.start(declared);
       if (start.done) continue;
       report();
@@ -100,7 +114,9 @@ export async function runPass(options: PassOptions): Promise<PassEnd> {
             break;
           }
           await copy.write(declared.name, next.value);
+          work.batches++;
           report();
+          await check();
           if (signal.aborted) return stop("stopped");
           if (now() >= options.until) return stop("time-limit");
         }
@@ -111,10 +127,11 @@ export async function runPass(options: PassOptions): Promise<PassEnd> {
         }
       }
       await copy.end(declared.name, ended);
+      work.pullsEnded++;
       report();
     }
     table = null;
-    return { finished: true, tablesRead: copy.tablesDone, rows: copy.rows };
+    return { finished: true, tablesRead: copy.tablesDone, rows: copy.rows, ...work };
   } catch (error) {
     const wait = throttledFor(error);
     if (wait !== null) return stop("throttled", wait);

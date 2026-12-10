@@ -37,15 +37,32 @@ import type { FormSpec, FormValue, Json } from "@novi/core";
  *   store keeps them and never reads them.
  * - **Batches are bounded.** A kind yields rows as the service sends them,
  *   a page at a time, never a whole table: what the sync holds at once is
- *   one batch, whatever the size of the source.
- * - **Waiting is the service's to ask.** Requests go through
- *   `SyncedContext.fetch`, which honors the service's requests to wait;
- *   a kind that reaches its service another way reports being asked to wait
- *   by throwing `throttled` (`errors.ts`), and the sync stops where it is
- *   and goes on once the wait is over.
+ *   one batch, whatever the size of the source. A kind asks the service for
+ *   pages of a size it names, and an answer with more than it asked for is
+ *   the service's failure, not rows. The store refuses a batch past its
+ *   bounds whatever the kind (`MAX_BATCH_VALUES`, `MAX_BATCH_BYTES` in
+ *   `store.ts`), naming the table.
+ * - **Places to go on from move on.** A batch's `resume` and a pull's
+ *   `mark` are checked when they are handed over (size, depth, characters);
+ *   a pull that gives a `resume` it gave before is going in circles and
+ *   fails.
+ * - **Names are the service's.** A kind names tables and columns as the
+ *   service does; the store gives each a name people's SQL can use, distinct
+ *   in its table, and keeps the service's own as its label (`names.ts`).
+ * - **The network is reached only through `SyncedContext.fetch`**, which
+ *   holds every request to the operator's rules and honors the service's
+ *   requests to wait. A kind built on a service's SDK gives the SDK a
+ *   request handler that sends through `fetch`; nothing else of a kind opens
+ *   a connection. A kind that learns of a wait another way reports it by
+ *   throwing `throttled` (`errors.ts`), and the sync stops where it is and
+ *   goes on once the wait is over (at most a day).
+ * - **Credentials come from the form.** A kind never falls back to what the
+ *   server's environment or its cloud role offers because a field was left
+ *   empty; using the server's own role is a choice its form offers by name.
  * - **Errors are `NoviError`s a person can act on**: the token was refused
  *   and what scope it needs, the organization does not exist. Never a
- *   secret, never a row.
+ *   secret, never a row. The server takes the form's secrets out of what
+ *   it keeps or shows of an error, and bounds its length, whatever the kind.
  */
 
 /**
@@ -94,12 +111,17 @@ export type SyncedKey = Readonly<Record<string, SyncedValue>>;
 
 export interface SyncedColumn {
   /**
-   * Its name in the copy, which people's SQL uses: unique in its table
-   * ignoring case, 1 to 63 characters, without control characters. Words
-   * in lower case joined by `_` read best (Novi shows `assigned_to` as
-   * "Assigned to").
+   * Its name, as the service names it: rows give its value under this
+   * name. The store makes it a name people's SQL can use (`names.ts`);
+   * words in lower case joined by `_` are kept as they are and read best
+   * (Novi shows `assigned_to` as "Assigned to").
    */
   name: string;
+  /**
+   * Set by the store, never by a kind: the service's own name, where the
+   * copy names the column otherwise.
+   */
+  label?: string | undefined;
   type: SyncedType;
   /** For `decimal`: digits after the point, 0 to 38. */
   scale?: number | undefined;
@@ -132,8 +154,10 @@ export interface SyncedRelation {
 }
 
 export interface SyncedTable {
-  /** Its name in the copy, as for a column. */
+  /** Its name, as for a column. */
   name: string;
+  /** Set by the store, as for a column. */
+  label?: string | undefined;
   description?: string | null | undefined;
   columns: SyncedColumn[];
   /**

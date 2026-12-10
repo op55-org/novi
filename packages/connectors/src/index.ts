@@ -17,18 +17,44 @@ export { sqliteDriver } from "./drivers/sqlite/driver.ts";
 export { runLabel, type StopReason, stoppedError } from "./run-control.ts";
 export { createSampleDatabase, type SampleDatabaseOptions } from "./sample/sample.ts";
 export { type SyncedCopy, type SyncedSourceContext, syncedDriver } from "./synced/driver.ts";
-export { throttled, throttledFor } from "./synced/errors.ts";
+export {
+  DEFAULT_WAIT_SECONDS,
+  MAX_SERVICE_TEXT,
+  MAX_WAIT_SECONDS,
+  throttled,
+  throttledFor,
+  waitSeconds,
+  withoutSecrets,
+} from "./synced/errors.ts";
+export { allowedName, copyNames, NAME_MAX } from "./synced/names.ts";
 export { createServiceFetch, retryAfterSeconds, type ServiceFetchOptions } from "./synced/fetch.ts";
 export { type AzureDevOpsOptions, azureDevOpsBoards } from "./synced/kinds/azure-devops/index.ts";
 export { createSyncedKindRegistry, type SyncedKindRegistry } from "./synced/registry.ts";
 export {
   COPY_VERSION,
   type CopyDeclaration,
+  checkPlace,
+  type DeclarationRead,
+  isOtherWorkingCopy,
+  MAX_BATCH_BYTES,
+  MAX_BATCH_VALUES,
+  MAX_COLUMNS,
+  MAX_PLACE_BYTES,
+  MAX_PLACE_DEPTH,
   parseDeclaration,
+  readDeclaration,
   type TableStart,
+  WORKING_VERSION,
   WorkingCopy,
   type WorkingCopyOptions,
+  WRITER_MEMORY_MB,
 } from "./synced/store.ts";
-export { type PassEnd, type PassOptions, type PassProgress, runPass } from "./synced/sync.ts";
+export {
+  type PassEnd,
+  type PassOptions,
+  type PassProgress,
+  type PassWork,
+  runPass,
+} from "./synced/sync.ts";
 export type * from "./synced/types.ts";
 export type * from "./types.ts";
