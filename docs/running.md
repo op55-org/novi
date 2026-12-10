@@ -657,7 +657,12 @@ what InfluxDB has written to files (`system.parquet_files`), which leaves
 out rows still in its write buffer; Novi never counts rows itself. A
 table InfluxDB has deleted but not yet removed is listed by the server
 under its name and the time of deletion (`cpu-20261210T044821`); Novi
-leaves such names out.
+leaves out the tables the server's own catalog marks deleted
+(`system.tables` in its `_internal` database), so a table written with
+such a name is listed. A token that may not read `_internal` (one for
+this database alone) gets no such word from the server, and then every
+table is listed, a deleted one among them, which a question then cannot
+find.
 
 **Listing many tables.** Sync reads tables by name a hundred at a time,
 after the last name it read, so a sync that stopped goes on from there:

@@ -1160,7 +1160,7 @@ What InfluxDB taught, beside the others' answers:
 | How is a statement stopped? | By closing its request, which the server notices; nothing confirms it, and there is no time limit | Held to the run's own time limit (`StopOutcome` not confirmed) |
 | What does a read-only token allow? | Core has administrator tokens only; Enterprise has tokens for reading a database | The query API plans reads only, whatever the token |
 | Where are keys and estimates? | `information_schema`; files in `system.parquet_files`, partitioned by time and sorted by tags | Partition key `time`, sort key the tags and `time`; row estimates from the files |
-| How does a deleted table look? | Listed as `name-YYYYMMDDTHHMMSS` until removed | Left out |
+| How does a deleted table look? | Listed as `name-YYYYMMDDTHHMMSS` until removed, which a table may be named too; marked `deleted` in `_internal`'s `system.tables` | Left out by the catalog's mark, never by its name; listed where the token may not read `_internal` |
 
 An engine whose SQL cannot write (InfluxDB's query API) loads the tests'
 tables another way: its test engine gives `append`, and suites that load

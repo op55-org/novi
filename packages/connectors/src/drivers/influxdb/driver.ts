@@ -123,11 +123,13 @@ type Language = keyof typeof LANGUAGES;
 const isLanguage = (kind: string): kind is Language => Object.hasOwn(LANGUAGES, kind);
 
 /**
- * A table InfluxDB deleted and has not removed for good yet, which it
- * lists renamed to its name and the time it was deleted
- * (`cpu-20261210T044821`).
+ * The database that holds the server's own catalog: its `system.tables`
+ * says of each table whether it was deleted (`deleted`). A deleted table is
+ * listed by `information_schema` renamed to its name and the time of its
+ * deletion (`cpu-20261210T044821`) until it is removed for good, and the
+ * planner no longer finds it; a table may be named so by its writer too.
  */
-const DELETED = /-\d{8}T\d{6}$/;
+const CATALOG_DATABASE = "_internal";
 
 /** Why a stopped statement cannot be confirmed to have ended. */
 const NO_CONFIRMATION =
@@ -409,20 +411,25 @@ class InfluxdbConnection implements Connection {
     params: Readonly<Record<string, unknown>>,
     signal: AbortSignal,
     language: Language = "sql",
+    database: string = this.#settings.database,
   ) {
     return this.#request(
       "POST",
       LANGUAGES[language],
-      { db: this.#settings.database, q: text, params, format: "jsonl" },
+      { db: database, q: text, params, format: "jsonl" },
       signal,
     );
   }
 
-  /** Every row of a statement of Novi's own (the catalog, the connection test). */
+  /**
+   * Every row of a statement of Novi's own (the catalog, the connection
+   * test), in the data source's database unless another is named.
+   */
   async #rows(
     text: string,
     params: readonly SqlParam[] = [],
     signal?: AbortSignal,
+    database?: string,
   ): Promise<Row[]> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), OWN_TIMEOUT_MS);
@@ -430,7 +437,13 @@ class InfluxdbConnection implements Connection {
     const abort = () => controller.abort();
     signal?.addEventListener("abort", abort, { once: true });
     try {
-      const response = await this.#query(text, sentParams(params, [], "sql"), controller.signal);
+      const response = await this.#query(
+        text,
+        sentParams(params, [], "sql"),
+        controller.signal,
+        "sql",
+        database,
+      );
       return await readAll(response);
     } catch (error) {
       if (signal?.aborted) {
@@ -476,6 +489,7 @@ class InfluxdbConnection implements Connection {
     // by name, from after the one given (the names compare as the listing
     // sorts them, so one dropped since still marks where to go on).
     let after = options.after?.name ?? "";
+    const deleted = await this.#deletedTables(options.signal);
     while (true) {
       if (options.signal?.aborted) {
         throw new NoviError("query-cancelled", "Reading the tables was cancelled.");
@@ -490,7 +504,7 @@ class InfluxdbConnection implements Connection {
       );
       if (names.length === 0) return;
       const page = await this.#describeTables(
-        names.map((row) => String(row.table_name)),
+        names.map((row) => String(row.table_name)).filter((name) => !deleted?.has(name)),
         options.signal,
       );
       if (page.length > 0) yield page;
@@ -500,12 +514,33 @@ class InfluxdbConnection implements Connection {
     }
   }
 
-  /** The tables named, with their columns and keys, in order of name; deleted tables are left out. */
+  /**
+   * The names of this database's tables the server's catalog marks deleted
+   * (`CATALOG_DATABASE`). Undefined where it does not say: a token for this
+   * database alone may not read the catalog, and then every table listed is
+   * listed, a deleted one among them, which a question then cannot find.
+   */
+  async #deletedTables(signal: AbortSignal | undefined): Promise<ReadonlySet<string> | undefined> {
+    try {
+      const rows = await this.#rows(
+        "SELECT table_name FROM system.tables WHERE database_name = $1 AND deleted",
+        [this.#settings.database],
+        signal,
+        CATALOG_DATABASE,
+      );
+      return new Set(rows.map((row) => String(row.table_name)));
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      // Refused, or not answered: the listing that follows meets a server that does not answer.
+      return undefined;
+    }
+  }
+
+  /** The tables named, with their columns and keys, in order of name. */
   async #describeTables(
-    names: readonly string[],
+    listed: readonly string[],
     signal: AbortSignal | undefined,
   ): Promise<IntrospectedTable[]> {
-    const listed = names.filter((name) => !DELETED.test(name));
     if (listed.length === 0) return [];
     const placeholders = listed.map((_, index) => `$${index + 1}`).join(", ");
     const columns = await this.#rows(

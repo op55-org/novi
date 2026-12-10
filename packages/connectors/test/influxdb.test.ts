@@ -70,7 +70,8 @@ const table = (database: string, name: string, tags: string[], fields: [string, 
  * A database of its own for one part of the tests, with the fixture in
  * InfluxDB's shape: every table has a `time`; `orders` has a tag; there are
  * no views, keys, or decimals. `gone` is made and deleted, so it is listed
- * by the server under its deleted name.
+ * by the server under its deleted name (`gone-` and the time), and
+ * `metrics-20261210T044821` is a table its writer named so.
  */
 async function fixture(name: string): Promise<{ database: string; drop(): Promise<void> }> {
   const database = `novi_${name}_${process.pid}`;
@@ -104,6 +105,7 @@ async function fixture(name: string): Promise<{ database: string; drop(): Promis
     // A third table, so a listing has a middle to go on from.
     "readings,host=alpha usage=21.5 1709553600000000000",
     "gone v=1i 1",
+    "metrics-20261210T044821 v=2i 2",
   ]);
   await admin("DELETE", `/api/v3/configure/table?db=${database}&table=gone`);
   return {
@@ -161,7 +163,13 @@ ORDER BY id`;
 /** What a listing of the fixture must say in InfluxDB's terms. */
 function listing(tables: readonly IntrospectedTable[]): void {
   const byName = new Map(tables.map((each) => [each.name, each]));
-  expect([...byName.keys()].sort()).toEqual(["customers", "orders", "readings"]);
+  // What the server's catalog says is deleted is left out, whatever the names.
+  expect([...byName.keys()].sort()).toEqual([
+    "customers",
+    "metrics-20261210T044821",
+    "orders",
+    "readings",
+  ]);
   const customers = byName.get("customers");
   expect(customers).toMatchObject({ schema: null, kind: "table", description: null });
   expect(customers?.columns.map((column) => [column.name, column.baseType])).toEqual([
@@ -436,6 +444,57 @@ if (server.url === null || server.token === null) {
       ],
       stop: drop,
     };
+  });
+
+  describe("InfluxDB's tables, where the token may not read the server's catalog", () => {
+    it("are every table the database lists: the server says nothing of which were deleted", async () => {
+      const { database, drop } = await fixture("catalog");
+      // In front of the server, refusing what a token for this database alone is refused: the
+      // server's own catalog, `_internal`.
+      const proxy = http.createServer((request, response) => {
+        const chunks: Buffer[] = [];
+        request.on("data", (chunk: Buffer) => chunks.push(chunk));
+        request.on("end", async () => {
+          const body = Buffer.concat(chunks);
+          const asked = body.length > 0 ? (JSON.parse(body.toString()) as { db?: unknown }) : {};
+          if (asked.db === "_internal") {
+            response.statusCode = 403;
+            response.end("token does not have permission to access database _internal");
+            return;
+          }
+          const answer = await fetch(`${server.url}${request.url}`, {
+            method: request.method,
+            headers: {
+              Authorization: String(request.headers.authorization),
+              "Content-Type": String(request.headers["content-type"] ?? "application/json"),
+            },
+            body: request.method === "GET" ? undefined : body,
+          });
+          response.statusCode = answer.status;
+          response.end(Buffer.from(await answer.arrayBuffer()));
+        });
+      });
+      await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+      const connection = await influxdbDriver().connect(
+        { ...settings(database), port: (proxy.address() as AddressInfo).port },
+        createConnectContext(),
+      );
+      try {
+        const names: string[] = [];
+        for await (const page of connection.introspect()) names.push(...page.map((t) => t.name));
+        expect(names.filter((name) => !name.startsWith("gone-"))).toEqual([
+          "customers",
+          "metrics-20261210T044821",
+          "orders",
+          "readings",
+        ]);
+        expect(names.filter((name) => /^gone-\d{8}T\d{6}$/.test(name))).toHaveLength(1);
+      } finally {
+        await connection.close();
+        await new Promise((resolve) => proxy.close(resolve));
+        await drop();
+      }
+    });
   });
 
   describe("InfluxDB runs", () => {
