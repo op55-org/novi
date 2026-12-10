@@ -1,10 +1,12 @@
 import type { Json, ResultSet } from "@novi/core";
-import type { SeriesInfo, StoredSettings } from "@novi/viz";
+import type { SeriesInfo, SettingsPanel, StoredSettings } from "@novi/viz";
 import type { SettingPath } from "../sparse.ts";
 
 /** What every control of the panel reads and writes through. */
 export interface PanelContext {
   result: ResultSet;
+  /** The visualization's panel: what its pickers offer depends on one another (`offeredColumns`). */
+  panel: SettingsPanel;
   /** The settings as stored: sparse. */
   stored: StoredSettings;
   /** The complete settings the visualization draws with, from `resolve`. */

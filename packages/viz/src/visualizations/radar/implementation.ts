@@ -11,7 +11,7 @@ import {
 } from "../../charts/common.ts";
 import { isNameGrouping } from "../../charts/parts.ts";
 import { colorScale } from "../../colors.ts";
-import { columnNamed, isMeasure, type VizColumn } from "../../columns.ts";
+import { columnNamed, isAdditive, isMeasure, type VizColumn } from "../../columns.ts";
 import type { ChartDrawing, SeriesInfo, VisualizationImplementation } from "../../contracts.ts";
 import { labelOf } from "../../fields.ts";
 import { IssueList, keptRows, leaveOutRepeated, rowsMeeting } from "../../issues.ts";
@@ -74,6 +74,7 @@ export const implementation: VisualizationImplementation<RadarSettings> = {
             min: 0,
             max: 1,
             owns: ["seriesSettings"],
+            apartFrom: ["spokes"],
           },
         ],
       },
@@ -85,24 +86,23 @@ export const implementation: VisualizationImplementation<RadarSettings> = {
   },
 
   resolve(columns, stats, stored) {
-    const reader = new SettingsReader(columns, stored);
+    const reader = new SettingsReader(columns, stored, implementation.panel);
     const names = columns.filter(isNameGrouping);
     const fits = (column: VizColumn) => {
       const { distinct } = statsOf(stats, column.name);
       return distinct >= 3 && distinct <= MAX_SPOKES;
     };
-    const spokes = reader.column(
-      "spokes",
-      isNameGrouping,
-      () => (names.find(fits) ?? names[0])?.name ?? null,
-    );
+    const spokes = reader.column("spokes", isNameGrouping, (free) => {
+      const open = names.filter(free);
+      return (open.find(fits) ?? open[0])?.name ?? null;
+    });
     const value = reader.column("value", isMeasure, () => columns.find(isMeasure)?.name ?? null);
     const series = reader.column(
       "series",
-      (column) => isNameGrouping(column) && column.name !== spokes,
-      () =>
-        names.find((column) => column.name !== spokes && statsOf(stats, column.name).distinct <= 8)
-          ?.name ?? null,
+      isNameGrouping,
+      (free) =>
+        names.find((column) => free(column) && statsOf(stats, column.name).distinct <= 8)?.name ??
+        null,
       true,
     );
     return {
@@ -152,12 +152,14 @@ export const implementation: VisualizationImplementation<RadarSettings> = {
       label: name(key),
       color: scale.map[key] ?? "",
     }));
-    // A missing value leaves its vertex out, as a gap; a radar keeps one
-    // value a spoke and shape, the last, so rows repeating one are counted.
+    // A missing value leaves its vertex out, as a gap. Rows sharing a spoke
+    // and shape are summed where their measure adds up, so the vertex shows
+    // their sum; otherwise the last is shown, and the others counted.
     const issues = new IssueList(input);
     const kept = rowsMeeting(input.table, [{ column: value.name, need: "finite" }], issues);
     const place = series ? [spokes.name, series.name] : [spokes.name];
-    leaveOutRepeated(input.table, place, kept, issues, spokes.name);
+    const summed = isAdditive(value);
+    if (!summed) leaveOutRepeated(input.table, place, kept, issues, spokes.name);
     const rows = keptRows(input.table, kept, [...place, value.name]);
     const options: ChartConfig = {
       ...baseOptions(input, settings),
@@ -170,6 +172,7 @@ export const implementation: VisualizationImplementation<RadarSettings> = {
           category: spokes.name,
           value: value.name,
           ...(series ? { series: series.name } : {}),
+          ...(summed ? { reduce: "sum" as const } : {}),
         }),
       ],
     };

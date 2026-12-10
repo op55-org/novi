@@ -56,15 +56,16 @@ describe("defaults people would choose", () => {
     expect(series[0]?.key).toBe("sum_total");
   });
 
-  it("keeps a small card's room for the data: no legend, axis titles, or slice names", async () => {
+  it("keeps a small card's room for the data: no axis titles or slice names, a legend that wraps", async () => {
     const card = { ...interactiveContext(), width: 240, height: 160 };
     const page = { ...interactiveContext(), width: 960, height: 480 };
     const result = fixtures.revenueByMonthAndCategory();
     const settings = { xTitle: "Month", yTitle: "Revenue" };
     const small = chart((await draw("line", result, settings, card)).drawing).options;
     const large = chart((await draw("line", result, settings, page)).drawing).options;
-    expect(small.legend).toBe(false);
-    expect(large.legend).not.toBe(false);
+    // Several series are named at every size: the legend stays, its names wrapped or shortened.
+    expect(small.legend).toEqual({ place: { side: "top" } });
+    expect(large.legend).toEqual({ place: { side: "top" } });
     expect(small.x).not.toHaveProperty("title");
     expect(small.y).not.toHaveProperty("title");
     expect(large.x).toHaveProperty("title", "Month");
@@ -73,7 +74,7 @@ describe("defaults people would choose", () => {
     expect(JSON.stringify(pie.options.marks[0]?.spec)).toContain('"labels":false');
   });
 
-  it("drops the right axis' title and a scatter's key of sizes on a small card too", async () => {
+  it("drops the right axis' title and a scatter's key of sizes, not of colors, on a small card too", async () => {
     const card = { ...interactiveContext(), width: 240, height: 160 };
     const page = { ...interactiveContext(), width: 960, height: 480 };
     const combo = { y: ["sum_total", "count"] };
@@ -84,11 +85,13 @@ describe("defaults people would choose", () => {
     expect(small.yRight).not.toHaveProperty("title");
     expect(large.yRight).toHaveProperty("title", "Count");
     const cities = fixtures.customersByCity();
-    const sized = { x: "count", y: "sum_total", size: "count_2" };
+    const sized = { x: "count", y: "sum_total", size: "count_2", color: "city" };
     const onCard = chart((await draw("scatter", cities, sized, card)).drawing);
     const onPage = chart((await draw("scatter", cities, sized, page)).drawing);
-    expect(JSON.stringify(onCard.options.marks[0]?.spec)).toContain('"legend":false');
-    expect(JSON.stringify(onPage.options.marks[0]?.spec)).not.toContain('"legend":false');
+    expect(onCard.options.legend).toMatchObject({
+      include: [{ mark: "points", channel: "series" }],
+    });
+    expect(onPage.options.legend).not.toHaveProperty("include");
   });
 
   it("ticks an axis of a few whole numbers at whole numbers", async () => {

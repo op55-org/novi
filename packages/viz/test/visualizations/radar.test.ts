@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../../src/fixtures.ts";
+import { noticeTexts } from "../../src/index.ts";
 import { radar } from "../../src/visualizations/radar/definition.ts";
 import { describeVisualization, GONE } from "../conformance.ts";
+import { readDrawing } from "../drawn.ts";
 import { draw, render } from "../helpers.ts";
 
 describeVisualization(radar, {
@@ -38,5 +40,45 @@ describe("a radar of one shape", () => {
     const { drawing: plain } = await draw("radar", result);
     if (plain.kind !== "chart") throw new Error("a radar is a chart");
     expect(strokes(svg)).not.toContain(plain.series[0]?.color.toLowerCase());
+  });
+});
+
+describe("rows sharing a radar's spoke", () => {
+  const SKILL = { name: "skill", displayName: "Skill", baseType: "string" } as const;
+  const measure = (additive: boolean) =>
+    ({
+      name: "score",
+      displayName: "Score",
+      baseType: "integer",
+      kind: "aggregation",
+      additive,
+    }) as const;
+  const shared = (additive: boolean) =>
+    fixtures.makeResult(
+      [SKILL, measure(additive)],
+      [
+        ["Speed", 4],
+        ["Speed", 9],
+        ["Power", 5],
+        ["Range", 6],
+      ],
+    );
+
+  it("are summed where their measure adds up, and none is left out", async () => {
+    const result = shared(true);
+    const drawn = await draw("radar", result);
+    if (drawn.drawing.kind !== "chart") throw new Error("not a chart");
+    expect(drawn.drawing.issues).toEqual([]);
+    expect(readDrawing(render(drawn.drawing, result)).description).toContain("Highest: Speed 13");
+  });
+
+  it("show the last where their measure does not add up, and the others are counted", async () => {
+    const result = shared(false);
+    const drawn = await draw("radar", result);
+    expect(noticeTexts(drawn.notices)).toEqual([
+      "1 row has the same Skill as a later row; the later one is shown.",
+    ]);
+    if (drawn.drawing.kind !== "chart") throw new Error("not a chart");
+    expect(readDrawing(render(drawn.drawing, result)).description).toContain("Highest: Speed 9");
   });
 });

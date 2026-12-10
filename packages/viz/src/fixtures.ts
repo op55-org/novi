@@ -182,6 +182,61 @@ export function revenueByMonthAndCategory(timeZone = "UTC"): ResultSet {
   return makeResult([MONTH, CATEGORY, REVENUE], rows, { timeZone });
 }
 
+/**
+ * Revenue and orders by month and product category: two measures split by
+ * five categories, ten series, more than the palette has colors for.
+ */
+export function revenueAndOrdersByMonthAndCategory(): ResultSet {
+  const source = revenueByMonthAndCategory();
+  const next = random(29);
+  const rows: Value[][] = [];
+  const [months, categories, revenue] = source.data;
+  for (let row = 0; row < 30; row++) {
+    const total = (revenue as (number | null)[])[row] ?? 0;
+    rows.push([
+      (months as (number | null)[])[row] ?? null,
+      (categories as { codes: number[]; dictionary: string[] }).dictionary[
+        (categories as { codes: number[] }).codes[row] ?? -1
+      ] ?? null,
+      total,
+      Math.round(total / (38 + next() * 8)),
+    ]);
+  }
+  return makeResult([MONTH, CATEGORY, REVENUE, ORDERS], rows);
+}
+
+/** Revenue and cost by month and region: two measures split by a grouping, six months of two regions. */
+export function revenueAndCostByMonthAndRegion(): ResultSet {
+  const months = periods({ year: 2026, month: 1 }, 6, "month");
+  const next = random(23);
+  const rows: Value[][] = [];
+  months.forEach((month, index) => {
+    for (const [region, size] of [
+      ["North", 1],
+      ["South", 0.7],
+    ] as const) {
+      const revenue = round((40_000 + index * 2_500 + next() * 6_000) * size);
+      rows.push([month, region, revenue, round(revenue * (0.55 + next() * 0.2))]);
+    }
+  });
+  return makeResult(
+    [
+      MONTH,
+      { name: "region", displayName: "Region", baseType: "string" },
+      { ...REVENUE, displayName: "Revenue" },
+      {
+        name: "sum_cost",
+        displayName: "Cost",
+        baseType: "float",
+        kind: "aggregation",
+        semanticType: "currency",
+        additive: true,
+      },
+    ],
+    rows,
+  );
+}
+
 /** Revenue, orders, and average order value by month. */
 export function revenueByMonth(timeZone = "UTC"): ResultSet {
   const next = random(11);
@@ -331,6 +386,28 @@ export function checkoutFunnel(): ResultSet {
       ["Added to cart", 9_642],
       ["Started checkout", 5_903],
       ["Paid", 4_418],
+    ],
+  );
+}
+
+/** The checkout funnel as unique visitors reaching each step: a distinct count, which does not add up. */
+export function checkoutVisitors(): ResultSet {
+  return makeResult(
+    [
+      { name: "step", displayName: "Step", baseType: "string" },
+      {
+        name: "count_distinct_visitor",
+        displayName: "Distinct values of Visitor",
+        baseType: "integer",
+        kind: "aggregation",
+        additive: false,
+      },
+    ],
+    [
+      ["Visited the shop", 21_044],
+      ["Viewed a product", 15_310],
+      ["Added to cart", 5_206],
+      ["Paid", 2_871],
     ],
   );
 }
@@ -530,6 +607,44 @@ export function ordersByChannelAndCategory(): ResultSet {
   return makeResult(
     [{ name: "channel", displayName: "Channel", baseType: "string" }, { ...CATEGORY }, ORDERS],
     flows,
+  );
+}
+
+/**
+ * The latest order and the first product title sold by channel and
+ * category: measures that are a time and a text, not numbers. Email never
+ * sold Toys, and Direct's latest Books order has no date.
+ */
+export function latestOrderByChannelAndCategory(): ResultSet {
+  const days = periods({ year: 2026, month: 11, day: 2 }, 9, "day");
+  return makeResult(
+    [
+      { name: "channel", displayName: "Channel", baseType: "string" },
+      { ...CATEGORY },
+      {
+        name: "max_created_at",
+        displayName: "Max of Created at",
+        baseType: "date",
+        kind: "aggregation",
+        role: "measure",
+      },
+      {
+        name: "min_product__title",
+        displayName: "Min of Product → Title",
+        baseType: "string",
+        kind: "aggregation",
+        role: "measure",
+      },
+    ],
+    [
+      ["Search", "Kitchen", days[8] ?? 0, "Bread knife"],
+      ["Search", "Books", days[6] ?? 0, "Atlas of trees"],
+      ["Email", "Kitchen", days[3] ?? 0, "Cast iron pan"],
+      ["Email", "Books", days[7] ?? 0, "Atlas of trees"],
+      ["Direct", "Kitchen", days[1] ?? 0, "Bread knife"],
+      ["Direct", "Books", null, "Field guide"],
+      ["Direct", "Toys", days[5] ?? 0, "Kite"],
+    ],
   );
 }
 

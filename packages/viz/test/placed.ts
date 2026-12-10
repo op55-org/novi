@@ -11,6 +11,7 @@ import {
   fieldKind,
   fieldRules,
   type MarkInfo,
+  pairOf,
   type StoredSettings,
 } from "../src/index.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
@@ -167,7 +168,30 @@ export function colorOf(
   const { map } = colorScaleOf(options);
   const series = seriesField(spec);
   if (series !== undefined && !hasColumn(result, series)) return undefined;
-  return map[series === undefined ? field : keyOf(rowValue(result, series, row))];
+  if (series === undefined) return map[field];
+  const key = keyOf(rowValue(result, series, row));
+  // A pair of a value field and a series value is looked up by both
+  // ("revenue, North"), unless its colors follow its series value.
+  return map[pairedBy(spec) === "pair" ? `${field}, ${key}` : key];
+}
+
+/**
+ * What a mark's series stand for where it splits several value fields by
+ * a series field: each pair (`"pair"`), or, with `encode.color.seriesPart`,
+ * the part its colors follow; undefined for other marks.
+ */
+export function pairedBy(spec: Spec): "pair" | "field" | "series" | undefined {
+  if (fieldOf(spec, "series") === undefined || valueFields(spec).length < 2) return undefined;
+  const encode = spec.encode;
+  const color =
+    encode !== null && typeof encode === "object" && "color" in encode
+      ? (encode as Spec).color
+      : undefined;
+  const part =
+    color !== null && typeof color === "object" && "seriesPart" in color
+      ? (color as Spec).seriesPart
+      : undefined;
+  return part === "field" || part === "series" ? part : "pair";
 }
 
 /** A row's value of a field as a mark draws it: where along the value axis, and in what color. */
@@ -198,8 +222,13 @@ export function placedOf(mark: DataMark, options: ChartConfig, result: ResultSet
   const position = fieldOf(spec, horizontal ? "y" : "x");
   const fields = valueFields(spec).filter((field) => hasColumn(result, field));
   const series = seriesField(spec);
-  const fill = spec.stack === "fill";
-  const stacked = spec.stack === true || fill;
+  // `{ offset, groupBy }` stacks pairs: each value field's apart (`"field"`).
+  const stackOptions =
+    spec.stack !== null && typeof spec.stack === "object" ? (spec.stack as Spec) : undefined;
+  const fill = spec.stack === "fill" || stackOptions?.offset === "fill";
+  const stacked = spec.stack === true || fill || stackOptions !== undefined;
+  const apart = stackOptions?.groupBy === "field";
+  const paired = pairedBy(spec);
   const point = spec.type === "line" || spec.type === "point";
   const { order } = colorScaleOf(options);
   const kind = (field: string) => {
@@ -210,7 +239,7 @@ export function placedOf(mark: DataMark, options: ChartConfig, result: ResultSet
     }
   };
   const along = position !== undefined && kind(position) !== "category";
-  const out: (Placed & { layer: number })[] = [];
+  const out: (Placed & { layer: number; stack: string })[] = [];
   for (let row = 0; row < result.rowCount; row++) {
     const place = position === undefined ? null : rowValue(result, position, row);
     if (along && !(typeof place === "number" && Number.isFinite(place))) continue;
@@ -221,11 +250,13 @@ export function placedOf(mark: DataMark, options: ChartConfig, result: ResultSet
         series !== undefined && hasColumn(result, series)
           ? keyOf(rowValue(result, series, row))
           : undefined;
-      const layer = key === undefined ? index : order.indexOf(key);
+      const layer =
+        key === undefined ? index : order.indexOf(paired === "pair" ? `${field}, ${key}` : key);
       out.push({
         row,
         field,
         at: position === undefined ? "" : keyOf(place),
+        stack: apart ? field : "",
         value,
         low: point ? value : Math.min(0, value),
         high: point ? value : Math.max(0, value),
@@ -235,17 +266,21 @@ export function placedOf(mark: DataMark, options: ChartConfig, result: ResultSet
     });
   }
   if (!stacked) return out;
+  // A stack per place, and per value field where each stacks apart.
+  const stackOf = (own: { at: string; stack: string }) => JSON.stringify([own.at, own.stack]);
   const wholes = new Map<string, number>();
   if (fill) {
-    for (const { at, value } of out) if (value > 0) wholes.set(at, (wholes.get(at) ?? 0) + value);
+    for (const own of out) {
+      if (own.value > 0) wholes.set(stackOf(own), (wholes.get(stackOf(own)) ?? 0) + own.value);
+    }
   }
   const up = new Map<string, number>();
   const down = new Map<string, number>();
   for (const own of [...out].sort((a, b) => a.layer - b.layer || a.row - b.row)) {
-    const value = own.value / (fill ? wholes.get(own.at) || 1 : 1);
+    const value = own.value / (fill ? wholes.get(stackOf(own)) || 1 : 1);
     const map = value >= 0 ? up : down;
-    const base = map.get(own.at) ?? 0;
-    map.set(own.at, base + value);
+    const base = map.get(stackOf(own)) ?? 0;
+    map.set(stackOf(own), base + value);
     own.low = Math.min(base, base + value);
     own.high = Math.max(base, base + value);
   }
@@ -427,12 +462,16 @@ export function legendFaults(
     const series = drawing.series.filter((each) => each.color.toLowerCase() === fill);
     if (series.length !== 1 || series[0] === undefined) continue;
     const { key } = series[0];
+    // A pair is named by its value field and its series value.
+    const pair = pairOf(key);
     const expected =
-      measures.has(key) && hasColumn(result, key)
-        ? naming.measure(key)
-        : field !== undefined && hasColumn(result, field)
-          ? naming.value(field, key, true)
-          : undefined;
+      pair !== undefined && field !== undefined && hasColumn(result, field)
+        ? `${naming.measure(pair.measure)}, ${naming.value(field, pair.value, true)}`
+        : measures.has(key) && hasColumn(result, key)
+          ? naming.measure(key)
+          : field !== undefined && hasColumn(result, field)
+            ? naming.value(field, key, true)
+            : undefined;
     if (expected === undefined) continue;
     const shown = entry.text;
     const fits = shown.endsWith("…") ? expected.startsWith(shown.slice(0, -1)) : shown === expected;
