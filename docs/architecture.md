@@ -3295,8 +3295,12 @@ Every response carries one (`apps/server/src/http/security.ts`).
   `features/dashboards/grid`) loads when Edit is pointed at or focused.
 - A dashboard's filters are in its address, under each filter's slug:
   absent is the default, empty is cleared, and a date range is written
-  `last-30-day` or `2026-01-01~2026-01-31`. The page's own keys (`tab`,
-  `refresh`, `add`) are never a filter's slug. A number a double would
+  `last-30-day` or `2026-01-01~2026-01-31`. The page's own keys (`~tab`,
+  `~refresh`, `~add`, `~expand`) begin with `~`, which a slug
+  (`[a-z0-9_-]`) never holds, so they never meet a filter whatever it is
+  called; an older address's `tab` and `refresh` are read where no filter
+  has that slug, and no new filter is given one. An expanded card that
+  cannot be shown closes and leaves the address. A number a double would
   change (`9007199254740993`) is kept as the text it was written as, from
   the address (which reads such a number as its digits), the controls,
   and clicks, to the server.

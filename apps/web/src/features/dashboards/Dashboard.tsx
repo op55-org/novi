@@ -120,11 +120,13 @@ import {
   currentValue,
   kindName,
   needsValue,
+  pageValue,
   readValues,
   resetValues,
   slugFor,
   uniqueName,
   valuesFor,
+  withPageValue,
   writeValue,
 } from "./filters.ts";
 import type { EditGridItem } from "./grid/EditGrid.tsx";
@@ -322,11 +324,15 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   }, [navigate, draft.parameters]);
 
   // -- Tabs --
-  const tabId = currentTab(draft.tabs, typeof search.tab === "string" ? search.tab : undefined);
+  const shownTab = pageValue(search, "tab", draft.parameters);
+  const tabId = currentTab(draft.tabs, typeof shownTab === "string" ? shownTab : undefined);
   const selectTab = useCallback(
     (id: string) =>
-      void navigate({ to: ".", search: (previous: DashboardSearch) => ({ ...previous, tab: id }) }),
-    [navigate],
+      void navigate({
+        to: ".",
+        search: (previous: DashboardSearch) => withPageValue(previous, "tab", id, draft.parameters),
+      }),
+    [navigate, draft.parameters],
   );
 
   // -- Running --
@@ -428,7 +434,10 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   }, [planKey, cardIds]);
 
   // -- Refresh, auto-refresh, full screen --
-  const refreshMinutes = REFRESH_MINUTES.find((minutes) => minutes === Number(search.refresh)) ?? 0;
+  const refreshMinutes =
+    REFRESH_MINUTES.find(
+      (minutes) => minutes === Number(pageValue(search, "refresh", draft.parameters)),
+    ) ?? 0;
   useAutoRefresh(runner, refreshMinutes);
   const root = useRef<HTMLDivElement>(null);
   const fullScreen = useFullScreen(root);
@@ -865,7 +874,8 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   };
 
   // Back from building a question for this dashboard: it is placed, or its cards changed.
-  const added = typeof search.add === "string" ? search.add : null;
+  const adding = pageValue(search, "add", draft.parameters);
+  const added = typeof adding === "string" ? adding : null;
   const taken = useRef<string | null>(null);
   useEffect(() => {
     if (!added || taken.current === added) return;
@@ -873,10 +883,8 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     if (!editing) setEditing(true);
     void navigate({
       to: ".",
-      search: (previous: DashboardSearch) => {
-        const { add: _add, ...rest } = previous;
-        return rest;
-      },
+      search: (previous: DashboardSearch) =>
+        withPageValue(previous, "add", undefined, draft.parameters),
       replace: true,
     });
     const returned = takeReturnedQuestion(keep, dashboard.id, added);
@@ -1144,7 +1152,8 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
 
   // -- A card's answer at the window's size, named in the address so Back closes it --
   const router = useRouter();
-  const expandedId = typeof search.expand === "string" ? search.expand : null;
+  const expanding = pageValue(search, "expand", draft.parameters);
+  const expandedId = typeof expanding === "string" ? expanding : null;
   // The card this page opened, which Back leaves; one opened from an address is closed in place.
   const expandedHere = useRef<string | null>(null);
   useEffect(() => {
@@ -1154,7 +1163,8 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     expandedHere.current = cardId;
     void navigate({
       to: ".",
-      search: (previous: DashboardSearch) => ({ ...previous, expand: cardId }),
+      search: (previous: DashboardSearch) =>
+        withPageValue(previous, "expand", cardId, draft.parameters),
     });
   };
   const closeExpanded = () => {
@@ -1165,10 +1175,8 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     }
     void navigate({
       to: ".",
-      search: (previous: DashboardSearch) => {
-        const { expand: _expand, ...rest } = previous;
-        return rest;
-      },
+      search: (previous: DashboardSearch) =>
+        withPageValue(previous, "expand", undefined, draft.parameters),
       replace: true,
     });
   };
@@ -1178,6 +1186,18 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         (each): each is QuestionCardData =>
           each.id === expandedId && each.kind === "question" && each.question.available,
       );
+  // A card that cannot be expanded (gone, its question out of the person's sight, or the page being
+  // edited) closes, and takes its key out of the address.
+  useEffect(() => {
+    if (expandedId === null || expanded !== undefined) return;
+    expandedHere.current = null;
+    void navigate({
+      to: ".",
+      search: (previous: DashboardSearch) =>
+        withPageValue(previous, "expand", undefined, draft.parameters),
+      replace: true,
+    });
+  }, [expandedId, expanded === undefined]);
   // What floats over the expanded answer (the menu a click on it opens) goes inside it.
   const [expandedBox, setExpandedBox] = useState<HTMLElement | null>(null);
 
@@ -1448,10 +1468,13 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
             onValueChange: (next) =>
               void navigate({
                 to: ".",
-                search: (previous: DashboardSearch) => {
-                  const { refresh: _refresh, ...rest } = previous;
-                  return next === "0" ? rest : { ...rest, refresh: Number(next) };
-                },
+                search: (previous: DashboardSearch) =>
+                  withPageValue(
+                    previous,
+                    "refresh",
+                    next === "0" ? undefined : Number(next),
+                    draft.parameters,
+                  ),
                 replace: true,
               }),
             options: REFRESH_MINUTES.map((minutes) => ({

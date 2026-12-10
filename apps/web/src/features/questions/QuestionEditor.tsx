@@ -76,6 +76,7 @@ import { invalidateContent, MoveDialog } from "../collections/dialogs.tsx";
 import { CollectionCrumbLink, collectionName, collectionParam } from "../collections/items.tsx";
 import { ShareDialog } from "../collections/ShareDialog.tsx";
 import { AddToDashboardDialog } from "../dashboards/AddToDashboard.tsx";
+import { PAGE_KEYS } from "../dashboards/filters.ts";
 import { keepStashedEditForSignIn, returnQuestion, stashedEditKey } from "../dashboards/stash.ts";
 import { useReportZone } from "../filters/index.ts";
 import { downloadRun } from "../runs/index.ts";
@@ -1178,7 +1179,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
             void navigate({
               to: "/dashboard/$id",
               params: { id: forDashboard },
-              search: { add: id },
+              search: { [PAGE_KEYS.add]: id },
               ignoreBlocker: true,
             });
           }}

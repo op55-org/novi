@@ -140,7 +140,7 @@ describe("adding a saved question to a dashboard", () => {
         "/dashboard/0193b000-0000-7000-8000-00000000e001",
       ),
     );
-    expect(tab.router.state.location.search).toMatchObject({ add: QUESTION });
+    expect(tab.router.state.location.search).toMatchObject({ "~add": QUESTION });
   });
 
   it("says the dashboards could not be loaded, with Retry, never that there are none", async () => {
