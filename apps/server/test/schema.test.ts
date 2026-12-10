@@ -133,6 +133,15 @@ describe("a database a newer release upgraded", () => {
           { body: { email: "admin@example.com", password: "correct horse" } },
           "unavailable",
         );
+      // Its agents' endpoint and its sign-ins say so in plain words.
+      for (const path of ["/mcp", "/auth/company/callback?code=c&state=s"]) {
+        const response = await server.app.request(path, { method: "GET" });
+        expect({ path, status: response.status, text: await response.text() }).toEqual({
+          path,
+          status: 503,
+          text: refused.message,
+        });
+      }
       expect((await server.client().call(healthRoutes.live, {})).status).toBe(200);
       expect((await server.client().call(healthRoutes.ready, {})).status).toBe(503);
       expect(

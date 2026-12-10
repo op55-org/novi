@@ -2469,14 +2469,19 @@ making a token says so.
 Each token and each person has a day's budget of tool calls, statements,
 rows returned, bytes returned, and bytes the data sources read (where they
 say). They are counted in the application database (`agent_usage`), so
-every server counts the same; a key's day begins at its first call.
+every server counts the same; a key's day begins at its first call, and
+begins, ends, and says when it renews on the database's clock, never a
+server's.
 
 - A call is counted before it runs, in the statement that reads the
   counters, and refused (`rate-limited`, with when to try again) when
   either budget is spent; what it used is added when it ends. Calls
   running at once when a budget runs out finish, so a budget can be passed
-  by what they return.
+  by what they return. The count is one statement on the counter's row,
+  so servers asking at once for a budget's last call pass it once.
 - A spent budget of statements or rows leaves an agent its metadata.
+- A server whose database a newer release has upgraded refuses `/mcp`
+  as it refuses the API ([New versions](running.md#new-versions)).
 
 ### The endpoint
 

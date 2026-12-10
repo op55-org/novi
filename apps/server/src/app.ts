@@ -214,7 +214,9 @@ export function createApp(deps: AppDependencies): NoviApp {
     }),
   );
   app.use("/api/*", crossSiteCheck(deps.config));
-  // A server whose database a newer release upgraded serves nothing but its health.
+  // A server whose database a newer release upgraded serves nothing but its health: not
+  // its API, nor its agents' endpoint and its sign-ins, which read and write the database
+  // too (in plain words there, which their callers show as they are).
   app.use("/api/*", async (c, next) => {
     const needs = services.schema.needs();
     if (needs !== null && !c.req.path.startsWith("/api/v1/health/")) {
@@ -222,6 +224,13 @@ export function createApp(deps: AppDependencies): NoviApp {
     }
     await next();
   });
+  for (const path of ["/mcp", "/auth/*"]) {
+    app.use(path, async (c, next) => {
+      const needs = services.schema.needs();
+      if (needs !== null) return c.text(olderServerMessage(needs), 503);
+      await next();
+    });
+  }
 
   const router = createRouter(app, services);
   registerIdentityRoutes(router, services);
