@@ -17,7 +17,7 @@ import { z } from "zod";
 import { accessFor } from "../access/checker.ts";
 import { draftCards } from "../content/dashboards.ts";
 import type { Executor } from "../db/database.ts";
-import { drafts } from "../db/schema.ts";
+import { dashboards, drafts } from "../db/schema.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
 import { appLink } from "./answers.ts";
@@ -167,12 +167,28 @@ export async function readDraft(
     cards: await draftCards(
       services,
       accessFor(services, subject),
-      row.replacesId,
+      { id: row.replacesId, place: await placeOfDraft(services, subject, row) },
       document.cards,
       document.questions,
     ),
     questions: document.questions,
   };
+}
+
+/** Where a dashboard's draft is or would be: the dashboard's collection, or where a new one would go. */
+async function placeOfDraft(
+  services: Pick<Services, "db">,
+  subject: UserSubject,
+  row: DraftRow,
+): Promise<string> {
+  if (row.replacesId !== null) {
+    const [replaced] = await services.db
+      .select({ collectionId: dashboards.collectionId })
+      .from(dashboards)
+      .where(eq(dashboards.id, row.replacesId));
+    if (replaced) return replaced.collectionId;
+  }
+  return row.collectionId ?? subject.personalCollectionId;
 }
 
 /** The draft one token made for its person, locked for the rest of the transaction when `tx` is one. */

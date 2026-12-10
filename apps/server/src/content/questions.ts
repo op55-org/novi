@@ -161,6 +161,7 @@ export async function describeQuestion(
     actions,
     canEditQuery: actions.edit && canChangeQuery(access),
     dependents: (await countDependents(services.db, [row.id])).get(row.id) ?? 0,
+    audience: await checker.collectionAudience(row.collectionId ?? owner?.collectionId ?? null),
   };
 }
 

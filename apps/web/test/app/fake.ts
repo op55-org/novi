@@ -1,6 +1,8 @@
 import {
+  AUDIENCE_NAMES,
   authRoutes,
   type Collection,
+  type CollectionAudience,
   type CollectionNode,
   type ContentActions,
   compareSortKeys,
@@ -39,6 +41,11 @@ export function newId(): string {
 }
 
 type Level = "none" | "view" | "edit";
+
+const RANK: Record<Level, number> = { none: 0, view: 1, edit: 2 };
+
+/** Who an everyone grant is held for in `grants`: every person has it besides their own. */
+const EVERYONE = "everyone";
 
 export interface Person {
   id: string;
@@ -169,6 +176,11 @@ export class FakeBrowserNovi {
     return id;
   }
 
+  /** Gives everyone a level on a collection, as the server's Everyone group: each person has the higher of it and their own. */
+  grantEveryone(collectionId: string, level: Level): void {
+    this.grant(EVERYONE, collectionId, level);
+  }
+
   /** Gives a person a level on a collection, which what is inside it inherits. */
   grant(personId: string, collectionId: string, level: Level): void {
     const held = this.grants.get(collectionId) ?? new Map<string, Level>();
@@ -200,11 +212,39 @@ export class FakeBrowserNovi {
     if (person.isAdmin) return "edit";
     const owner = path.at(-1)?.ownerId ?? null;
     if (owner !== null) return owner === personId ? "edit" : "none";
+    // As the server: the nearest grant of each of their groups (their own, and everyone's), the higher.
+    const own = this.nearest(personId, path);
+    const everyone = this.nearest(EVERYONE, path);
+    return RANK[own] >= RANK[everyone] ? own : everyone;
+  }
+
+  /** The level the nearest grant to `holder` on a path gives; none without one. */
+  private nearest(holder: string, path: readonly StoredCollection[]): Level {
     for (const step of path) {
-      const level = this.grants.get(step.id)?.get(personId);
+      const level = this.grants.get(step.id)?.get(holder);
       if (level !== undefined) return level;
     }
     return "none";
+  }
+
+  /**
+   * Who can open what is in a collection, as the server says it: its
+   * owner for a personal one, everyone when everyone's grant lets them,
+   * otherwise each person whose own grant does, as a group of their name.
+   */
+  audience(id: string): CollectionAudience {
+    const path = this.path(id);
+    if ((path.at(-1)?.ownerId ?? null) !== null) return { kind: "personal" };
+    if (this.nearest(EVERYONE, path) !== "none") return { kind: "everyone" };
+    const can = [...this.people.values()]
+      .filter((person) => !person.isAdmin && this.nearest(person.id, path) !== "none")
+      .map((person) => ({ id: person.id, name: person.name }))
+      .sort((a, b) => byName(a.name, b.name));
+    return {
+      kind: "groups",
+      groups: can.slice(0, AUDIENCE_NAMES),
+      more: Math.max(0, can.length - AUDIENCE_NAMES),
+    };
   }
 
   private inTrash(collectionId: string): boolean {
@@ -332,6 +372,7 @@ export class FakeBrowserNovi {
       archived: path.some((step) => step.archived),
       revision: node.revision,
       actions: this.collectionActions(personId, node),
+      audience: this.audience(id),
     };
   }
 
@@ -343,6 +384,7 @@ export class FakeBrowserNovi {
       personalOwnerId: this.path(row.id).at(-1)?.ownerId ?? null,
       canEdit: this.level(personId, row.id) === "edit",
       hasChildren: this.visibleChildren(personId, row.id).length > 0,
+      audience: this.audience(row.id),
     };
   }
 
@@ -403,6 +445,7 @@ export class FakeBrowserNovi {
       createdAt: NOW,
       updatedAt: NOW,
       actions: this.thingActions(personId, row),
+      audience: this.audience(row.collectionId),
     };
   }
 
@@ -426,6 +469,7 @@ export class FakeBrowserNovi {
       actions: this.thingActions(personId, row),
       canEditQuery: false,
       dependents: 0,
+      audience: this.audience(row.collectionId),
     };
   }
 
@@ -552,6 +596,20 @@ export class FakeBrowserNovi {
       return ok({ items });
     }
     if (route === "GET /api/v1/search") return this.part([], query);
+    if (route === "GET /api/v1/search/collections") {
+      const words = query?.get("q")?.trim().toLowerCase() ?? "";
+      if (words === "") return refuse(400, "invalid-request", "Say what to search for.");
+      const found = [...this.collections.values()]
+        .filter((row) => !this.inTrash(row.id) && this.level(who, row.id) !== "none")
+        .filter((row) => (this.path(row.id).at(-1)?.ownerId ?? who) === who)
+        .filter((row) => row.name.toLowerCase().includes(words))
+        .sort((a, b) => byName(a.name, b.name))
+        .map((row) => ({ ...this.node(who, row), path: this.describe(who, row.id).path }));
+      const part = partOf(found, query, `search:${words}`);
+      return part
+        ? ok({ collections: part.items, nextCursor: part.nextCursor })
+        : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
+    }
     if (route === "GET /api/v1/datasources") return ok({ datasources: [] });
     if (route === "GET /api/v1/trash") {
       const collections = [...this.collections.values()]
@@ -582,7 +640,14 @@ export class FakeBrowserNovi {
         );
       const own = [...this.collections.values()].find((row) => row.ownerId === who);
       const collections = [...tops, ...(own ? [own] : [])].map((row) => this.node(who, row));
-      return ok({ collections });
+      // As the server: somewhere not personal and not in the trash that they may add to.
+      const canAddShared = [...this.collections.values()].some(
+        (row) =>
+          (this.path(row.id).at(-1)?.ownerId ?? null) === null &&
+          !this.inTrash(row.id) &&
+          this.level(who, row.id) === "edit",
+      );
+      return ok({ collections, canAddShared });
     }
     if (route === "POST /api/v1/collections") return this.create(who, body);
     if (route === "POST /api/v1/dashboards") {

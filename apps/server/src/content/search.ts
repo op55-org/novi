@@ -1,4 +1,4 @@
-import type { Item } from "@novi/core";
+import type { CollectionMatch, Item } from "@novi/core";
 import { and, ilike, isNull, or, type SQL, sql } from "drizzle-orm";
 import type { AccessChecker } from "../access/checker.ts";
 import {
@@ -10,6 +10,7 @@ import {
 } from "../db/pages.ts";
 import { byBytes, collections, dashboards, questions } from "../db/schema.ts";
 import type { Services } from "../services.ts";
+import { collectionCrumbs, treeNodes } from "./collections.ts";
 import { DEFAULT_PART, type ItemType, inReadersTrees, judgeRows, listedSource } from "./items.ts";
 
 /**
@@ -112,4 +113,28 @@ export async function search(
       `search${inDescriptions ? "" : "-names"}:${q ?? ""}`,
     ),
   });
+}
+
+/**
+ * Collections whose name or description holds the words, as `search`
+ * finds and orders them, each as the tree lists it, with where it is: what
+ * the collection picker offers when someone types.
+ */
+export async function searchCollections(
+  services: Pick<Services, "db" | "secrets" | "logger">,
+  checker: AccessChecker,
+  input: { q: string; cursor?: string | undefined; limit?: number | undefined },
+): Promise<Part<CollectionMatch>> {
+  const part = await search(services, checker, { ...input, type: "collection" });
+  const nodes = await treeNodes(
+    services,
+    checker,
+    part.items.map((item) => ({ id: item.id, name: item.name, parentId: item.collectionId })),
+  );
+  return {
+    items: await Promise.all(
+      nodes.map(async (node) => ({ ...node, path: await collectionCrumbs(checker, node.id) })),
+    ),
+    nextCursor: part.nextCursor,
+  };
 }

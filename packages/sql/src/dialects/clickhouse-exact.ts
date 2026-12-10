@@ -1,10 +1,4 @@
-import {
-  binWriter,
-  doubleAverage,
-  doubleSum,
-  roundDigits,
-  STANDARD_FUNCTIONS,
-} from "../compile/functions.ts";
+import { binWriter, roundDigits, STANDARD_FUNCTIONS } from "../compile/functions.ts";
 import type { CallContext, Compiled, FunctionWriter } from "../dialect.ts";
 import { join, raw, type Sql, sql } from "../sql.ts";
 
@@ -45,6 +39,17 @@ const WHOLE: Record<string, number> = {
   Int256: 77,
   UInt256: 78,
 };
+
+/** Whole-number types of 32 bits or fewer: their sum over fewer than 2^32 rows fits 64 bits. */
+const NARROW: ReadonlySet<string> = new Set([
+  "Bool",
+  "Int8",
+  "UInt8",
+  "Int16",
+  "UInt16",
+  "Int32",
+  "UInt32",
+]);
 
 /** Digits of `DecimalN(S)`. */
 const DECIMAL_SIZES: Record<string, number> = { "32": 9, "64": 18, "128": 38, "256": 76 };
@@ -279,7 +284,7 @@ const first = (context: CallContext): Compiled => context.args[0] as Compiled;
  * doubles, so the dialect keeps how it writes those.
  */
 export function exactWriters(options: {
-  sum: (value: Sql) => Sql;
+  sum: (value: Sql, context: CallContext) => Sql;
   min: FunctionWriter;
   max: FunctionWriter;
   roundDouble: FunctionWriter;
@@ -371,14 +376,25 @@ export function exactWriters(options: {
     sum: (context) => {
       const value = first(context);
       if (unplaceable(value)) return context.unsupported(WIDTH_UNKNOWN);
-      if (value.type === "float") return doubleSum(context, options.sum);
+      if (value.type === "float") return { sql: options.sum(value.sql, context), type: "float" };
+      // A column of 32 bits or fewer sums in 64 bits over fewer than 2^32
+      // rows, which costs far less than 128 bits; a group of more rows is
+      // missing rather than wrapped.
+      if (value.digits === undefined && NARROW.has(bare(value.databaseType ?? ""))) {
+        const summed = options.sum(sql`toInt64(${value.sql})`, context);
+        return {
+          sql: sql`if(count() < 4294967296, ${summed}, NULL)`,
+          type: context.call.type,
+          digits: { precision: 19, scale: 0 },
+        };
+      }
       const digits = isExact(value) ? digitsOf(value) : null;
-      if (digits === null) return { sql: options.sum(value.sql), type: context.call.type };
+      if (digits === null) return { sql: options.sum(value.sql, context), type: context.call.type };
       const needed = { precision: digits.precision + ROW_DIGITS, scale: digits.scale };
       const convert = holder(needed, value.type === "integer");
       if (convert === null) return context.unsupported(TOO_WIDE);
       return {
-        sql: options.sum(convert(value.sql, digits.scale)),
+        sql: options.sum(convert(value.sql, digits.scale), context),
         type: context.call.type,
         digits: needed,
       };
@@ -386,9 +402,7 @@ export function exactWriters(options: {
     // ClickHouse's average of whole numbers sums them in their own type.
     avg: (context) => {
       const value = first(context);
-      if (value.type === "float") {
-        return doubleAverage(context, options.sum, (number) => sql`count(${number})`);
-      }
+      if (value.type === "float") return { sql: sql`avgOrNull(${value.sql})`, type: "float" };
       const number = isExact(value) ? sql`toFloat64(${value.sql})` : value.sql;
       return { sql: sql`avgOrNull(${number})`, type: "float" };
     },

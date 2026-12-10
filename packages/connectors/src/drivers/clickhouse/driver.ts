@@ -4,7 +4,13 @@ import https from "node:https";
 import type { Socket } from "node:net";
 import type { Readable } from "node:stream";
 import { type ClickHouseClient, ClickHouseLogLevel, createClient } from "@clickhouse/client";
-import { type FormSpec, type FormValue, NoviError, type SessionNeeds } from "@novi/core";
+import {
+  type FormSpec,
+  type FormValue,
+  NoviError,
+  type ParamKind,
+  type SessionNeeds,
+} from "@novi/core";
 import { ByteMeter } from "../../batch-bytes.ts";
 import {
   choiceSetting,
@@ -466,9 +472,14 @@ class ClickHouseConnection implements Connection {
     params: readonly SqlParam[],
     settings: Record<string, string | number>,
     client: ClickHouseClient = this.#client,
+    kinds: readonly ParamKind[] = [],
   ): Promise<LineReader> {
     await this.#check();
-    const values = params.map(paramText);
+    // A list is sent as the dialect wrote it, the server's text of an array;
+    // escaped as one text, its quotes and backslashes would be read as data.
+    const values = params.map((value, index) =>
+      kinds[index] === "list" && typeof value === "string" ? value : paramText(value),
+    );
     refuseUnsendable(text, values);
     const boundary = `----novi-${randomUUID()}`;
     const parts = [part(boundary, "query", text)];
@@ -813,6 +824,7 @@ class ClickHouseConnection implements Connection {
     checkSession(this.#context.session);
     const text = request.text;
     const params = request.params as SqlParam[];
+    const kinds = Array.isArray(request.kinds) ? (request.kinds as ParamKind[]) : [];
     checkClauses(
       checkStatement(text, { lexer: CLICKHOUSE_LEXER, reads: READS, refusedWords: REFUSED }),
     );
@@ -865,7 +877,10 @@ class ClickHouseConnection implements Connection {
     let columns: RunColumn[];
     let readers: ((value: unknown) => DriverValue)[];
     try {
-      lines = await untilStopped(this.#send(lease, text, params, settings), control);
+      lines = await untilStopped(
+        this.#send(lease, text, params, settings, this.#client, kinds),
+        control,
+      );
       // The columns come first; progress may come before them.
       let meta: Message["meta"];
       for (;;) {

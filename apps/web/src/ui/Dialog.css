@@ -33,6 +33,14 @@
   max-width: 880px;
 }
 
+/* As large as the window, its body filling what the header leaves. */
+.ui-dialog[data-size="window"] {
+  width: calc(100vw - 48px);
+  max-width: none;
+  height: calc(100dvh - 48px);
+  max-height: none;
+}
+
 .ui-dialog:focus-visible {
   box-shadow: var(--shadow-dialog);
 }
@@ -70,6 +78,13 @@
   gap: var(--space-4);
   padding: var(--space-4) var(--space-5) var(--space-5);
   overflow-y: auto;
+}
+
+.ui-dialog[data-size="window"] .ui-dialog__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
 }
 
 .ui-dialog__footer {
@@ -115,6 +130,15 @@
     border-radius: var(--radius-card) var(--radius-card) 0 0;
     transform: translateX(-50%);
     animation-name: ui-dialog-up;
+  }
+
+  /* On a phone, the whole window. */
+  .ui-dialog[data-size="window"] {
+    width: 100vw;
+    height: 100dvh;
+    max-height: none;
+    border: 0;
+    border-radius: 0;
   }
 
   .ui-dialog__footer > .ui-button {

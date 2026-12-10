@@ -35,6 +35,12 @@ export interface InlineTextFieldProps {
    * this way saves nothing.
    */
   onDrop: () => void;
+  /**
+   * Text submitted before the page was loaded again and not saved yet: the
+   * field sends it once when it appears, as Enter would, and shows its
+   * progress and failure as any save's.
+   */
+  resend?: string | undefined;
   /** Several lines: Enter starts a new line. */
   multiline?: boolean;
   /** Lines shown when `multiline`. */
@@ -74,6 +80,7 @@ export function InlineTextField({
   onChange,
   onSave,
   onDrop,
+  resend,
   multiline = false,
   rows = 2,
   size,
@@ -120,6 +127,13 @@ export function InlineTextField({
         if (live.current) setBusy(false);
       });
   };
+
+  const resent = useRef(false);
+  useEffect(() => {
+    if (resend === undefined || resent.current) return;
+    resent.current = true;
+    save(resend);
+  }, []);
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     if (event.key === "Escape") {

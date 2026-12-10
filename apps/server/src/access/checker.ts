@@ -1,10 +1,16 @@
 import {
+  AUDIENCE_NAMES,
+  type CollectionAudience,
   type ContentGrant,
   type ContentLevel,
+  compareSortKeys,
   type DataGrant,
   type DataLevel,
   dataLevels,
+  EVERYONE_GROUP_ID,
+  groupsThatCanSee,
   NoviError,
+  nameSortKey,
   resolveContentLevel,
   resolveSourceAccess,
   resolveTableAccess,
@@ -15,7 +21,7 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { rowsOf } from "../db/database.ts";
-import { contentGrants, dashboards, dataGrants, tables } from "../db/schema.ts";
+import { contentGrants, dashboards, dataGrants, groups, tables } from "../db/schema.ts";
 import type { Invocation } from "../identity/invocation.ts";
 import { isAdministrator, type Subject } from "../identity/subject.ts";
 
@@ -144,6 +150,7 @@ export class AccessChecker {
   readonly subject: Subject;
   readonly #services: CheckerServices;
   #contentGrants: Promise<ContentGrant[]> | undefined;
+  #everyContentGrant: Promise<ContentGrant[]> | undefined;
   readonly #dataGrants = new Map<string, Promise<DataGrant[]>>();
   readonly #nodes = new Map<string, CollectionNode>();
   readonly #namedTables = new Map<string, Promise<TableAccess>>();
@@ -215,6 +222,71 @@ export class AccessChecker {
         .where(inIds(contentGrants.groupId, groupIds));
     })();
     return this.#contentGrants;
+  }
+
+  /** Every group's content grants, for saying who can open a collection. */
+  #loadEveryContentGrant(): Promise<ContentGrant[]> {
+    this.#everyContentGrant ??= this.#services.db.select().from(contentGrants);
+    return this.#everyContentGrant;
+  }
+
+  /**
+   * Who can open what is in each of these collections: its owner for a
+   * personal collection; otherwise every group `core`'s rules give `view`
+   * there (`groupsThatCanSee`), said as everyone when Everyone is among
+   * them. A collection whose path does not reach the top of its tree is
+   * open to administrators alone. It reads every group's grants, as many
+   * as there are, whatever the size of the tree.
+   */
+  async collectionAudiences(ids: readonly string[]): Promise<Map<string, CollectionAudience>> {
+    await this.#ensureNodes(ids);
+    const grants = await this.#loadEveryContentGrant();
+    const seeing = new Map<string, string[]>();
+    const audiences = new Map<string, CollectionAudience>();
+    for (const id of ids) {
+      const path = pathOf(this.#nodes, id);
+      if (isWholePath(path) && path.at(-1)?.ownerId != null) {
+        audiences.set(id, { kind: "personal" });
+      } else {
+        const can = isWholePath(path)
+          ? groupsThatCanSee(
+              grants,
+              path.map((node) => node.id),
+            )
+          : [];
+        if (can.includes(EVERYONE_GROUP_ID)) audiences.set(id, { kind: "everyone" });
+        else seeing.set(id, can);
+      }
+    }
+    const named = [...new Set([...seeing.values()].flat())];
+    const names = new Map(
+      named.length === 0
+        ? []
+        : (
+            await this.#services.db
+              .select({ id: groups.id, name: groups.name })
+              .from(groups)
+              .where(inIds(groups.id, named))
+          ).map((group) => [group.id, group.name]),
+    );
+    for (const [id, can] of seeing) {
+      const listed = can
+        .flatMap((groupId) => {
+          const name = names.get(groupId);
+          return name === undefined ? [] : [{ id: groupId, name }];
+        })
+        .sort(
+          (a, b) =>
+            compareSortKeys(nameSortKey(a.name), nameSortKey(b.name)) ||
+            (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+        );
+      audiences.set(id, {
+        kind: "groups",
+        groups: listed.slice(0, AUDIENCE_NAMES),
+        more: Math.max(0, listed.length - AUDIENCE_NAMES),
+      });
+    }
+    return audiences;
   }
 
   /** The data grants of the subject's groups on one data source; none outside an agent's data sources. */
@@ -340,6 +412,14 @@ export class AccessChecker {
       .from(dashboards)
       .where(eq(dashboards.id, place.dashboardId));
     return dashboard?.collectionId ?? null;
+  }
+
+  /** Who can open what is in one collection; administrators alone for one that does not exist. */
+  async collectionAudience(id: string | null): Promise<CollectionAudience> {
+    if (id === null) return { kind: "groups", groups: [], more: 0 };
+    return (
+      (await this.collectionAudiences([id])).get(id) ?? { kind: "groups", groups: [], more: 0 }
+    );
   }
 
   /** The subject's content level on a question: its collection's, or its dashboard's collection's. */

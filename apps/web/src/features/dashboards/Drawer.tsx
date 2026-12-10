@@ -30,6 +30,7 @@ export function Drawer({
         <Primitive.Content
           className="dash-drawer"
           aria-describedby={undefined}
+          data-toast-clear=""
           onCloseAutoFocus={returnFocus}
           // Clicking a card beside it keeps it open: the cards are what it is about.
           onInteractOutside={(event) => event.preventDefault()}

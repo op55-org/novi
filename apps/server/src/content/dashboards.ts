@@ -4,6 +4,7 @@ import {
   type CardQuestion,
   type CardWiring,
   type ChangedDashboard,
+  type CollectionAudience,
   type Dashboard,
   type DashboardDocument,
   MAX_DASHBOARD_BYTES,
@@ -208,7 +209,11 @@ function layoutOf(card: CardRow) {
 function describeCard(
   card: CardRow,
   dashboardId: string,
-  shown: CardQuestions & { dependents: Map<string, number> },
+  shown: CardQuestions & {
+    dependents: Map<string, number>;
+    /** Who can open each question shown, by its id. */
+    audiences: Map<string, CollectionAudience>;
+  },
   editing: "as-granted" | "read-only",
 ): Card {
   const layout = layoutOf(card);
@@ -255,6 +260,7 @@ function describeCard(
       canEdit: canEdit && editing === "as-granted",
       revision: row.revision,
       ...(owned ? { dependents: shown.dependents.get(row.id) ?? 0 } : {}),
+      audience: shown.audiences.get(row.id) ?? { kind: "groups", groups: [], more: 0 },
     },
     overrides: card.overrides,
     wiring: card.wiring,
@@ -267,20 +273,34 @@ function describeCard(
  * as `describeDashboard` would show it, and a card of one of `owned` (the
  * draft's own questions) from the draft, with its columns where the
  * subject may build its query; the page runs it either way, and is told
- * then what it may not.
+ * then what it may not. Each says who can open it, as a saved card does:
+ * the draft's own questions by `place`, where the dashboard is or would go.
  */
 export async function draftCards(
   services: Services,
   checker: AccessChecker,
-  dashboardId: string | null,
+  dashboard: { id: string | null; place: string },
   cards: readonly CardInput[],
   owned: readonly OwnedQuestion[],
 ): Promise<Card[]> {
+  const dashboardId = dashboard.id;
   const mine = new Map(owned.map((question) => [question.id, question]));
   const saved = cards.flatMap((card) =>
     card.kind === "question" && !mine.has(card.questionId) ? [card.questionId] : [],
   );
   const shown = await cardQuestions(services, checker, saved);
+  const placeOf = (row: QuestionRow) =>
+    dashboardId !== null && row.dashboardId === dashboardId
+      ? dashboard.place
+      : (row.collectionId ?? null);
+  const places = [
+    dashboard.place,
+    ...[...shown.visible.values()].flatMap((each) => placeOf(each.row) ?? []),
+  ];
+  const byPlace = await checker.collectionAudiences([...new Set(places)]);
+  const nobody: CollectionAudience = { kind: "groups", groups: [], more: 0 };
+  const audienceOf = (place: string | null) =>
+    (place === null ? undefined : byPlace.get(place)) ?? nobody;
   const columns = new Map<string, QueryColumn[]>();
   for (const question of owned) {
     const described = await authorizeQueryChange(services, checker, question.query).catch(
@@ -312,6 +332,7 @@ export async function draftCards(
           canEdit: true,
           // Not saved yet, it runs as its query, which no revision is asked of.
           revision: draft.revision ?? 1,
+          audience: audienceOf(dashboard.place),
         },
         overrides: card.overrides ?? {},
         wiring: card.wiring ?? [],
@@ -345,6 +366,7 @@ export async function draftCards(
         ownedByDashboard: dashboardId !== null && row.dashboardId === dashboardId,
         canEdit,
         revision: row.revision,
+        audience: audienceOf(placeOf(row)),
       },
       overrides: card.overrides ?? {},
       wiring: card.wiring ?? [],
@@ -381,6 +403,22 @@ export async function describeDashboard(
     services.db,
     owned.map((each) => each.row.id),
   );
+  // Each question shown is opened by who can open what is in its collection; the dashboard's
+  // own, by who can open the dashboard.
+  const placeOf = (question: QuestionRow) =>
+    question.dashboardId === row.id ? row.collectionId : (question.collectionId ?? null);
+  const places = [
+    row.collectionId,
+    ...[...shown.visible.values()].flatMap((each) => placeOf(each.row) ?? []),
+  ];
+  const byPlace = await checker.collectionAudiences([...new Set(places)]);
+  const nobody: CollectionAudience = { kind: "groups", groups: [], more: 0 };
+  const audiences = new Map(
+    [...shown.visible.values()].map((each) => {
+      const place = placeOf(each.row);
+      return [each.row.id, (place === null ? undefined : byPlace.get(place)) ?? nobody] as const;
+    }),
+  );
   return {
     id: row.id,
     name: row.name,
@@ -393,7 +431,7 @@ export async function describeDashboard(
       describeCard(
         card,
         row.id,
-        { ...shown, dependents },
+        { ...shown, dependents, audiences },
         isTrashed(facts.trash) ? "read-only" : "as-granted",
       ),
     ),
@@ -405,6 +443,7 @@ export async function describeDashboard(
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     actions: actionsOf(facts),
+    audience: byPlace.get(row.collectionId) ?? nobody,
   };
 }
 
