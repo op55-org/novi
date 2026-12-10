@@ -17,12 +17,18 @@ import type { VisualizationRegistry } from "./registry.ts";
 import { type ResultStats, resultStats } from "./stats.ts";
 import { chartTable } from "./table.ts";
 import { drawingColors } from "./theme.ts";
+import { upgradeSettings } from "./versions.ts";
 import { english, type Translate, wordsOf } from "./words.ts";
 
-/** What a question draws: its visualization's id ("auto" until someone picks one) and stored settings. */
+/**
+ * What a question draws: its visualization's id ("auto" until someone
+ * picks one), its stored settings, and the version they were stored at
+ * (1 where left out).
+ */
 export interface VisualizationChoice {
   type: string;
   settings: StoredSettings;
+  version?: number | undefined;
 }
 
 /** A drawing, with what it was drawn as and what of the stored settings was left out. */
@@ -52,9 +58,10 @@ export interface Drawn {
 /**
  * A result drawn as a question's visualization: the one-call path for the
  * web app and exports. Chooses a visualization for "auto" (the registry's
- * `automatic`), resolves the
- * stored settings against the result, makes the field rules and the Herceg
- * table, and builds.
+ * `automatic`), brings the stored settings up from the version they were
+ * stored at (refusing a newer one: `upgradeSettings`), resolves them
+ * against the result, makes the field rules and the Herceg table, and
+ * builds.
  */
 export async function drawVisualization(
   registry: VisualizationRegistry,
@@ -68,7 +75,8 @@ export async function drawVisualization(
     throw new NoviError("not-found", "There is no visualization to draw these results with.");
   }
   const implementation = await registry.load(type);
-  return drawWith(implementation, type, result, choice.settings, context, stats);
+  const settings = upgradeSettings(implementation, choice.settings, choice.version);
+  return drawWith(implementation, type, result, settings, context, stats);
 }
 
 /**

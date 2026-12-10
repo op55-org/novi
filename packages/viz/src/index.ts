@@ -79,6 +79,7 @@ export type {
   SeriesInfo,
   SettingIssue,
   SettingIssueReason,
+  SettingsUpgrade,
   SkeletonShape,
   StoredSettings,
   Suitability,
@@ -209,6 +210,14 @@ export {
   staticTheme,
   themeFor,
 } from "./theme.ts";
+export {
+  isNewerThan,
+  NEWER_SETTINGS,
+  newerSettings,
+  settingsVersionOf,
+  storedVersionOf,
+  upgradeSettings,
+} from "./versions.ts";
 export {
   english,
   type MessageValues,

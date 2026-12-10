@@ -1,6 +1,7 @@
 import "./settings.css";
 import type { ResultSet } from "@novi/core";
 import {
+  isNewerThan,
   type PanelControl,
   type PanelSection,
   type PerColumnControl,
@@ -8,6 +9,8 @@ import {
   resolveSettings,
   type SeriesInfo,
   type StoredSettings,
+  storedVersionOf,
+  upgradeSettings,
   type VisualizationImplementation,
 } from "@novi/viz";
 import { ChevronRight } from "lucide-react";
@@ -41,11 +44,15 @@ export interface VisualizationSettingsProps {
   type: string;
   /** The stored settings: sparse. */
   settings: StoredSettings;
+  /** The version the settings were stored at (`Visualization.version`): 1 where left out. */
+  version?: number | undefined;
   /**
    * The settings after a change, as they are made (no Apply): still sparse,
-   * a setting put back to automatic has no key.
+   * a setting put back to automatic has no key; and the version to store
+   * them at, undefined for 1. Settings of an older version come back
+   * brought up to the visualization's own, so the page stores both.
    */
-  onChange: (settings: StoredSettings) => void;
+  onChange: (settings: StoredSettings, version: number | undefined) => void;
   className?: string;
 }
 
@@ -61,7 +68,8 @@ const SERIES_CONTEXT = { width: 640, height: 400, mode: "interactive", theme: "a
 export function VisualizationSettings({
   result,
   type,
-  settings,
+  settings: stored,
+  version,
   onChange,
   className,
 }: VisualizationSettingsProps) {
@@ -71,6 +79,12 @@ export function VisualizationSettings({
   const module = useDrawingModule();
 
   const ready = implementation.status === "ready" ? implementation.value : null;
+  // The settings as the visualization reads them: brought up from an older version; none from a newer.
+  const newer = ready !== null && isNewerThan(ready, version);
+  const settings = useMemo(
+    () => (ready === null || newer ? stored : upgradeSettings(ready, stored, version)),
+    [ready, newer, stored, version],
+  );
   const resolved = useMemo(
     () =>
       ready === null || result === undefined
@@ -110,6 +124,17 @@ export function VisualizationSettings({
       </div>
     );
   }
+  if (newer) {
+    return (
+      <div className={["viz-panel", className].filter(Boolean).join(" ")}>
+        <div className="viz-panel__issues" role="note">
+          <p className="viz-panel__issues-title">
+            {t("These settings were made by a newer version of Novi. Update Novi to change them.")}
+          </p>
+        </div>
+      </div>
+    );
+  }
   if (ready === null || resolved === null || result === undefined || drawn === null) {
     return (
       <div className={["viz-panel", className].filter(Boolean).join(" ")} aria-busy="true">
@@ -133,6 +158,7 @@ export function VisualizationSettings({
           path,
           resolved.settings,
         ),
+        storedVersionOf(ready),
       ),
     reset: (path) =>
       onChange(
@@ -143,6 +169,7 @@ export function VisualizationSettings({
           path,
           resolved.settings,
         ),
+        storedVersionOf(ready),
       ),
   };
   return (

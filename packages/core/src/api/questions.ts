@@ -26,11 +26,15 @@ import {
 /**
  * How a question is drawn: a visualization id from `@novi/viz`, or `auto`
  * until someone picks one. Settings are stored sparse: only what someone
- * changed.
+ * changed. `version` is the version of the shape the visualization stores
+ * its settings in, as its implementation declares it; left out for 1, so
+ * settings saved before there were versions read as 1. A visualization
+ * brings older settings up to its own and does not draw newer ones.
  */
 export const visualizationSchema = z.strictObject({
   type: z.string().min(1).max(64),
   settings: z.record(z.string().max(128), jsonSchema),
+  version: z.number().int().min(1).max(1_000_000).optional(),
 });
 export type Visualization = z.infer<typeof visualizationSchema>;
 

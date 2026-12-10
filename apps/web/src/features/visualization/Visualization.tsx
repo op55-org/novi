@@ -1,6 +1,15 @@
 import "./visualization.css";
 import type { Json } from "@novi/core";
-import type { Notice, StoredSettings, VisualizationDefinition, VizContext } from "@novi/viz";
+import {
+  isNewerThan,
+  type Notice,
+  type StoredSettings,
+  TABLE_VISUALIZATION,
+  upgradeSettings,
+  type VisualizationDefinition,
+  type VisualizationImplementation,
+  type VizContext,
+} from "@novi/viz";
 import {
   memo,
   type ReactNode,
@@ -31,11 +40,12 @@ import type {
   VisualizationRendered,
   VisualizationRun,
 } from "./contracts.ts";
+import type { DrawOutcome } from "./drawing/index.tsx";
 import { VisualizationIcon } from "./icons.tsx";
-import { useDrawingModule, useImplementation } from "./loading.ts";
+import { type Loaded, useDrawingModule, useImplementation } from "./loading.ts";
 import { useVisualizationRegistry } from "./registry.tsx";
 import { VisualizationSkeleton } from "./Skeleton.tsx";
-import { visualizationState } from "./state.ts";
+import { drawnType as drawnTypeOf, visualizationState } from "./state.ts";
 
 export interface VisualizationProps {
   /** The state of the query's run, as the page knows it. The visualization never fetches. */
@@ -44,6 +54,13 @@ export interface VisualizationProps {
   type: string;
   /** The stored settings: sparse, only what someone changed. */
   settings: StoredSettings;
+  /**
+   * The version the settings were stored at (`Visualization.version`): 1
+   * where left out. Older settings are brought up to what the
+   * visualization reads; newer ones are not drawn, and the table view
+   * draws without them.
+   */
+  version?: number | undefined;
   /** Shows the result as its table instead, with the settings' column titles and formats. */
   showTable?: boolean;
   /** The question's name: the drawing's accessible name. */
@@ -105,6 +122,7 @@ export const Visualization = memo(function Visualization({
   run,
   type,
   settings,
+  version,
   showTable = false,
   label,
   onClick,
@@ -142,9 +160,29 @@ export const Visualization = memo(function Visualization({
       ? state.type
       : null;
   const implementation = useImplementation(registry, wanted);
+  // The visualization the settings were stored for (the stored type, or what "auto" draws),
+  // which says how to read them.
+  const ownType =
+    runResult !== undefined && runResult.rowCount > 0
+      ? drawnTypeOf(registry, type, runResult)
+      : type === "auto"
+        ? null
+        : type;
+  const own = useImplementation(registry, ownType);
+  const read = useMemo(
+    () => readStored(own, ownType, settings, version),
+    [own, ownType, settings, version],
+  );
+  // Settings from a newer version are not drawn: the state says so, and the table draws without them.
+  const newer = read !== null && "newer" in read && read.newer && !showTable && chosen === type;
   const drawnSettings = useMemo(
-    () => (showTable ? tableSettings(settings) : settings),
-    [showTable, settings],
+    () =>
+      read === null || "error" in read
+        ? EMPTY
+        : showTable
+          ? tableSettings(read.settings)
+          : read.settings,
+    [showTable, read],
   );
 
   const result =
@@ -152,10 +190,12 @@ export const Visualization = memo(function Visualization({
       ? null
       : state.result;
   const timeZone = result?.timeZone;
-  const outcome = useMemo(() => {
+  const outcome = useMemo((): DrawOutcome | null => {
     if (state.kind !== "draw" || module.status !== "ready" || implementation.status !== "ready") {
       return null;
     }
+    if (read === null || newer) return null;
+    if ("error" in read) return { status: "failed", error: read.error };
     if (size === null || timeZone === undefined) return null;
     const context: VizContext = {
       timeZone,
@@ -176,7 +216,7 @@ export const Visualization = memo(function Visualization({
       context,
       state.stats,
     );
-  }, [state, module, implementation, drawnSettings, size, timeZone]);
+  }, [state, module, implementation, drawnSettings, size, timeZone, read, newer]);
 
   const drawnKind = outcome?.status === "drawn" ? outcome.drawn.drawing.kind : undefined;
   const drawnType = state.kind === "draw" ? state.type : undefined;
@@ -291,6 +331,21 @@ export const Visualization = memo(function Visualization({
             />
           </div>
         );
+      } else if (newer) {
+        content = (
+          <div className="viz-state">
+            <EmptyState
+              size="compact"
+              title={t("This chart was made by a newer version of Novi")}
+              description={t("Update Novi to draw it.")}
+              action={
+                <Button onClick={() => setShown({ instead: type, type: TABLE_VISUALIZATION })}>
+                  {t("Show as table")}
+                </Button>
+              }
+            />
+          </div>
+        );
       } else if (outcome === null) {
         content = <VisualizationSkeleton shape={skeletonOf(state.type)} />;
       } else if (outcome.status === "stale") {
@@ -365,6 +420,30 @@ export const Visualization = memo(function Visualization({
     </div>
   );
 });
+
+const EMPTY: StoredSettings = {};
+
+/**
+ * The stored settings as the visualization they were stored for reads
+ * them: brought up from an older version through its steps, or, from a
+ * newer version, none (`newer`); the stored ones as they are where that
+ * visualization is not known (its state says so). Null while it loads.
+ */
+function readStored(
+  own: Loaded<VisualizationImplementation>,
+  ownType: string | null,
+  settings: StoredSettings,
+  version: number | undefined,
+): { settings: StoredSettings; newer: boolean } | { error: unknown } | null {
+  if (own.status === "loading") return ownType === null ? { settings, newer: false } : null;
+  if (own.status === "failed") return { settings, newer: false };
+  if (isNewerThan(own.value, version)) return { settings: EMPTY, newer: true };
+  try {
+    return { settings: upgradeSettings(own.value, settings, version), newer: false };
+  } catch (error) {
+    return { error };
+  }
+}
 
 /** Below this size, in CSS pixels, a failure shows its small form. */
 const SMALL = { width: 240, height: 150 };
