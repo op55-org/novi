@@ -22,16 +22,46 @@ import { specFields } from "./roles.ts";
  * (`prepared.ts`).
  */
 
-/** A chart drawn as SVG at a size, with Herceg's report of what its marks left out. */
+/**
+ * A chart drawn as SVG at a size, with Herceg's report of what its marks
+ * left out and, where Herceg writes them for every mark of the chart, the
+ * tooltips of its bars, lines' points, and points. Each tooltip rides on
+ * a hit target of its own (an unfilled shape that takes the pointer); the
+ * SVG returned is the drawing without them, the same as one drawn with no
+ * tooltips, so one drawing serves both readings.
+ */
 export function reported(
   drawing: ChartDrawing,
   size: { width: number; height: number },
-): { svg: string; report: OmissionReport | undefined } {
-  const { output, reports } = renderToSVG(
-    { ...drawing.options, width: size.width, height: size.height },
-    { report: true },
-  );
-  return { svg: output, report: reports[0] };
+): { svg: string; report: OmissionReport | undefined; titles: string[] | undefined } {
+  const options = { ...drawing.options, width: size.width, height: size.height };
+  try {
+    const { output, reports } = renderToSVG(options, { report: true, tooltip: "title" });
+    const titles = [...output.matchAll(/<title>([^<]*)<\/title>/g)].map((match) =>
+      decoded(match[1] ?? ""),
+    );
+    const svg = output.replace(HIT_TARGET, "");
+    if (!svg.includes("<title>")) return { svg, report: reports[0], titles };
+  } catch {
+    // Herceg writes tooltips as titles for charts of bars, lines, and
+    // points only; any other chart is drawn without them.
+  }
+  const { output, reports } = renderToSVG(options, { report: true });
+  return { svg: output, report: reports[0], titles: undefined };
+}
+
+/** A tooltip's hit target: an unfilled shape that takes the pointer and holds only its title. */
+const HIT_TARGET = /<([a-z]+)\b[^>]*pointer-events="all"[^>]*><title>[^<]*<\/title><\/\1>/g;
+
+/** Text of an SVG text node, its entities read back. */
+export function decoded(text: string): string {
+  return text
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&#34;", '"')
+    .replaceAll("&quot;", '"')
+    .replaceAll("&#39;", "'")
+    .replaceAll("&amp;", "&");
 }
 
 /** The ids of a chart's data marks Herceg reports as counting nothing they leave out. */

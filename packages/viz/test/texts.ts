@@ -9,6 +9,7 @@ import {
 } from "../src/index.ts";
 import { fieldOf, fieldsOf, type Spec } from "./accounting.ts";
 import type { DrawingRead, Writing } from "./drawn.ts";
+import { decoded } from "./omissions.ts";
 import { type DataMark, keyOf, type Naming, rowValue, seriesField, valueFields } from "./placed.ts";
 
 /**
@@ -385,7 +386,9 @@ const TITLED = new Set(["bar", "line", "point"]);
  * the name of its place where the place is a category; each row matched
  * once. Marks of other kinds take Herceg's own tooltips, of their table's
  * fields as the field rules write them: one given words of its own fails,
- * since they cannot be read.
+ * since they cannot be read. `written` is the tooltips of a drawing of the
+ * whole chart, where Herceg wrote them (`reported`); without it, the
+ * chart's titled marks are drawn alone to write them.
  */
 export function tooltipFaults(
   drawing: ChartDrawing,
@@ -393,6 +396,7 @@ export function tooltipFaults(
   result: ResultSet,
   naming: Naming,
   size: { width: number; height: number },
+  written?: readonly string[],
 ): string[] {
   const faults: string[] = [];
   const titled = marks.filter(({ spec }) => TITLED.has(String(spec.type)));
@@ -408,29 +412,28 @@ export function tooltipFaults(
     }
   }
   if (titled.length === 0) return faults;
-  // Only bars, lines, and points take titles: the others are drawn apart.
-  const ids = new Set(titled.map(({ spec }) => spec.id));
-  const marksDrawn = drawing.options.marks.filter((mark) => {
-    const own = (mark as { spec?: { id?: unknown; type?: unknown } }).spec;
-    return own !== undefined && (ids.has(own.id) || own.type === "rule");
-  });
-  let svg: string;
-  try {
-    svg = renderToSVG({ ...drawing.options, marks: marksDrawn, ...size }, { tooltip: "title" });
-  } catch (error) {
-    return [...faults, `its tooltips cannot be written: ${String(error)}`];
+  // Only bars, lines, and points take titles: in a chart of others too,
+  // they are drawn apart.
+  let titles: readonly string[];
+  if (written !== undefined) titles = written;
+  else {
+    const ids = new Set(titled.map(({ spec }) => spec.id));
+    const marksDrawn = drawing.options.marks.filter((mark) => {
+      const own = (mark as { spec?: { id?: unknown; type?: unknown } }).spec;
+      return own !== undefined && (ids.has(own.id) || own.type === "rule");
+    });
+    try {
+      const svg = renderToSVG(
+        { ...drawing.options, marks: marksDrawn, ...size },
+        { tooltip: "title" },
+      );
+      titles = [...svg.matchAll(/<title>([^<]*)<\/title>/g)].map((match) =>
+        decoded(match[1] ?? ""),
+      );
+    } catch (error) {
+      return [...faults, `its tooltips cannot be written: ${String(error)}`];
+    }
   }
-  const decoded = (text: string) =>
-    text
-      .replaceAll("&lt;", "<")
-      .replaceAll("&gt;", ">")
-      .replaceAll("&#34;", '"')
-      .replaceAll("&quot;", '"')
-      .replaceAll("&#39;", "'")
-      .replaceAll("&amp;", "&");
-  const titles = [...svg.matchAll(/<title>([^<]*)<\/title>/g)].map((match) =>
-    decoded(match[1] ?? ""),
-  );
   // What each row of each mark says: its series' name and its value
   // written, and its place's name.
   const rows: { label: string; value: string; place: string | undefined }[] = [];
@@ -489,25 +492,44 @@ export function tooltipFaults(
       }
     }
   }
+  // Rows by their label and value written, each list in the rows' order.
+  const byWords = new Map<string, number[]>();
+  rows.forEach((row, at) => {
+    const key = `${row.label}\u0000${row.value}`;
+    const list = byWords.get(key);
+    if (list === undefined) byWords.set(key, [at]);
+    else list.push(at);
+  });
+  const taken = new Set<number>();
   let strays = 0;
   let first: string | undefined;
   for (const title of titles) {
-    // A heading (the place) first, then a line per series: its name and
-    // its value (in brackets after a share), then the fields a mark adds.
+    // A heading (the place) first, then a line per series: its name, then
+    // its value (alone, before the fields a mark adds, or in brackets
+    // after a share). The first row so said, at the place the title
+    // names, is the title's.
     const all = title.split("\n");
     const lines = all.length > 1 ? all.slice(1) : all;
-    const at = rows.findIndex((row) => {
-      const says = lines.some((line) => {
-        const prefix = `${row.label}: `;
-        if (!line.startsWith(prefix)) return false;
-        const rest = line.slice(prefix.length);
-        return (
-          rest === row.value || rest.startsWith(`${row.value}, `) || rest.includes(`(${row.value} `)
-        );
-      });
-      return says && (row.place === undefined || all.some((line) => names(line, row.place ?? "")));
-    });
-    if (at >= 0) rows.splice(at, 1);
+    let at: number | undefined;
+    for (const line of lines) {
+      for (const [label, rest] of splits(line, ": ")) {
+        const values = new Set([rest, ...splits(rest, ", ").map(([value]) => value)]);
+        for (const [, after] of splits(rest, "(")) {
+          for (const [value] of splits(after, " ")) values.add(value);
+        }
+        for (const value of values) {
+          for (const candidate of byWords.get(`${label}\u0000${value}`) ?? []) {
+            if (taken.has(candidate) || (at !== undefined && candidate > at)) continue;
+            const place = rows[candidate]?.place;
+            if (place === undefined || all.some((text) => names(text, place))) {
+              at = candidate;
+              break;
+            }
+          }
+        }
+      }
+    }
+    if (at !== undefined) taken.add(at);
     else {
       strays++;
       first ??= title.replaceAll("\n", " / ");
@@ -517,6 +539,15 @@ export function tooltipFaults(
     faults.push(`${strays} tooltips say what no row is (“${first}”)`);
   }
   return faults;
+}
+
+/** Each way of cutting a text in two at a separator: what is before it, and what is after. */
+function splits(text: string, separator: string): [string, string][] {
+  const cuts: [string, string][] = [];
+  for (let at = text.indexOf(separator); at >= 0; at = text.indexOf(separator, at + 1)) {
+    cuts.push([text.slice(0, at), text.slice(at + separator.length)]);
+  }
+  return cuts;
 }
 
 /** Faults of a tile's words: the number it writes is the value it shows, to the digits written. */

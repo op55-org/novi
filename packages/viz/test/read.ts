@@ -327,14 +327,14 @@ function chartFaults(
   faults.push(...preparedFaults(drawing, result));
   faults.push(...cutFaults(drawing, marks, result));
   // Drawn once, with Herceg's own account of what each mark left out.
-  const { svg, report } = reported(drawing, SIZE);
+  const { svg, report, titles } = reported(drawing, SIZE);
   faults.push(...omissionFaults(drawing, report, result));
   const read = withHiddenAxesRead(drawing, readDrawing(svg), SIZE);
   const naming = namingOf(result, stored);
   faults.push(...legendFaults(read, drawing, marks, result, naming));
   faults.push(...categoryFaults(read, marks, result, naming, order));
   faults.push(...markTextFaults(read, marks, result, naming, stored));
-  faults.push(...tooltipFaults(drawing, marks, result, naming, SIZE));
+  faults.push(...tooltipFaults(drawing, marks, result, naming, SIZE, titles));
   for (const issue of drawing.issues ?? []) {
     if (!read.description.includes(issue.message)) {
       faults.push(`its text alternative does not say "${issue.message}"`);
