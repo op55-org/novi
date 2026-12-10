@@ -47,6 +47,14 @@ import { chunkRows, duckdbColumnType } from "./types.ts";
 /** Tables per page of `introspect`. */
 const PAGE_SIZE = 100;
 
+/**
+ * DuckDB's home directory (what `~` stands for) and the folder of its
+ * stored secrets, which it would otherwise take from the server user's
+ * home: a path that names nothing, since external access is off and no
+ * secret is stored.
+ */
+const NO_HOME = "/nonexistent";
+
 /** The connection form. What its settings mean is in "Connecting data sources" in docs/running.md. */
 const form: FormSpec = {
   sections: [
@@ -116,7 +124,30 @@ const form: FormSpec = {
  * DuckDB, with `@duckdb/node-api`. Queries run on DuckDB's own threads, so
  * they do not block the server.
  */
-export function duckdbDriver(): Driver {
+/** Why a database file could not be opened. */
+export type DuckdbOpenFailure = "locked" | "not-duckdb" | "version" | "other";
+
+export interface DuckdbDriverOptions {
+  /**
+   * What a person reads when the database file cannot be opened, by why:
+   * a driver built on this one for files of its own (a synced source's
+   * copy) says what to do about those. The words about a file someone
+   * chose (check the path) when absent.
+   */
+  openWords?: Readonly<Record<DuckdbOpenFailure, string>> | undefined;
+}
+
+const FILE_OPEN_WORDS: Readonly<Record<DuckdbOpenFailure, string>> = {
+  locked:
+    "Another program has the DuckDB file open for writing. Close it, or give Novi a copy of the file.",
+  "not-duckdb": "The file is not a DuckDB database. Check the path.",
+  version:
+    "The DuckDB file was written by a different version of DuckDB than Novi's. Export it with that version, or upgrade Novi.",
+  other: "Novi could not open the DuckDB file. Check that it is a DuckDB database.",
+};
+
+export function duckdbDriver(options: DuckdbDriverOptions = {}): Driver {
+  const openWords = options.openWords ?? FILE_OPEN_WORDS;
   return {
     id: "duckdb",
     displayName: "DuckDB",
@@ -135,7 +166,7 @@ export function duckdbDriver(): Driver {
       resumesListing: true,
     },
     async connect(config, context) {
-      return new DuckdbSource(readSettings(config), context);
+      return new DuckdbSource(readSettings(config), context, openWords);
     },
   };
 }
@@ -262,26 +293,18 @@ function translate(error: unknown): unknown {
   return queryFailed(message.replace(/^Failed to extract statements: /, ""));
 }
 
-/** Maps a failure to open the database to a message about the file. */
-function openError(error: unknown): NoviError {
+/** Maps a failure to open the database to the words for why (`DuckdbDriverOptions.openWords`). */
+function openError(error: unknown, words: Readonly<Record<DuckdbOpenFailure, string>>): NoviError {
   if (error instanceof NoviError) return error;
   const message = messageOf(error);
-  if (/lock/i.test(message)) {
-    return unavailable(
-      "Another program has the DuckDB file open for writing. Close it, or give Novi a copy of the file.",
-    );
-  }
+  if (/lock/i.test(message)) return unavailable(words.locked);
   if (
     /not a valid DuckDB database|not a DuckDB|invalid.*magic|unable to open database/i.test(message)
   ) {
-    return unavailable("The file is not a DuckDB database. Check the path.");
+    return unavailable(words["not-duckdb"]);
   }
-  if (/version/i.test(message)) {
-    return unavailable(
-      "The DuckDB file was written by a different version of DuckDB than Novi's. Export it with that version, or upgrade Novi.",
-    );
-  }
-  return unavailable("Novi could not open the DuckDB file. Check that it is a DuckDB database.");
+  if (/version/i.test(message)) return unavailable(words.version);
+  return unavailable(words.other);
 }
 
 /** The instance, opened and locked down once, and what each new connection needs. */
@@ -296,12 +319,18 @@ class DuckdbSource implements Connection {
   readonly #settings: Settings;
   readonly #context: ConnectContext;
   readonly #pool: ResourcePool<DuckDBConnection>;
+  readonly #openWords: Readonly<Record<DuckdbOpenFailure, string>>;
   #opened: Promise<Opened> | null = null;
   #closed = false;
 
-  constructor(settings: Settings, context: ConnectContext) {
+  constructor(
+    settings: Settings,
+    context: ConnectContext,
+    openWords: Readonly<Record<DuckdbOpenFailure, string>>,
+  ) {
     this.#settings = settings;
     this.#context = context;
+    this.#openWords = openWords;
     this.#pool = new ResourcePool(settings.size, {
       create: async () => {
         const opened = await this.#open();
@@ -369,9 +398,14 @@ class DuckdbSource implements Connection {
         temp_directory: spill ?? "",
         ...(spill === null ? {} : { max_temp_directory_size: `${settings.spillLimitGb}GB` }),
         memory_limit: `${settings.memoryLimitMb}MB`,
+        // Settings anyone with SQL can read (`current_setting`): none names the server's home,
+        // and no secret is ever kept in a file.
+        home_directory: NO_HOME,
+        secret_directory: `${NO_HOME}/secrets`,
+        allow_persistent_secrets: "false",
       });
     } catch (error) {
-      throw openError(error);
+      throw openError(error, this.#openWords);
     }
     const setup = await instance.connect();
     try {

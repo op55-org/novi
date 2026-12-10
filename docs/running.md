@@ -161,6 +161,28 @@ in the app cannot widen it.
 Cloud metadata addresses and link-local ranges are never connected to,
 whatever is allowed.
 
+### Who may reach what
+
+The server reaches three kinds of place for people, each held to the
+same host rules, checked on the address a name resolves to, and sent to
+that address only:
+
+| Who | By default | Private networks | This machine | Plain `http` |
+| --- | --- | --- | --- | --- |
+| A database data source | Any host | Yes | Yes | (not HTTP) |
+| A synced source's service (Azure DevOps) | Public addresses | Only hosts and networks named in `NOVI_ALLOWED_HOSTS` | Only the places named in `NOVI_SYNC_LOOPBACK_HTTP`, or in `NOVI_ALLOWED_HOSTS` | Only to the places named in `NOVI_SYNC_LOOPBACK_HTTP` |
+| A sign-in provider | Any host | Yes (a provider is often internal) | Yes | Only to this machine, with `NOVI_SIGN_IN_LOOPBACK_HTTP=true` |
+
+`NOVI_ALLOWED_HOSTS`, when set, narrows every row to its list. A
+service or a provider reaches this machine only by `localhost` or a
+loopback address written as such: a name that resolves to a loopback
+address is refused. No redirect is followed, and a refusal names the host
+as it was given, never the address a name resolved to.
+
+| Setting | Effect |
+| --- | --- |
+| `NOVI_SYNC_LOOPBACK_HTTP` | Places on this machine a synced source's service may be at, reached there over plain `http` too: `127.0.0.1:3241`, `localhost:8080`, `[::1]:9000`, separated by commas. It is for trying Novi against a stand-in for the service, never for use: the server warns at every start that it is set, and a synced source's form says which places it opens. Unset, it opens none. |
+
 - Give each data source a database user that can only read.
 - Set `NOVI_ALLOWED_HOSTS` to the databases people analyze. Left empty, it
   also allows Novi's own application database; never give that database's
@@ -753,6 +775,7 @@ its last sync, and every answer says so ("Data as of 14:05").
 | Service (advanced) | Azure DevOps Services | Or Azure DevOps Server 2020 or later, with its collection address (`https://devops.example.com/tfs/DefaultCollection`). Server takes a personal access token only. |
 | Days of board history (advanced) | 365 | How far back `board_days` goes. Changing it reads `board_days` again. |
 | Sync (advanced) | Every hour | At most every 15 minutes. |
+| Largest copy (GB) (advanced) | 20 | A sync whose copy would grow past it stops, saying so; the copy before is kept. |
 
 **The account.** A personal access token acts as the person who made it,
 who needs Basic access or higher and the **View analytics** permission in
@@ -805,9 +828,16 @@ moved to a project not copied, is gone from the copy, with its revisions
 and links. Once a week each table is read in full again. Analytics takes
 in changes within a few minutes, so a copy is that much behind the
 service at least. When Azure DevOps asks Novi to wait, it waits; a long
-wait stops the sync, and the next starts when the wait is over. "Stop
-sync" on the data source's page stops one within a batch; the next goes
-on from there.
+wait stops the sync, and the next starts when the wait is over (at most
+a day later). "Stop sync" on the data source's page stops one within a
+batch; the next goes on from there.
+
+**When a sync cannot finish.** One that has not finished a day after it
+began, or that reads nothing in a pass, ends "Sync did not finish", and
+the next begins again; questions read the copy before meanwhile. "Start
+the copy over", in the data source's menu, makes the copy again from the
+service whatever became of it (missing, damaged, written by another
+release of Novi); its questions wait until the new copy is made.
 
 **Reaching it.** Novi's server must reach `analytics.dev.azure.com`
 (and `login.microsoftonline.com` for a service principal) over HTTPS;
@@ -815,19 +845,30 @@ add them to `NOVI_ALLOWED_HOSTS` where the operator limits hosts
 ([What data sources may reach](#what-data-sources-may-reach)).
 
 **Memory.** A sync holds one page from Analytics at a time, of at most
-1,000 work items or revisions (Novi asks for pages that size), and its
-copy's writer uses at most 64 MB, spilling to the copy's folder beyond
+1,000 work items or revisions (Novi asks for pages that size, fewer for a
+table of many custom fields), and its copy's writer uses at most 64 MB
+(more for a table of many columns), spilling to the copy's folder beyond
 it. On an organization of 30,000 work items and 300,000 revisions, a
-first sync held about 250 MB more than the server holds otherwise; a
+first sync held about 260 MB more than the server holds otherwise; a
 sync of a day's changes, about 10 MB more. Should Analytics not take the
-preference for pages of 1,000, a sync holds more while it reads one of
-its own pages.
+preference, a page is of at most 10,000 items, Analytics' own size, which
+Novi writes a thousand at a time; a page of more items than that, or than
+Novi asked for, is counted before it is read and refused.
+
+**Its limits.** A table of more than 2,000 columns (work items with that
+many custom fields) is refused, naming it; so is a page of more than
+32 MB, or a description of Analytics' data of more than 32 MB.
 
 **Its copy on disk.** Copies are kept in `NOVI_SYNC_DIR` (the data
 directory's `synced` folder by default), one folder per data source,
 removed with it. Several servers on one database must share that folder
 (a shared volume); a server that cannot find a copy refuses its
-questions and its syncs, saying so.
+questions and its syncs, saying so. The folder belongs to the
+installation that first used it (`.novi-installation.json` in it names
+it): a server of another installation, on another database, refuses to
+start on it. A sync stops, saying so, when the copy it makes would grow
+past the source's largest copy, or when the disk holding it is nearly
+full (less than 2 GB or 5% of the disk free, whichever is more).
 
 #### Trying it against an organization
 
@@ -918,7 +959,7 @@ its keys, and its token and user information endpoints.
 | Setting | Effect |
 | --- | --- |
 | `NOVI_ALLOWED_HOSTS` | When set, list the provider's hosts too (the issuer's, and its token endpoint's when it is elsewhere). **Check** names a host the rules refuse. |
-| `NOVI_SIGN_IN_LOOPBACK_HTTP` | `true` allows a provider at a loopback address over plain `http`, for trying a provider on the same machine. Anywhere else the issuer is `https`. |
+| `NOVI_SIGN_IN_LOOPBACK_HTTP` | `true` allows a provider at `localhost` or a loopback address over plain `http`, for trying a provider on the same machine; a name that resolves to a loopback address is refused. Anywhere else the issuer is `https`. |
 
 A provider that redirects its discovery document elsewhere is refused:
 enter the issuer it names in that document.

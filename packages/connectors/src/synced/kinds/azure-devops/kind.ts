@@ -8,7 +8,7 @@ import type {
   SyncedTable,
 } from "../../types.ts";
 import { type EntityTypes, parseMetadata, type TableSource, tableSources } from "./model.ts";
-import { ANALYTICS_VERSION, type Credentials, literal, ODataClient } from "./odata.ts";
+import { ANALYTICS_VERSION, type Credentials, literal, ODataClient, shownName } from "./odata.ts";
 import { type PullScope, pullTable } from "./pulls.ts";
 
 /**
@@ -264,7 +264,7 @@ class AzureDevOpsConnection implements SyncedConnection {
       if (missing !== undefined) {
         throw new NoviError(
           "datasource-unavailable",
-          `There is no project named ${missing} that the account can read.`,
+          `There is no project named ${shownName(missing)} that the account can read.`,
         );
       }
     }
@@ -328,6 +328,8 @@ export function azureDevOpsBoards(options: AzureDevOpsOptions = {}): SyncedKind 
     form: FORM,
     // Analytics takes in changes within minutes, and a sync of changes costs a few requests a project.
     limits: { defaultIntervalMinutes: 60, minIntervalMinutes: 15 },
+    // How one signs in reads the same organization; days of board history are kept in the board's mark.
+    unscoped: ["signIn", "tenantId", "clientId", "boardDays"],
     scope(config) {
       const where = config.where === "server" ? "server" : "services";
       const place =

@@ -5,6 +5,7 @@ import type { FormValue } from "@novi/core";
 import { afterAll, describe, expect, it } from "vitest";
 import { azureDevOpsBoards, createConnectContext, createServiceFetch } from "../src/index.ts";
 import { CopyHarness } from "./support/copy-harness.ts";
+import { closeNetwork, throughFetch } from "./support/no-network.ts";
 
 /**
  * Azure DevOps Boards against a real organization: skipped unless
@@ -20,6 +21,8 @@ const token = process.env.NOVI_TEST_AZURE_DEVOPS_TOKEN ?? "";
 const projects = process.env.NOVI_TEST_AZURE_DEVOPS_PROJECTS ?? "";
 const live = organization !== "" && token !== "";
 
+afterAll(closeNetwork());
+
 const root = live ? mkdtempSync(join(tmpdir(), "novi-ado-live-")) : "";
 afterAll(() => {
   if (root !== "") rmSync(root, { recursive: true, force: true });
@@ -28,9 +31,9 @@ afterAll(() => {
 describe.skipIf(!live)("Azure DevOps Boards, live", () => {
   it("signs in, copies every table, then syncs only what changed", async () => {
     let requests = 0;
-    const service = {
+    const service = throughFetch({
       fetch: createServiceFetch(createConnectContext(), { onRequest: () => requests++ }),
-    };
+    });
     const config: FormValue = {
       organization,
       signIn: "pat",

@@ -5,6 +5,7 @@ import {
   type Connection,
   createServiceFetch,
   type Driver,
+  type LoopbackPlace,
   parseDeclaration,
   type SyncedContext,
   type SyncedSourceContext,
@@ -160,10 +161,11 @@ export function createConnectionManager(deps: {
   retireAfterMs: number;
   /**
    * Where synced sources keep their copies (a folder per source, removed
-   * with the source), and whether their services may be reached over plain
-   * `http` at a loopback address. Without it, no synced source opens.
+   * with the source), and the loopback places their services may be at,
+   * over plain `http` too (`NOVI_SYNC_LOOPBACK_HTTP`). Without it, no
+   * synced source opens.
    */
-  synced?: { folder: string; loopbackHttp: boolean } | null | undefined;
+  synced?: { folder: string; loopbackHttp: readonly LoopbackPlace[] } | null | undefined;
 }): ConnectionManager {
   /** Each source's current pool. */
   const current = new Map<string, Pool>();
@@ -417,7 +419,7 @@ export function createConnectionManager(deps: {
     service(options = {}) {
       return {
         fetch: createServiceFetch(deps.connectContext({ sourceTimeZone: "UTC", session: {} }), {
-          loopbackHttp: deps.synced?.loopbackHttp ?? false,
+          loopbackHttp: deps.synced?.loopbackHttp ?? [],
           ...(options.onRequest ? { onRequest: options.onRequest } : {}),
         }),
       };

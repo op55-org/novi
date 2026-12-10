@@ -163,8 +163,12 @@ export function createConnectContext(options: ConnectContextOptions = {}): Conne
     for (const candidate of candidates) {
       const plain = unwrapAddress(candidate.bytes);
       const reason = refusedReason(plain);
+      // A refusal names the address only where it was given: what a name resolves to stays unsaid.
       if (reason !== null) {
-        firstRefusal ??= `Novi does not connect to ${formatAddress(plain)}: it is ${reason}.`;
+        firstRefusal ??=
+          literal === null
+            ? `Novi does not connect to "${host}": it leads to ${reason}.`
+            : `Novi does not connect to ${formatAddress(plain)}: it is ${reason}.`;
         continue;
       }
       if (!allowedByName && !addressAllowed(plain, rules)) {
@@ -174,7 +178,7 @@ export function createConnectContext(options: ConnectContextOptions = {}): Conne
       // A service is reached on a private network only where the operator names it.
       const named = (literal === null && nameAllowed(name, rules)) || addressAllowed(plain, rules);
       if (options.privateAllowed === false && isPrivate(plain) && !named) {
-        firstRefusal ??= `"${host}" is on a private network (${formatAddress(plain)}), which Novi reaches for a service only where this server's operator allows it. They can add it to NOVI_ALLOWED_HOSTS.`;
+        firstRefusal ??= `"${host}" is on a private network or this machine, which Novi reaches for a service only where this server's operator allows it. They can add it to NOVI_ALLOWED_HOSTS.`;
         continue;
       }
       return { address: formatAddress(plain), family: plain.length === 4 ? 4 : 6 };

@@ -100,6 +100,32 @@ describe("configuration", () => {
     expect(bad).toHaveLength(2);
   });
 
+  it("opens to synced sources only the places on this machine it names", () => {
+    expect(loadConfig({}, "/srv/novi").syncLoopbackHttp).toEqual([]);
+    expect(
+      loadConfig(
+        { NOVI_SYNC_LOOPBACK_HTTP: "127.0.0.1:3241, localhost:8080, [::1]:9000" },
+        "/srv/novi",
+      ).syncLoopbackHttp,
+    ).toEqual([
+      { host: "127.0.0.1", port: 3241 },
+      { host: "localhost", port: 8080 },
+      { host: "::1", port: 9000 },
+    ]);
+    for (const wrong of [
+      "true",
+      "127.0.0.1",
+      "10.0.0.5:80",
+      "internal.example:80",
+      "127.0.0.1:0",
+    ]) {
+      const found = problems({ NOVI_SYNC_LOOPBACK_HTTP: wrong });
+      expect(found, wrong).toEqual([
+        expect.stringMatching(/^NOVI_SYNC_LOOPBACK_HTTP: .*such as 127\.0\.0\.1:3241/),
+      ]);
+    }
+  });
+
   it("refuses site URLs that are not a plain origin", () => {
     expect(problems({ NOVI_SITE_URL: "ftp://bi.example.com" })).toHaveLength(1);
     expect(problems({ NOVI_SITE_URL: "https://user:pw@bi.example.com" })).toHaveLength(1);

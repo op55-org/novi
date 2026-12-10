@@ -179,9 +179,11 @@ These hold on every screen; each was a real defect found in review.
   machine slows it without failing it. What only real processes show is
   checked by `pnpm several-servers` (`scripts/several-servers.mjs`): the
   limit across three processes, taking over a statement from a server
-  stopped and one killed, a server suspended for 15 seconds, and cache
-  lifetime changes against replaced results. Run it after a change to how
-  servers share a source's limit, statements, or results.
+  stopped and one killed, a server suspended for 15 seconds, cache
+  lifetime changes against replaced results, and a synced source's sync
+  taken over from a server suspended just before publishing. Run it after
+  a change to how servers share a source's limit, statements, results, or
+  a synced source's copy.
 - The web app is checked as it is served, not only in the dev server, which
   sends no content security policy and serves unbuilt code:
   `pnpm walkthroughs` builds it, starts the server on an empty data

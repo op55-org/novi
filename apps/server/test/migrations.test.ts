@@ -1,19 +1,38 @@
 import { randomBytes } from "node:crypto";
+import { mkdirSync } from "node:fs";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
-import { nameSortKey, ROOT_COLLECTION_ID, SORT_KEY_VERSION } from "@novi/core";
+import {
+  type Pull,
+  type PullBatch,
+  type PullEnd,
+  type SyncedKind,
+  type SyncedTable,
+  WorkingCopy,
+} from "@novi/connectors";
+import {
+  type Json,
+  nameSortKey,
+  ROOT_COLLECTION_ID,
+  runRoutes,
+  SORT_KEY_VERSION,
+} from "@novi/core";
 import { drizzle as drizzleNodePg } from "drizzle-orm/node-postgres";
 import { migrate as migrateNodePg } from "drizzle-orm/node-postgres/migrator";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import pg from "pg";
 import { afterEach, describe, expect, it } from "vitest";
-import { embeddedDatabase, openPostgresDatabase } from "../src/db/database.ts";
+import { syncCopy } from "../src/datasources/synced.ts";
+import { type DatabaseHandle, embeddedDatabase, openPostgresDatabase } from "../src/db/database.ts";
+import { syncedEngine } from "../src/engines.ts";
 // The PostgreSQL server of the run, which upgrades are also tried on; null where there is none.
 import { POSTGRES_URL } from "./support/cluster.ts";
+import { runResult } from "./support/sample-world.ts";
+import { createTestServer } from "./support/server.ts";
 
 /**
  * Migrations that change saved documents: a database at the release before
@@ -47,7 +66,10 @@ async function migrationsBefore(tag: string): Promise<string> {
 async function databaseBefore(tag: string | null) {
   const folder = tag === null ? FOLDER : await migrationsBefore(tag);
   const client = new PGlite();
-  cleanup.push(() => client.close());
+  // A test server started on it closes it when it stops.
+  cleanup.push(async () => {
+    if (!client.closed) await client.close();
+  });
   const db = drizzle({ client });
   await migrate(db, { migrationsFolder: folder });
   return { client, upgrade: () => migrate(db, { migrationsFolder: FOLDER }) };
@@ -604,4 +626,162 @@ describe("drafts saved before openings were written down", () => {
     cleanup.unshift(() => database.close());
     await upgradesKeepingDrafts(query, () => database.migrate());
   });
+});
+
+describe("a synced copy made by the release before syncs owned their copies", () => {
+  const source = "0193a000-0000-7000-8000-0000000000e1";
+  const ENTRIES: SyncedTable = {
+    name: "entries",
+    key: ["id"],
+    columns: [
+      { name: "id", type: "integer" },
+      { name: "amount", type: "integer" },
+    ],
+  };
+  /** The marks pulls were given, and the rows the service has. */
+  const seen = { marks: [] as Json[], rows: [] as { id: number; amount: number }[] };
+  const ledger: SyncedKind = {
+    id: "ledger",
+    displayName: "Ledger",
+    form: { sections: [{ controls: [{ key: "book", kind: "text", label: "Book" }] }] },
+    limits: { defaultIntervalMinutes: 30, minIntervalMinutes: 10 },
+    scope: (config) => ({ book: String(config.book ?? "") }),
+    async connect() {
+      return {
+        test: async () => ({ version: "ledger 1" }),
+        tables: async () => [ENTRIES],
+        async pull(_table, request): Promise<Pull> {
+          seen.marks.push(request.mark);
+          const rows = [...seen.rows];
+          async function* batches(): AsyncGenerator<PullBatch, PullEnd> {
+            if (request.resume === null) yield { rows, resume: rows.length };
+            return { mark: { version: rows.length } };
+          }
+          // Given the mark the copy before ended with, only what changed since replaces rows.
+          return {
+            replaces: request.mark === null ? { kind: "table" } : { kind: "rows" },
+            batches: batches(),
+          };
+        },
+        async close() {},
+      };
+    },
+  };
+
+  /**
+   * Gives the database a ledger source and its copy as the release before
+   * saved them (the copy's file, its declaration with no release named, and
+   * its row with no claim), upgrades it by starting a server on it, and
+   * checks questions read the copy and the next sync builds on its marks.
+   */
+  async function keepsTheCopy(database: DatabaseHandle, query: Query) {
+    const syncDir = await mkdtemp(join(tmpdir(), "novi-upgrade-copy-"));
+    cleanup.push(() => rm(syncDir, { recursive: true, force: true }));
+    await query(
+      `INSERT INTO data_sources (id, name, engine, settings, secrets, created_at, updated_at)
+       VALUES ($1, 'Ledger', 'ledger', '{"book": "main"}', '{}', now(), now())`,
+      [source],
+    );
+    // The copy as that release wrote it: a file of the source's folder, its declaration beside it.
+    const folder = join(syncDir, source);
+    mkdirSync(folder, { recursive: true });
+    const working = join(folder, "work-1.duckdb");
+    const copy = await WorkingCopy.open({ file: working, base: null, tempDirectory: folder });
+    await copy.declare([ENTRIES]);
+    await copy.start(ENTRIES);
+    await copy.begin("entries", { kind: "table" });
+    await copy.write("entries", {
+      rows: [
+        { id: 1, amount: 10 },
+        { id: 2, amount: 20 },
+      ],
+      resume: 2,
+    });
+    await copy.end("entries", { mark: { version: 2 } });
+    const declaration = await copy.finish();
+    const file = "copy-1-0a1b2c3d4e5f6a7b.duckdb";
+    await cp(working, join(folder, file));
+    await rm(working);
+    await writeFile(
+      join(folder, `${file}.json`),
+      JSON.stringify({ version: 1, tables: declaration.tables }),
+    );
+    await query(
+      `INSERT INTO synced_copies (datasource_id, generation, file, as_of, bytes, scope, marks, working, superseded, last_run, updated_at)
+       VALUES ($1, 1, $2, '2026-12-01T08:00:00Z', 1024, '{"book": "main"}', $3, null, '{"version": 1, "files": []}', $4, now())`,
+      [
+        source,
+        file,
+        JSON.stringify({ version: 1, tables: { entries: { version: 2 } } }),
+        JSON.stringify({
+          version: 1,
+          startedAt: "2026-12-01T08:00:00Z",
+          endedAt: "2026-12-01T08:00:05Z",
+          rows: 2,
+          requests: 3,
+          outcome: "published",
+        }),
+      ],
+    );
+
+    const server = await createTestServer({
+      database,
+      engines: [syncedEngine(ledger)],
+      env: { NOVI_SYNC_DIR: syncDir },
+    });
+    cleanup.unshift(() => server.stop());
+    const admin = await server.setupAdmin();
+    const total = async () => {
+      const result = await runResult(admin, runRoutes.adHoc, {
+        body: {
+          query: {
+            type: "native",
+            version: 1,
+            datasourceId: source,
+            text: "SELECT sum(amount) AS total FROM entries",
+            tags: [],
+          },
+          fresh: true,
+        },
+      });
+      return Number((result.data[0] as unknown[])[0]);
+    };
+    // Read as it was.
+    expect(await total()).toBe(30);
+    expect(
+      (
+        await query(
+          "SELECT c.claim, d.copy_limit_gb FROM synced_copies c JOIN data_sources d ON d.id = c.datasource_id",
+        )
+      ).rows,
+    ).toEqual([{ claim: null, copy_limit_gb: null }]);
+
+    // The next sync goes on from the marks the copy before ended with, and publishes.
+    seen.marks = [];
+    seen.rows = [{ id: 3, amount: 30 }];
+    const outcome = await syncCopy(server.services, source, {
+      jobId: "0193b000-0000-7000-8000-0000000000e2",
+      signal: new AbortController().signal,
+    });
+    expect(outcome).toBe("published");
+    expect(seen.marks).toEqual([{ version: 2 }]);
+    expect(await total()).toBe(60);
+    const [row] = (await query("SELECT generation, claim FROM synced_copies")).rows;
+    expect(row).toEqual({ generation: 2, claim: null });
+  }
+
+  it("upgrades an embedded database, and the copy reads and syncs on", async () => {
+    const { client } = await databaseBefore("0027_synced_claims");
+    await keepsTheCopy(embeddedDatabase(client), (text, params) => client.query(text, params));
+  });
+
+  it.skipIf(POSTGRES_URL === null)(
+    "upgrades a PostgreSQL database, and the copy reads and syncs on",
+    async () => {
+      const { url, query } = await postgresBefore(POSTGRES_URL as string, "0027_synced_claims");
+      // Closed by the test server started on it.
+      const database = await openPostgresDatabase(url, { poolSize: 4, name: "novi-upgrade-test" });
+      await keepsTheCopy(database, query);
+    },
+  );
 });

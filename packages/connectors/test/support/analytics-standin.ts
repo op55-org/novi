@@ -1,5 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { NoviError } from "@novi/core";
+import type { SyncedContext } from "../../src/synced/types.ts";
 
 /**
  * A stand-in for Azure DevOps Analytics (OData v2.0) and Microsoft Entra's
@@ -1059,6 +1061,12 @@ export interface StandInOptions {
   readable?: string[];
   /** How long it takes to answer each request to the feed, in milliseconds (a slow service). */
   delayMs?: number;
+  /**
+   * Whether pages follow the client's `odata.maxpagesize` (and say so in
+   * `Preference-Applied`); when false, every page is `pageSize` and the
+   * preference is not acknowledged. True when absent.
+   */
+  honorPreference?: boolean;
 }
 
 /** A request it was sent: the path and query, and which entity set or endpoint. */
@@ -1072,10 +1080,29 @@ export interface SeenRequest {
 }
 
 /** The stand-in, listening on a loopback port of its own. */
+/** A request to the stand-in, from HTTP or from this process. */
+interface StandInRequest {
+  method: string;
+  /** The path and query. */
+  url: string;
+  /** Lower-case names. */
+  headers: Record<string, string>;
+  body: string;
+}
+
+/** The stand-in's answer. */
+interface StandInAnswer {
+  status: number;
+  headers: Record<string, string>;
+  text: string;
+}
+
 export class AnalyticsStandIn {
   readonly organization: Organization;
-  readonly options: Required<Omit<StandInOptions, "readable" | "principal" | "delayMs">> &
-    Pick<StandInOptions, "readable" | "principal" | "delayMs">;
+  readonly options: Required<
+    Omit<StandInOptions, "readable" | "principal" | "delayMs" | "honorPreference">
+  > &
+    Pick<StandInOptions, "readable" | "principal" | "delayMs" | "honorPreference">;
   readonly requests: SeenRequest[] = [];
   /** Answer the next requests to the feed with 429 and this `Retry-After`. */
   throttle: { count: number; retryAfter: number } | null = null;
@@ -1083,6 +1110,10 @@ export class AnalyticsStandIn {
   failNext: { status: number; message: string } | null = null;
   /** Rewrite the next `@odata.nextLink` (to test where links may lead). */
   nextLinkTo: string | null = null;
+  /** The metadata document to send instead of the organization's (to test what a service may send). */
+  metadataText: string | null = null;
+  /** A page's text instead of the one made (null to make it): what a hostile service sends. */
+  pageText: ((set: string, page: Record<string, unknown>) => string | null) | null = null;
   readonly #issued = new Map<string, number>();
   readonly #paging = new Map<string, Record<string, unknown>[]>();
   #server: Server | null = null;
@@ -1138,19 +1169,73 @@ export class AnalyticsStandIn {
   }
 
   async #handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
-    const raw = request.url ?? "/";
-    const url = new URL(raw, this.origin);
-    const json = (status: number, body: unknown, headers: Record<string, string> = {}) => {
-      response.writeHead(status, {
-        "content-type": "application/json; odata.metadata=minimal",
-        ...headers,
-      });
-      response.end(JSON.stringify(body));
+    const headers: Record<string, string> = {};
+    for (const [key, value] of Object.entries(request.headers)) {
+      if (typeof value === "string") headers[key.toLowerCase()] = value;
+    }
+    const answer = await this.#respond(
+      {
+        method: request.method ?? "GET",
+        url: request.url ?? "/",
+        headers,
+        body: await this.#body(request),
+      },
+      this.origin,
+    );
+    response.writeHead(answer.status, answer.headers);
+    response.end(answer.text);
+  }
+
+  /**
+   * The stand-in reached in this process, without a socket: a kind's
+   * `SyncedContext` for tests that run with the network closed. Answers as
+   * over HTTP, and refuses an answer larger than the request's `maxBytes`
+   * as the service fetch does.
+   */
+  service(): SyncedContext {
+    return {
+      fetch: async (target, request) => {
+        const url = new URL(target);
+        const headers: Record<string, string> = {};
+        for (const [key, value] of Object.entries(request.headers ?? {})) {
+          headers[key.toLowerCase()] = value;
+        }
+        const answer = await this.#respond(
+          {
+            method: request.method ?? "GET",
+            url: `${url.pathname}${url.search}`,
+            headers,
+            body: request.body ?? "",
+          },
+          url.origin,
+        );
+        if (Buffer.byteLength(answer.text, "utf8") > (request.maxBytes ?? 64 * 1024 * 1024)) {
+          throw new NoviError(
+            "datasource-unavailable",
+            `${url.hostname} sent an answer larger than Novi reads at once.`,
+          );
+        }
+        return answer;
+      },
     };
+  }
+
+  async #respond(request: StandInRequest, origin: string): Promise<StandInAnswer> {
+    const raw = request.url;
+    const url = new URL(raw, origin);
+    const json = (
+      status: number,
+      body: unknown,
+      headers: Record<string, string> = {},
+    ): StandInAnswer => ({
+      status,
+      headers: { "content-type": "application/json; odata.metadata=minimal", ...headers },
+      text: JSON.stringify(body),
+    });
     // Microsoft Entra's token endpoint.
     const token = /^\/login\/([^/]+)\/oauth2\/v2\.0\/token$/.exec(url.pathname);
     if (token) {
-      const form = new URLSearchParams(await this.#body(request));
+      const form = new URLSearchParams(request.body);
       this.requests.push({ path: url.pathname, query: {}, set: "token", project: null });
       const principal = this.options.principal;
       if (
@@ -1162,16 +1247,14 @@ export class AnalyticsStandIn {
         form.get("client_secret") !== principal.clientSecret ||
         form.get("scope") !== `${RESOURCE}/.default`
       ) {
-        json(401, {
+        return json(401, {
           error: "invalid_client",
           error_description: "AADSTS7000215: Invalid client secret provided.",
         });
-        return;
       }
       const issued = `entra-${this.#issued.size + 1}`;
       this.#issued.set(issued, Date.now() + 3600_000);
-      json(200, { token_type: "Bearer", expires_in: 3599, access_token: issued });
-      return;
+      return json(200, { token_type: "Bearer", expires_in: 3599, access_token: issued });
     }
 
     const parts = url.pathname
@@ -1185,8 +1268,7 @@ export class AnalyticsStandIn {
       (part, n) => prefix[n]?.toLowerCase() === part.toLowerCase(),
     );
     if (odata < 0 || !sameCollection || prefix.length > collection.length + 1) {
-      json(404, { error: { message: "Not found" } });
-      return;
+      return json(404, { error: { message: "Not found" } });
     }
     const projectName = prefix.length > collection.length ? (prefix.at(-1) as string) : null;
     const version = parts[odata + 1];
@@ -1197,7 +1279,7 @@ export class AnalyticsStandIn {
       query,
       set,
       project: projectName,
-      ...(request.headers.prefer ? { prefer: String(request.headers.prefer) } : {}),
+      ...(request.headers.prefer ? { prefer: request.headers.prefer } : {}),
     });
 
     if (this.options.delayMs) {
@@ -1217,19 +1299,20 @@ export class AnalyticsStandIn {
           .join(":") === this.options.token) ||
       (bearer && (this.#issued.get(bearer[1] as string) ?? 0) > Date.now());
     if (!signedIn) {
-      response.writeHead(401, { "www-authenticate": 'Basic realm="https://dev.azure.com/"' });
-      response.end();
-      return;
+      return {
+        status: 401,
+        headers: { "www-authenticate": 'Basic realm="https://dev.azure.com/"' },
+        text: "",
+      };
     }
-    if (raw.length + this.origin.length > 3000) {
-      json(404, { error: { message: "The request URL is too long." } });
-      return;
+    if (raw.length + origin.length > 3000) {
+      return json(404, { error: { message: "The request URL is too long." } });
     }
     if (this.throttle && this.throttle.count > 0) {
       this.throttle.count--;
       const retryAfter = this.throttle.retryAfter;
       if (this.throttle.count === 0) this.throttle = null;
-      json(
+      return json(
         429,
         { error: { message: "TF400733: The request has been throttled." } },
         {
@@ -1238,19 +1321,16 @@ export class AnalyticsStandIn {
           "x-ratelimit-remaining": "0",
         },
       );
-      return;
     }
     if (this.failNext) {
       const { status, message } = this.failNext;
       this.failNext = null;
-      json(status, { error: { message } });
-      return;
+      return json(status, { error: { message } });
     }
     if (version !== "v2.0") {
-      json(410, {
+      return json(410, {
         error: { message: `VS403511: The version '${version}' is no longer supported.` },
       });
-      return;
     }
 
     const projects = this.organization.projects;
@@ -1259,40 +1339,46 @@ export class AnalyticsStandIn {
       project = projects.findIndex((each) => each.name.toLowerCase() === projectName.toLowerCase());
       const readable = this.options.readable;
       if (project < 0 || (readable && !readable.includes(projects[project]?.name ?? ""))) {
-        json(404, {
+        return json(404, {
           error: {
             message: `VS403470: The project '${projectName}' does not exist or you do not have permission to access it.`,
           },
         });
-        return;
       }
     }
 
     if (set === "$metadata") {
-      response.writeHead(200, { "content-type": "application/xml" });
-      response.end(this.organization.metadata());
-      return;
+      return {
+        status: 200,
+        headers: { "content-type": "application/xml" },
+        text: this.metadataText ?? this.organization.metadata(),
+      };
     }
 
     // Pages as small as the client prefers (OData's odata.maxpagesize), never larger than its own.
-    const preferred = /odata\.maxpagesize=(\d+)/.exec(String(request.headers.prefer ?? ""));
+    const preferred =
+      this.options.honorPreference === false
+        ? null
+        : /odata\.maxpagesize=(\d+)/.exec(String(request.headers.prefer ?? ""));
     const pageSize = Math.min(
       this.options.pageSize,
       Number(preferred?.[1] ?? Number.POSITIVE_INFINITY),
     );
     try {
       const page = this.#answer(set, project, query, url, pageSize);
-      json(
-        200,
-        page,
+      const applied: Record<string, string> =
         preferred && pageSize < this.options.pageSize
           ? { "preference-applied": `odata.maxpagesize=${pageSize}` }
-          : {},
-      );
+          : {};
+      if (this.pageText) {
+        const text = this.pageText(set, page);
+        if (text !== null) return { status: 200, headers: applied, text };
+      }
+      return json(200, page, applied);
     } catch (error) {
       if (error instanceof Refusal)
-        json(error.status, { error: { code: "0", message: error.message } });
-      else throw error;
+        return json(error.status, { error: { code: "0", message: error.message } });
+      throw error;
     }
   }
 

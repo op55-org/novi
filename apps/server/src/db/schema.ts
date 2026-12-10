@@ -405,6 +405,11 @@ export const dataSources = pgTable(
      */
     statementLimit: integer("statement_limit"),
     syncIntervalMinutes: integer("sync_interval_minutes").notNull().default(60),
+    /**
+     * For a synced source: the largest its copy may grow while a sync
+     * writes it, in gigabytes; null for the default (`DEFAULT_COPY_LIMIT_GB`).
+     */
+    copyLimitGb: integer("copy_limit_gb"),
     /** Raised whenever the connection changes, so pools and cached results are not reused. */
     settingsVersion: integer("settings_version").notNull().default(1),
     /**
@@ -464,6 +469,12 @@ export const workingCopySchema = z.strictObject({
   scope: jsonSchema,
   /** When its first pass began reading: the earliest the copy's data can be from. */
   startedAt: z.iso.datetime({ offset: true }),
+  /**
+   * When its round began, on the application database's clock: a round
+   * older than a day ends unfinished. Absent for a working copy begun
+   * before it was kept; its age is then counted from the next pass.
+   */
+  roundStartedAt: z.iso.datetime({ offset: true }).optional(),
   /** Requests its passes have sent so far. */
   requests: z.number().int().min(0),
 });
@@ -485,7 +496,9 @@ export const copyRunSchema = z.strictObject({
   endedAt: z.iso.datetime({ offset: true }),
   rows: z.number().int().min(0),
   requests: z.number().int().min(0),
-  outcome: z.enum(["published", "stopped", "waiting", "failed"]),
+  outcome: z.enum(["published", "stopped", "waiting", "failed", "unfinished"]),
+  /** What else the sync did that an administrator should know: it started the copy over, and why. */
+  note: z.string().max(500).optional(),
 });
 
 /**
@@ -514,6 +527,14 @@ export const syncedCopies = pgTable("synced_copies", {
   lastRun: document(copyRunSchema.nullable(), "copy's last sync")("last_run"),
   /** The sync job an administrator asked to stop; it stops within a batch, keeping what it wrote. */
   stopJobId: uuid("stop_job_id"),
+  /**
+   * The claim of the sync that holds the copy's state: made when a sync
+   * takes its job, and the condition of every write a sync makes to this
+   * row and to the source's sync state, so one that lost its job writes
+   * nothing. Null once the sync that held it ended and let it go; its
+   * working copy may then be gone on with by the next.
+   */
+  claim: text("claim"),
   /** While the service has asked Novi to wait: when its sync may go on. */
   waitUntil: at("wait_until"),
   updatedAt: updatedAt(),

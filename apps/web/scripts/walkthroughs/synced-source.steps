@@ -2,13 +2,14 @@
 # this machine (packages/connectors/test/support/analytics-serve.ts, which
 # scripts/walkthroughs.mjs starts, giving its address as
 # NOVI_WALKTHROUGH_ADO_URL), served as an Azure DevOps Server collection.
-# The server must allow a service on this machine (NOVI_SYNC_LOOPBACK_HTTP).
-# It is added, synced, asked a question that says how old its data is, and
-# removed again, so it can run once per size and theme.
+# The server must open the stand-in's ports to synced sources (NOVI_SYNC_LOOPBACK_HTTP=127.0.0.1:3241,...).
+# It is added, synced, asked a question that says how old its data is, its
+# copy started over, and removed again, so it can run once per size and theme.
 
 # Adding it: the form, the other way of signing in, the server's address under Advanced options.
 /admin/datasources|click=role=link[name="Add a data source"]|expect=text=Azure DevOps Boards|shot=engines
-  |click=role=link[name=/Azure DevOps Boards/]|expect=role=textbox[name=/Organization/]|shot=form
+  |click=role=link[name=/Azure DevOps Boards/]|expect=role=textbox[name=/Organization/]
+  |expect=text=/This installation lets synced sources reach 127\.0\.0\.1:/|shot=form
   |fill=role=textbox[name="Name" s]::Boards
   |click=role=radio[name="Microsoft Entra service principal"]|expect=role=textbox[name=/Tenant ID/]
   |shot=entra
@@ -26,9 +27,14 @@
 /question/new|expect=role=option[name=/Work items/]|click=role=option[name=/Work items/]
   |expect=css=.viz-grid|expect=text=/^Data as of/|shot=question
 
-# The list says when it last synced; then it is removed, with its copy.
+# The list says when it last synced. Its copy is started over: asked first, then made again
+# from the service, saying how old the new one is. Then it is removed, with its copy.
 /admin/datasources|expect=role=link[name="Boards" s]|shot=list
   |click=role=link[name="Boards" s]|expect=role=heading[name="Boards" s]
+  |click=role=button[name="More"]|click=role=menuitem[name="Start the copy over"]
+  |expect=role=dialog[name=/Start the copy of .Boards. over/]|shot=start-over
+  |click=role=dialog >> role=button[name="Start the copy over"]
+  |expect=text=/Making the copy of .Boards. again/|expect=text=/^Data as of/|wait=300|shot=started-over
   |click=role=button[name="More"]|click=role=menuitem[name="Remove data source"]
   |fill=role=dialog >> role=textbox::Boards
   |click=role=dialog >> role=button[name="Remove data source"]|expect=text=Removed|wait=300
