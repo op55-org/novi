@@ -316,6 +316,11 @@ export class DatabaseResultStore implements ResultStore {
         // Only while its claim holds: a runner whose claim was taken over stores nothing.
         if (claim && !(await claim.holds(tx))) throw new ClaimLost();
         if (meta.kind === "cache") {
+          // The source's row before its entries, as a change of its lifetime takes them: taken
+          // the other way round, the two would wait for each other.
+          await tx.execute(
+            sql`select 1 from ${dataSources} where ${dataSources.id} = ${meta.datasourceId} for key share`,
+          );
           await tx
             .delete(storedResults)
             .where(and(eq(storedResults.key, storedKey), eq(storedResults.kind, "cache")));

@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { healthRoutes, runRoutes } from "@novi/core";
-import { eq, sql } from "drizzle-orm";
+import { datasourceRoutes, healthRoutes, runRoutes } from "@novi/core";
+import { eq, SQL, sql } from "drizzle-orm";
+import { PgDialect } from "drizzle-orm/pg-core";
 import { afterEach, describe, expect, it } from "vitest";
 import type { NoviApp } from "../src/app.ts";
 import { type Database, rowsOf } from "../src/db/database.ts";
@@ -147,6 +148,89 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
           "A connection to the application database was ended while in use; what used it fails.",
       ),
     ).toBe(true);
+  });
+
+  it("changes a source's cache lifetime while a write replaces one of its entries", {
+    timeout: 60_000,
+  }, async () => {
+    cluster = await startCluster({
+      database: "postgres",
+      servers: 1,
+      statementLimit: 2,
+      delayMs: 10,
+      cacheTtlSeconds: 600,
+    });
+    const on = cluster;
+    const server = on.servers[0];
+    const query = on.native("select 'kept' as n");
+    expect((await run(on, 0, "analyst", query)).error).toBeNull();
+    // The write replacing its entry waits before its insert, as on a slow round trip.
+    const reached = opening();
+    const gate = opening();
+    type Work = (tx: unknown) => Promise<unknown>;
+    const db = server?.database.db as unknown as {
+      transaction: (work: Work, ...rest: unknown[]) => Promise<unknown>;
+    };
+    const original = db.transaction;
+    const dialect = new PgDialect();
+    const inserts = (statement: unknown) =>
+      statement instanceof SQL &&
+      dialect.sqlToQuery(statement).sql.startsWith('insert into "stored_results"');
+    db.transaction = (work: Work, ...rest: unknown[]) =>
+      original.call(
+        db,
+        (tx: unknown) =>
+          work(
+            new Proxy(tx as object, {
+              get(target, property, receiver) {
+                const value = Reflect.get(target, property, receiver);
+                if (property !== "execute" || typeof value !== "function") {
+                  return typeof value === "function" ? value.bind(target) : value;
+                }
+                return async (statement: unknown) => {
+                  if (inserts(statement)) {
+                    reached.open();
+                    await gate.promise;
+                  }
+                  return value.call(target, statement);
+                };
+              },
+            }),
+          ),
+        ...rest,
+      );
+    const again = run(on, 0, "analyst", query, true);
+    await reached.promise;
+    // An administrator changes the source's cache lifetime meanwhile.
+    const changing = on.client(0, "admin").call(datasourceRoutes.update, {
+      params: { id: on.datasourceId },
+      body: { cacheTtlSeconds: 300 },
+    });
+    await waitFor(async () => {
+      const waiting = rowsOf(
+        await on.db.execute(
+          sql`select count(*)::int as n from pg_stat_activity
+              where datname = current_database() and application_name = ${server?.name as string}
+                and wait_event_type = 'Lock'`,
+        ),
+      );
+      return Number(waiting[0]?.n) === 1;
+    });
+    gate.open();
+    // Neither waits for the other for good: both are done, and the change removed the entry.
+    expect((await again).error).toBeNull();
+    const changed = await changing;
+    db.transaction = original;
+    expect(changed.status).toBe(200);
+    expect(
+      server?.logs.lines.filter(
+        (line) => line.level === "error" || String(line.msg).includes("stored"),
+      ),
+    ).toEqual([]);
+    const [left] = rowsOf(
+      await on.db.execute(sql`select count(*)::int as n from stored_results where kind = 'cache'`),
+    );
+    expect(Number(left?.n)).toBe(0);
   });
 
   it("waits out a server frozen inside a rebalance until the database ends its session", {
