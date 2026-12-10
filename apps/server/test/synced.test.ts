@@ -77,7 +77,8 @@ function ledgerKind(ledger: Ledger): SyncedKind {
       ],
     },
     limits: { defaultIntervalMinutes: 30, minIntervalMinutes: 10 },
-    scope: (config) => ({ book: String(config.book ?? "") }),
+    // Two keys, out of order: the copy's scope is read back from jsonb, which orders them its own way.
+    scope: (config) => ({ zone: "eu", book: String(config.book ?? "") }),
     async connect(config) {
       return {
         async test() {
@@ -332,6 +333,25 @@ describe("a synced source", () => {
       status: "failed",
       lastError: expect.stringContaining("NOVI_SYNC_DIR"),
     });
+    // Nor does it start the copy over in a folder the other servers cannot see.
+    const before = (await detail(id)).copy?.asOf;
+    await admin.ok(datasourceRoutes.update, {
+      params: { id },
+      body: {
+        settings: { book: "Elsewhere too" },
+        settingsVersion: (await detail(id)).settingsVersion,
+      },
+    });
+    // The sync that failed is tried again later: past then.
+    server.clock.advance(60 * 60_000);
+    await runJobs();
+    const after = await detail(id);
+    expect(after.sync).toMatchObject({
+      status: "failed",
+      lastError: expect.stringContaining("NOVI_SYNC_DIR"),
+    });
+    expect(after.copy?.asOf).toBe(before);
+    expect(existsSync(join(syncDir, id))).toBe(false);
   });
 
   it("removes the copies with the source, and the copies no run reads any more", async () => {

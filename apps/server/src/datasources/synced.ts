@@ -76,7 +76,24 @@ export function supersededKeepMs(services: Pick<Services, "pipeline">): number {
 export type CopyOutcome = "published" | "unfinished";
 
 const token = () => randomBytes(6).toString("hex");
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+/**
+ * JSON text with every object's keys in order. A scope is read back from a
+ * `jsonb` column, which keeps an object's keys in an order of its own, so
+ * two scopes are compared by this, never by their text as written.
+ */
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (typeof value === "object" && value !== null) {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, each]) => each !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([key, each]) => `${JSON.stringify(key)}:${canonical(each)}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+/** Whether two scopes are the same, whatever order their keys are in. */
+const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
 
 async function exists(path: string): Promise<boolean> {
   return stat(path).then(
@@ -162,7 +179,6 @@ export async function syncCopy(
     .where(eq(dataSources.id, datasourceId));
 
   const folder = copyFolder(services.config.syncDir, datasourceId);
-  await mkdir(folder, { recursive: true, mode: 0o700 });
   const config = configOf(services, source);
   const scope: Json = kind.scope(config);
   const startOver = row.file === null || !same(row.scope, scope);
@@ -172,7 +188,9 @@ export async function syncCopy(
     declaration: ReturnType<typeof parseDeclaration>;
     marks: Record<string, Json>;
   } | null = null;
-  if (!startOver && row.file !== null) {
+  if (row.file !== null) {
+    // A server that cannot see the copy questions read is not sharing the folder: it refuses,
+    // even to start the copy over, so it never publishes a copy the other servers cannot see.
     const file = join(folder, row.file);
     let text: string;
     try {
@@ -180,8 +198,11 @@ export async function syncCopy(
     } catch {
       throw await fail(services, datasourceId, began, 0, 0, notHere());
     }
-    base = { file, declaration: parseDeclaration(text), marks: row.marks.tables };
+    if (!startOver) {
+      base = { file, declaration: parseDeclaration(text), marks: row.marks.tables };
+    }
   }
+  await mkdir(folder, { recursive: true, mode: 0o700 });
 
   // The working copy of this round: gone on with, unless what it was begun for has changed.
   let working = row.working;
