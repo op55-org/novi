@@ -8,7 +8,7 @@ import {
   type UserAttributes,
   type UserDetail,
 } from "@novi/core";
-import { and, asc, eq, ilike, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, ilike, or, sql } from "drizzle-orm";
 import { renamePersonalCollection } from "../content/personal.ts";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
@@ -456,7 +456,9 @@ export async function updateUser(
       await assertAdministratorRemains(
         tx,
         { deactivates: deactivating ? [id] : [], removesChosenAdministrators: leaving ? [id] : [] },
-        deactivating ? `Deactivating ${current.name}` : `Taking ${current.name} out of Administrators`,
+        deactivating
+          ? `Deactivating ${current.name}`
+          : `Taking ${current.name} out of Administrators`,
         ANOTHER_ADMINISTRATOR,
       );
     }

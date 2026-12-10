@@ -14,12 +14,12 @@ import { groups, MANUAL_ORIGIN, memberships, signInProviders, users } from "../d
 import { transaction } from "../db/transactions.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
-import { originColumns, originOf, providerOfMembership, sortOrigins } from "./memberships.ts";
 import {
   ANOTHER_ADMINISTRATOR,
   administratorsWhoCanSignIn,
   assertAdministratorRemains,
 } from "./administrators.ts";
+import { originColumns, originOf, providerOfMembership, sortOrigins } from "./memberships.ts";
 import { holdPeople, raisePersonRevision } from "./people.ts";
 
 /**
