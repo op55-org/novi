@@ -2285,6 +2285,10 @@ says how.
   and a scatter's key of sizes give way first. Charts that name their
   parts where they draw them (funnel, treemap, sunburst, Sankey) need no
   legend. `test/small.test.ts` holds it for every visualization.
+- **An axis may shorten; nothing that names one value does.** A value
+  axis of large numbers writes its ticks short ("20K", "1.5M"); a
+  tooltip, the keyboard, a value label a person turned on, a table, and a
+  download write each value as its column does, in full (`axisFormats`).
 - **A time axis names each bucket so it can be read alone** ("Jan 2026",
   not "2026" under a lone January): its ticks take the field's format.
 - **Lines and a combo's lines and areas** draw a dot at each value ("Dots

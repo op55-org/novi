@@ -959,6 +959,24 @@ describe("the new kinds of drawing made to be wrong", () => {
   });
 });
 
+describe("a tooltip made to be wrong", () => {
+  it("one that writes a value as its axis shortens it fails: the tooltip names no row's value", async () => {
+    const result = fixtures.checkoutFunnel();
+    expect(faultsOf(await registry.load("bar"), "bar", result, {})).toEqual([]);
+    const mutant = await changed("bar", (input, build) => {
+      const drawing = chart(build(input));
+      // The measure's own format left out: its tooltips take the axis' "48.2K".
+      const fields = ((drawing.options.fields ?? []) as FieldRule[]).filter(
+        (rule) => !(rule.format !== undefined && "roundingPriority" in Object(rule.format)),
+      );
+      return { ...drawing, options: { ...drawing.options, fields } };
+    });
+    expect(faultsOf(mutant, "bar", result, {})).toContainEqual(
+      expect.stringMatching(/^\d+ tooltips say what no row is \(“.*: -?[\d.,]+[KMBT]”\)$/),
+    );
+  });
+});
+
 describe("a waterfall made to be wrong", () => {
   it("one that walks its steps in another order than the result's fails: its totals are no row's", async () => {
     const { profitBridge } = await import("../src/visualizations/waterfall/example.ts");

@@ -130,6 +130,40 @@ export function valueAxisFormat(
   return undefined;
 }
 
+/**
+ * How Herceg writes a number with no format of its own ("as charts write
+ * numbers"): two digits past the point, or three significant ones where
+ * that says more. `test/formats.test.ts` holds it to Herceg's own writing.
+ */
+export const WRITTEN_IN_FULL = {
+  maximumFractionDigits: 2,
+  maximumSignificantDigits: 3,
+  roundingPriority: "morePrecision",
+} as const satisfies Intl.NumberFormatOptions;
+
+/**
+ * A value axis' format (`valueAxisFormat`), and the field rules that keep
+ * every value its measures write in full where Novi shortens the ticks
+ * ("48.2K", a share): a tooltip, the keyboard, and a value label write a
+ * measure's value by its field's format before its axis' (Herceg's guide,
+ * "Fields"), so each measure with no format of its own is given the one
+ * Herceg writes it in anyway. An axis may shorten; nothing that names one
+ * value does. A measure with a format of its own keeps it.
+ */
+export function axisFormats(
+  format: Format | undefined,
+  measures: readonly VizColumn[],
+  rules: readonly FieldRule[],
+): { axis: { format?: Format }; fields: FieldRule[] } {
+  if (format === undefined) return { axis: {}, fields: [] };
+  return {
+    axis: { format },
+    fields: measures
+      .filter((column) => formatOf(rules, column.name) === undefined)
+      .map((column) => ({ match: column.name, format: WRITTEN_IN_FULL })),
+  };
+}
+
 /** Rules that name series values (a person's titles for them), kept with the column's own mappings. */
 export function withSeriesTitles(
   rules: readonly FieldRule[],

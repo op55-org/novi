@@ -74,6 +74,7 @@ import { PALETTE_SIZE, paletteColor } from "../theme.ts";
 import { endsToTry, firstMeasure, spanOf } from "../variations.ts";
 import { boundedDomain, passes, usableBounds } from "./bounds.ts";
 import {
+  axisFormats,
   axisTitle,
   baseOptions,
   categoryValues,
@@ -1118,13 +1119,9 @@ export function buildCartesian(
           : settings.stack === "normalized"
             ? ("fill" as const)
             : true;
-    // Values on bars are written as their axis writes them ("1.5M" beside
-    // an axis of "1M", "2M"); tooltips and the table give them in full.
-    const labels = settings.labels
-      ? valueFormat !== undefined && typeof valueFormat !== "function"
-        ? { format: valueFormat }
-        : true
-      : undefined;
+    // Values on bars, which a person turned on, are written as their
+    // column writes them, as the tooltips and the table give them.
+    const labels = settings.labels ? true : undefined;
     if (kind === "bar") {
       drawn.marks.push(
         bar(data, {
@@ -1209,9 +1206,6 @@ export function buildCartesian(
             label: {
               field: name,
               overlap: "hide",
-              ...(valueFormat !== undefined && typeof valueFormat !== "function"
-                ? { format: valueFormat }
-                : {}),
             },
             pick: false,
             inspect: false,
@@ -1247,10 +1241,11 @@ export function buildCartesian(
     domain = set;
     issues.add("cut-off", left[0]?.name ?? x.name, rowsCut(extents, set, filled));
   }
+  const leftFormats = axisFormats(valueFormat, left, fields);
   const valueAxis: AxisOptions = {
     show: kind === "row" ? settings.showXAxis : settings.showYAxis,
     ...axisTitle(kind === "row" ? settings.xTitle : settings.yTitle, context),
-    ...(valueFormat ? { format: valueFormat } : {}),
+    ...leftFormats.axis,
     ...(settings.yScale === "log" ? { type: "log" as const } : {}),
     ...(domain ? { domain } : {}),
   };
@@ -1265,10 +1260,16 @@ export function buildCartesian(
     groupAxis.domain = bands;
   }
 
+  // A combo's measures on the right axis: their own format, and theirs in full.
+  const right =
+    kind === "combo"
+      ? measures.filter((column) => settings.seriesSettings[column.name]?.axis === "right")
+      : [];
+  const rightFormats = axisFormats(valueAxisFormat(right, settings.columns, stats), right, fields);
   const legend = legendOption(settings.legend, seriesInfo.length, context);
   const options: ChartConfig = {
     ...baseOptions(input, settings),
-    fields,
+    fields: [...fields, ...leftFormats.fields, ...rightFormats.fields],
     marks: drawn.marks,
     scales: {
       color:
@@ -1296,19 +1297,10 @@ export function buildCartesian(
     options.x = groupAxis;
     options.y = valueAxis;
   }
-  if (kind === "combo") {
-    const right = measures.filter(
-      (column) => settings.seriesSettings[column.name]?.axis === "right",
-    );
-    if (right.length > 0) {
-      const rightFormat = valueAxisFormat(right, settings.columns, stats);
-      const rightTitle =
-        right.length === 1 && right[0] ? columnTitle(columns, settings.columns, right[0].name) : "";
-      options.yRight = {
-        ...axisTitle(rightTitle, context),
-        ...(rightFormat ? { format: rightFormat } : {}),
-      };
-    }
+  if (right.length > 0) {
+    const rightTitle =
+      right.length === 1 && right[0] ? columnTitle(columns, settings.columns, right[0].name) : "";
+    options.yRight = { ...axisTitle(rightTitle, context), ...rightFormats.axis };
   }
   return {
     kind: "chart",

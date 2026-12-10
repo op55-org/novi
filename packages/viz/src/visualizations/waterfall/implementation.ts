@@ -9,6 +9,7 @@ import {
 } from "herceg";
 import type { FieldRule } from "herceg/fields";
 import {
+  axisFormats,
   axisTitle,
   baseOptions,
   legendOption,
@@ -279,10 +280,8 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
     const balances = runningTotals(
       kept.map((row) => ({ amount: amounts[row] ?? 0, role: roleOf(row) })),
     );
-    const format = valueAxisFormat([y], settings.columns, stats, [
-      Math.min(0, ...balances),
-      Math.max(0, ...balances),
-    ]);
+    const extent = [Math.min(0, ...balances), Math.max(0, ...balances)] as const;
+    const formats = axisFormats(valueAxisFormat([y], settings.columns, stats, extent), [y], fields);
     const colors = {
       ...(settings.increase ? { rise: chosenColor(settings.increase, context.theme) } : {}),
       ...(settings.decrease ? { fall: chosenColor(settings.decrease, context.theme) } : {}),
@@ -294,7 +293,7 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
         : { labels: settings.labels === "step" ? true : { value: settings.labels } };
     const options: ChartConfig = {
       ...baseOptions(input, settings),
-      fields,
+      fields: [...fields, ...formats.fields],
       legend: legendOption(settings.legend, 3, context),
       x: {
         show: settings.showXAxis,
@@ -308,7 +307,7 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
       y: {
         show: settings.showYAxis,
         ...axisTitle(settings.yTitle, context),
-        ...(format ? { format } : {}),
+        ...formats.axis,
       },
       // Every step is named, its name turned where the names would meet.
       ...(settings.showXAxis

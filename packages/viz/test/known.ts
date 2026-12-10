@@ -38,14 +38,6 @@ export function isKnown(id: string, fault: string, known: readonly KnownFault[] 
 
 export const KNOWN: readonly KnownFault[] = [
   {
-    name: "a tooltip writes its value in full where the value axis writes it short",
-    reason:
-      "Herceg writes a tooltip's value as its axis' format does unless the axis has a tooltipFormat; a value axis of compact numbers (from 10,000) makes tooltips say 48.2K for 48,210, where Novi means tooltips to give values in full. The value axis is the charts'.",
-    visualizations: ["line", "bar", "row"],
-    fault: /^\d+ tooltips say what no row is \(“.*: -?[\d.,]+[KMBT]”\)$/,
-    example: { type: "bar", result: () => fixtures.checkoutFunnel(), settings: {} },
-  },
-  {
     name: "a row with no value of its measure is said beside the chart as in its description",
     reason:
       "Novi draws such a row as a gap, a missing bar, or an empty cell and counts it as drawn; Herceg counts it as left out and its description and every export say \"Not drawn: 1 row missing Count.\" while the notices beside the chart say nothing. Whether such rows are counted in the issues, or Herceg is asked not to count them, is the lead's and the charts' to decide.",

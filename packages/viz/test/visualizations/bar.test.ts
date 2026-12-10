@@ -60,13 +60,20 @@ describe("a stack's axis", () => {
 });
 
 describe("values written on bars", () => {
-  it("are written as their axis writes them, the full value left to tooltips and tables", async () => {
+  it("are written as their column writes them, as its tooltips and its table are; the axis shortens", async () => {
     const result = fixtures.revenueByCategory();
     const drawn = await draw("bar", result);
-    const texts = readDrawing(render(drawn.drawing, result)).texts;
+    const svg = render(drawn.drawing, result);
+    const texts = readDrawing(svg).texts;
     expect(texts).toContain("400K");
-    expect(texts).toContain("412.9K");
-    expect(texts).not.toContain("412,870.40");
+    expect(texts).toContain("412,870.40");
+    expect(texts).not.toContain("412.9K");
+    if (drawn.drawing.kind !== "chart") throw new Error("not a chart");
+    const titled = renderToSVG(
+      { ...drawn.drawing.options, width: 640, height: 360 },
+      { tooltip: "title" },
+    );
+    expect(titled).toContain("412,870.40");
     const table = await draw("table", result);
     expect(render(table.drawing, result)).toContain("412,870.40");
   });

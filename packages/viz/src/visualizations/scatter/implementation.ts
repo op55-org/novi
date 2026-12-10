@@ -1,6 +1,7 @@
 import { type ChartConfig, type ChartMark, point, rule } from "herceg";
 import { boundedDomain, passes, usableBounds } from "../../charts/bounds.ts";
 import {
+  axisFormats,
   axisTitle,
   baseOptions,
   categoryValues,
@@ -325,11 +326,11 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
       }
       issues.add("cut-off", y.name, cut);
     }
-    const xFormat = valueAxisFormat([x], settings.columns, stats);
-    const yFormat = valueAxisFormat([y], settings.columns, stats);
+    const xFormats = axisFormats(valueAxisFormat([x], settings.columns, stats), [x], fields);
+    const yFormats = axisFormats(valueAxisFormat([y], settings.columns, stats), [y], fields);
     const options: ChartConfig = {
       ...baseOptions(input, settings),
-      fields,
+      fields: [...fields, ...xFormats.fields, ...yFormats.fields],
       marks,
       scales: { color: scale },
       legend: smallKey(legendOption(settings.legend, keys.length, context), size, context),
@@ -338,14 +339,14 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
         zero: false,
         ...axisTitle(settings.xTitle, context),
         ...(settings.xScale === "log" ? { type: "log" as const } : wholeTicks(x, stats)),
-        ...(xFormat ? { format: xFormat } : {}),
+        ...xFormats.axis,
       },
       y: {
         show: settings.showYAxis,
         zero: false,
         ...axisTitle(settings.yTitle, context),
         ...(settings.yScale === "log" ? { type: "log" as const } : wholeTicks(y, stats)),
-        ...(yFormat ? { format: yFormat } : {}),
+        ...yFormats.axis,
         ...(yDomain ? { domain: yDomain } : {}),
       },
     };
