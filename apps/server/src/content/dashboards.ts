@@ -37,7 +37,7 @@ import type { Executor } from "../db/database.ts";
 import { isUnreadableDocument } from "../db/documents.ts";
 import type { QuestionReads } from "../db/question-reads.ts";
 import { dashboardCards, dashboards, dashboardTabs, questions, users } from "../db/schema.ts";
-import { treeChange } from "../db/transactions.ts";
+import { type ChangeMode, changeOrDecide, treeChange } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { targetKey } from "../pipeline/parameters.ts";
 import { audit } from "../services/audit.ts";
@@ -1218,14 +1218,12 @@ async function changeDashboard(
     current: PlacedDashboard,
     facts: ContentFacts,
   ) => Promise<Partial<typeof dashboards.$inferInsert>>,
+  mode: ChangeMode = "change",
 ): Promise<ChangedDashboard> {
-  const placed = await treeChange(services.db, "shared", async (tx) => {
+  const placed = await changeOrDecide(services.db, mode, "shared", async (tx) => {
     // Only where it is: one whose documents this version cannot read can still be put away.
-    const [current] = await tx
-      .select(placeColumns)
-      .from(dashboards)
-      .where(eq(dashboards.id, id))
-      .for("update");
+    const read = tx.select(placeColumns).from(dashboards).where(eq(dashboards.id, id));
+    const [current] = mode === "decide" ? await read : await read.for("update");
     if (!current) throw unseen("dashboard");
     const decide = accessFor({ db: tx }, checker.subject);
     const facts = await requireCurrent(decide, current, revision, action);
@@ -1328,6 +1326,7 @@ export function moveDashboard(
       });
       return { collectionId };
     },
+    options.decideOnly ? "decide" : "change",
   );
 }
 

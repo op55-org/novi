@@ -3082,7 +3082,9 @@ person would be refused.
 (`GET /api/v1/{collections,dashboards,questions}/:id/move-preview?to=`):
 whether the person may make it, in the words the move would be refused
 with, decided by running the move itself as far as its decisions
-(`content/moves.ts`); whether the destination is their own items, and who
+(`content/moves.ts`) on a plain read: the same decisions, without the
+tree's lock, a turn of the server's changes, or any row's lock (the move
+decides again under them); whether the destination is their own items, and who
 can open it there; for a question or a dashboard, which of those can also
 see its data there (`access/readers.ts`); and, for a thing in someone
 else's own items, whose they are and whether that person can open the

@@ -1,7 +1,9 @@
 import {
   collectionRoutes,
+  dashboardRoutes,
   EVERYONE_GROUP_ID,
   permissionRoutes,
+  questionRoutes,
   ROOT_COLLECTION_ID,
 } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -24,7 +26,8 @@ import { buildWorld, type World } from "./support/world.ts";
  * at once cannot both be kept; and its waits are bounded, by `lock_timeout`
  * and by how many of a server's changes may hold a connection for it, so
  * a change held up answers "try again" and never takes the connections
- * reads need.
+ * reads need. A move's account is a read: it takes neither the tree's
+ * lock, nor a row's, nor a turn of the server's changes.
  */
 
 const tryAgain = {
@@ -159,6 +162,80 @@ describe.skipIf(!hasPostgres)(`the collection tree's lock ${ON_REAL_SESSIONS}`, 
       body: { revision: after.revision, grants: after.grants },
     });
   });
+
+  it("decides a move's account without the move's locks, and as the move decides", async () => {
+    const box = (
+      await world.analyst.ok(collectionRoutes.create, {
+        body: { name: "Box", parentId: world.ids.shared },
+      })
+    ).id;
+    const things = [
+      { kind: "collection" as const, id: box, routes: collectionRoutes },
+      { kind: "question" as const, id: world.ids.ordersQuestion, routes: questionRoutes },
+      { kind: "dashboard" as const, id: world.ids.dashboard, routes: dashboardRoutes },
+    ];
+    const tables = { collection: "collections", question: "questions", dashboard: "dashboards" };
+    const preview = (thing: (typeof things)[number], who = world.analyst) =>
+      who.call(thing.routes.movePreview as typeof questionRoutes.movePreview, {
+        params: { id: thing.id },
+        query: { to: world.ids.finance },
+      });
+    const before = await Promise.all(things.map((thing) => preview(thing)));
+    await session.query("begin");
+    // A move elsewhere holds the tree's lock, and the rows of all three.
+    await session.query("select pg_advisory_xact_lock($1)", [COLLECTION_TREE_LOCK]);
+    for (const thing of things) {
+      await session.query(`select 1 from ${tables[thing.kind]} where id = $1 for update`, [
+        thing.id,
+      ]);
+    }
+    try {
+      // More at once than the server's changes may take turns at the lock: all answered, and
+      // none of them waits for a lock.
+      const watched = watch(
+        Promise.all(
+          Array.from({ length: TREE_CHANGES_AT_ONCE * 2 }, (_, index) =>
+            preview(things[index % things.length] as (typeof things)[number]),
+          ),
+        ),
+      );
+      expect(await session.settledOrWaiting(watched.settled, 1)).toBe(true);
+      const answers = await watched.promise;
+      for (const [index, answer] of answers.entries()) {
+        expect(answer.status).toBe(200);
+        expect(answer.body).toEqual(before[index % things.length]?.body);
+      }
+    } finally {
+      await session.query("rollback");
+    }
+    // The move, under its locks, decides as its account said.
+    for (const [index, thing] of things.entries()) {
+      const revision = await revisionOf(world.server, thing.kind, thing.id);
+      const moved =
+        thing.kind === "collection"
+          ? await world.analyst.call(collectionRoutes.move, {
+              params: { id: thing.id },
+              body: { revision, parentId: world.ids.finance },
+            })
+          : thing.kind === "question"
+            ? await world.analyst.call(questionRoutes.move, {
+                params: { id: thing.id },
+                body: { revision, collectionId: world.ids.finance },
+              })
+            : await world.analyst.call(dashboardRoutes.move, {
+                params: { id: thing.id },
+                body: { revision, collectionId: world.ids.finance },
+              });
+      const account = before[index]?.body as { allowed: boolean; refusal: string | null };
+      expect({ kind: thing.kind, allowed: moved.status === 200 }).toEqual({
+        kind: thing.kind,
+        allowed: account.allowed,
+      });
+      if (!account.allowed) {
+        expect((moved.body as { error: { message: string } }).error.message).toBe(account.refusal);
+      }
+    }
+  }, 60_000);
 
   it("answers changes held up by the tree's lock with try again, and leaves the pool to reads", async () => {
     await session.query("begin");

@@ -25,7 +25,7 @@ import { collectionAllows } from "../access/statements.ts";
 import { type Executor, rowsOf } from "../db/database.ts";
 import { cursorSeal, judgedPart, type KeyPart, type Part, readKeyed } from "../db/pages.ts";
 import { byBytes, collections, dashboards, questions } from "../db/schema.ts";
-import { treeChange } from "../db/transactions.ts";
+import { type ChangeMode, changeOrDecide, treeChange } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
@@ -486,13 +486,14 @@ async function changeCollection(
     current: { parentId: string | null },
     facts: ContentFacts,
   ) => Promise<Record<string, unknown>>,
+  mode: ChangeMode = "change",
 ): Promise<Collection> {
-  await treeChange(services.db, tree, async (tx) => {
-    const [current] = await tx
+  await changeOrDecide(services.db, mode, tree, async (tx) => {
+    const read = tx
       .select({ revision: collections.revision, parentId: collections.parentId })
       .from(collections)
-      .where(eq(collections.id, id))
-      .for("update");
+      .where(eq(collections.id, id));
+    const [current] = mode === "decide" ? await read : await read.for("update");
     if (!current) throw unseen("collection");
     const decide = accessFor({ db: tx }, checker.subject);
     const facts = await collectionFacts(decide, id);
@@ -559,7 +560,7 @@ export function updateCollection(
 
 /**
  * Moves a collection, with everything in it, into another. With
- * `decideOnly`, decides it under the tree's shared lock and writes
+ * `decideOnly`, decides it on a plain read, takes no lock, and writes
  * nothing (a move's account, `moves.ts`).
  */
 export function moveCollection(
@@ -576,7 +577,7 @@ export function moveCollection(
     checker,
     id,
     input.revision,
-    options.decideOnly ? "shared" : "exclusive",
+    "exclusive",
     "move",
     async (tx, decide, current, facts) => {
       await requireWritableCollection(decide, parentId);
@@ -607,6 +608,7 @@ export function moveCollection(
       });
       return { parentId, updatedAt: services.clock.now() };
     },
+    options.decideOnly ? "decide" : "change",
   );
 }
 
