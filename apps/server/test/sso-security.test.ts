@@ -681,6 +681,16 @@ describe("the binding cookie", () => {
           .getSetCookie()
           .some((cookie) => cookie.includes("novi_session=") && !cookie.includes("Max-Age=0")),
       ).toBe(false);
+      // The browser's own cookie, as the browser sends it back, completes the sign-in.
+      const own = await world.server.app.request(
+        `${callback.pathname}${callback.search}`,
+        { method: "GET", headers: { cookie: `${name}=${value}` } },
+        peer,
+      );
+      expect(own.headers.get("location")).toBe("/");
+      expect(
+        own.headers.getSetCookie().some((cookie) => cookie.startsWith("__Host-novi_session=")),
+      ).toBe(true);
     } finally {
       await world.stop();
     }
