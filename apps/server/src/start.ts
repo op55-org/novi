@@ -116,11 +116,17 @@ async function runServer(
     if (stopping) return;
     stopping = true;
     const began = performance.now();
-    logger.info("Novi is stopping.", { signal });
+    logger.info("Novi is stopping.", { signal, notReadyMs: config.stopNotReadyMs });
     setTimeout(() => {
       logger.error("Stopping took too long; Novi ends now.");
       end(signal);
-    }, STOP_MS).unref();
+    }, config.stopNotReadyMs + STOP_MS).unref();
+    // 0. Not ready at once, and still serving for a while, so a load balancer sends people
+    // to the other servers before this one refuses them.
+    novi.unready();
+    if (config.stopNotReadyMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, config.stopNotReadyMs));
+    }
     // 1. Runs and downloads are cancelled, so their streams end; new ones are refused.
     novi.cancel();
     // 2. No new connections; open ones close as their streams end, idle ones at once.
@@ -144,7 +150,10 @@ async function runServer(
   process.on("SIGTERM", () => void stop("SIGTERM"));
 }
 
-/** The longest stopping takes, from the signal: past it the process ends whatever is left. */
+/**
+ * The longest stopping takes once the server stops serving (after
+ * `stopNotReadyMs` from the signal): past it the process ends whatever is left.
+ */
 export const STOP_MS = 8_000;
 /** How long open connections have to end once their runs are cancelled, before they are closed. */
 const CLOSE_LISTENER_MS = 2_000;

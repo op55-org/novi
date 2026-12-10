@@ -83,9 +83,14 @@ export interface NoviApp {
    */
   start(): Promise<void>;
   /**
+   * Answers not ready from now on, and serves as before: stopping calls it
+   * as the signal arrives, so a load balancer sends no one new.
+   */
+  unready(): void;
+  /**
    * Cancels every run and download, so that their streams end, and refuses
-   * new ones. Stopping calls it first, before closing the listener, which
-   * waits for open streams.
+   * new ones. Stopping calls it before closing the listener, which waits
+   * for open streams.
    */
   cancel(): void;
   /**
@@ -132,6 +137,8 @@ export function createApp(deps: AppDependencies): NoviApp {
             DEFAULT_STATEMENT_LIMIT,
         },
   );
+  /** Whether stopping has begun: readiness answers not ready from then on. */
+  let stopping = false;
   const services: Services = {
     config: deps.config,
     db: deps.db,
@@ -159,7 +166,8 @@ export function createApp(deps: AppDependencies): NoviApp {
     jobs: createJobQueue({ db: deps.db, clock, logger: deps.logger, ready: deps.ready }),
     signIn,
     membership,
-    ready: deps.ready,
+    ready: async () =>
+      stopping ? { ok: false as const, reason: "This server is stopping." } : deps.ready(),
     validateResponses: deps.validateResponses ?? false,
   };
 
@@ -243,7 +251,11 @@ export function createApp(deps: AppDependencies): NoviApp {
     async start() {
       await membership?.start();
     },
+    unready() {
+      stopping = true;
+    },
     cancel() {
+      stopping = true;
       services.pipeline.cancel();
     },
     async close() {

@@ -1236,9 +1236,12 @@ server; it is authorized as any run.
   connection settings and metadata generation are still those it was
   computed with; entries of older ones are removed, as are those that
   expired, and all of a source's with the source. Each server tidies in
-  the background after it writes, at most once every 10 seconds (about
-  60 ms for 200,000 entries on PGlite); whether a write succeeded never
-  depends on it.
+  the background after it writes, once every 10 seconds, or at once when
+  it has written a quarter of the bound since its last tidy (about 60 ms
+  for 200,000 entries on PGlite); whether a write succeeded never depends
+  on it. The bound is what tidying brings the entries back to: between
+  tidies they may hold more, about a quarter of the bound for each server
+  writing.
 - The key is a keyed digest of the cache key: nothing stored tells a
   statement or its values. Each entry is serialized with V8's serializer
   on the main thread (about 5 to 20 ms for a result of 64 MB), compressed
@@ -1364,15 +1367,21 @@ the rows of servers that died) runs on the pool, on its own.
 
 **Stopping.** On `SIGTERM` or `SIGINT` a server, in this order:
 
-1. Cancels every run and download, so their streams end (`query-cancelled`);
-   runs that arrive later are refused (`unavailable`).
+0. Answers not ready at once, and serves as before for
+   `NOVI_STOP_NOT_READY_SECONDS` (2 in PostgreSQL mode, 0 in embedded
+   mode), so a load balancer sends people to the other servers first.
+1. Cancels every run and download, so their streams end: a run with
+   `query-cancelled` and a message saying the server is restarting and to
+   run it again; a download's connection closes before its file's end, so
+   the file never looks complete. Runs that arrive later are refused
+   (`unavailable`).
 2. Closes its listener: each connection closes as its stream ends, and any
    still open after 2 seconds is closed.
 3. Gives up its claims (a waiter on another server claims the statement and
    runs it), gives back its places once its statements have ended (at most
    3 seconds), and deletes its row.
 
-It ends within 8 seconds of the signal. When a statement it stopped has not
+It ends within 8 seconds of step 1. When a statement it stopped has not
 ended in its engine (SQLite cannot be stopped mid-step from outside its
 thread), it ends by the signal itself rather than wait for that thread.
 
@@ -2355,7 +2364,8 @@ startup.
 | `NOVI_QUERY_TIMEOUT_SECONDS` | `300` | The time limit of one run. |
 | `NOVI_QUERY_MAX_RESULT_MB` | `64` | The size limit of one result. |
 | `NOVI_QUERY_CACHE_MB` | `128` | Each server's memory for cached results; `0` turns the cache off. |
-| `NOVI_QUERY_SHARED_CACHE_MB` | `1024` | PostgreSQL mode: cached results kept in the application database for every server, as stored (compressed and sealed). |
+| `NOVI_QUERY_SHARED_CACHE_MB` | `1024` | PostgreSQL mode: cached results kept in the application database for every server, as stored (compressed and sealed); between tidies it may hold about a quarter more per server writing. |
+| `NOVI_STOP_NOT_READY_SECONDS` | `2` in PostgreSQL mode, `0` in embedded mode | How long a stopping server answers not ready, still serving, before it stops. |
 | `NOVI_DOWNLOAD_MAX_ROWS` | `1000000` | The most rows a download writes. |
 | `NOVI_DOWNLOAD_TIMEOUT_SECONDS` | `1800` | How long a download may take. |
 | `NOVI_VALUES_TIMEOUT_SECONDS` | `10` | How long listing a filter's values may take; past it the list is incomplete and the widget a search box. |

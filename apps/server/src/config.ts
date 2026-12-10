@@ -18,6 +18,11 @@ export interface Config {
    * database at `NOVI_DATABASE_URL`, any number of processes.
    */
   mode: "embedded" | "postgres";
+  /**
+   * How long a stopping server answers not ready, still serving, before it
+   * stops, in milliseconds: a load balancer's time to send people elsewhere.
+   */
+  stopNotReadyMs: number;
   port: number;
   host: string;
   /** The public origin: the one source of it for cookies, links, and the cross-site check. */
@@ -309,9 +314,18 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
       )
     : undefined;
 
+  // Embedded mode is one server: there is nowhere else to send people.
+  const stopNotReadySeconds = read(
+    "NOVI_STOP_NOT_READY_SECONDS",
+    z.coerce.number().min(0).max(300),
+    mode === "postgres" ? 2 : 0,
+    "it must be a number of seconds, 0 to 300.",
+  );
+
   if (problems.length > 0) throw new ConfigError(problems);
   return {
     mode,
+    stopNotReadyMs: Math.round(stopNotReadySeconds * 1000),
     port,
     host,
     site,

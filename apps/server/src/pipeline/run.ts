@@ -1711,6 +1711,14 @@ async function publicError(context: RunContext, error: unknown): Promise<NoviErr
       `The query failed on the server. The error was logged with run id ${context.runId}.`,
     );
   }
+  // Cancelled by its server stopping, not by the person: running it again will be answered.
+  if (
+    error.code === "query-cancelled" &&
+    context.env.services.pipeline.lifetime.aborted &&
+    !context.env.signal.aborted
+  ) {
+    return restarting();
+  }
   // Where a source is (its host, port, database, or file) is for administrators.
   if (error.code === "datasource-unavailable" && !context.env.scope.checker.isAdmin) {
     return new NoviError(
@@ -1739,6 +1747,12 @@ const stopping = (): NoviError =>
     details: { retryAfterSeconds: 2 },
   });
 const timedOut = (): NoviError => stoppedError("timeout");
+const restarting = (): NoviError =>
+  new NoviError(
+    "query-cancelled",
+    "Novi's server is restarting, which stopped this query. Run it again.",
+    { details: { retryAfterSeconds: 2 } },
+  );
 
 /** A phase's product, which must exist once that phase has run. */
 function need<T>(value: T | null, phase: PhaseName): T {

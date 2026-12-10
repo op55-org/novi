@@ -95,7 +95,7 @@ it, and through it they act as one installation:
 | A row per server, renewed every 2 seconds | Each knows which servers are up. One that stops is forgotten at once; one that dies, within 10 seconds. |
 | Each data source's statement limit | The servers together never run more statements on a source at once than its limit, however many there are. |
 | Statements running | A statement asked for on several servers at once runs once; the others wait for it. |
-| Cached results, sealed with `NOVI_SECRET_KEY` | A result computed on one server is served by all of them, up to `NOVI_QUERY_SHARED_CACHE_MB` (1 GB by default) in the database. |
+| Cached results, sealed with `NOVI_SECRET_KEY` | A result computed on one server is served by all of them, up to `NOVI_QUERY_SHARED_CACHE_MB` (1 GB by default) in the database: tidied back to it every 10 seconds, or sooner when a server wrote a quarter of it, so between tidies it may hold about a quarter more per server. |
 
 Servers share results and statements only with servers whose first
 `NOVI_SECRET_KEY` is the same: the stored keys of both are digests made
@@ -576,7 +576,16 @@ terminates TLS in front of it.
 | Path | Answers |
 | --- | --- |
 | `/api/v1/health/live` | The process is up. |
-| `/api/v1/health/ready` | Novi can serve: its database answers within 2 seconds (not while every connection of its pool is held) and its schema is current. Use this one for load balancers. |
+| `/api/v1/health/ready` | Novi can serve: its database answers within 2 seconds (not while every connection of its pool is held), its schema is current, and it is not stopping. Use this one for load balancers. |
+
+**Stopping behind a load balancer.** On `SIGTERM` a server answers not
+ready at once and goes on serving for `NOVI_STOP_NOT_READY_SECONDS` (2 in
+PostgreSQL mode, 0 in embedded mode, where there is no other server to
+send people to); then it cuts what still runs, telling people to run it
+again, and stops within 8 seconds. Set it to the time your load balancer
+takes to stop sending a server people (its health check interval times
+the failures it waits for), and the container's stop timeout to at least
+that plus 10 seconds (30 in the compose file and the AWS template).
 
 ## New versions
 

@@ -83,6 +83,58 @@ export interface Router {
   ): void;
 }
 
+/**
+ * A streamed answer whose body fails after its headers were sent: the
+ * failure is logged through the logger, and the connection is closed
+ * without the body's end, so the client sees an incomplete answer (a
+ * download never looks complete). Left to the Node adapter, the failure
+ * would be printed outside the logger. Without the adapter's connection
+ * (tests), the body fails as it did.
+ */
+function guardedStream(response: Response, c: Context<AppEnv>, services: Services): Response {
+  const inner = response.body;
+  if (inner === null) return response;
+  const reader = inner.getReader();
+  const body = new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        let next: Awaited<ReturnType<typeof reader.read>>;
+        try {
+          next = await reader.read();
+        } catch (error) {
+          services.logger.warn("A streamed answer ended before it was complete.", {
+            requestId: c.get("request")?.requestId,
+            path: c.req.path,
+            error,
+          });
+          const outgoing = nodeOutgoing(c.env);
+          if (outgoing === null) controller.error(error);
+          // The adapter then cancels this body, and the inner one with it.
+          else outgoing.destroy();
+          return;
+        }
+        if (next.done) controller.close();
+        else controller.enqueue(next.value);
+      },
+      cancel(reason) {
+        return reader.cancel(reason);
+      },
+    },
+    // Reads the inner body only as the client reads: its own queue keeps the backpressure.
+    { highWaterMark: 0 },
+  );
+  return new Response(body, { status: response.status, headers: response.headers });
+}
+
+/** The Node adapter's response (`env.outgoing`), when the app is served by it; null elsewhere. */
+function nodeOutgoing(env: unknown): { destroy(): void } | null {
+  if (typeof env !== "object" || env === null || !("outgoing" in env)) return null;
+  const outgoing = env.outgoing;
+  if (typeof outgoing !== "object" || outgoing === null || !("destroy" in outgoing)) return null;
+  const destroy = outgoing.destroy;
+  return typeof destroy === "function" ? { destroy: () => destroy.call(outgoing) } : null;
+}
+
 /** Turns zod issues into the `invalid-request` error clients show beside each field. */
 export function invalidRequest(error: z.ZodError, where: string): NoviError {
   const issues = error.issues.slice(0, 20).map((issue) => ({
@@ -245,7 +297,7 @@ export function createRouter(app: Hono<AppEnv>, services: Services): Router {
         const auth = await requireUser(services, c, contract);
         const input = await parseInput(contract, c);
         const request = c.get("request");
-        return handler({
+        const response = await handler({
           ...input,
           subject: auth.subject,
           session: auth.session,
@@ -253,6 +305,7 @@ export function createRouter(app: Hono<AppEnv>, services: Services): Router {
           request,
           c,
         });
+        return guardedStream(response, c, services);
       });
     },
 
