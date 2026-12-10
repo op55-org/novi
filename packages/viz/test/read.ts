@@ -97,8 +97,9 @@ export const SIZE = { width: 640, height: 360 };
 const TOUCHING = 1;
 
 /**
- * The least thickness, in pixels, Herceg gives a bar along a number or time
- * axis: rows closer than that are drawn over each other rather than vanish.
+ * The least thickness, in pixels, Herceg gives the bars of one position
+ * along a number or time axis: positions closer than that are drawn over
+ * each other rather than vanish.
  */
 const LEAST_BAR = 2;
 
@@ -338,8 +339,9 @@ function barFaults(
 ): string[] {
   const faults: string[] = [];
   const boxes = read.boxes.filter((box) => box.x1 - box.x0 > 0.05 && box.y1 - box.y0 > 0.05);
-  // Bars along a number or time axis, as thin as Herceg draws any, stand
-  // closer than they can be drawn apart: those may share pixels.
+  // Positions along a number or time axis closer than the least thickness
+  // Herceg gives a position's bars are drawn over each other: bars no
+  // thicker than that may share pixels.
   const along = marks.some(({ spec }) => spec.orient === "y") ? "y" : "x";
   const crowded = marks.some(({ spec, info }) => {
     const position = fieldOf(spec, along);
@@ -364,16 +366,7 @@ function barFaults(
       }
     }
   }
-  // Herceg keeps room at an axis' ends for bars as thick as their gaps, so
-  // the outermost of the thinnest it draws pass the plot by up to half
-  // their thickness: those are held to their middle.
-  const middle = (box: Box): Rect =>
-    along === "y"
-      ? { ...box, y0: box.y0 + LEAST_BAR / 2, y1: box.y1 - LEAST_BAR / 2 }
-      : { ...box, x0: box.x0 + LEAST_BAR / 2, x1: box.x1 - LEAST_BAR / 2 };
-  const past = boxes.filter(
-    (box) => beyond(crowded && least(box) ? middle(box) : box, box.plot) > 0,
-  );
+  const past = boxes.filter((box) => beyond(box, box.plot) > 0);
   if (past.length > 0 && !cutOff) {
     faults.push(`${past.length} bars pass the plot's edge, and no issue says so`);
   }
