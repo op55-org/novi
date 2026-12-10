@@ -1,4 +1,4 @@
-import { isNoviError, type MovePreview, type Query } from "@novi/core";
+import { isNoviError, type MovePreview } from "@novi/core";
 import { and, eq, isNotNull } from "drizzle-orm";
 import { type AccessChecker, accessFor, contentAllows, unseen } from "../access/checker.ts";
 import { dataAudience } from "../access/readers.ts";
@@ -116,7 +116,7 @@ export async function previewMove(
     },
     data:
       seesDestination && kind !== "collection"
-        ? await dataAudience(services, checker, to, await queriesOf(services, kind, id))
+        ? await dataAudience(services, checker, to, await questionsOf(services, kind, id))
         : null,
     owner: await ownerOf(services, checker, actor, place, to),
     questions: kind === "dashboard" ? await alongWith(services, checker, actor, id, to) : [],
@@ -153,30 +153,18 @@ async function ownerCanOpen(services: Services, ownerId: string, to: string): Pr
   );
 }
 
-/** What a question reads, or what each question a dashboard's cards show reads. */
-async function queriesOf(
+/** A question, or the questions a dashboard's cards show, by id. */
+async function questionsOf(
   services: Pick<Services, "db">,
   kind: "dashboard" | "question",
   id: string,
-): Promise<Query[]> {
-  if (kind === "question") {
-    const [row] = await services.db
-      .select({ query: questions.query })
-      .from(questions)
-      .where(eq(questions.id, id));
-    return row ? [row.query] : [];
-  }
+): Promise<string[]> {
+  if (kind === "question") return [id];
   const shown = await services.db
     .selectDistinct({ id: dashboardCards.questionId })
     .from(dashboardCards)
     .where(and(eq(dashboardCards.dashboardId, id), isNotNull(dashboardCards.questionId)));
-  const ids = shown.flatMap((card) => (card.id ? [card.id] : []));
-  if (ids.length === 0) return [];
-  const rows = await services.db
-    .select({ query: questions.query })
-    .from(questions)
-    .where(inIds(questions.id, ids));
-  return rows.map((row) => row.query);
+  return shown.flatMap((card) => (card.id ? [card.id] : []));
 }
 
 /** The questions a dashboard's cards show that are in someone's own items and that the person may see. */

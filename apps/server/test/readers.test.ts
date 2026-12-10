@@ -3,6 +3,7 @@ import {
   type DataAudience,
   dashboardRoutes,
   EVERYONE_GROUP_ID,
+  newId,
   permissionRoutes,
   questionRoutes,
   ROOT_COLLECTION_ID,
@@ -271,6 +272,137 @@ describe("who of those who can open a thing can see its data", () => {
     const preview = await world.admin.ok(collectionRoutes.movePreview, {
       params: { id: world.ids.finance },
       query: { to: world.ids.shared },
+    });
+    expect(preview.data).toBeNull();
+  });
+});
+
+describe("of a dashboard's cards, what the person asking sees", () => {
+  let other: World;
+  /** In Shared: orders, Payroll (in Finance, which the seller may not open), and salaries. */
+  let board: string;
+  let payroll: string;
+
+  beforeAll(async () => {
+    other = await buildWorld();
+    const { admin, ids } = other;
+    // Sales may see hr too, so the seller could see Payroll's data if they could open Finance.
+    const data = await admin.ok(permissionRoutes.data, { params: { id: ids.source } });
+    await admin.ok(permissionRoutes.replaceData, {
+      params: { id: ids.source },
+      body: {
+        revision: data.revision,
+        grants: [
+          ...data.grants,
+          {
+            groupId: ids.sales,
+            datasourceId: ids.source,
+            scope: { kind: "schema", schema: "hr" },
+            level: "view",
+          },
+        ],
+      },
+    });
+    payroll = (
+      await admin.ok(questionRoutes.create, {
+        body: { name: "Payroll", collectionId: ids.finance, query: other.table("salaries") },
+      })
+    ).id;
+    const made = await admin.ok(dashboardRoutes.create, {
+      body: { name: "Board", collectionId: ids.shared },
+    });
+    board = made.id;
+    const card = (questionId: string, x: number) => ({
+      id: newId(),
+      tabId: null,
+      kind: "question" as const,
+      questionId,
+      x,
+      y: 0,
+      w: 6,
+      h: 4,
+      overrides: {},
+      wiring: [],
+    });
+    await admin.ok(dashboardRoutes.save, {
+      params: { id: board },
+      body: {
+        revision: made.revision,
+        name: "Board",
+        description: null,
+        parameters: [],
+        tabs: [],
+        cards: [card(ids.ordersQuestion, 0), card(payroll, 6), card(ids.salariesQuestion, 12)],
+      },
+    });
+  }, 120_000);
+  afterAll(() => other.server.stop());
+
+  it("speaks of the cards the dashboard shows them as available, and counts only those", async () => {
+    const read = await other.seller.ok(dashboardRoutes.get, { params: { id: board } });
+    const shown = read.cards.flatMap((each) =>
+      each.kind === "question" ? [[each.questionId, each.question.available] as const] : [],
+    );
+    expect(shown).toEqual([
+      [other.ids.ordersQuestion, true],
+      [payroll, false],
+      [other.ids.salariesQuestion, true],
+    ]);
+    // Of what the seller sees, salaries alone is hidden from some who can open Shared; Payroll,
+    // which they may not open, is neither judged nor counted.
+    const sellers = await other.seller.ok(dashboardRoutes.movePreview, {
+      params: { id: board },
+      query: { to: other.ids.shared },
+    });
+    expect(sellers.data).toEqual({
+      groups: [{ id: expect.any(String), name: "Sales" }],
+      others: true,
+      questions: 1,
+    });
+    // An analyst, who may open Finance, is told of both.
+    const analysts = await other.analyst.ok(dashboardRoutes.movePreview, {
+      params: { id: board },
+      query: { to: other.ids.shared },
+    });
+    expect(analysts.data).toEqual({
+      groups: [{ id: expect.any(String), name: "Analysts" }],
+      others: true,
+      questions: 2,
+    });
+  });
+
+  it("says nothing of a question in a collection they may not open, previewed alone", async () => {
+    // A board whose one card the seller may not open: nothing is said of its data.
+    const made = await other.admin.ok(dashboardRoutes.create, {
+      body: { name: "Payroll board", collectionId: other.ids.shared },
+    });
+    await other.admin.ok(dashboardRoutes.save, {
+      params: { id: made.id },
+      body: {
+        revision: made.revision,
+        name: "Payroll board",
+        description: null,
+        parameters: [],
+        tabs: [],
+        cards: [
+          {
+            id: newId(),
+            tabId: null,
+            kind: "question",
+            questionId: payroll,
+            x: 0,
+            y: 0,
+            w: 6,
+            h: 4,
+            overrides: {},
+            wiring: [],
+          },
+        ],
+      },
+    });
+    const preview = await other.seller.ok(dashboardRoutes.movePreview, {
+      params: { id: made.id },
+      query: { to: other.ids.shared },
     });
     expect(preview.data).toBeNull();
   });
