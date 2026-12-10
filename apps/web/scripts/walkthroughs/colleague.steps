@@ -75,7 +75,7 @@
   click=role=dialog >> role=button[name=/Move it to/]
   expect=role=dialog[name="Collections"]
   click=role=dialog[name="Collections"] >> role=button[name="Our analytics"]
-  expect=role=group[name="These questions on it move with it:"]
+  expect=role=group[name="These questions on it can move with it:"]
   wait=300
   shot=07-share-moving
   click=role=dialog[name="Share “Team numbers”"] >> role=button[name="Move"]
