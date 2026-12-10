@@ -74,6 +74,8 @@ describe("the endpoint", () => {
     expect(response.status).toBe(401);
     const challenge = response.headers.get("www-authenticate") ?? "";
     expect(challenge).toMatch(/^Bearer /);
+    // Without credentials, no error code (RFC 6750): it is how a client first finds the metadata.
+    expect(challenge).not.toMatch(/error=/);
     expect(challenge).toContain(
       `resource_metadata="${ORIGIN}/.well-known/oauth-protected-resource/mcp"`,
     );
@@ -95,6 +97,9 @@ describe("the endpoint", () => {
         headers: { authorization },
       });
       expect(response.status, authorization).toBe(401);
+      if (authorization.startsWith("Bearer ")) {
+        expect(response.headers.get("www-authenticate")).toMatch(/error="invalid_token"/);
+      }
       expect(await response.text()).not.toContain("novi_pat_");
     }
     const cookie = world.clients.analyst.cookie ?? "";

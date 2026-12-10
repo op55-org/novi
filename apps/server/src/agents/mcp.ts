@@ -238,8 +238,19 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
   /** Whether agents may connect now; read for every request, so turning them off is at once. */
   const settingsNow = () => readAgentSettings(services.db);
 
-  /** The challenge for a request without a live token: `401`, and nothing else. */
-  const challenge = async (c: Context<AppEnv>, description: string) => {
+  /**
+   * The challenge for a request without credentials (RFC 6750: no error
+   * code, as a client's first request before it has a token) or with a
+   * bearer token that is not a live one: `401`, and nothing else. Tokens
+   * that are not valid are counted per address and refused past the limit.
+   */
+  const challenge = async (c: Context<AppEnv>, invalid: string | null) => {
+    if (invalid === null) {
+      return new Response(null, {
+        status: 401,
+        headers: { "WWW-Authenticate": `Bearer resource_metadata="${addresses.metadata}"` },
+      });
+    }
     const address = c.get("request").ipAddress;
     if (address !== null) {
       try {
@@ -251,7 +262,7 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
         throw error;
       }
     }
-    return bearerAuthChallengeResponse(new OAuthError(OAuthErrorCode.InvalidToken, description), {
+    return bearerAuthChallengeResponse(new OAuthError(OAuthErrorCode.InvalidToken, invalid), {
       resourceMetadataUrl: addresses.metadata,
     });
   };
@@ -276,7 +287,7 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
     }
     const header = c.req.header("authorization") ?? "";
     const match = /^Bearer ([^\s]+)$/i.exec(header.trim());
-    if (!match?.[1]) return challenge(c, "Send a personal access token as a bearer token.");
+    if (!match?.[1]) return challenge(c, null);
     const verified = await verifyAccessToken(services, match[1]);
     if (!verified)
       return challenge(c, "The token is not valid: it may have expired or been revoked.");

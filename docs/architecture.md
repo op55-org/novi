@@ -2257,10 +2257,11 @@ answers any request. In order:
    not exist (`404`).
 2. A body over 1 MB: `413`. An `Origin` that is not the site's own: `403`.
 3. A bearer token, read apart from sessions: the session cookie is never
-   read here, and a bearer token is never read on `/api`. None, or one that
-   is not a live token of a person who may sign in: `401` with
-   `WWW-Authenticate: Bearer … resource_metadata=…`, the same for every
-   reason; such requests are limited per address.
+   read here, and a bearer token is never read on `/api`. None: `401`
+   with `WWW-Authenticate: Bearer resource_metadata="…"`. One that is not a
+   live token of a person who may sign in: `401` with
+   `error="invalid_token"`, the same whether it is not a token, revoked,
+   expired, or its person deactivated; these are limited per address.
 4. The SDK answers the protocol, offering only the tools the token's
    scopes and the results' choice allow, each with its input and output
    schemas, annotations, and an answer both as structured content and as
