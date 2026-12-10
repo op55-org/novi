@@ -36,3 +36,24 @@ export function formatDateTime(iso: string): string {
     new Date(iso),
   );
 }
+
+/**
+ * When data was taken, as briefly as it is clear: the time alone on the
+ * same day ("14:05"), the date and time otherwise ("9 Dec, 14:05").
+ */
+export function formatAsOf(iso: string, now: Date = new Date()): string {
+  const then = new Date(iso);
+  const sameDay = then.toDateString() === now.toDateString();
+  return new Intl.DateTimeFormat(
+    locale(),
+    sameDay
+      ? { timeStyle: "short" }
+      : {
+          day: "numeric",
+          month: "short",
+          ...(then.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+          hour: "numeric",
+          minute: "2-digit",
+        },
+  ).format(then);
+}

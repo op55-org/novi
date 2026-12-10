@@ -11,7 +11,7 @@ export const runQuery = defineTool({
   name: "run_query",
   title: "Run a query",
   description:
-    "Runs a query document (as check_query takes it), or a saved question as it is saved, and answers with its columns and rows: at most the installation's rows per call, and at most 64 KB of them, with a note of what was left out. The person's row policies apply. Ask for what matters (filters, groupings, aggregations, a limit) rather than for every row.",
+    "Runs a query document (as check_query takes it), or a saved question as it is saved, and answers with its columns and rows: at most the installation's rows per call, and at most 64 KB of them, with a note of what was left out. The person's row policies apply. Ask for what matters (filters, groupings, aggregations, a limit) rather than for every row. For a data source Novi copies, `asOf` says when the copy was taken: say so when you answer from it.",
   scope: "data:read",
   discloses: "rows",
   effects: { readOnly: true, idempotent: true },
@@ -62,6 +62,7 @@ export const runQuery = defineTool({
         data: { columns: result.columns.map(toolColumn), rows },
         rowCount: rows.length,
         truncated,
+        asOf: result.asOf ?? null,
         note: truncated
           ? `${rows.length} row${rows.length === 1 ? "" : "s"}; more were left out: an answer here holds at most ${rowLimit} rows and ${ROW_BYTES_PER_CALL / 1024} KB. Narrow the query (filters, a grouping, a limit) to get what matters.`
           : `${rows.length} row${rows.length === 1 ? "" : "s"}, all of them.`,

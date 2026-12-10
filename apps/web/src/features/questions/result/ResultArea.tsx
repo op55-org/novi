@@ -18,7 +18,7 @@ import {
 import type { StoredSettings } from "@novi/viz";
 import { ChartColumnBig, Download, RotateCw, SlidersHorizontal, Table2, X } from "lucide-react";
 import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
-import { formatRelative } from "../../../i18n/format.ts";
+import { formatAsOf, formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
 import {
   Button,
@@ -490,6 +490,10 @@ function ResultFooter({
       {/* How long it took is worth saying only when someone waited for it. */}
       {result.durationMs >= WORTH_SAYING_MS ? (
         <span>{t("Took {duration}", { duration: formatDuration(result.durationMs) })}</span>
+      ) : null}
+      {/* A source Novi copies: how old its copy is. */}
+      {result.asOf ? (
+        <span>{t("Data as of {when}", { when: formatAsOf(result.asOf) })}</span>
       ) : null}
       {when ? (
         <span>

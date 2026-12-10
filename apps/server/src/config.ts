@@ -45,6 +45,20 @@ export interface Config {
   /** Other directories file-based data sources may open (absolute), from `NOVI_FILE_ROOTS`. */
   fileRoots: string[];
   /**
+   * Absolute. Where synced data sources keep their copies (`NOVI_SYNC_DIR`):
+   * a folder per source. Servers sharing one database must share this
+   * folder (a network file system), or each refuses the copies it cannot
+   * see. The data directory's `synced` folder when not set.
+   */
+  syncDir: string;
+  /**
+   * Whether a synced source's service may be at a loopback address, and
+   * reached there over plain `http` too (`NOVI_SYNC_LOOPBACK_HTTP`), for
+   * trying one against a stand-in on this machine. Every other service is
+   * reached over `https`, at an address the host rules allow.
+   */
+  syncLoopbackHttp: boolean;
+  /**
    * The only hosts and networks data sources may connect to. Empty means any
    * host, except the addresses drivers never connect to (cloud metadata
    * services, link-local ranges).
@@ -240,6 +254,13 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
     "false",
     "it must be true or false.",
   );
+  const syncLoopbackHttp = read(
+    "NOVI_SYNC_LOOPBACK_HTTP",
+    z.enum(["true", "false"]),
+    "false",
+    "it must be true or false.",
+  );
+  const syncDir = resolve(cwd, env.NOVI_SYNC_DIR?.trim() || join(dataDir, "synced"));
 
   const idleDays = read(
     "NOVI_SESSION_IDLE_DAYS",
@@ -333,6 +354,8 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
     secretKeys,
     filesDir: join(dataDir, "files"),
     fileRoots,
+    syncDir,
+    syncLoopbackHttp: syncLoopbackHttp === "true",
     allowedHosts,
     trustedProxies,
     signInLoopbackHttp: signInLoopbackHttp === "true",

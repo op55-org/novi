@@ -3,7 +3,7 @@ import { type FieldEdit, isNoviError, newId, type SyncProgress, type TableEdit }
 import { and, eq, or, sql } from "drizzle-orm";
 import { inIds, inTexts, notInIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
-import { dataSources, fields, tables } from "../db/schema.ts";
+import { dataSources, fields, syncedCopies, tables } from "../db/schema.ts";
 import { queueProfile } from "../pipeline/profile.ts";
 import type { Services } from "../services.ts";
 import { advanceMetadataGeneration } from "./metadata.ts";
@@ -359,6 +359,7 @@ function stoppedMessage(stoppedBy: SyncProgress["stoppedBy"], error: unknown): s
     case "time-limit":
       return "This data source has more tables than Novi reads in one pass. The next pass continues where this one stopped; choosing the schemas Novi reads makes each sync shorter.";
     case "stopped":
+    case "requested":
       return "The sync was stopped before it read every table. The next pass continues where it stopped.";
     case "error":
       return `${isNoviError(error) ? error.message : "The sync stopped unexpectedly; the server log has details."} The tables it had not read yet are kept as they were.`;
@@ -547,9 +548,11 @@ export async function syncDatasource(
 /**
  * Queues a sync for each source whose interval has passed since its last
  * attempt, and at once for one whose last pass ran out of time or was
- * stopped, so a large source is read in passes one after another, and for
- * one that has not begun a sync since it was added or its connection or
- * schemas changed.
+ * stopped by its server, so a large source is read in passes one after
+ * another, and for one that has not begun a sync since it was added or its
+ * connection or schemas changed. A synced source whose service asked Novi
+ * to wait is not queued until the wait is over; one an administrator
+ * stopped waits for its interval.
  */
 export async function queueDueSyncs(services: Services): Promise<void> {
   const now = services.clock.now().getTime();
@@ -559,9 +562,12 @@ export async function queueDueSyncs(services: Services): Promise<void> {
       interval: dataSources.syncIntervalMinutes,
       startedAt: dataSources.syncStartedAt,
       progress: dataSources.syncProgress,
+      waitUntil: syncedCopies.waitUntil,
     })
-    .from(dataSources);
+    .from(dataSources)
+    .leftJoin(syncedCopies, eq(syncedCopies.datasourceId, dataSources.id));
   for (const source of sources) {
+    if (source.waitUntil !== null && source.waitUntil.getTime() > now) continue;
     const continuing =
       source.progress?.stoppedBy === "time-limit" || source.progress?.stoppedBy === "stopped";
     const due =

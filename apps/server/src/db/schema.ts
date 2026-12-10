@@ -412,6 +412,76 @@ export const dataSources = pgTable(
   ],
 );
 
+/** Where each table's next pull starts: the mark each pull of a published copy ended with, by table. */
+export const copyMarksSchema = z.strictObject({
+  version: z.literal(1),
+  tables: z.record(z.string(), jsonSchema),
+});
+
+/** The working copy a synced source's sync writes, until it is published. */
+export const workingCopySchema = z.strictObject({
+  version: z.literal(1),
+  /** Its file in the source's folder. */
+  file: z.string().min(1).max(200),
+  /** What the copy's data depends on (`SyncedKind.scope`) when it was begun. */
+  scope: jsonSchema,
+  /** When its first pass began reading: the earliest the copy's data can be from. */
+  startedAt: z.iso.datetime({ offset: true }),
+  /** Requests its passes have sent so far. */
+  requests: z.number().int().min(0),
+});
+
+/** Files of copies no longer published, kept until no question can still be reading them. */
+export const supersededCopiesSchema = z.strictObject({
+  version: z.literal(1),
+  files: z
+    .array(
+      z.strictObject({ file: z.string().min(1).max(200), at: z.iso.datetime({ offset: true }) }),
+    )
+    .max(1000),
+});
+
+/** The last sync of a copy that ended. */
+export const copyRunSchema = z.strictObject({
+  version: z.literal(1),
+  startedAt: z.iso.datetime({ offset: true }),
+  endedAt: z.iso.datetime({ offset: true }),
+  rows: z.number().int().min(0),
+  requests: z.number().int().min(0),
+  outcome: z.enum(["published", "stopped", "waiting", "failed"]),
+});
+
+/**
+ * A synced source's copy: the generation its questions read (a DuckDB file
+ * in the source's folder, with its declaration beside it), and the state of
+ * the sync that writes the next. One row per synced source, made by its
+ * first sync.
+ */
+export const syncedCopies = pgTable("synced_copies", {
+  datasourceId: uuid("datasource_id")
+    .primaryKey()
+    .references(() => dataSources.id, { onDelete: "cascade" }),
+  /** Raised by each copy published; 0 before the first. Pools are opened for one generation. */
+  generation: integer("generation").notNull().default(0),
+  /** The published copy's file in the source's folder; null before the first. */
+  file: text("file"),
+  /** When the published copy's data was taken from the service. */
+  asOf: at("as_of"),
+  /** The published copy's size, in bytes. */
+  bytes: bigint("bytes", { mode: "number" }),
+  /** What the published copy's data depends on (`SyncedKind.scope`). */
+  scope: document(jsonSchema.nullable(), "copy's scope")("scope"),
+  marks: document(copyMarksSchema, "copy's marks")("marks").notNull(),
+  working: document(workingCopySchema.nullable(), "working copy")("working"),
+  superseded: document(supersededCopiesSchema, "superseded copies")("superseded").notNull(),
+  lastRun: document(copyRunSchema.nullable(), "copy's last sync")("last_run"),
+  /** The sync job an administrator asked to stop; it stops within a batch, keeping what it wrote. */
+  stopJobId: uuid("stop_job_id"),
+  /** While the service has asked Novi to wait: when its sync may go on. */
+  waitUntil: at("wait_until"),
+  updatedAt: updatedAt(),
+});
+
 export const TABLE_KINDS = ["table", "view", "materialized-view", "external"] as const;
 
 /** The column names of a table's partition or sort key, in order. */

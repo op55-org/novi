@@ -1,3 +1,4 @@
+import type { SyncedKindRegistry } from "@novi/connectors";
 import type { ToolRegistry } from "./agents/registry.ts";
 import type { Config } from "./config.ts";
 import type { ConnectionManager } from "./datasources/connections.ts";
@@ -27,6 +28,8 @@ export interface Services {
   passwords: PasswordHasher;
   /** The engines data sources may use: each one's driver and, for SQL, its dialect. */
   engines: EngineRegistry;
+  /** The kinds of synced source among them (each also an engine), by id. */
+  syncedKinds: SyncedKindRegistry;
   connections: ConnectionManager;
   /** What every query run shares: limits, places at data sources, the result cache, hooks. */
   pipeline: Pipeline;
