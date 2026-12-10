@@ -549,6 +549,22 @@ export const NOTICES: readonly NoticeCase[] = [
     },
     settings: {},
   },
+  {
+    source:
+      "{setting} could not be used as saved; {count} bands cover no part of the dial and are not shown.",
+    where: "beside",
+    type: "gauge",
+    result: byTeam,
+    settings: { value: "count", min: 0, max: 100, bands: [{ to: 40 }, { to: 40 }] },
+  },
+  {
+    source:
+      "{setting} could not be used as saved; {count} bands' colors cannot be used, and the automatic ones are shown.",
+    where: "beside",
+    type: "gauge",
+    result: byTeam,
+    settings: { value: "count", min: 0, max: 100, bands: [{ to: 40, color: "green" }] },
+  },
   // Said in the panel only, or in place of the drawing.
   {
     source: "A saved setting could not be used.",

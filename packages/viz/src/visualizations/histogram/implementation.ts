@@ -107,7 +107,7 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
         ...common,
         x,
         value,
-        bins: bins === null ? null : Math.min(200, Math.max(2, Math.round(bins))),
+        bins,
         xTitle: reader.text("xTitle", columnTitle(columns, common.columns, x)),
         yTitle: reader.text(
           "yTitle",

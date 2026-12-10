@@ -114,11 +114,21 @@ export class SettingsReader {
     return this.wrong(key, fallback);
   }
 
+  /**
+   * A number. Given the panel, one its control would not take (below its
+   * least, above its greatest, or not whole where it takes whole numbers)
+   * is brought to the nearest it takes, and said.
+   */
   number(key: string, fallback: number | null): number | null {
     const value = this.stored[key];
     if (value === undefined || value === null) return fallback;
-    if (typeof value === "number" && Number.isFinite(value)) return value;
-    return this.wrong(key, fallback);
+    if (typeof value !== "number" || !Number.isFinite(value)) return this.wrong(key, fallback);
+    const control = this.panel === undefined ? undefined : numberControl(this.panel, key);
+    if (control === undefined) return value;
+    let kept = control.integer === true ? Math.round(value) : value;
+    if (control.min !== undefined) kept = Math.max(control.min, kept);
+    if (control.max !== undefined) kept = Math.min(control.max, kept);
+    return kept === value ? value : this.wrong(key, kept);
   }
 
   boolean(key: string, fallback: boolean): boolean {
@@ -226,8 +236,12 @@ export class SettingsReader {
     if (value === undefined || value === null) return automatic();
     if (!Array.isArray(value)) return this.wrong(key, automatic());
     const kept: string[] = [];
+    let unnamed = false;
     for (const entry of value) {
-      if (typeof entry !== "string") continue;
+      if (typeof entry !== "string") {
+        unnamed = true;
+        continue;
+      }
       const column = columnNamed(this.columns, entry);
       const heldBy = taken.get(entry);
       if (column === undefined) this.gone(key, entry, min === 0 ? "dropped" : "gone");
@@ -235,8 +249,10 @@ export class SettingsReader {
       else if (!accept(column)) this.unfit(key, entry);
       else if (!kept.includes(entry)) kept.push(entry);
     }
-    if (kept.length < min) return automatic();
-    return this.holding(key, kept.slice(0, max));
+    const chosen = kept.length < min ? automatic() : this.holding(key, kept.slice(0, max));
+    // An entry that names no column is left out, and said with what is shown.
+    if (unnamed) this.wrong(key, chosen);
+    return chosen;
   }
 
   /** An object of entries by key (per series, per column), each read by `read`. */
@@ -498,3 +514,16 @@ export const columnsSection = (): PanelSection => ({
     },
   ],
 });
+
+/** The number control of a panel that stores a key, at the top of a section. */
+function numberControl(
+  panel: SettingsPanel,
+  key: string,
+): Extract<PanelControl, { kind: "number" }> | undefined {
+  for (const section of panel.sections) {
+    for (const control of section.controls) {
+      if (control.kind === "number" && control.key === key) return control;
+    }
+  }
+  return undefined;
+}

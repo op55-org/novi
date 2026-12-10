@@ -132,7 +132,7 @@ export function resolveHierarchy(
   stats: ResultStats,
   stored: StoredSettings,
 ): Resolved<HierarchySettings> {
-  const reader = new SettingsReader(columns, stored);
+  const reader = new SettingsReader(columns, stored, hierarchyPanel(kind));
   const levels = LEVELS[kind];
   const path = reader.columnList(
     "path",

@@ -89,7 +89,7 @@ export const implementation: VisualizationImplementation<CandlestickSettings> = 
   },
 
   resolve(columns, _stats, stored) {
-    const reader = new SettingsReader(columns, stored);
+    const reader = new SettingsReader(columns, stored, implementation.panel);
     const named = priceColumns(columns);
     const numbers = columns
       .filter((column) => isNumber(column) && !isDimension(column))
