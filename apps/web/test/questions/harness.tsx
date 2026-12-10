@@ -262,6 +262,21 @@ export class FakeQuestionApi {
     }
     if (download) {
       this.downloads.push({ path: url.pathname, body });
+      // As the server: a saved question's download names the revision shown, refused once it
+      // has changed.
+      const of = /^\/api\/v1\/questions\/([^/]+)\/download$/.exec(url.pathname);
+      const current = of?.[1] ? this.questions.get(of[1]) : undefined;
+      if (current && body?.revision !== current.revision) {
+        const refused = refuse(
+          409,
+          "conflict",
+          "This question changed since you opened it. Reload it to download what it is now.",
+        );
+        return new Response(JSON.stringify(refused.body), {
+          status: refused.status,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
       return new Response("id\n1\n", { headers: { "Content-Type": "text/csv" } });
     }
     return this.wire.fetch(input, init);

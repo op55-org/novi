@@ -127,6 +127,8 @@ export const runRoutes = {
     params: idParamsSchema,
     body: z.strictObject({
       format: downloadFormatSchema,
+      /** The revision of the question the download is for: the one the page shows. */
+      revision: z.number().int().min(1),
       /** Values for a native question's tags, by tag name. */
       parameters: parameterValuesSchema.optional(),
     }),
@@ -134,7 +136,7 @@ export const runRoutes = {
     response: z.string(),
     stream: "file",
     summary:
-      "Every row of a saved question as a file, up to the download limits, read from the data source as it is written. Needs what running it as saved needs.",
+      "Every row of a saved question as a file, up to the download limits, read from the data source as it is written. Needs what running it as saved needs; refused with `conflict` when the question is no longer at `revision`.",
   }),
   downloadCard: defineRoute({
     method: "POST",
@@ -142,13 +144,17 @@ export const runRoutes = {
     params: z.strictObject({ id: idSchema, cardId: idSchema }),
     body: z.strictObject({
       format: downloadFormatSchema,
+      /** The revision of the dashboard the download is for: the one the page shows. */
+      revision: z.number().int().min(1),
+      /** The revision of the card's question the page shows. */
+      questionRevision: z.number().int().min(1),
       /** The filters' values, by parameter id. */
       parameters: parameterValuesSchema.optional(),
     }),
     response: z.string(),
     stream: "file",
     summary:
-      "Every row of a dashboard card, with the dashboard's filters, as a file. Needs what running the card needs.",
+      "Every row of a dashboard card, with the dashboard's filters, as a file. Needs what running the card needs; refused with `conflict` when the dashboard is no longer at `revision` or the card's question at `questionRevision`.",
   }),
   downloadAdHoc: defineRoute({
     method: "POST",

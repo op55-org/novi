@@ -295,13 +295,37 @@ async function questionName(env: RunEnvironment, questionId: string): Promise<st
   return question && (await env.scope.canViewQuestion(question)) ? question.name : "Question";
 }
 
-/** Downloads a saved question as saved, with values for its own tags. */
+/**
+ * Refuses a download for a revision of a question that is not its current
+ * one, to someone who may see it (anyone else is refused by the run, as
+ * for a question that does not exist). The run reads the question through
+ * the same scope, so it reads the revision checked here.
+ */
+async function requireQuestionAt(
+  env: RunEnvironment,
+  questionId: string,
+  revision: number,
+  message: string,
+): Promise<void> {
+  const question = await env.scope.question(questionId);
+  if (!question || !(await env.scope.canViewQuestion(question))) return;
+  if (question.revision !== revision) throw new NoviError("conflict", message);
+}
+
+/** Downloads a saved question as saved, at `revision`, with values for its own tags. */
 export async function downloadQuestion(
   env: RunEnvironment,
   questionId: string,
+  revision: number,
   values: ParameterValues,
   format: DownloadFormat,
 ): Promise<Response> {
+  await requireQuestionAt(
+    env,
+    questionId,
+    revision,
+    "This question changed since you opened it. Reload it to download what it is now.",
+  );
   return download(
     env,
     { origin: "saved", source: { type: "question", questionId }, values },
@@ -325,15 +349,26 @@ export async function downloadAdHoc(
   );
 }
 
-/** Downloads a dashboard card's question with the dashboard's filters through its wiring. */
+/**
+ * Downloads a dashboard card's question with the dashboard's filters
+ * through its wiring, for the dashboard at `revisions.dashboard` and the
+ * card's question at `revisions.question`.
+ */
 export async function downloadCard(
   env: RunEnvironment,
   dashboardId: string,
   cardId: string,
+  revisions: { dashboard: number; question: number },
   values: ParameterValues,
   format: DownloadFormat,
 ): Promise<Response> {
   const dashboard = await visibleDashboard(env, dashboardId);
+  if (dashboard.revision !== revisions.dashboard) {
+    throw new NoviError(
+      "conflict",
+      "This dashboard changed since you opened it. Reload it to download what it shows now.",
+    );
+  }
   const parameters = new Map(dashboard.parameters.map((parameter) => [parameter.id, parameter]));
   const unknown = Object.keys(values).find((id) => !parameters.has(id));
   if (unknown !== undefined) {
@@ -346,6 +381,12 @@ export async function downloadCard(
   if (card?.kind !== "question" || card.questionId === null) {
     throw new NoviError("not-found", "There is no such question card on this dashboard.");
   }
+  await requireQuestionAt(
+    env,
+    card.questionId,
+    revisions.question,
+    "This card's question changed since you opened the dashboard. Reload it to download what it shows now.",
+  );
   const wiring: ParameterWiring[] = card.wiring.flatMap((wire) => {
     const parameter = parameters.get(wire.parameterId);
     return parameter ? [{ parameter, target: wire.target }] : [];

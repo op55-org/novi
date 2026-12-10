@@ -207,8 +207,11 @@ describe("something a person may not see", () => {
       {
         label: "download",
         kind: "question",
-        send: (c, id) =>
-          call_(c, runRoutes.downloadQuestion, { params: { id }, body: { format: "csv" } }),
+        send: (c, id, revision) =>
+          call_(c, runRoutes.downloadQuestion, {
+            params: { id },
+            body: { format: "csv", revision },
+          }),
       },
       {
         label: "read",

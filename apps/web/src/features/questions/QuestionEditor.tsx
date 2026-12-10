@@ -467,7 +467,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
         ran.kind === "question"
           ? downloadRun(
               routeUrl(runRoutes.downloadQuestion.path, { id: ran.questionId }),
-              { format, ...values },
+              { format, revision: ran.revision, ...values },
               name,
             )
           : downloadRun(

@@ -1081,9 +1081,19 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       (each): each is QuestionCardData => each.id === cardId && each.kind === "question",
     );
     const name = card ? (cardTitle(card) ?? "download") : "download";
+    // The card as the dashboard saved it, which a download runs: named by the revisions the page
+    // read, so the server refuses it once either has changed.
+    const saved = savedCards.get(cardId);
+    const question = saved?.kind === "question" && saved.question.available ? saved.question : null;
+    if (!question) return;
     downloadRun(
       routeUrl(runRoutes.downloadCard.path, { id: dashboard.id, cardId }),
-      { format, parameters: runValues },
+      {
+        format,
+        revision: state.revision,
+        questionRevision: question.revision,
+        parameters: runValues,
+      },
       name,
     ).catch((error: unknown) =>
       toast({
