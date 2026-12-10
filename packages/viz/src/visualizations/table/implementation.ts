@@ -135,6 +135,7 @@ export const implementation: VisualizationImplementation<TableSettings> = {
             : undefined,
           width: settings.widths[name] ?? defaultWidth(column),
           hidden: settings.hidden.includes(name),
+          measure: isMeasure(column),
           bar: settings.bars.includes(name),
           colored: hasColors(column, settings.columns[name]?.display),
         },

@@ -3,7 +3,9 @@
 // on an empty data directory, and runs every walkthrough in
 // apps/web/scripts/walkthroughs with --strict on that new installation. The
 // dev server sends no content security policy and serves unbuilt code, so
-// this is the check that sees what people get.
+// this is the check that sees what people get. A walkthrough fails on a
+// console error or warning, a page error, or any violation of the content
+// security policy (screenshot.mjs reports each, with what was refused).
 //
 //   node scripts/walkthroughs.mjs [options]
 //

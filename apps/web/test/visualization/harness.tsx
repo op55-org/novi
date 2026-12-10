@@ -8,13 +8,18 @@ import { TooltipProvider } from "../../src/ui/index.ts";
 /** One registry for the visualization tests, as the app makes at its root. */
 export const registry = createVisualizationRegistry(builtinVisualizations());
 
-/** Renders under the registry's provider and the tooltips', as the app does. */
+/**
+ * Renders under the registry's provider and the tooltips', as the app does;
+ * `rerender` renders under them too.
+ */
 export function renderWithRegistry(element: ReactElement) {
-  return render(
+  const provided = (inner: ReactElement) => (
     <VisualizationRegistryProvider registry={registry}>
-      <TooltipProvider>{element}</TooltipProvider>
-    </VisualizationRegistryProvider>,
+      <TooltipProvider>{inner}</TooltipProvider>
+    </VisualizationRegistryProvider>
   );
+  const view = render(provided(element));
+  return { ...view, rerender: (next: ReactElement) => view.rerender(provided(next)) };
 }
 
 /**
