@@ -2425,7 +2425,8 @@ Every response carries one (`apps/server/src/http/security.ts`).
   200% (`--sizes zoomed`), and `--strict` fails on console errors and
   warnings. With `--script` it
   walks through a flow against a running server: steps that click, fill
-  in, fail or hold requests, and shoot each state on the way.
+  in, fail or hold requests, save and check a file the page downloads, and
+  shoot each state on the way.
   `apps/web/scripts/walkthroughs/` holds the walkthroughs, with a script
   that prepares the server where one is needed, and a program one needs
   running beside it (the sign-in walkthrough's provider), started first

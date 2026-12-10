@@ -78,6 +78,13 @@ const WALKTHROUGHS = [
     prepare: { script: "content-prepare.mjs" },
   },
   {
+    name: "pictures",
+    script: "pictures.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+    prepare: { script: "pictures-prepare.mjs" },
+  },
+  {
     name: "admin-data",
     script: "admin-data.steps",
     sizes: "desktop",

@@ -1,0 +1,42 @@
+# A chart as a picture: downloaded from a saved question's Download menu
+# and from a dashboard card's, as SVG and as PNG, each file checked (an SVG
+# is one document that runs and loads nothing and says the chart's name
+# and its notice; a PNG is an image with a size); and the drawing kept in
+# its box while the settings panel opens beside it. Prepare first with
+# pictures-prepare.mjs, which prints the variables these steps read:
+#
+#   node scripts/screenshot.mjs --base <url> --viewport-only \
+#     --script scripts/walkthroughs/pictures.steps
+
+/question/${NOVI_WALKTHROUGH_PICTURE_QUESTION}
+  expect=css=.viz-chart
+  wait=1500
+  shot=01-question
+  click=role=button[name="Download"]
+  expect=role=menuitem[name="SVG"]
+  shot=02-download-menu
+  download=role=menuitem[name="SVG"]
+  download-has=Orders by status and channel
+  download-has=Title could not be used as saved
+  click=role=button[name="Download"]
+  download=role=menuitem[name="PNG"]
+  # The drawing never shows outside its box: at the moment the panel opens, before
+  # the chart is drawn again at its new width, what lies over the panel is the panel.
+  eval=(async () => { const button = [...document.querySelectorAll("button")].find((each) => each.textContent.trim() === "Settings"); if (!button) throw new Error("No Settings button."); button.click(); await Promise.resolve(); await Promise.resolve(); const panel = document.querySelector(".question-result__panel--settings"); if (!panel) throw new Error("The settings panel did not open."); const box = panel.getBoundingClientRect(); for (const y of [0.25, 0.5, 0.75]) { const hit = document.elementFromPoint(box.left + 12, box.top + box.height * y); if (hit && !panel.contains(hit)) throw new Error(`The drawing shows over the settings panel: ${hit.tagName} ${hit.getAttribute("class") ?? ""}`); } })()
+  expect=css=.question-result__panel--settings
+  wait=600
+  shot=03-settings
+
+/
+  goto=/dashboard/${NOVI_WALKTHROUGH_PICTURE_DASHBOARD}
+  expect=css=.viz-chart
+  wait=2000
+  shot=04-dashboard
+  click=role=button[name="Options for Orders on the dashboard"]
+  expect=role=menuitem[name="SVG"]
+  shot=05-card-menu
+  download=role=menuitem[name="SVG"]
+  download-has=Orders on the dashboard
+  download-has=Title could not be used as saved
+  click=role=button[name="Options for Orders on the dashboard"]
+  download=role=menuitem[name="PNG"]
