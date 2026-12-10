@@ -26,10 +26,6 @@ export default defineConfig(({ mode }) => {
       },
     },
     preview: { port, strictPort: true },
-    // A placeholder on the page's tags and in <meta property="csp-nonce">,
-    // which the server replaces with a nonce of each response's own
-    // (apps/server/src/http/web.ts). The development server sends no policy.
-    html: { cspNonce: "NOVI_STYLE_NONCE" },
     build: { outDir: "dist", sourcemap: true },
     test: {
       environment: "happy-dom",

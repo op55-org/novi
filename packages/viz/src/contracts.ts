@@ -336,10 +336,8 @@ export interface GridDrawing {
   totals: Record<string, "sum" | "count"> | null;
   /**
    * The measures shown under a totals row that do not add up: their
-   * totals cell is empty and says nothing on screen, and `name` (in the
-   * drawing's words, "Average is not totalled") is its accessible name.
-   * Herceg's grid writes "Total" in the first shown column without a
-   * total, and names no cell; the page empties and names these.
+   * totals cell is empty, and `name` (in the drawing's words, "Average is
+   * not totalled") is its accessible name, which the page gives it.
    */
   untotalled?: readonly { column: string; name: string }[] | undefined;
   rowCount: number;

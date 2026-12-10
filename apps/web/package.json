@@ -26,7 +26,8 @@
     "radix-ui": "1.8.1",
     "react": "catalog:",
     "react-dom": "catalog:",
-    "react-grid-layout": "2.3.0"
+    "react-grid-layout": "2.3.0",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@testing-library/dom": "10.4.2",
