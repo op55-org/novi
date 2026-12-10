@@ -786,14 +786,16 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   // which comes back here and restores them as coming back from building a question does.
   useKeepOnEnd(() => {
     const current = latestState.current;
-    if (!latest.current.editing || !isDirty(current)) return;
-    stashEdit(keep, dashboard.id, {
-      revision: current.revision,
-      base: current.saved,
-      draft: current.present,
-      tabId: latestTab.current,
-      forSignIn: true,
-    });
+    if (!latest.current.editing || !isDirty(current)) return false;
+    return (
+      stashEdit(keep, dashboard.id, {
+        revision: current.revision,
+        base: current.saved,
+        draft: current.present,
+        tabId: latestTab.current,
+        forSignIn: true,
+      }) !== null
+    );
   });
 
   // The page is left only once the draft is kept somewhere to come back to.

@@ -38,32 +38,10 @@ interface GridViewProps<D> {
   onClick: ((event: VisualizationClickEvent) => void) | undefined;
   onRender: (() => void) | undefined;
   /**
-   * The id of the notice beside the drawing (what it does not show, and
-   * settings drawn otherwise), which describes a drawing that writes no
-   * description of its own.
+   * What the notice beside the drawing says (what it does not show, and
+   * settings drawn otherwise), which the grid takes as its description.
    */
-  describedBy?: string | undefined;
-}
-
-/**
- * Adds the notice beside the drawing to the description of the grid
- * Herceg draws in `box`, after the one it writes of its keys: a grid takes
- * a name from its options, but no description. Herceg sets its own once,
- * when the grid is made (for each `model`).
- */
-function useNotice(
-  box: RefObject<HTMLDivElement | null>,
-  describedBy: string | undefined,
-  model: object,
-): void {
-  useEffect(() => {
-    const grid = box.current?.querySelector("[role=grid], [role=treegrid]");
-    if (!grid || describedBy === undefined) return;
-    const own = (grid.getAttribute("aria-describedby") ?? "").split(" ").filter(Boolean);
-    if (own.includes(describedBy)) return;
-    grid.setAttribute("aria-describedby", [...own, describedBy].join(" "));
-    return () => grid.setAttribute("aria-describedby", own.join(" "));
-  }, [box, describedBy, model]);
+  description?: string | undefined;
 }
 
 /**
@@ -169,7 +147,7 @@ export function GridView({
   onClick,
   onRender,
   headerSort,
-  describedBy,
+  description,
 }: GridViewProps<GridDrawing> & { headerSort?: HeaderSort | undefined }) {
   const table = toHercegTable(result);
   const view = useMemo(() => rowView(table), [table]);
@@ -195,7 +173,6 @@ export function GridView({
   useHeaderSort(model, headerSort);
 
   const { box, onPointerDownCapture, place } = useClickPlace();
-  useNotice(box, describedBy, model);
   const markUntotalled = useUntotalled(box, model, drawing.untotalled);
   const handleCellClick = (event: GridEvents["cellClick"]) => {
     if (onClick === undefined) return;
@@ -216,6 +193,7 @@ export function GridView({
       <Grid
         model={model}
         ariaLabel={label ?? t("Results")}
+        ariaDescription={description}
         theme={THEME}
         style={{ width: "100%", height: "100%" }}
         onCellClick={onClick ? handleCellClick : undefined}
@@ -306,7 +284,7 @@ export function PivotView({
   label,
   onClick,
   onRender,
-  describedBy,
+  description,
 }: GridViewProps<PivotDrawing>) {
   const table = toHercegTable(result);
   const options = useMemo(() => pivotModelOptions(drawing, table), [drawing, table]);
@@ -324,7 +302,6 @@ export function PivotView({
   }, [options]);
 
   const { box, onPointerDownCapture, place } = useClickPlace();
-  useNotice(box, describedBy, model);
   const handleCellClick = (event: GridEvents["cellClick"]) => {
     if (onClick === undefined) return;
     const click = pivotCellClick(options.data, model, event);
@@ -349,6 +326,7 @@ export function PivotView({
       <PivotGrid
         model={model}
         ariaLabel={label ?? t("Results")}
+        ariaDescription={description}
         theme={THEME}
         style={{ width: "100%", height: "100%" }}
         onCellClick={onClick ? handleCellClick : undefined}

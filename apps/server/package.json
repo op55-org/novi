@@ -2,6 +2,7 @@
   "name": "@novi/server",
   "version": "0.0.0",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "scripts": {
     "dev": "node --watch src/main.ts",
@@ -20,6 +21,7 @@
     "@novi/sql": "workspace:*",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.13.23",
+    "openid-client": "catalog:",
     "pg": "catalog:",
     "zod": "catalog:"
   },

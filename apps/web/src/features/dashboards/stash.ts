@@ -88,12 +88,14 @@ export function peekStashedEdit(keep: KeptWork, dashboardId: string): StashedEdi
 /**
  * The session ended unasked while the person builds a question for a
  * dashboard: its kept changes wait for their next sign-in, however long.
+ * Whether there are any.
  */
-export function keepStashedEditForSignIn(keep: KeptWork, dashboardId: string): void {
+export function keepStashedEditForSignIn(keep: KeptWork, dashboardId: string): boolean {
   const kept = peekStashedEdit(keep, dashboardId);
-  if (!kept || kept.forSignIn) return;
+  if (!kept) return false;
+  if (kept.forSignIn) return true;
   const { at: _at, ...edit } = kept;
-  stashEdit(keep, dashboardId, { ...edit, forSignIn: true });
+  return stashEdit(keep, dashboardId, { ...edit, forSignIn: true }) !== null;
 }
 
 /** Forgets the changes kept for a dashboard, once they are back in its page. */

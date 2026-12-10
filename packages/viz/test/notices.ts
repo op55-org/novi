@@ -194,22 +194,6 @@ export const NOTICES: readonly NoticeCase[] = [
     settings: { sparkline: false },
   },
   {
-    source: "{count} cells have no {column} and show 0.",
-    where: "beside",
-    type: "pivot",
-    result: () =>
-      fixtures.makeResult(
-        [TEAM, REGION, COUNT],
-        [
-          ["A", "East", 1],
-          ["A", "West", null],
-          ["B", "East", 2],
-          ["B", "West", 3],
-        ],
-      ),
-    settings: { totals: true },
-  },
-  {
     source: "{count} rows go past the ends set for the axis and are cut off.",
     where: "beside",
     type: "bar",
@@ -268,13 +252,6 @@ export const NOTICES: readonly NoticeCase[] = [
         ],
       ),
     settings: { x: "team", series: "region", stack: "stacked" },
-  },
-  {
-    source: "Stacking areas needs values of one sign; the values are drawn overlapping.",
-    where: "beside",
-    type: "area",
-    result: signed,
-    settings: { stack: "stacked" },
   },
   {
     source: "Stacking to 100% needs values of zero or more; the values are stacked as they are.",

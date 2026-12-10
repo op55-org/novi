@@ -59,7 +59,7 @@ exploration are outside its scope. One installation serves one organization.
 | Charts and tables | `herceg`, `@herceg/react` | See [Visualizations](#visualizations). |
 | Dashboard layout | `react-grid-layout`, behind Novi's own layout schema | Drag and resize on a grid. |
 | SQL editor (planned) | CodeMirror 6, loaded on demand | Light, with schema-aware completion. |
-| Sign-in | Sessions in the application database; OpenID Connect through `openid-client` (planned) | See [Sign-in](#sign-in). |
+| Sign-in | Sessions in the application database; OpenID Connect through `openid-client` | See [Sign-in](#sign-in). |
 
 Herceg is consumed as packed tarballs in `vendor/` until it is published to
 npm (`pnpm vendor:herceg` rebuilds them from a checkout).
@@ -107,7 +107,9 @@ The application database holds:
 | Identity | A user's subject at a sign-in provider: (provider, subject), unique. |
 | Session | Hashed token, created, last seen, expiry. |
 | Group, membership | Built in: *Everyone* (every user, implicit) and *Administrators*. A membership has an origin: an administrator, or a sign-in provider. A person can be in a group for several origins at once, each kept and removed apart, and is a member while any holds. |
-| Sign-in provider | Type, settings, encrypted secret, admission rules, claim-to-group and claim-to-attribute mappings. |
+| Sign-in provider | Type, name, the address of its callback (`slug`), settings, sealed secrets, whether it is on, admission rules, claim-to-group and claim-to-attribute mappings (each a versioned document), and a revision. |
+| Sign-in transaction | One attempt to sign in or try a provider: hashed state, nonce, sealed verifier, return path, hash of the browser's binding, the provider's revision, used and expiry times. |
+| Provided attribute | Which of a person's attributes a provider gives. |
 | Data source | Driver id, connection settings, encrypted secrets, options (time zone, cache lifetime, statements at once, sync schedule, the schemas to read). |
 | Table, field | Synced metadata and what admins say about it (see [Sync](#sync)). |
 | Collection | A folder of questions and dashboards; nested under one root, at most 30 levels deep; each user has a personal one. |
@@ -1615,7 +1617,7 @@ says how.
   it, in its accessible description (a chart's own, which ends with
   them), and in its exports, in the same words, from one list
   (`Drawn.notices`, `noticesOf`): the rows cut short, rows not drawn, rows
-  drawn otherwise (cut off, shown as zero, gathered as "Other"), then the
+  drawn otherwise (cut off, gathered as "Other"), then the
   settings not used as saved. A notice names a setting by its label in the
   panel and says what is shown instead ("Order could not be used as saved;
   “As in the results” is shown."; "Color of Books could not be used as
@@ -1697,7 +1699,7 @@ How each visualization draws a missing measure:
 | --- | --- |
 | Line, area, combo's lines | A gap; along time, "Missing periods" says what periods with no row are |
 | Bar, row, combo's bars | No bar; its band stays |
-| Stacks, stacked to 100% | No segment, adding nothing to the stack or its shares. A stack holds only measures that add up, so a series with no row at a position where another series has one contributes nothing there: no interpolation of one series inside a stack, and no break. "Missing periods" (a gap, zero, or across) applies to periods with no rows at all; a period alone between two gaps is drawn as a mark at each layer's top. The bounds, the accounting, and the drawing read one table of positions and series; what it fills in is not a row: it is not counted as shown, and a click on it stands for its groupings. "Stacked to 100%" needs values of zero or more: with negative ones the bars stack signed, and the settings say so. Bars stack signed, values above zero up from it and below zero down; areas stack only values of one sign, since Herceg piles each layer on the one before: areas of both signs are drawn overlapping, and the settings say so |
+| Stacks, stacked to 100% | No segment, adding nothing to the stack or its shares. A stack holds only measures that add up, so a series with no row at a position where another series has one contributes nothing there: no interpolation of one series inside a stack, and no break. "Missing periods" (a gap, zero, or across) applies to periods with no rows at all; a period alone between two gaps is drawn as a mark at each layer's top. The bounds, the accounting, and the drawing read one table of positions and series; what it fills in is not a row: it is not counted as shown, and a click on it stands for its groupings. "Stacked to 100%" needs values of zero or more: with negative ones the bars stack signed, and the settings say so. Bars and areas stack signed, values above zero up from it and below zero down |
 | Pie, funnel, treemap, sunburst | No part, left out of the total (a donut's middle), counted; negative amounts too |
 | Sankey | No flow, counted |
 | Scatter, map | No point (a missing size too), counted |
@@ -1709,7 +1711,7 @@ How each visualization draws a missing measure:
 | Number, progress, gauge | "–"; rows after the first, which is the one shown, are counted |
 | Trend | A gap in its line; a row with no period is counted. With its line off, the periods before the two it compares are counted |
 | Table | The column's missing text ("–") |
-| Pivot | An empty cell. Where totals are shown (cells are sums), Herceg writes 0, and the pivot says how many cells. A cell of several rows of a measure that does not add up says "Several values", cell by cell: a cell of one row with no value beside it is blank. Herceg writes a measure's empty cells alike unless a cell has no rows, so such a row is left out of the pivot where its row and column keep other rows and it holds no other value; where it cannot be, the measure's empty cells say "Several values or none" |
+| Pivot | An empty cell, where totals are shown (cells are sums) as where they are not; a total of no values is empty too. A cell of several rows of a measure that does not add up says "Several values", cell by cell: a cell of one row with no value beside it is blank. Herceg writes a measure's empty cells alike unless a cell has no rows, so such a row is left out of the pivot where its row and column keep other rows and it holds no other value; where it cannot be, the measure's empty cells say "Several values or none" |
 
 `chartTable(result)` is the result's table for charts, where a text or
 boolean column's missing value is the empty group's key (`EMPTY`); grids
@@ -1896,26 +1898,129 @@ scheduled reports will use. A drawing can be written as SVG
     checked. A reset in the middle of either wins.
   - Setting a password (accepting an invitation, a reset, a change) ends
     every other invitation and reset link the person has.
-- **OpenID Connect** (planned; its tables and the registry's redirect
-  shape exist, the provider, its routes, and its admin screen do not):
-  authorization code with PKCE, with any conforming provider. Each
-  attempt is a short-lived, single-use transaction holding
-  its state, nonce, verifier, and return path, bound to the browser. An
-  identity is (provider, subject); it is **never linked to an existing
-  account by email**. New users are created only if the provider's
-  admission rules allow (allowed domains, a required claim). Claims can map
-  to existing groups and to user attributes; provider-given memberships are
-  replaced at each sign-in.
 - **Sessions.** 32 random bytes in an `HttpOnly`, `SameSite=Lax`, host-only
   cookie (`Secure` when the site URL is HTTPS); only a hash is stored. A
   new token at each sign-in; an idle and an absolute lifetime (7 and 30
   days by default); all of a user's sessions end when their password
   changes, they are deactivated, or they choose "sign out everywhere".
-- **Enforced SSO** (planned, with OpenID Connect) turns off password
-  sign-in and recovery for everyone but the recovery command.
-- **Providers** come in three shapes behind one registry: redirect
-  (planned: OIDC; later SAML), credentials (passwords; later LDAP), and
-  per-request (later: API keys, a trusted proxy header).
+  Signing out of Novi ends Novi's session only, not the person's session
+  at their provider. A session records how it began: `password` (a
+  password or a one-time link), or the id of the provider it came through.
+- **Providers** come in three shapes behind one registry
+  (`identity/providers.ts`): redirect (OpenID Connect; later SAML),
+  credentials (passwords; later LDAP), and per-request (later: API keys, a
+  trusted proxy header). A redirect kind declares its settings form, which
+  the admin screen draws as it draws a database engine's, and four
+  operations: `normalize` (check settings, keep secrets apart), `check`
+  (read what the provider publishes), `begin` (where to send the browser),
+  and `complete` (who came back). Everything else below is the same for
+  every kind; only `identity/oidc/` names OpenID Connect.
+
+### Signing in through a provider
+
+An administrator adds a provider (`/admin/sign-in`): a name, the kind's
+settings (for OpenID Connect: the issuer, the client ID, the client
+secret, and the scopes, `openid email profile` by default), and the
+callback address to register there, `<site>/auth/<slug>/callback`, which
+is shown first. Secrets are sealed with the installation's key, never sent
+back, and kept when a change leaves them out. A provider starts turned
+off; turning it on and off is apart from saving its settings.
+
+A sign-in is the authorization code flow with PKCE (`S256`), state, and
+nonce; the client is confidential (`client_secret_basic`, or
+`client_secret_post` when that is all the provider takes) or public.
+
+1. **Start.** The sign-in page posts to
+   `/api/v1/auth/providers/:id/start` with the path the person was going
+   to. The server makes a transaction: the hash of the state, the nonce,
+   the PKCE verifier (sealed), the return path (only a path of this site,
+   never a sign-in page: `core`'s `safeReturnPath`), the provider's
+   revision, and the hash of a value in a cookie that binds it to this
+   browser (`HttpOnly`, `SameSite=Lax`, `Secure` on HTTPS, path `/auth`,
+   ten minutes). It answers with the provider's authorization address.
+2. **Callback.** `GET /auth/<slug>/callback` finds the transaction by its
+   state, requires the cookie, and marks it used in the same statement,
+   before the provider is contacted, so a callback replayed or raced
+   finds it used. A transaction older than ten minutes, from another
+   browser, or made before the provider's settings changed is refused.
+3. **Checks.** The response's `iss` (RFC 9207) where the provider
+   publishes it, the code exchanged with the verifier, and the ID token's
+   signature (asymmetric keys from the issuer's `jwks_uri`; none and
+   shared-secret algorithms refused), issuer, audience, expiry, and nonce.
+   User information, when fetched, must be about the same subject.
+4. **Who gets in** (below), in one transaction with the session it
+   starts. The browser goes to the return path, signed in; or to
+   `/auth/sign-in?failed=<kind>&provider=<id>`, where the page says in
+   Novi's words what happened and what to do (`SIGN_IN_FAILURES`).
+
+What a provider or a callback sends is never shown, logged, stored, or
+put in an error: not its `error_description`, a code, a token, or a
+claim's value. Failures are logged by Novi's own kind and problem names.
+
+Every request to a provider goes through the operator's host rules
+(`NOVI_ALLOWED_HOSTS`, as data sources do; cloud metadata addresses are
+never reached), to the address the rules checked, with a time limit (ten
+seconds) and a size limit (1 MiB), and follows no redirect. An issuer is
+`https`, except a loopback address over plain `http` where the operator
+allows it (`NOVI_SIGN_IN_LOOPBACK_HTTP`). Starts and callbacks are limited
+per address in the application database.
+
+### Who gets in
+
+An identity is (provider, subject). Someone with an identity signs in to
+its account, if the account is active. Without one:
+
+| Case | Rule |
+| --- | --- |
+| An account has the address | Refused by default, with words saying what to ask an administrator for: an address alone never opens an account. A provider's "people who have an account here sign in to it" joins them when the provider says the address is verified, its domain is one of the provider's named domains (the setting needs at least one), and the account has no identity at that provider yet. Each joining is an audit event. |
+| No account has it | A new account (no password, in Everyone) only as the provider's rules allow: anyone it signs in, people with a verified address at its named domains, or no one. Otherwise refused. |
+| A required claim | When set, must hold its value (equal it, or list it) at every sign-in through the provider. |
+
+People can be added before they first sign in (name, address, groups);
+with the joining setting, their first sign-in through the provider is
+that account.
+
+- **Groups.** A mapping is a claim, a value, and a group: the claim equals
+  the value or lists it. The memberships a provider gave are replaced at
+  each sign-in through it; those an administrator gave are kept. A
+  sign-in never takes Administrators from the last active administrator
+  (it is kept, and a warning logged).
+- **Attributes.** A mapping is a claim and an attribute. Each sign-in sets
+  every mapped attribute from its claim, and removes one the claims no
+  longer hold. Attributes a provider gives are shown on the person's page
+  and cannot be changed there; they are security data (row policies read
+  them).
+- A sign-in that changes groups or attributes raises the person's revision.
+
+### Trying a provider
+
+**Try it** on a saved provider, on or off, runs a sign-in that starts no
+session and changes nothing. The callback sends the administrator back to
+the provider's page with the provider's answer in the address's fragment
+(`#trial=`), which the page takes out of the address and posts to
+`/api/v1/sign-in-providers/:id/trial/complete`; the server completes it
+once, for the administrator who began it, and answers with who the
+provider said signed in, every claim, and what Novi would do with them.
+It is shown once and stored nowhere. From the claims shown, a value can be
+mapped to a group or a claim to an attribute, as a change to save.
+
+### Requiring single sign-on
+
+A setting, saved by revision, that turns off password sign-in, invitation
+links, and reset links for everyone; the server's recovery command still
+makes a link that works ([Running Novi](running.md#locked-out)). Sessions
+already open, a password's included, go on until they end.
+
+- Only an administrator whose session began through a provider that is on
+  may turn it on, so they know it works; at least one provider must be on.
+- Before it is turned on, the screen says who could not sign in: active
+  people without an identity at a provider that is on, whose address's
+  domain no such provider joins.
+- While it is on, the last provider that is on can be neither turned off
+  nor deleted.
+- Deleting a provider removes its people's identities there and the groups
+  and attributes it gave, after asking, with how many people sign in
+  through it.
 
 Who is asking is a *subject*: a user, or the system itself (profiling);
 later an API key, an embedded view, or a public link. Access rules take a
@@ -2065,7 +2170,9 @@ Rules for every agent, whatever it runs on:
 | Seeing data without a grant | One access module; separate operations for saved and ad-hoc runs; every table of the resolved query authorized; row policies applied where tables are read; field values, drills, and downloads through the same pipeline; authorization before every cache read. |
 | Learning of what one may not see from a list | Lists hold only what the person may see, judged on bounded batches of candidates; a part gives a cursor only when something visible follows or after a thousand candidates the person may not see; a cursor, which holds the place of the last candidate judged, is sealed with the installation's key, padded to one length, and bound to its list and its person. |
 | Writes to a data source | Read-only credentials asked for; read-only transactions rolled back; one prepared statement per run. |
-| Taking over an account through SSO (planned with OpenID Connect) | Identities keyed by provider and subject; no linking by email; single-use sign-in transactions with state, nonce, and PKCE. |
+| Taking over an account through SSO | Identities keyed by provider and subject; no joining by address unless an administrator turns it on for named domains and the provider says the address is verified; single-use sign-in transactions with state, nonce, and PKCE, bound to the browser, marked used before the provider is contacted; ID tokens checked for signature, issuer, audience, expiry, and nonce. |
+| Reaching internal hosts through a sign-in provider | Every request to a provider through the operator's host rules, to the checked address, with time and size limits and no redirects followed; `https` only, but loopback where the operator allows plain `http`. |
+| Provider text in pages and logs | What a provider or a callback sends is never shown, logged, or stored; failures are said in Novi's own words. |
 | Stolen or stale sessions | Hashed tokens, idle and absolute expiry, rotation at sign-in, revocation on password change and deactivation. |
 | Claiming a new installation | A one-time setup token, checked before any hashing, with attempts limited per address; setup closes atomically. |
 | Secrets at rest | AES-256-GCM with a key id, a fresh nonce, and the entity bound in; never returned by the API after saving; never logged. |
@@ -2116,7 +2223,7 @@ Every response carries one (`apps/server/src/http/security.ts`).
 | Collections | `/collection/:id` | Folders of questions and dashboards. |
 | Question | `/question/new`, `/question/:id` | The question sentence, the result as a chart or a table with its settings, drills, and saving. Planned: a SQL question's editor and its own page (one made through the API runs on a dashboard; its page shows a placeholder). |
 | Dashboard | `/dashboard/:id` | Viewing, filtering, and editing on one page. |
-| Admin | `/admin/*` | Data sources, data model, people, groups, permissions, settings. A data source whose tables are read offers "Ask a question" about it first (its tables on Browse data), then describing its tables. The sign-in area is a placeholder until OpenID Connect is built. |
+| Admin | `/admin/*` | Data sources, data model, people, groups, permissions, sign-in, settings. A data source whose tables are read offers "Ask a question" about it first (its tables on Browse data), then describing its tables. |
 | Sign-in | `/auth/*`, `/setup` | |
 
 - Features are folders (`features/questions`, `features/dashboards`, ...)
@@ -2141,8 +2248,12 @@ Every response carries one (`apps/server/src/http/security.ts`).
   elsewhere, and a request was answered `unauthenticated`), the tab's store
   keeps their drafts and whose they are; a page holding unsaved work
   outside the store (a dashboard being edited) puts it there first
-  (`useKeepOnEnd`), kept until they sign in again however long that takes.
-  Signing in again as them goes back to where they were, with the draft.
+  (`useKeepOnEnd`), kept until they sign in again however long that takes,
+  and says whether it held any. The sign-in page then says the session
+  ended, and, where a page held unsaved work, that it is kept; after the
+  person's own sign-out it says nothing. Signing in again as them, with a
+  password or through a provider's redirect, goes back to where they were,
+  with the draft.
   The first thing anyone else's sign-in does is forget the store, before
   anything reads it; the person's own sign-out, in any tab, forgets it
   too. Recent tables, kept in the browser beyond the tab, are forgotten
@@ -2328,10 +2439,12 @@ Every response carries one (`apps/server/src/http/security.ts`).
   walks through a flow against a running server: steps that click, fill
   in, fail or hold requests, and shoot each state on the way.
   `apps/web/scripts/walkthroughs/` holds the walkthroughs, with a script
-  that prepares the server where one is needed. `pnpm walkthroughs`
-  builds the app, starts the server on an empty data directory, and runs
-  them all with `--strict` on that one new installation, in the order that
-  lets each build on the last.
+  that prepares the server where one is needed, and a program one needs
+  running beside it (the sign-in walkthrough's provider), started first
+  and stopped when it ends. `pnpm walkthroughs` builds the app, starts the
+  server on an empty data directory, and runs them all with `--strict` on
+  that one new installation, in the order that lets each build on the
+  last.
 - Every string goes through one translation function, and every control is
   a native element or an accessible primitive.
 
@@ -2367,6 +2480,7 @@ startup.
 | `NOVI_FILE_ROOTS`, `NOVI_ALLOWED_HOSTS` | | Comma-separated directories and hosts or networks data sources may use. |
 | `NOVI_TRUSTED_PROXIES` | | Comma-separated addresses or networks whose `X-Forwarded-For` is believed. |
 | `NOVI_SESSION_IDLE_DAYS`, `NOVI_SESSION_MAX_DAYS` | `7`, `30` | Session lifetimes. |
+| `NOVI_SIGN_IN_LOOPBACK_HTTP` | `false` | `true` lets a sign-in provider be reached over plain `http` at a loopback address (a provider on the same machine, for trying and testing). |
 | `NOVI_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. Logs are JSON lines. |
 | `NOVI_QUERY_TIMEOUT_SECONDS` | `300` | The time limit of one run. |
 | `NOVI_QUERY_MAX_RESULT_MB` | `64` | The size limit of one result. |
@@ -2413,7 +2527,7 @@ proxy in front, new versions, backups, and AWS.
 | A database engine | A driver, and a dialect if it speaks SQL ([Adding a data source engine](extending.md#adding-a-data-source-engine)) | The server's engine registry: one entry in `builtinEngines()`, or `startNovi({ engines })` for a build's own |
 | A function in the expression language | One `SqlFunction`: its definition (arguments, result type, `missing` rule) and each dialect's SQL, or an expansion into other functions | `registerFunction`, or `createFunctions([...])` for a registry of the built-in functions and yours; the built-in set is registered the same way. A dialect without SQL for it does not offer it. Window functions are not supported. |
 | A chart type | A visualization's definition and implementation ([Adding a chart type](extending.md#adding-a-chart-type)) | The visualization registry |
-| A sign-in method | A provider of one of the three shapes (the registry and the password provider exist; the routes that would use a redirect or a per-request provider are planned) | The provider registry |
+| A sign-in method | A provider of one of the three shapes; a redirect kind brings its settings form and four operations ([Adding a sign-in provider](extending.md#adding-a-sign-in-provider)); a per-request shape's routes are planned | The provider registry: one entry in `builtinSignInProviders()` |
 | Work around a query run | A hook | The pipeline's named hooks |
 | An API area | A server module: routes over services | The server's module list |
 | A tool for agents (planned) | A name, schemas, a scope, and a handler | The tool registry |
@@ -2446,7 +2560,11 @@ packages named in configuration is on the [roadmap](roadmap.md).
 - `server`: route tests through Hono's `app.request` against an in-memory
   PGlite; tables of who may do what, including what must be refused; runs
   through the real pipeline for row policies, nested questions, and cache
-  separation.
+  separation. Sign-in through providers runs against an OpenID Connect
+  provider of Novi's own (`test/support/oidc-provider.ts`), as strict as a
+  real one and able to misbehave in each way Novi must refuse; the
+  sign-in walkthrough runs the same provider (`oidc-serve.ts`) for a
+  browser.
 - `viz`: every visualization runs the conformance tests from its own test
   file (it fits and misfits, resolves, keeps and drops settings, and draws
   as Herceg or its renderer accepts); a visualization defined in a test

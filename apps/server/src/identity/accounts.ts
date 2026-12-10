@@ -13,9 +13,18 @@ import { createPersonalCollection } from "../content/personal.ts";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { isUniqueViolation } from "../db/errors.ts";
-import { groups, MANUAL_ORIGIN, memberships, users, userTokens } from "../db/schema.ts";
+import {
+  groups,
+  identities,
+  MANUAL_ORIGIN,
+  memberships,
+  sessions,
+  signInProviders,
+  users,
+  userTokens,
+} from "../db/schema.ts";
 import { audit } from "../services/audit.ts";
-import { writeInstanceSettings } from "../services/settings.ts";
+import { readSignInRequired, writeInstanceSettings } from "../services/settings.ts";
 import type { RequestInfo, Services } from "../services.ts";
 import { consumeLink, findPersonLink, isLiveLink, issueLink, revokePersonLinks } from "./links.ts";
 import { passwordProvider } from "./providers.ts";
@@ -40,6 +49,13 @@ export interface SignedIn {
   token: string;
   session: SessionInfo;
 }
+
+/** The refusal of a password, or a link that sets one, while single sign-on is required. */
+export const ssoRequired = () =>
+  new NoviError(
+    "forbidden",
+    "Single sign-on is required here: sign in through your organization's provider instead.",
+  );
 
 /** Serializes setup attempts across servers; an arbitrary constant. */
 const SETUP_LOCK = 7_366_840_112;
@@ -200,6 +216,7 @@ export async function signInWithPassword(
   if (!provider) {
     throw new NoviError("unsupported", "Signing in with a password is turned off here.");
   }
+  if (await readSignInRequired(services.db)) throw ssoRequired();
   const account = input.email.trim().toLowerCase();
   const address = request.ipAddress ?? "unknown";
   // Each attempt is counted before the password is hashed, so attempts made at once cannot
@@ -247,6 +264,8 @@ export async function completePersonLink(
   request: RequestInfo,
 ): Promise<SignedIn> {
   const link = await findPersonLink(services, input.token);
+  // While single sign-on is required, only the recovery command's links set a password.
+  if (link.kind !== "recovery" && (await readSignInRequired(services.db))) throw ssoRequired();
   if (!link.active) {
     throw new NoviError(
       "forbidden",
@@ -255,7 +274,12 @@ export async function completePersonLink(
   }
   const passwordHash = await services.passwords.hash(input.password);
   return services.db.transaction(async (tx) => {
-    const used = await consumeLink(services, tx, input.token, ["invitation", "password-reset"]);
+    const used = await consumeLink(services, tx, input.token, [
+      "invitation",
+      "password-reset",
+      "recovery",
+    ]);
+    if (used.kind !== "recovery" && (await readSignInRequired(tx))) throw ssoRequired();
     const userId = used.userId;
     if (userId === null) throw new NoviError("not-found", "This link has no person.");
     const [person] = await tx
@@ -275,7 +299,12 @@ export async function completePersonLink(
     await endUserSessions(tx, userId);
     const started = await createSession(services, tx, userId, passwordProvider.id, request);
     await audit(services, tx, userActor(userId, request), {
-      action: used.kind === "invitation" ? "user.accept-invitation" : "user.reset-password",
+      action:
+        used.kind === "invitation"
+          ? "user.accept-invitation"
+          : used.kind === "recovery"
+            ? "user.recover"
+            : "user.reset-password",
       entityType: "user",
       entityId: userId,
     });
@@ -300,6 +329,7 @@ export async function changePassword(
       "You sign in through a provider, so there is no password to change here.",
     );
   }
+  if (await readSignInRequired(services.db)) throw ssoRequired();
   const check = await services.passwords.verify(input.currentPassword, user.passwordHash);
   if (!check.ok) {
     throw new NoviError("forbidden", "Your current password is not right.", {
@@ -366,11 +396,11 @@ export async function recoveryLink(
         })
         .where(eq(users.id, user.id));
     }
+    // A recovery link: it works while single sign-on is required, as the way back in.
     const link = await issueLink(services, tx, {
-      kind: "password-reset",
+      kind: "recovery",
       userId: user.id,
       createdBy: null,
-      lifetimeMs: 60 * 60_000,
     });
     await audit(
       services,
@@ -389,9 +419,28 @@ export async function describeMe(
   sessionExpiresAt: Date,
 ): Promise<Me> {
   const [user] = await services.db
-    .select({ lastSignInAt: users.lastSignInAt })
+    .select({
+      lastSignInAt: users.lastSignInAt,
+      hasPassword: sql<boolean>`${users.passwordHash} is not null`,
+    })
     .from(users)
     .where(eq(users.id, subject.userId));
+  const providers = await services.db
+    .select({ id: signInProviders.id, name: signInProviders.name })
+    .from(identities)
+    .innerJoin(signInProviders, eq(signInProviders.id, identities.providerId))
+    .where(eq(identities.userId, subject.userId))
+    .orderBy(signInProviders.name);
+  const [session] =
+    subject.sessionId === null
+      ? []
+      : await services.db
+          .select({ method: sessions.method })
+          .from(sessions)
+          .where(eq(sessions.id, subject.sessionId));
+  const required = await readSignInRequired(services.db);
+  const hasPassword = user?.hasPassword ?? false;
+  const sessionProvider = providers.find((provider) => provider.id === session?.method) ?? null;
   const groupRows = await services.db
     .select({ id: groups.id, name: groups.name })
     .from(groups)
@@ -417,5 +466,11 @@ export async function describeMe(
       manageSettings: admin,
     },
     sessionExpiresAt: sessionExpiresAt.toISOString(),
+    signIn: {
+      canChangePassword: hasPassword && !required,
+      password: hasPassword && !required,
+      providers,
+      sessionProvider,
+    },
   };
 }

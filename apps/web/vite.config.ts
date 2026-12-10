@@ -7,8 +7,10 @@ import { defineConfig, loadEnv } from "vite";
 // built app.
 //
 // NOVI_WEB_PORT   the port of this development server (default 5173)
-// NOVI_API_URL    where `/api` requests go (default http://localhost:$NOVI_PORT,
-//                 the server's own port setting, or 3000)
+// NOVI_API_URL    where `/api` requests and sign-in providers' callbacks
+//                 (`/auth/<provider>/callback`) go (default
+//                 http://localhost:$NOVI_PORT, the server's own port setting,
+//                 or 3000)
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "NOVI_");
   const port = Number(env.NOVI_WEB_PORT ?? 5173);
@@ -18,7 +20,10 @@ export default defineConfig(({ mode }) => {
     server: {
       port,
       strictPort: true,
-      proxy: { "/api": { target: api, changeOrigin: false } },
+      proxy: {
+        "/api": { target: api, changeOrigin: false },
+        "^/auth/[^/]+/callback": { target: api, changeOrigin: false },
+      },
     },
     preview: { port, strictPort: true },
     // A placeholder on the page's tags and in <meta property="csp-nonce">,

@@ -57,7 +57,6 @@ export const ISSUE_MESSAGES: Readonly<Record<DrawingIssueReason, string>> = {
     "{count} rows have an open or close outside their low and high and are not shown.",
   "beyond-first": "Only the first of {count} rows is shown.",
   earlier: "{count} earlier periods are not shown.",
-  "shown-as-zero": "{count} cells have no {column} and show 0.",
   "cut-off": "{count} rows go past the ends set for the axis and are cut off.",
   shared: "{count} rows share a cell, and values of {column} cannot be combined.",
   gathered: "{count} smaller slices are gathered as “{other}”.",
@@ -68,13 +67,9 @@ export const PAST_DIAL = "{count} rows go past the ends set for the dial and are
 
 /**
  * Reasons whose rows are drawn, only not as they are: cut off at a set
- * end, drawn as zero, or gathered with others into one part.
+ * end, or gathered with others into one part.
  */
-export const DRAWN_OTHERWISE: ReadonlySet<DrawingIssueReason> = new Set([
-  "cut-off",
-  "shown-as-zero",
-  "gathered",
-]);
+export const DRAWN_OTHERWISE: ReadonlySet<DrawingIssueReason> = new Set(["cut-off", "gathered"]);
 
 /** What else an issue's words say, besides its rows and column. */
 export interface IssueDetail {
@@ -117,7 +112,7 @@ export class IssueList {
     } else this.#found.push({ reason, column, rows, detail: { ...detail } });
   }
 
-  /** How many rows are counted as not drawn: those drawn as zero or cut off aside. */
+  /** How many rows are counted as not drawn: those cut off or gathered aside. */
   get left(): number {
     return this.#found.reduce(
       (sum, entry) => sum + (DRAWN_OTHERWISE.has(entry.reason) ? 0 : entry.rows),
@@ -128,7 +123,7 @@ export class IssueList {
   /**
    * The issues, each with its message, in the order they change the
    * reading most: rows not drawn, then rows drawn otherwise (cut off at a
-   * set end, drawn as zero), each as found.
+   * set end, gathered), each as found.
    */
   get issues(): DrawingIssue[] {
     const ordered = [
@@ -226,6 +221,15 @@ export function rowsOf(
   rows: readonly number[],
   fields: readonly string[],
 ): HercegTable {
+  return table(columnsOf(source, rows, fields), { origin: source });
+}
+
+/** The columns `fields` of some rows of a table, in the order given (see `rowsOf`). */
+function columnsOf(
+  source: HercegTable,
+  rows: readonly number[],
+  fields: readonly string[],
+): Record<string, ColumnInput> {
   const columns: Record<string, ColumnInput> = {};
   for (const name of new Set(fields)) {
     const kind = source.kind(name);
@@ -250,7 +254,7 @@ export function rowsOf(
       columns[name] = kind === "time" ? time(out) : out;
     }
   }
-  return table(columns, { origin: source });
+  return columns;
 }
 
 /**

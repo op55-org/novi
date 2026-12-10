@@ -49,6 +49,20 @@ export const en: Catalog = {
     other: "{count} rows sampled {date}",
   },
   "{count} people": { one: "{count} person", other: "{count} people" },
+  "{count} people cannot sign in": {
+    one: "{count} person cannot sign in",
+    other: "{count} people cannot sign in",
+  },
+  "{count} people could not sign in: {people}.": {
+    one: "{count} person could not sign in: {people}.",
+    other: "{count} people could not sign in: {people}.",
+  },
+  "{count} people sign in through it. They lose this way to sign in, and the groups and attributes it gave them. This cannot be undone.":
+    {
+      one: "{count} person signs in through it. They lose this way to sign in, and the groups and attributes it gave them. This cannot be undone.",
+      other:
+        "{count} people sign in through it. They lose this way to sign in, and the groups and attributes it gave them. This cannot be undone.",
+    },
   "{count} groups": { one: "{count} group", other: "{count} groups" },
   "{count} matches": { one: "{count} match", other: "{count} matches" },
   "{count} collections": { one: "{count} collection", other: "{count} collections" },

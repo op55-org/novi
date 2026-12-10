@@ -96,6 +96,13 @@ export const SIZE = { width: 640, height: 360 };
 /** Pixels two bars may share where Herceg's rounding lays them side by side. */
 const TOUCHING = 1;
 
+/**
+ * The least thickness, in pixels, Herceg gives the bars of one position
+ * along a number or time axis: positions closer than that are drawn over
+ * each other rather than vanish.
+ */
+const LEAST_BAR = 2;
+
 /** A result's column of numbers by row: NaN where a row has none, or not a number. */
 function numbersOf(result: ResultSet, name: string): Float64Array {
   const index = result.columns.findIndex((column) => column.name === name);
@@ -332,8 +339,19 @@ function barFaults(
 ): string[] {
   const faults: string[] = [];
   const boxes = read.boxes.filter((box) => box.x1 - box.x0 > 0.05 && box.y1 - box.y0 > 0.05);
+  // Positions along a number or time axis closer than the least thickness
+  // Herceg gives a position's bars are drawn over each other: bars no
+  // thicker than that may share pixels.
+  const along = marks.some(({ spec }) => spec.orient === "y") ? "y" : "x";
+  const crowded = marks.some(({ spec, info }) => {
+    const position = fieldOf(spec, along);
+    return spec.type === "bar" && position !== undefined && !categorical(info, position);
+  });
+  const least = (box: Rect) =>
+    (along === "y" ? box.y1 - box.y0 : box.x1 - box.x0) <= LEAST_BAR + PRECISION;
   for (const [index, box] of boxes.entries()) {
     for (const other of boxes.slice(index + 1)) {
+      if (crowded && least(box) && least(other)) continue;
       const thinner = Math.min(
         box.x1 - box.x0,
         box.y1 - box.y0,
@@ -1505,7 +1523,12 @@ function pivotFaults(drawing: Extract<Drawing, { kind: "pivot" }>, result: Resul
       if (own.length > 1 && !adds) {
         expected.push(apart.get(measure) ?? "");
       } else if (own.length > 1 || drawing.cells !== "value") {
-        expected.push(display.format(finite.reduce((sum, value) => sum + value, 0)));
+        // A sum of no values is no value, not zero.
+        expected.push(
+          display.format(
+            finite.length === 0 ? Number.NaN : finite.reduce((sum, value) => sum + value, 0),
+          ),
+        );
       } else {
         expected.push(display.format(finite[0] ?? Number.NaN));
       }

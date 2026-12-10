@@ -53,6 +53,7 @@ export function me(isAdmin = true): Me {
       manageSettings: isAdmin,
     },
     sessionExpiresAt: "2026-12-12T10:00:00.000Z",
+    signIn: { canChangePassword: true, password: true, providers: [], sessionProvider: null },
   };
 }
 
