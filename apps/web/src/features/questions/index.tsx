@@ -1,5 +1,5 @@
 import "./questions.css";
-import { isNoviError, QUERY_VERSION, questionRoutes } from "@novi/core";
+import { isNoviError, type OwnedQuestion, QUERY_VERSION, questionRoutes } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, useNavigate } from "@tanstack/react-router";
 import { ChartColumnBig } from "lucide-react";
@@ -84,10 +84,15 @@ export function NewQuestionPage() {
   const [ownedQuestion] = useState(() =>
     dashboard && owned ? stashedQuestion(keep, dashboard, owned) : null,
   );
-  if (editing === undefined && mode === "sql") {
-    if (read?.kind === "missing") return <MissingDraft />;
-    if (read?.kind === "broken") return <BrokenLink message={read.error} />;
-    return <NewSqlQuery forDashboard={dashboard} />;
+  // SQL is one editor from its first keystroke on, before and after the address names its draft.
+  if (mode === "sql" && (editing === undefined || editing.query.type === "native")) {
+    if (editing === undefined && read?.kind === "missing") return <MissingDraft />;
+    if (editing === undefined && read?.kind === "broken") {
+      return <BrokenLink message={read.error} />;
+    }
+    return (
+      <NewSqlQuery forDashboard={dashboard} editing={editing} owned={ownedQuestion ?? undefined} />
+    );
   }
   if (editing === undefined) {
     if (read?.kind === "missing") return <MissingDraft />;
@@ -234,13 +239,22 @@ function BrokenLink({ message }: { message: string }) {
 
 /**
  * A new SQL query, on the first data source the person may write SQL on
- * (the editor offers the others). Someone who may write SQL on none is
- * told so.
+ * (the editor offers the others), or the draft the address names. Someone
+ * who may write SQL on none is told so. The editor is the same one once
+ * the address names its draft, so typing goes on where it was.
  */
-function NewSqlQuery({ forDashboard }: { forDashboard: string | undefined }) {
+function NewSqlQuery({
+  forDashboard,
+  editing,
+  owned,
+}: {
+  forDashboard: string | undefined;
+  editing: QuestionDraft | undefined;
+  owned: OwnedQuestion | undefined;
+}) {
   const sources = useSqlSources(null);
   const me = useMe();
-  if (!sources.loaded) {
+  if (editing === undefined && !sources.loaded) {
     if (sources.error) {
       return (
         <Page title={t("New SQL query")}>
@@ -262,7 +276,17 @@ function NewSqlQuery({ forDashboard }: { forDashboard: string | undefined }) {
     );
   }
   const source = sources.writable[0];
-  if (!source) {
+  const initial =
+    editing ??
+    (source &&
+      draftOf({
+        type: "native",
+        version: QUERY_VERSION,
+        datasourceId: source.id,
+        text: "",
+        tags: [],
+      }));
+  if (initial === undefined) {
     return (
       <Page title={t("New SQL query")}>
         <PageHeader title={t("New SQL query")} />
@@ -281,15 +305,10 @@ function NewSqlQuery({ forDashboard }: { forDashboard: string | undefined }) {
   return (
     <QuestionEditor
       key="native"
-      initial={draftOf({
-        type: "native",
-        version: QUERY_VERSION,
-        datasourceId: source.id,
-        text: "",
-        tags: [],
-      })}
+      initial={initial}
       question={null}
       forDashboard={forDashboard}
+      owned={owned}
     />
   );
 }

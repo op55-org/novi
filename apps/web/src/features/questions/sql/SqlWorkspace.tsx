@@ -162,7 +162,8 @@ export function SqlWorkspace({
     const timer = window.setTimeout(flush, TEXT_REST_MS);
     return () => window.clearTimeout(timer);
   }, [text, tags, query.text, query.tags, flush]);
-  // Leaving the page, or the tab, keeps what was typed.
+  // Leaving the page, or the tab, keeps what was typed; so does leaving the editor (`onLeave`),
+  // which a click or Tab elsewhere does before it acts, so Save saves every keystroke.
   useEffect(() => {
     window.addEventListener("pagehide", flush);
     return () => {
@@ -267,22 +268,23 @@ export function SqlWorkspace({
     const needed = neededTags(tags, found?.uses ?? []);
     return tags.map((tag) => tagParameter(tag, needed.has(tag.name)));
   }, [tags, found]);
-  // A run refused for a tag's value opens that tag's control.
+  // A run refused for a tag's value opens that tag's control: a required tag the request
+  // left without one (`details.tag`), or a tag the text cannot run without (a diagnostic).
   const [opened, setOpened] = useState<{ id: string; nonce: number } | null>(null);
   useEffect(() => {
     if (!isNoviError(failure)) return;
-    const diagnostics = Array.isArray(failure.details?.diagnostics)
-      ? failure.details.diagnostics
-      : [];
-    for (const each of diagnostics) {
-      const path =
-        typeof each === "object" && each !== null && "path" in each ? String(each.path) : "";
-      const tag = /^tags\.([A-Za-z_][A-Za-z0-9_]*)$/.exec(path)?.[1];
-      if (tag && tags.some((candidate) => candidate.name === tag)) {
-        setOpened((before) => ({ id: tag, nonce: (before?.nonce ?? 0) + 1 }));
-        return;
-      }
-    }
+    const details = failure.details ?? {};
+    const diagnostics = Array.isArray(details.diagnostics) ? details.diagnostics : [];
+    const named = [
+      typeof details.tag === "string" ? details.tag : undefined,
+      ...diagnostics.map((each) => {
+        const path =
+          typeof each === "object" && each !== null && "path" in each ? String(each.path) : "";
+        return /^tags\.([A-Za-z_][A-Za-z0-9_]*)$/.exec(path)?.[1];
+      }),
+    ];
+    const tag = named.find((name) => tags.some((candidate) => candidate.name === name));
+    if (tag !== undefined) setOpened((before) => ({ id: tag, nonce: (before?.nonce ?? 0) + 1 }));
   }, [failure]);
   const sourceFor = useValuesSources(source.id, tags);
   const current = answersRequest(snapshot, request);
@@ -301,6 +303,7 @@ export function SqlWorkspace({
         onText={onText}
         onSelected={setSelected}
         onRun={onRun}
+        onLeave={flush}
         syntax={syntax}
         catalog={catalog}
         label={t("SQL")}

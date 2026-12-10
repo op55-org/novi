@@ -124,6 +124,17 @@ export const datasource: DatasourceSummary = {
     limits: { time: false, rows: false, bytes: false, read: false },
     billsByRead: false,
   },
+  // SQLite's lexical rules, as its dialect declares them.
+  syntax: {
+    strings: [{ quote: "'", backslash: false }],
+    escapeStrings: false,
+    dollarQuotes: false,
+    identifiers: ['"', "`", "["],
+    dashCommentNeedsSpace: false,
+    hashComments: false,
+    nestedBlockComments: false,
+    placeholders: { question: true, dollarNumber: false, named: [":", "@", "$"] },
+  },
 };
 
 export const metadata = questionMetadata(datasource, [orders, customers], {});

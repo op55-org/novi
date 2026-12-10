@@ -78,6 +78,8 @@ export interface CodeEditorProps {
   onSelected?: ((selected: boolean) => void) | undefined;
   /** Ctrl or Cmd and Enter. */
   onRun: () => void;
+  /** Focus leaves the editor's text: at once, before what took it acts. */
+  onLeave?: (() => void) | undefined;
   syntax: NativeSyntax;
   catalog: SqlCatalog;
   /** The editor's accessible name. */
@@ -157,6 +159,7 @@ export default function CodeEditor({
   onText,
   onSelected,
   onRun,
+  onLeave,
   syntax,
   catalog,
   label,
@@ -170,8 +173,8 @@ export default function CodeEditor({
   const view = useRef<EditorView | null>(null);
   // What the editor last told the page, so the page's echo of it is not taken back.
   const reported = useRef(text);
-  const latest = useRef({ onText, onSelected, onRun });
-  latest.current = { onText, onSelected, onRun };
+  const latest = useRef({ onText, onSelected, onRun, onLeave });
+  latest.current = { onText, onSelected, onRun, onLeave };
   const languages = useRef(new Compartment());
   const editable = useRef(new Compartment());
   const described = useRef(new Compartment());
@@ -230,6 +233,12 @@ export default function CodeEditor({
             ...completionKeymap,
             indentWithTab,
           ]),
+          EditorView.domEventHandlers({
+            blur: () => {
+              latest.current.onLeave?.();
+              return false;
+            },
+          }),
           EditorView.updateListener.of((update) => {
             if (
               update.docChanged &&

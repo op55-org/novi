@@ -4,13 +4,25 @@ import type {
   FilterValues,
   Item,
   Me,
+  NativeQuery,
+  ParameterValues,
+  Query,
   Question,
   ResultSet,
   RunEvent,
+  SqlStatement,
   StructuredQuery,
   TableMetadata,
 } from "@novi/core";
-import { hasErrors, requiredMetadata, resolve } from "@novi/query";
+import {
+  extraStatement,
+  hasErrors,
+  hasValue,
+  lex,
+  requiredMetadata,
+  resolve,
+  templateTags,
+} from "@novi/query";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { render } from "@testing-library/react";
 import { onTestFinished, vi } from "vitest";
@@ -47,7 +59,7 @@ export const COLLECTION_ID = "0193b000-0000-7000-8000-000000000002";
 export const OTHER_COLLECTION_ID = "0193b000-0000-7000-8000-000000000003";
 
 /** A saved question on the sample shop at revision 1. */
-export function savedQuestion(id: string, name: string, query: StructuredQuery): Question {
+export function savedQuestion(id: string, name: string, query: Query): Question {
   return {
     id,
     name,
@@ -71,11 +83,31 @@ export function savedQuestion(id: string, name: string, query: StructuredQuery):
   };
 }
 
-/** A run the page asked for: of a saved question by id, or of a query it sent. */
+/**
+ * A run the page asked for: of a saved question by id, or of a query it
+ * sent: a built one (`query`) or SQL (`sql`, with its tags' values).
+ */
 export interface QuestionRunCall {
   questionId: string | null;
   query: StructuredQuery | null;
   fresh: boolean;
+  sql?: NativeQuery | null | undefined;
+  /** The values of a SQL question's tags, by name, as sent; undefined when none were. */
+  parameters?: ParameterValues | undefined;
+}
+
+/** A run of `sent`, as the fake records it. */
+function runOf(
+  sent: Query | null | undefined,
+  extra: Partial<QuestionRunCall> = {},
+): QuestionRunCall {
+  return {
+    questionId: null,
+    query: sent?.type === "structured" ? sent : null,
+    sql: sent?.type === "native" ? sent : null,
+    fresh: false,
+    ...extra,
+  };
 }
 
 /** The server's words for a query the person may see saved questions on but not build. */
@@ -130,8 +162,15 @@ export class FakeQuestionApi {
   /** The values each field lists, by field id. */
   fieldValues = new Map<string, FilterValues>();
   /** What a run the server accepts answers: a result, or an error the server would send. */
-  answer: (run: QuestionRunCall) => ResultSet | { code: string; message: string } = () =>
+  answer: (
+    run: QuestionRunCall,
+  ) => ResultSet | { code: string; message: string; details?: Record<string, unknown> } = () =>
     resultOf([], []);
+  /** The statement a built query compiles to, for "View the SQL". */
+  statement: (query: StructuredQuery) => SqlStatement = () => ({
+    text: 'SELECT "orders"."id" FROM "orders" WHERE "orders"."status" = ?',
+    params: ["paid"],
+  });
   /** Closed: runs answer once it is released. */
   runsGate = new Gate();
   /** What a run says at once, before its answer: a heartbeat waiting for a place, say. */
@@ -184,11 +223,11 @@ export class FakeQuestionApi {
       });
     }
     if (savedRun || adHoc) {
-      const run: QuestionRunCall = {
+      const run = runOf(adHoc ? (body?.query as Query | undefined) : null, {
         questionId: savedRun?.[1] ?? null,
-        query: adHoc ? ((body?.query ?? null) as StructuredQuery | null) : null,
         fresh: body?.fresh === true,
-      };
+        parameters: body?.parameters as ParameterValues | undefined,
+      });
       this.runs.push(run);
       const refused = this.refusal(run);
       if (refused) {
@@ -233,10 +272,11 @@ export class FakeQuestionApi {
         "There is no such question, or you do not have access to it.",
       );
     }
-    const query = saved?.query ?? run.query;
-    if (query?.type !== "structured") {
+    const query = saved?.query ?? run.query ?? run.sql;
+    if (query === null || query === undefined) {
       return refuse(400, "invalid-request", "The run names no query.");
     }
+    if (query.type === "native") return this.nativeRefusal(query, run.parameters ?? {}, !!saved);
     const known = questionMetadata(
       this.datasource,
       this.tables.filter((table) => table.access.level !== "none"),
@@ -261,6 +301,93 @@ export class FakeQuestionApi {
         "invalid-query",
         diagnostics.find((each) => each.severity === "error")?.message ?? "The query is not valid.",
         { diagnostics: diagnostics as unknown as Record<string, unknown>[] },
+      );
+    }
+    return null;
+  }
+
+  /**
+   * Why the server would refuse SQL before it runs, in its words: SQL the
+   * person may not write (or, saved, may not read), a tag the text uses
+   * and the query does not declare, a value sent for a tag it lacks, a
+   * required tag without a value, a value tag outside an optional clause
+   * without one, and text that holds more than one statement.
+   */
+  private nativeRefusal(
+    query: NativeQuery,
+    values: ParameterValues,
+    saved: boolean,
+  ): Answer | null {
+    const access = this.datasource.access;
+    if (
+      saved
+        ? access.sourceLevel === "none"
+        : !(access.sourceLevel === "query" && access.canWriteNative)
+    ) {
+      return refuse(
+        403,
+        "forbidden",
+        saved
+          ? "This reads a question written in SQL, which needs access to the whole data source. Ask an administrator for access."
+          : access.sourceLevel === "query"
+            ? "You may build questions on this data source, but not write SQL on it or build on questions written in SQL."
+            : "SQL needs access to the whole data source, and permission to write SQL on it. Ask an administrator for access.",
+      );
+    }
+    const syntax = this.datasource.syntax;
+    if (!syntax) throw new Error("The fake's data source declares no syntax.");
+    const unknown = Object.keys(values).find(
+      (name) => !query.tags.some((tag) => tag.name === name),
+    );
+    if (unknown !== undefined) {
+      return refuse(400, "invalid-request", `This query has no parameter named "${unknown}".`);
+    }
+    const tagValue = (name: string) => {
+      const tag = query.tags.find((each) => each.name === name);
+      return Object.hasOwn(values, name) ? values[name] : tag?.default;
+    };
+    const missing = query.tags.find((tag) => tag.required && !hasValue(tagValue(tag.name)));
+    if (missing) {
+      return refuse(
+        400,
+        "invalid-request",
+        `${missing.displayName ?? missing.name} needs a value.`,
+        {
+          tag: missing.name,
+        },
+      );
+    }
+    const found = templateTags(query.text, syntax);
+    const problems = [...found.diagnostics];
+    for (const use of found.uses) {
+      const tag = query.tags.find((each) => each.name === use.name);
+      if (!tag) {
+        problems.push({
+          path: `tags.${use.name}`,
+          code: "invalid-parameter",
+          message: `The query uses {{${use.name}}}, which is not one of its tags.`,
+          severity: "error",
+        });
+      } else if (!use.optional && tag.kind === "value" && !hasValue(tagValue(tag.name))) {
+        problems.push({
+          path: `tags.${use.name}`,
+          code: "invalid-parameter",
+          message: `${tag.displayName ?? tag.name} needs a value.`,
+          severity: "error",
+        });
+      }
+    }
+    const first = problems[0];
+    if (first) {
+      return refuse(400, "invalid-query", first.message, {
+        diagnostics: problems as unknown as Record<string, unknown>[],
+      });
+    }
+    if (extraStatement(lex(query.text, syntax).tokens) !== undefined) {
+      return refuse(
+        400,
+        "invalid-query",
+        "Run one statement at a time: this text holds more than one. Remove the extra statements, or the semicolon between them.",
       );
     }
     return null;
@@ -301,6 +428,31 @@ export class FakeQuestionApi {
         tables: this.tables.filter((table) => table.access.level !== "none"),
       });
     }
+    if (route === `GET /api/v1/datasources/${DATASOURCE}/table-list`) {
+      // By name, a part at a time, as the server lists them: a cursor it never gave is refused.
+      const words = call.query?.get("q")?.toLowerCase() ?? "";
+      const found = this.tables
+        .filter((table) => table.access.level !== "none")
+        .filter(
+          (table) =>
+            table.name.toLowerCase().includes(words) ||
+            table.displayName.toLowerCase().includes(words),
+        )
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map(({ fields: _fields, ...summary }) => summary);
+      const part = partOf(found, call.query);
+      return part
+        ? ok({ tables: part.items, nextCursor: part.nextCursor })
+        : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
+    }
+    if (route === `POST /api/v1/datasources/${DATASOURCE}/tables/fields`) {
+      const ids = Array.isArray(body.tableIds) ? body.tableIds : [];
+      return ok({
+        tables: this.tables.filter(
+          (table) => table.access.level !== "none" && ids.includes(table.id),
+        ),
+      });
+    }
     if (route === "GET /api/v1/recents") return ok({ items: [] });
     if (route === "GET /api/v1/search") {
       // The dashboards it holds, in parts as the server gives them: a cursor it never gave is refused.
@@ -332,6 +484,17 @@ export class FakeQuestionApi {
         values: list.values.filter((entry) => String(entry.value).toLowerCase().includes(search)),
       });
     }
+    if (route === "POST /api/v1/queries/sql") {
+      const access = this.datasource.access;
+      if (!(access.sourceLevel === "query" && access.canWriteNative)) {
+        return refuse(
+          403,
+          "forbidden",
+          "Seeing a question's SQL needs permission to write SQL on its data source. Ask an administrator for it.",
+        );
+      }
+      return ok(this.statement(body.query as StructuredQuery));
+    }
     if (route === "POST /api/v1/questions") return this.create(body);
     const get = /^GET \/api\/v1\/questions\/([^/]+)$/.exec(route);
     if (get?.[1]) {
@@ -356,11 +519,7 @@ export class FakeQuestionApi {
         body.query !== undefined && JSON.stringify(body.query) !== JSON.stringify(found.query);
       if (queryChanged) {
         if (!found.canEditQuery) return refuse(403, "forbidden", NOT_YOURS_TO_BUILD);
-        const refused = this.refusal({
-          questionId: null,
-          query: body.query as StructuredQuery,
-          fresh: false,
-        });
+        const refused = this.refusal(runOf(body.query as Query));
         if (refused) return refused;
       }
       const action =
@@ -498,8 +657,8 @@ export class FakeQuestionApi {
     this.created.push(body);
     const where = this.mayAddTo(String(body.collectionId));
     if (where) return where;
-    const query = body.query as StructuredQuery;
-    const refused = this.refusal({ questionId: null, query, fresh: false });
+    const query = body.query as Query;
+    const refused = this.refusal(runOf(query));
     if (refused) return refused;
     const question: Question = {
       ...savedQuestion(newQuestionId(), String(body.name), query),
