@@ -428,6 +428,14 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
       );
       expect(membership?.current).toBe(false);
       expect((await c).error).toBeNull();
+      // It says why, as an operator can act on it.
+      expect(
+        on.servers[0]?.logs.lines.some((line) =>
+          String(line.msg).startsWith(
+            "This server's connections to the application database answered nothing for",
+          ),
+        ),
+      ).toBe(true);
       // A run asked of it meanwhile is told to try again, not that the server failed.
       const asked = await on
         .client(0, "analyst")
@@ -440,6 +448,9 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
       await held.released;
       // Its pool answers again: it rejoins, is ready, and its run ends.
       await waitFor(() => membership?.current === true, 20_000);
+      expect(on.servers[0]?.logs.lines.map((line) => line.msg)).toContain(
+        "This server's connections to the application database answer again; it joined the other servers again.",
+      );
       expect((await on.client(0, "admin").call(healthRoutes.ready, {})).status).toBe(200);
       gate.open();
       expect((await a).error).toBeNull();

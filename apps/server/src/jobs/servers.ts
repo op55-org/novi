@@ -154,8 +154,10 @@ export function createMembership(deps: {
   let probing: Promise<void> | null = null;
   /** When a statement on the pool after a heartbeat last succeeded, on the monotonic clock. */
   let workedAt = Number.NEGATIVE_INFINITY;
-  /** Whether the server gave up what it holds because its pool stopped answering. */
-  let gaveUp = false;
+  /** Why the server gave up what it holds, until it joins the others again; null while it has not. */
+  let gaveUp: "paused" | "pool" | null = null;
+  /** When the last heartbeat began: a much longer gap than `heartbeatMs` means the server did not run. */
+  let previousBeat: Moment = NEVER;
 
   /** Renews the row, or writes it when it is gone; returns whether it was gone. */
   async function renew(): Promise<boolean> {
@@ -180,8 +182,18 @@ export function createMembership(deps: {
   async function beat(): Promise<void> {
     // Current from when the statement was sent: the row's new lease began no earlier.
     const sent = momentNow();
+    // How long the server went without running a timer, by either clock: a process or a
+    // machine that was paused, asleep, or starved of the processor.
+    const pausedMs = Math.max(
+      sent.monotonic - previousBeat.monotonic,
+      sent.wall - previousBeat.wall,
+    );
+    previousBeat = sent;
     if (sent.monotonic - workedAt > timing.leaseMs) {
-      await giveUp();
+      await giveUp(
+        pausedMs > timing.leaseMs ? "paused" : "pool",
+        Math.max(pausedMs, sent.monotonic - workedAt),
+      );
       return;
     }
     let rejoined: boolean;
@@ -194,12 +206,16 @@ export function createMembership(deps: {
     if (stopped) return;
     if (rejoined && started) {
       logger.warn(
-        gaveUp
-          ? "This server can use its connections to the application database again; it joined the others again."
-          : "This server's heartbeat had lapsed; it joined the others again.",
+        gaveUp === "paused"
+          ? "This server runs again after a pause, and joined the other servers again."
+          : gaveUp === "pool"
+            ? "This server's connections to the application database answer again; it joined the other servers again."
+            : pausedMs > timing.leaseMs
+              ? `This server did not run for ${seconds(pausedMs)} (its process or machine was paused or starved of the processor), so its row lapsed and the other servers took its places and statements; it joined them again. If this happens often, look for what pauses it: a processor limit, a machine going to sleep, a debugger.`
+              : "This server's heartbeat did not reach the application database for a lease, so its row lapsed and the other servers took its places and statements; it joined them again. If this happens often, check the network and the database's load.",
         { serverId: id },
       );
-      gaveUp = false;
+      gaveUp = null;
       // What it held went with its old row: given up before it counts as current again.
       for (const task of rejoins) {
         try {
@@ -219,13 +235,15 @@ export function createMembership(deps: {
    * heartbeat's own connection, so other servers may take its places and
    * claims at once.
    */
-  async function giveUp(): Promise<void> {
+  async function giveUp(why: "paused" | "pool", forMs: number): Promise<void> {
     lastBeat = NEVER;
-    if (!gaveUp) {
-      gaveUp = true;
+    if (gaveUp === null) {
+      gaveUp = why;
       logger.warn(
-        "This server could not use its connections to the application database for a lease; it gives up the places and statements it holds until it can.",
-        { serverId: id },
+        why === "paused"
+          ? `This server did not run for ${seconds(forMs)} (its process or machine was paused or starved of the processor), longer than its lease: the other servers take its places and statements, and it joins them again. If this happens often, look for what pauses it: a processor limit, a machine going to sleep, a debugger.`
+          : `This server's connections to the application database answered nothing for ${seconds(forMs)}: every one was in use, or the database could not be reached. It gives its places and statements to the other servers until they answer. If this happens often, look for long statements holding its connections (application name "novi" in pg_stat_activity).`,
+        { serverId: id, seconds: Math.round(forMs / 1000) },
       );
     }
     try {
@@ -261,7 +279,7 @@ export function createMembership(deps: {
     })().finally(() => {
       probing = null;
     });
-    if (following !== null || gaveUp) return;
+    if (following !== null || gaveUp !== null) return;
     following = (async () => {
       for (const task of beats) {
         try {
@@ -274,6 +292,9 @@ export function createMembership(deps: {
       following = null;
     });
   }
+
+  /** A duration in whole seconds, for an operator to read. */
+  const seconds = (ms: number) => `${Math.round(ms / 1000)} seconds`;
 
   const tick = () => {
     if (stopped) return;
@@ -309,6 +330,7 @@ export function createMembership(deps: {
       const sent = momentNow();
       await renew();
       lastBeat = sent;
+      previousBeat = sent;
       workedAt = sent.monotonic;
       started = true;
       timer = setTimeout(tick, timing.heartbeatMs);

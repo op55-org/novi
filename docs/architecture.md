@@ -1360,7 +1360,10 @@ the rows of servers that died) runs on the pool, on its own.
   heartbeats for a lease (10 seconds), the heartbeat deletes the server's
   own row instead of renewing it: its places and claims go to the others,
   as a dead server's would, and it is not current. Once its pool is
-  answered again it rejoins. Meanwhile readiness answers not ready (it
+  answered again it rejoins. A server that did not run for a lease (its
+  process or machine paused, asleep, or starved of the processor) gives
+  up the same way when it runs again; its log says which of the two
+  happened, and what to look for. Meanwhile readiness answers not ready (it
   waits 2 seconds for the database), and a request that cannot have a
   connection is answered `unavailable`, "try again", not as a failure of
   the server.

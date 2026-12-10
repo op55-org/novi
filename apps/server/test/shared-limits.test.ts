@@ -406,6 +406,33 @@ describe("a server's heartbeat", () => {
     held?.release();
   });
 
+  it("says it did not run, when its process stood still for longer than its lease", {
+    timeout: 30_000,
+  }, async () => {
+    const timing = { heartbeatMs: 100, leaseMs: 1_000, pollMs: 50, fastPollMs: 50 };
+    cluster = await startCluster({ servers: 1, statementLimit: 2, timing });
+    const on = cluster;
+    const membership = on.servers[0]?.novi.services.membership;
+    await waitFor(() => membership?.current === true);
+    // The process runs nothing for a second and a half, as when it is paused.
+    const until = performance.now() + 1_500;
+    while (performance.now() < until) {
+      // Holding the thread.
+    }
+    await waitFor(() =>
+      (on.servers[0]?.logs.lines ?? []).some((line) =>
+        String(line.msg).startsWith("This server did not run for "),
+      ),
+    );
+    // Its pool answers, so it joins again, and says so.
+    await waitFor(() => membership?.current === true);
+    const said = on.servers[0]?.logs.lines.map((line) => String(line.msg)) ?? [];
+    expect(said).toContain(
+      "This server runs again after a pause, and joined the other servers again.",
+    );
+    expect(said.some((msg) => msg.includes("connections to the application database"))).toBe(false);
+  });
+
   it("counts a server not current once the database's clock says its row lapsed", {
     timeout: 30_000,
   }, async () => {
