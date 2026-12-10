@@ -172,7 +172,7 @@ are under the form's "Advanced options".
 
 ### Encryption
 
-PostgreSQL, MySQL, MariaDB, ClickHouse, and Redshift offer the same choices, and
+PostgreSQL, MySQL, MariaDB, ClickHouse, Redshift, and InfluxDB offer the same choices, and
 a new data source starts at "Encrypted and verified". A data source keeps
 the choice it was saved with.
 
@@ -207,6 +207,7 @@ database says the statement has ended.
 | PostgreSQL, Redshift | The protocol's cancel request, on a short connection of its own. |
 | MySQL, MariaDB | `KILL QUERY`, then the process list until the statement has ended, on one connection kept for stopping, besides "Connections at most". |
 | ClickHouse | `KILL QUERY … SYNC`, on one connection kept for stopping, besides "Connections at most". |
+| InfluxDB | Its request is closed. InfluxDB cannot say that the statement ended, and has no time limit of its own: the question keeps its place until its own time limit has passed. |
 | DuckDB, SQLite | In Novi's own process. |
 
 A stop the database does not confirm within 5 seconds is logged as "A
@@ -576,6 +577,121 @@ a cluster shows:
 - a median refused beside an approximate distinct count, as beside an
   exact one;
 - external tables of the current database only.
+
+### InfluxDB
+
+InfluxDB 3 Core and Enterprise, over their HTTP query API
+(`/api/v3/query_sql`, and `/api/v3/query_influxql` for InfluxQL), on port
+8181 unless the server was started with another. Tested against InfluxDB 3 Core 3.12.3. InfluxDB 1 and 2, and
+InfluxDB Cloud (Serverless, Dedicated, Clustered), which answer SQL over
+Arrow Flight only, are not supported yet.
+
+| Setting | Default | Means |
+| --- | --- | --- |
+| Host | | The server's name or address, as Novi's server reaches it. |
+| Port | 8181 | |
+| Database | | The database Novi reads. Each data source reads one. |
+| Token | | A token that can read the database (below). |
+| Encryption (TLS) | Encrypted and verified | [Encryption](#encryption). InfluxDB serves plain HTTP unless it was started with `--tls-cert` and `--tls-key`; for a server without them, choose "Off (trusted networks only)". |
+| CA certificate (PEM) (advanced) | | [Encryption](#encryption). |
+| Connections at most (advanced) | 5 | How many statements Novi runs on the server at once. |
+
+**A token that can only read.** InfluxDB 3 Enterprise makes tokens
+limited to one database; make one that may only read it (not tried
+against an Enterprise server here):
+
+```sh
+influxdb3 create token --permission "db:sensors:read" --name novi_reader --expiry 1y
+```
+
+InfluxDB 3 Core has only administrator tokens, which may do anything on
+every database. Novi still cannot write with one: its query API plans
+reads only, and refuses inserts, `COPY`, tables made or dropped, and
+settings whatever the token may do. But the token itself is the
+administrator's, so keep a Core data source's token to people who could
+be given the server.
+
+**Tables.** InfluxDB makes a table's columns as data arrives: its tags
+(text, which charts group by), its fields (what is measured, by their
+types), and its `time`. Sync finds new tables and columns. A table's files
+are partitioned by time and sorted by its tags and then time, which Novi
+records as the table's partition and sort keys. A table's row count is
+what InfluxDB has written to files (`system.parquet_files`), which leaves
+out rows still in its write buffer; Novi never counts rows itself. A
+table InfluxDB has deleted but not yet removed is listed by the server
+under its name and the time of deletion (`cpu-20261210T044821`); Novi
+leaves such names out.
+
+**Listing many tables.** Sync reads tables by name a hundred at a time,
+after the last name it read, so a sync that stopped goes on from there:
+each page is three statements (its names, their columns, their files'
+row counts), each about its own names. InfluxDB 3 Core holds at most 2000
+tables; on 3.12.3 those list in 20 pages, about 4 ms a page and under
+0.2 s in all, and a page late in the list costs what the first does.
+
+**Times finer than milliseconds.** `time` holds nanoseconds; Novi's
+results carry instants in milliseconds. A time is shown, grouped, sorted,
+and downloaded as the millisecond it falls in, cut rather than rounded:
+`04:59:59.999999999` is `04:59:59.999`. Filters compare `time` as it is
+stored, as ranges, so the server prunes by them, and are exact: a day
+holds its last nanosecond, and a click on a shown time selects every row
+in that millisecond. To keep the nanoseconds in a hand-written question,
+select them as a number (`CAST(time AS BIGINT)`) or as text.
+
+**Limits and stopping.** InfluxDB has no time limit for a statement:
+Novi stops one by closing its request, which InfluxDB notices and stops
+the work on, but it cannot say that it did. So a stopped question keeps
+its place among the source's queries until its own time limit has passed,
+and the stop is logged as not confirmed (see
+[Stopping queries](#stopping-queries)). A query past the memory InfluxDB
+gives queries (`--exec-mem-pool-size`, 20% of memory by default) fails
+with a message saying so. A request is at most 10 MB
+(`--max-http-request-size`): a question whose filters hold more values
+than that is refused.
+
+**How far back a question reaches on Core.** InfluxDB 3 Core writes a
+table's data in files of ten minutes of its time each and reads at most
+432 files in one query (`--query-file-limit`): about three days of a
+table. A question over more of it (a count over all time, a chart by
+month) is refused with a message saying to filter it to a shorter time
+or raise the limit. Raising it makes such questions work, more slowly;
+InfluxDB 3 Enterprise compacts files and has no such limit.
+
+**InfluxQL.** A question written by hand may be in InfluxQL instead of
+SQL (its `language` is `influxql`). Novi runs `SELECT` and `SHOW`
+statements, one at a time. Variables are value tags (`{{host}}`), sent as
+parameters: text, numbers, true or false, and times, which InfluxQL reads
+as times where they are compared with `time`. Field filters, which Novi
+writes as SQL, are refused in InfluxQL, as is a question built on an
+InfluxQL question: write those in SQL. Every result has the measurement
+each row came from (`iox::measurement`) and its `time`; `tz('…')` shows
+times with that zone's offset, and they are read as the instants they
+are. A tag inside a string or a regular expression (`=~ /…/`) is text.
+
+**Values and zones.** Every value travels apart from the statement, as a
+parameter. A time zone cannot be one in InfluxDB's SQL (`AT TIME ZONE`
+takes only a literal), so a zone's name is written into the statement,
+after it is checked to be one Node knows and to hold nothing but letters,
+digits, `/`, `_`, `+`, and `-`.
+
+**Checking Novi against a server.** The tests start InfluxDB 3 Core from
+`tmp/engines/influxdb3/influxdb3` of the main checkout, or from the path
+in `NOVI_TEST_INFLUXDB`, on a free port from 8191 to 8199, with a data
+directory under `tmp/` that is removed afterwards. To get the binary
+(about 100 MB to download, 300 MB unpacked, with the Python it brings):
+
+```sh
+mkdir -p tmp/engines/influxdb3
+curl -fLO https://dl.influxdata.com/influxdb/releases/influxdb3-core-3.12.3_darwin_arm64.tar.gz
+tar -xzf influxdb3-core-3.12.3_darwin_arm64.tar.gz -C tmp/engines/influxdb3 --strip-components 1
+pnpm --filter @novi/sql test          # the compiler's suites on the server
+pnpm --filter @novi/connectors test   # the driver's conformance suite
+pnpm --filter @novi/server test       # an agent's question in InfluxQL
+```
+
+Without it, those tests are skipped and say so, and so are the
+walkthroughs that use it: adding an InfluxDB source (`admin-influxdb`),
+and writing InfluxQL in the SQL editor on one (`influxdb-sql`).
 
 ### Azure DevOps Boards
 

@@ -38,6 +38,8 @@ export interface CacheKeyParts {
   datasourceId: string;
   settingsVersion: number;
   metadataGeneration: number;
+  /** The language the statement is in (`RunRequest.kind`). */
+  kind: string;
   text: string;
   params: readonly unknown[];
   /** What each value stands for, which decides how the source binds it. */

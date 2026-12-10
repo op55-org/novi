@@ -17,7 +17,7 @@ import {
 } from "../../ui/index.ts";
 import { useDatasources } from "../questions/metadata.ts";
 import { rememberTable } from "../questions/recent.ts";
-import { newQuestionSearch, queryableTables } from "../questions/start.ts";
+import { buildsQuestions, newQuestionSearch, queryableTables } from "../questions/start.ts";
 
 /**
  * Browse data: each data source the person may use, and its tables with
@@ -76,7 +76,7 @@ function Source({ source }: { source: DatasourceSummary }) {
     metadataRoutes.tableList,
     { params: { id: source.id }, query: {} },
     (answer) => queryableTables(answer.tables),
-    { enabled: source.access.canQuery },
+    { enabled: buildsQuestions(source) },
   );
   const listed = tables.items;
   const headingId = `browse-${source.id}`;
@@ -92,6 +92,8 @@ function Source({ source }: { source: DatasourceSummary }) {
             "You can see saved questions on this data but not build new ones. An administrator can change that.",
           )}
         </p>
+      ) : !buildsQuestions(source) ? (
+        <p className="browse__note">{handWrittenOnly(source)}</p>
       ) : tables.isPending ? (
         <Loading label={t("Loading tables")}>
           <SkeletonText lines={3} />
@@ -140,9 +142,22 @@ function Source({ source }: { source: DatasourceSummary }) {
           ))}
         </LinkList>
       )}
-      {source.access.canQuery && listed.length > 0 ? (
+      {buildsQuestions(source) && listed.length > 0 ? (
         <LoadMore hasMore={tables.hasMore} onMore={tables.loadMore} loading={tables.loadingMore} />
       ) : null}
     </section>
   );
+}
+
+/**
+ * Why a source the person may query offers no tables to build on: its
+ * engine takes only questions written by hand, in the languages the server
+ * names, or its engine is not available on this server.
+ */
+function handWrittenOnly(source: DatasourceSummary): string {
+  const names = source.languages?.map((language) => language.displayName) ?? [];
+  if (names.length === 0) return t("Questions cannot be built on this data on this server.");
+  return t("Questions on this data are written by hand, in {languages}.", {
+    languages: new Intl.ListFormat(locale(), { type: "disjunction" }).format(names),
+  });
 }

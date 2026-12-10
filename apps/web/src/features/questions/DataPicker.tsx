@@ -10,7 +10,7 @@ import { DataList, type DataSourceTables, dataOptionId } from "./DataList.tsx";
 import { tablesQuery, useDatasources } from "./metadata.ts";
 import { recentTables, rememberTable } from "./recent.ts";
 import type { Choice } from "./sentence/ChoiceList.tsx";
-import { newQuestionSearch, queryableTables } from "./start.ts";
+import { buildsQuestions, newQuestionSearch, queryableTables } from "./start.ts";
 
 /**
  * "New question" asks one thing: what data? Every data source's tables the
@@ -24,7 +24,7 @@ export function DataPicker({ forDashboard }: { forDashboard?: string | undefined
   const me = useMe();
   const datasources = useDatasources();
   const usable = useMemo(
-    () => (datasources.data?.datasources ?? []).filter((source) => source.access.canQuery),
+    () => (datasources.data?.datasources ?? []).filter(buildsQuestions),
     [datasources.data],
   );
   const tables = useQueries({ queries: usable.map((source) => tablesQuery(source.id)) });

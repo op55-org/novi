@@ -14,6 +14,10 @@ import type { Engine } from "./engines.ts";
  *
  * MariaDB's and MySQL's plans name the tables read and nothing of where an
  * expression is computed, so `states` and `perRow` are undefined there.
+ * InfluxDB's is not read: the test engine types a statement's columns by
+ * `DESCRIBE`, which DataFusion refuses around an `EXPLAIN` ("Explain must
+ * be root of the plan"), and InfluxDB reads a table as a union of batches
+ * in memory and files, as much of each as it has written.
  */
 export interface PlanShape {
   scans: number;
@@ -27,8 +31,8 @@ interface Request {
   kinds?: readonly ParamKind[];
 }
 
-/** The shape of `request`'s plan on `engine`. */
-export async function planShape(engine: Engine, request: Request): Promise<PlanShape> {
+/** The shape of `request`'s plan on `engine`; undefined where it is not read. */
+export async function planShape(engine: Engine, request: Request): Promise<PlanShape | undefined> {
   const explain = (prefix: string) =>
     engine.raw(`${prefix} ${request.text}`, request.params, request.kinds);
   switch (engine.id) {
@@ -44,6 +48,8 @@ export async function planShape(engine: Engine, request: Request): Promise<PlanS
     case "mariadb":
     case "mysql":
       return mysqlShape(await explain("EXPLAIN FORMAT=JSON"));
+    case "influxdb":
+      return undefined;
   }
 }
 

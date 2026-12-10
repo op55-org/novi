@@ -1,7 +1,5 @@
 import { randomUUID } from "node:crypto";
-import http from "node:http";
-import https from "node:https";
-import type { Socket } from "node:net";
+import type http from "node:http";
 import type { Readable } from "node:stream";
 import { type ClickHouseClient, ClickHouseLogLevel, createClient } from "@clickhouse/client";
 import {
@@ -30,6 +28,8 @@ import {
   tlsMessage,
   unavailable,
 } from "../../errors.ts";
+import { checkedAgent } from "../../http-agent.ts";
+import { Lines, TOO_LONG } from "../../lines.ts";
 import {
   type BatchSource,
   BatchStream,
@@ -1155,52 +1155,10 @@ function makeClient(settings: Settings, agent: http.Agent): ClickHouseClient {
 
 /** The connections to the server, at most `size` at once, each host checked as it connects. */
 function makeAgent(settings: Settings, context: ConnectContext, size: number): http.Agent {
-  const lookup = (
-    hostname: string,
-    options: { all?: boolean },
-    callback: (...args: unknown[]) => void,
-  ) => {
-    context.resolveHost(hostname, settings.port).then(
-      ({ address, family }) => {
-        if (options.all) callback(null, [{ address, family }]);
-        else callback(null, address, family);
-      },
-      (error: unknown) => callback(error),
-    );
-  };
-  const common = {
-    keepAlive: true,
-    maxSockets: size,
-    maxFreeSockets: size,
-    lookup,
-  };
-  const agent =
-    settings.tls === "disable"
-      ? new http.Agent(common as http.AgentOptions)
-      : new https.Agent({
-          ...(common as https.AgentOptions),
-          rejectUnauthorized: settings.tls === "verify",
-          ...(settings.tls === "verify" && settings.ca !== undefined ? { ca: settings.ca } : {}),
-        });
-  // Whether each pooled connection is idle. Its listener is added once; each
-  // statement only starts and stops the idle timer.
-  const idle = new WeakMap<Socket, boolean>();
-  agent.on("free", (socket: Socket) => {
-    if (!idle.has(socket)) {
-      socket.on("timeout", () => {
-        if (idle.get(socket) === true) socket.destroy();
-      });
-    }
-    idle.set(socket, true);
-    socket.setTimeout(IDLE_SOCKET_MS);
-  });
-  const reuse = agent.reuseSocket.bind(agent);
-  agent.reuseSocket = (socket, request) => {
-    idle.set(socket as Socket, false);
-    (socket as Socket).setTimeout(0);
-    reuse(socket, request);
-  };
-  return agent;
+  return checkedAgent(
+    { port: settings.port, tls: settings.tls, ca: settings.ca, size, idleMs: IDLE_SOCKET_MS },
+    context,
+  );
 }
 
 /**
@@ -1218,9 +1176,6 @@ interface Message {
   progress?: { read_rows: string; read_bytes: string };
 }
 
-/** What `LineReader` gives for a line longer than it was allowed to take in. */
-const TOO_LONG = Symbol("too long");
-
 /**
  * The response's lines, as messages. An error is read from the protocol's
  * own framing, never from what a row holds: the format's top-level
@@ -1228,30 +1183,16 @@ const TOO_LONG = Symbol("too long");
  * newer servers write between `__exception__` lines carrying the response's
  * tag (`EXCEPTION_TAG`). Either fails the read, so a result cut short by an
  * error never looks complete. A line that is neither JSON nor that block is
- * a response Novi cannot read, and fails the read too.
- *
- * Each read takes in at most `limit` bytes of a line: a longer one is not
- * built (its pieces are dropped as they arrive past the limit) and the
- * reader stops there. Each piece of the response is scanned once, so a line
- * that arrives in many pieces costs time in proportion to its length.
+ * a response Novi cannot read, and fails the read too. Each read takes in
+ * at most `limit` bytes of a line (`Lines`).
  */
 class LineReader {
-  readonly #stream: Readable;
-  readonly #iterator: AsyncIterator<Buffer>;
-  readonly #decoder = new TextDecoder();
+  readonly #lines: Lines;
   /** The response's exception tag; null where the server sends none. */
   readonly #tag: string | null;
-  /** The pieces of the line being read, and how many bytes they hold. */
-  #pieces: Buffer[] = [];
-  #held = 0;
-  /** The piece being scanned, and where its unread part starts. */
-  #piece: Buffer | null = null;
-  #offset = 0;
-  #done = false;
 
   constructor(stream: Readable, tag: string | null) {
-    this.#stream = stream;
-    this.#iterator = stream[Symbol.asyncIterator]() as AsyncIterator<Buffer>;
+    this.#lines = new Lines(stream);
     this.#tag = tag;
   }
 
@@ -1261,60 +1202,12 @@ class LineReader {
    */
   async next(limit: number): Promise<Message | null | typeof TOO_LONG> {
     for (;;) {
-      const line = await this.#line(limit);
+      const line = await this.#lines.line(limit);
       if (line === null || line === TOO_LONG) return line;
       if (line === "") continue;
       if (line.startsWith("{")) return parse(line);
       throw await this.#failure(line, limit);
     }
-  }
-
-  /** The next line without its newline; null once the response has ended. */
-  async #line(limit: number): Promise<string | null | typeof TOO_LONG> {
-    for (;;) {
-      const piece = this.#piece;
-      if (piece !== null) {
-        const newline = piece.indexOf(NEWLINE, this.#offset);
-        const end = newline < 0 ? piece.length : newline;
-        const part = piece.subarray(this.#offset, end);
-        if (this.#held + part.length > limit) return this.#stop();
-        if (newline < 0) {
-          this.#piece = null;
-          if (part.length > 0) {
-            this.#pieces.push(part);
-            this.#held += part.length;
-          }
-        } else {
-          this.#offset = newline + 1;
-          return this.#take(part);
-        }
-      }
-      if (this.#done) return this.#held === 0 ? null : this.#take(Buffer.alloc(0));
-      const { done, value } = await this.#iterator.next();
-      if (done) this.#done = true;
-      else {
-        this.#piece = value;
-        this.#offset = 0;
-      }
-    }
-  }
-
-  /** The line made of the pieces held and `last`, which ends it. */
-  #take(last: Buffer): string {
-    const bytes = this.#pieces.length === 0 ? last : Buffer.concat([...this.#pieces, last]);
-    this.#pieces = [];
-    this.#held = 0;
-    return this.#decoder.decode(bytes);
-  }
-
-  /** Stops reading: what is held is dropped, and the response is not read further. */
-  #stop(): typeof TOO_LONG {
-    this.#pieces = [];
-    this.#held = 0;
-    this.#piece = null;
-    this.#done = true;
-    this.destroy();
-    return TOO_LONG;
   }
 
   /**
@@ -1326,7 +1219,7 @@ class LineReader {
   async #failure(line: string, limit: number): Promise<Error> {
     const tag = this.#tag;
     const next = async () => {
-      const read = await this.#line(limit);
+      const read = await this.#lines.line(limit);
       return read === TOO_LONG ? null : read;
     };
     if (tag !== null && (line === "\r" || line === "__exception__\r")) {
@@ -1345,11 +1238,9 @@ class LineReader {
   }
 
   destroy(): void {
-    this.#stream.destroy();
+    this.#lines.destroy();
   }
 }
-
-const NEWLINE = 0x0a;
 
 /** The most lines of an error message the driver reads. */
 const MAX_ERROR_LINES = 1000;

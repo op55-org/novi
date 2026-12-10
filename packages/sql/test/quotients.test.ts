@@ -15,8 +15,11 @@ import { DATASOURCE, type EngineId, SCHEMAS } from "./fixtures.ts";
  * 3002399751580331, is a double itself.
  */
 
-/** A decimal and a whole-number column type of each engine. */
-const TYPES: Record<EngineId, { decimal: string; whole: string }> = {
+/**
+ * A decimal and a whole-number column type of each engine. InfluxDB stores
+ * no decimals: its quotients are of whole numbers only.
+ */
+const TYPES: Record<EngineId, { decimal: string | null; whole: string }> = {
   sqlite: { decimal: "DECIMAL(19,0)", whole: "INTEGER" },
   duckdb: { decimal: "DECIMAL(19,0)", whole: "BIGINT" },
   postgres: { decimal: "numeric(19,0)", whole: "bigint" },
@@ -24,6 +27,7 @@ const TYPES: Record<EngineId, { decimal: string; whole: string }> = {
   clickhouse: { decimal: "Decimal(19, 0)", whole: "Int64" },
   mariadb: { decimal: "decimal(19,0)", whole: "bigint" },
   mysql: { decimal: "decimal(19,0)", whole: "bigint" },
+  influxdb: { decimal: null, whole: "Int64" },
 };
 
 const DIVIDENDS = [
@@ -32,6 +36,10 @@ const DIVIDENDS = [
   999999999999999999n,
 ];
 const DIVISORS = [3n, 7n, 9007199254740993n];
+
+/** An identifier's column type: ClickHouse's 32 bits, InfluxDB's 64. */
+const idType = (engine: EngineId): string =>
+  engine === "clickhouse" ? "Int32" : engine === "influxdb" ? "Int64" : "integer";
 
 let engines: Engine[] = [];
 beforeAll(async () => {
@@ -46,9 +54,9 @@ beforeAll(async () => {
     await engine.create(
       "quotients",
       [
-        ["id", engine.id === "clickhouse" ? "Int32" : "integer"],
-        ["dx", decimal],
-        ["dy", decimal],
+        ["id", idType(engine.id)],
+        ["dx", decimal ?? whole],
+        ["dy", decimal ?? whole],
         ["wx", whole],
         ["wy", whole],
       ],
@@ -80,9 +88,9 @@ function relation(engine: EngineId): RelationInfo {
     name: "quotients",
     displayName: "Quotients",
     columns: [
-      column("id", "integer", engine === "clickhouse" ? "Int32" : "integer"),
-      column("dx", "decimal", decimal),
-      column("dy", "decimal", decimal),
+      column("id", "integer", idType(engine)),
+      column("dx", decimal === null ? "integer" : "decimal", decimal ?? whole),
+      column("dy", decimal === null ? "integer" : "decimal", decimal ?? whole),
       column("wx", "integer", whole),
       column("wy", "integer", whole),
     ],
@@ -97,6 +105,7 @@ describe("a quotient of numbers past 15 digits", () => {
         ["dx", "dy"],
         ["wx", "wy"],
       ] as const) {
+        if (x === "dx" && TYPES[engine.id].decimal === null) continue;
         const query: StructuredQuery = {
           type: "structured",
           version: 1,

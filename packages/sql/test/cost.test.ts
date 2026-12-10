@@ -16,7 +16,7 @@ import {
   tryCompile,
 } from "../src/index.ts";
 import { type Engine, openEngines } from "./engines.ts";
-import { DATASOURCE, type EngineId, SCHEMAS } from "./fixtures.ts";
+import { DATASOURCE, type EngineId, nativeTable, SCHEMAS } from "./fixtures.ts";
 import { type PlanShape, planShape } from "./plans.ts";
 
 /**
@@ -157,6 +157,15 @@ const TYPES: Record<EngineId, Types> = {
     text: "varchar(20)",
     local: "datetime(3)",
   },
+  // InfluxDB's tables hold times only in `time`: days, instants, and readings are text.
+  influxdb: {
+    int: "Int64",
+    double: "Float64",
+    date: "Utf8",
+    instant: "Utf8",
+    text: "Utf8",
+    local: "Utf8",
+  },
 };
 
 const mysqlFamily = (engine: EngineId) => engine === "mariadb" || engine === "mysql";
@@ -172,9 +181,36 @@ const LOCAL_STORAGE: Partial<Record<EngineId, ColumnInfo["temporalStorage"]>> = 
 
 /** A table name as each engine quotes it. */
 function table(engine: EngineId, name: string): string {
+  // As the open engine names it (InfluxDB's tables carry a prefix of the test process's own).
+  const open = opened.get(engine);
+  if (open !== undefined) return nativeTable(open, name);
   const quote = (part: string) => (mysqlFamily(engine) ? `\`${part}\`` : `"${part}"`);
   const schema = SCHEMAS[engine];
   return schema === null ? quote(name) : `${quote(schema)}.${quote(name)}`;
+}
+
+/** The engines opened, by id. */
+const opened = new Map<EngineId, Engine>();
+
+/** The first instant of `facts`, in epoch seconds. */
+const START = 1_577_836_800;
+
+/** The rows of `load`, as values, for an engine whose SQL cannot insert (`Engine.append`). */
+function loadRows(): SqlParam[][] {
+  const day = (n: number) =>
+    new Date(Date.UTC(2020, 0, 1) + (n % 1000) * 86_400_000).toISOString().slice(0, 10);
+  return Array.from({ length: ROWS }, (_, n): SqlParam[] => {
+    const at = new Date((START + n * 97) * 1000).toISOString();
+    return [
+      n,
+      (((n % 100000) * 7919) % 100000) / 100 + 0.5,
+      (n % 100) + 1,
+      day(n),
+      at,
+      `k${n % 50}`,
+      `${at.slice(0, 10)} ${at.slice(11, 19)}`,
+    ];
+  });
 }
 
 /**
@@ -185,7 +221,7 @@ function table(engine: EngineId, name: string): string {
  */
 function load(engine: EngineId): string {
   const target = table(engine, "facts");
-  const start = 1_577_836_800;
+  const start = START;
   const columns = (n: string, cast: (sql: string) => string) =>
     `${n}, ${cast(`(((${n} % 100000) * 7919) % 100000)`)} / 100 + 0.5, ${n} % 100 + 1`;
   switch (engine) {
@@ -276,15 +312,12 @@ const x = col("x");
 const i = col("i");
 const sum = (expr: Expr) => call("sum", [expr]);
 /** `facts`, or another table, as the engine names it. */
-const named = (engine: EngineId, name: string): Sql => {
-  const schema = SCHEMAS[engine];
-  return schema === null ? ident(name) : sql`${ident(schema)}.${ident(name)}`;
-};
+const named = (engine: EngineId, name: string): Sql => raw(table(engine, name));
 const [X, I, D, T] = ["x", "i", "d", "t"].map(ident) as [Sql, Sql, Sql, Sql];
 const plainFrom = (engine: EngineId, select: Sql, rest: Sql = raw("")) =>
   sql`SELECT ${select} FROM ${named(engine, "facts")}${rest}`;
 const asDouble = (engine: EngineId, value: Sql) =>
-  sql`CAST(${value} AS ${raw(engine === "clickhouse" ? "Float64" : mysqlFamily(engine) ? "DOUBLE" : TYPES[engine].double)})`;
+  sql`CAST(${value} AS ${raw(engine === "clickhouse" ? "Float64" : mysqlFamily(engine) || engine === "influxdb" ? "DOUBLE" : TYPES[engine].double)})`;
 const one = () => param(1, "integer");
 /** A join of `keys` on `on`; its schema is each engine's (`compiled`). */
 const join = (on: Expr): Stage["joins"] => [
@@ -297,10 +330,11 @@ const joined = (engine: EngineId, select: Sql, on: Sql) =>
  * What a wall-clock time moved in a named zone is held to, against the
  * same moves of the stored reading with no zone: one move, and five (a day
  * and an hour in turn). Each aim is what the engine reached, a little
- * over; 3 is reached on ClickHouse. Where a zone's conversions are the
- * engine's own (DuckDB's ICU, PostgreSQL's), each costs several plain
- * moves, and R2 takes two to show the stored reading as its instant does
- * and two to show the moved one; SQLite calls two functions Novi gives it;
+ * over; 3 is reached on ClickHouse, nearly on InfluxDB. Where a zone's
+ * conversions are the engine's own (DuckDB's ICU, PostgreSQL's), each
+ * costs several plain moves, and R2 takes two to show the stored reading
+ * as its instant does and two to show the moved one; SQLite calls two
+ * functions Novi gives it;
  * MariaDB and MySQL convert from UTC alone, checking the offsets either
  * side of each reading, and compute each copy of a repeated part.
  * `docs/architecture.md`, "What the rules cost", has the numbers.
@@ -315,14 +349,23 @@ const MOVES: Record<number, Pick<Question, "aim" | "text" | "refusedOn" | "pairs
       clickhouse: 3,
       mariadb: 45,
       mysql: 45,
+      influxdb: 4,
     },
-    text: { mariadb: 130, mysql: 150, redshift: 50 },
+    text: { mariadb: 130, mysql: 150, redshift: 50, influxdb: 45 },
     pairs: MOVE_PAIRS,
     untimed: { redshift: "a run takes 45 s on the stand-in, whose planner copies each part" },
   },
   5: {
-    aim: { sqlite: 11, duckdb: 70, postgres: 70, clickhouse: 7, mariadb: 110, mysql: 110 },
-    text: { postgres: 35, mariadb: 300, mysql: 350 },
+    aim: {
+      sqlite: 11,
+      duckdb: 70,
+      postgres: 70,
+      clickhouse: 7,
+      mariadb: 110,
+      mysql: 110,
+      influxdb: 9,
+    },
+    text: { postgres: 35, mariadb: 300, mysql: 350, influxdb: 120 },
     refusedOn: { redshift: /too deeply for Amazon Redshift/ },
     pairs: MOVE_PAIRS,
   },
@@ -465,6 +508,12 @@ function plainMoved(engine: EngineId, days: number, hours: number, column = "at"
         engine,
         sql`MAX(${at} + ${raw(`INTERVAL ${days} DAY + INTERVAL ${hours} HOUR`)})`,
       );
+    case "influxdb":
+      // Its times are text.
+      return plainFrom(
+        engine,
+        sql`MAX(CAST(${at} AS TIMESTAMP) + ${raw(`INTERVAL '${days} days ${hours} hours'`)})`,
+      );
     default:
       return plainFrom(engine, sql`MAX(${at} + ${raw(`INTERVAL '${days} days ${hours} hours'`)})`);
   }
@@ -518,6 +567,7 @@ function movesOf(column: "at" | "lt", steps: number): Question {
 let engines: Engine[] = [];
 beforeAll(async () => {
   engines = await openEngines();
+  for (const engine of engines) opened.set(engine.id, engine);
   for (const engine of engines.filter(chosen)) {
     const types = TYPES[engine.id];
     await engine.create(
@@ -533,9 +583,11 @@ beforeAll(async () => {
       ],
       [],
     );
-    await engine.raw(load(engine.id), []);
-    // ClickHouse's tables are ordered by their first column, and take no index.
-    if (engine.id !== "clickhouse") {
+    if (engine.append !== undefined) await engine.append("facts", loadRows());
+    else await engine.raw(load(engine.id), []);
+    // ClickHouse's tables are ordered by their first column, and take no index;
+    // InfluxDB's are sorted by time.
+    if (engine.id !== "clickhouse" && engine.id !== "influxdb") {
       await engine.raw(`CREATE INDEX facts_d ON ${table(engine.id, "facts")} (d)`, []);
     }
     await engine.create(
@@ -550,7 +602,10 @@ beforeAll(async () => {
 }, 600_000);
 afterAll(async () => {
   for (const engine of engines) {
-    if (chosen(engine)) await engine.raw(`DROP TABLE ${table(engine.id, "facts")}`, []);
+    // An engine whose SQL cannot write drops its tables as it closes.
+    if (chosen(engine) && engine.append === undefined) {
+      await engine.raw(`DROP TABLE ${table(engine.id, "facts")}`, []);
+    }
     await engine.close();
   }
 });
@@ -746,20 +801,22 @@ describe("what the rules about values ordinary tables do not hold cost", () => {
             refused: refusal === undefined ? result.refused : refusal.test(result.refused ?? ""),
           })
           .toEqual({ ...name, refused: refusal === undefined ? undefined : true });
-        if (shape === undefined) continue;
-        expect
-          .soft({
-            ...name,
-            scans: shape.scans,
-            states: shape.states ?? question.states,
-            perRow: shape.perRow ?? [],
-          })
-          .toEqual({
-            ...name,
-            scans: question.tables ?? 1,
-            states: question.statesOn?.[engine.id] ?? question.states,
-            perRow: [],
-          });
+        if (result.refused !== undefined) continue;
+        if (shape !== undefined) {
+          expect
+            .soft({
+              ...name,
+              scans: shape.scans,
+              states: shape.states ?? question.states,
+              perRow: shape.perRow ?? [],
+            })
+            .toEqual({
+              ...name,
+              scans: question.tables ?? 1,
+              states: question.statesOn?.[engine.id] ?? question.states,
+              perRow: [],
+            });
+        }
         expect
           .soft({
             ...name,

@@ -15,8 +15,12 @@ import { DATASOURCE, type EngineId, SCHEMAS } from "./fixtures.ts";
  * the column's own type, so it is one parameter whatever its length.
  */
 
-/** A whole-number, a decimal, and a double column type of each engine. */
-const TYPES: Record<EngineId, { whole: string; decimal: string; double: string }> = {
+/**
+ * A whole-number, a decimal, and a double column type of each engine.
+ * InfluxDB stores no decimals: its `d` is a double, and the decimal cases
+ * are not asked of it.
+ */
+const TYPES: Record<EngineId, { whole: string; decimal: string | null; double: string }> = {
   sqlite: { whole: "INTEGER", decimal: "DECIMAL(19,4)", double: "REAL" },
   duckdb: { whole: "BIGINT", decimal: "DECIMAL(19,4)", double: "DOUBLE" },
   postgres: { whole: "bigint", decimal: "numeric(19,4)", double: "double precision" },
@@ -24,6 +28,7 @@ const TYPES: Record<EngineId, { whole: string; decimal: string; double: string }
   clickhouse: { whole: "Int64", decimal: "Decimal(19, 4)", double: "Float64" },
   mariadb: { whole: "bigint", decimal: "decimal(19,4)", double: "double" },
   mysql: { whole: "bigint", decimal: "decimal(19,4)", double: "double" },
+  influxdb: { whole: "Int64", decimal: null, double: "Float64" },
 };
 
 /** Rows: id, a whole number, a decimal, a double. */
@@ -35,6 +40,10 @@ const ROWS: SqlParam[][] = [
   [5, null, null, null],
 ];
 
+/** An identifier's column type: ClickHouse's 32 bits, InfluxDB's 64. */
+const idType = (engine: EngineId): string =>
+  engine === "clickhouse" ? "Int32" : engine === "influxdb" ? "Int64" : "integer";
+
 let engines: Engine[] = [];
 beforeAll(async () => {
   engines = await openEngines();
@@ -43,12 +52,14 @@ beforeAll(async () => {
     await engine.create(
       "choices",
       [
-        ["id", engine.id === "clickhouse" ? "Int32" : "integer"],
+        ["id", idType(engine.id)],
         ["w", whole],
-        ["d", decimal],
+        ["d", decimal ?? double],
         ["f", double],
       ],
-      ROWS,
+      ROWS.map((row): SqlParam[] =>
+        decimal === null ? [row[0], row[1], row[3], row[3]].map((value) => value ?? null) : row,
+      ),
     );
   }
 }, 300_000);
@@ -82,9 +93,9 @@ function relation(engine: EngineId): RelationInfo {
     name: "choices",
     displayName: "choices",
     columns: [
-      column("id", "integer", engine === "clickhouse" ? "Int32" : "integer"),
+      column("id", "integer", idType(engine)),
       column("w", "integer", whole),
-      column("d", "decimal", decimal),
+      decimal === null ? column("d", "float", double) : column("d", "decimal", decimal),
       column("f", "float", double),
     ],
   };
@@ -199,6 +210,7 @@ describe("a list of choices", () => {
   for (const { name, filter, ids, sqliteCannotHold } of CASES) {
     it(`${name}, on every engine`, async () => {
       for (const engine of engines) {
+        if (name.startsWith("decimals") && TYPES[engine.id].decimal === null) continue;
         const query = filtered(engine, "choices", filter);
         if (engine.id === "sqlite" && sqliteCannotHold) {
           await expect(kept(engine, [relation(engine.id)], query)).rejects.toThrow(

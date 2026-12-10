@@ -10,7 +10,7 @@ import type {
   TableSource,
   TemplateTag,
 } from "@novi/core";
-import { isTemporal } from "@novi/core";
+import { isTemporal, NoviError } from "@novi/core";
 import {
   hasErrors,
   type ResolvedExpr,
@@ -22,6 +22,7 @@ import {
   type ScopeColumn,
 } from "@novi/query";
 import type { Compiled, Dialect, TimeRep } from "../dialect.ts";
+import { SQL_LANGUAGE } from "../native/language.ts";
 import { nativeFragment } from "../native/render.ts";
 import { chunkSize, empty, ident, isEmpty, join, raw, type Sql, sql, word } from "../sql.ts";
 import { bounded, type ColumnReader, ExprCompiler, Statement } from "./expr.ts";
@@ -449,6 +450,14 @@ export class QueryCompiler {
         return found;
       });
       return { sql: sql`(${compiled.sql}) AS ${raw(alias)}`, alias, columns: mapped };
+    }
+    // Only SQL is embedded in SQL; a question without a language is in the
+    // engine's SQL, which an engine with a dialect lists first.
+    if ((nested.query.language ?? SQL_LANGUAGE) !== SQL_LANGUAGE) {
+      throw new NoviError(
+        "unsupported",
+        "A question can be built only on questions written in SQL. Write this one in SQL, or build it from the tables themselves.",
+      );
     }
     // A native question's own column names are renamed by position, so the
     // statement never refers to a name its author wrote.
@@ -955,6 +964,8 @@ export class QueryCompiler {
     const order: OrderKey[] = [];
     // The select is written once the order has made what it sorts by missing where not finite.
     const select: Sql[] = [];
+    /** The aliases of the select's columns besides its outputs, in order. */
+    const extras: string[] = [];
     if (how.keepOrder) {
       keys.forEach((key, index) => {
         if (key.output !== undefined) {
@@ -962,6 +973,7 @@ export class QueryCompiler {
         } else if (!stage.grouped || key.derived) {
           const alias = `s${index}`;
           select.push(sql`${key.value} AS ${raw(alias)}`);
+          extras.push(alias);
           order.push({ alias, direction: key.direction });
         }
       });
@@ -976,6 +988,11 @@ export class QueryCompiler {
       });
       clauses[0] = sql`SELECT ${join([...outputs, ...select], ", ")}`;
     };
+    /**
+     * Where sort keys that are not outputs are read in a select around this
+     * one (`Dialect.orderByInputs`): its alias, and its `ORDER BY`.
+     */
+    let around: { alias: string; orderBy: Sql } | undefined;
     const filters = remaining
       .filter((filter) => !layered || filter.level === deepest)
       .map((filter) => compiler.compile(filter.expr, "condition").sql);
@@ -1014,19 +1031,54 @@ export class QueryCompiler {
           }
         });
       }
-      const sorted = complete.map((key) => dialect.orderKey(key.value, key.direction));
-      if (sorted.length > 0) clauses.push(sql`ORDER BY ${join(sorted, ", ")}`);
+      if (
+        dialect.orderByInputs === "subquery" &&
+        complete.some((key) => key.output === undefined)
+      ) {
+        // Sort keys that are not outputs become extra columns of this select,
+        // which a select around it reads, sorts by, and leaves out.
+        const alias = this.statement.alias();
+        const sorted = complete.map((key, index) => {
+          let name = key.output === undefined ? undefined : outputAliases[key.output];
+          if (name === undefined) {
+            name = `o${index}`;
+            select.push(sql`${key.value} AS ${raw(name)}`);
+          }
+          return dialect.orderKey(sql`${raw(alias)}.${raw(name)}`, key.direction);
+        });
+        around = { alias, orderBy: sql`ORDER BY ${join(sorted, ", ")}` };
+      } else {
+        const sorted = complete.map((key) => dialect.orderKey(key.value, key.direction));
+        if (sorted.length > 0) clauses.push(sql`ORDER BY ${join(sorted, ", ")}`);
+      }
     }
-    if (limit !== undefined) {
-      if (!Number.isSafeInteger(limit) || limit < 0)
-        throw new Error(`A row limit must be a whole number, not ${limit}.`);
-      clauses.push(dialect.limit(limit));
+    if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 0)) {
+      throw new Error(`A row limit must be a whole number, not ${limit}.`);
     }
+    const limitClause = limit === undefined ? empty : dialect.limit(limit);
     writeSelect();
-    const written = join(
-      clauses.filter((clause) => !isEmpty(clause)),
+    const inner = join(
+      [...clauses, ...(around === undefined ? [limitClause] : [])].filter(
+        (clause) => !isEmpty(clause),
+      ),
       "\n",
     );
+    let written = inner;
+    if (around !== undefined) {
+      const { alias } = around;
+      const columns = [...outputAliases, ...extras].map(
+        (name) => sql`${raw(alias)}.${raw(name)} AS ${raw(name)}`,
+      );
+      written = join(
+        [
+          sql`SELECT ${join(columns, ", ")}`,
+          sql`FROM (${inner}) AS ${raw(alias)}`,
+          around.orderBy,
+          limitClause,
+        ].filter((clause) => !isEmpty(clause)),
+        "\n",
+      );
+    }
     if (dialect.mergesSubqueries === true && this.mergedSize(written) > MAX_MERGED_SIZE) {
       this.statement.report(
         `stages[${stage.index}]`,

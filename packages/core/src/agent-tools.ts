@@ -216,6 +216,24 @@ export const readDashboardOutput = z.strictObject({
 // list_data_sources, list_tables, describe_table
 // ---------------------------------------------------------------------------
 
+/**
+ * What a data source's engine takes, as the tools that describe one say
+ * it: whether questions can be built on it, and the languages queries may
+ * be written in by hand, by the engine's own names.
+ */
+const engineTakesOutput = {
+  structured: z
+    .boolean()
+    .describe(
+      "Whether questions can be built on it without writing a query: query documents of type `structured`.",
+    ),
+  languages: z
+    .array(z.strictObject({ id: z.string(), name: z.string() }))
+    .describe(
+      "The languages a query written by hand (type `native`) may be in, by the engine's own names. A query names one by its `id` as `language`; one without is in the first.",
+    ),
+};
+
 export const listDataSourcesInput = z.strictObject({
   cursor: cursorInput,
   limit: z.number().int().min(1).max(50).optional().describe("At most this many; 20 by default."),
@@ -232,7 +250,10 @@ export const listDataSourcesOutput = z.strictObject({
           engine: z.string(),
           /** `view`: saved questions' answers; `query`: new queries too. */
           access: z.enum(["view", "query"]),
-          sql: z.boolean().describe("Whether queries written in SQL may be sent to it."),
+          sql: z
+            .boolean()
+            .describe("Whether queries written by hand, in one of `languages`, may be sent to it."),
+          ...engineTakesOutput,
         }),
       ),
     })
@@ -308,8 +329,8 @@ export const describeTableOutput = z.strictObject({
     .describe(DATA_FIELD),
   engine: z.strictObject({
     name: z.string(),
-    structured: z.boolean().describe("Whether it runs query documents built without SQL."),
-    sql: z.boolean().describe("Whether it runs queries written in SQL."),
+    ...engineTakesOutput,
+    sql: z.boolean().describe("Whether it runs queries written by hand, in one of `languages`."),
     functions: z.array(z.string()).describe("The functions query documents may call on it."),
   }),
   note: toolNoteSchema,
@@ -339,7 +360,7 @@ export const runQueryInput = z
     questionId: idSchema.optional().describe("Or a saved question to run as it is saved."),
     parameters: parameterValuesSchema
       .optional()
-      .describe("Values of a SQL query's variables, by name."),
+      .describe("Values of the variables of a query written by hand, by name."),
     limit: z
       .number()
       .int()

@@ -16,7 +16,7 @@ export const draftQuestion = defineTool({
   name: "draft_question",
   title: "Draft a question",
   description:
-    "Saves a draft of a question (a name, a query document as check_query takes it, built or in SQL, and optionally how it is drawn), new or replacing a saved one at the revision read, after checking it as saving it would. Nothing is saved for anyone to see: answer the person with the draft's link, which opens it in Novi as unsaved changes for them to look over and save. It expires in a week.",
+    "Saves a draft of a question (a name, a query document as check_query takes it, built or written by hand in one of its data source's languages, and optionally how it is drawn), new or replacing a saved one at the revision read, after checking it as saving it would. Nothing is saved for anyone to see: answer the person with the draft's link, which opens it in Novi as unsaved changes for them to look over and save. It expires in a week.",
   scope: "drafts:write",
   discloses: "metadata",
   effects: { readOnly: false, idempotent: false },
@@ -60,7 +60,7 @@ export const draftQuestion = defineTool({
       if (question.query.type === "native") {
         throw refuse(
           "unsupported",
-          "That question is written in SQL, which a draft cannot replace yet. Draft a new question instead.",
+          "That question is written by hand, which a draft cannot replace yet. Draft a new question instead.",
         );
       }
       if (question.dashboardId !== null) {

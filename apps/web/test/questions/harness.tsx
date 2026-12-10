@@ -669,8 +669,19 @@ export class FakeQuestionApi {
    * one in SQL.
    */
   private mayBuildOn(question: Question): boolean {
+    // As the server: nothing on a source whose engine builds no questions, and no question
+    // written in a language other than its SQL (one without a language is in the first).
+    if (this.datasource.capabilities?.structured !== true) return false;
     if (question.query.type === "native") {
-      return this.datasource.access.canQuery && this.datasource.access.canWriteNative;
+      const named = question.query.language;
+      const languages = this.datasource.languages ?? [];
+      const language =
+        named === undefined ? languages[0] : languages.find((each) => each.id === named);
+      return (
+        language?.sql === true &&
+        this.datasource.access.canQuery &&
+        this.datasource.access.canWriteNative
+      );
     }
     const known = questionMetadata(
       this.datasource,

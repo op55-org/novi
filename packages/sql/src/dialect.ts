@@ -360,6 +360,16 @@ export interface TimeDialect {
    */
   instantAs?: ((databaseType: string) => "instant" | "local") | undefined;
   /**
+   * Whether a column of `databaseType` stored as instants holds them finer
+   * than milliseconds (InfluxDB's nanoseconds), which Novi carries cut to
+   * the millisecond. A comparison of such a column as stored with an
+   * instant then compares the millisecond the instant names, the time a
+   * person was shown: `= t` is the range from `t` to the next millisecond,
+   * so a click on a shown time selects the rows it stands for. False where
+   * absent.
+   */
+  finerThanMilliseconds?: ((databaseType: string) => boolean) | undefined;
+  /**
    * Where a conversion with a zone other than UTC holds only a range of
    * instants (MySQL's and MariaDB's `CONVERT_TZ`), so a time outside it
    * reads as missing wherever such a zone reads it. `surely` is a span
@@ -505,6 +515,17 @@ export interface Dialect extends RenderTarget {
    * aggregate's alias there. `alias` where absent.
    */
   orderByOutputs?: "alias" | "expression" | undefined;
+  /**
+   * Where `ORDER BY` reads a sort key that is not a column of the select
+   * (a column of the input, a time sorted by its instant): in the same
+   * select, or (`subquery`) as an extra column of a select of its own,
+   * which the statement sorts by and leaves out. `subquery` is for an
+   * engine that finds an output's name ambiguous beside a column of the
+   * input with that name which it sorts by but does not output
+   * (DataFusion: `SELECT CAST(t2.c0 AS VARCHAR) AS c0 … ORDER BY t2.c0`).
+   * `select` where absent.
+   */
+  orderByInputs?: "select" | "subquery" | undefined;
   /**
    * A table's column offered as text whose stored type does not behave as
    * text in every operation (an enum sorts by its declaration, an address

@@ -39,6 +39,7 @@ import {
   type Sql,
   sql,
 } from "../sql.ts";
+import { type NativeLanguage, sqlLanguage } from "./language.ts";
 
 /**
  * Native queries: text in the data source's own language with template
@@ -69,37 +70,49 @@ export interface NativeOptions {
   nested?: boolean | undefined;
 }
 
+/**
+ * The language native text is written in: a language an engine declares, or
+ * a dialect for the engine's SQL (`sqlLanguage`).
+ */
+export type NativeText = NativeLanguage | Dialect;
+
+const languageOf = (text: NativeText): NativeLanguage =>
+  "target" in text ? text : sqlLanguage(text);
+
 /** A native query's text, parameters, and their kinds, ready for a driver. */
 export function renderNative(
   query: NativeQuery,
   values: ParameterValues,
-  dialect: Dialect,
+  text: NativeText,
   options: NativeOptions,
 ): RenderedSql {
-  return render(nativeFragment(query, values, dialect, options), dialect);
+  const language = languageOf(text);
+  return render(nativeFragment(query, values, language, options), language.target);
 }
 
-/** The id of an engine's SQL as a language questions are written in (`NativeQuery.language`). */
-export const SQL_LANGUAGE = "sql";
-
-/** `renderNative` as a fragment, so a native question can be inlined in another statement. */
+/**
+ * `renderNative` as a fragment, so a native question can be inlined in
+ * another statement. A field filter is written by the language's dialect;
+ * a language without one refuses field filters.
+ */
 export function nativeFragment(
   query: NativeQuery,
   values: ParameterValues,
-  dialect: Dialect,
+  text: NativeText,
   options: NativeOptions,
 ): Sql {
-  // The dialect writes the engine's SQL, its one language here; another is refused, as a query
-  // of a language this release does not know.
-  if (query.language !== undefined && query.language !== SQL_LANGUAGE) {
+  const language = languageOf(text);
+  // The text is read and rendered in the language given; a query that names another is
+  // refused, as one in a language this engine does not take.
+  if (query.language !== undefined && query.language !== language.id) {
     throw new NoviError(
       "invalid-query",
       `This data source does not take questions written in ${query.language}. Write it in one its engine takes.`,
     );
   }
-  const { diagnostics } = templateTags(query.text, dialect.syntax);
+  const { diagnostics } = templateTags(query.text, language.syntax);
   fail(diagnostics);
-  const { tokens } = lex(query.text, dialect.syntax);
+  const { tokens } = lex(query.text, language.syntax);
   const tags = new Map(query.tags.map((tag) => [tag.name, tag]));
   const tagValue = (tag: TemplateTag): ParameterValue =>
     Object.hasOwn(values, tag.name) ? (values[tag.name] ?? null) : (tag.default ?? null);
@@ -120,7 +133,18 @@ export function nativeFragment(
       return raw("NULL");
     }
     const value = tagValue(tag);
-    if (tag.kind === "field-filter") return fieldFilter(tag, value, dialect, options, problems);
+    if (tag.kind === "field-filter") {
+      if (language.dialect === undefined) {
+        problems.push(
+          tagProblem(
+            tag.name,
+            `${tag.displayName ?? tag.name} is a field filter, which ${language.displayName} cannot take. Make it a value tag.`,
+          ),
+        );
+        return raw("NULL");
+      }
+      return fieldFilter(tag, value, language.dialect, options, problems);
+    }
     if (!hasValue(value)) {
       // A required tag without a value was reported once already.
       if (!tag.required) {

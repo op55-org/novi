@@ -39,9 +39,11 @@ import {
 import {
   compile,
   type Dialect,
+  type NativeLanguage,
   type NestedQuestion,
   type RenderedSql,
   renderNative,
+  SQL_LANGUAGE,
   type SqlParam,
   templatePlace,
 } from "@novi/sql";
@@ -51,6 +53,7 @@ import type { QuestionRow } from "../content/items.ts";
 import type { PoolLease } from "../datasources/connections.ts";
 import { momentaryFailure } from "../db/errors.ts";
 import { dataSources, queryExecutions, questions } from "../db/schema.ts";
+import { languageNames, queryLanguage } from "../engines.ts";
 import { invocationRecord } from "../identity/invocation.ts";
 import type { Subject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
@@ -91,11 +94,11 @@ import { graphErrors, resolveSources, type SourceGraph } from "./sources.ts";
  *
  * | Phase | Does |
  * | --- | --- |
- * | load | Loads the saved question (checking `view` on its collection) or takes the client's query; finds the data source, its driver and dialect, and the time zones; binds parameter values |
+ * | load | Loads the saved question (checking `view` on its collection) or takes the client's query; finds the data source, its driver and dialect, a native query's language, and the time zones; binds parameter values |
  * | resolve | Expands the questions it is built on and resolves every structured query in it (`sources.ts`) |
  * | authorize | Decides access to every table and question it reads (`authorize.ts`) |
  * | prepare | Applies row policies with the person's attributes, turns relative dates into ranges with one "now", caps the rows |
- * | compile | Writes the statement with the source's dialect; row policies go where each table is read |
+ * | compile | Writes the statement with the source's dialect, or a native query's text in its language; row policies go where each table is read |
  * | cache | Looks the statement up where results are kept, if the source allows caching |
  * | execute | Joins the statement's execution on this server or another, or runs it on the driver within a place for the person and the source and the time limit |
  * | normalize | Reads the rows into a result described by `describe()` (or the driver, for SQL) |
@@ -192,10 +195,12 @@ export interface RunDatasource {
 
 /** A statement ready for the driver, and how to read its rows. */
 export interface CompiledStatement {
-  request: { kind: "sql"; text: string; params: SqlParam[]; kinds: ParamKind[] };
+  /** `kind` is the language's id: `sql` for the engine's SQL. */
+  request: { kind: string; text: string; params: SqlParam[]; kinds: ParamKind[] };
   /**
-   * For a SQL question run on its own: where each piece of its text landed
-   * in `request.text`, to find in the text a place the engine names.
+   * For a question written by hand run on its own: where each piece of its
+   * text landed in `request.text`, to find in the text a place the engine
+   * names.
    */
   marks?: RenderedSql["marks"];
   /** For a structured query, the columns as `describe()` gives them; null for SQL. */
@@ -240,7 +245,10 @@ export interface RunContext {
   question: QuestionRow | null;
   datasource: RunDatasource | null;
   driver: Driver | null;
+  /** The engine's dialect; null for an engine that takes no SQL. */
   dialect: Dialect | null;
+  /** A native query's language; null for a structured query. */
+  language: NativeLanguage | null;
   zones: { report: string; source: string; weekStart: WeekStart } | null;
   bound: Bound | null;
   graph: SourceGraph | null;
@@ -310,6 +318,7 @@ function newContext(env: RunEnvironment, spec: RunSpec): RunContext {
     datasource: null,
     driver: null,
     dialect: null,
+    language: null,
     zones: null,
     bound: null,
     graph: null,
@@ -628,17 +637,27 @@ async function load(context: RunContext): Promise<void> {
       `This server has no driver for the engine "${source.engine}". It may have been removed from this build.`,
     );
   }
-  if (query.type === "structured" ? !driver.capabilities.structured : !driver.capabilities.native) {
+  // What the engine takes is said by the names of its languages (`EngineDefinition.languages`).
+  const takes = languageNames(engine);
+  const dialect = engine.dialect ?? null;
+  if (query.type === "structured" && (!driver.capabilities.structured || dialect === null)) {
     throw new NoviError(
       "unsupported",
-      query.type === "structured"
+      takes === null
         ? "This data source cannot run questions built without SQL."
-        : "This data source does not take SQL.",
+        : `This data source cannot run questions built without SQL. Write the question in ${takes}, which its engine takes.`,
     );
   }
-  const dialect = engine.dialect;
-  if (!dialect)
-    throw new NoviError("unsupported", "Novi cannot write queries for this data source's engine.");
+  if (query.type === "native" && !driver.capabilities.native) {
+    throw new NoviError("unsupported", "This data source does not take questions written by hand.");
+  }
+  const language = query.type === "native" ? queryLanguage(engine, query.language) : undefined;
+  if (query.type === "native" && language === undefined) {
+    throw new NoviError(
+      "unsupported",
+      `This data source does not take questions written in “${query.language ?? ""}”. Write it in ${takes ?? "a language its engine takes"}.`,
+    );
+  }
   // Values are bound, never written into a statement's text: an engine that
   // takes no bound values runs only native queries without tags.
   if (!driver.capabilities.binds) {
@@ -648,7 +667,7 @@ async function load(context: RunContext): Promise<void> {
         "This data source's engine takes a query only as text, without values apart from it, so Novi cannot run questions built without SQL on it: they compare columns with values. Write the question in the engine's own language instead.",
       );
     }
-    if (templateTags(query.text, dialect.syntax).names.length > 0) {
+    if (language && templateTags(query.text, language.syntax).names.length > 0) {
       throw new NoviError(
         "unsupported",
         "This data source's engine takes a query only as text, without values apart from it, so the question's variables ({{…}}) cannot be filled in: Novi never writes a value into a query's text. Remove the variables, or write their values in the query.",
@@ -657,6 +676,7 @@ async function load(context: RunContext): Promise<void> {
   }
   context.driver = driver;
   context.dialect = dialect;
+  context.language = language ?? null;
 
   const settings = await scope.settings();
   const options = query.type === "structured" ? query.options : undefined;
@@ -670,9 +690,10 @@ async function load(context: RunContext): Promise<void> {
 
 function resolveOptions(context: RunContext): ResolveOptions {
   const pipeline = context.env.services.pipeline;
+  // Without a dialect only a native query runs, which calls no functions.
   return {
     functions: pipeline.functions,
-    supports: pipeline.supported(need(context.dialect, "load")),
+    ...(context.dialect ? { supports: pipeline.supported(context.dialect) } : {}),
   };
 }
 
@@ -756,7 +777,7 @@ async function prepare(context: RunContext): Promise<void> {
 
   const attributes = env.subject.type === "user" ? env.subject.attributes : {};
   const policies = new Map<string, Expr | undefined>();
-  const holds = holdsNumber(need(context.dialect, "load"));
+  const holds = holdsNumber(context.dialect ?? undefined);
   for (const [key, table] of access.tables)
     policies.set(key, tablePolicy(table, attributes, options, holds));
 
@@ -789,7 +810,6 @@ async function compileStatement(context: RunContext): Promise<void> {
   const graph = need(context.graph, "resolve");
   const access = need(context.access, "authorize");
   const prepared = need(context.prepared, "prepare");
-  const dialect = need(context.dialect, "load");
   const zones = need(context.zones, "load");
   const bound = need(context.bound, "load");
   const options = resolveOptions(context);
@@ -809,9 +829,10 @@ async function compileStatement(context: RunContext): Promise<void> {
 
   if (prepared.root.type === "native") {
     const root = prepared.root;
+    const language = need(context.language, "load");
     const rendered = (() => {
       try {
-        return renderNative(root, bound.tagValues, dialect, {
+        return renderNative(root, bound.tagValues, language, {
           ...times,
           now,
           functions: options.functions,
@@ -823,7 +844,7 @@ async function compileStatement(context: RunContext): Promise<void> {
     })();
     context.statement = {
       request: {
-        kind: "sql",
+        kind: language.id,
         text: rendered.text,
         params: rendered.params,
         kinds: rendered.kinds,
@@ -836,12 +857,21 @@ async function compileStatement(context: RunContext): Promise<void> {
     return;
   }
 
+  const dialect = need(context.dialect, "load");
   const columns = new Map<string, QuestionColumns>();
   const nested: Record<string, NestedQuestion> = {};
   for (const [id, node] of graph.questions) {
     columns.set(id, { name: node.row.name, columns: node.columns });
     const query = prepared.questions.get(id);
     if (node.row.query.type === "native") {
+      // Only SQL is embedded in SQL: a question in another of the engine's languages is not built on.
+      if ((node.row.query.language ?? SQL_LANGUAGE) !== SQL_LANGUAGE) {
+        throw new NoviError(
+          "unsupported",
+          `This is built on “${node.row.name}”, which is not written in SQL. A question can be built only on questions written in SQL.`,
+          { details: { questionId: id } },
+        );
+      }
       nested[id] = { type: "native", query: node.row.query, values: {} };
     } else if (query) {
       nested[id] = {
@@ -889,6 +919,7 @@ async function lookUpCache(context: RunContext): Promise<void> {
     datasourceId: source.id,
     settingsVersion: source.settingsVersion,
     metadataGeneration: source.metadataGeneration,
+    kind: statement.request.kind,
     text: statement.request.text,
     params: statement.request.params,
     kinds: statement.request.kinds,
@@ -1777,12 +1808,12 @@ async function publicError(context: RunContext, error: unknown): Promise<NoviErr
 
 /**
  * A failure whose engine named a place in the statement
- * (`databasePosition`), with the place in the SQL question's own text in
- * its stead (`position`, the index from 0): the statement is the text with
- * its tags rendered, so the two differ after the first tag. A place that
- * cannot be found in the text, or in a statement that is not a SQL
- * question run on its own, is left out. Like the database's own words, it
- * reaches only people who may write SQL on the source.
+ * (`databasePosition`), with the place in the question's own text in its
+ * stead (`position`, the index from 0): the statement is the text with its
+ * tags rendered, so the two differ after the first tag. A place that cannot
+ * be found in the text, or in a statement that is not a question written
+ * by hand run on its own, is left out. Like the database's own words, it
+ * reaches only people who may write queries on the source.
  */
 function placeInText(context: RunContext, error: NoviError): NoviError {
   const details = error.details;

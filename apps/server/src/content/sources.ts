@@ -1,10 +1,12 @@
 import { NoviError, querySchema, type SourceQuestion } from "@novi/core";
+import { SQL_LANGUAGE } from "@novi/sql";
 import { and, eq, ilike, isNull, or, type SQL, sql } from "drizzle-orm";
 import { isTrashed } from "../access/actions.ts";
 import { type AccessChecker, contentAllows } from "../access/checker.ts";
 import { canChangeQuery, queryAccess } from "../access/query-access.ts";
 import { cursorSeal, judgedPart, type KeyPart, likeLiteral, readKeyed } from "../db/pages.ts";
 import { byBytes, dataSources, questions } from "../db/schema.ts";
+import { queryLanguage } from "../engines.ts";
 import type { Services } from "../services.ts";
 import { DEFAULT_PART, inReadersTrees } from "./items.ts";
 import { questionFacts } from "./placement.ts";
@@ -46,19 +48,26 @@ type Row = {
  * their own trees, not in the trash (neither they nor where they are),
  * with `query` on everything they read and SQL on the source for one that
  * reads SQL, as a question the client composes on them would be decided.
+ * Only what a question can be built on is offered: none on a source whose
+ * engine builds no questions (it has no dialect), and no question written
+ * in a language other than the engine's SQL, which is not embedded in SQL.
  * Judged in bounded batches, as search is.
  */
 export async function questionSources(
-  services: Pick<Services, "db" | "secrets" | "logger">,
+  services: Pick<Services, "db" | "secrets" | "logger" | "engines">,
   checker: AccessChecker,
   datasourceId: string,
   input: { q?: string | undefined; cursor?: string | undefined; limit?: number | undefined },
 ): Promise<{ questions: SourceQuestion[]; nextCursor: string | null }> {
   const [source] = await services.db
-    .select({ id: dataSources.id })
+    .select({ id: dataSources.id, engine: dataSources.engine })
     .from(dataSources)
     .where(eq(dataSources.id, datasourceId));
   if (!source) throw new NoviError("not-found", "There is no such data source.");
+  const engine = services.engines.get(source.engine);
+  if (!engine?.dialect || !engine.driver.capabilities.structured) {
+    return { questions: [], nextCursor: null };
+  }
   const parts: KeyPart[] = [
     { expr: byBytes(questions.sortKey), kind: "text", direction: "asc" },
     { expr: sql`${questions.id}`, kind: "text", direction: "asc" },
@@ -98,8 +107,14 @@ export async function questionSources(
             noteLeftOut(services.logger, "question", row.id);
             return null;
           }
-          if (!canChangeQuery(await queryAccess(services, checker, query.data))) return null;
           const native = query.data.type === "native";
+          if (
+            query.data.type === "native" &&
+            queryLanguage(engine, query.data.language)?.id !== SQL_LANGUAGE
+          ) {
+            return null;
+          }
+          if (!canChangeQuery(await queryAccess(services, checker, query.data))) return null;
           return {
             id: row.id,
             name: row.name,
