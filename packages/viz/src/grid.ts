@@ -27,6 +27,8 @@ export interface GridColumnDescription {
   /** CSS pixels. */
   width?: number | undefined;
   hidden: boolean;
+  /** Whether the column is a measure: the totals row's label never stands under one. */
+  measure: boolean;
   /** Draws a bar behind each number, from 0 within the column's values. */
   bar: boolean;
   /** Colors each cell by the thresholds and mappings of the column's display. */
@@ -39,8 +41,12 @@ export interface GridColumnDescription {
  * caller owns the view (to sort and filter) and makes the model with
  * `createGridModel` from `herceg/grid/model`. A page that keeps its model
  * as settings change passes the model's view, so the totals are of it and
- * the new columns and fields apply to the model (`setColumns`, `update`)
- * without losing its sort or scroll.
+ * the new columns, fields, totals, and totals label apply to the model
+ * (`setColumns`, `update`) without losing its sort or scroll.
+ *
+ * The totals row's label ("Total") stands under the first shown column
+ * that is not a measure, wherever columns are moved, hidden, or pinned;
+ * with none shown there is no label, and the row keeps its accessible name.
  */
 export function gridModelOptions(
   drawing: GridDrawing,
@@ -68,6 +74,12 @@ export function gridModelOptions(
     fields: drawing.fields,
     timeZone: drawing.timeZone,
     locale: drawing.locale,
+    // Column ids are their fields. Herceg takes the first of these that is shown.
+    totalsLabel: {
+      column: drawing.columns
+        .filter((description) => !description.measure)
+        .map((description) => description.column),
+    },
   };
   if (drawing.totals !== null && Object.keys(drawing.totals).length > 0) {
     const ops: Record<string, GroupAggregate> = {};
