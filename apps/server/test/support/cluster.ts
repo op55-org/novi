@@ -620,7 +620,14 @@ export async function startCluster(options: ClusterOptions): Promise<Cluster> {
       client.cookie = cookies.get(person) ?? null;
       return client;
     },
-    native: (text) => ({ type: "native", version: 1, datasourceId: created.id, text, tags: [] }),
+    native: (text) => ({
+      type: "native",
+      version: 1,
+      datasourceId: created.id,
+      language: "sql",
+      text,
+      tags: [],
+    }),
     byRegion: () => ({
       type: "structured",
       version: 1,

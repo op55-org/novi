@@ -15,15 +15,21 @@ export function languagesOf(source: DatasourceSummary): readonly SourceLanguage[
   return source.languages ?? [];
 }
 
-/** The language a query is in: the one it names, or its source's first; undefined when the source has no such language. */
+/**
+ * The language a query is in, by the id it names (`sql` where a stored
+ * one names none, as the contract reads it); undefined when its source does
+ * not take that language.
+ */
 export function languageOf(
   source: DatasourceSummary,
   query: Pick<NativeQuery, "language">,
 ): SourceLanguage | undefined {
-  const languages = languagesOf(source);
-  return query.language === undefined
-    ? languages[0]
-    : languages.find((language) => language.id === query.language);
+  return languagesOf(source).find((language) => language.id === query.language);
+}
+
+/** The language a new question on `source` starts in: the first its engine lists. */
+export function firstLanguageOf(source: DatasourceSummary): SourceLanguage | undefined {
+  return languagesOf(source)[0];
 }
 
 /** The source's SQL, which a built question is copied into. */
@@ -31,19 +37,12 @@ export function sqlOf(source: DatasourceSummary): SourceLanguage | undefined {
   return languagesOf(source).find((language) => language.sql);
 }
 
-/**
- * `query` in `language` of `source`: named by its id, or not named when it
- * is the source's first, as every query saved before languages reads.
- */
-export function inLanguage<T extends NativeQuery>(
-  query: T,
-  source: DatasourceSummary,
+/** `query` in `language`, named by its id, as every query is saved. */
+export function inLanguage(
+  query: Omit<NativeQuery, "language">,
   language: SourceLanguage,
-): T {
-  const { language: _language, ...rest } = query;
-  return languagesOf(source)[0]?.id === language.id
-    ? (rest as T)
-    : ({ ...rest, language: language.id } as T);
+): NativeQuery {
+  return { ...query, language: language.id };
 }
 
 /**

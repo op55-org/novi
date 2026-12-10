@@ -85,7 +85,8 @@ export const engineSchema = z.strictObject({
   capabilities: engineCapabilitiesSchema,
   /**
    * The languages its questions may be written in by hand, the first the
-   * one a question without a language is in; empty where it takes none.
+   * one a new question starts in; empty where it takes none. A question
+   * names its language (`NativeQuery.language`, `sql` where it names none).
    */
   languages: z.array(engineLanguageSchema).max(16),
   /**
@@ -252,8 +253,8 @@ export const datasourceSummarySchema = z.strictObject({
   functions: z.array(z.string()).optional(),
   /**
    * The languages its questions may be written in by hand, the first the
-   * one a question without a language is in. Absent when its engine is not
-   * available on this server.
+   * one a new question starts in. Absent when its engine is not available
+   * on this server.
    */
   languages: z.array(sourceLanguageSchema).max(16).optional(),
   /**

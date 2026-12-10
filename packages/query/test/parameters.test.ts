@@ -274,6 +274,7 @@ describe("applyParameters", () => {
     const native = {
       type: "native" as const,
       version: 1 as const,
+      language: "sql",
       datasourceId: DATASOURCE,
       text: "select {{a}}",
       tags: [{ name: "a", kind: "value" as const, type: "text" as const }],
@@ -290,6 +291,7 @@ describe("applyParameters", () => {
   const native = {
     type: "native" as const,
     version: 1 as const,
+    language: "sql",
     datasourceId: DATASOURCE,
     text: "select * from orders where {{status}}",
     tags: [{ name: "status", kind: "value" as const, type: "text" as const, default: "paid" }],

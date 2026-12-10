@@ -214,6 +214,7 @@ describe("value lists", () => {
     const native = await save("Orders of a status in SQL", {
       type: "native",
       version: 1,
+      language: "sql",
       datasourceId: world.ids.source,
       text: "SELECT count(*) AS orders FROM orders WHERE {{status}}",
       tags: [

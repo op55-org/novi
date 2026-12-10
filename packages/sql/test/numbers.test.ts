@@ -633,6 +633,7 @@ describe("a native question's numbers", () => {
       const native = {
         type: "native" as const,
         version: 1 as const,
+        language: "sql",
         datasourceId: DATASOURCE,
         text: `select i32 from ${nativeTable(engine, TABLE)}`,
         tags: [],

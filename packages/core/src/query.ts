@@ -253,6 +253,9 @@ export const languageIdSchema = z
   .string()
   .regex(/^[a-z][a-z0-9-]{0,31}$/, "A language's id is lowercase letters, digits, and -.");
 
+/** The id of an engine's SQL as a language questions are written in (`NativeQuery.language`). */
+export const SQL_LANGUAGE = "sql";
+
 /**
  * A query in the data source's own language. `{{name}}` is a template tag;
  * `[[ ... ]]` is a clause kept only when every tag inside it has a value
@@ -263,12 +266,15 @@ export const nativeQuerySchema = z.strictObject({
   version: z.literal(QUERY_VERSION),
   datasourceId: idSchema,
   /**
-   * Which of the engine's languages the text is in, by its id; absent for
-   * the engine's first (its SQL, for an engine that writes SQL), which every
-   * query saved without it keeps. A release that does not know the member
+   * Which of the engine's languages the text is in, by its id. A query
+   * without it is in the engine's SQL (`sql`), as every query saved before
+   * languages is: it is read so, and so every query is written with it. An
+   * engine whose languages hold no SQL takes no query without it, since
+   * none is in `sql`. Which language an engine lists first decides only
+   * what a new question starts in. A release that does not know the member
    * refuses a query that has it, as one saved by a newer version.
    */
-  language: languageIdSchema.optional(),
+  language: languageIdSchema.default(SQL_LANGUAGE),
   text: z.string().max(200_000),
   tags: z.array(templateTagSchema).max(100),
 });

@@ -18,6 +18,7 @@ import { DATASOURCE, nativeTable, relations, SCHEMAS } from "./fixtures.ts";
 const native = (text: string, tags: TemplateTag[]): NativeQuery => ({
   type: "native",
   version: 1,
+  language: "sql",
   datasourceId: DATASOURCE,
   text,
   tags,

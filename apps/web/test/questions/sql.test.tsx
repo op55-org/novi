@@ -1,10 +1,11 @@
 import { EditorSelection } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import type { NativeQuery, Question } from "@novi/core";
+import { type NativeQuery, type Question, querySchema } from "@novi/core";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { newQuestionSearch } from "../../src/features/questions/start.ts";
+import { ENGINES } from "../admin/engines.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
 import { DATASOURCE, datasource, ordersQuery, patternLanguage } from "./fixtures.tsx";
@@ -88,6 +89,7 @@ function byStatus(): NativeQuery {
   return {
     type: "native",
     version: 1,
+    language: "sql",
     datasourceId: DATASOURCE,
     text: "SELECT id, total FROM orders WHERE status = {{status}}",
     tags: [{ name: "status", kind: "value", type: "text", default: "paid" }],
@@ -444,6 +446,7 @@ describe("a new SQL query", () => {
     expect(api.created[0]?.query).toEqual({
       type: "native",
       version: 1,
+      language: "sql",
       datasourceId: DATASOURCE,
       text: "SELECT id FROM orders [[WHERE status = {{status}}]]",
       tags: [{ name: "status", kind: "value", type: "text" }],
@@ -635,14 +638,29 @@ describe("a data source whose engine takes more than one language", () => {
     });
     expect(await within(await answer()).findByText("120")).toBeDefined();
 
-    // Back in the first, the query names no language, as every query saved before them.
+    // Back in SQL, the query names it too: what it is read as is never the order of a list.
     await user.click(screen.getByRole("combobox", { name: "Language" }));
     await user.click(await screen.findByRole("option", { name: "SQL" }));
     await sqlEditor();
     await waitFor(() => expect(tagLabels()).toEqual(["Pattern", "Least"]));
     await user.click(screen.getByRole("button", { name: "Run" }));
     await waitFor(() => expect(api.runs).toHaveLength(2));
-    expect(lastRun(api)?.sql?.language).toBeUndefined();
+    expect(lastRun(api)?.sql?.language).toBe("sql");
+  });
+
+  it("starts a new question in the language listed first, and saves its id", async () => {
+    const api = shop();
+    api.datasource = {
+      ...datasource,
+      languages: [patternLanguage, ...(datasource.languages ?? [])],
+    };
+    openQuestion(api, NEW_SQL);
+    const user = userEvent.setup();
+    const view = await sqlEditor("InfluxQL");
+    type(view, "SELECT v FROM m");
+    await user.click(screen.getByRole("button", { name: "Run" }));
+    await waitFor(() => expect(api.runs).toHaveLength(1));
+    expect(lastRun(api)?.sql?.language).toBe("influxql");
   });
 
   it("takes values only where its one language is not SQL, and offers no other", async () => {
@@ -658,6 +676,98 @@ describe("a data source whose engine takes more than one language", () => {
     await user.click(tagHead("Host"));
     expect(screen.queryByRole("radio", { name: "Field filter" })).toBeNull();
     expect(screen.getByRole("combobox", { name: "Type" })).toBeDefined();
+  });
+});
+
+describe("a question in a language its data source does not take", () => {
+  useBoxes(1200, 800);
+
+  it("is none saved before languages had ids, on any engine of the fixtures", () => {
+    // Such a question names no language, and was read in its engine's first; it is read in
+    // `sql` now, which every engine that takes questions written by hand lists first.
+    const stored = querySchema.parse({
+      type: "native",
+      version: 1,
+      datasourceId: DATASOURCE,
+      text: "SELECT 1",
+      tags: [],
+    });
+    const taking = ENGINES.filter((each) => each.languages.length > 0);
+    expect(taking.length).toBeGreaterThan(5);
+    for (const each of taking) {
+      expect({ engine: each.id, read: stored.type === "native" && stored.language }).toEqual({
+        engine: each.id,
+        read: each.languages[0]?.id,
+      });
+    }
+  });
+
+  /** `byStatus` in InfluxQL, which the sample data's engine does not take. */
+  const inInfluxql = (): NativeQuery => ({ ...byStatus(), language: "influxql" });
+
+  it("says so, shows its text, runs nothing, and saves the language chosen from the source's", async () => {
+    const api = shop();
+    api.questions.set(ID, savedQuestion(ID, "Orders by status", inInfluxql()));
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    expect(
+      await screen.findByText(
+        "Sample data does not take questions written in “influxql”. Choose a language it takes to edit and run this one.",
+      ),
+    ).toBeDefined();
+    expect(screen.getByText(byStatus().text)).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Run" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "View the SQL" })).toBeNull();
+    // Longer than a run takes to start.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(api.runs).toHaveLength(0);
+
+    await user.click(screen.getByRole("combobox", { name: "Language" }));
+    await user.click(await screen.findByRole("option", { name: "SQL" }));
+    const view = await sqlEditor();
+    expect(view.state.doc.toString()).toBe(byStatus().text);
+    expect(api.runs).toHaveLength(0);
+    await user.click(await screen.findByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(api.updates).toHaveLength(1));
+    expect(api.updates.at(-1)?.query).toMatchObject({ language: "sql", text: byStatus().text });
+  });
+
+  it("shows someone who may not write queries on the source its text, and runs nothing", async () => {
+    const api = shop();
+    api.datasource = {
+      ...datasource,
+      access: { sourceLevel: "view", canQuery: false, canWriteNative: false },
+    };
+    api.questions.set(ID, savedQuestion(ID, "Orders by status", inInfluxql()));
+    openQuestion(api, `/question/${ID}`);
+    expect(
+      await screen.findByText(
+        "Sample data does not take questions written in “influxql”, so this one does not run.",
+      ),
+    ).toBeDefined();
+    expect(screen.getByText(byStatus().text)).toBeDefined();
+    expect(screen.queryByRole("combobox", { name: "Language" })).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(api.runs).toHaveLength(0);
+  });
+
+  it("reads one saved naming no language as SQL, so a source whose engine has none says so", async () => {
+    const api = shop();
+    // Its engine changed under it to one whose only language is InfluxQL.
+    api.datasource = { ...datasource, languages: [patternLanguage] };
+    const { language: _language, ...named } = byStatus();
+    api.questions.set(ID, savedQuestion(ID, "Orders by status", named as NativeQuery));
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    expect(
+      await screen.findByText(
+        "Sample data does not take questions written in “sql”. Choose a language it takes to edit and run this one.",
+      ),
+    ).toBeDefined();
+    await user.click(screen.getByRole("combobox", { name: "Language" }));
+    await user.click(await screen.findByRole("option", { name: "InfluxQL" }));
+    await sqlEditor("InfluxQL");
+    expect(api.runs).toHaveLength(0);
   });
 });
 

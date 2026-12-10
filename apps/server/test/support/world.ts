@@ -210,6 +210,7 @@ export async function buildWorld(options: TestServerOptions = {}): Promise<World
   const native = (sql = "select 1"): Query => ({
     type: "native",
     version: 1,
+    language: "sql",
     datasourceId: source.id,
     text: sql,
     tags: [],

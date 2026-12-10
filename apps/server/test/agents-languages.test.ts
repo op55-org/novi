@@ -15,8 +15,9 @@ import {
   SQLITE_FUNCTIONS,
 } from "@novi/core";
 import { type Dialect, type NativeLanguage, sqlite, sqlLanguage } from "@novi/sql";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { rowsOf } from "../src/db/database.ts";
 import { queryExecutions } from "../src/db/schema.ts";
 import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
@@ -274,10 +275,17 @@ describe("what the tools say of a data source", () => {
 });
 
 describe("a query written by hand", () => {
-  it("runs in the language it names, or the engine's first, its values bound", async () => {
+  it("runs in the language it names, its values bound; one naming none is in SQL", async () => {
     const before = ownReceived.length;
-    const first = await callOk("run_query", {
+    const unnamed = await callRefused("run_query", {
       query: native(ownId, TEXT),
+      parameters: { region: "North" },
+    });
+    expect(unnamed.data.reason).toBe(
+      "This data source does not take questions written in “sql”. Write it in ToyQL.",
+    );
+    const first = await callOk("run_query", {
+      query: native(ownId, TEXT, "toyql"),
       parameters: { region: "North" },
     });
     expect(first.data).toMatchObject({
@@ -363,6 +371,18 @@ describe("a question written by hand, drafted", () => {
     const draft = await admin.ok(draftRoutes.get, { params: { id: drafted.draft.id } });
     expect(draft).toMatchObject({ kind: "question", query: { type: "native", language: "toyql" } });
 
+    // One drafted naming no language is kept naming SQL, the language it is in.
+    const unnamed = (await callOk("draft_question", {
+      name: "Sales in SQL",
+      query: native(twoId, TEXT),
+    })) as { draft: { id: string } };
+    const [kept] = rowsOf(
+      await server.services.db.execute(
+        sql`select document->'query'->>'language' as language from drafts where id = ${unnamed.draft.id}::uuid`,
+      ),
+    );
+    expect(kept).toEqual({ language: "sql" });
+
     const refused = await callRefused("draft_question", {
       name: "Sales in SQL",
       query: native(ownId, TEXT, "sql"),
@@ -419,16 +439,16 @@ describe("saved questions offered to build on", () => {
           },
         },
       });
-    await save("In its first language", twoId);
+    await save("Naming none", twoId);
     await save("In SQL", twoId, "sql");
     await save("In ToyQL", twoId, "toyql");
-    await save("Only ToyQL", ownId);
+    await save("Only ToyQL", ownId, "toyql");
     const offered = async (id: string) =>
       (await admin.ok(metadataRoutes.questions, { params: { id }, query: {} })).questions.map(
         (question) => question.name,
       );
     // A question in ToyQL is not embedded in SQL, so nothing is built on it.
-    expect(await offered(twoId)).toEqual(["In its first language", "In SQL"]);
+    expect(await offered(twoId)).toEqual(["In SQL", "Naming none"]);
     expect(await offered(ownId)).toEqual([]);
   });
 });

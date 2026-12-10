@@ -306,7 +306,7 @@ const engineTakesOutput = {
       }),
     )
     .describe(
-      "The languages a query written by hand (type `native`) may be in, by the engine's own names. A query names one by its `id` as `language`; one without is in the first.",
+      "The languages a query written by hand (type `native`) may be in, by the engine's own names. A query names one by its `id` as `language`; one without is in `sql`, the engine's SQL, so a query in any other language names it.",
     ),
 };
 

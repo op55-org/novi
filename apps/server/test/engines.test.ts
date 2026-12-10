@@ -21,8 +21,9 @@ import {
   valueAt,
 } from "@novi/core";
 import { type Dialect, type NativeLanguage, sqlite, sqlLanguage } from "@novi/sql";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
+import { rowsOf } from "../src/db/database.ts";
 import { queryExecutions } from "../src/db/schema.ts";
 import { builtinEngines, createEngineRegistry, type EngineDefinition } from "../src/engines.ts";
 import { cacheKey } from "../src/pipeline/cache.ts";
@@ -547,7 +548,7 @@ describe("an engine's languages", () => {
     tags: [{ name: "region", kind: "value" as const, type: "text" as const }],
   });
 
-  it("without a dialect: its own language is its first, and it runs nothing else", async () => {
+  it("without a dialect: a question names its own language, and it runs nothing else", async () => {
     const received: string[] = [];
     const { admin, source } = await withToy({
       driver: toyDriver("toy-own", {
@@ -577,10 +578,18 @@ describe("an engine's languages", () => {
     ]);
     expect(datasources.find((item) => item.id === source.id)?.functions).toBeUndefined();
 
-    // A question without a language is in the engine's first, its value bound.
+    // A question that names no language is in SQL, which this engine does not take: one in its
+    // own language names it, whatever the engine lists first.
     const text = "SELECT count(*) AS n FROM sales WHERE region = {{region}}";
-    const counted = await runResult(admin, runRoutes.adHoc, {
+    const unnamed = await runError(admin, runRoutes.adHoc, {
       body: { query: native(source.id, text), parameters: { region: "North" } },
+    });
+    expect(unnamed).toMatchObject({
+      code: "unsupported",
+      message: "This data source does not take questions written in “sql”. Write it in ToyQL.",
+    });
+    const counted = await runResult(admin, runRoutes.adHoc, {
+      body: { query: native(source.id, text, "toyql"), parameters: { region: "North" } },
     });
     expect(valueAt(counted.data[0] ?? [], 0)).toBe(2);
     const named = await runResult(admin, runRoutes.adHoc, {
@@ -633,12 +642,18 @@ describe("an engine's languages", () => {
       { id: "toyplain", displayName: "ToyPlain", syntax: plainLanguage.syntax, sql: false },
     ]);
     const counted = await runResult(admin, runRoutes.adHoc, {
-      body: { query: { ...native(source.id, "SELECT count(*) AS n FROM sales"), tags: [] } },
+      body: {
+        query: { ...native(source.id, "SELECT count(*) AS n FROM sales", "toyplain"), tags: [] },
+      },
     });
     expect(valueAt(counted.data[0] ?? [], 0)).toBe(4);
     const tagged = await runError(admin, runRoutes.adHoc, {
       body: {
-        query: native(source.id, "SELECT count(*) FROM sales WHERE region = {{region}}"),
+        query: native(
+          source.id,
+          "SELECT count(*) FROM sales WHERE region = {{region}}",
+          "toyplain",
+        ),
         parameters: { region: "North" },
       },
     });
@@ -651,7 +666,7 @@ describe("an engine's languages", () => {
 
   it("beside SQL: each runs as its own kind, and only SQL is built on", async () => {
     const received: string[] = [];
-    const { admin, source } = await withToy({
+    const { server, admin, source } = await withToy({
       driver: toyDriver("toy-both", {
         binds: true,
         sessions: [],
@@ -699,10 +714,25 @@ describe("an engine's languages", () => {
     });
     const toyql = await save("toyql");
     const inSql = await save();
+    // Saved with the id of its language, though it was sent naming none.
+    const stored = async (id: string) =>
+      rowsOf(
+        await server.services.db.execute(
+          sql`select query->>'language' as language from questions where id = ${id}::uuid`,
+        ),
+      )[0];
+    expect(await stored(inSql)).toEqual({ language: "sql" });
+    expect(await stored(toyql)).toEqual({ language: "toyql" });
+    // One stored naming none, as every question saved before languages, is in SQL.
+    await server.services.db.execute(
+      sql`update questions set query = query - 'language' where id = ${inSql}::uuid`,
+    );
+    expect(await stored(inSql)).toEqual({ language: null });
     // Each is run once, so its columns are known.
     for (const questionId of [toyql, inSql]) {
       await runResult(admin, runRoutes.question, { params: { id: questionId }, body: {} });
     }
+    expect(received).toEqual(["sql", "toyql", "toyql", "sql"]);
     const refused = await runError(admin, runRoutes.adHoc, { body: { query: builtOn(toyql) } });
     expect(refused).toMatchObject({
       code: "unsupported",

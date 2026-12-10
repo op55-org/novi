@@ -1002,8 +1002,9 @@ needs none of these, and must meet what they are for:
 
 An engine's hand-written questions may be in more than its SQL. It lists
 them as `languages` beside its driver and dialect, its SQL first
-(`sqlLanguage(dialect)`), since every question saved without a language
-was written in it:
+(`sqlLanguage(dialect)`). A question always names its language; one saved
+naming none (every question saved before languages) is in `sql`, so the
+order of the list decides only what a new question starts in:
 
 ```ts
 { driver: influxdbDriver(), dialect: influxdb, languages: [sqlLanguage(influxdb), influxql] }
@@ -1017,8 +1018,9 @@ render target: how names are quoted and values bound. Only the engine's
 SQL has a `dialect`: the data source's summary calls a language SQL by
 that, and only SQL is built on. The driver runs a request whose `kind`
 is the language's id, with `text`, `params`, and `kinds` as for SQL. An
-engine with no dialect at all lists its own languages, the first the
-default, and runs native questions only.
+engine with no dialect at all lists its own languages, the first what a
+new question starts in, and runs native questions only, each naming its
+language (one naming none is in `sql`, which it does not take).
 
 What its text may hold is declared in its `NativeSyntax`, and read by the
 server, the editor, and the agents' tools alike:

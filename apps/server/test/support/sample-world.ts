@@ -267,6 +267,7 @@ export async function buildSampleWorld(
   const native = (text: string, tags: Extract<Query, { type: "native" }>["tags"] = []): Query => ({
     type: "native",
     version: 1,
+    language: "sql",
     datasourceId: source.id,
     text,
     tags,

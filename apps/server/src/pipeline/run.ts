@@ -26,6 +26,7 @@ import {
   type ResultColumn,
   type ResultSet,
   type RunState,
+  SQL_LANGUAGE,
   type StructuredQuery,
   type TemplateTag,
   type WeekStart,
@@ -43,7 +44,6 @@ import {
   type NestedQuestion,
   type RenderedSql,
   renderNative,
-  SQL_LANGUAGE,
   type SqlParam,
   templatePlace,
 } from "@novi/sql";
@@ -669,7 +669,7 @@ async function load(context: RunContext): Promise<void> {
   if (query.type === "native" && language === undefined) {
     throw new NoviError(
       "unsupported",
-      `This data source does not take questions written in “${query.language ?? ""}”. Write it in ${takes ?? "a language its engine takes"}.`,
+      `This data source does not take questions written in “${query.language}”. Write it in ${takes ?? "a language its engine takes"}.`,
     );
   }
   // Values are bound, never written into a statement's text: an engine that
@@ -873,7 +873,7 @@ async function compileStatement(context: RunContext): Promise<void> {
     const query = prepared.questions.get(id);
     if (node.row.query.type === "native") {
       // Only SQL is embedded in SQL: a question in another of the engine's languages is not built on.
-      if ((node.row.query.language ?? SQL_LANGUAGE) !== SQL_LANGUAGE) {
+      if (node.row.query.language !== SQL_LANGUAGE) {
         throw new NoviError(
           "unsupported",
           `This is built on “${node.row.name}”, which is not written in SQL. A question can be built only on questions written in SQL.`,

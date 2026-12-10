@@ -752,9 +752,17 @@ Text in one of the data source's languages with template tags. An engine
 declares the languages its questions may be written in by hand: for each,
 an id, the name people see, and how its text is written (strings, names,
 comments, regular expressions, the engine's own placeholders), which the
-template lexer reads. An engine that writes SQL lists its SQL first. A
-query names its language by id (`language`); one without it is in the
-engine's first, which every query saved before languages existed is.
+template lexer reads. An engine that writes SQL lists its SQL first, and
+the first an engine lists is what a new question starts in; nothing else
+reads that order. A query names its language by id (`language`), and is
+always saved with it, from the editor, the API, and an agent's draft (the
+contract fills in `sql` where a query sent or stored names none). One that
+names none is in the engine's SQL, which every query saved before
+languages is; an engine whose languages hold no SQL takes no query without
+the id. A question whose language its data source does not take (its
+engine no longer lists it, or the source's engine was changed under it)
+says so on its page, shows its text, runs nothing, and offers the
+languages the source takes; choosing one is an edit, saved as any other.
 Shipped: every engine's SQL, and InfluxQL on InfluxDB.
 
 | Engine | Languages |

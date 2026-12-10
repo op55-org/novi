@@ -241,6 +241,7 @@ function nativeOf(engine: Engine): { columns: QueryColumn[]; query: NativeQuery 
     query: {
       type: "native",
       version: 1,
+      language: "sql",
       datasourceId: DATASOURCE,
       text: `select * from ${nativeTable(engine, TABLE)}`,
       tags: [],

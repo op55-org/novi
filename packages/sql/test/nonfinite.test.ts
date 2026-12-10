@@ -130,6 +130,7 @@ async function rowsOf(engine: Engine, path: Path, stage: Stage): Promise<Value[]
       query: {
         type: "native",
         version: 1,
+        language: "sql",
         datasourceId: DATASOURCE,
         text: `select id, x from ${schema === null ? "" : `"${schema}".`}"stored"`,
         tags: [],

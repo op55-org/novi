@@ -127,6 +127,37 @@
   wait=600
   shot=11b-built-on
 
+# A question in a language its data source does not take, as one is when its engine no longer
+# lists the language it was written in: it says so, shows its text, runs nothing, and offers the
+# source's languages; the one chosen is saved as any change is. The server makes no such question
+# (it saves one only in a language its data source takes, and a data source keeps its engine), so
+# the page reads the saved one (sql-prepare.mjs) naming "flux" through a fetch rewritten in the
+# page, until it is saved: what is shown, chosen, and saved is the app's own, on the server.
+/
+  expect=css=.app-shell:not(.app-pending)
+  eval=(() => { const id = "${OTHER_LANGUAGE_QUESTION}"; const path = `/api/v1/questions/${id}`; const real = window.fetch.bind(window); let staged = true; window.strayRuns = 0; window.fetch = async (input, init) => { const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, location.href); const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase(); if (url.pathname.endsWith("/run")) window.strayRuns += 1; if (url.pathname === path && method === "PATCH") staged = false; const answer = await real(input, init); const asked = staged && url.pathname === path && method === "GET" && answer.ok; if (!asked) return answer; const body = await answer.json(); body.query.language = "flux"; return new Response(JSON.stringify(body), { status: answer.status, headers: answer.headers }); }; history.pushState(null, "", `/question/${id}`); })()
+  expect=text=Sample data does not take questions written in “flux”
+  expect=text=SELECT status, count(*) AS orders FROM orders GROUP BY status ORDER BY status
+  expect-none=css=.cm-content
+  expect-none=role=button[name="Run" s]
+  wait=600
+  eval=(() => { if (window.strayRuns !== 0) throw new Error(`It ran ${window.strayRuns} times.`); })()
+  shot=11c-other-language
+  click=role=combobox[name="Language"]
+  expect=role=option[name="SQL"]
+  wait=300
+  shot=11d-languages-taken
+  click=role=option[name="SQL"]
+  expect=css=.cm-content
+  expect=role=button[name="Save changes"]
+  eval=(() => { if (window.strayRuns !== 0) throw new Error(`It ran ${window.strayRuns} times.`); })()
+  click=role=button[name="Save changes"]
+  expect-none=role=button[name="Save changes"]
+  expect-none=text=does not take questions written in
+  expect=css=.viz-chart, .viz-grid
+  wait=600
+  shot=11e-in-sql
+
 # Sam may not write SQL: the question's answer and controls, and its SQL to read.
 /
   sign-in=${VIEWER_EMAIL}::${VIEWER_PASSWORD}

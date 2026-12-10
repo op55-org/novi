@@ -44,6 +44,7 @@ const options = { reportTimeZone: "UTC", weekStart: 1, now: Date.parse("2026-03-
 const native = (text: string) => ({
   type: "native" as const,
   version: 1 as const,
+  language: "sql",
   datasourceId: DATASOURCE,
   text,
   tags: [],

@@ -25,6 +25,13 @@
   color: var(--ink-2);
 }
 
+/* Why a question's text is shown and not run: its language is not one its source takes. */
+.sql-workspace__notice {
+  max-width: 70ch;
+  margin: 0;
+  color: var(--ink-2);
+}
+
 /* The source and its language, chosen beside each other as wide as their names. */
 .sql-workspace__bar .sql-workspace__choice {
   width: auto;

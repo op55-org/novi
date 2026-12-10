@@ -29,6 +29,7 @@ import {
 } from "./draft.ts";
 import { QuestionEditor, UnkeptLine } from "./QuestionEditor.tsx";
 import { useSqlSources } from "./sql/source.ts";
+import { firstLanguageOf, inLanguage } from "./sql/syntax.ts";
 
 /**
  * The question pages: a new question (`/question/new`), which first asks
@@ -276,16 +277,18 @@ function NewSqlQuery({
     );
   }
   const source = sources.writable[0];
+  // In the language its engine lists first (each writable source takes one).
+  const first = source && firstLanguageOf(source);
   const initial =
     editing ??
     (source &&
-      draftOf({
-        type: "native",
-        version: QUERY_VERSION,
-        datasourceId: source.id,
-        text: "",
-        tags: [],
-      }));
+      first &&
+      draftOf(
+        inLanguage(
+          { type: "native", version: QUERY_VERSION, datasourceId: source.id, text: "", tags: [] },
+          first,
+        ),
+      ));
   if (initial === undefined) {
     return (
       <Page title={t("New SQL query")}>

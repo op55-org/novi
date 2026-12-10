@@ -10,10 +10,11 @@ const saved = {
 };
 
 describe("a native query's language", () => {
-  it("is absent from a query saved without one, which reads as it was saved", () => {
+  it("is SQL where a query saved without one names none, and is written so from then on", () => {
     const parsed = querySchema.parse(saved);
-    expect(parsed).toEqual(saved);
-    expect("language" in parsed).toBe(false);
+    expect(parsed).toEqual({ ...saved, language: "sql" });
+    // Read again as it is written: the same, naming it.
+    expect(querySchema.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
   });
 
   it("is kept when named", () => {

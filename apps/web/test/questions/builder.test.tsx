@@ -239,7 +239,14 @@ describe("data from another table", () => {
     const api = shop();
     const written: Question = {
       ...savedQuestion(WRITTEN, "Refunds by hand", ordersQuery()),
-      query: { type: "native", version: 1, datasourceId: DATASOURCE, text: "select 1", tags: [] },
+      query: {
+        type: "native",
+        version: 1,
+        datasourceId: DATASOURCE,
+        language: "sql",
+        text: "select 1",
+        tags: [],
+      },
       resultColumns: [],
     };
     api.questions.set(WRITTEN, written);
@@ -276,7 +283,14 @@ describe("a saved question as the data", () => {
     const api = shop();
     api.questions.set(WRITTEN, {
       ...savedQuestion(WRITTEN, "Refunds by hand", ordersQuery()),
-      query: { type: "native", version: 1, datasourceId: DATASOURCE, text: "select 1", tags: [] },
+      query: {
+        type: "native",
+        version: 1,
+        datasourceId: DATASOURCE,
+        language: "sql",
+        text: "select 1",
+        tags: [],
+      },
       resultColumns: [],
     });
     const { router } = openQuestion(api, "/question/new");

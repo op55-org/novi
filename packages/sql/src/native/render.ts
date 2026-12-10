@@ -104,10 +104,10 @@ export function nativeFragment(
   const language = languageOf(text);
   // The text is read and rendered in the language given; a query that names another is
   // refused, as one in a language this engine does not take.
-  if (query.language !== undefined && query.language !== language.id) {
+  if (query.language !== language.id) {
     throw new NoviError(
       "invalid-query",
-      `This data source does not take questions written in ${query.language}. Write it in one its engine takes.`,
+      `This data source does not take questions written in “${query.language}”. Write it in one its engine takes.`,
     );
   }
   const { diagnostics } = templateTags(query.text, language.syntax);

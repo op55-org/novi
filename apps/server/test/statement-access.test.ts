@@ -185,7 +185,14 @@ describe.each(DATABASES)("a list's statement, on %s", (database) => {
       const native = below === null && !gone && rng.chance(0.1);
       const table = rng.pick(tableRows);
       const query: Query = native
-        ? { type: "native", version: 1, datasourceId: world.ids.source, text: "select 1", tags: [] }
+        ? {
+            type: "native",
+            version: 1,
+            datasourceId: world.ids.source,
+            language: "sql",
+            text: "select 1",
+            tags: [],
+          }
         : ({
             type: "structured",
             version: 1,
