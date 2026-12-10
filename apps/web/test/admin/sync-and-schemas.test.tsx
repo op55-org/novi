@@ -114,6 +114,7 @@ describe("the schemas a source syncs", () => {
     await waitFor(() => expect(api.sources.get(source.id)?.schemas).toEqual(["sales", "finance"]));
     expect(api.callsTo("PATCH", /datasources\//).at(-1)?.body).toEqual({
       schemas: ["sales", "finance"],
+      revision: source.revision,
     });
     expect(await screen.findByText(/from 2 chosen schemas/, {}, { timeout: 8000 })).toBeTruthy();
   }, 15_000);
@@ -149,7 +150,10 @@ describe("the schemas a source syncs", () => {
     await user.type(name, "Ledger");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(api.callsTo("PATCH", /^\/api\/v1\/datasources\//)).toHaveLength(1));
-    expect(api.callsTo("PATCH", /^\/api\/v1\/datasources\//)[0]?.body).toEqual({ name: "Ledger" });
+    expect(api.callsTo("PATCH", /^\/api\/v1\/datasources\//)[0]?.body).toEqual({
+      name: "Ledger",
+      revision: source.revision,
+    });
     expect(api.sources.get(source.id)?.schemas).toEqual([" finance ", "sales,west"]);
 
     // One more is added: the others go back as they were.

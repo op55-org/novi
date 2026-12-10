@@ -60,6 +60,7 @@ export async function* readCatalog(
   schemas: readonly string[] | undefined,
   signal: AbortSignal | undefined,
   pageSize = PAGE_SIZE,
+  start?: { schema: string | null; name: string },
 ): AsyncGenerator<IntrospectedTable[]> {
   if (!Number.isSafeInteger(pageSize) || pageSize < 1) {
     throw new Error(`A page of tables must hold a whole number of them, not ${pageSize}.`);
@@ -80,7 +81,9 @@ export async function* readCatalog(
     ].sort(byCodePoint);
   }
   for (const schema of wanted) {
-    let after: string | null = null;
+    // Schemas and names in code point order, so a listing goes on after `start`.
+    if (start !== undefined && byCodePoint(schema, start.schema ?? "") < 0) continue;
+    let after: string | null = start !== undefined && schema === start.schema ? start.name : null;
     for (;;) {
       cancelled();
       const names = await ask(

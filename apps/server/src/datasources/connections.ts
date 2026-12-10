@@ -36,7 +36,9 @@ import type { SecretBox } from "../platform/secret-box.ts";
  *   `retireAfterMs` after it was retired (the longest a run may take),
  *   which ends whatever still runs on it.
  * - **Deleting a source or stopping the server** closes its pools at once:
- *   their runs end.
+ *   their runs end. A lease that read the source before its delete and
+ *   comes back after `forget` is refused, so no pool opens for a source
+ *   that is gone.
  * - Each pool has a work folder of its own under the source's
  *   (`<workRoot>/<source>/<generation>`), so a new pool emptying its folder
  *   never touches one an old pool's runs still use; it is removed when the
@@ -167,6 +169,8 @@ export function createConnectionManager(deps: {
   const current = new Map<string, Pool>();
   /** Pools that are no longer current and still open, by source. */
   const retiring = new Map<string, Set<Pool>>();
+  /** Sources deleted while this server ran (ids are never reused): no pool opens for them again. */
+  const forgotten = new Set<string>();
 
   const workRoot = deps.workRoot ?? null;
   const workFolder = (pool: Pick<Pool, "datasourceId" | "generation" | "copyGeneration">) =>
@@ -305,6 +309,8 @@ export function createConnectionManager(deps: {
               .from(syncedCopies)
               .where(eq(syncedCopies.datasourceId, id));
       const copyGeneration = copy?.generation ?? 0;
+      // Deleted while it was being read: no pool opens for a source that is gone.
+      if (forgotten.has(id)) throw new NoviError("not-found", "There is no such data source.");
       // From here to the lease being counted there is no await: deciding the current pool is one step.
       let pool = current.get(id);
       if (
@@ -392,6 +398,7 @@ export function createConnectionManager(deps: {
       }
     },
     async forget(id) {
+      forgotten.add(id);
       await Promise.all(poolsOf(id).map((pool) => close(pool)));
       const folders = [
         ...(workRoot === null ? [] : [join(workRoot, id)]),

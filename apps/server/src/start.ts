@@ -1,18 +1,20 @@
-import { type ServerType, serve } from "@hono/node-server";
+import { createAdaptorServer, type ServerType } from "@hono/node-server";
 import { createConnectContext } from "@novi/connectors";
 import { NoviError } from "@novi/core";
-import { createApp } from "./app.ts";
+import { sql } from "drizzle-orm";
+import { createApp, type NoviApp } from "./app.ts";
 import { type Config, ConfigError, loadConfig } from "./config.ts";
 import type { ConnectContextFactory } from "./datasources/connections.ts";
 import { ensureSampleDatasource } from "./datasources/sample.ts";
-import { SchemaError } from "./db/database.ts";
+import { databaseFailure, SchemaError } from "./db/database.ts";
+import type { Signals } from "./db/signals.ts";
 import type { EngineDefinition } from "./engines.ts";
 import { DEFAULT_WEB_DIST } from "./http/web.ts";
 import { ensureSetupLink, recoveryLink } from "./identity/accounts.ts";
-import { DataDirectoryError } from "./platform/data-dir.ts";
 import { createLogger, type Logger } from "./platform/logger.ts";
 import { createSecretBox } from "./platform/secret-box.ts";
-import { openRuntime } from "./runtime.ts";
+import { openRuntime, type Runtime } from "./runtime.ts";
+import { listenFailure, StartError, saysEnough, startStep } from "./starting.ts";
 
 /**
  * Starting the server: the commands of `main.ts`, for any set of engines.
@@ -54,6 +56,50 @@ const connectContextOf =
       session,
     });
 
+/**
+ * Reaches the application database and brings it to this release's schema,
+ * each step saying in an operator's words what failed. Refuses a database
+ * this release does not match.
+ */
+async function prepareDatabase(runtime: Runtime): Promise<void> {
+  if (runtime.database.mode === "postgres") {
+    await startStep(
+      {
+        doing: `connecting to ${runtime.where}`,
+        cause: databaseFailure,
+        left: "Nothing was changed.",
+      },
+      () => runtime.database.db.execute(sql`select 1`),
+    );
+  }
+  await startStep(
+    {
+      doing: `bringing ${runtime.where} up to date`,
+      cause: databaseFailure,
+      left: "The database was left as it was: nothing of this upgrade was kept. Fix the cause and start Novi again.",
+    },
+    () => runtime.database.migrate(),
+  );
+  const schema = await runtime.database.ready();
+  if (schema.ok) return;
+  if (schema.needs) throw new SchemaError(schema.reason);
+  throw new StartError(
+    `Novi could not start: checking the schema of ${runtime.where} failed: ${schema.reason} Nothing was changed.`,
+  );
+}
+
+/** Listens on the configured host and port; resolves once it does. */
+function listen(novi: NoviApp, config: Config): Promise<ServerType> {
+  const server = createAdaptorServer({ fetch: novi.app.fetch });
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(config.port, config.host, () => {
+      server.off("error", reject);
+      resolve(server);
+    });
+  });
+}
+
 async function runServer(
   config: Config,
   logger: Logger,
@@ -61,55 +107,78 @@ async function runServer(
 ): Promise<void> {
   const runtime = await openRuntime(config, logger);
   logger.info(`Novi is starting. ${runtime.description}`, { mode: config.mode });
+  let signals: Signals | null = null;
+  let begun: NoviApp | null = null;
+  let novi: NoviApp;
+  let server: ServerType;
   try {
     // Before any job or request: a database this release does not match is never written to.
-    await runtime.database.migrate();
-    const schema = await runtime.database.ready();
-    if (!schema.ok) throw new SchemaError(schema.reason);
+    await prepareDatabase(runtime);
+    // Servers on one PostgreSQL database share query work; one in embedded mode is alone.
+    signals = runtime.database.mode === "postgres" ? runtime.database.signals(logger) : null;
+    novi = createApp({
+      config,
+      db: runtime.database.db,
+      ready: runtime.database.ready,
+      engines,
+      connectContext: connectContextOf(config),
+      logger,
+      secrets: createSecretBox(runtime.secretKeys),
+      webDist: DEFAULT_WEB_DIST,
+      cluster: signals === null ? null : { signals, heartbeat: runtime.database.heartbeat },
+    });
+    begun = novi;
+    const app = novi;
+    const nothingServed = "Novi stopped before serving anything or running any background work.";
+    await startStep(
+      {
+        doing: `starting its services on ${runtime.where}`,
+        cause: databaseFailure,
+        left: nothingServed,
+      },
+      () => app.start(),
+    );
+    try {
+      await ensureSampleDatasource(app.services);
+    } catch (error) {
+      // The sample is a welcome, not a need: a server that cannot add it still serves.
+      logger.warn("Novi could not add the sample data source.", { error });
+    }
+    const setupUrl = await startStep(
+      {
+        doing: `making the setup link in ${runtime.where}`,
+        cause: databaseFailure,
+        left: nothingServed,
+      },
+      () => ensureSetupLink(app.services),
+    );
+    if (setupUrl) {
+      // A warning, so that it is still printed when the log level hides ordinary lines:
+      // the link is the only way into a new installation.
+      logger.warn(
+        "Novi is not set up yet. Open the setup link to create the first administrator; it works once.",
+        { setupUrl },
+      );
+    }
+    server = await startStep(
+      {
+        doing: `listening on ${config.host}:${config.port}`,
+        cause: listenFailure,
+        left: nothingServed,
+      },
+      () => listen(app, config),
+    );
   } catch (error) {
-    await runtime.close();
+    // What was begun is given up, so the process ends holding nothing (the data directory's lock).
+    await begun?.close().catch(() => {});
+    await signals?.close().catch(() => {});
+    await runtime.close().catch(() => {});
     throw error;
   }
-
-  // Servers on one PostgreSQL database share query work; one in embedded mode is alone.
-  const signals = runtime.database.mode === "postgres" ? runtime.database.signals(logger) : null;
-  const novi = createApp({
-    config,
-    db: runtime.database.db,
-    ready: runtime.database.ready,
-    engines,
-    connectContext: connectContextOf(config),
-    logger,
-    secrets: createSecretBox(runtime.secretKeys),
-    webDist: DEFAULT_WEB_DIST,
-    cluster: signals === null ? null : { signals, heartbeat: runtime.database.heartbeat },
-  });
-  await novi.start();
-  try {
-    await ensureSampleDatasource(novi.services);
-  } catch (error) {
-    // The sample is a welcome, not a need: a server that cannot add it still serves.
-    logger.warn("Novi could not add the sample data source.", { error });
-  }
-  novi.services.jobs.start();
-
-  const setupUrl = await ensureSetupLink(novi.services);
-  if (setupUrl) {
-    // A warning, so that it is still printed when the log level hides ordinary lines:
-    // the link is the only way into a new installation.
-    logger.warn(
-      "Novi is not set up yet. Open the setup link to create the first administrator; it works once.",
-      { setupUrl },
-    );
-  }
-
-  const server = serve(
-    { fetch: novi.app.fetch, port: config.port, hostname: config.host },
-    (info) =>
-      logger.info(
-        `Novi is listening on ${config.host}:${info.port}; people open ${config.site.origin}.`,
-      ),
+  logger.info(
+    `Novi is listening on ${config.host}:${config.port}; people open ${config.site.origin}.`,
   );
+  novi.services.jobs.start();
 
   let stopping = false;
   const stop = async (signal: NodeJS.Signals) => {
@@ -188,7 +257,7 @@ function end(signal: NodeJS.Signals): never {
 async function runMigrations(config: Config, logger: Logger): Promise<void> {
   const runtime = await openRuntime(config, logger);
   try {
-    await runtime.database.migrate();
+    await prepareDatabase(runtime);
     logger.info("Migrations are applied.", { mode: config.mode });
   } finally {
     await runtime.close();
@@ -204,7 +273,7 @@ async function printRecoveryLink(
   if (!email) throw new Error("Give the person's email: recovery-link <email>.");
   const runtime = await openRuntime(config, logger);
   try {
-    await runtime.database.migrate();
+    await prepareDatabase(runtime);
     const novi = createApp({
       config,
       db: runtime.database.db,
@@ -251,15 +320,8 @@ export async function startNovi(options: StartOptions): Promise<void> {
       process.exit(2);
     }
   } catch (error) {
-    if (
-      error instanceof DataDirectoryError ||
-      error instanceof SchemaError ||
-      error instanceof NoviError
-    ) {
-      logger.error(error.message);
-    } else {
-      logger.error("Novi could not start.", { error });
-    }
+    if (saysEnough(error) || error instanceof NoviError) logger.error(error.message);
+    else logger.error("Novi could not start.", { error });
     process.exit(1);
   }
 }

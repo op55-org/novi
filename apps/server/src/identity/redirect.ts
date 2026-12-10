@@ -12,6 +12,7 @@ import type { Context, Hono } from "hono";
 import { getCookie } from "hono/cookie";
 import { isUniqueViolation } from "../db/errors.ts";
 import { type SignInPurpose, signInProviders, signInTransactions } from "../db/schema.ts";
+import { transaction } from "../db/transactions.ts";
 import type { AppEnv } from "../http/router.ts";
 import { hashToken, newToken } from "../platform/tokens.ts";
 import { audit } from "../services/audit.ts";
@@ -391,7 +392,7 @@ async function signInThrough(
   const refused = (failure: SignInFailure, byAddress = false): Refused => ({ failure, byAddress });
   for (let round = 0; ; round++) {
     try {
-      return await services.db.transaction(async (tx) => {
+      return await transaction(services.db, async (tx) => {
         const [row] = await tx
           .select()
           .from(signInProviders)

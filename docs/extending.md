@@ -1021,7 +1021,7 @@ PGlite with stand-ins; its conformance suite is skipped without one.
 
 | Suite | File | Holds the engine to |
 | --- | --- | --- |
-| Driver conformance | `packages/connectors/test/support/conformance.ts`, called from `test/<id>.test.ts` with `describeConformance` | Types and nulls, binary values, batch sizes, bound values, introspection (with `declaresKeys`, keys the fixture declares are reported as declared), one statement, no writes, cancelling at every point, limits, what a run read, closing, connection failures. `checkCapabilities` checks the declaration. |
+| Driver conformance | `packages/connectors/test/support/conformance.ts`, called from `test/<id>.test.ts` with `describeConformance` | Types and nulls, binary values, batch sizes, bound values, introspection (with `declaresKeys`, keys the fixture declares are reported as declared; only the schemas asked for; and, where it declares `resumesListing`, a listing begun after any table it listed gives exactly the rest), one statement, no writes, cancelling at every point, limits, what a run read, closing, connection failures. `checkCapabilities` checks the declaration. |
 | Function vectors | `packages/sql/test/vectors.test.ts` | Each function's expected results. |
 | Typed-column vectors | `packages/sql/test/typed-vectors.test.ts` | Every number function over real columns of each engine's number types, at their extremes, around zero, and at halves: the expected value, a failure only past 64 bits, never another number. |
 | Missing values | `packages/sql/test/missing.test.ts` | Each function with a missing argument in each place, against its `missing` rule. |

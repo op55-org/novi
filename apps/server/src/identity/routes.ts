@@ -12,6 +12,7 @@ import { asc, eq, sql } from "drizzle-orm";
 import type { Context } from "hono";
 import { renamePersonalCollection } from "../content/personal.ts";
 import { signInProviders, users } from "../db/schema.ts";
+import { transaction } from "../db/transactions.ts";
 import type { AppEnv, Router } from "../http/router.ts";
 import { audit } from "../services/audit.ts";
 import { readInstanceSettings, readSignInRequired } from "../services/settings.ts";
@@ -114,7 +115,7 @@ export function registerIdentityRoutes(router: Router, services: Services): void
 
   router.publicRoute(authRoutes.signOut, async ({ subject, session, request, c }) => {
     if (session && subject) {
-      await services.db.transaction(async (tx) => {
+      await transaction(services.db, async (tx) => {
         await endSession(tx, session.id);
         await audit(
           services,
@@ -133,7 +134,7 @@ export function registerIdentityRoutes(router: Router, services: Services): void
   });
 
   router.route(authRoutes.signOutEverywhere, async ({ subject, actor, c }) => {
-    await services.db.transaction(async (tx) => {
+    await transaction(services.db, async (tx) => {
       await endUserSessions(tx, subject.userId);
       await audit(services, tx, actor, {
         action: "user.sign-out-everywhere",
@@ -168,7 +169,7 @@ export function registerIdentityRoutes(router: Router, services: Services): void
   );
 
   router.route(meRoutes.update, async ({ subject, session, body, actor }) => {
-    await services.db.transaction(async (tx) => {
+    await transaction(services.db, async (tx) => {
       const now = services.clock.now();
       await tx
         .update(users)

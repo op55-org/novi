@@ -8,6 +8,7 @@ import {
   type RunState,
   runEventSchema,
 } from "@novi/core";
+import { momentaryFailure } from "../db/errors.ts";
 import type { Logger } from "../platform/logger.ts";
 
 /**
@@ -281,7 +282,8 @@ export function errorEvent(error: unknown, key?: string): RunEvent {
   const failure =
     error instanceof NoviError
       ? error
-      : new NoviError("internal", "Something went wrong on the server while running this.");
+      : (momentaryFailure(error) ??
+        new NoviError("internal", "Something went wrong on the server while running this."));
   const body: Extract<RunEvent, { type: "error" }>["error"] = {
     code: failure.code,
     message: failure.message,

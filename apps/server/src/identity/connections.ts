@@ -7,6 +7,7 @@ import {
   signInProviders,
   users,
 } from "../db/schema.ts";
+import { transaction } from "../db/transactions.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import { assertAdministratorRemains } from "./administrators.ts";
@@ -31,7 +32,7 @@ export async function disconnectIdentity(
   userId: string,
   providerId: string,
 ): Promise<UserDetail> {
-  return services.db.transaction(async (tx) => {
+  return transaction(services.db, async (tx) => {
     // Locked in the order a sign-in locks them: the provider, the person, their memberships.
     const [provider] = await tx
       .select({ name: signInProviders.name })

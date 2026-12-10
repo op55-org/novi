@@ -29,6 +29,7 @@ import {
   signInProviders,
   users,
 } from "../db/schema.ts";
+import { transaction } from "../db/transactions.ts";
 import { audit } from "../services/audit.ts";
 import { readSignInRequired } from "../services/settings.ts";
 import type { Actor, Services } from "../services.ts";
@@ -316,7 +317,7 @@ export async function createProvider(
 ): Promise<SignInProvider> {
   const implementation = implementationOf(services, input.type);
   const { settings, secrets } = await readForm(services, implementation, input.settings, {});
-  return services.db.transaction(async (tx) => {
+  return transaction(services.db, async (tx) => {
     await checkGroupMappings(tx, input.groupMappings ?? []);
     const now = services.clock.now();
     const id = newId(now.getTime());
@@ -372,7 +373,7 @@ export async function updateProvider(
     changes.settings === undefined
       ? null
       : await readForm(services, implementation, changes.settings, openSecrets(services, read));
-  return services.db.transaction(async (tx) => {
+  return transaction(services.db, async (tx) => {
     const [current] = await tx
       .select()
       .from(signInProviders)
@@ -517,7 +518,7 @@ export async function setProviderEnabled(
   id: string,
   enabled: boolean,
 ): Promise<SignInProvider> {
-  return services.db.transaction(async (tx) => {
+  return transaction(services.db, async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(${SIGN_IN_LOCK})`);
     // Held before the administrators' lock, as a sign-in through it holds it first.
     const current = await lockProvider(tx, id);
@@ -559,7 +560,7 @@ export async function setProviderEnabled(
  * in would be left.
  */
 export async function deleteProvider(services: Services, actor: Actor, id: string): Promise<void> {
-  await services.db.transaction(async (tx) => {
+  await transaction(services.db, async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(${SIGN_IN_LOCK})`);
     // Locked in the order a sign-in and a change of a person lock them: the provider, the
     // people it changes, their memberships, and then the administrators' lock.

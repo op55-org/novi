@@ -134,8 +134,12 @@ The application database holds:
   collection, a person, the instance settings (a counter kept with them), or
   grants,
   each of which writes only the properties it names; and a change to a
-  data source's connection (its `settingsVersion`); any other change to a
-  data source writes only the fields it names.
+  data source, which writes only the fields it names: its connection under
+  `settingsVersion` (raised only by a change to the connection, which also
+  reopens its pool), everything else (name, description, sync interval,
+  sampling, schemas, statement limit, result lifetime) under its
+  `revision`. A form sends the revisions of what it changes, so a change
+  to the connection does not refuse a rename read before it.
 - A change to a person is one request in one transaction: their details
   and the groups an administrator chose for them (replacing those, and
   leaving what a sign-in provider gives) succeed or fail together.
@@ -199,13 +203,33 @@ The application database holds:
   with the new place), so an administrator can still put it away, and
   answer its outline. Instance settings a release cannot read fall back
   to the defaults.
-- Content changes take their locks in one order (`db/transactions.ts`):
+- Changes take their locks in one order (`db/transactions.ts`). Content:
   the collection tree's lock, then a dashboard's row, then its questions'
-  rows, then collections' own rows. A transaction the database gives up
+  rows, then collections' own rows. A data source's metadata: the source's
+  row, then its tables, then their fields; a save of the source holds its
+  row. People: the person's row (several in order of id), then their
+  memberships, then the last administrator's lock. Rows whose keys do not
+  change are held `FOR NO KEY UPDATE`, which rows referring to them do not
+  wait for. A transaction the database gives up
   for another (a deadlock, `40P01`, or a serialization failure, `40001`)
   runs again from the start, up to four times in all, and is then
   answered `unavailable`, "Someone else was changing the same things at
-  the same moment. Try again."; it is never a failure of the server. A collection above one the
+  the same moment. Try again."; it is never a failure of the server.
+- A passing moment of the application database is answered `unavailable`
+  (which a page offers to try again), never as a failure of the server,
+  decided in one place (`db/errors.ts`, `momentaryFailure`):
+
+  | The database | The person reads |
+  | --- | --- |
+  | gave a transaction up for another (`40P01`, `40001`, after the tries above), ended a lock wait at `lock_timeout` (`55P03`), or cancelled a statement (`57014`) | Someone else was changing the same things at the same moment. Try again. |
+  | lost the connection the request ran on (ended by an administrator, a restart, a failover, a proxy, or the idle-in-transaction limit; class `08`; a reset socket) | The server lost its connection to its database for a moment, and nothing was changed. Try again. |
+  | lost it as the request's transaction committed, its work done | The server lost its connection to its database while saving, so it cannot tell whether your change was saved. Reload to see, and make it again if it was not. |
+
+  Every connection a pool opens listens for its own loss for its whole
+  life, idle or held, so a lost connection fails the work that held it
+  and nothing else: the process goes on, and the pool opens another. The
+  log says a connection was lost, without statements' values or rows.
+- A collection above one the
   person may see, but that they may not see themselves, is in its path
   without its name: the web app shows it as a restricted collection.
 
@@ -928,7 +952,7 @@ written in, registered with the server as one entry
 | `defaultStatementLimit` | Optional: how many statements a source of the engine runs at once, all servers together, unless an administrator sets another number (16 when absent). |
 | `connect(config, context)` | Opens a pool and returns a connection with the members below. The context checks hosts and files, gives the source's time zone, what the dialect needs of every session (`session`: functions to register, settings to send), and a work folder of the source's own where the driver lets the engine write temporary files. |
 | `test()` | Checks reachability, credentials, and that the account allows what the dialect needs, with errors a person can act on. |
-| `introspect(options)` | Lists schemas, tables, columns, keys, and the columns each table is partitioned and sorted by, in pages, with schema filters. |
+| `introspect(options)` | Lists schemas, tables, columns, keys, and the columns each table is partitioned and sorted by, in pages, with schema filters; where it declares `resumesListing`, from after a given table (`after`), each page at the cost of a page. |
 | `run(request, options)` | Runs one statement and returns its columns, an async iterator of row batches, what the engine calls the statement, and what it read. |
 | `close()` | Releases the pool. |
 
@@ -941,6 +965,7 @@ written in, registered with the server as one entry
 | `binds` | Whether the engine takes bound values. Without them only native queries without tags run: Novi never writes a value into a statement's text, so the pipeline refuses questions built without SQL and tags on such a source, saying why. |
 | `limits` | Which of a run's limits the engine itself enforces: time, rows, bytes of the result, and bytes a statement may read. |
 | `billsByRead` | Whether the engine bills by the data a statement reads; profiling is off by default for its sources. |
+| `resumesListing` | Whether a listing can begin after a given table, so a sync that stopped goes on from there. Every built-in driver does; a pass of a driver that cannot lists from the start. |
 
 - A request is `{ kind: "sql", text, params, kinds }` or a kind of the
   driver's own, so engines that are not SQL fit the same contract with
@@ -1108,11 +1133,20 @@ After a source is added, and on a schedule, Novi:
    humanized display name and an inferred semantic type. Tables and fields
    that disappear are marked inactive; one that returns under the same name
    is the same table, with its metadata and grants.
-   - There is no limit on how many tables a source has. A sync reads in
-     passes of at most 10 minutes, page by page, each page in a
+   - There is no limit on how many tables a source has. A sync (a round)
+     reads in passes of at most 10 minutes, page by page, each page in a
      transaction of its own; when a pass runs out of time, the next one
-     starts within a minute and goes on where it stopped. Each table
-     records the sync that last read it.
+     starts within a minute and goes on where it stopped: its listing
+     begins after the last table the round listed, so a pass costs what it
+     reads, not what came before. Each table records the round that last
+     read it.
+   - A round ends **unfinished** when a pass makes no progress (its
+     listing neither ended nor gave a table the round had not read, as
+     when it fails at the same place each time), or when it began more
+     than 24 hours ago. What it read stands; the next sync reads every
+     table from the start, so a round that ends `ok` has read every table
+     once since it began. The administrator sees "Sync did not finish" and
+     why.
    - Drivers list each schema's tables together, so once a listing moves
      past a schema, that schema was read in full. Only tables missing from
      a schema read in full are marked inactive; when the listing ends, so
@@ -1164,9 +1198,12 @@ After a source is added, and on a schedule, Novi:
 
 Admins can edit display names, descriptions, semantic types, visibility,
 displays, how a column stores times, and foreign keys the database does not
-declare. A sync never overwrites an edit: sync and edits each lock the rows
-they change and read them inside their transaction, so an edit committed
-at any moment is kept. Sync also records what it read
+declare. A sync never overwrites an edit: every change to a source's tables
+and fields (a sync's page, an edit, putting a property back) holds the
+source's row first and reads what it changes after, so a page and an edit
+wait for each other and an edit committed at any moment is kept. The lock
+is `FOR NO KEY UPDATE`, so a run recording an execution on the source does
+not wait for a page. Sync also records what it read
 from the database (comments, how times are stored, declared keys), so an
 edit can be put back to what sync found, one property at a time; sync then
 keeps that property current again. Administrators see which properties are
@@ -2674,14 +2711,19 @@ making a token says so.
 Each token and each person has a day's budget of tool calls, statements,
 rows returned, bytes returned, and bytes the data sources read (where they
 say). They are counted in the application database (`agent_usage`), so
-every server counts the same; a key's day begins at its first call.
+every server counts the same; a key's day begins at its first call, and
+begins, ends, and says when it renews on the database's clock, never a
+server's.
 
 - A call is counted before it runs, in the statement that reads the
   counters, and refused (`rate-limited`, with when to try again) when
   either budget is spent; what it used is added when it ends. Calls
   running at once when a budget runs out finish, so a budget can be passed
-  by what they return.
+  by what they return. The count is one statement on the counter's row,
+  so servers asking at once for a budget's last call pass it once.
 - A spent budget of statements or rows leaves an agent its metadata.
+- A server whose database a newer release has upgraded refuses `/mcp`
+  as it refuses the API ([New versions](running.md#new-versions)).
 
 ### The endpoint
 
@@ -2760,7 +2802,7 @@ logged by its kind alone.
 | Script injection | Text from databases and users rendered as text; Markdown through a sanitizer; links limited to `http`, `https`, and `mailto`; a [content security policy](#content-security-policy). |
 | Password guessing, and limits turned on a victim | [Limits](#limits) by account and address, by account, and by address (IPv6 by /64), kept in the database so replicas share them, each attempt counted in one statement before its password is hashed, refused attempts counted nowhere; callbacks counted only once they match an attempt of their browser; forwarded addresses trusted only from configured proxies. |
 | Runaway queries | Time, row, and byte limits; cancellation that reaches the engine; bounded pools and queues; limits per user and per source. See [Large data](#large-data). |
-| Leaks through logs and errors | No SQL parameters, rows, or secrets in logs: a failed statement is logged by its SQLSTATE, constraint, and operation, and a driver's error by its code, never by their text; database error text only for people with native access. |
+| Leaks through logs and errors | No SQL parameters, rows, or secrets in logs: a failed statement is logged by its SQLSTATE, constraint, and operation, and a driver's error by its code, never by their text; database error text only for people with native access. Where a source is, and what its driver said of reaching it (a sync's failure and progress, a run that could not reach it, a connection test), only for administrators: anyone else gets the state alone. |
 | Formulas in exported files | Cells that start a formula are escaped in CSV. |
 | An agent doing more than its person may | Decided as the person at each call, then narrowed by the token ([Who an agent is](#who-an-agent-is)); a test checks for every person and question of a sample that an agent's runs answer as the person's own or are refused. |
 | Text in data steering an agent | Others' text only under `data`; drafts instead of saves; publishing a separate scope, of the token's own drafts, at the revision read; scopes and limits; budgets; nothing that administers. |
@@ -3134,6 +3176,17 @@ startup.
 | Secret key | Created in the data directory on first start | `NOVI_SECRET_KEY`, required |
 | Backups | A copy of the data directory, taken while Novi is stopped | The database's own |
 
+- **The data directory's lock.** An embedded server holds its data
+  directory by a lock file it rewrites every second
+  (`platform/data-dir.ts`). Its holder is alive if, and only if, the lock
+  is seen to change: a server that finds one watches it on its monotonic
+  clock for 4 seconds, is refused if it changes, and takes it over (by a
+  hard link to the next number, which one of several taking it at once
+  gets) if it does not. The process id and host it names are for messages
+  only. A clean stop deletes the lock; the holder checks its lock is still
+  its own at each heartbeat, and before any statement once its last
+  heartbeat is older than one can be, so one stopped past the watch
+  writes nothing more and exits.
 - **One container.** The server serves the API and the built web app on
   one port. `docker run -p 3000:3000 -v novi:/data novi` starts in embedded
   mode.
@@ -3167,24 +3220,42 @@ startup.
 | `NOVI_QUERY_HELD_RESULTS_MB` | four times `NOVI_QUERY_MAX_RESULT_MB` | Results the server holds at once, across sources and requests; a run executes only when its result limit fits. |
 
 - **Migrations** run at startup under an advisory lock, or as a separate
-  `migrate` step; a server is ready only when the schema is exactly the
-  one it expects, so servers of an older release stop serving once the
-  database moves ahead of them, and their background work pauses. Each
-  migration records the release that made it, and a server of an older
-  release refuses to start on (or migrate) a newer database, naming the
-  release it needs, before it runs a job or accepts a request. The
-  server's commands are `serve` (the default), `migrate`, and
-  `recovery-link <email>`.
+  `migrate` step, all of them in one transaction: one that fails leaves
+  the database as it was, and the error names the migration. A server is
+  ready only when the schema is exactly the one it expects. Each
+  migration records the release that made it (`settings`,
+  `schema-release`), and a server of an older release refuses to start on
+  (or migrate) a newer database, naming the release it needs, before it
+  runs a job or accepts a request. The server's commands are `serve` (the
+  default), `migrate`, and `recovery-link <email>`.
+- **An older server stops writing when the database moves ahead.** A
+  migration holds the release record's row for update from its start;
+  every transaction that may write reads that row for share first and is
+  refused (`unavailable`) when it names a schema other than the server's.
+  So a transaction begun during a migration waits for it rather than
+  deadlocking it, and an older server's transactions are refused from the
+  migration's commit on. Each server also looks at the schema every 5
+  seconds (`SCHEMA_POLL_MS`) and, once a newer release has upgraded it,
+  answers every API request but health with 503 and a message naming the
+  release, and pauses its background work: it claims no job, and a job
+  under way stops at its next lease renewal (every 30 seconds) and renews
+  no more, so a newer server takes it once its lease runs out. A single
+  statement written
+  outside a transaction is not fenced: in those 5 seconds an older server
+  may still write one (a run's record, a sign-in's state, a sync's
+  status). A release whose migration changes what such a row means must
+  still read rows written in the older meaning.
 - **Query work is shared** by the servers on one database: each keeps a
   row there while it is up, and they divide each source's statement
   limit, run each statement once, and keep results for each other
   ([Several servers](#several-servers)).
 - **Scheduled work** is rows in a jobs table claimed by one server at a
   time, so replicas do not repeat a sync. A claim counts an attempt and
-  holds a lease its server renews while the job runs; a job whose lease
-  runs out (its server died or stalled) is queued again, or failed once
-  its attempts are used up, and only the claim that holds it may record
-  how it ended. Jobs therefore run at least once, and each kind has a
+  holds a lease its server renews while the job runs, written and judged
+  on the database's clock (`now()`), so servers whose clocks differ agree
+  on it; a job whose lease runs out (its server died or stalled) is
+  queued again, or failed once its attempts are used up, and only the
+  claim that holds it may record how it ended. Jobs therefore run at least once, and each kind has a
   deadline past which it is stopped.
 - `/api/v1/health/live` says the process is up; `/api/v1/health/ready`
   says it can serve. An unreachable data source does not make Novi unready.

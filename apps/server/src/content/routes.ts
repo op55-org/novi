@@ -7,6 +7,7 @@ import {
   trashRoutes,
 } from "@novi/core";
 import { accessFor } from "../access/checker.ts";
+import { transaction } from "../db/transactions.ts";
 import type { Router } from "../http/router.ts";
 import { audit } from "../services/audit.ts";
 import { readSettings, updateSettings } from "../services/settings.ts";
@@ -152,7 +153,7 @@ export function registerContentRoutes(router: Router, services: Services): void 
 
   router.route(settingsRoutes.get, async () => readSettings(services.db));
   router.route(settingsRoutes.update, async ({ subject, actor, body }) => {
-    await services.db.transaction(async (tx) => {
+    await transaction(services.db, async (tx) => {
       await updateSettings(tx, body, { userId: subject.userId, at: services.clock.now() });
       await audit(services, tx, actor, {
         action: "settings.update",

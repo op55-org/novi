@@ -11,10 +11,11 @@ import { alias } from "drizzle-orm/pg-core";
 import type { Executor } from "../db/database.ts";
 import { isUniqueViolation } from "../db/errors.ts";
 import { groups, MANUAL_ORIGIN, memberships, signInProviders, users } from "../db/schema.ts";
+import { transaction } from "../db/transactions.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import { originColumns, originOf, providerOfMembership, sortOrigins } from "./memberships.ts";
-import { assertAnotherAdmin, raisePersonRevision } from "./people.ts";
+import { assertAnotherAdmin, holdPeople, raisePersonRevision } from "./people.ts";
 
 /**
  * Groups and their members, for administrators. Everyone and
@@ -76,7 +77,7 @@ export async function createGroup(
   actor: Actor,
   input: { name: string; description?: string | null },
 ): Promise<GroupDetail> {
-  return services.db.transaction(async (tx) => {
+  return transaction(services.db, async (tx) => {
     const now = services.clock.now();
     const id = newId(now.getTime());
     try {
@@ -107,7 +108,7 @@ export async function updateGroup(
   id: string,
   changes: { name?: string; description?: string | null },
 ): Promise<GroupDetail> {
-  return services.db.transaction(async (tx) => {
+  return transaction(services.db, async (tx) => {
     await getGroup(tx, id);
     if (isBuiltIn(id) && changes.name !== undefined) {
       throw new NoviError("forbidden", "Built-in groups keep their names.");
@@ -142,17 +143,16 @@ export async function deleteGroup(services: Services, actor: Actor, id: string):
       "Everyone and Administrators are built in and cannot be deleted.",
     );
   }
-  await services.db.transaction(async (tx) => {
+  await transaction(services.db, async (tx) => {
     const group = await getGroup(tx, id);
-    // Its members' groups change with it.
+    // Its members' groups change with it: their rows first, then the memberships (`holdPeople`).
     const members = await tx
       .select({ userId: memberships.userId })
       .from(memberships)
       .where(eq(memberships.groupId, id));
-    await raisePersonRevision(
-      tx,
-      members.map((row) => row.userId),
-    );
+    const memberIds = members.map((row) => row.userId);
+    await holdPeople(tx, memberIds);
+    await raisePersonRevision(tx, memberIds);
     await tx.delete(groups).where(eq(groups.id, id));
     await audit(services, tx, actor, {
       action: "group.delete",
@@ -224,9 +224,14 @@ export async function addMember(
   if (groupId === EVERYONE_GROUP_ID) {
     throw new NoviError("invalid-request", "Everyone already holds every person.");
   }
-  await services.db.transaction(async (tx) => {
+  await transaction(services.db, async (tx) => {
     await getGroup(tx, groupId);
-    const [user] = await tx.select({ id: users.id }).from(users).where(eq(users.id, userId));
+    // The person, then their memberships (`holdPeople`).
+    const [user] = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.id, userId))
+      .for("no key update");
     if (!user) throw new NoviError("not-found", "There is no such person.");
     const inserted = await tx
       .insert(memberships)
@@ -263,8 +268,10 @@ export async function removeMember(
       "Everyone holds every person; deactivate someone to keep them out.",
     );
   }
-  await services.db.transaction(async (tx) => {
+  await transaction(services.db, async (tx) => {
     await getGroup(tx, groupId);
+    // The person, then their memberships (`holdPeople`).
+    await holdPeople(tx, [userId]);
     const held = await tx
       .select({ origin: memberships.origin })
       .from(memberships)

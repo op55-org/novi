@@ -305,7 +305,7 @@ describe("addresses and providers saved before sign-in's security fixes", () => 
   }
 
   it("upgrades an embedded database", async () => {
-    const { client } = await databaseBefore("0020_signin_security");
+    const { client } = await databaseBefore("0022_signin_security");
     const database = embeddedDatabase(client);
     await upgradesKeepingAddresses(
       (text, params) => client.query(text, params),
@@ -314,7 +314,7 @@ describe("addresses and providers saved before sign-in's security fixes", () => 
   });
 
   it.skipIf(POSTGRES_URL === null)("upgrades a PostgreSQL database", async () => {
-    const { url, query } = await postgresBefore(POSTGRES_URL as string, "0020_signin_security");
+    const { url, query } = await postgresBefore(POSTGRES_URL as string, "0022_signin_security");
     const database = await openPostgresDatabase(url, { poolSize: 2, name: "novi-upgrade-test" });
     cleanup.unshift(() => database.close());
     await upgradesKeepingAddresses(query, () => database.migrate());

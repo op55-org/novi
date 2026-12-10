@@ -25,6 +25,7 @@ import {
   users,
   userTokens,
 } from "../db/schema.ts";
+import { transaction } from "../db/transactions.ts";
 import { audit } from "../services/audit.ts";
 import { readSignInRequired, writeInstanceSettings } from "../services/settings.ts";
 import type { RequestInfo, Services } from "../services.ts";
@@ -186,7 +187,7 @@ export async function completeSetup(
     );
   }
   const passwordHash = await services.passwords.hash(input.password);
-  return services.db.transaction(async (tx) => {
+  return transaction(services.db, async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(${SETUP_LOCK})`);
     if (await hasUsers(tx)) {
       throw new NoviError("conflict", "Novi is already set up. Sign in instead.");
@@ -326,7 +327,7 @@ export async function signInWithPassword(
   const signedIn =
     result === null
       ? null
-      : await services.db.transaction(async (tx) => {
+      : await transaction(services.db, async (tx) => {
           if (!(await result.confirm(tx))) return null;
           const started = await createSession(services, tx, result.userId, provider.id, request);
           await audit(services, tx, userActor(result.userId, request), {
@@ -367,7 +368,7 @@ export async function completePersonLink(
     );
   }
   const passwordHash = await services.passwords.hash(input.password);
-  return services.db.transaction(async (tx) => {
+  return transaction(services.db, async (tx) => {
     const used = await consumeLink(services, tx, input.token, [
       "invitation",
       "password-reset",
@@ -434,7 +435,7 @@ export async function changePassword(
   }
   const verified = user.passwordHash;
   const passwordHash = await services.passwords.hash(input.newPassword);
-  const changed = await services.db.transaction(async (tx) => {
+  const changed = await transaction(services.db, async (tx) => {
     // Written only over the password that was checked, under the row's lock.
     const changed = await tx
       .update(users)
@@ -494,7 +495,7 @@ export async function recoveryLink(
       `${found.length} people have ${email} as an address no provider verified. Set one of them a verified address first, or use another person's.`,
     );
   }
-  return services.db.transaction(async (tx) => {
+  return transaction(services.db, async (tx) => {
     const system = { subject: { type: "system" as const }, request: null };
     const [user] = await tx
       .select({ id: users.id, active: users.active })
