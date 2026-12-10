@@ -1222,9 +1222,12 @@ asks its questions there.
   on from there.
 - **How old an answer is.** A pool's lease carries its copy's `as_of`;
   a result keeps it (`ResultSet.asOf`), the result's footer says "Data as
-  of 14:05", a dashboard card says it in its menu, and a download's file
-  name ends with it (`Orders (as of 2026-12-10 14.05).csv`, on the report
-  zone's clock).
+  of 14:05", a dashboard card says it in its menu and when expanded, a
+  download's file name ends with it (`Orders (as of 2026-12-10 14.05).csv`,
+  on the report zone's clock), and `run_query` answers agents with it
+  (`asOf`). To agents' tools a synced source is a data source like any
+  other: they list it, describe its tables, and run queries on its copy;
+  nothing of its connection is in their answers.
 
 ## Running a query
 
@@ -2446,7 +2449,7 @@ checker decides as for the person, then narrows:
 | `list_tables` | `content:read` | metadata | Tables of a source, a part at a time. |
 | `describe_table` | `content:read` | metadata | Fields, keys, and what the engine supports. Profiles and value lists only where results may hold rows. |
 | `check_query` | `content:read` | metadata | Resolves and compiles a query document for its engine as running it would, and says what the query library or the compiler refuses, where, in their words. Runs nothing. |
-| `run_query` | `data:read` | rows | A query document, or a saved question, through the pipeline: at most the rows per answer and 64 KB, saying what was left out. |
+| `run_query` | `data:read` | rows | A query document, or a saved question, through the pipeline: at most the rows per answer and 64 KB, saying what was left out, and, from a [synced source](#synced-sources), when its copy was taken (`asOf`). |
 | `draft_question`, `draft_dashboard` | `drafts:write` | metadata | Saves a draft and answers with its link. |
 | `publish_draft` | `content:publish` | metadata | Saves one of the token's own drafts, into the person's own collection or the collections the token is limited to. |
 

@@ -10,13 +10,22 @@ import {
   type SyncedTable,
   throttled,
 } from "@novi/connectors";
-import { datasourceRoutes, type Json, type Query, resultRows, runRoutes } from "@novi/core";
+import {
+  call,
+  datasourceRoutes,
+  type Json,
+  type Query,
+  resultRows,
+  runRoutes,
+  type StructuredQuery,
+} from "@novi/core";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { queueDueSyncs } from "../src/datasources/sync.ts";
 import { tidyCopies } from "../src/datasources/synced.ts";
 import { jobs, syncedCopies } from "../src/db/schema.ts";
 import { syncedEngine } from "../src/engines.ts";
+import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
 import { rawRequest, runError, runResult } from "./support/sample-world.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
 
@@ -37,6 +46,9 @@ const ENTRIES: SyncedTable = {
     { name: "booked", type: "instant" },
   ],
 };
+
+/** The key the ledger takes: a value no answer may hold. */
+const LEDGER_KEY = "ledger-key-5c81e0f3";
 
 /** The service the ledger kind reads: rows by id, and when each last changed. */
 class Ledger {
@@ -72,6 +84,7 @@ function ledgerKind(ledger: Ledger): SyncedKind {
           controls: [
             { key: "book", kind: "text", label: "Book", required: true },
             { key: "key", kind: "secret", label: "Key", required: true },
+            { key: "address", kind: "text", label: "Address" },
           ],
         },
       ],
@@ -82,7 +95,7 @@ function ledgerKind(ledger: Ledger): SyncedKind {
     async connect(config) {
       return {
         async test() {
-          if (config.key !== "right") throw new Error("wrong key");
+          if (config.key !== LEDGER_KEY) throw new Error("wrong key");
           return { version: "ledger 1" };
         },
         tables: async () => [ENTRIES],
@@ -151,7 +164,7 @@ async function addLedger(name: string, extra: Record<string, unknown> = {}): Pro
     body: {
       name,
       engine: "ledger",
-      settings: { book: name, key: "right" },
+      settings: { book: name, key: LEDGER_KEY },
       access: "query",
       ...extra,
     },
@@ -376,5 +389,74 @@ describe("a synced source", () => {
 
     await admin.ok(datasourceRoutes.delete, { params: { id } });
     expect(existsSync(folder)).toBe(false);
+  });
+});
+
+describe("a synced source to agents", () => {
+  it("is a data source like any other; answers say how old the copy is and hold nothing of its connection", async () => {
+    const address = "https://ledger.example.com/contoso-books";
+    const id = await addLedger("Agent books", {
+      settings: { book: "Agent books", key: LEDGER_KEY, address },
+    });
+    await runJobs();
+    const asOf = (await detail(id)).copy?.asOf;
+    expect(asOf).toBe(server.clock.now().toISOString());
+
+    await turnOnAgents(admin, { results: "rows" });
+    const token = await makeToken(admin, ["content:read", "data:read", "data:sql"]);
+    const client = await connect(server, token.secret);
+    // Every answer as the client received it, text and structured content alike.
+    const answers: unknown[] = [];
+    const ask = async (name: string, args: Record<string, unknown>) => {
+      const result = await client.callTool({ name, arguments: args });
+      answers.push(result);
+      return structured(result);
+    };
+    try {
+      const listed = (await ask("list_data_sources", {})) as {
+        data: { dataSources: { id: string }[] };
+      };
+      expect(listed.data.dataSources.find((each) => each.id === id)).toEqual({
+        id,
+        name: "Agent books",
+        description: null,
+        engine: "Ledger",
+        access: "query",
+        sql: true,
+      });
+      const tables = (await ask("list_tables", { dataSourceId: id })) as {
+        data: { tables: { id: string; schema: string | null; name: string }[] };
+      };
+      expect(tables.data.tables.map((table) => table.name)).toEqual(["entries"]);
+      const [entries] = tables.data.tables;
+      if (!entries) throw new Error("The copy's table was not listed.");
+      expect(await ask("describe_table", { tableId: entries.id })).toMatchObject({
+        data: { table: { name: "entries", dataSourceId: id } },
+      });
+
+      const counted: StructuredQuery = {
+        type: "structured",
+        version: 1,
+        datasourceId: id,
+        source: { type: "table", schema: entries.schema, table: "entries" },
+        stages: [{ aggregations: [{ name: "count", expr: call("count", []) }] }],
+      };
+      expect(await ask("run_query", { query: counted })).toMatchObject({
+        data: { rows: [[2]] },
+        asOf,
+      });
+      // SQL written by hand reaches the copy's own tables, and says how old they are too.
+      const listedBySql = await ask("run_query", {
+        query: native(id, "SELECT table_name FROM information_schema.tables ORDER BY 1"),
+      });
+      expect(listedBySql).toMatchObject({ data: { rows: [["entries"]] }, asOf });
+    } finally {
+      await client.close();
+    }
+    const text = JSON.stringify(answers);
+    expect(text).toContain("Agent books");
+    expect(text).not.toContain(LEDGER_KEY);
+    expect(text).not.toContain("ledger.example.com");
+    expect(text).not.toContain("contoso-books");
   });
 });
