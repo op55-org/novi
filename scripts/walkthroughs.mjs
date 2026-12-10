@@ -101,6 +101,13 @@ const WALKTHROUGHS = [
     prepare: { script: "policy-nothing-prepare.mjs" },
   },
   {
+    name: "pictures",
+    script: "pictures.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+    prepare: { script: "pictures-prepare.mjs" },
+  },
+  {
     name: "admin-data",
     script: "admin-data.steps",
     sizes: "desktop",
@@ -111,6 +118,20 @@ const WALKTHROUGHS = [
     script: "admin-people.steps",
     sizes: "desktop",
     prepare: { script: "admin-people-prepare.mjs" },
+  },
+  {
+    name: "agents",
+    script: "agents.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+    prepare: { script: "agents-prepare.mjs" },
+  },
+  {
+    name: "agents-phone",
+    script: "agents-phone.steps",
+    sizes: "phone",
+    viewportOnly: true,
+    prepare: { script: "agents-prepare.mjs" },
   },
   {
     name: "sign-in",

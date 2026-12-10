@@ -5,6 +5,7 @@ import {
   type VisualizationDefinition,
   type VisualizationImplementation,
 } from "../../contracts.ts";
+import { shopExample } from "../../examples.ts";
 import type { ResultStats } from "../../stats.ts";
 import { fit, misfit, priceColumns } from "../../suitability.ts";
 
@@ -34,4 +35,5 @@ export const candlestick: VisualizationDefinition = {
   suitability: fits,
   load: async () =>
     (await import("./implementation.ts")).implementation as VisualizationImplementation,
+  example: shopExample((shop) => shop.weeklyExchangeRate(), "Euro to dollar, by week"),
 };

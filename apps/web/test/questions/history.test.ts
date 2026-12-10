@@ -206,6 +206,25 @@ describe("an unsaved question kept in the tab", () => {
     ).toHaveProperty("error");
     expect(readDraftDocument("not a question")).toHaveProperty("error");
   });
+
+  it("keeps the name and place an agent proposed, apart from what it asks", () => {
+    const proposed = { name: "Orders, as an agent named them", collectionId: null };
+    const draft: QuestionDraft = { ...draftOf(ordersQuery()), proposed };
+    const store = keep();
+    const read = readDraftAddress(store, draftAddress(store, draft));
+    expect(read.kind === "draft" && read.draft.proposed).toEqual(proposed);
+    // What it is proposed to be called is not part of what it asks.
+    expect(sameContent(draft, draftOf(ordersQuery()))).toBe(true);
+    for (const broken of [
+      { name: "" },
+      { name: 3, collectionId: null },
+      { name: "x", collectionId: "no" },
+    ]) {
+      expect(
+        readDraftDocument({ version: 1, ...draftOf(ordersQuery()), proposed: broken }),
+      ).toHaveProperty("error");
+    }
+  });
 });
 
 describe("a draft and its revision", () => {

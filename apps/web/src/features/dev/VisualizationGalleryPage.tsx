@@ -1,7 +1,12 @@
 import "./gallery.css";
 import "./visualizationGallery.css";
 import { NoviError, type ResultSet } from "@novi/core";
-import { builtinVisualizations, createVisualizationRegistry, type StoredSettings } from "@novi/viz";
+import {
+  builtinVisualizations,
+  createVisualizationRegistry,
+  type StoredSettings,
+  type VisualizationDefinition,
+} from "@novi/viz";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDocumentTitle } from "../../app/shell/Page.tsx";
 import { themeOptions } from "../../app/shell/UserMenu.tsx";
@@ -19,8 +24,9 @@ import {
   type VisualizationRun,
   VisualizationSettings,
 } from "../visualization/index.ts";
+import { useExample } from "./examples.ts";
 import { rankedList } from "./rankedList.ts";
-import { AWKWARD, EXACT, LARGE, SHOP, sample, showcaseOf } from "./visualizationSamples.ts";
+import { AWKWARD, EXACT, LARGE, SHOP, sample } from "./visualizationSamples.ts";
 
 const SECTIONS = [
   ["live", "Picker and settings"],
@@ -267,43 +273,62 @@ function LiveSection({ onClick }: { onClick: (event: VisualizationClickEvent) =>
 
 function EverySection({ onClick }: { onClick: (event: VisualizationClickEvent) => void }) {
   const registry = useVisualizationRegistry();
-  const showcases = registry.list().flatMap((definition) => showcaseOf(definition) ?? []);
   return (
     <Section
       id="every"
       title="Every visualization"
-      intro="Each registered visualization on the sample shop's results, at a dashboard card's size (240 by 160) and a page's."
+      intro="Each registered visualization on its own example, at a dashboard card's size (240 by 160) and a page's."
     >
       <div className="vgallery__every" data-check="every">
-        {showcases.map((entry) => {
-          const source = sample(entry.sample);
-          if (!source) return null;
-          const result = source.result();
-          return (
-            <div key={`${entry.type}-${entry.sample}`} className="vgallery__pair">
-              <Drawn
-                size="card"
-                title={entry.type}
-                note={source.title}
-                result={result}
-                type={entry.type}
-                settings={entry.settings}
-                onClick={onClick}
-              />
-              <Drawn
-                size="page"
-                title={`${entry.type}: ${source.title}`}
-                note={entry.settings ? "with settings" : "as chosen automatically"}
-                result={result}
-                type={entry.type}
-                settings={entry.settings}
-                onClick={onClick}
-              />
-            </div>
-          );
-        })}
+        {registry.list().map((definition) => (
+          <Example key={definition.id} definition={definition} onClick={onClick} />
+        ))}
       </div>
     </Section>
+  );
+}
+
+/** A visualization drawn on the example it brings (`VisualizationDefinition.example`). */
+function Example({
+  definition,
+  onClick,
+}: {
+  definition: VisualizationDefinition;
+  onClick: (event: VisualizationClickEvent) => void;
+}) {
+  const example = useExample(definition);
+  if (example.status === "loading") return null;
+  if (example.status === "none") {
+    return (
+      <div className="vgallery__pair">
+        <Frame size="card" title={definition.id} note="brings no example">
+          {null}
+        </Frame>
+      </div>
+    );
+  }
+  const { title, result, settings } = example.example;
+  return (
+    <div className="vgallery__pair">
+      <Drawn
+        size="card"
+        title={definition.id}
+        note={title}
+        result={result}
+        type={definition.id}
+        settings={settings}
+        onClick={onClick}
+      />
+      <Drawn
+        size="page"
+        title={`${definition.id}: ${title}`}
+        note={settings ? "with settings" : "as chosen automatically"}
+        result={result}
+        type={definition.id}
+        settings={settings}
+        onClick={onClick}
+      />
+    </div>
   );
 }
 

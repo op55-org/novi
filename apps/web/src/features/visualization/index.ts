@@ -9,18 +9,32 @@
 export type {
   ColumnSort,
   HeaderSort,
+  PictureFormat,
   ScreenRect,
   VisualizationClickEvent,
+  VisualizationPicture,
   VisualizationRendered,
   VisualizationRun,
 } from "./contracts.ts";
 export { preloadDrawing } from "./loading.ts";
 export { VisualizationPicker, type VisualizationPickerProps } from "./Picker.tsx";
+export {
+  VisualizationPickerButton,
+  type VisualizationPickerButtonProps,
+} from "./PickerButton.tsx";
+export { pictureEntries } from "./pictureMenu.tsx";
 export { useVisualizationRegistry, VisualizationRegistryProvider } from "./registry.tsx";
 export {
   VisualizationSettings,
   type VisualizationSettingsProps,
 } from "./settings/VisualizationSettings.tsx";
-export { isChanged, removeAt, type SettingPath, setAt, storedAt } from "./sparse.ts";
+export {
+  isChanged,
+  removeAt,
+  type SettingPath,
+  setAt,
+  storedAt,
+  storedVisualization,
+} from "./sparse.ts";
 export { automaticType, drawnType, type VisualizationState, visualizationState } from "./state.ts";
 export { Visualization, type VisualizationProps } from "./Visualization.tsx";

@@ -11,6 +11,7 @@ import { barCell, type GridColumn, type GridModelOptions } from "herceg/grid/mod
 import type { PivotGridModelOptions } from "herceg/grid/pivot";
 import { type PivotValue, pivotRows, type RowPivot } from "herceg/pivot";
 import type { CellClick, PivotCellClick } from "./click.ts";
+import type { VizColumn } from "./columns.ts";
 import type { GridDrawing, PivotDrawing } from "./contracts.ts";
 import type { HercegTable } from "./table.ts";
 
@@ -29,6 +30,29 @@ export interface GridColumnDescription {
   bar: boolean;
   /** Colors each cell by the thresholds and mappings of the column's display. */
   colored: boolean;
+}
+
+/**
+ * CSS pixels a grid's column of `column` takes where no one set its width:
+ * enough for its kind of values written in full (a date and time, a
+ * number), wider for text. Herceg's grids do not size columns to what
+ * they hold.
+ */
+export function columnWidth(column: Pick<VizColumn, "baseType" | "semanticType">): number {
+  switch (column.baseType) {
+    case "boolean":
+      return 96;
+    case "date":
+      return 128;
+    case "datetime":
+      return 168;
+    case "integer":
+    case "float":
+    case "decimal":
+      return 120;
+    default:
+      return column.semanticType === "description" ? 320 : 180;
+  }
 }
 
 /**
@@ -100,11 +124,14 @@ export function pivotModelOptions(
   table: HercegTable,
 ): PivotGridModelOptions {
   const ops: Record<string, GroupAggregate> = {};
-  const aggregates: Record<string, { title: string }> = {};
+  const aggregates: Record<string, { title: string; width?: number }> = {};
   const apart = new Set((drawing.apart ?? []).map((entry) => entry.column));
   for (const measure of drawing.measures) {
     ops[measure.column] = apart.has(measure.column) ? only(measure.column) : sum(measure.column);
-    aggregates[measure.column] = { title: measure.title };
+    aggregates[measure.column] = {
+      title: measure.title,
+      ...(measure.width !== undefined ? { width: measure.width } : {}),
+    };
   }
   const fields = [
     ...drawing.fields,
@@ -118,6 +145,7 @@ export function pivotModelOptions(
   });
   return {
     data: pivot,
+    ...(drawing.rowsWidth !== undefined ? { rowColumn: { width: drawing.rowsWidth } } : {}),
     aggregates,
     fields,
     timeZone: drawing.timeZone,
