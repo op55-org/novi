@@ -18,6 +18,7 @@ import { crossBases, crossResults } from "./cross.ts";
 import { readDrawing, SYMBOLS } from "./drawn.ts";
 import { faultsOf, heldToSuite, settingsToTry, untriedControls } from "./every.ts";
 import { registry, staticContext } from "./helpers.ts";
+import { SMALL, smallFaults } from "./sizes.ts";
 
 /**
  * The suite's checker (`faultsOf`, as `every.ts` runs it) against charts
@@ -936,5 +937,21 @@ describe("pairs Herceg names alike", () => {
     expect(faultsOf(await registry.load("bar"), "bar", result, settings)).toContain(
       "two pairs of bar are both named “sum, total, North” where Herceg colors them",
     );
+  });
+});
+
+describe("charts made to be wrong when small", () => {
+  it("a line that drops its legend on a phone fails: its series are named nowhere", async () => {
+    const result = byTeamAndRegion();
+    const size = SMALL[0];
+    const context = { ...staticContext(), width: size.width, height: size.height };
+    const own = await registry.load("line");
+    const settings = { x: "team", series: "region" };
+    const drawing = chart(drawWith(own, "line", result, settings, context).drawing);
+    expect(smallFaults("line", drawing, result, settings, size)).toEqual([]);
+    const dropped = { ...drawing, options: { ...drawing.options, legend: false } };
+    expect(smallFaults("line", dropped, result, settings, size)).toEqual([
+      "2 of 2 series are named nowhere (East)",
+    ]);
   });
 });
