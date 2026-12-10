@@ -7,9 +7,7 @@ import {
   type ChartMark,
   type ColumnInput,
   category,
-  col,
   derive,
-  type Expr,
   encodedCategory,
   type Format,
   line,
@@ -1077,7 +1075,7 @@ export function buildCartesian(
         ...singleColor,
         curve,
         markers: settings.markers,
-        ...continuityOf(continuity, yField),
+        ...(continuity ? { continuity } : {}),
       }),
     );
     drawn.info.line = markInfo(data, yNames);
@@ -1106,13 +1104,7 @@ export function buildCartesian(
         curve,
         markers: settings.markers,
         ...(stack !== undefined ? { stack } : {}),
-        // A stack holds a value at every position (`stackTable`): its own
-        // missing values add nothing, and are no gap.
-        ...(stack === undefined
-          ? continuityOf(continuity, yField)
-          : continuity
-            ? { continuity }
-            : {}),
+        ...(continuity ? { continuity } : {}),
       }),
     );
     drawn.info.area = markInfo(data, yNames);
@@ -1533,7 +1525,7 @@ function drawCombo(
       y: column.name,
       axis: axisOf(column),
       color: colors[column.name] ?? "",
-      ...continuityOf(continuity, column.name),
+      ...(continuity ? { continuity } : {}),
     };
     drawn.marks.push(
       display === "area"
@@ -1562,22 +1554,12 @@ function comboLines(
   );
 }
 
-/** Where a line or an area breaks: across periods missing, and where a value is. */
-type Continuity = { maxGap?: { milliseconds: number }; defined?: Expr<"boolean"> };
-
 /**
- * A line's or an area's continuity, with a gap where its one measure has
- * no value: Novi's rule, a gap and no row left out, which Herceg then
- * neither draws nor counts (its `continuity.defined`). A mark of several
- * measures cannot say which one a row misses: Herceg counts those.
+ * Where a line or an area breaks across periods missing. A missing value
+ * is a gap Herceg draws by itself, and counts as left out of none: each
+ * measure's field expects its missing values (`fieldRules`).
  */
-function continuityOf(
-  continuity: Continuity | undefined,
-  y: string | readonly string[],
-): { continuity?: Continuity } {
-  if (typeof y !== "string") return continuity ? { continuity } : {};
-  return { continuity: { ...continuity, defined: col(y).isMissing().not() } };
-}
+type Continuity = { maxGap?: { milliseconds: number } };
 
 /** Whether a measure's values are far larger or smaller than another's: worth a second axis. */
 export function differentScale(stats: ResultStats, a: string, b: string): boolean {

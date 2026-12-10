@@ -2567,12 +2567,12 @@ What a chart leaves out it leaves out itself, before Herceg sees its
 rows: Herceg's own report of what a mark left out (`report: true`) is
 empty for every drawing, but for what Novi draws on purpose, a missing
 measure as a gap or an empty place and an infinite one beside the row's
-other measures (`test/report.test.ts`). A line or an area of one measure
-hands Herceg its missing values as gaps (`continuity.defined`), which
-Herceg neither counts nor names in its description; a bar's, a heatmap
-cell's, a radar vertex's, and a line's of several measures Herceg counts,
-and its description says "Not drawn: 1 row missing Count." where the
-notices say nothing, as Herceg has no option to leave them out.
+other measures (`test/report.test.ts`). A measure's missing value is
+an empty place by Novi's rules (a line's gap, a bar's or a heatmap
+cell's empty place, a radar's spoke at its center): every measure's field
+expects its missing values (`fieldRules`, Herceg's `expectMissing`), so
+Herceg counts none of them, and its description, an export, and a
+picture say of rows left out only what the notices say.
 `packages/viz/test/accounting.ts` reads what each mark hands Herceg by
 Herceg's own rules, `prepared.ts` that it holds the result's values
 exactly, and `read.ts` and `placed.ts` the SVG Herceg draws of it against
