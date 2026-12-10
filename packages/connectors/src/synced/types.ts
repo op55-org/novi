@@ -327,6 +327,15 @@ export interface SyncedContext {
    * chooses it, and uses only the credentials the form holds.
    */
   serverCredentials?: boolean | undefined;
+  /**
+   * Tells Novi of a value the connection holds that is as secret as the
+   * form's but is not in it: a token it exchanged a credential for, a
+   * role's temporary key, secret, and session token. It is taken out of
+   * every error and log of the connection as the form's secrets are
+   * (`withoutSecrets`). Call it as soon as the value is had, before using
+   * it.
+   */
+  heldSecret?(value: string): void;
 }
 
 /** A kind of synced source, registered under its id like an engine. */
@@ -341,17 +350,32 @@ export interface SyncedKind {
   /**
    * What the data of a copy depends on in a form's value: the account and
    * what it reads, never the credentials. When it changes, the next sync
-   * starts the copy over; replacing a token keeps the copy and its marks.
+   * starts the copy over; replacing a token keeps the published copy and
+   * its marks.
    */
   scope(config: FormValue): Json;
   /**
-   * The keys of form controls (not secrets) that change nothing of what
-   * is read, or whose change the kind handles itself (in its marks), so
-   * `scope` need not follow them. Every other control must change the
-   * scope: `syncedDriver` refuses a kind whose scope does not
-   * (`checkScope` in `scope.ts`).
+   * The keys of form controls (not secrets) that `scope` does not follow
+   * and that are how the source signs in, or whose access it reads with (a
+   * way of signing in, a key's id, a role, a tenant), or whose change the
+   * kind handles in its marks: a change of one ends the round in progress.
+   * Its working copy goes, questions read the published copy, and the next
+   * sync begins a round from it, so no copy holds what two sign-ins read.
+   * A replaced secret always does this; secrets are not named here.
    */
-  unscoped?: readonly string[] | undefined;
+  endsRound?: readonly string[] | undefined;
+  /**
+   * The keys of form controls (not secrets) that change nothing of what is
+   * read (a rate ceiling): a change of one leaves the round in progress as
+   * it is. A secret is never one.
+   *
+   * Every control that is not a secret is in `scope` (its value changes
+   * the scope), in `endsRound`, or here: `syncedDriver` refuses a kind
+   * where one is in none, or a secret is named (`checkScope` in
+   * `scope.ts`). What a round was begun with is every setting and secret
+   * but these (`roundSettings`).
+   */
+  readsAlike?: readonly string[] | undefined;
   /** Opens a connection for one sync or test. `config` is the form's value with secrets in place. */
   connect(config: FormValue, context: SyncedContext): Promise<SyncedConnection>;
 }

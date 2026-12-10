@@ -242,7 +242,7 @@ describe("a first sync", () => {
       await connection.close();
     }
     const wrong = await syncedDriver(feedKind(feed)).connect(
-      { account: "a", token: "wrong" },
+      { account: "a", token: "wrong-token" },
       { ...createConnectContext(), synced: { copy: null, service: neverFetch } },
     );
     await expect(wrong.test()).rejects.toThrow("refused the token");

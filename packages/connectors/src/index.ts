@@ -43,12 +43,16 @@ export { type SyncedCopy, type SyncedSourceContext, syncedDriver } from "./synce
 export {
   DEFAULT_WAIT_SECONDS,
   errorWithoutSecrets,
+  keepsServiceWords,
   MAX_SERVICE_TEXT,
   MAX_WAIT_SECONDS,
+  MIN_REMOVED_SECRET,
+  type ServiceTrace,
   secretsOf,
   throttled,
   throttledFor,
   waitSeconds,
+  watchService,
   withoutSecrets,
 } from "./synced/errors.ts";
 export { createServiceFetch, retryAfterSeconds, type ServiceFetchOptions } from "./synced/fetch.ts";
@@ -56,7 +60,7 @@ export { type AzureDevOpsOptions, azureDevOpsBoards } from "./synced/kinds/azure
 export { amazonDynamoDb, type DynamoDbOptions } from "./synced/kinds/dynamodb/index.ts";
 export { allowedName, copyNames, NAME_MAX } from "./synced/names.ts";
 export { createSyncedKindRegistry, type SyncedKindRegistry } from "./synced/registry.ts";
-export { checkScope } from "./synced/scope.ts";
+export { checkScope, roundSettings } from "./synced/scope.ts";
 export {
   COPY_VERSION,
   type CopyDeclaration,
