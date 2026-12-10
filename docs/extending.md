@@ -1517,7 +1517,12 @@ What every tool must hold to:
 
 - **Everything through the services and `context.checker`**: list, read,
   and save with the functions routes use, passing the checker. A tool
-  tests no scope, role, or limit itself; the checker has narrowed by them.
+  tests no scope, role, or limit itself; the checker has narrowed by them,
+  writes included (an agent writes only with `content:publish`, and only
+  where [publishing may](architecture.md#drafts-and-publishing)), and the endpoint has
+  counted the request and the call before the tool runs.
+  `agents-extending.test.ts` adds a tool as this guide does and holds it
+  to all of this without a line of its own.
 - **Every read of a data source through the pipeline**, with
   `scopeFor(services, checker)` and `context.signal`, and `used()` told of
   each statement and the rows returned.
@@ -1532,7 +1537,8 @@ What every tool must hold to:
   results may hold names and structure alone, the registry leaves out
   what [the rule](architecture.md#what-results-hold) says before the
   answer is checked and sent, and names it in the note; a tool never
-  decides it.
+  decides it. A tool with a field that can hold text and is not marked,
+  or with content that is not nullable, is refused when registered.
 - **Changes are drafts**: a tool that makes or changes content saves a
   draft (`saveDraft`) and answers with its link. Saving for the person is
   `publish_draft`'s alone.
@@ -1544,8 +1550,6 @@ What every tool must hold to:
 - Its rows in the access table of `agents-access.test.ts`, the refusals
   included, and a case in the property that an agent never gets more than
   its person, where it reads data or content.
-- `agents-fields.test.ts` walks every tool's output schema, its own
-  included, and fails on a field that can hold text and is not marked.
 - `agents-disclosure.test.ts`: what it leaves out with names and
   structure alone, and that the hostile text that test plants appears
   only under `data`.
