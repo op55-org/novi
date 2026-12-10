@@ -12,11 +12,13 @@ import {
   groupsLiftingPolicy,
   NoviError,
   newId,
+  ROOT_COLLECTION_ID,
   resolveSourceAccess,
   type UserAttributes,
   walkExpr,
 } from "@novi/core";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
+import { inIds } from "../db/arrays.ts";
 import type { Database, Executor } from "../db/database.ts";
 import {
   contentGrants,
@@ -45,7 +47,7 @@ async function groupSummaries(executor: Executor, ids?: Iterable<string>): Promi
   const rows = await executor
     .select({ id: groups.id, name: groups.name })
     .from(groups)
-    .where(wanted === undefined ? undefined : inArray(groups.id, wanted))
+    .where(wanted === undefined ? undefined : inIds(groups.id, wanted))
     .orderBy(asc(groups.name));
   const order = (id: string) => (id === EVERYONE_GROUP_ID ? 0 : id === ADMIN_GROUP_ID ? 1 : 2);
   return rows.sort((a, b) => order(a.id) - order(b.id));
@@ -85,10 +87,19 @@ export function readContentPermissions(db: Database): Promise<ContentPermissions
 
 async function contentPermissionsIn(executor: Executor): Promise<ContentPermissions> {
   const grants = await executor.select().from(contentGrants);
+  const ids = [...new Set([ROOT_COLLECTION_ID, ...grants.map((grant) => grant.collectionId)])];
+  const nodes = await loadCollectionNodes(executor, ids);
+  const collections = ids.flatMap((id) => {
+    const [node, ...above] = pathOf(nodes, id);
+    if (!node) return [];
+    const path = above.reverse().map((step) => ({ id: step.id, name: step.name }));
+    return [{ id, name: node.name, path }];
+  });
   return {
     revision: await readCounter(executor, CONTENT_GRANTS_REVISION),
     groups: await groupSummaries(executor),
     grants,
+    collections,
   };
 }
 
@@ -296,7 +307,7 @@ export async function replaceDataGrants(
         : await tx
             .select({ id: tables.id, name: tables.name, datasourceId: tables.datasourceId })
             .from(tables)
-            .where(inArray(tables.id, tableIds));
+            .where(inIds(tables.id, tableIds));
     const tableById = new Map(tableRows.map((row) => [row.id, row]));
     for (const id of tableIds) {
       if (tableById.get(id)?.datasourceId !== datasourceId) {
@@ -321,7 +332,7 @@ export async function replaceDataGrants(
         : await tx
             .select({ tableId: fields.tableId, name: fields.name })
             .from(fields)
-            .where(and(inArray(fields.tableId, policyTables), eq(fields.active, true)));
+            .where(and(inIds(fields.tableId, policyTables), eq(fields.active, true)));
     for (const grant of input.grants) {
       if (grant.rowPolicy === undefined || grant.scope.kind !== "table") continue;
       const tableId = grant.scope.tableId;

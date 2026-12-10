@@ -1,4 +1,4 @@
-import { newId } from "@novi/core";
+import { nameSortKey, newId } from "@novi/core";
 import { eq } from "drizzle-orm";
 import type { Executor } from "../db/database.ts";
 import { collections } from "../db/schema.ts";
@@ -17,7 +17,9 @@ export async function createPersonalCollection(
     id,
     parentId: null,
     ownerId: user.id,
+    personalOwnerId: user.id,
     name: personalCollectionName(user.name),
+    sortKey: nameSortKey(personalCollectionName(user.name)),
     createdBy: user.id,
     createdAt: now,
     updatedAt: now,
@@ -33,6 +35,10 @@ export async function renamePersonalCollection(
 ): Promise<void> {
   await executor
     .update(collections)
-    .set({ name: personalCollectionName(user.name), updatedAt: now })
+    .set({
+      name: personalCollectionName(user.name),
+      sortKey: nameSortKey(personalCollectionName(user.name)),
+      updatedAt: now,
+    })
     .where(eq(collections.ownerId, user.id));
 }

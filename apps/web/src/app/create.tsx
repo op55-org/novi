@@ -61,8 +61,8 @@ export function createNoviApp(options: NoviAppOptions = {}): NoviAppInstance {
     toaster,
     tabs: options.tabs ?? browserTabs(),
     endRequests: () => endRequests(),
-    forget: () => {
-      keep.clear();
+    forget: ({ drafts }) => {
+      if (drafts) keep.clear();
       forgetRecentTables();
     },
     claim: (person) => keep.claim(person),

@@ -19,6 +19,7 @@ import { draftAddress, type QuestionDraft } from "../../src/features/questions/d
 import { questionMetadata } from "../../src/features/questions/metadata.ts";
 import { me } from "../admin/harness.tsx";
 import { Gate, resultOf, stream } from "../dashboards/harness.tsx";
+import { BO, PASSWORD } from "../people.ts";
 import { registry } from "../visualization/harness.tsx";
 import { type Answer, type Call, ok, partOf, refuse, Wire } from "../wire.ts";
 import { customers, DATASOURCE, datasource, orders } from "./fixtures.tsx";
@@ -33,7 +34,10 @@ import { customers, DATASOURCE, datasource, orders } from "./fixtures.tsx";
  * the data source's engine lacks.
  * Every change it accepts acts when it arrives and can be answered late,
  * failed, and answered out of order (`wire.hold`, `wire.interrupt`,
- * `wire.failWhile`); runs stream and can answer late (`runsGate`).
+ * `wire.failWhile`); runs stream and can answer late (`runsGate`). It
+ * signs people in and out, and with no one signed in it refuses every
+ * request but the status and signing in as `unauthenticated`, runs and
+ * downloads included, as the server does.
  */
 
 const NOW = "2026-12-05T10:00:00.000Z";
@@ -61,6 +65,7 @@ export function savedQuestion(id: string, name: string, query: StructuredQuery):
     updatedAt: NOW,
     actions: { rename: true, edit: true, move: true, trash: true, restore: false },
     canEditQuery: true,
+    dependents: 0,
   };
 }
 
@@ -82,12 +87,19 @@ function newQuestionId(): string {
   return `0193b000-0000-7000-8000-${String(0xc000 + made).padStart(12, "0")}`;
 }
 
+/** Ana, who asks the questions; her personal collection is the fake's first. */
+export const ANA: Me = {
+  ...me(false),
+  user: { ...me(false).user, personalCollectionId: COLLECTION_ID },
+};
+
+export { BO, PASSWORD } from "../people.ts";
+
 export class FakeQuestionApi {
-  /** Who is signed in; null for no one. Their personal collection is the first below. */
-  person: Me | null = {
-    ...me(false),
-    user: { ...me(false).user, personalCollectionId: COLLECTION_ID },
-  };
+  /** Who is signed in; null for no one. Ana's personal collection is the first below. */
+  person: Me | null = ANA;
+  /** Who may sign in, each with `PASSWORD`. */
+  people: Me[] = [ANA, BO];
   questions = new Map<string, Question>();
   tables: TableMetadata[] = [orders, customers];
   datasource: DatasourceSummary = datasource;
@@ -98,6 +110,7 @@ export class FakeQuestionApi {
       parentId: null,
       personalOwnerId: "01a24000-0000-7000-8000-000000000001",
       canEdit: true,
+      hasChildren: false,
     },
     {
       id: OTHER_COLLECTION_ID,
@@ -105,6 +118,7 @@ export class FakeQuestionApi {
       parentId: null,
       personalOwnerId: null,
       canEdit: true,
+      hasChildren: false,
     },
   ];
   /** The values each field lists, by field id. */
@@ -155,6 +169,14 @@ export class FakeQuestionApi {
 
     const savedRun = /^POST \/api\/v1\/questions\/([^/]+)\/run$/.exec(route);
     const adHoc = route === "POST /api/v1/queries/run";
+    const download = /^POST \/api\/v1\/(questions\/[^/]+|queries)\/download$/.test(route);
+    if ((savedRun || adHoc || download) && this.person === null) {
+      const refused = refuse(401, "unauthenticated", "Sign in to continue.");
+      return new Response(JSON.stringify(refused.body), {
+        status: refused.status,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
     if (savedRun || adHoc) {
       const run: QuestionRunCall = {
         questionId: savedRun?.[1] ?? null,
@@ -183,7 +205,7 @@ export class FakeQuestionApi {
         ...this.heartbeats,
       ]);
     }
-    if (/^POST \/api\/v1\/(questions\/[^/]+|queries)\/download$/.test(route)) {
+    if (download) {
       this.downloads.push({ path: url.pathname, body });
       return new Response("id\n1\n", { headers: { "Content-Type": "text/csv" } });
     }
@@ -199,7 +221,11 @@ export class FakeQuestionApi {
   private refusal(run: QuestionRunCall): Answer | null {
     const saved = run.questionId === null ? undefined : this.questions.get(run.questionId);
     if (run.questionId !== null && !saved) {
-      return refuse(404, "not-found", "There is no such question.");
+      return refuse(
+        404,
+        "not-found",
+        "There is no such question, or you do not have access to it.",
+      );
     }
     const query = saved?.query ?? run.query;
     if (query?.type !== "structured") {
@@ -245,9 +271,23 @@ export class FakeQuestionApi {
         methods: [{ id: "password", name: "Email and password", shape: "credentials" }],
       });
     }
-    if (route === "GET /api/v1/me") {
-      return this.person ? ok(this.person) : refuse(401, "unauthenticated", "Sign in first.");
+    if (route === "POST /api/v1/auth/sign-in") {
+      const person = this.people.find((each) => each.user.email === body.email);
+      if (!person || body.password !== PASSWORD) {
+        return refuse(401, "invalid-credentials", "That email and password do not match.");
+      }
+      this.person = person;
+      return ok(person);
     }
+    if (
+      route === "POST /api/v1/auth/sign-out" ||
+      route === "POST /api/v1/auth/sign-out-everywhere"
+    ) {
+      this.person = null;
+      return ok({ ok: true });
+    }
+    if (this.person === null) return refuse(401, "unauthenticated", "Sign in to continue.");
+    if (route === "GET /api/v1/me") return ok(this.person);
     if (route === "GET /api/v1/datasources") return ok({ datasources: [this.datasource] });
     if (route === `GET /api/v1/datasources/${DATASOURCE}/tables`) {
       return ok({
@@ -278,13 +318,20 @@ export class FakeQuestionApi {
     const get = /^GET \/api\/v1\/questions\/([^/]+)$/.exec(route);
     if (get?.[1]) {
       const found = this.questions.get(get[1]);
-      return found ? ok(found) : refuse(404, "not-found", "There is no such question.");
+      return found
+        ? ok(found)
+        : refuse(404, "not-found", "There is no such question, or you do not have access to it.");
     }
     const update = /^PATCH \/api\/v1\/questions\/([^/]+)$/.exec(route);
     if (update?.[1]) {
       this.updates.push(body);
       const found = this.questions.get(update[1]);
-      if (!found) return refuse(404, "not-found", "There is no such question.");
+      if (!found)
+        return refuse(
+          404,
+          "not-found",
+          "There is no such question, or you do not have access to it.",
+        );
       // As the server decides: a new query as a run of it would be, then whether the person may
       // change the question, then the revision.
       const queryChanged =
@@ -312,7 +359,12 @@ export class FakeQuestionApi {
     const move = /^POST \/api\/v1\/questions\/([^/]+)\/move$/.exec(route);
     if (move?.[1]) {
       const found = this.questions.get(move[1]);
-      if (!found) return refuse(404, "not-found", "There is no such question.");
+      if (!found)
+        return refuse(
+          404,
+          "not-found",
+          "There is no such question, or you do not have access to it.",
+        );
       if (!found.actions.move) return this.mayNotChange(found);
       if (body.revision !== found.revision) {
         return refuse(409, "conflict", "Someone changed this question since you opened it.");
@@ -330,7 +382,12 @@ export class FakeQuestionApi {
     const trash = /^POST \/api\/v1\/questions\/([^/]+)\/trash$/.exec(route);
     if (trash?.[1]) {
       const found = this.questions.get(trash[1]);
-      if (!found) return refuse(404, "not-found", "There is no such question.");
+      if (!found)
+        return refuse(
+          404,
+          "not-found",
+          "There is no such question, or you do not have access to it.",
+        );
       if (!found.actions.trash) return this.mayNotChange(found);
       if (body.revision !== found.revision) {
         return refuse(409, "conflict", "Someone changed this question since you opened it.");
@@ -347,7 +404,12 @@ export class FakeQuestionApi {
     const collection = /^GET \/api\/v1\/collections\/([^/]+)$/.exec(route);
     if (collection?.[1]) {
       const node = this.collections.find((each) => each.id === collection[1]);
-      if (!node) return refuse(404, "not-found", "There is no such collection.");
+      if (!node)
+        return refuse(
+          404,
+          "not-found",
+          "There is no such collection, or you do not have access to it.",
+        );
       return ok({
         id: node.id,
         name: node.name,
@@ -391,7 +453,13 @@ export class FakeQuestionApi {
   /** Why the person may not put a question in a collection, as the server says it; null when they may. */
   private mayAddTo(collectionId: string): Answer | null {
     const node = this.collections.find((each) => each.id === collectionId);
-    if (!node) return refuse(403, "forbidden", "You do not have access to this collection.");
+    if (!node) {
+      return refuse(
+        404,
+        "not-found",
+        "There is no such collection, or you do not have access to it.",
+      );
+    }
     if (!node.canEdit) {
       return refuse(
         403,

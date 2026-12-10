@@ -1,7 +1,8 @@
-import { NoviError, ROOT_COLLECTION_ID } from "@novi/core";
-import { eq, inArray } from "drizzle-orm";
+import { ROOT_COLLECTION_ID } from "@novi/core";
+import { eq } from "drizzle-orm";
 import type { ContentFacts, TrashState } from "../access/actions.ts";
-import type { AccessChecker } from "../access/checker.ts";
+import { type AccessChecker, unseen } from "../access/checker.ts";
+import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { dashboards } from "../db/schema.ts";
 
@@ -91,7 +92,7 @@ export async function ownerDashboards(
       archivedAt: dashboards.archivedAt,
     })
     .from(dashboards)
-    .where(ids.length === 1 ? eq(dashboards.id, ids[0] ?? "") : inArray(dashboards.id, ids));
+    .where(ids.length === 1 ? eq(dashboards.id, ids[0] ?? "") : inIds(dashboards.id, ids));
   // A change to a question holds its dashboard's place still until it commits.
   for (const owner of lock ? await select.for("share") : await select) owners.set(owner.id, owner);
   return owners;
@@ -104,12 +105,14 @@ export async function collectionFacts(
 ): Promise<ContentFacts & { kind: "collection" }> {
   const path = await checker.collectionPath(collectionId);
   const node = path[0];
-  if (!node) throw new NoviError("not-found", "There is no such collection.");
+  if (!node) throw unseen("collection");
   return {
     kind: "collection",
     level: await checker.collectionLevel(collectionId),
     parentLevel: node.parentId === null ? null : await checker.collectionLevel(node.parentId),
     top: node.id === ROOT_COLLECTION_ID ? "root" : node.parentId === null ? "personal" : null,
+    administrator: checker.isAdmin,
+    holdsBelowEdit: await checker.holdsBelowEdit(collectionId),
     trash: await collectionTrash(checker, collectionId),
   };
 }
@@ -139,4 +142,12 @@ export async function questionFacts(
     owned: row.dashboardId !== null,
     trash: await questionTrash(checker, row, owner),
   };
+}
+
+/** Why a question in the trash is not shown, for someone who may see it. */
+export function trashWords(trash: TrashState, owned: boolean): string {
+  if (trash.self) return "This question is in the trash.";
+  return owned
+    ? "The dashboard this question belongs to is in the trash."
+    : "The collection this question is in is in the trash.";
 }

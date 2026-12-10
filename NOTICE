@@ -1,0 +1,16 @@
+Novi
+Copyright 2026 Novi contributors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The web app as built includes works under their own licences:
+
+- Herceg (https://github.com/op55-org/herceg), MIT License,
+  copyright Herceg contributors.
+- Atkinson Hyperlegible Next and Atkinson Hyperlegible Mono, SIL Open Font
+  License 1.1, copyright The Atkinson Hyperlegible Next Project Authors and
+  The Atkinson Hyperlegible Mono Project Authors.
+- Icon shapes from Lucide (https://lucide.dev), ISC License; see
+  packages/viz/src/visualizations/ICONS-LICENSE.txt.
+
+Every other dependency keeps the licence in its own package.

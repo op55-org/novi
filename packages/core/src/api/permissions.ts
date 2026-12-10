@@ -14,10 +14,21 @@ import { groupSummarySchema } from "./auth.ts";
  * other's changes.
  */
 
+/** A collection a grant is on, with the collections above it, to name and place it. */
+export const grantedCollectionSchema = z.strictObject({
+  id: idSchema,
+  name: z.string(),
+  /** From the root down to the collection it is in; empty for the root. */
+  path: z.array(z.strictObject({ id: idSchema, name: z.string() })),
+});
+export type GrantedCollection = z.infer<typeof grantedCollectionSchema>;
+
 export const contentPermissionsSchema = z.strictObject({
   revision: z.number().int().min(0),
   groups: z.array(groupSummarySchema),
   grants: z.array(contentGrantSchema),
+  /** The root and every collection a grant is on: as many as there are grants, whatever the tree. */
+  collections: z.array(grantedCollectionSchema),
 });
 export type ContentPermissions = z.infer<typeof contentPermissionsSchema>;
 

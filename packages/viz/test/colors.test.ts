@@ -87,13 +87,13 @@ describe("series colors", () => {
   });
 
   it("keep a chosen palette color's hue in light and dark", () => {
-    const cobalt = SERIES_PALETTE.light[0];
+    const cobalt = SERIES_PALETTE.light[0] ?? "";
     const choice = { Books: cobalt };
     expect(seriesColors(["Books"], "dark", choice).Books).toBe(SERIES_PALETTE.dark[0]);
     expect(seriesColors(["Books"], "light", choice).Books).toBe(cobalt);
     expect(seriesColors(["Books"], "auto", choice).Books).toBe(paletteColor(0, "auto"));
     // Chosen in the dark shade, or in capitals, it is the same color.
-    expect(chosenColor(SERIES_PALETTE.dark[3].toUpperCase(), "light")).toBe(
+    expect(chosenColor((SERIES_PALETTE.dark[3] ?? "").toUpperCase(), "light")).toBe(
       SERIES_PALETTE.light[3],
     );
   });
@@ -103,7 +103,7 @@ describe("series colors", () => {
     const drawn = await draw(
       "bar",
       result,
-      { seriesSettings: { sum_total: { color: SERIES_PALETTE.light[2] } } },
+      { seriesSettings: { sum_total: { color: SERIES_PALETTE.light[2] ?? "" } } },
       interactiveContext(),
     );
     expect(drawn.drawing.kind === "chart" && drawn.drawing.series[0]?.color).toBe(

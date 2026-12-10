@@ -217,7 +217,7 @@ function nameOf(context: Pick<IssueContext, "stored" | "columns">, column: strin
 
 /**
  * Everything a drawing says of itself, in order: rows cut short, rows not
- * drawn, rows drawn otherwise (cut off, shown as zero, gathered), then the
+ * drawn, rows drawn otherwise (cut off, gathered), then the
  * settings it could not use as saved, several of the wrong kind as one
  * line that opens to each.
  */

@@ -58,8 +58,8 @@ exploration are outside its scope. One installation serves one organization.
 | Web app | React 19, Vite, TanStack Router and Query, Radix primitives | Herceg's React adapter; typed routes; cached server state; accessible controls. |
 | Charts and tables | `herceg`, `@herceg/react` | See [Visualizations](#visualizations). |
 | Dashboard layout | `react-grid-layout`, behind Novi's own layout schema | Drag and resize on a grid. |
-| SQL editor | CodeMirror 6, loaded on demand | Light, with schema-aware completion. |
-| Sign-in | Sessions in the application database; OpenID Connect through `openid-client` | See [Sign-in](#sign-in). |
+| SQL editor (planned) | CodeMirror 6, loaded on demand | Light, with schema-aware completion. |
+| Sign-in | Sessions in the application database; OpenID Connect through `openid-client` (planned) | See [Sign-in](#sign-in). |
 
 Herceg is consumed as packed tarballs in `vendor/` until it is published to
 npm (`pnpm vendor:herceg` rebuilds them from a checkout).
@@ -114,17 +114,19 @@ The application database holds:
 | Question | A saved query, its visualization and settings, the columns it returns, and a revision number. It belongs to a collection, or to one dashboard. |
 | Dashboard, tab, card | Layout on a grid; a card shows a question, text, a heading, or a link; parameters and their wiring to cards; a revision number. |
 | Grants | Content grants (group, collection, level) and data grants (group, data source / schema / table, level, native flag, row policy). |
-| Setting | Instance settings by key: site name, report time zone, week start, locale, session lifetimes. |
+| Setting | Instance settings by key: site name, report time zone, week start. Session lifetimes are the operator's configuration; a choice of language is planned. |
 | Job | Scheduled and queued work (sync, profiling, pruning), claimed by one server at a time. |
-| Revision | A snapshot of a question or dashboard at each of its revisions, creation included, with who made it: its public document in one versioned format per kind (`core`'s `questionSnapshotSchema`, `dashboardSnapshotSchema`). |
+| Revision | A snapshot of a question or dashboard at each of its revisions, creation included, with who made it: its public document in one versioned format per kind (`core`'s `questionSnapshotSchema`, `dashboardSnapshotSchema`). A dashboard's snapshot names the questions that belong to it by id and revision; their documents are in their own history. One thing keeps its last 100 snapshots, and none older than a year but its last; jobs prune them, never a save (`content/history.ts`). |
 | Audit event | Who did what to which entity, when, from where. |
 | Query execution | One row per run: who, what, duration, row count, cache hit, error code, and the rows and bytes the engine read (and billed) where it says. |
 | Server, share, claim, stored result | What servers on one database share of query work: each server that is up, its part of each source's statement limit, the statements claimed to run once, and results kept for every server ([Several servers](#several-servers)). |
 
 - Ids are UUIDv7 made by the server.
 - Queries, visualization settings, and parameters are JSON columns checked
-  by `core`'s schemas. Each carries a `version`; a version this release does
-  not know is refused, and upgrades are functions with tests.
+  by `core`'s schemas. Queries and revision snapshots carry a `version`; a
+  version this release does not know is refused. Planned: a version on
+  visualization settings and on a dashboard's parameters, and upgrades as
+  functions with tests (no stored document has needed one yet).
 - Saving a question or dashboard sends the revision it was read at; a save
   over a newer revision is refused with `conflict`. So does a change to a
   collection, a person, the instance settings (a counter kept with them), or
@@ -138,22 +140,67 @@ The application database holds:
 - Deleting moves to the trash (an `archivedAt` time); the trash can restore.
   Something is in the trash when it was put there, or when a collection it
   is in, or the dashboard it belongs to, is; listings, search, recent
-  items, pages, and runs all decide it in one place
+  items, pages, cards, and runs all decide it in one place
   (`content/placement.ts`). Something in the trash is not changed, moved,
   or put there again; it comes back only when what holds it is not in the
-  trash, and the refusal says to restore that first.
+  trash, and the refusal says to restore that first. A card whose question
+  is in the trash is unavailable, and says so to whoever may see the
+  question. Being in the trash is not a lack of access: a question built
+  on one in the trash stays listed and opens for those who may see it,
+  and running it is refused with "This question reads “Orders by month”,
+  which is in the trash." (named only to someone who may see that
+  question; to anyone else it is a question that does not exist). A
+  question's answer says how many questions not put in the trash are
+  built directly on it (`dependents`), as does the card of a dashboard's
+  own question, so trashing it, or removing its card, can say what stops
+  running.
 - Every change to a collection, question, or dashboard (a save, a rename,
   a move, the trash, a restore) sends the revision it read, raises it, and
   answers with the thing. It is decided inside its own transaction, on the
   thing's row locked against that revision and on its place as the
   transaction sees it, so a save authorized for a place it has since left
-  is refused. A change to a question answers with the question only to
-  someone who may see it; someone who may change it but not read its data
-  gets its outline (where it is, its revision, what they may do).
+  is refused. Access is decided first: whether the person may change the
+  thing is settled before its revision, its size, or what was sent is
+  compared with what is stored. A change of a question's query is
+  authorized against the query read before the transaction and compared
+  again with the locked row: when they differ, the change is refused (a
+  conflict if the revision moved), and the result columns written are
+  always those of the query written. A change to a question answers with
+  the question only to someone who may see it; someone who may change it
+  but not read its data gets its outline (where it is, its revision, what
+  they may do), and no comparison of a query or a size tells them
+  anything of it.
 - Changes to where a collection is are decided inside their own
   transaction under one lock on the collection tree, so moves made at once
   cannot leave a cycle. A collection whose path does not reach the root or
-  a personal collection is refused to everyone. A collection above one the
+  a personal collection is refused to everyone. Moving a collection, or
+  putting it in the trash or taking it out, hands over or takes away
+  everything in it, so it needs `edit` on every collection inside it at
+  any depth; and a collection with its own grants, or holding one that
+  has them, does not go into a personal collection (which is its owner's
+  whatever the grants) until that sharing is removed. A collection's
+  `personalOwnerId` is kept with it, so whose tree it is in is read
+  without walking up.
+- Stored documents (a question's query, chart, and columns; a dashboard's
+  filters and cards; settings; snapshots) are checked by their schemas
+  when read, and one of a version this release does not know is refused,
+  never guessed at. The refusal fails only what reads that one thing
+  (`content/unreadable.ts`): listings leave it out and log its kind and
+  id once; opening it, running it, or a card showing it says "This
+  question was saved by a newer version of Novi. Update Novi to open it."
+  to whoever may see where it is, and answers as a thing that does not
+  exist to anyone else; moving it, trashing it, and restoring it read
+  only where it is (the snapshot of such a change is the one before it
+  with the new place), so an administrator can still put it away, and
+  answer its outline. Instance settings a release cannot read fall back
+  to the defaults.
+- Content changes take their locks in one order (`db/transactions.ts`):
+  the collection tree's lock, then a dashboard's row, then its questions'
+  rows, then collections' own rows. A transaction the database gives up
+  for another (a deadlock, `40P01`, or a serialization failure, `40001`)
+  runs again from the start, up to four times in all, and is then
+  answered `unavailable`, "Someone else was changing the same things at
+  the same moment. Try again."; it is never a failure of the server. A collection above one the
   person may see, but that they may not see themselves, is in its path
   without its name: the web app shows it as a restricted collection.
 
@@ -249,8 +296,10 @@ unique; a query whose output would repeat one is invalid.
 
 **Stages** make "filter on an aggregate", "average of daily sums", and
 "question built on a question" one mechanism. The compiler handles any
-number; the builder edits two (summarize, then filter and sort the
-summary).
+number. The builder makes one stage (summaries, groupings, filters,
+sorting, a limit) and shows the parts of any query it is given; adding a
+second stage, a join, a custom column, or a saved question as the data is
+planned in the builder and exists in the query library.
 
 **Defaults the compiler applies.** A stage that groups and has no sort is
 sorted by its groupings. A stage that neither groups nor sorts keeps the
@@ -338,7 +387,7 @@ range of its type (1e100 to two places is 1e100; a double from 1e19 is
 already whole, and its digits are rounded as a whole decimal). A number
 constant past 64 bits (1e100) is a double. `approx-distinct`
 is offered only where the engine has an approximate distinct count
-(DuckDB); it is not additive.
+(DuckDB, ClickHouse, Redshift); it is not additive.
 
 **Numbers past what an engine holds.** A double past a double's range is
 never infinite or not a number in an answer, and never so to a later step:
@@ -861,7 +910,7 @@ written in, registered with the server as one entry
 | --- | --- |
 | `structured`, `native` | Whether it runs compiled questions, and SQL people write. |
 | `schemas`, `foreignKeys` | Whether tables live in schemas, and whether it reports foreign keys. |
-| `cancellation` | How cancelling reaches the engine: `confirmed` (the engine says the statement stopped), `disconnect` (the connection is destroyed and the engine is expected to stop), or `abandon` (the engine may run it to its end). The admin screen shows it; nothing promises more. |
+| `cancellation` | How cancelling reaches the engine: `confirmed` (the engine says the statement stopped), `disconnect` (the connection is destroyed and the engine is expected to stop), or `abandon` (the engine may run it to its end). The engines route answers it; showing it on the admin screen is planned. Nothing promises more. |
 | `readOnly` | How firmly a run is kept from writing: a read-only transaction rolled back, a connection opened read-only, each statement in the engine's read-only mode, or only the credentials. |
 | `binds` | Whether the engine takes bound values. Without them only native queries without tags run: Novi never writes a value into a statement's text, so the pipeline refuses questions built without SQL and tags on such a source, saying why. |
 | `limits` | Which of a run's limits the engine itself enforces: time, rows, bytes of the result, and bytes a statement may read. |
@@ -1002,8 +1051,9 @@ own read-only mode where it has no transactions (ClickHouse's
 `readonly = 2`, which refuses writes and schema changes whatever the
 account may do); and only one statement is accepted per run, through the
 engine's prepared statement protocol or its single-statement requests. A
-driver's `capabilities` say which of these it enforces, and the admin
-screen shows it.
+driver's `capabilities` say which of these it enforces. The admin
+screen warns where only the credentials keep a run from writing; showing
+the rest there is planned.
 
 **Files.** SQLite and DuckDB sources may only open files in the `files`
 folder of the data directory and under directories the operator lists
@@ -1537,8 +1587,8 @@ bounded.
 
 | Rule | How | Status |
 | --- | --- | --- |
-| Nothing scans a table unasked | Sync reads catalogs and the engine's own statistics, never `COUNT(*)`. Profiling samples a bounded number of rows, within a time budget per statement and per source, in a class of work that cannot take the slots people's questions need; it can be turned off per source and is off by default where the engine bills by data read (`billsByRead`). A sample is stored as a sample: it never stands for the whole table. | Exists |
-| Value lists never hold up a filter | A filter on a field Novi knows little about, or knows to have many values, is a typed input. A list is offered when the field's profile holds all of its values (answered from the profile, with no statement, for people without a row policy), or from a statement the engine can stop early: distinct values with a limit and no sorting, under its own short time limit. An administrator can point a field's list at another table's column or a fixed list. | Exists in the server; the filter controls and lists from another column are planned |
+| Nothing scans a table unasked | Sync reads catalogs and the engine's own statistics, never `COUNT(*)`. Profiling reads a bounded number of rows, within a time budget per statement and per source (the rows are taken in a fixed order, which on a table without a key the engine can use means reading and sorting all of it until the time budget stops it: taking any rows, unordered, is planned), in a class of work that cannot take the slots people's questions need; it can be turned off per source and is off by default where the engine bills by data read (`billsByRead`). A sample is stored as a sample: it never stands for the whole table. | Exists |
+| Value lists never hold up a filter | A filter on a field Novi knows little about, or knows to have many values, is a typed input. A list is offered when the field's profile holds all of its values (answered from the profile, with no statement, for people without a row policy), or from a statement the engine can stop early: distinct values with a limit and no sorting, under its own short time limit. An administrator can point a field's list at another table's column or a fixed list. | Exists, with the filter controls; a field's list from another table's column or a fixed list is planned |
 | Filters reach the storage | A stored column compared with constants (a period, a day, a range, the bucket or bin behind a clicked bar) is written as a range of the column as it is stored, with nothing wrapped around it, so indexes, partitions, sort keys, and zone maps apply. This holds where the stored order is time order (instants, local date-times, dates, epoch numbers), not for times kept as text in mixed formats; [Time](#time) says which. A double read with its infinities as missing is compared as stored with the infinity beside it as a second bound ([Stored values read as missing](#structured-queries)). | Exists; asserted per storage kind and dialect, and checked in DuckDB's and ClickHouse's plans |
 | The database reduces | Grouping, bucketing, binning, sorting, and limits are always in the statement. No chart is fed raw rows to reduce in the browser beyond the row limit. | Exists |
 | A series fits its chart | A time grouping set to "automatic" takes the unit that gives a chart-sized number of points for the period being shown, decided when the run is prepared, so widening a dashboard's date range coarsens the buckets instead of multiplying the rows. | Planned, first release |
@@ -1546,11 +1596,11 @@ bounded.
 | Answers are bounded | Row, byte, and time limits on every run, with the engine's own limits set too where it has them; batches and single values bounded by bytes before they are held; a limit on what the whole process holds in results at once; results written in pieces with back-pressure; downloads streamed from the driver without being held. | Exists |
 | A statement runs once | Identical statements share one execution: within a dashboard, across requests, and across servers, claimed in the application database with a lease. Each person waiting can leave on their own, and the statement is cancelled when nobody is waiting on any server. Results are cached, for sources that allow it, in the application database for every server (sealed, bounded, least recently used evicted), with small ones also in each server's memory; an entry about to expire while in demand is recomputed once. Refresh replaces it for everyone. | Exists ([Several servers](#several-servers)) |
 | Limits hold however many servers run | How many statements a source runs at once is a setting of the source (a warehouse with five slots is given five), divided among the servers that are up, by demand, with part of it kept for people's questions ahead of downloads and maintenance. | Exists ([Several servers](#several-servers)) |
-| Waiting is visible and stoppable | A run says whether it is queued or running, sends a heartbeat, reports rows and bytes read where the engine does, and carries Novi's id for it into the engine's own log. Cancelling asks the engine to stop the statement; a driver says whether its engine confirms that, only drops the connection, or may run on. | Queued or running, heartbeat, and cancellation exist; what a run read, its id in the engine, and what a driver says of cancelling come with the warehouse engines |
+| Waiting is visible and stoppable | A run says whether it is queued or running, sends a heartbeat, reports rows and bytes read where the engine does, and carries Novi's id for it into the engine's own log. Cancelling asks the engine to stop the statement; a driver says whether its engine confirms that, only drops the connection, or may run on. | Exists in the server (what a run read and its id in the engine where the engine gives them); showing what a run read and what a driver says of cancelling is planned |
 | Fast approximations are offered, never substituted | An approximate distinct count is its own measure, offered where the engine has one. Novi never swaps an exact function for an approximate one. | In progress |
 | Cost is visible | Where an engine bills by data read: the bytes each run read and was billed for, and, where the engine can enforce one, a limit on what a statement may read. | Planned |
-| Lists are read in parts | Search, a collection's items, the trash, people, and a data source's tables come a part at a time (`cursor` and `limit` in, `nextCursor` out), from where the part before ended in a total order (keyset paging, `db/pages.ts`). Lists of what a person may see judge access on candidates read in bounded batches, a few per request, so a part may hold none while more remain; the list ends only when `nextCursor` is null, and the web app reads on past an empty part, never saying nothing was found while more remain. A list that comes in more than one order is ordered by the server: a collection's items take `sort` (`name`, collections first; `type`; `updated`) and `direction` (`asc`, `desc`), and the web app starts the list again when the order changes. A cursor is sealed with the installation's key and bound to its list, its order, and the person it was given to: it holds the key of the last candidate judged, which can be something the person may not see, so nobody can read it, and it goes on in no other list or order and for nobody else. Nothing that comes in parts is sorted in the browser, and a part arriving never moves what the person is looking at or where their focus is: a list scrolls only when the keyboard moves its choice. A listing reads only the columns it shows and judges access on, never a dashboard's documents or a question's drawing. A data source's tables are listed without their fields; one table, or a batch of them, comes with its fields. | Exists; the question builder still reads every table of a source with its fields at once |
-| Documents are bounded | A question's query and drawing may take up to 256 KB as JSON, a dashboard's document 1 MB (its own questions held to the question's limit), and collections nest at most 30 deep; past a limit, a save is refused saying what the limit is. | Exists |
+| Lists are read in parts | Search, a collection's items, the collection tree, the trash, people, and a data source's tables come a part at a time (`cursor` and `limit` in, `nextCursor` out), from where the part before ended in a total order (keyset paging, `db/pages.ts`), each order served by an index that the part's read starts at. Names are ordered as people read them, the same on every database: a name's sort key (`core`'s `nameSortKey`, stored beside the name) sets case and accents aside and compares runs of digits by their value ("Report 9" before "Report 10"); ties go by the name itself, then the id. Lists of what a person may see judge access on candidates read in batches: a part reads what it needs if everything is visible (its things and one more), then batches, and ends when it holds `limit` things and one more visible thing was found after them, when candidates run out, or after judging a thousand candidates beyond what it gives. So a part's `nextCursor` says that something the person may see follows, or that the server stopped reading after a thousand candidates they may not see: that is all a part tells of what they may not see. A part may then hold none while more remain; the list ends only when `nextCursor` is null, and the web app reads on past an empty part, never saying nothing was found while more remain. A list that comes in more than one order is ordered by the server: a collection's items take `sort` (`name`, collections first; `type`; `updated`) and `direction` (`asc`, `desc`), and the web app starts the list again when the order changes. A cursor is sealed with the installation's key, padded to one length whatever it holds, and bound to its list, its order, and the person it was given to: it holds the key of the last candidate judged, which can be something the person may not see, so nobody can read it, and it goes on in no other list or order and for nobody else. Nothing that comes in parts is sorted in the browser, and a part arriving never moves what the person is looking at or where their focus is: a list scrolls only when the keyboard moves its choice. A listing reads only the columns it shows and judges access on, never a dashboard's documents or a question's drawing. A data source's tables are listed without their fields; one table, or a batch of them, comes with its fields. The collection tree comes a level at a time: its tops (the root, each collection whose parent the person may not see, and their own personal collection), then what a collection holds, in parts, each node saying whether it holds one the person may see; the sidebar and the collection picker open it so. Other people's personal collections, and what is in them, are never a list's candidates: search, the trash, and the tree leave them out in the database's own reading, and an administrator opens one by going to it. A list of ids goes to the database as one array, never one parameter each, whatever its length. | Exists; the question builder still reads every table of a source with its fields at once |
+| Documents are bounded | Names hold no control characters, and a name's sort key is at most 512 bytes, so a cursor always fits. A question's query and drawing may take up to 256 KB as JSON, a dashboard's document 1 MB (its own questions held to the question's limit), and collections nest at most 30 deep; past a limit, a save is refused saying what the limit is. History is bounded too: a hundred snapshots of one thing, none older than a year but its last, and a dashboard's snapshot holds its own questions by id and revision, so a save of its layout writes about a kilobyte. | Exists |
 | Repeated answers are prepared | [Summary tables](#summary-tables) and scheduled refresh of dashboards, spread out so that refreshes do not arrive together. | Planned, after the first release |
 
 ### What the server and the browser hold
@@ -1567,8 +1617,10 @@ bounded.
   one table per result however many charts show it.
 - The limits in [Running a query](#running-a-query) cap what any one
   answer may hold. Larger answers are not a larger limit: a pivot has a
-  limit on cells and is grouped and paged in the database (Herceg's remote
-  grid); a long series is bucketed to its chart; all rows are a download.
+  limit on cells and groups the bounded result in the browser (grouping
+  and paging it in the database, through Herceg's remote grid, is
+  planned, as is bucketing a long series to its chart); all rows are a
+  download.
   A binary encoding of result columns comes with the first of these that
   needs it.
 - More people are served by more servers on one application database;
@@ -1663,7 +1715,7 @@ says how.
   it, in its accessible description (a chart's own, which ends with
   them), and in its exports, in the same words, from one list
   (`Drawn.notices`, `noticesOf`): the rows cut short, rows not drawn, rows
-  drawn otherwise (cut off, shown as zero, gathered as "Other"), then the
+  drawn otherwise (cut off, gathered as "Other"), then the
   settings not used as saved. A notice names a setting by its label in the
   panel and says what is shown instead ("Order could not be used as saved;
   “As in the results” is shown."; "Color of Books could not be used as
@@ -1745,7 +1797,7 @@ How each visualization draws a missing measure:
 | --- | --- |
 | Line, area, combo's lines | A gap; along time, "Missing periods" says what periods with no row are |
 | Bar, row, combo's bars | No bar; its band stays |
-| Stacks, stacked to 100% | No segment, adding nothing to the stack or its shares. A stack holds only measures that add up, so a series with no row at a position where another series has one contributes nothing there: no interpolation of one series inside a stack, and no break. "Missing periods" (a gap, zero, or across) applies to periods with no rows at all; a period alone between two gaps is drawn as a mark at each layer's top. The bounds, the accounting, and the drawing read one table of positions and series; what it fills in is not a row: it is not counted as shown, and a click on it stands for its groupings. "Stacked to 100%" needs values of zero or more: with negative ones the bars stack signed, and the settings say so. Bars stack signed, values above zero up from it and below zero down; areas stack only values of one sign, since Herceg piles each layer on the one before: areas of both signs are drawn overlapping, and the settings say so |
+| Stacks, stacked to 100% | No segment, adding nothing to the stack or its shares. A stack holds only measures that add up, so a series with no row at a position where another series has one contributes nothing there: no interpolation of one series inside a stack, and no break. "Missing periods" (a gap, zero, or across) applies to periods with no rows at all; a period alone between two gaps is drawn as a mark at each layer's top. The bounds, the accounting, and the drawing read one table of positions and series; what it fills in is not a row: it is not counted as shown, and a click on it stands for its groupings. "Stacked to 100%" needs values of zero or more: with negative ones the bars stack signed, and the settings say so. Bars and areas stack signed, values above zero up from it and below zero down |
 | Pie, funnel, treemap, sunburst | No part, left out of the total (a donut's middle), counted; negative amounts too |
 | Sankey | No flow, counted |
 | Scatter, map | No point (a missing size too), counted |
@@ -1757,7 +1809,7 @@ How each visualization draws a missing measure:
 | Number, progress, gauge | "–"; rows after the first, which is the one shown, are counted |
 | Trend | A gap in its line; a row with no period is counted. With its line off, the periods before the two it compares are counted |
 | Table | The column's missing text ("–") |
-| Pivot | An empty cell. Where totals are shown (cells are sums), Herceg writes 0, and the pivot says how many cells. A cell of several rows of a measure that does not add up says "Several values", cell by cell: a cell of one row with no value beside it is blank. Herceg writes a measure's empty cells alike unless a cell has no rows, so such a row is left out of the pivot where its row and column keep other rows and it holds no other value; where it cannot be, the measure's empty cells say "Several values or none" |
+| Pivot | An empty cell, where totals are shown (cells are sums) as where they are not; a total of no values is empty too. A cell of several rows of a measure that does not add up says "Several values", cell by cell: a cell of one row with no value beside it is blank. Herceg writes a measure's empty cells alike unless a cell has no rows, so such a row is left out of the pivot where its row and column keep other rows and it holds no other value; where it cannot be, the measure's empty cells say "Several values or none" |
 
 `chartTable(result)` is the result's table for charts, where a text or
 boolean column's missing value is the empty group's key (`EMPTY`); grids
@@ -1780,7 +1832,8 @@ wrong, under every setting a person can set ([Tests](extending.md#tests)).
 | Flow and other | Sankey, radar, candlestick, map of points |
 
 In Node, Herceg writes charts as SVG and PDF; that is what exports and
-scheduled reports use.
+scheduled reports will use. A drawing can be written as SVG
+(`drawingToSVG`); no screen offers a chart as a picture yet.
 
 ## Dashboards
 
@@ -1794,11 +1847,23 @@ scheduled reports use.
   own transaction: one listed is made or changed (each authorized as a
   query the saver composed, a change sent with the revision read), one
   left out is kept as it is, and one that a card showed at the revision
-  read and no card shows now goes to the trash. Nothing else changes it:
-  creating a question on a dashboard, or renaming, moving, or trashing one
-  that belongs to a dashboard, is refused and says to do it on the
-  dashboard. The document read lists those the person may see. Discarding
-  the dashboard's draft discards its changes to them.
+  read and no card shows now goes to the trash (recorded in the audit log
+  as any trashing is); one listed again with a card comes back. Nothing
+  else changes it: creating a question on a dashboard, or renaming,
+  moving, trashing, or restoring one that belongs to a dashboard, is
+  refused and says to do it on the dashboard, and its `actions` offer
+  none of these. One the saver may not see stays exactly as it is
+  through their saves, as cards they cannot see do; a document that lists
+  it, or lists with a revision a question that does not exist, is refused
+  as a question that does not exist. Whose a card, a tab, or an own
+  question is, is part of its write: a save that meets an id another
+  dashboard holds writes nothing and answers `conflict`.
+  It exists through its dashboard alone: search, recent
+  items, a collection's items, and the trash never list it; it is opened,
+  run, and downloaded by id by whoever may see the dashboard, with their
+  own data access. The document read lists those the person may see.
+  Discarding the dashboard's draft discards its changes to them. A
+  dashboard in the trash says of each card that it cannot be edited.
 - **Filters.** Dashboard parameters appear as a filter bar. Adding one
   asks its kind (category or text, number, date range, single date, yes or
   no), names it after the column most of the questions have as their own,
@@ -1926,8 +1991,10 @@ scheduled reports use.
     checked. A reset in the middle of either wins.
   - Setting a password (accepting an invitation, a reset, a change) ends
     every other invitation and reset link the person has.
-- **OpenID Connect** (authorization code with PKCE): any conforming
-  provider. Each attempt is a short-lived, single-use transaction holding
+- **OpenID Connect** (planned; its tables and the registry's redirect
+  shape exist, the provider, its routes, and its admin screen do not):
+  authorization code with PKCE, with any conforming provider. Each
+  attempt is a short-lived, single-use transaction holding
   its state, nonce, verifier, and return path, bound to the browser. An
   identity is (provider, subject); it is **never linked to an existing
   account by email**. New users are created only if the provider's
@@ -1939,14 +2006,15 @@ scheduled reports use.
   new token at each sign-in; an idle and an absolute lifetime (7 and 30
   days by default); all of a user's sessions end when their password
   changes, they are deactivated, or they choose "sign out everywhere".
-- **Enforced SSO** turns off password sign-in and recovery for everyone but
-  the recovery command.
-- **Providers** come in three shapes behind one registry: redirect (OIDC,
-  later SAML), credentials (passwords, later LDAP), and per-request
-  (later: API keys, a trusted proxy header).
+- **Enforced SSO** (planned, with OpenID Connect) turns off password
+  sign-in and recovery for everyone but the recovery command.
+- **Providers** come in three shapes behind one registry: redirect
+  (planned: OIDC; later SAML), credentials (passwords; later LDAP), and
+  per-request (later: API keys, a trusted proxy header).
 
-Who is asking is a *subject*: a user today; an API key, an embedded view,
-a public link, or the system itself later. Access rules take a subject.
+Who is asking is a *subject*: a user, or the system itself (profiling);
+later an API key, an embedded view, or a public link. Access rules take a
+subject.
 
 ## Access
 
@@ -1999,10 +2067,22 @@ and by the admin screens to explain):
 | See a dashboard | `view` on its collection. Each card is then judged as its question; one the person may not see shows as unavailable, without its title or query. |
 | Build or change a query, preview it, or drill through | `query` on every table read; `native` for native queries. |
 | Edit a question's name, description, or chart; move or archive it | `edit` on its collection (and on the destination's, to move). |
+| Move, trash, or restore a collection | `edit` on it, on its parent (and on the destination, to move), and on every collection inside it. |
+| Rename the root collection | Being an administrator. |
 | Wire a dashboard filter to a card (a new or changed wire) | `edit` on the dashboard's collection, and what composing the card's question with that filter needs: `query` on everything it reads, `native` for a SQL question's tag. Seeing the question is not enough. |
 | Choose values in a saved dashboard's filter | What seeing the wired cards needs; values are fetched with the person's row policies. |
 | List field values while building | `query` on the table. |
 
+- Something a person may not see is, to them, something that does not
+  exist. A collection, question, or dashboard they may not see answers
+  every route that names it as an id that names nothing does
+  (`not-found`, "There is no such question, or you do not have access to
+  it."), whatever the request sends: a wrong revision, an oversized
+  change, a guess of its query. Access is decided before anything of the
+  thing is read, compared, or told (`access/checker.ts`'s `unseen`). A
+  dashboard's card is the exception: the person may see the dashboard,
+  so a card whose question they may not see answers `forbidden` and
+  shows as unavailable.
 - Seeing content never gives data: both grants are always needed.
 - Queries run as the person asking, never as their author.
 - Personal collections are their owner's (and administrators').
@@ -2059,9 +2139,9 @@ Rules for every agent, whatever it runs on:
 | --- | --- |
 | SQL injection | The compiler quotes every identifier and binds every value; names people type never become identifiers; native tags bind as parameters. |
 | Seeing data without a grant | One access module; separate operations for saved and ad-hoc runs; every table of the resolved query authorized; row policies applied where tables are read; field values, drills, and downloads through the same pipeline; authorization before every cache read. |
-| Learning of what one may not see from a list | Lists hold only what the person may see, judged on bounded batches of candidates; a list's cursor, which holds the place of the last candidate judged, is sealed with the installation's key and bound to its list and its person. |
+| Learning of what one may not see from a list | Lists hold only what the person may see, judged on bounded batches of candidates; a part gives a cursor only when something visible follows or after a thousand candidates the person may not see; a cursor, which holds the place of the last candidate judged, is sealed with the installation's key, padded to one length, and bound to its list and its person. |
 | Writes to a data source | Read-only credentials asked for; read-only transactions rolled back; one prepared statement per run. |
-| Taking over an account through SSO | Identities keyed by provider and subject; no linking by email; single-use sign-in transactions with state, nonce, and PKCE. |
+| Taking over an account through SSO (planned with OpenID Connect) | Identities keyed by provider and subject; no linking by email; single-use sign-in transactions with state, nonce, and PKCE. |
 | Stolen or stale sessions | Hashed tokens, idle and absolute expiry, rotation at sign-in, revocation on password change and deactivation. |
 | Claiming a new installation | A one-time setup token, checked before any hashing, with attempts limited per address; setup closes atomically. |
 | Secrets at rest | AES-256-GCM with a key id, a fresh nonce, and the entity bound in; never returned by the API after saving; never logged. |
@@ -2107,12 +2187,12 @@ Every response carries one (`apps/server/src/http/security.ts`).
 
 | Area | Route | Purpose |
 | --- | --- | --- |
-| Home | `/` | Recent and pinned items; onboarding when empty. |
+| Home | `/` | Recent items; onboarding when empty. Pinning is planned. |
 | Browse data | `/browse` | Data sources and their tables; a table opens as a new question. |
 | Collections | `/collection/:id` | Folders of questions and dashboards. |
-| Question | `/question/new`, `/question/:id` | The question sentence, the result as a chart or a table with its settings, drills, and saving. A native question's SQL editor is planned. |
+| Question | `/question/new`, `/question/:id` | The question sentence, the result as a chart or a table with its settings, drills, and saving. Planned: a SQL question's editor and its own page (one made through the API runs on a dashboard; its page shows a placeholder). |
 | Dashboard | `/dashboard/:id` | Viewing, filtering, and editing on one page. |
-| Admin | `/admin/*` | Data sources, data model, people, groups, permissions, sign-in, settings. |
+| Admin | `/admin/*` | Data sources, data model, people, groups, permissions, settings. The sign-in area is a placeholder until OpenID Connect is built. |
 | Sign-in | `/auth/*`, `/setup` | |
 
 - Features are folders (`features/questions`, `features/dashboards`, ...)
@@ -2122,15 +2202,29 @@ Every response carries one (`apps/server/src/http/security.ts`).
   full screen names itself, since the browser shows nothing outside it.
   Toasts move into whatever is full screen.
 - Everything a page holds belongs to one session (`app/session.ts`): the
-  cache of server answers, requests on their way, drafts kept in the
-  browser, toasts and their actions, and the router's state. When the
-  session ends or changes, in the tab or another (a sign out, a sign in, a
-  request answered `unauthenticated`, an answer for "me" naming someone
-  else), the page draws nothing, stops every request (their answers are
-  disowned), forgets what it kept, and starts again with a new cache and
-  router: at sign-in, coming back afterwards only for the same person, or
-  at home for a new one. Tabs of a browser tell each other on a
-  `BroadcastChannel`, or through a storage event where there is none.
+  cache of server answers, requests on their way, toasts and their
+  actions, and the router's state. When the session ends or changes, in
+  the tab or another (a sign out, a sign in, a request answered
+  `unauthenticated`, an answer for "me" naming someone else), the page
+  draws nothing, stops every request (their answers are disowned), and
+  starts again with a new cache and router: at sign-in, coming back
+  afterwards only for the same person, or at home for a new one. Tabs of a
+  browser tell each other on a `BroadcastChannel`, or through a storage
+  event where there is none, whether the person signed out or their
+  session ended without their asking.
+- Drafts kept in the browser belong to their person, not to the session.
+  When the session ends without their asking (it expired, or was ended
+  elsewhere, and a request was answered `unauthenticated`), the tab's store
+  keeps their drafts and whose they are; a page holding unsaved work
+  outside the store (a dashboard being edited) puts it there first
+  (`useKeepOnEnd`), kept until they sign in again however long that takes.
+  Signing in again as them goes back to where they were, with the draft.
+  The first thing anyone else's sign-in does is forget the store, before
+  anything reads it; the person's own sign-out, in any tab, forgets it
+  too. Recent tables, kept in the browser beyond the tab, are forgotten
+  at every end. What this leaves: the text of an unsaved question stays in
+  that tab's session storage while nobody is signed in, until the tab
+  closes or someone else signs in there. Nothing shows it.
 - Server state is cached by TanStack Query. An unsaved question, and
   unsaved changes to a saved one, are the person's own: each draft (the
   query, its visualization, and the revision of the saved question it was
@@ -2147,11 +2241,12 @@ Every response carries one (`apps/server/src/http/security.ts`).
   (`KEPT_LIMITS`): what no page shows is forgotten oldest first, by count
   and by size, before storage is full, and a write storage refuses is
   tried once more after the oldest stored are forgotten; what a page
-  shows is never forgotten to make room. The store belongs to the session: it is forgotten when
-  the session ends or changes, claimed for whoever the page finds signed
-  in, and its scope is new each time, so a draft of another session's is
-  not opened (the page shows the saved question, or a new one, and says
-  nothing of it). One of this session's that the tab does not keep says
+  shows is never forgotten to make room. The store belongs to its person:
+  it is forgotten at their own sign-out and when anyone else signs in, kept
+  through a session that ends unasked, claimed for whoever the page finds
+  signed in, and its scope is new each time it is claimed for someone, so a
+  draft of another person's is not opened (the page shows the saved
+  question, or a new one, and says nothing of it). One of this session's that the tab does not keep says
   so in a line. A link shared on purpose is a saved question; a new
   question on a table holds nothing of anyone's and has an address of its
   own (`?q=start.`) that opens anywhere. An address that holds a whole
@@ -2162,8 +2257,10 @@ Every response carries one (`apps/server/src/http/security.ts`).
   wherever it is kept or restored (the tab's store, each history entry,
   undo and redo), and saving sends that one: a newer version read in the
   background changes nothing on screen while there are unsaved changes,
-  and saving then meets the server's conflict. With nothing unsaved, the
-  page takes the newer version. Only the person's own saves (Save
+  and saving then meets the server's conflict. With nothing unsaved, or
+  when the newer version says what the draft says (a save whose answer
+  the page never had), the page takes the newer version. Only the
+  person's own saves (Save
   changes, a rename, a move) move a draft to a newer revision, carrying
   what changed since each was sent (`app/drafts.ts`). A rename changes
   the name alone and goes on top of the version last read. Saves of one
@@ -2172,6 +2269,23 @@ Every response carries one (`apps/server/src/http/security.ts`).
   from a revision the page's own save has since replaced goes on top of
   that save. A save someone else got ahead of is still refused, and one
   still waiting for its turn when the page is left is never sent.
+- When someone else saved a question first, the question page asks whose
+  changes stay, as the dashboard and collections do (`ConflictDialog`, or
+  in the place of the move dialog): what they changed, by the page's
+  labels (name, description, what it asks, how it is drawn, where it is,
+  the trash), and what the person changed, said before they choose.
+  Keeping mine puts a draft's changes on top of theirs (what I changed
+  replaces theirs, what only they changed stays theirs, and a line says
+  where mine replaced theirs) to look over and save again; a rename, a
+  move, or the trash is sent again on top of theirs. Taking theirs drops
+  mine (Undo brings a draft back). Put aside, the draft stays on its
+  revision, through a reload: the saved version a draft with changes was
+  started from is kept in the tab beside it (`question-saved.…`), so the
+  page still knows what each side changed. Saves that waited in turn
+  behind a refused one may be refused too: the page asks about each, one
+  at a time, in the order they came. On every screen, the choice opens
+  with focus on keeping the person's changes, so Enter alone never
+  discards them.
 - The browse, question, and dashboard pages, with the query library and
   the builder, load when first opened; they are not in the app's first
   bundle. So do the admin screens, area by area.
@@ -2224,7 +2338,19 @@ Every response carries one (`apps/server/src/http/security.ts`).
   cache (`fresh`). An answer carries the request it answers: one to what
   the sentence said before is dimmed and takes no clicks, says nothing of
   its own run (rows, time taken, when), and drills are worked out from the
-  answer's own question. Such an answer is in one of
+  answer's own question. On a dashboard, a card's answer says which
+  revision of its question ran, and what the card offers from it is built
+  from the page's reading of that revision: its drills and the filter a
+  click or a brush sets. While the page holds no reading of it, the menu a
+  click opens says it is loading and offers nothing, the page reads the
+  question (or, when its reading is newer, the dashboard) again, and the
+  menu fills in when it comes. The table view is the answer itself; a
+  download runs the card as the server has it then, so it is offered only
+  while the answer is current; Open the question opens the question, which
+  its page reads anew. A card whose run is refused, or whose question is
+  not found, has the page read the dashboard again, so a question moved
+  out of the person's sight or into the trash since the page read it
+  shows as the dashboard now says. Such an answer is in one of
   four states, each with its way on: a run is on its way (Cancel), the
   person stopped it (Run), it failed (why, and Retry), or it is from the
   cache (Refresh). It is busy only while a run is on its way, on the
@@ -2342,7 +2468,7 @@ proxy in front, new versions, backups, and AWS.
 | A database engine | A driver, and a dialect if it speaks SQL ([Adding a data source engine](extending.md#adding-a-data-source-engine)) | The server's engine registry: one entry in `builtinEngines()`, or `startNovi({ engines })` for a build's own |
 | A function in the expression language | One `SqlFunction`: its definition (arguments, result type, `missing` rule) and each dialect's SQL, or an expansion into other functions | `registerFunction`, or `createFunctions([...])` for a registry of the built-in functions and yours; the built-in set is registered the same way. A dialect without SQL for it does not offer it. Window functions are not supported. |
 | A chart type | A visualization's definition and implementation ([Adding a chart type](extending.md#adding-a-chart-type)) | The visualization registry |
-| A sign-in method | A provider of one of the three shapes | The provider registry |
+| A sign-in method | A provider of one of the three shapes (the registry and the password provider exist; the routes that would use a redirect or a per-request provider are planned) | The provider registry |
 | Work around a query run | A hook | The pipeline's named hooks |
 | An API area | A server module: routes over services | The server's module list |
 | A tool for agents (planned) | A name, schemas, a scope, and a handler | The tool registry |

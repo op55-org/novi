@@ -212,16 +212,6 @@ export function resolveCartesian(
     });
     stack = "none";
   }
-  // Herceg piles an area's layers each on the one before, which is a signed
-  // stack only where the values have one sign: values of both are drawn
-  // overlapping, each from zero. Bars it stacks positive up, negative down.
-  if (stack !== "none" && kind === "area" && bothSigns(stats, yDrawn)) {
-    reader.issues.push({
-      key: "stack",
-      message: "Stacking areas needs values of one sign; the values are drawn overlapping.",
-    });
-    stack = "none";
-  }
   // Shares of a whole have no meaning for negative values: they stack signed.
   if (stack === "normalized" && yDrawn.some((name) => !nonNegativeStats(stats, name))) {
     reader.issues.push({
@@ -307,14 +297,6 @@ export function resolveCartesian(
     seriesSettings,
   };
   return { settings, issues: reader.issues };
-}
-
-/** Whether the columns' numbers, together, hold values below zero and above it. */
-function bothSigns(stats: ResultStats, names: readonly string[]): boolean {
-  const ends = names.map((name) => statsOf(stats, name));
-  const below = ends.some(({ min }) => typeof min === "number" && min < 0);
-  const above = ends.some(({ max }) => typeof max === "number" && max > 0);
-  return below && above;
 }
 
 /** Whether a column's numbers are all zero or more (none counts). */
@@ -1153,13 +1135,8 @@ export function buildCartesian(
     legend: colorOnly && legend !== false ? { ...legend, include: [{ scale: "color" }] } : legend,
   };
   // Horizontal bars name every bar while there is room for the names.
-  // Herceg's axis guide writes categories as they are, not through the
-  // fields, so it serves only where every name is its value as written
-  // (no "(empty)", "Yes", or mapped name among them).
   if (kind === "row" && categoryX) {
-    const name = valueNames(fields, x.name);
-    const plain = bands.every((band) => name(band) === band);
-    if (plain && bands.length > 0 && (context.height - 80) / bands.length >= 13) {
+    if (bands.length > 0 && (context.height - 80) / bands.length >= 13) {
       options.guides = [axis({ scale: "y", labels: { overlap: "show" } })];
     }
   }

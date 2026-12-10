@@ -103,6 +103,97 @@ export function readDraftDocument(json: unknown): QuestionDraft | { error: strin
   };
 }
 
+/**
+ * A saved question as it was at one revision: what a draft started from
+ * that revision is compared with to know what the person changed, and
+ * someone else's later save to know what they changed.
+ */
+export interface SavedVersion {
+  revision: number;
+  name: string;
+  description: string | null;
+  collectionId: string | null;
+  archived: boolean;
+  query: StructuredQuery;
+  visualization: Visualization;
+}
+
+/** A saved question's version as read; null for one written in SQL, which has no draft. */
+export function savedVersion(question: Question): SavedVersion | null {
+  if (question.query.type !== "structured") return null;
+  return {
+    revision: question.revision,
+    name: question.name,
+    description: question.description,
+    collectionId: question.collectionId,
+    archived: question.archived,
+    query: question.query,
+    visualization: question.visualization,
+  };
+}
+
+/** The draft a saved version is, with nothing changed. */
+export function versionDraft(version: SavedVersion): QuestionDraft {
+  return {
+    query: version.query,
+    visualization: version.visualization,
+    revision: version.revision,
+  };
+}
+
+/** The version of kept saved versions this release writes. */
+const VERSION_DOCUMENT = 1;
+
+/** Where a question's saved version is kept in the tab. */
+export const savedVersionKey = (questionId: string, revision: number) =>
+  `question-saved.${questionId}.${revision}`;
+
+/**
+ * Keeps a saved version in the tab beside the drafts started from it, so
+ * that after a reload the page still knows what a draft changed. Kept as
+ * the drafts are, and forgotten with them.
+ */
+export function keepSavedVersion(keep: KeptWork, questionId: string, version: SavedVersion): void {
+  keep.put(savedVersionKey(questionId, version.revision), {
+    version: VERSION_DOCUMENT,
+    ...version,
+  });
+}
+
+/** A saved version kept in the tab, read as outside input; undefined when none is, or it does not read. */
+export function keptSavedVersion(
+  keep: KeptWork,
+  questionId: string,
+  revision: number,
+): SavedVersion | undefined {
+  const json = keep.get(savedVersionKey(questionId, revision));
+  if (typeof json !== "object" || json === null) return undefined;
+  const kept = json as Record<string, unknown>;
+  if (kept.version !== VERSION_DOCUMENT || kept.revision !== revision) return undefined;
+  const query = structuredQuerySchema.safeParse(kept.query);
+  const visualization = visualizationSchema.safeParse(kept.visualization);
+  const { name, description, collectionId, archived } = kept;
+  if (
+    !query.success ||
+    !visualization.success ||
+    typeof name !== "string" ||
+    (description !== null && typeof description !== "string") ||
+    (collectionId !== null && typeof collectionId !== "string") ||
+    typeof archived !== "boolean"
+  ) {
+    return undefined;
+  }
+  return {
+    revision,
+    name,
+    description,
+    collectionId,
+    archived,
+    query: query.data,
+    visualization: visualization.data,
+  };
+}
+
 /** What starts a `q` that names a draft kept in the tab. */
 const KEPT = "~";
 /** What starts a `q` that names the table a new question starts from. */

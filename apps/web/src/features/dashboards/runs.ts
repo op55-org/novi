@@ -93,6 +93,14 @@ export interface CardRunState {
    * plans now is out of date, from the moment the page plans another.
    */
   answered: string | null;
+  /**
+   * The revision of the saved question the answer shown ran, as the
+   * server said (or as it was asked for, where it said none); null for an
+   * answer to a query the page composed, and before the first answer.
+   * What the card offers from its answer is built from a reading of the
+   * question at this revision.
+   */
+  revision: number | null;
 }
 
 const IDLE: CardRunState = {
@@ -103,6 +111,7 @@ const IDLE: CardRunState = {
   failedWithStream: false,
   outOfDate: false,
   answered: null,
+  revision: null,
 };
 
 /** A card's state once a run of it is let go: the answer it had, or none. */
@@ -149,6 +158,8 @@ interface Batch {
   keys: Map<string, string>;
   /** The key each card was asked with, as the page planned it. */
   asked: Map<string, string>;
+  /** The revision of its question each card was asked for. */
+  revisions: Map<string, number | undefined>;
   /** Cards with no answer yet. */
   pending: Set<string>;
 }
@@ -165,6 +176,12 @@ export interface DashboardRunnerOptions {
    * shows: the page reads the question again.
    */
   onOtherRevision?: (cardId: string) => void;
+  /**
+   * A card's run was refused (`forbidden`) or its question not found: it
+   * may have moved out of the person's sight or into the trash since the
+   * page read the dashboard, which the page reads again.
+   */
+  onGone?: (cardId: string) => void;
 }
 
 /** A dashboard's card runs. One per page; `dispose` when the page goes. */
@@ -173,6 +190,7 @@ export class DashboardRunner {
   readonly #stream: Stream;
   readonly #nearBatch: number;
   readonly #onOtherRevision: ((cardId: string) => void) | undefined;
+  readonly #onGone: ((cardId: string) => void) | undefined;
   #entries = new Map<string, Entry>();
   #values: ParameterValues = {};
   /** Raised by each refresh: every answer from before it is stale, and asked for afresh. */
@@ -192,6 +210,7 @@ export class DashboardRunner {
     this.#stream = options.stream ?? runStream;
     this.#nearBatch = options.nearBatch ?? 4;
     this.#onOtherRevision = options.onOtherRevision;
+    this.#onGone = options.onGone;
   }
 
   // -- What cards read -----------------------------------------------------
@@ -466,6 +485,7 @@ export class DashboardRunner {
       controller,
       keys: new Map(entries.map((entry) => [entry.id, this.#fullKey(entry)])),
       asked: new Map(entries.map((entry) => [entry.id, entry.key])),
+      revisions: new Map(entries.map((entry) => [entry.id, entry.revision])),
       pending: new Set(entries.map((entry) => entry.id)),
     };
     this.#batch = batch;
@@ -535,20 +555,30 @@ export class DashboardRunner {
             const expected = this.#entries.get(id)?.revision;
             const outOfDate =
               expected !== undefined && event.revision !== undefined && event.revision !== expected;
+            const asked = batch.revisions.get(id);
             settle(id, {
               run: { status: "done", result: event.result },
               finishedAt: Date.now(),
               outOfDate,
+              revision: event.revision ?? asked ?? null,
             });
             if (outOfDate) this.#onOtherRevision?.(id);
             break;
           }
-          case "error":
-            if (key === undefined && !single) failAll(runError(event));
+          case "error": {
+            const error = runError(event);
+            if (key === undefined && !single) failAll(error);
             else if (id) {
-              settle(id, { run: { status: "failed", error: runError(event) }, outOfDate: false });
+              settle(id, { run: { status: "failed", error }, outOfDate: false });
+              if (
+                isNoviError(error) &&
+                (error.code === "forbidden" || error.code === "not-found")
+              ) {
+                this.#onGone?.(id);
+              }
             }
             break;
+          }
           case "heartbeat": {
             const waiting = event.waiting ? new Set(event.waiting) : null;
             for (const pending of batch.pending) {
@@ -654,6 +684,7 @@ function questionDecides(question: CardQuestion): unknown {
     visualization: _visualization,
     canEdit: _canEdit,
     ownedByDashboard: _owned,
+    dependents: _dependents,
     ...rest
   } = question;
   return rest;

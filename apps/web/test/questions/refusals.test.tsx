@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { newQuestionSearch } from "../../src/features/questions/start.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
+import { pickCollection } from "../pick.ts";
 import { useBoxes } from "../visualization/harness.tsx";
 import { DATASOURCE, ordersQuery } from "./fixtures.tsx";
 import {
@@ -147,7 +148,7 @@ describe("a change the server refuses", () => {
     await user.click(await screen.findByRole("menuitem", { name: "Move" }));
     const dialog = await screen.findByRole("dialog", { name: "Move “Order count”" });
     await user.click(await within(dialog).findByRole("button", { name: /Move to/ }));
-    await user.click(await screen.findByRole("option", { name: /Sales/ }));
+    await pickCollection(user, ["Sales"]);
     loseCollection(api, OTHER_COLLECTION_ID);
     await user.click(within(dialog).getByRole("button", { name: "Move" }));
     expect(

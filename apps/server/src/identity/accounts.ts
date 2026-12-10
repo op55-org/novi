@@ -3,11 +3,13 @@ import {
   EVERYONE_GROUP_ID,
   type Me,
   NoviError,
+  nameSortKey,
   newId,
   type UserAttributes,
 } from "@novi/core";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { createPersonalCollection } from "../content/personal.ts";
+import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { isUniqueViolation } from "../db/errors.ts";
 import { groups, MANUAL_ORIGIN, memberships, users, userTokens } from "../db/schema.ts";
@@ -90,6 +92,7 @@ export async function insertUser(
       id: userId,
       email: input.email,
       name: input.name,
+      sortKey: nameSortKey(input.name),
       passwordHash: input.passwordHash,
       attributes: input.attributes ?? {},
       createdAt: now,
@@ -110,7 +113,7 @@ export async function insertUser(
     const found = await executor
       .select({ id: groups.id })
       .from(groups)
-      .where(inArray(groups.id, groupIds));
+      .where(inIds(groups.id, groupIds));
     if (found.length !== groupIds.length) {
       throw new NoviError("invalid-request", "One of the chosen groups does not exist.");
     }
@@ -390,7 +393,7 @@ export async function describeMe(
   const groupRows = await services.db
     .select({ id: groups.id, name: groups.name })
     .from(groups)
-    .where(inArray(groups.id, [...subject.groupIds]));
+    .where(inIds(groups.id, [...subject.groupIds]));
   const order = (id: string) => (id === EVERYONE_GROUP_ID ? 0 : id === ADMIN_GROUP_ID ? 1 : 2);
   groupRows.sort((a, b) => order(a.id) - order(b.id) || a.name.localeCompare(b.name));
   const admin = subject.isAdmin;

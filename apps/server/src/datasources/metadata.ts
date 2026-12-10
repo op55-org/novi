@@ -14,8 +14,9 @@ import {
   tableEditSchema,
   temporalStorageSchema,
 } from "@novi/core";
-import { and, asc, eq, getTableColumns, ilike, inArray, or, sql } from "drizzle-orm";
+import { and, asc, eq, getTableColumns, ilike, or, sql } from "drizzle-orm";
 import { type AccessChecker, dataAllows } from "../access/checker.ts";
+import { inIds, inTexts } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { cursorSeal, judgedPart, type KeyPart, likeLiteral, readKeyed } from "../db/pages.ts";
 import { dataSources, fields, tables } from "../db/schema.ts";
@@ -99,7 +100,7 @@ async function fieldsOf(executor: Executor, tableIds: string[]): Promise<Map<str
   const rows = await executor
     .select()
     .from(fields)
-    .where(and(inArray(fields.tableId, tableIds), eq(fields.active, true)))
+    .where(and(inIds(fields.tableId, tableIds), eq(fields.active, true)))
     .orderBy(asc(fields.position));
   for (const row of rows) {
     const list = byTable.get(row.tableId) ?? [];
@@ -248,7 +249,7 @@ export async function tablesWithFields(
       and(
         eq(tables.datasourceId, datasourceId),
         eq(tables.active, true),
-        inArray(tables.id, [...ids]),
+        inIds(tables.id, [...ids]),
       ),
     );
   const visible: { row: TableRow; access: TableMetadata["access"] }[] = [];
@@ -278,7 +279,7 @@ export async function tablesWithFields(
             and(
               eq(tables.datasourceId, datasourceId),
               eq(tables.active, true),
-              inArray(
+              inTexts(
                 tables.name,
                 [...targets].map((key) => (JSON.parse(key) as [string | null, string])[1]),
               ),

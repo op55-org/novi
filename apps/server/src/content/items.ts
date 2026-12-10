@@ -1,8 +1,9 @@
-import type { Item, Query } from "@novi/core";
-import { desc, eq, inArray, isNotNull, type SQL, sql } from "drizzle-orm";
+import { type Item, querySchema } from "@novi/core";
+import { and, desc, eq, isNotNull, isNull, type SQL, sql } from "drizzle-orm";
 import { actionsOf, type ContentFacts, isTrashed } from "../access/actions.ts";
 import { type AccessChecker, contentAllows } from "../access/checker.ts";
 import { canSeeData, queryAccess } from "../access/query-access.ts";
+import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import {
   type CandidateSource,
@@ -15,6 +16,7 @@ import {
 import { collections, dashboards, questions, recentViews } from "../db/schema.ts";
 import type { Services } from "../services.ts";
 import { collectionFacts, dashboardFacts, ownerDashboards, questionFacts } from "./placement.ts";
+import { noteLeftOut } from "./unreadable.ts";
 
 /**
  * Items: collections, dashboards, and questions as listings show them, with
@@ -59,7 +61,8 @@ export interface ListedQuestionRow {
   description: string | null;
   /** Its visualization's type. */
   display: string;
-  query: Query;
+  /** Its query as stored: checked before it is judged. */
+  query: unknown;
   revision: number;
   archivedAt: Date | null;
   updatedAt: Date;
@@ -93,7 +96,8 @@ export const listedColumns = {
     name: questions.name,
     description: questions.description,
     display: sql<string>`${questions.visualization}->>'type'`,
-    query: questions.query,
+    // Read as it is stored and checked per row, so one this version cannot read is left out alone.
+    query: sql<unknown>`${questions.query}`,
     revision: questions.revision,
     archivedAt: questions.archivedAt,
     updatedAt: questions.updatedAt,
@@ -119,7 +123,7 @@ export type ListedRow =
  * Order is kept.
  */
 export async function visibleItems(
-  services: Pick<Services, "db">,
+  services: Pick<Services, "db" | "logger">,
   checker: AccessChecker,
   rows: ListedRows,
 ): Promise<Item[]> {
@@ -128,7 +132,7 @@ export async function visibleItems(
 
 /** Each visible item with the facts its actions were decided on. */
 async function visibleEntries(
-  services: Pick<Services, "db">,
+  services: Pick<Services, "db" | "logger">,
   checker: AccessChecker,
   rows: ListedRows,
 ): Promise<{ item: Item; facts: ContentFacts }[]> {
@@ -191,7 +195,12 @@ async function visibleEntries(
     const owner = row.dashboardId ? owners.get(row.dashboardId) : null;
     const facts = await questionFacts(checker, row, owner);
     if (!contentAllows(facts.level, "view")) continue;
-    if (!canSeeData(await queryAccess(services, checker, row.query))) continue;
+    const query = querySchema.safeParse(row.query);
+    if (!query.success) {
+      noteLeftOut(services.logger, "question", row.id);
+      continue;
+    }
+    if (!canSeeData(await queryAccess(services, checker, query.data))) continue;
     items.push({
       facts,
       item: {
@@ -217,7 +226,7 @@ async function visibleEntries(
  * may see it and `keep` lets it through, else null.
  */
 export async function judgeRows(
-  services: Pick<Services, "db">,
+  services: Pick<Services, "db" | "logger">,
   checker: AccessChecker,
   rows: readonly ListedRow[],
   keep: (entry: { item: Item; facts: ContentFacts }) => boolean = () => true,
@@ -264,6 +273,25 @@ export function listedSource(
   };
 }
 
+/**
+ * Rows of a kind that are in the shared tree or in the reader's own
+ * personal tree: other people's personal collections, and what is in
+ * them, are never a list's candidates (an administrator opens one by going
+ * to it). A question that belongs to a dashboard is in no collection, and
+ * is never listed apart from its dashboard.
+ */
+export function inReadersTrees(
+  type: ListedRow["type"],
+  reader: { type: "user"; userId: string } | { type: "system" },
+): SQL {
+  const me = reader.type === "user" ? reader.userId : null;
+  const mine = (owner: SQL) => sql`(${owner} is null or ${owner} = ${me}::uuid)`;
+  if (type === "collection") return mine(sql`${collections.personalOwnerId}`);
+  const table = type === "dashboard" ? dashboards : questions;
+  return sql`exists (select 1 from ${collections} c
+    where c.id = ${table.collectionId} and ${mine(sql`c.personal_owner_id`)})`;
+}
+
 /** Notes that a person opened something, for their recent items. */
 export async function recordView(
   services: Pick<Services, "clock">,
@@ -284,7 +312,7 @@ export async function recordView(
 
 /** What a person opened recently that they may still see, newest first. */
 export async function recentItems(
-  services: Pick<Services, "db">,
+  services: Pick<Services, "db" | "logger">,
   checker: AccessChecker,
   userId: string,
 ): Promise<Item[]> {
@@ -302,19 +330,19 @@ export async function recentItems(
       : services.db
           .select(listedColumns.collection)
           .from(collections)
-          .where(inArray(collections.id, idsOf("collection"))),
+          .where(inIds(collections.id, idsOf("collection"))),
     idsOf("dashboard").length === 0
       ? []
       : services.db
           .select(listedColumns.dashboard)
           .from(dashboards)
-          .where(inArray(dashboards.id, idsOf("dashboard"))),
+          .where(inIds(dashboards.id, idsOf("dashboard"))),
     idsOf("question").length === 0
       ? []
       : services.db
           .select(listedColumns.question)
           .from(questions)
-          .where(inArray(questions.id, idsOf("question"))),
+          .where(and(inIds(questions.id, idsOf("question")), isNull(questions.dashboardId))),
   ]);
   const items = await visibleItems(services, checker, {
     collections: collectionRows,
@@ -335,25 +363,27 @@ export async function recentItems(
  * tells them apart).
  */
 export async function trashItems(
-  services: Pick<Services, "db" | "secrets">,
+  services: Pick<Services, "db" | "secrets" | "logger">,
   checker: AccessChecker,
   page: { cursor?: string | undefined; limit?: number | undefined },
 ): Promise<Part<Item>> {
+  // Served by each table's index on (archived_at, id), read backwards.
   const partsOf = (table: typeof collections | typeof dashboards | typeof questions): KeyPart[] => [
-    {
-      expr: sql`(extract(epoch from ${table.archivedAt}) * 1000000)::bigint`,
-      kind: "number",
-      direction: "desc",
-    },
-    { expr: sql`${table.id}`, kind: "text", direction: "asc" },
+    { expr: sql`${table.archivedAt}`, kind: "instant", direction: "desc" },
+    { expr: sql`${table.id}`, kind: "text", direction: "desc" },
   ];
   return judgedPart({
     parts: partsOf(collections),
-    sources: [
-      listedSource(services, "collection", isNotNull(collections.archivedAt), partsOf(collections)),
-      listedSource(services, "dashboard", isNotNull(dashboards.archivedAt), partsOf(dashboards)),
-      listedSource(services, "question", isNotNull(questions.archivedAt), partsOf(questions)),
-    ],
+    sources: (["collection", "dashboard", "question"] as const).map((type) => {
+      const table =
+        type === "collection" ? collections : type === "dashboard" ? dashboards : questions;
+      return listedSource(
+        services,
+        type,
+        and(isNotNull(table.archivedAt), inReadersTrees(type, checker.subject)),
+        partsOf(table),
+      );
+    }),
     cursor: page.cursor,
     limit: page.limit ?? DEFAULT_PART,
     // What the person may restore now, and what they may once what holds it is restored.
