@@ -449,9 +449,21 @@ statement's time on PostgreSQL and four on SQLite.
 
 **What the rules cost (`packages/sql/test/cost.test.ts`).** On a million
 rows of ordinary values, on every engine the tests run, a ratio of two
-sums, a margin, growth, a weighted average, and a sum for each group take
-at most 1.15 times the plain statement a person would write, and their
-text is at most 30 times the plain text. A step that groups is written as
+sums, a margin, growth, a weighted average, a sum for each group, a count
+for each day or text, a range of days, and a join on whole numbers are
+planned as the plain statement a person would write: read from each
+engine's own plan (`test/plans.ts`), each table is read once, the
+aggregate states are the plain statement's (ClickHouse adds a count of
+rows beside a sum of 32-bit whole numbers, to know it fits 64 bits), and
+no check for values ordinary tables do not hold is computed for each row;
+MariaDB's and MySQL's plans show the tables read and not where an
+expression is computed. Their text is at most 30 times the plain text.
+Their time aims at 1.15 times the plain statement's with the same bound
+parameters, measured in interleaved pairs, by processor time where the
+engine runs in the test's process and by the clock where it is a server,
+and is reported with its spread; it fails the test only past 1.5 times by
+processor time and 2 by the clock, far outside the noise measured on a
+loaded machine. A step that groups is written as
 two selects where something combines its aggregates: the inner one groups
 and computes each grouping and each distinct aggregate once, as the
 engine's own aggregate of the column as stored, so an index, a sort key,
