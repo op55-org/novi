@@ -36,6 +36,12 @@ export interface XmlScanOptions {
   onStart(start: XmlStart): void;
   /** Told of each element's end (also after an empty one's start). */
   onEnd(name: string, depth: number): void;
+  /**
+   * Counts into `characters` each character the scanner looks at, a
+   * refusal's included: its work, which is at most twice the text's length
+   * (a value is looked at again to read its references).
+   */
+  work?: { characters: number } | undefined;
 }
 
 /** The most attributes one element may have. */
@@ -101,8 +107,8 @@ function decode(text: string): string | null {
 
 /**
  * Reads `text` front to back, telling `options` of each element's start
- * and end. Returns how many characters it stepped over, which is at most
- * the text's length: the work it did. Throws a `NoviError` naming `what`
+ * and end. Returns how many characters it looked at: the work it did
+ * (`XmlScanOptions.work`). Throws a `NoviError` naming `what`
  * (the document, in an administrator's words) at anything past a bound or
  * not well formed.
  */
@@ -112,18 +118,22 @@ export function scanXml(text: string, what: string, options: XmlScanOptions): nu
       "datasource-unavailable",
       `${what} could not be read (${why}), so the sync stopped. Check the address; the copy before is kept.`,
     );
+  const work = options.work ?? { characters: 0 };
+  const looked = (characters: number) => {
+    work.characters += Math.max(0, characters);
+  };
   if (text.length > options.maxLength) throw refuse("it is too large");
   const stack: string[] = [];
   let index = 0;
-  /** Characters stepped over: the scanner's work. */
-  let work = 0;
-  const advance = (to: number) => {
-    work += to - index;
-    index = to;
-  };
-  /** The index just past `token`, searching on from `from`; refuses if it is not there. */
-  const past = (token: string, from: number, why: string) => {
+  /** Where `token` begins, looking on from `from`; -1 when it is not there. */
+  const find = (token: string, from: number) => {
     const found = text.indexOf(token, from);
+    looked((found < 0 ? text.length : found + token.length) - from);
+    return found;
+  };
+  /** The index just past `token`, looking on from `from`; refuses if it is not there. */
+  const past = (token: string, from: number, why: string) => {
+    const found = find(token, from);
     if (found < 0) throw refuse(why);
     return found + token.length;
   };
@@ -131,34 +141,36 @@ export function scanXml(text: string, what: string, options: XmlScanOptions): nu
     let end = from;
     while (end < text.length && !isNameEnd(text.charCodeAt(end))) {
       end++;
-      if (end - from > MAX_NAME) throw refuse("a name is too long");
+      if (end - from > MAX_NAME) {
+        looked(end - from);
+        throw refuse("a name is too long");
+      }
     }
+    looked(end - from + 1);
     if (end === from) throw refuse("a tag has no name");
     return { name: text.slice(from, end), end };
   };
   const skipSpace = (from: number) => {
     let at = from;
     while (at < text.length && isSpace(text.charCodeAt(at))) at++;
+    looked(at - from);
     return at;
   };
 
   while (index < text.length) {
-    const open = text.indexOf("<", index);
-    if (open < 0) {
-      advance(text.length);
-      break;
-    }
-    advance(open);
+    const open = find("<", index);
+    if (open < 0) break;
+    index = open;
     if (text.startsWith("<?", index)) {
-      advance(past("?>", index + 2, "an instruction is never closed"));
+      index = past("?>", index + 2, "an instruction is never closed");
       continue;
     }
     if (text.startsWith("<!--", index)) {
-      advance(past("-->", index + 4, "a comment is never closed"));
+      index = past("-->", index + 4, "a comment is never closed");
       continue;
     }
     if (text.startsWith("<![CDATA[", index)) {
-      advance(past("]]>", index + 9, "a section is never closed"));
+      index = past("]]>", index + 9, "a section is never closed");
       continue;
     }
     if (text.startsWith("<!", index)) throw refuse("it declares a document type");
@@ -168,7 +180,7 @@ export function scanXml(text: string, what: string, options: XmlScanOptions): nu
       if (text.charCodeAt(close) !== 0x3e) throw refuse("an end tag is never closed");
       const expected = stack.pop();
       if (expected !== name) throw refuse("its elements are not closed in order");
-      advance(close + 1);
+      index = close + 1;
       options.onEnd(localName(name), stack.length);
       continue;
     }
@@ -197,9 +209,10 @@ export function scanXml(text: string, what: string, options: XmlScanOptions): nu
       at = skipSpace(at + 1);
       const quote = text[at];
       if (quote !== '"' && quote !== "'") throw refuse("an attribute's value is not quoted");
-      const close = text.indexOf(quote, at + 1);
+      const close = find(quote, at + 1);
       if (close < 0) throw refuse("an attribute's value is never closed");
       if (close - at > MAX_VALUE) throw refuse("an attribute's value is too long");
+      looked(close - at);
       const value = decode(text.slice(at + 1, close));
       if (value === null) throw refuse("an attribute's value holds an unknown reference");
       if (attributes.size >= MAX_ATTRIBUTES) throw refuse("an element has too many attributes");
@@ -207,11 +220,11 @@ export function scanXml(text: string, what: string, options: XmlScanOptions): nu
       at = close + 1;
     }
     if (stack.length + 1 > options.maxDepth) throw refuse("its elements nest too deep");
-    advance(at);
+    index = at;
     options.onStart({ name: localName(name), attributes, empty, depth: stack.length });
     if (empty) options.onEnd(localName(name), stack.length);
     else stack.push(name);
   }
   if (stack.length > 0) throw refuse("it ends before its elements are closed");
-  return work;
+  return work.characters;
 }

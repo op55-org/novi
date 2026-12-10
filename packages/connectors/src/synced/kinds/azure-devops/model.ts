@@ -1,5 +1,4 @@
 import { NoviError } from "@novi/core";
-import { scanXml } from "../../xml.ts";
 import type {
   SyncedColumn,
   SyncedRelation,
@@ -8,6 +7,7 @@ import type {
   SyncedType,
   SyncedValue,
 } from "../../types.ts";
+import { scanXml } from "../../xml.ts";
 
 /**
  * The tables Novi copies from Azure DevOps Analytics, and how each column

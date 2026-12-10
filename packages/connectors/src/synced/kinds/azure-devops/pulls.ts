@@ -469,7 +469,13 @@ export async function pullTable(
         const reading = skip > 0 ? page : link;
         const got =
           reading === null
-            ? await scope.client.get(step.project, step.set, step.query, request.signal, rowsPerPage)
+            ? await scope.client.get(
+                step.project,
+                step.set,
+                step.query,
+                request.signal,
+                rowsPerPage,
+              )
             : await scope.client.next(reading, step.project, request.signal, rowsPerPage);
         link = got.nextLink;
         page = reading;

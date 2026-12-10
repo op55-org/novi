@@ -218,7 +218,6 @@ export const MAX_PLACE_BYTES = 64 * 1024;
 export const MAX_PLACE_DEPTH = 32;
 
 const quote = (name: string): string => `"${name.replaceAll('"', '""')}"`;
-const mainTable = (name: string) => `main.${quote(name)}`;
 const stageTable = (name: string) => `${PROGRESS}.${quote(`stage ${name}`)}`;
 const keysTable = (name: string) => `${PROGRESS}.${quote(`keys ${name}`)}`;
 /** The store's temporary tables: in the temporary catalog, under names no kind's table can have. */
@@ -526,6 +525,12 @@ export class WorkingCopy {
   readonly #baseMemoryMb: number;
   #memoryMb: number;
   #closed = false;
+  /**
+   * The file's own catalog, named in every statement on a table of the
+   * copy: DuckDB looks for `main.x` in its system catalog too, where a
+   * table a service names `duckdb_tables` would meet DuckDB's own view.
+   */
+  readonly #catalog: string;
 
   private constructor(
     file: string,
@@ -533,8 +538,10 @@ export class WorkingCopy {
     connection: DuckDBConnection,
     states: Map<string, TableState>,
     memoryMb: number,
+    catalog: string,
   ) {
     this.file = file;
+    this.#catalog = catalog;
     this.#instance = instance;
     this.#connection = connection;
     this.#states = states;
@@ -639,12 +646,20 @@ export class WorkingCopy {
           ]);
         }
       }
-      return new WorkingCopy(options.file, instance, connection, states, memoryMb);
+      const catalog = String(
+        (await connection.runAndReadAll("SELECT current_database()")).getRowsJson()[0]?.[0] ?? "",
+      );
+      return new WorkingCopy(options.file, instance, connection, states, memoryMb, catalog);
     } catch (error) {
       connection.closeSync();
       instance.closeSync();
       throw error;
     }
+  }
+
+  /** A table of the copy, as statements name it. */
+  #mainTable(name: string): string {
+    return `${quote(this.#catalog)}.main.${quote(name)}`;
   }
 
   /** The rows written by this working copy so far, over every table. */
@@ -721,7 +736,7 @@ export class WorkingCopy {
     for (const name of [...this.#states.keys()]) {
       if (keep.has(name)) continue;
       await this.#transaction(null, async () => {
-        await this.#run(`DROP TABLE IF EXISTS ${mainTable(name)}`);
+        await this.#run(`DROP TABLE IF EXISTS ${this.#mainTable(name)}`);
         await this.#run(`DROP TABLE IF EXISTS ${stageTable(name)}`);
         await this.#run(`DROP TABLE IF EXISTS ${keysTable(name)}`);
         await this.#run(`DELETE FROM ${PROGRESS}.progress WHERE name = $1`, [name]);
@@ -771,9 +786,9 @@ export class WorkingCopy {
       };
       await this.#fit(declared.columns.length);
       await this.#transaction(null, async () => {
-        await this.#run(`DROP TABLE IF EXISTS ${mainTable(name)}`);
+        await this.#run(`DROP TABLE IF EXISTS ${this.#mainTable(name)}`);
         await this.#run(
-          `CREATE TABLE ${mainTable(name)} (${declared.columns
+          `CREATE TABLE ${this.#mainTable(name)} (${declared.columns
             .map((column) => `${quote(column.name)} ${storedType(column)}`)
             .join(", ")})`,
         );
@@ -792,9 +807,9 @@ export class WorkingCopy {
     const statements: string[] = [];
     const columns: SyncedColumn[] = [];
     if (readAgain) {
-      statements.push(`DROP TABLE IF EXISTS ${mainTable(name)}`);
+      statements.push(`DROP TABLE IF EXISTS ${this.#mainTable(name)}`);
       statements.push(
-        `CREATE TABLE ${mainTable(name)} (${declared.columns
+        `CREATE TABLE ${this.#mainTable(name)} (${declared.columns
           .map((column) => `${quote(column.name)} ${storedType(column)}`)
           .join(", ")})`,
       );
@@ -804,12 +819,12 @@ export class WorkingCopy {
         const had = held.get(column.name);
         if (had === undefined) {
           statements.push(
-            `ALTER TABLE ${mainTable(name)} ADD COLUMN ${quote(column.name)} ${storedType(column)}`,
+            `ALTER TABLE ${this.#mainTable(name)} ADD COLUMN ${quote(column.name)} ${storedType(column)}`,
           );
           if (!open && !column.lookup) readAgain = true;
         } else if (!sameType(had, column)) {
           statements.push(
-            `ALTER TABLE ${mainTable(name)} ALTER COLUMN ${quote(column.name)} SET DATA TYPE ${storedType(column)}`,
+            `ALTER TABLE ${this.#mainTable(name)} ALTER COLUMN ${quote(column.name)} SET DATA TYPE ${storedType(column)}`,
           );
           if (!open && !column.lookup) readAgain = true;
         }
@@ -822,7 +837,7 @@ export class WorkingCopy {
           columns.push(column);
           continue;
         }
-        statements.push(`ALTER TABLE ${mainTable(name)} DROP COLUMN ${quote(column.name)}`);
+        statements.push(`ALTER TABLE ${this.#mainTable(name)} DROP COLUMN ${quote(column.name)}`);
       }
     }
     const next: TableState = {
@@ -951,7 +966,7 @@ export class WorkingCopy {
   /** Adds or widens the columns a batch brings, on the table and on its stage. */
   async #addColumns(state: TableState, given: readonly SyncedColumn[]): Promise<void> {
     const name = state.table.name;
-    const targets = [mainTable(name), ...(state.pull?.staged ? [stageTable(name)] : [])];
+    const targets = [this.#mainTable(name), ...(state.pull?.staged ? [stageTable(name)] : [])];
     const list = [...state.table.columns];
     const byGiven = new Map(list.map((column, index) => [givenName(column), index]));
     const fresh = copyNames(
@@ -1108,7 +1123,7 @@ export class WorkingCopy {
             );
           } else {
             await this.#run(
-              `DELETE FROM ${mainTable(name)} t WHERE EXISTS (SELECT 1 FROM ${batchTable} WHERE ${keyColumns
+              `DELETE FROM ${this.#mainTable(name)} t WHERE EXISTS (SELECT 1 FROM ${batchTable} WHERE ${keyColumns
                 .map(
                   (key) =>
                     `t.${quote(key.name)} = CAST(b.${quote(key.name)} AS ${storedType(key)})`,
@@ -1116,7 +1131,7 @@ export class WorkingCopy {
                 .join(" AND ")})`,
             );
             await this.#run(
-              `INSERT INTO ${mainTable(name)} (${list}) SELECT ${converted} FROM ${batchTable} QUALIFY row_number() OVER (PARTITION BY ${keyOf("b")} ORDER BY CAST(b.${quote(SEQ)} AS BIGINT) DESC) = 1`,
+              `INSERT INTO ${this.#mainTable(name)} (${list}) SELECT ${converted} FROM ${batchTable} QUALIFY row_number() OVER (PARTITION BY ${keyOf("b")} ORDER BY CAST(b.${quote(SEQ)} AS BIGINT) DESC) = 1`,
             );
           }
         } catch (error) {
@@ -1139,7 +1154,7 @@ export class WorkingCopy {
         );
         try {
           await this.#run(
-            `DELETE FROM ${mainTable(name)} t WHERE EXISTS (SELECT 1 FROM ${temporaryTable("gone")} g WHERE ${keyColumns
+            `DELETE FROM ${this.#mainTable(name)} t WHERE EXISTS (SELECT 1 FROM ${temporaryTable("gone")} g WHERE ${keyColumns
               .map(
                 (key) => `t.${quote(key.name)} = CAST(g.${quote(key.name)} AS ${storedType(key)})`,
               )
@@ -1196,25 +1211,25 @@ export class WorkingCopy {
         const key = state.table.key.map(quote).join(", ");
         const latest = `SELECT ${list} FROM ${stageTable(name)} QUALIFY row_number() OVER (PARTITION BY ${key} ORDER BY ${quote(SEQ)} DESC) = 1`;
         if (pull.replaces.kind === "table") {
-          await this.#run(`DROP TABLE ${mainTable(name)}`);
-          await this.#run(`CREATE TABLE ${mainTable(name)} AS ${latest}`);
+          await this.#run(`DROP TABLE ${this.#mainTable(name)}`);
+          await this.#run(`CREATE TABLE ${this.#mainTable(name)} AS ${latest}`);
         } else if (pull.replaces.kind === "from") {
           const from = pull.replaces;
           const column = columns.find((each) => each.name === from.column) as SyncedColumn;
           await this.#run(
-            `DELETE FROM ${mainTable(name)} t WHERE t.${quote(column.name)} >= CAST($1 AS ${storedType(column)}) OR EXISTS (SELECT 1 FROM ${stageTable(name)} s WHERE ${state.table.key
+            `DELETE FROM ${this.#mainTable(name)} t WHERE t.${quote(column.name)} >= CAST($1 AS ${storedType(column)}) OR EXISTS (SELECT 1 FROM ${stageTable(name)} s WHERE ${state.table.key
               .map((each) => `s.${quote(each)} = t.${quote(each)}`)
               .join(" AND ")})`,
             [textOf(given, column, from.value)],
           );
-          await this.#run(`INSERT INTO ${mainTable(name)} (${list}) ${latest}`);
+          await this.#run(`INSERT INTO ${this.#mainTable(name)} (${list}) ${latest}`);
         }
         await this.#run(`DROP TABLE ${stageTable(name)}`);
       }
       if (pull?.replaces.kind === "rows" && pull.replaces.sweep === true) {
         // Rows whose key the service no longer listed are gone.
         await this.#run(
-          `DELETE FROM ${mainTable(name)} t WHERE NOT EXISTS (SELECT 1 FROM ${keysTable(name)} k WHERE ${state.table.key
+          `DELETE FROM ${this.#mainTable(name)} t WHERE NOT EXISTS (SELECT 1 FROM ${keysTable(name)} k WHERE ${state.table.key
             .map((key) => `k.${quote(key)} = t.${quote(key)}`)
             .join(" AND ")})`,
         );
@@ -1243,7 +1258,7 @@ export class WorkingCopy {
       for (const relation of table.relations ?? []) {
         if (!relation.owner || !byName.has(relation.table)) continue;
         await this.#run(
-          `DELETE FROM ${mainTable(table.name)} t WHERE t.${quote(relation.column)} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ${mainTable(relation.table)} r WHERE r.${quote(relation.references)} = t.${quote(relation.column)})`,
+          `DELETE FROM ${this.#mainTable(table.name)} t WHERE t.${quote(relation.column)} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ${this.#mainTable(relation.table)} r WHERE r.${quote(relation.references)} = t.${quote(relation.column)})`,
         );
       }
     }
@@ -1254,11 +1269,11 @@ export class WorkingCopy {
         const related = relation ? byName.get(relation.table) : undefined;
         const source = related?.columns.find((each) => each.name === column.lookup?.column);
         if (!relation || !related || !source) {
-          await this.#run(`UPDATE ${mainTable(table.name)} SET ${quote(column.name)} = NULL`);
+          await this.#run(`UPDATE ${this.#mainTable(table.name)} SET ${quote(column.name)} = NULL`);
           continue;
         }
         await this.#run(
-          `UPDATE ${mainTable(table.name)} SET ${quote(column.name)} = (SELECT CAST(r.${quote(source.name)} AS ${storedType(column)}) FROM ${mainTable(related.name)} r WHERE r.${quote(relation.references)} = ${mainTable(table.name)}.${quote(relation.column)} LIMIT 1)`,
+          `UPDATE ${this.#mainTable(table.name)} SET ${quote(column.name)} = (SELECT CAST(r.${quote(source.name)} AS ${storedType(column)}) FROM ${this.#mainTable(related.name)} r WHERE r.${quote(relation.references)} = ${this.#mainTable(table.name)}.${quote(relation.column)} LIMIT 1)`,
         );
       }
     }

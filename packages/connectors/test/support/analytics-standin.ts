@@ -1061,6 +1061,12 @@ export interface StandInOptions {
   readable?: string[];
   /** How long it takes to answer each request to the feed, in milliseconds (a slow service). */
   delayMs?: number;
+  /**
+   * Whether pages follow the client's `odata.maxpagesize` (and say so in
+   * `Preference-Applied`); when false, every page is `pageSize` and the
+   * preference is not acknowledged. True when absent.
+   */
+  honorPreference?: boolean;
 }
 
 /** A request it was sent: the path and query, and which entity set or endpoint. */
@@ -1093,8 +1099,10 @@ interface StandInAnswer {
 
 export class AnalyticsStandIn {
   readonly organization: Organization;
-  readonly options: Required<Omit<StandInOptions, "readable" | "principal" | "delayMs">> &
-    Pick<StandInOptions, "readable" | "principal" | "delayMs">;
+  readonly options: Required<
+    Omit<StandInOptions, "readable" | "principal" | "delayMs" | "honorPreference">
+  > &
+    Pick<StandInOptions, "readable" | "principal" | "delayMs" | "honorPreference">;
   readonly requests: SeenRequest[] = [];
   /** Answer the next requests to the feed with 429 and this `Retry-After`. */
   throttle: { count: number; retryAfter: number } | null = null;
@@ -1348,7 +1356,10 @@ export class AnalyticsStandIn {
     }
 
     // Pages as small as the client prefers (OData's odata.maxpagesize), never larger than its own.
-    const preferred = /odata\.maxpagesize=(\d+)/.exec(String(request.headers.prefer ?? ""));
+    const preferred =
+      this.options.honorPreference === false
+        ? null
+        : /odata\.maxpagesize=(\d+)/.exec(String(request.headers.prefer ?? ""));
     const pageSize = Math.min(
       this.options.pageSize,
       Number(preferred?.[1] ?? Number.POSITIVE_INFINITY),
