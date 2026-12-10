@@ -186,6 +186,12 @@ const WALKTHROUGHS = [
     serve: { cwd: join(ROOT, "packages/connectors"), script: "test/support/analytics-serve.ts" },
   },
   {
+    name: "dynamodb-source",
+    script: "dynamodb-source.steps",
+    sizes: "desktop,phone",
+    serve: { cwd: join(ROOT, "packages/connectors"), script: "test/support/dynamodb-serve.ts" },
+  },
+  {
     name: "agents",
     script: "agents.steps",
     sizes: "desktop",
@@ -328,7 +334,7 @@ async function startServer(dataDir, log) {
       NOVI_SITE_URL: base,
       // The sign-in walkthrough's test provider listens on a loopback address over plain http.
       NOVI_SIGN_IN_LOOPBACK_HTTP: "true",
-      // So does the synced-source walkthrough's stand-in for Azure DevOps, on a port from 3241 to 3249.
+      // So do the synced-source walkthroughs' stand-ins (Azure DevOps, DynamoDB), on ports from 3241 to 3249.
       NOVI_SYNC_LOOPBACK_HTTP: Array.from(
         { length: 9 },
         (_, index) => `127.0.0.1:${3241 + index}`,

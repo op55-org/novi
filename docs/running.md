@@ -905,7 +905,7 @@ its last sync, and every answer says so.
 | Region | | The tables' region: `eu-west-1`. |
 | Sign in with | Access key | Or this server's AWS role, when the operator allows it (below). |
 | Access key ID, Secret access key | | An IAM user's, with the policy below and nothing more. |
-| Role to assume | | Optional: a role (`arn:aws:iam::123456789012:role/novi-reader`) that Novi assumes, through STS, with the key or the server's role. |
+| Role to assume | | With the server's role: optionally, a role (`arn:aws:iam::123456789012:role/novi-reader`) that Novi assumes through STS, to read as that role. |
 | External ID | | The one the role's trust policy asks for, if any. |
 | Tables | Every table in the region | Or chosen tables, one per line, as DynamoDB names them. At most 500. |
 | Split tables | | A table and the attribute that tells its kinds of item apart, one per line: `AppData: type` (below). |
@@ -938,16 +938,17 @@ region and account:
 
 Name chosen tables in place of `table/*` to keep it to them;
 `ListTables` is needed only to read every table. To assume a role, the
-user needs `sts:AssumeRole` on it, and the role's trust policy must
-name the user. Novi keeps the role's credentials for an hour, asking
-again five minutes before they expire.
+server's role needs `sts:AssumeRole` on it, and the role's trust policy
+must name the server's role. Novi keeps the assumed role's credentials
+for an hour, asking again five minutes before they expire.
 
 **The server's own role.** With `NOVI_SYNC_SERVER_CREDENTIALS=true`
 ([Who may reach what](#who-may-reach-what)), a source may sign in as the
 server: with the role it runs under or the credentials in its
-environment, as the AWS SDK finds them. Whoever may add a data source
-can then read whatever that role can read, so leave it off unless the
-role may read only what everyone adding sources may. Off, a form that
+environment, as the AWS SDK finds them, and through it any role it may
+assume. Whoever may add a data source can then read whatever those roles
+can read, so leave it off unless they may read only what everyone adding
+sources may. Off, a form that
 chooses it is refused. An access key left empty never falls back to the
 server's credentials.
 

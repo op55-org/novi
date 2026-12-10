@@ -496,14 +496,16 @@ class DynamoDbConnection implements SyncedConnection {
       (sum, table) => sum + table.bytes / BYTES_PER_UNIT / this.#ceiling(table),
       0,
     );
+    const many = (n: number, one: string, more: string) => `${count(n)} ${n === 1 ? one : more}`;
     const what =
-      tables.length === 1
-        ? `${tables[0]?.name}: ${count(items)} items, ${size(bytes)}`
-        : tables.length <= 3
-          ? tables
-              .map((table) => `${table.name} ${count(table.items)} items (${size(table.bytes)})`)
-              .join(", ")
-          : `${tables.length} tables, ${count(items)} items, ${size(bytes)}`;
+      tables.length <= 3
+        ? tables
+            .map(
+              (table) =>
+                `${table.name}: ${many(table.items, "item", "items")}, ${size(table.bytes)}`,
+            )
+            .join("; ")
+        : `${tables.length} tables, ${many(items, "item", "items")}, ${size(bytes)}`;
     const time =
       seconds < 90
         ? "about a minute"
@@ -511,7 +513,7 @@ class DynamoDbConnection implements SyncedConnection {
           ? `about ${Math.round(seconds / 60)} minutes`
           : `about ${Math.round(seconds / 3600)} hours`;
     return {
-      version: `${what}. A sync reads about ${count(units)} read units, in ${time}.`,
+      version: `${what}. A sync reads about ${many(units, "read unit", "read units")}, in ${time}.`,
     };
   }
 
