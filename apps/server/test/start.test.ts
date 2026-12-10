@@ -1,0 +1,253 @@
+import { spawn } from "node:child_process";
+import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer, type Server } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { PGlite } from "@electric-sql/pglite";
+import { drizzle } from "drizzle-orm/pglite";
+import { migrate } from "drizzle-orm/pglite/migrator";
+import { afterAll, describe, expect, it } from "vitest";
+import { databaseFailure, openPostgresDatabase } from "../src/db/database.ts";
+import { openDataDirectory } from "../src/platform/data-dir.ts";
+import { memoryLogger } from "../src/platform/logger.ts";
+import { POSTGRES_URL } from "./support/cluster.ts";
+import { hasPostgres, ON_REAL_SESSIONS } from "./support/postgres.ts";
+
+/**
+ * What whoever runs Novi reads when it cannot start: one line saying what
+ * it was doing and to what, why in words, what it left, and what to do,
+ * never a password or a whole connection string; and the process ends
+ * holding nothing.
+ */
+
+const MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
+const MIGRATIONS = fileURLToPath(new URL("../drizzle", import.meta.url));
+const KEY = Buffer.alloc(32, 3).toString("base64");
+
+const roots: string[] = [];
+afterAll(async () => {
+  for (const dir of roots) {
+    await chmod(dir, 0o700).catch(() => {});
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+async function scratch(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "novi-start-"));
+  roots.push(dir);
+  return dir;
+}
+
+/** A port nothing listens on now. */
+async function freePort(): Promise<number> {
+  const probe = createServer();
+  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+  const address = probe.address();
+  await new Promise<void>((resolve) => probe.close(() => resolve()));
+  if (address === null || typeof address === "string") throw new Error("No port.");
+  return address.port;
+}
+
+/** Runs the server's command with `env`; what it printed, and how it ended. */
+async function run(
+  env: Record<string, string>,
+  command = "serve",
+): Promise<{ code: number | null; output: string }> {
+  const child = spawn(process.execPath, [MAIN, command], {
+    env: { ...process.env, NOVI_LOG_LEVEL: "info", NOVI_HOST: "127.0.0.1", ...env },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let output = "";
+  child.stdout.on("data", (chunk: Buffer) => {
+    output += chunk.toString();
+  });
+  child.stderr.on("data", (chunk: Buffer) => {
+    output += chunk.toString();
+  });
+  // A server that starts never exits by itself: stop it, so the test fails without leaving it behind.
+  const timer = setTimeout(() => child.kill("SIGKILL"), 30_000);
+  const code = await new Promise<number | null>((resolve) => child.on("exit", resolve));
+  clearTimeout(timer);
+  return { code, output };
+}
+
+/** The one line logged at `error` level, as written. */
+function failure(output: string): string {
+  const lines = output
+    .split("\n")
+    // Node's own warnings are not the server's log.
+    .filter((line) => line.startsWith("{"))
+    .map((line) => JSON.parse(line) as { level: string; msg: string });
+  const errors = lines.filter((line) => line.level === "error");
+  expect(errors).toHaveLength(1);
+  return errors[0]?.msg ?? "";
+}
+
+describe("starting on PostgreSQL", () => {
+  it("says nothing listens where the database should be, naming neither password nor URL", async () => {
+    const port = await freePort();
+    const { code, output } = await run({
+      NOVI_DATABASE_URL: `postgres://novi:not-for-logs@127.0.0.1:${port}/novi_app`,
+      NOVI_SECRET_KEY: KEY,
+      NOVI_PORT: String(await freePort()),
+    });
+    expect(code).toBe(1);
+    expect(failure(output)).toBe(
+      `Novi could not start: connecting to the database at 127.0.0.1:${port}/novi_app failed: nothing is listening at that address and port. Check that PostgreSQL is running and that the host and port are right. Nothing was changed.`,
+    );
+    expect(output).not.toContain("not-for-logs");
+    expect(output).not.toContain("postgres://");
+  }, 60_000);
+
+  it("is not ready while the database does not answer, and says so", async () => {
+    const database = await openPostgresDatabase(
+      `postgres://novi@127.0.0.1:${await freePort()}/novi_app`,
+      { logger: memoryLogger() },
+    );
+    try {
+      expect(await database.ready()).toEqual({
+        ok: false,
+        reason:
+          "The database could not be read: nothing is listening at that address and port. Check that PostgreSQL is running and that the host and port are right.",
+      });
+    } finally {
+      await database.close();
+    }
+  });
+});
+
+describe.skipIf(!hasPostgres)(`starting ${ON_REAL_SESSIONS}`, () => {
+  it("says there is no such database", async () => {
+    const url = new URL(POSTGRES_URL as string);
+    url.pathname = "/novi_no_such_database";
+    const { code, output } = await run({
+      NOVI_DATABASE_URL: url.toString(),
+      NOVI_SECRET_KEY: KEY,
+      NOVI_PORT: String(await freePort()),
+    });
+    expect(code).toBe(1);
+    expect(failure(output)).toBe(
+      `Novi could not start: connecting to the database at ${url.host}/novi_no_such_database failed: there is no such database. Create it, or check its name in NOVI_DATABASE_URL. Nothing was changed.`,
+    );
+  }, 60_000);
+});
+
+describe("what a database's refusal says", () => {
+  const table: [string, string][] = [
+    ["ECONNREFUSED", "nothing is listening at that address and port."],
+    ["ENOTFOUND", "no host has that name."],
+    ["EAI_AGAIN", "the host's name could not be looked up."],
+    ["ETIMEDOUT", "the database did not answer in time."],
+    ["ECONNRESET", "the database closed the connection."],
+    ["28P01", "the database refused the password."],
+    ["28000", "the database does not let this user connect from here."],
+    ["3D000", "there is no such database."],
+    ["42501", "the user may not do this."],
+    ["53300", "the database has no connections left."],
+    ["57P03", "the database is starting up or shutting down."],
+  ];
+  it.each(table)("%s: %s", (code, said) => {
+    const error = Object.assign(new Error(`password authentication failed for "novi"`), { code });
+    expect(databaseFailure(error).startsWith(said)).toBe(true);
+    // As a query's wrapper carries it, with its statement and values.
+    const wrapped = new Error("Failed query: select $1\nparams: secret-value", { cause: error });
+    expect(databaseFailure(wrapped).startsWith(said)).toBe(true);
+  });
+
+  it("gives the database's own words for anything else, without the statement's values", () => {
+    const error = Object.assign(new Error('relation "users" does not exist'), { code: "42P01" });
+    const wrapped = new Error("Failed query: select $1\nparams: secret-value", { cause: error });
+    expect(databaseFailure(wrapped)).toBe('relation "users" does not exist.');
+  });
+});
+
+describe("starting embedded", () => {
+  it("says the data directory cannot be written, and where", async () => {
+    const root = await scratch();
+    await chmod(root, 0o500);
+    const dir = join(root, "data");
+    const { code, output } = await run({ NOVI_DATA_DIR: dir, NOVI_PORT: String(await freePort()) });
+    expect(code).toBe(1);
+    expect(failure(output)).toBe(
+      `Novi could not start: opening its data directory ${dir} failed: the user Novi runs as may not write there. Give that user the directory, or set NOVI_DATA_DIR to one it may write. Novi stopped before opening its database.`,
+    );
+  }, 60_000);
+
+  it("says the port is taken, and gives up the data directory", async () => {
+    const dir = join(await scratch(), "data");
+    const taken: Server = createServer();
+    await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
+    const address = taken.address();
+    if (address === null || typeof address === "string") throw new Error("No port.");
+    try {
+      const { code, output } = await run({ NOVI_DATA_DIR: dir, NOVI_PORT: String(address.port) });
+      expect(code).toBe(1);
+      expect(failure(output)).toBe(
+        `Novi could not start: listening on 127.0.0.1:${address.port} failed: another process is listening on that port. Stop it, or set NOVI_PORT to a free port. Novi stopped before serving anything or running any background work.`,
+      );
+      expect((await readdir(dir)).filter((name) => name.startsWith("novi.lock"))).toEqual([]);
+    } finally {
+      await new Promise<void>((resolve) => taken.close(() => resolve()));
+    }
+  }, 60_000);
+
+  it("names the migration that failed, and leaves the database as it was", async () => {
+    const dir = join(await scratch(), "data");
+    await mkdir(dir);
+    // The database as the release before this one left it, where recording a migration fails.
+    const folder = await scratch();
+    await cp(MIGRATIONS, folder, { recursive: true });
+    const journalPath = join(folder, "meta", "_journal.json");
+    const journal = JSON.parse(await readFile(journalPath, "utf8")) as {
+      entries: { tag: string }[];
+    };
+    const newest = journal.entries.at(-1)?.tag ?? "";
+    journal.entries = journal.entries.slice(0, -1);
+    await writeFile(journalPath, JSON.stringify(journal));
+    const directory = await openDataDirectory(dir, [], memoryLogger());
+    const schemaOf = async (client: PGlite) =>
+      (
+        await client.query<{ shape: string }>(
+          `select string_agg(conrelid::regclass || ' ' || pg_get_constraintdef(oid), '; ' order by 1) ||
+             (select string_agg(table_name || '.' || column_name, ',' order by 1) from information_schema.columns where table_schema = 'public') as shape
+           from pg_constraint where connamespace = 'public'::regnamespace`,
+        )
+      ).rows[0]?.shape;
+    let before: string | undefined;
+    {
+      const client = new PGlite(directory.databasePath);
+      await migrate(drizzle({ client }), { migrationsFolder: folder });
+      await client.exec(`
+        create function refuse() returns trigger language plpgsql as $$
+          begin raise exception 'refused by the test'; end $$;
+        create trigger refuse before insert on drizzle.__drizzle_migrations
+          for each row execute function refuse();
+      `);
+      before = await schemaOf(client);
+      await client.close();
+    }
+    await directory.release();
+
+    const { code, output } = await run({ NOVI_DATA_DIR: dir, NOVI_PORT: String(await freePort()) });
+    expect(code).toBe(1);
+    expect(failure(output)).toBe(
+      `Migration ${newest} failed: refused by the test. The database was left as it was: nothing of this upgrade was kept. Fix the cause and start Novi again, or restore the backup taken before the upgrade and start the release that made it.`,
+    );
+
+    const again = await openDataDirectory(dir, [], memoryLogger());
+    const client = new PGlite(again.databasePath);
+    try {
+      expect(await schemaOf(client)).toBe(before);
+      const recorded = await client.query<{ n: number }>(
+        "select count(*)::int as n from drizzle.__drizzle_migrations",
+      );
+      expect(recorded.rows[0]?.n).toBe(journal.entries.length);
+      const release = await client.query("select 1 from settings where key = 'schema-release'");
+      expect(release.rows).toEqual([]);
+    } finally {
+      await client.close();
+      await again.release();
+    }
+  }, 60_000);
+});

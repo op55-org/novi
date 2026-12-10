@@ -2,6 +2,7 @@ import type { Config } from "./config.ts";
 import { type DatabaseHandle, openEmbeddedDatabase, openPostgresDatabase } from "./db/database.ts";
 import { openDataDirectory } from "./platform/data-dir.ts";
 import type { Logger } from "./platform/logger.ts";
+import { fileFailure, ownWords, startStep } from "./starting.ts";
 
 /**
  * Opening the application database in the configured mode, for the server
@@ -13,6 +14,8 @@ export interface Runtime {
   secretKeys: Buffer[];
   /** What the startup log says about where data lives (never a password). */
   description: string;
+  /** The application database, as messages name it: "the database at db:5432/novi" (never a password). */
+  where: string;
   /** Closes the database and gives up the data directory. */
   close(): Promise<void>;
 }
@@ -34,16 +37,32 @@ export async function openRuntime(config: Config, logger: Logger): Promise<Runti
       database,
       secretKeys: config.secretKeys,
       description: `PostgreSQL mode: the application database is at ${describePostgres(config.databaseUrl)}. Any number of servers may share it.`,
+      where: `the database at ${describePostgres(config.databaseUrl)}`,
       close: () => database.close(),
     };
   }
-  const directory = await openDataDirectory(config.dataDir, config.secretKeys, logger);
+  const directory = await startStep(
+    {
+      doing: `opening its data directory ${config.dataDir}`,
+      cause: fileFailure,
+      left: "Novi stopped before opening its database.",
+    },
+    () => openDataDirectory(config.dataDir, config.secretKeys, logger),
+  );
   try {
-    const database = await openEmbeddedDatabase(directory.databasePath, { held: directory.held });
+    const database = await startStep(
+      {
+        doing: `opening the embedded database in ${directory.databasePath}`,
+        cause: ownWords,
+        left: "Novi stopped before changing anything in it. If its files are damaged, restore the data directory from your backup.",
+      },
+      () => openEmbeddedDatabase(directory.databasePath, { held: directory.held }),
+    );
     return {
       database,
       secretKeys: directory.secretKeys,
       description: `Embedded mode: the application database is PGlite in ${directory.path}, which this process holds alone. Use PostgreSQL (NOVI_DATABASE_URL) for production.`,
+      where: `the embedded database in ${directory.databasePath}`,
       async close() {
         await database.close();
         await directory.release();
