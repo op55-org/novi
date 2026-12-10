@@ -201,7 +201,7 @@ export const sampleQuestions: { name: string; query: StructuredQuery; text: stri
       },
       { filters: [call(">", [col("count"), lit(1000)])] },
     ]),
-    text: "Count from Orders by Status , then where Count is more than 1,000",
+    text: "Count from Orders by Status , keeping rows where Count is more than 1,000",
   },
   {
     name: "orders with buyers",
@@ -226,7 +226,7 @@ export const sampleQuestions: { name: string; query: StructuredQuery; text: stri
         filters: [call("in", [col("status"), lit("paid"), lit("pending")])],
       },
     ]),
-    text: "Orders joined with People with With tax showing ID, People → Name and With tax where Status is paid or pending",
+    text: "Orders with People , adding With tax , showing ID, People → Name and With tax where Status is paid or pending",
   },
   {
     name: "a question on a question",

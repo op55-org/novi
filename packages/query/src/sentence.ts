@@ -1,4 +1,4 @@
-import type { Json, MetadataProvider, StructuredQuery, TimeUnit } from "@novi/core";
+import type { Json, MetadataProvider, Stage, StructuredQuery, TimeUnit } from "@novi/core";
 import { typeFamily } from "@novi/core";
 import { type Diagnostic, formatPath, pathWithin } from "./diagnostics.ts";
 import {
@@ -11,7 +11,7 @@ import {
   PLACEHOLDER,
 } from "./display.ts";
 import type { Clause, PartRef } from "./edits.ts";
-import { relativeText } from "./functions/time.ts";
+import { relativeText, UNIT_WORDS } from "./functions/time.ts";
 import { type ResolveOptions, resolve } from "./resolve.ts";
 import type { ResolvedExpr, ResolvedQuery, ResolvedStage } from "./resolved.ts";
 
@@ -86,9 +86,19 @@ export function sentenceOf(resolved: ResolvedQuery): SentencePart[] {
   ): SentencePart => ({ kind, text, path, stage, ref, diagnostics: [] });
 
   resolved.stages.forEach((stage, index) => {
-    if (index > 0) words(", then");
+    // A step after a summary that only filters, sorts, or limits its rows reads on from it:
+    // "…, keeping months where Sum of Total is more than 1,000". Any other step starts afresh.
+    const before = resolved.stages[index - 1];
+    const keeps = before?.grouped === true && onlyNarrows(stage, resolved.query.stages[index]);
+    if (index > 0 && !keeps) words(", then");
     const at = (...segments: (string | number)[]) => formatPath(["stages", index, ...segments]);
     const ref = (clause: Clause, i: number): PartRef => ({ stage: index, clause, index: i });
+    // A list of columns of one's own ends with a comma when more of the step follows it.
+    let pause = false;
+    const resume = () => {
+      if (pause) words(",");
+      pause = false;
+    };
 
     if (stage.aggregations.length > 0) {
       list(
@@ -112,7 +122,7 @@ export function sentenceOf(resolved: ResolvedQuery): SentencePart[] {
       parts.push(phrase("source", sourceText(resolved), "source", 0));
     }
     stage.joins.forEach((join, j) => {
-      words(j === 0 ? "joined with" : "and");
+      words(joinWords(join.strategy, j === 0));
       parts.push(
         phrase(
           "join",
@@ -124,7 +134,8 @@ export function sentenceOf(resolved: ResolvedQuery): SentencePart[] {
       );
     });
     if (stage.custom.length > 0) {
-      words("with");
+      words(", adding");
+      pause = true;
       list(
         parts,
         stage.custom.map((named, c) =>
@@ -140,10 +151,12 @@ export function sentenceOf(resolved: ResolvedQuery): SentencePart[] {
     }
     const fields = resolved.query.stages[index]?.fields;
     if (fields !== undefined && !stage.grouped) {
+      resume();
       words("showing");
       parts.push(phrase("fields", fieldsText(stage, fields.length), at("fields"), index));
     }
     if (stage.breakouts.length > 0) {
+      resume();
       words("by");
       list(
         parts,
@@ -159,7 +172,8 @@ export function sentenceOf(resolved: ResolvedQuery): SentencePart[] {
       );
     }
     if (stage.filters.length > 0) {
-      words("where");
+      resume();
+      words(keeps && before ? `, keeping ${rowsOf(before)} where` : "where");
       list(
         parts,
         stage.filters.map((filter, f) =>
@@ -200,6 +214,36 @@ export function sentenceOf(resolved: ResolvedQuery): SentencePart[] {
     }
   });
   return parts.map((part) => withProblems(part, resolved.diagnostics));
+}
+
+/**
+ * The words before a join: "with Products" keeps every row of the step;
+ * "with matching Products", only rows that match in both; "with all
+ * Products", every row of the joined data too. A second join reads "and".
+ */
+function joinWords(strategy: ResolvedStage["joins"][number]["strategy"], first: boolean): string {
+  const lead = first ? "with" : "and";
+  if (strategy === "inner") return `${lead} matching`;
+  if (strategy === "full" || strategy === "right") return `${lead} all`;
+  return lead;
+}
+
+/** Whether a step does nothing but filter, sort, and limit the rows it reads. */
+function onlyNarrows(stage: ResolvedStage, given: Stage | undefined): boolean {
+  return (
+    stage.joins.length === 0 &&
+    stage.custom.length === 0 &&
+    stage.breakouts.length === 0 &&
+    stage.aggregations.length === 0 &&
+    given?.fields === undefined
+  );
+}
+
+/** What the rows a summary returns are: its unit of time's ("months") when it groups by one, else rows. */
+function rowsOf(stage: ResolvedStage): string {
+  const [only, ...more] = stage.breakouts;
+  const unit = only && more.length === 0 ? bucketUnit(only.expr) : undefined;
+  return unit ? UNIT_WORDS[unit].many : "rows";
 }
 
 /** A part with the diagnostics at or under its path. */

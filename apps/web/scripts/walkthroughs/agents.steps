@@ -59,6 +59,19 @@
   wait=600
   shot=10-question-saved
 
+# A question an agent drafted with the parts the builder adds opens with each
+# as the builder shows it: the joined table, the column of its own, the
+# summary by formula, and the filter on the result.
+/drafts/${AGENTS_DRAFT_BUILT}
+  expect=role=button[name="Data from another table: Reviews"]
+  expect=role=button[name="Column of your own: Net"]
+  expect=role=button[name=/^Measure: Sum of Net ÷ Count/]
+  expect=role=button[name="Filter: Sum of Net ÷ Count is more than 140"]
+  expect=text=keeping months where
+  expect=css=.viz-chart
+  wait=600
+  shot=10b-builder-draft
+
 # A new dashboard an agent drafted: the person makes it, named as the draft
 # says, and its editor opens with the draft's cards, unsaved.
 /drafts/${AGENTS_DRAFT_DASHBOARD}

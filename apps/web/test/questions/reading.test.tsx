@@ -44,7 +44,7 @@ describe("a list of data open while a source's tables are being read", () => {
     };
     await waitFor(
       () => {
-        const list = screen.getByRole("listbox", { name: "Tables" });
+        const list = screen.getByRole("listbox", { name: "Data" });
         expect(within(list).getByRole("option", { name: /Orders/ })).toBeDefined();
       },
       { timeout: 6000 },
