@@ -18,6 +18,7 @@ import {
 } from "@novi/core";
 import { drills, lex, resolve, templateTags } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { foldTable, lowerTable, upperTable } from "../src/dialects/case.ts";
 import {
   compile,
   influxdb,
@@ -30,6 +31,7 @@ import {
 } from "../src/index.ts";
 import { type Engine, openInfluxdb, run } from "./engines.ts";
 import { DATASOURCE } from "./fixtures.ts";
+import { between, mulberry32, pick } from "./random.ts";
 
 /**
  * What must hold in InfluxDB statements themselves: values are `$n`
@@ -749,5 +751,173 @@ describe("InfluxDB text read as a time", () => {
         rows: expected,
       });
     }
+  });
+});
+
+/**
+ * Case on InfluxDB, against the shared tables (`case.ts`) the other engines
+ * are held to (R6): one character to one, whatever follows it, and nothing
+ * a stored text holds standing in for anything. Letters whose case arrived
+ * after the Unicode version of InfluxDB's tables are left out, as for the
+ * other engines (`text.test.ts`).
+ */
+describe("InfluxDB case and matching that ignores case", () => {
+  const RECENT = /[ᲉᲊⰯⱟꟀ-ꟿ\u{16ea0}-\u{16edf}]/u;
+  const tableMap = (table: { from: string; to: string }) => {
+    const to = [...table.to];
+    return new Map([...table.from].map((char, index) => [char, to[index] as string]));
+  };
+  const UPPER = tableMap(upperTable());
+  const LOWER = tableMap(lowerTable());
+  const FOLD = tableMap(foldTable());
+  const mapped = (text: string, map: Map<string, string>) =>
+    [...text].map((char) => map.get(char) ?? char).join("");
+  const LETTERS = [
+    ...new Set([UPPER, LOWER, FOLD].flatMap((map) => [...map.keys(), ...map.values()])),
+  ].filter((char) => !RECENT.test(char));
+  /** Letters whose full uppercase is several: `ß`, Greek with a subscript iota, ligatures. */
+  const HELD = LETTERS.filter((char) => [...char.toUpperCase()].length > 1);
+  const MARKS = [
+    ...Array.from({ length: 0x70 }, (_, index) => String.fromCodePoint(0x300 + index)),
+    "҃",
+    "⃐",
+  ];
+  /** Characters the writers use or a pattern gives a meaning to, and noncharacters. */
+  const OTHERS = [
+    "﷐",
+    "﷐0",
+    "﷐1",
+    "﷐̀",
+    "﷑",
+    "﷯",
+    "￿",
+    "0",
+    "1",
+    ..."[]\\^$.*+?(){}|-&~# %_'\"",
+    "\u{10400}",
+    "\u{10428}",
+    "\u{1e900}",
+    "\u{1e922}",
+    "Σ",
+    "σ",
+    "ς",
+    "ß",
+    "ẞ",
+    "İ",
+    "ı",
+    "K",
+  ];
+  const WORDS: RelationInfo = {
+    schema: null,
+    name: "words",
+    displayName: "Words",
+    columns: [
+      column("id", "integer", "Int64"),
+      column("t", "string", "Utf8"),
+      column("n", "string", "Utf8"),
+    ],
+  };
+  const ROWS = (() => {
+    const random = mulberry32(0x5eed);
+    const token = () =>
+      (random() < 0.7 ? pick(random, random() < 0.3 ? HELD : LETTERS) : pick(random, OTHERS)) +
+      (random() < 0.5 ? pick(random, MARKS) : "") +
+      (random() < 0.2 ? pick(random, MARKS) : "");
+    /** `text` with each character's case changed one way or another, or left. */
+    const recased = (text: string) =>
+      [...text]
+        .map(
+          (char) => pick(random, [char, UPPER.get(char), LOWER.get(char), FOLD.get(char)]) ?? char,
+        )
+        .join("");
+    // The review's cases: `ß́` uppercased, `σ́` found in `ς́`, and the
+    // stand-in `upper` uses, stored, staying as it is.
+    const rows: [string, string][] = [
+      ["ß\u0301", "ẞ\u0301"],
+      ["ς\u0301", "σ\u0301"],
+      ["\ufdd0\u0300", "\ufdd0\u0300"],
+      ["ﬀ\u0301", "ﬀ"],
+    ];
+    // Each letter followed by a mark, against its own text in another case.
+    for (const letter of LETTERS) {
+      const text = letter + pick(random, MARKS);
+      rows.push([text, recased(text)]);
+    }
+    for (let index = 0; index < 3000; index++) {
+      const text = Array.from({ length: between(random, 1, 6) }, token).join("");
+      const chars = [...text];
+      const from = between(random, 0, chars.length);
+      const part = chars.slice(from, between(random, from, chars.length)).join("");
+      rows.push([text, random() < 0.8 ? recased(part) : token()]);
+    }
+    return rows;
+  })();
+
+  let engine: Engine | null = null;
+  beforeAll(async () => {
+    engine = await openInfluxdb();
+    await engine?.create(
+      "words",
+      [
+        ["id", "Int64"],
+        ["t", "Utf8"],
+        ["n", "Utf8"],
+      ],
+      ROWS.map(([text, needle], index) => [index + 1, text, needle]),
+    );
+  });
+  afterAll(async () => {
+    await engine?.close();
+  });
+
+  it("maps case one character to one and matches without case by simple folding, whatever follows a letter", async (context) => {
+    const server = engine;
+    if (server === null) return context.skip();
+    const exprs: [string, Expr][] = [
+      ["upper", call("upper", [col("t")])],
+      ["lower", call("lower", [col("t")])],
+      ["contains", call("contains", [col("t"), col("n")])],
+      ["starts", call("starts-with", [col("t"), col("n")])],
+      ["ends", call("ends-with", [col("t"), col("n")])],
+    ];
+    const resolved = resolve(
+      {
+        type: "structured",
+        version: 1,
+        datasourceId: DATASOURCE,
+        source: { type: "table", schema: null, table: "words" },
+        stages: [
+          {
+            custom: exprs.map(([name, expr]) => ({ name, expr })),
+            fields: [col("id"), ...exprs.map(([name]) => ({ type: "custom" as const, name }))],
+            orderBy: [{ by: col("id"), direction: "asc" }],
+          },
+        ],
+      },
+      metadataFrom([WORDS]),
+    );
+    expect(resolved.diagnostics).toEqual([]);
+    const settings = { reportTimeZone: "UTC", weekStart: 0 as const };
+    const { request, decoding } = compile(resolved, server.dialect, settings);
+    const rows = await run(server, request, decoding, { ...settings, sourceTimeZone: "UTC" });
+    const differ = rows.flatMap((row, index) => {
+      const [text, needle] = ROWS[index] as [string, string];
+      const folded = [mapped(text, FOLD), mapped(needle, FOLD)] as const;
+      const want = [
+        Number(row[0]),
+        mapped(text, UPPER),
+        mapped(text, LOWER),
+        folded[0].includes(folded[1]),
+        folded[0].startsWith(folded[1]),
+        folded[0].endsWith(folded[1]),
+      ];
+      return JSON.stringify(row) === JSON.stringify(want)
+        ? []
+        : [{ text, needle, got: row.slice(1), want: want.slice(1) }];
+    });
+    expect({ rows: rows.length, differ: differ.slice(0, 10) }).toEqual({
+      rows: ROWS.length,
+      differ: [],
+    });
   });
 });

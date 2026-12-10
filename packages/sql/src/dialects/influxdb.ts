@@ -19,13 +19,11 @@ import type {
 } from "../dialect.ts";
 import type { NativeLanguage } from "../native/language.ts";
 import { join, numberOutOfRange, param, raw, type Sql, sql, word } from "../sql.ts";
+import { upperTable } from "./case.ts";
 import {
   divisionOperands,
   engineError,
   errorField,
-  FOLD_FROM,
-  FOLD_KEEP,
-  FOLD_TO,
   ISO_LOCAL,
   ISO_ZONED,
   limitClause,
@@ -374,23 +372,22 @@ const storedConstant = (count: bigint, type: string): Sql =>
 const lower = (text: Sql): Sql => sql`lower(replace(replace(${text}, 'İ', 'i'), 'Σ', 'σ'))`;
 
 /**
+ * The text that begins a stand-in in `upper`: a noncharacter, which has no
+ * case and joins no character before it into a grapheme cluster.
+ */
+const STAND_IN = "\uFDD0";
+
+/**
  * Letters whose full uppercase is several letters, which `UPPER` would
  * take apart, and the simple uppercase each has instead (itself, where it
- * has none). Generated from Node's tables, as `case.ts` builds its own.
+ * has none), from the shared tables (`case.ts`); and, for each, a stand-in:
+ * `STAND_IN` followed by a combining mark, one grapheme cluster that
+ * `TRANSLATE` replaces whole and `UPPER` leaves alone. U+0345 has an
+ * uppercase and is not one of the marks.
  */
 const UPPER_HELD = (() => {
-  const simple = new Map<string, string>([
-    ["ß", "ẞ"],
-    ["ᾳ", "ᾼ"],
-    ["ῃ", "ῌ"],
-    ["ῳ", "ῼ"],
-    ...[0x1f80, 0x1f90, 0x1fa0].flatMap((start) =>
-      Array.from({ length: 8 }, (_, index): [string, string] => [
-        String.fromCodePoint(start + index),
-        String.fromCodePoint(start + 8 + index),
-      ]),
-    ),
-  ]);
+  const table = upperTable();
+  const simple = new Map([...table.from].map((char, index) => [char, [...table.to][index]]));
   const held: string[] = [];
   const shown: string[] = [];
   for (let code = 0; code < 0x20000; code++) {
@@ -400,56 +397,74 @@ const UPPER_HELD = (() => {
     held.push(char);
     shown.push(simple.get(char) ?? char);
   }
-  // Each held letter becomes a noncharacter followed by a combining mark,
-  // one grapheme cluster that `TRANSLATE` replaces whole and `UPPER` leaves
-  // alone, then its simple uppercase. U+0345 has an uppercase and is skipped.
   const marks = Array.from({ length: 0x70 }, (_, index) => 0x300 + index).filter(
     (code) => code !== 0x345,
   );
-  const stand = held.map((_, index) => `﷐${String.fromCodePoint(marks[index] as number)}`);
+  const stand = held.map(
+    (_, index) => `${STAND_IN}${String.fromCodePoint(marks[index] as number)}`,
+  );
   return { held: held.join(""), stand: stand.join(""), shown: shown.join("") };
 })();
 
 /**
- * Uppercase one character to one: Unicode's simple uppercase mapping. The
- * letters whose full uppercase is several (`ß`, Greek letters with a
- * subscript iota, ligatures) are set aside before `UPPER` and given their
- * simple uppercase after it.
+ * Uppercase one character to one: Unicode's simple uppercase mapping
+ * (`case.ts`). DataFusion's `UPPER` gives the full one, which makes `ß`,
+ * Greek letters with a subscript iota, and ligatures several letters, so
+ * those are set aside before it and given their simple uppercase after.
+ * `TRANSLATE` replaces grapheme clusters, not characters, so each such
+ * letter is first fenced off as a cluster of its own, between two
+ * `STAND_IN` `1`s; and `STAND_IN` in the text itself is first written
+ * `STAND_IN` `0`, so no stored text is ever read as a stand-in or a fence.
  */
-const upper = (text: Sql): Sql =>
-  sql`translate(upper(translate(${text}, ${quoted(UPPER_HELD.held)}, ${quoted(UPPER_HELD.stand)})), ${quoted(UPPER_HELD.stand)}, ${quoted(UPPER_HELD.shown)})`;
-
-/** The folding table without U+0345, a combining mark `TRANSLATE` would join to the letter before it. */
-const FOLDED = (() => {
-  const from = [...FOLD_FROM];
-  const to = [...FOLD_TO];
-  const at = from.indexOf("ͅ");
-  from.splice(at, 1);
-  to.splice(at, 1);
-  return { from: from.join(""), to: to.join("") };
-})();
-
-/**
- * Unicode simple case folding (see `FOLD_FROM`): `İ` kept, the rest
- * lowered, the folding's own letters replaced, and U+0345, a combining
- * mark, replaced by code point.
- */
-function fold(text: Sql): Sql {
-  const kept = sql`replace(${text}, ${quoted(FOLD_KEEP.from)}, ${quoted(FOLD_KEEP.to)})`;
-  return sql`replace(translate(${lower(kept)}, ${quoted(FOLDED.from)}, ${quoted(FOLDED.to)}), ${quoted("ͅ")}, 'ι')`;
+function upper(text: Sql): Sql {
+  const escaped = sql`replace(${text}, ${quoted(STAND_IN)}, ${quoted(`${STAND_IN}0`)})`;
+  const fenced = sql`regexp_replace(${escaped}, ${quoted(`([${UPPER_HELD.held}])`)}, ${quoted(`${STAND_IN}1$1${STAND_IN}1`)}, 'g')`;
+  const standing = sql`translate(${fenced}, ${quoted(UPPER_HELD.held)}, ${quoted(UPPER_HELD.stand)})`;
+  const shown = sql`translate(upper(${standing}), ${quoted(UPPER_HELD.stand)}, ${quoted(UPPER_HELD.shown)})`;
+  const unfenced = sql`replace(${shown}, ${quoted(`${STAND_IN}1`)}, '')`;
+  return sql`replace(${unfenced}, ${quoted(`${STAND_IN}0`)}, ${quoted(STAND_IN)})`;
 }
 
-/** Whether `text` holds `needle` where asked; no pattern is involved, so `%` and `_` are themselves. */
+/**
+ * Text as a regular expression that matches it exactly (Rust's `regex`,
+ * which `regexp_like` runs): backslashes, `[`, and `^` escaped by literal
+ * replacement, and the other characters a pattern gives a meaning to
+ * written as a class of themselves, since DataFusion reads a backslash in
+ * `regexp_replace`'s replacement as a group's number.
+ */
+function literalPattern(text: Sql): Sql {
+  // In this order: a class written here holds no character escaped before it.
+  const slashes = sql`replace(${text}, ${quoted("\\")}, ${quoted("\\\\")})`;
+  const escaped = sql`replace(replace(${slashes}, '[', ${quoted("\\[")}), '^', ${quoted("\\^")})`;
+  return sql`regexp_replace(${escaped}, ${quoted(String.raw`([.+*?()|{}$\]])`)}, ${quoted("[$1]")}, 'g')`;
+}
+
+/**
+ * Whether `text` holds `needle` where asked. Matching that ignores case is
+ * one regular expression of the needle's text, bound like any value:
+ * Rust's `regex` matches without case by Unicode's simple case folding,
+ * one character at a time, as R6 asks (checked against the shared tables
+ * for every character with a case). Matching with case takes no pattern,
+ * so `%` and `_` are themselves.
+ */
 function textMatch(text: Sql, needle: Compiled, where: TextMatch, caseSensitive: boolean): Sql {
-  const haystack = caseSensitive ? text : fold(text);
-  const pattern = caseSensitive ? needle.sql : fold(needle.sql);
+  if (!caseSensitive) {
+    const pattern = literalPattern(needle.sql);
+    const anchored =
+      where === "starts"
+        ? sql`'(?i)^' || ${pattern}`
+        : where === "ends"
+          ? sql`'(?i)' || ${pattern} || '$'`
+          : sql`'(?i)' || ${pattern}`;
+    return sql`regexp_like(${text}, ${anchored})`;
+  }
   switch (where) {
     case "contains":
-      return sql`(strpos(${haystack}, ${pattern}) > 0)`;
+      return sql`(strpos(${text}, ${needle.sql}) > 0)`;
     case "starts":
-      return sql`starts_with(${haystack}, ${pattern})`;
+      return sql`starts_with(${text}, ${needle.sql})`;
     case "ends":
-      return sql`ends_with(${haystack}, ${pattern})`;
+      return sql`ends_with(${text}, ${needle.sql})`;
   }
 }
 
