@@ -12,6 +12,7 @@ import {
 } from "./support/cluster.ts";
 import {
   type Answer,
+  open,
   opening,
   rebalanceBegins,
   run,
@@ -19,6 +20,7 @@ import {
   waitFor,
   writesShares,
 } from "./support/cluster-runs.ts";
+import type { Stage } from "./support/stage.ts";
 
 /**
  * A source's statement limit across servers, where a round trip to the
@@ -378,6 +380,151 @@ describe("a server's heartbeat", () => {
     for (const answer of answers) expect(answer.error).toBeNull();
     expect(runningThen).toBeLessThanOrEqual(LIMIT);
     expect(on.source.peak).toBeLessThanOrEqual(LIMIT);
+  });
+});
+
+/** Waits until `check` holds or `ms` pass; says which. */
+async function within(check: () => boolean | Promise<boolean>, ms: number): Promise<boolean> {
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    if (await check()) return true;
+    await sleep(5);
+  }
+  return false;
+}
+
+/** What `server`'s rows say it wants of the questions' places. */
+async function wantedBy(on: Cluster, server: number): Promise<number> {
+  const id = on.servers[server]?.novi.services.membership?.id;
+  return (await shares(on)).find((row) => row.server === id)?.wanted ?? 0;
+}
+
+/**
+ * A server lets go of a source when its runs there end, and divides it
+ * again for the next run that arrives. Its rounds for one source follow
+ * each other: a round on its way when the last run ends, and the round
+ * after it, must not leave the next run's want unwritten or overwrite it.
+ */
+describe("a server letting go of a source as its next run arrives", () => {
+  const timing = { heartbeatMs: 5_000, leaseMs: 60_000, pollMs: 50, fastPollMs: 50 };
+
+  it("divides the source for that run, so neither server waits out its time", {
+    timeout: 30_000,
+  }, async () => {
+    cluster = await startCluster({
+      servers: 2,
+      statementLimit: 1,
+      delayMs: 10,
+      signals: "bus",
+      timing,
+      runLimits: { perUser: 50, queueWaitMs: 5_000 },
+    });
+    const on = cluster;
+    const gates = gated(on);
+    const stage = on.servers[0]?.stage as Stage;
+    // Server 0 holds the place; server 1 wants it.
+    const a = run(on, 0, "analyst", on.native("select 'a' as n"));
+    await waitFor(() => on.source.running === 1);
+    const d = run(on, 1, "analyst", on.native("select 'd' as n"));
+    await waitFor(async () => (await wantedBy(on, 1)) === 1);
+    await sleep(200);
+    // 'a' ends: server 0 gives the place back, with another round due after it. That round
+    // is held, as by a slow round trip.
+    const giving = stage.hold(rebalanceBegins);
+    gates.open("select 'a' as n");
+    await a;
+    await giving.reached;
+    const after = stage.hold(rebalanceBegins);
+    giving.release();
+    await after.reached;
+    await waitFor(() => on.source.running === 1);
+    // Server 1 runs 'd'. A run arrives on server 0, whose next round is still held.
+    const asked = Date.now();
+    const c = run(on, 0, "analyst", on.native("select 'c' as n"));
+    await within(async () => (await wantedBy(on, 0)) === 1, 1_000);
+    after.release();
+    await sleep(300);
+    gates.openAll();
+    const answers = await Promise.all([d, c]);
+    for (const answer of answers) expect(answer.error).toBeNull();
+    expect(Date.now() - asked).toBeLessThan(3_000);
+    expect(on.source.peak).toBe(1);
+  });
+
+  it("never runs that run beside another server's statement", { timeout: 30_000 }, async () => {
+    cluster = await startCluster({
+      servers: 2,
+      statementLimit: 1,
+      delayMs: 10,
+      signals: "bus",
+      // Heartbeats, each of which asks for a round, while one is held.
+      timing: { heartbeatMs: 100, leaseMs: 2_000, pollMs: 50, fastPollMs: 50 },
+      runLimits: { perUser: 50, queueWaitMs: 10_000 },
+    });
+    const on = cluster;
+    const gates = gated(on);
+    const stage = on.servers[0]?.stage as Stage;
+    const a = run(on, 0, "analyst", on.native("select 'a' as n"));
+    await waitFor(() => on.source.running === 1);
+    // 'a' ends: the round giving its place back is held while a heartbeat asks for another.
+    const giving = stage.hold(rebalanceBegins);
+    gates.open("select 'a' as n");
+    await a;
+    await giving.reached;
+    await sleep(300);
+    const after = stage.hold(rebalanceBegins);
+    giving.release();
+    await after.reached;
+    // A run arrives on server 0 while the round after the return is held.
+    const c = run(on, 0, "analyst", on.native("select 'c' as n"));
+    await within(() => on.source.running === 1, 1_000);
+    after.release();
+    await sleep(300);
+    // Server 1 asks for the place meanwhile.
+    const d = run(on, 1, "analyst", on.native("select 'd' as n"));
+    await sleep(500);
+    const runningThen = on.source.running;
+    gates.openAll();
+    const answers = await Promise.all([c, d]);
+    for (const answer of answers) expect(answer.error).toBeNull();
+    expect(runningThen).toBe(1);
+    expect(on.source.peak).toBe(1);
+  });
+
+  it("takes back the want of a run that left while its round was on its way", {
+    timeout: 30_000,
+  }, async () => {
+    cluster = await startCluster({
+      servers: 2,
+      statementLimit: 1,
+      delayMs: 10,
+      signals: "bus",
+      // So the run leaves while the round's transaction is open.
+      transactions: "interleaved",
+      timing,
+      runLimits: { perUser: 50, queueWaitMs: 5_000 },
+    });
+    const on = cluster;
+    const gates = gated(on);
+    // Server 1 holds the place.
+    const b = run(on, 1, "analyst", on.native("select 'b' as n"));
+    await waitFor(() => on.source.running === 1);
+    // Server 0's round for a run that waits is held as it writes its row, and the run
+    // leaves meanwhile: the row it writes wants a place nobody there will use.
+    const writing = on.servers[0]?.stage.hold(writesShares);
+    const reader = await open(on, 0, "analyst", on.native("select 'c' as n"));
+    await writing?.reached;
+    await reader.cancel();
+    await sleep(100);
+    writing?.release();
+    // Server 1 has its next run waiting when its first ends.
+    const b2 = run(on, 1, "analyst", on.native("select 'b2' as n"));
+    await sleep(300);
+    gates.openAll();
+    const answers = await Promise.all([b, b2]);
+    for (const answer of answers) expect(answer.error).toBeNull();
+    expect(await wantedBy(on, 0)).toBe(0);
+    expect(on.source.peak).toBe(1);
   });
 });
 

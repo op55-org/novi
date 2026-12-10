@@ -315,12 +315,17 @@ class Lapsed extends Error {}
  *   meanwhile is never missing from the row others read.
  * - **When.** A server rebalances a source when its runs want more than it
  *   holds (and what they want changed); at once when it holds more than its
- *   part or its row says it wants more than it does; shortly after a place
- *   falls idle; when another server signals a change while it holds or
- *   wants places there; on each heartbeat while it holds or wants anything;
- *   and, while it wants more than it holds, every `pollMs` (`fastPollMs`
- *   while signals do not reach it). One that fails is tried again after a
- *   poll interval: waiting for the lock is limited (`SHARES_LOCK_TIMEOUT_MS`).
+ *   part or its row says it wants more than it does, judged again as each
+ *   round commits; shortly after a place falls idle; when another server
+ *   signals a change while it holds or wants places there; on each heartbeat
+ *   while it keeps the source; and, while it wants more than it holds, every
+ *   `pollMs` (`fastPollMs` while signals do not reach it). One that fails is
+ *   tried again after a poll interval: waiting for the lock is limited
+ *   (`SHARES_LOCK_TIMEOUT_MS`).
+ * - **One source, one round at a time.** Its rounds for a source run one
+ *   after another, on the one record it keeps of the source, and it forgets
+ *   the source only after a round removed its rows and none is due
+ *   (`#forget`). Every row it has is thus rewritten by its next round.
  * - **Told.** The gate is told whenever what any class may use changes.
  * - A server that is not `current` (its heartbeat may have lapsed) starts
  *   nothing beyond what it runs, and a rebalance that finds its row lapsed
@@ -375,6 +380,8 @@ export class SharedPlaces implements Places {
   held(demand: SourceDemand): ByClass {
     let source = this.#sources.get(demand.id);
     if (!source) {
+      // A source it does not keep has no rows (`#forget`): nothing to hold, ask, or give back.
+      if (total(demand.running) === 0 && total(demand.waiting) === 0) return noneByClass();
       source = {
         demand,
         held: noneByClass(),
@@ -540,7 +547,26 @@ export class SharedPlaces implements Places {
       }
       this.#schedulePoll();
       this.#tell(id, source);
+      this.#forget(id, source);
     })();
+  }
+
+  /**
+   * Forgets a source this server no longer uses, once nothing of it is left: no round under
+   * way or due, no runs, nothing held, and no row saying it wants places. A row left behind
+   * would keep those places from every other server, since only the rounds of a source this
+   * server keeps rewrite it; and a round still to come must find the source it divides here,
+   * or a later run's want is written by one round and overwritten by another.
+   */
+  #forget(id: string, source: SharedSource): void {
+    if (this.#sources.get(id) !== source || source.balancing !== null || source.retry !== null) {
+      return;
+    }
+    const { running, waiting } = source.demand;
+    if (total(running) > 0 || total(waiting) > 0 || total(source.held) > 0) return;
+    if (source.published !== null && total(source.published) > 0) return;
+    if (source.idle) clearTimeout(source.idle);
+    this.#sources.delete(id);
   }
 
   async #balance(id: string, source: SharedSource): Promise<void> {
@@ -685,8 +711,10 @@ export class SharedPlaces implements Places {
     }
     lift();
     if (outcome === null) {
-      // The source is gone: nothing is held there any more.
-      this.#sources.delete(id);
+      // The source is gone, and its rows with it: nothing is held or wanted there.
+      source.held = noneByClass();
+      source.target = noneByClass();
+      source.published = noneByClass();
       return;
     }
     source.held = outcome.held;
@@ -705,9 +733,9 @@ export class SharedPlaces implements Places {
     if (gaveBack || (wantsChanged && (short || wantsLess))) {
       await this.#signals.publish("novi_shares", id);
     }
-    if (total(source.demand.running) === 0 && total(source.demand.waiting) === 0) {
-      if (total(source.held) === 0) this.#sources.delete(id);
-    }
+    // What its runs did meanwhile, judged against what was committed: a want the row lacks or
+    // overstates, or a place it holds beyond its part, makes another round follow this one.
+    this.#consider(id, source);
   }
 
   /** On each heartbeat: publishes what it wants and takes or gives back its part of every source it uses. */

@@ -1384,6 +1384,12 @@ that waits longer is given up and tried again a poll interval later.
   idle gives it back after 100 ms. While another server wants more than it
   holds, each statement that ends here starts the division again before
   anything starts on the place it left.
+- **A row says what its server's runs want.** A server divides one source
+  one round at a time. A run that arrives or leaves while a round is under
+  way starts another as soon as that one commits, and a server stops
+  dividing a source only once a round has removed its rows there. So no
+  row is left wanting places its server will not take, which would keep
+  them from every other server.
 - **The snapshot.** A rebalance takes what its server runs, once it holds
   the lock, as the least its row may say; from then until the commit is
   known, its server starts nothing beyond what ran then. So what a
