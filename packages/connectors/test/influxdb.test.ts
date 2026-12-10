@@ -612,6 +612,19 @@ if (server.url === null || server.token === null) {
       expect((await rows("SELECT 7 AS seven"))[0]).toEqual([7]);
     }, 30_000);
 
+    it("holds no place for a statement the server refused in its answer, which ended", async () => {
+      const stopped: Promise<StopOutcome>[] = [];
+      // Planned and sent, then refused by the server as it runs: InfluxQL naming another database.
+      const error = await failure(
+        connection.run(
+          { kind: "influxql", text: "SHOW MEASUREMENTS ON elsewhere", params: [], kinds: [] },
+          options({ lingering: (stop) => stopped.push(stop) }),
+        ),
+      );
+      expect(error.code).toBe("query-failed");
+      expect(stopped).toEqual([]);
+    });
+
     describe("in InfluxQL", () => {
       const influxql = (text: string, params: unknown[] = [], kinds: string[] = []) => ({
         kind: "influxql",

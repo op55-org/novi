@@ -364,7 +364,7 @@ interface Lease {
   controller: AbortController;
   /** Whether the statement itself was sent (not only described). */
   sent: boolean;
-  /** Whether every line was read. */
+  /** Whether the statement ended: every line read, or its refusal answered. */
   complete: boolean;
   /** The run's own time limit with its margin, the bound an unconfirmed stop is held to (epoch milliseconds). */
   deadline: number;
@@ -773,6 +773,8 @@ class InfluxdbConnection implements Connection {
       lines = new Lines(response);
     } catch (error) {
       control.dispose();
+      // Refused by the server's answer: the statement ended, and holds no place.
+      if (error instanceof ServerError) lease.complete = true;
       this.#release(lease);
       throw control.settle(this.#translate(error));
     }
