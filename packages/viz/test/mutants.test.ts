@@ -14,7 +14,7 @@ import {
   type VisualizationImplementation,
 } from "../src/index.ts";
 import { specOf } from "./accounting.ts";
-import { crossBases } from "./cross.ts";
+import { crossBases, crossResults } from "./cross.ts";
 import { readDrawing, SYMBOLS } from "./drawn.ts";
 import { faultsOf, settingsToTry, untriedControls } from "./every.ts";
 import { registry, staticContext } from "./helpers.ts";
@@ -532,6 +532,30 @@ describe("the third re-check's charts made to be wrong", () => {
         expect.stringContaining("heatmap hands Herceg 4 rows the result does not hold"),
       ]),
     );
+  });
+});
+
+describe("Herceg's own account of what it left out", () => {
+  it("a line whose issues blame Count for the row it leaves out for its Month fails by Herceg's report alone", async () => {
+    const result = crossResults().find(
+      (entry) => entry.name === "count by month, month missing in a row",
+    )?.result;
+    if (result === undefined) throw new Error("no such result");
+    const own = (await registry.load("line")) as VisualizationImplementation;
+    expect(faultsOf(own, "line", result, {})).toEqual([]);
+    // The same row counted, in the same words, of the column the line measures.
+    const mutant = await changed("line", (input, build) => {
+      const drawing = chart(build(input));
+      return {
+        ...drawing,
+        issues: (drawing.issues ?? []).map((issue) =>
+          issue.column === "month" ? { ...issue, column: "count" } : issue,
+        ),
+      };
+    });
+    expect(faultsOf(mutant, "line", result, {})).toEqual([
+      "Herceg leaves 1 rows of line out for their month (1 rows missing-value); its issues count 0",
+    ]);
   });
 });
 

@@ -22,6 +22,11 @@ export interface KnownFault {
   example: { type: string; result: () => ResultSet; settings: StoredSettings };
 }
 
+/** Whether a fault the suite finds in a visualization is a known one. */
+export function isKnown(id: string, fault: string, known: readonly KnownFault[] = KNOWN): boolean {
+  return known.some((entry) => entry.visualizations.includes(id) && entry.fault.test(fault));
+}
+
 export const KNOWN: readonly KnownFault[] = [
   {
     name: "a chart along an axis split by a grouping draws every measure chosen, or says it does not",
@@ -42,6 +47,36 @@ export const KNOWN: readonly KnownFault[] = [
     visualizations: ["line", "bar", "row"],
     fault: /^\d+ tooltips say what no row is \(“.*: -?[\d.,]+[KMBT]”\)$/,
     example: { type: "bar", result: () => fixtures.checkoutFunnel(), settings: {} },
+  },
+  {
+    name: "a row with no value of its measure is said beside the chart as in its description",
+    reason:
+      "Novi draws such a row as a gap, a missing bar, or an empty cell and counts it as drawn; Herceg counts it as left out and its description and every export say \"Not drawn: 1 row missing Count.\" while the notices beside the chart say nothing. Whether such rows are counted in the issues, or Herceg is asked not to count them, is the lead's and the charts' to decide.",
+    visualizations: ["line", "area", "bar", "row", "combo", "heatmap", "radar"],
+    fault:
+      /^Herceg says \d+ rows of \S+ with no \S+ are not drawn, and its issues say nothing of them$/,
+    example: {
+      type: "bar",
+      result: () =>
+        fixtures.makeResult(
+          [
+            { name: "team", displayName: "Team", baseType: "string" },
+            {
+              name: "count",
+              displayName: "Count",
+              baseType: "integer",
+              kind: "aggregation",
+              additive: true,
+            },
+          ],
+          [
+            ["A", 3],
+            ["B", null],
+            ["C", 6],
+          ],
+        ),
+      settings: {},
+    },
   },
   {
     name: "a histogram of values it bins itself says it does not use a saved height",

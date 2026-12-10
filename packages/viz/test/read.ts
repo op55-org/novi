@@ -30,6 +30,7 @@ import {
   SYMBOLS,
 } from "./drawn.ts";
 import { handed } from "./handed.ts";
+import { omissionFaults, reported } from "./omissions.ts";
 import {
   barsByPlace,
   colorOf,
@@ -284,7 +285,10 @@ function chartFaults(
   const { marks, faults } = declaredMarks(drawing);
   faults.push(...preparedFaults(drawing, result));
   faults.push(...cutFaults(drawing, marks, result));
-  const read = withHiddenAxesRead(drawing, readDrawing(chartToSVG(drawing, SIZE)), SIZE);
+  // Drawn once, with Herceg's own account of what each mark left out.
+  const { svg, report } = reported(drawing, SIZE);
+  faults.push(...omissionFaults(drawing, report, result));
+  const read = withHiddenAxesRead(drawing, readDrawing(svg), SIZE);
   const naming = namingOf(result, stored);
   faults.push(...legendFaults(read, drawing, marks, result, naming));
   faults.push(...categoryFaults(read, marks, result, naming, order));
