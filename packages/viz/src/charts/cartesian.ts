@@ -127,7 +127,7 @@ const yCandidate = (column: VizColumn) => isNumber(column) && !isDimension(colum
  * `seriesDefaults` gives each measure drawn what is not stored for it (a
  * combo's display and axis), saying in `issues` what it could not keep,
  * before the value axis is settled: a measure drawn from zero, as bars or
- * an area, keeps that axis linear.
+ * an area, keeps that axis linear. It is told the grouping along the axis.
  */
 export function resolveCartesian(
   kind: CartesianKind,
@@ -138,6 +138,7 @@ export function resolveCartesian(
     y: readonly string[],
     own: Record<string, SeriesSettings>,
     issues: SettingIssue[],
+    x: VizColumn | undefined,
   ) => Record<string, SeriesSettings>,
 ): Resolved<CartesianSettings> {
   const reader = new SettingsReader(columns, stored);
@@ -233,7 +234,7 @@ export function resolveCartesian(
       : readAxes(reader, { xTitle, yTitle });
   const ownSeries = readSeriesSettings(reader);
   const seriesSettings = seriesDefaults
-    ? seriesDefaults(yDrawn, ownSeries, reader.issues)
+    ? seriesDefaults(yDrawn, ownSeries, reader.issues, xColumn)
     : ownSeries;
   if (axes.yScale === "log") {
     // The log axis is the left one; a measure on the right is drawn on a linear axis.
