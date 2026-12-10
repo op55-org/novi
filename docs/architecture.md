@@ -1087,8 +1087,9 @@ after binning (the drill from a histogram bar) is a range of the column
 too, where the bin is one ([Bins](#structured-queries)). Tests assert the range form in the SQL of every dialect, and check it
 in DuckDB's query plan and in ClickHouse's account of the parts and
 granules it reads; the cost test checks that the range beside a bucket at
-a clock change chooses what PostgreSQL, PGlite, SQLite, MariaDB (by an
-index), DuckDB (by row groups), and ClickHouse (by granules) read, and an
+a clock change chooses what PostgreSQL, PGlite, the Redshift stand-in,
+MariaDB (by an index), DuckDB (by row groups), and ClickHouse (by
+granules) read (SQLite's instants are text, compared as read), and an
 InfluxDB server that reads at most two files in a query answers that hour
 from its own.
 
