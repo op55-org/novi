@@ -41,9 +41,11 @@ export function failureWords(failure: SignInFailure, name: string | undefined): 
       );
     case "deactivated":
       return t("Your account is deactivated. Ask an administrator to reactivate it.");
+    // Also what the sign-in page is told for every refusal by the provider's rules, whether or
+    // not an account has the address: the words must not say which.
     case "not-admitted":
       return t(
-        "{provider} knows you, but does not give you an account here. Ask an administrator to invite you.",
+        "{provider} signed you in, but that does not give you an account here. Ask an administrator to add you, or to connect your account to {provider}.",
         { provider },
       );
     case "account-exists":
@@ -73,6 +75,8 @@ export function failureWords(failure: SignInFailure, name: string | undefined): 
       );
     case "rate-limited":
       return t("Too many attempts to sign in from here. Wait a few minutes, then try again.");
+    case "interrupted":
+      return t("Novi could not finish signing you in. Start again.");
   }
 }
 

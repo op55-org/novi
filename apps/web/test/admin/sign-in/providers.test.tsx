@@ -203,45 +203,139 @@ describe("a provider's page", () => {
         domains: ["example.com"],
         requiredClaim: null,
         existingAccounts: true,
+        vouches: false,
       },
     });
   });
 
-  it("turns it on and off, and says why the server refused", async () => {
+  it("vouches for addresses at the domains, and sets how long a sign-in lasts", async () => {
     const user = userEvent.setup();
     const api = new FakeSignInNovi();
-    const okta = api.addProvider({ name: "Okta" });
+    const entra = api.addProvider({ name: "Entra" });
+    openApp(`/admin/sign-in/${entra.id}`, api);
+    await user.click(
+      await screen.findByRole("switch", { name: /Addresses at these domains are Entra's own/ }),
+    );
+    // The domains appear for it, and a look-alike letter is not folded into another domain.
+    await user.type(screen.getByRole("textbox", { name: "Domains" }), "\u212Aorp.example{Enter}");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Enter a domain such as example.com.")).toBeTruthy();
+    expect(patches(api)).toHaveLength(0);
+    await user.click(screen.getByRole("button", { name: /^Remove .orp\.example/ }));
+    await user.type(screen.getByRole("textbox", { name: "Domains" }), "Corp.example{Enter}");
+    await user.click(screen.getByRole("combobox", { name: "Sign in again after" }));
+    await user.click(await screen.findByRole("option", { name: "8 hours" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(patches(api)).toHaveLength(1));
+    expect(patches(api)[0]?.body).toEqual({
+      revision: 1,
+      admission: {
+        newPeople: "none",
+        domains: ["corp.example"],
+        requiredClaim: null,
+        existingAccounts: false,
+        vouches: true,
+      },
+      sessionHours: 8,
+    });
+    expect(api.providers.get(entra.id)?.sessionHours).toBe(8);
+  });
+
+  it("turns it on, and asks before turning it off, saying who that signs out", async () => {
+    const user = userEvent.setup();
+    const api = new FakeSignInNovi();
+    const okta = api.addProvider({
+      name: "Okta",
+      impact: { signedOut: 3, loseWayIn: 2, memberships: 0, groups: [], attributes: 0 },
+    });
     openApp(`/admin/sign-in/${okta.id}`, api);
     await user.click(await screen.findByRole("button", { name: "Turn on" }));
     await waitFor(() => expect(api.providers.get(okta.id)?.enabled).toBe(true));
-    expect(await screen.findByRole("button", { name: "Turn off" })).toBeTruthy();
 
-    api.required = true;
-    await user.click(screen.getByRole("button", { name: "Turn off" }));
+    await user.click(await screen.findByRole("button", { name: "Turn off" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Turn off Okta?" });
     expect(
-      await screen.findByText(
-        "Single sign-on is required, and this is the only provider that is on. Stop requiring it first.",
+      await within(dialog).findByText(
+        "3 people signed in through it are signed out. 2 people have no other way to sign in.",
       ),
     ).toBeTruthy();
     expect(api.providers.get(okta.id)?.enabled).toBe(true);
+    await user.click(within(dialog).getByRole("button", { name: "Turn off" }));
+    await waitFor(() => expect(api.providers.get(okta.id)?.enabled).toBe(false));
+    expect(await screen.findByRole("button", { name: "Turn on" })).toBeTruthy();
   });
 
-  it("asks before deleting, saying how many people sign in through it", async () => {
+  it("says why turning it off is refused, and offers nothing to confirm", async () => {
     const user = userEvent.setup();
     const api = new FakeSignInNovi();
-    const okta = api.addProvider({ name: "Okta", people: 3 });
+    const okta = api.addProvider({ name: "Okta", enabled: true });
+    api.required = true;
+    openApp(`/admin/sign-in/${okta.id}`, api);
+    await user.click(await screen.findByRole("button", { name: "Turn off" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Turn off Okta?" });
+    expect(
+      await within(dialog).findByText(
+        "Single sign-on is required and this is the only provider on. Stop requiring single sign-on first.",
+      ),
+    ).toBeTruthy();
+    const confirm = within(dialog).getByRole("button", { name: "Turn off" });
+    expect(confirm.hasAttribute("disabled")).toBe(true);
+    await user.click(confirm);
+    expect(api.callsTo("PUT", /\/enabled$/)).toHaveLength(0);
+  });
+
+  it("asks before deleting, saying what goes with it", async () => {
+    const user = userEvent.setup();
+    const api = new FakeSignInNovi();
+    const okta = api.addProvider({
+      name: "Okta",
+      people: 3,
+      impact: {
+        signedOut: 1,
+        loseWayIn: 3,
+        memberships: 4,
+        groups: [
+          { id: SALES_ID, name: "Sales" },
+          { id: "01a24000-0000-7000-8000-000000000b02", name: "Support" },
+        ],
+        attributes: 2,
+      },
+    });
     const app = openApp(`/admin/sign-in/${okta.id}`, api);
     await user.click(await screen.findByRole("button", { name: "More" }));
     await user.click(await screen.findByRole("menuitem", { name: "Delete provider" }));
     const dialog = await screen.findByRole("alertdialog", { name: "Delete Okta?" });
     expect(
-      within(dialog).getByText(
-        "3 people sign in through it. They lose this way to sign in, and the groups and attributes it gave them. This cannot be undone.",
+      await within(dialog).findByText(
+        "The person signed in through it is signed out. 3 people have no other way to sign in. 4 memberships it gave end, in Sales, Support. 2 attributes it gave are removed. This cannot be undone.",
       ),
     ).toBeTruthy();
     await user.click(within(dialog).getByRole("button", { name: "Delete provider" }));
     await waitFor(() => expect(app.router.state.location.pathname).toBe("/admin/sign-in"));
     expect(api.providers.size).toBe(0);
+  });
+
+  it("says when deleting would leave no administrator who can sign in, and the server's words if it comes to that", async () => {
+    const user = userEvent.setup();
+    const api = new FakeSignInNovi();
+    const okta = api.addProvider({
+      name: "Okta",
+      strandsAdministrators: { turnOff: true, delete: true },
+    });
+    openApp(`/admin/sign-in/${okta.id}`, api);
+    await user.click(await screen.findByRole("button", { name: "More" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Delete provider" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Delete Okta?" });
+    expect(
+      await within(dialog).findByText(
+        "No administrator who can sign in would be left. First make someone who signs in another way an administrator.",
+      ),
+    ).toBeTruthy();
+    expect(
+      within(dialog).getByRole("button", { name: "Delete provider" }).hasAttribute("disabled"),
+    ).toBe(true);
+    expect(api.callsTo("DELETE", /sign-in-providers/)).toHaveLength(0);
+    expect(api.providers.has(okta.id)).toBe(true);
   });
 });
 
@@ -302,7 +396,7 @@ describe("trying a provider", () => {
     expect(screen.getByText('{"country":"HR"}')).toBeTruthy();
     expect(
       screen.getByText(
-        "Okta knows you, but does not give you an account here. Ask an administrator to invite you.",
+        "Okta signed you in, but that does not give you an account here. Ask an administrator to add you, or to connect your account to Okta.",
       ),
     ).toBeTruthy();
 

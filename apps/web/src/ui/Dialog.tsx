@@ -151,6 +151,8 @@ export interface ConfirmDialogProps {
   tone?: "default" | "danger";
   /** Runs the action. The dialog closes when it resolves and shows the error when it rejects. */
   onConfirm: () => Promise<unknown> | undefined;
+  /** True while the action cannot be taken: what it would do is not known yet, or it is refused. */
+  confirmDisabled?: boolean;
 }
 
 /**
@@ -167,6 +169,7 @@ export function ConfirmDialog({
   confirmLabel,
   tone = "default",
   onConfirm,
+  confirmDisabled = false,
 }: ConfirmDialogProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -219,8 +222,9 @@ export function ConfirmDialog({
               <Button
                 variant={tone === "danger" ? "danger" : "primary"}
                 loading={busy}
+                disabled={confirmDisabled && !busy}
                 onClick={() => {
-                  void confirm();
+                  if (!confirmDisabled) void confirm();
                 }}
               >
                 {confirmLabel}

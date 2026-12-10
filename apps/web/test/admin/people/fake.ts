@@ -11,6 +11,7 @@ import {
   type InstanceSettings,
   type Me,
   nameSortKey,
+  normalizeEmail,
   ROOT_COLLECTION_ID,
   resolveSourceAccess,
   type TableMetadata,
@@ -57,6 +58,10 @@ export interface Person {
   throughOkta?: boolean;
   /** The names of the attributes Okta gives them. */
   given?: string[];
+  /** False for an address Okta gave without its being verified; true when absent. */
+  emailVerified?: boolean;
+  /** Whether disconnecting them from Okta would leave no administrator who can sign in. */
+  lastWayIn?: boolean;
 }
 
 interface Group {
@@ -298,6 +303,7 @@ export class FakePeopleNovi {
     return {
       id: person.id,
       email: person.email,
+      emailVerified: person.emailVerified ?? true,
       name: person.name,
       active: person.active,
       hasPassword: person.hasPassword,
@@ -540,6 +546,12 @@ export class FakePeopleNovi {
       return ok({ names: [...names].sort() });
     }
     if (route === "POST /api/v1/users") return this.createPerson(body);
+    const identity = /^\/api\/v1\/users\/([^/]+)\/identities\/([^/]+)$/.exec(path);
+    if (method === "DELETE" && identity?.[1] && identity[2]) {
+      const person = this.people.get(identity[1]);
+      if (!person) return refuse(404, "not-found", "There is no such person.");
+      return this.disconnect(person, identity[2]);
+    }
     const user = /^\/api\/v1\/users\/([^/]+)(\/[a-z-]+)?$/.exec(path);
     if (user?.[1]) {
       const person = this.people.get(user[1]);
@@ -547,6 +559,13 @@ export class FakePeopleNovi {
       if (method === "GET" && !user[2]) return ok(this.detail(person));
       if (method === "PATCH") return this.updatePerson(person, body);
       if (method === "POST" && (user[2] === "/invitation" || user[2] === "/password-reset")) {
+        if (person.emailVerified === false) {
+          return refuse(
+            409,
+            "conflict",
+            `${person.name}'s address was not verified by the provider that gave it, so it is no one's to sign in with. Set their address first.`,
+          );
+        }
         if (this.ssoRequired) {
           return refuse(
             409,
@@ -737,7 +756,11 @@ export class FakePeopleNovi {
     }
     // Checked first, then done whole, as one transaction is.
     if (typeof body.name === "string") person.name = body.name;
-    if (typeof body.email === "string") person.email = body.email.toLowerCase();
+    // An address an administrator sets is verified.
+    if (typeof body.email === "string") {
+      person.email = normalizeEmail(body.email);
+      person.emailVerified = true;
+    }
     if (body.attributes !== undefined) person.attributes = body.attributes as Person["attributes"];
     if (typeof body.active === "boolean") person.active = body.active;
     if (groupIds !== undefined) {
@@ -750,6 +773,34 @@ export class FakePeopleNovi {
         })),
       ];
     }
+    person.revision++;
+    return ok(this.detail(person));
+  }
+
+  /**
+   * Disconnects a person from Okta as the server does: their identity, the
+   * groups and attributes it gave them, refused when no administrator who
+   * can sign in would be left.
+   */
+  private disconnect(person: Person, providerId: string): Answer {
+    if (providerId !== PROVIDER_ID || !person.throughOkta) {
+      return refuse(404, "not-found", `${person.name} does not sign in through that provider.`);
+    }
+    if (person.lastWayIn) {
+      return refuse(
+        409,
+        "conflict",
+        `Disconnecting ${person.name} from Okta would leave Novi with no administrator who can sign in. First make someone who signs in another way (with a password, or through another provider) an administrator.`,
+      );
+    }
+    person.throughOkta = false;
+    const attributes = { ...person.attributes };
+    for (const name of person.given ?? []) delete attributes[name];
+    person.attributes = attributes;
+    person.given = [];
+    this.memberships = this.memberships.filter(
+      (row) => !(row.userId === person.id && row.source === "provider"),
+    );
     person.revision++;
     return ok(this.detail(person));
   }
@@ -786,7 +837,13 @@ export class FakePeopleNovi {
         const manual = origins.some((origin) => origin.kind === "manual");
         return [
           {
-            user: { id: person.id, name: person.name, email: person.email, active: person.active },
+            user: {
+              id: person.id,
+              name: person.name,
+              email: person.email,
+              emailVerified: person.emailVerified ?? true,
+              active: person.active,
+            },
             origins,
             addedBy: manual ? { id: ME_ID, name: "Ana Novak" } : null,
             addedAt: LAST_WEEK,

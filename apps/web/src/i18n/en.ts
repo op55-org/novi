@@ -53,12 +53,23 @@ export const en: Catalog = {
     one: "{count} person could not sign in: {people}.",
     other: "{count} people could not sign in: {people}.",
   },
-  "{count} people sign in through it. They lose this way to sign in, and the groups and attributes it gave them. This cannot be undone.":
-    {
-      one: "{count} person signs in through it. They lose this way to sign in, and the groups and attributes it gave them. This cannot be undone.",
-      other:
-        "{count} people sign in through it. They lose this way to sign in, and the groups and attributes it gave them. This cannot be undone.",
-    },
+  "{count} people signed in through it are signed out.": {
+    one: "The person signed in through it is signed out.",
+    other: "{count} people signed in through it are signed out.",
+  },
+  "{count} people have no other way to sign in.": {
+    one: "One person has no other way to sign in.",
+    other: "{count} people have no other way to sign in.",
+  },
+  "{count} memberships it gave end, in {groups}.": {
+    one: "The membership it gave ends, in {groups}.",
+    other: "{count} memberships it gave end, in {groups}.",
+  },
+  "{count} attributes it gave are removed.": {
+    one: "The attribute it gave is removed.",
+    other: "{count} attributes it gave are removed.",
+  },
+  "{count} hours": { one: "{count} hour", other: "{count} hours" },
   "{count} groups": { one: "{count} group", other: "{count} groups" },
   "{count} matches": { one: "{count} match", other: "{count} matches" },
   "{count} collections": { one: "{count} collection", other: "{count} collections" },

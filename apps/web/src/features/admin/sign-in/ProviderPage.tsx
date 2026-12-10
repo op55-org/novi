@@ -1,5 +1,10 @@
 import "./sign-in.css";
-import { type SignInFailure, type SignInProvider, signInProviderRoutes } from "@novi/core";
+import {
+  type ProviderImpact,
+  type SignInFailure,
+  type SignInProvider,
+  signInProviderRoutes,
+} from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { Ellipsis } from "lucide-react";
@@ -26,7 +31,12 @@ import {
 } from "../../../ui/index.ts";
 import { AdminScreen } from "../people/AdminScreen.tsx";
 import { groupsQuery, isForbidden, isNotFound } from "../people/data.ts";
-import { invalidateSignIn, providerKindsQuery, providerQuery } from "./data.ts";
+import {
+  invalidateSignIn,
+  providerImpactQuery,
+  providerKindsQuery,
+  providerQuery,
+} from "./data.ts";
 import { ProviderForm } from "./ProviderForm.tsx";
 import { Trial } from "./Trial.tsx";
 
@@ -138,17 +148,78 @@ export function ProviderPage() {
   );
 }
 
+/** What a confirmation says turning a provider off, or deleting it, does now, in sentences. */
+function impactWords(
+  impact: ProviderImpact | undefined,
+  failed: boolean,
+  action: "turnOff" | "delete",
+): { words: string; refused: boolean } {
+  if (impact === undefined) {
+    return {
+      words: failed
+        ? t("Novi could not count who this signs out. Close this and try again.")
+        : t("Counting who this signs out…"),
+      refused: true,
+    };
+  }
+  const refused = impact.refused[action];
+  if (refused === "required") {
+    return {
+      words: t(
+        "Single sign-on is required and this is the only provider on. Stop requiring single sign-on first.",
+      ),
+      refused: true,
+    };
+  }
+  if (refused === "last-administrator") {
+    return {
+      words: t(
+        "No administrator who can sign in would be left. First make someone who signs in another way an administrator.",
+      ),
+      refused: true,
+    };
+  }
+  const said: string[] = [];
+  if (impact.signedOut > 0) {
+    said.push(
+      t("{count} people signed in through it are signed out.", { count: impact.signedOut }),
+    );
+  }
+  if (impact.loseWayIn > 0) {
+    said.push(t("{count} people have no other way to sign in.", { count: impact.loseWayIn }));
+  }
+  if (action === "delete") {
+    if (impact.memberships > 0) {
+      said.push(
+        t("{count} memberships it gave end, in {groups}.", {
+          count: impact.memberships,
+          groups: impact.groups.map((group) => group.name).join(", "),
+        }),
+      );
+    }
+    if (impact.attributes > 0) {
+      said.push(t("{count} attributes it gave are removed.", { count: impact.attributes }));
+    }
+    said.push(t("This cannot be undone."));
+  }
+  if (said.length === 0) said.push(t("No one is signed in through it now."));
+  return { words: said.join(" "), refused: false };
+}
+
 /** The provider's name, whether it is on, turning it on or off, and deleting it. */
 function ProviderHeader({ provider }: { provider: SignInProvider }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const toast = useToast();
   const once = useOneAtATime<"enable">();
-  const [deleting, setDeleting] = useState(false);
+  const [asking, setAsking] = useState<"turnOff" | "delete" | null>(null);
   const turning = once.isPending("enable");
+  // Read when a confirmation opens, and dropped when it closes.
+  const impact = useQuery({ ...providerImpactQuery(provider.id), enabled: asking !== null });
+  const said = impactWords(impact.data, impact.isError, asking ?? "delete");
 
   const setEnabled = (enabled: boolean) =>
-    void once.run("enable", async () => {
+    once.run("enable", async () => {
       try {
         const answer = await call(signInProviderRoutes.setEnabled, {
           params: { id: provider.id },
@@ -162,11 +233,11 @@ function ProviderHeader({ provider }: { provider: SignInProvider }) {
             : t("Turned off {name}", { name: provider.name }),
         });
       } catch (error) {
+        // Turning off is confirmed in a dialog, which shows its own failure.
+        if (!enabled) throw error;
         toast({
           tone: "error",
-          title: enabled
-            ? t("Novi could not turn on {name}", { name: provider.name })
-            : t("Novi could not turn off {name}", { name: provider.name }),
+          title: t("Novi could not turn on {name}", { name: provider.name }),
           description: error instanceof Error ? error.message : undefined,
         });
       } finally {
@@ -196,9 +267,13 @@ function ProviderHeader({ provider }: { provider: SignInProvider }) {
           <>
             <Button
               variant={provider.enabled ? "secondary" : "primary"}
-              loading={turning}
+              loading={turning && asking === null}
               disabled={!provider.typeAvailable && !provider.enabled}
-              onClick={() => setEnabled(!provider.enabled)}
+              onClick={() => {
+                if (turning) return;
+                if (provider.enabled) setAsking("turnOff");
+                else void setEnabled(true);
+              }}
             >
               {provider.enabled ? t("Turn off") : t("Turn on")}
             </Button>
@@ -206,27 +281,27 @@ function ProviderHeader({ provider }: { provider: SignInProvider }) {
               align="end"
               trigger={<IconButton variant="quiet" label={t("More")} icon={<Ellipsis />} />}
               entries={[
-                { label: t("Delete provider"), danger: true, onSelect: () => setDeleting(true) },
+                { label: t("Delete provider"), danger: true, onSelect: () => setAsking("delete") },
               ]}
             />
           </>
         }
       />
       <ConfirmDialog
-        open={deleting}
-        onOpenChange={setDeleting}
+        open={asking !== null}
+        onOpenChange={(open) => {
+          if (!open) setAsking(null);
+        }}
         tone="danger"
-        title={t("Delete {name}?", { name: provider.name })}
-        description={
-          provider.people > 0
-            ? t(
-                "{count} people sign in through it. They lose this way to sign in, and the groups and attributes it gave them. This cannot be undone.",
-                { count: provider.people },
-              )
-            : t("This cannot be undone.")
+        title={
+          asking === "turnOff"
+            ? t("Turn off {name}?", { name: provider.name })
+            : t("Delete {name}?", { name: provider.name })
         }
-        confirmLabel={t("Delete provider")}
-        onConfirm={remove}
+        description={said.words}
+        confirmDisabled={said.refused}
+        confirmLabel={asking === "turnOff" ? t("Turn off") : t("Delete provider")}
+        onConfirm={() => (asking === "turnOff" ? setEnabled(false) : remove())}
       />
     </>
   );
