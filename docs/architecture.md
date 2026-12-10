@@ -2935,8 +2935,8 @@ those.
   answer and its variables' controls; its text, which the server gives
   anyone who may see the question, is under More.
 - **Edit as SQL**, beside a built question's SQL, opens a new SQL
-  question of it, whose values are tags; it no longer follows the built
-  question.
+  question of it, whose values are tags, and which is its own from then
+  on: a change to the built question does not reach it.
 - **On a dashboard** a filter wires to a SQL question's variable of its
   type, and to a field filter as to the column of its field.
 
