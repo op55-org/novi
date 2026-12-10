@@ -31,6 +31,7 @@ import { readSignInRequired, writeInstanceSettings } from "../services/settings.
 import type { RequestInfo, Services } from "../services.ts";
 import { revokePersonTokens } from "./access-tokens.ts";
 import { ADMIN_LOCK, administratorsWhoCanSignIn } from "./administrators.ts";
+import { assertUncommonPassword } from "./common-passwords/index.ts";
 import { consumeLink, findPersonLink, isLiveLink, issueLink, revokePersonLinks } from "./links.ts";
 import { passwordProvider } from "./providers.ts";
 import {
@@ -178,6 +179,7 @@ export async function completeSetup(
 ): Promise<SignedIn> {
   // Counted, and the link itself checked, before the (deliberately slow) hashing,
   // so a stranger cannot make the server hash for free.
+  assertUncommonPassword(input.password, "password");
   await takeAttempt(services, SETUP_PER_ADDRESS, addressKey(request.ipAddress));
   if (await hasUsers(services.db)) {
     throw new NoviError("conflict", "Novi is already set up. Sign in instead.");
@@ -360,6 +362,7 @@ export async function completePersonLink(
   input: { token: string; password: string },
   request: RequestInfo,
 ): Promise<SignedIn> {
+  assertUncommonPassword(input.password, "password");
   const link = await findPersonLink(services, input.token);
   // While single sign-on is required, only the recovery command's links set a password.
   if (link.kind !== "recovery" && (await readSignInRequired(services.db))) throw ssoRequired();
@@ -371,11 +374,7 @@ export async function completePersonLink(
   }
   const passwordHash = await services.passwords.hash(input.password);
   return transaction(services.db, async (tx) => {
-    const used = await consumeLink(tx, input.token, [
-      "invitation",
-      "password-reset",
-      "recovery",
-    ]);
+    const used = await consumeLink(tx, input.token, ["invitation", "password-reset", "recovery"]);
     if (used.kind !== "recovery" && (await readSignInRequired(tx))) throw ssoRequired();
     const userId = used.userId;
     if (userId === null) throw new NoviError("not-found", "This link has no person.");
@@ -416,6 +415,7 @@ export async function changePassword(
   input: { currentPassword: string; newPassword: string; revokeTokens: boolean },
   request: RequestInfo,
 ): Promise<SignedIn> {
+  assertUncommonPassword(input.newPassword, "newPassword");
   const [user] = await services.db
     .select({ passwordHash: users.passwordHash })
     .from(users)

@@ -234,7 +234,8 @@ sampled yet is sampled after the next sync, if sampling is on.
 
 - Your name is shown on what you make and change.
 - A password needs at least 8 characters; its length is what makes it
-  strong. Changing it signs you out everywhere else, and revokes your
+  strong. One of the most used passwords is refused, since it is among
+  the first anyone would try. Changing it signs you out everywhere else, and revokes your
   tokens unless you uncheck it.
 - The theme applies to this browser. *Same as system* follows the
   computer's light or dark setting.

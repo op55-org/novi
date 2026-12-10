@@ -3040,8 +3040,15 @@ account's own ceiling bounds guessing spread over many addresses: 100 in
 characters at least; 8 lowercase letters alone are 26^8, about 2×10^11
 passwords, which at that ceiling take some 60,000 years to try, and 600
 years for 1% of them. The ceiling does not protect a password people
-commonly choose: Novi takes any password of 8 characters or more, and a
-guess at "password1" is among the first anyone makes. Someone guessing
+commonly choose, which is among the first anyone guesses, so a password
+among the 10,000 most used is refused wherever one is set (setup, an
+invitation or reset link, a change), compared as it is hashed (normalized
+to NFC, otherwise exactly), before anything is counted, as an error of its
+field. The list ships with the server as data
+(`identity/common-passwords/`: Mark Burnett's public-domain list of ten
+million passwords as SecLists carries it, under SecLists' MIT licence; its
+README says how it was cut); checking asks nothing of the network.
+Passwords set before are not checked when someone signs in. Someone guessing
 from 10 addresses or more can keep an owner out for 15 minutes at a
 time; the audit event says from where.
 

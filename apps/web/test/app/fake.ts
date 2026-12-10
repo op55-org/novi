@@ -150,6 +150,8 @@ export class FakeBrowserNovi {
   };
   /** Whether the browser's session began recently enough to vouch for its person. */
   signedInRecently = true;
+  /** Passwords refused as among the most used, as the server's list refuses them. */
+  commonPasswords = new Set(["baseball", "football", "qwertyuiop"]);
   readonly wire = new Wire((call) => this.answer(call));
   readonly fetch = this.wire.fetch;
 
@@ -202,6 +204,16 @@ export class FakeBrowserNovi {
     return this.tokens
       .filter((each) => each.ownerId === person.id && each.token.revokedAt === null)
       .map((each) => each.token);
+  }
+
+  /** The server's refusal of a password among the most used, at `field`; null for another. */
+  private refuseCommon(password: string, field: string): Answer | null {
+    if (!this.commonPasswords.has(password.normalize("NFC"))) return null;
+    const message =
+      "This password is one of the most used, so it is among the first anyone would try.";
+    return refuse(400, "invalid-request", message, {
+      issues: [{ path: `body.${field}`, message }],
+    });
   }
 
   private revokeTokens(person: Person): void {
@@ -669,6 +681,8 @@ export class FakeBrowserNovi {
       }
       // Used once: the person has the password and a session, and the link is gone.
       this.links.delete(String(body.token));
+      const common = this.refuseCommon(String(body.password), "password");
+      if (common) return common;
       person.password = String(body.password);
       this.signedIn = person.id;
       this.signedInRecently = true;
@@ -733,6 +747,8 @@ export class FakeBrowserNovi {
     if (route === "PUT /api/v1/me/password") {
       const parsed = meRoutes.changePassword.body?.safeParse(body);
       if (!parsed?.success) return refuse(400, "invalid-request", "That request is not valid.");
+      const common = this.refuseCommon(parsed.data.newPassword, "newPassword");
+      if (common) return common;
       if (parsed.data.currentPassword !== person.password) {
         return refuse(403, "forbidden", "That is not your current password.");
       }

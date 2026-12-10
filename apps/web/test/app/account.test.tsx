@@ -220,3 +220,23 @@ describe("what a person does about a session someone took", () => {
     await waitFor(() => expect(screen.queryByRole("checkbox", { name: /Revoke your/ })).toBeNull());
   });
 });
+
+describe("a new password", () => {
+  it("among the most used is refused under its field, and nothing changes", async () => {
+    const user = userEvent.setup();
+    const api = new FakeBrowserNovi();
+    const ana = api.addPerson("Ana");
+    api.signedIn = ana.id;
+    openTab(api, "/account");
+    await user.type(await screen.findByLabelText("Current password"), ana.password);
+    await user.type(screen.getByLabelText("New password"), "baseball");
+    await user.click(screen.getByRole("button", { name: "Change password" }));
+    const field = screen.getByLabelText("New password").closest(".ui-field");
+    await waitFor(() =>
+      expect(field?.textContent).toContain(
+        "This password is one of the most used, so it is among the first anyone would try.",
+      ),
+    );
+    expect(ana.password).toBe("correct horse");
+  });
+});
