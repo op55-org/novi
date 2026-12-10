@@ -375,7 +375,8 @@ const MOVES: Record<number, Pick<Question, "aim" | "text" | "refusedOn" | "pairs
       duckdb: 70,
       postgres: 70,
       "postgres (server)": 110,
-      clickhouse: 7,
+      // By the clock, on a statement of a few milliseconds: 6 to 12 on a loaded machine.
+      clickhouse: 9,
       mariadb: 110,
       mysql: 110,
       influxdb: 9,
