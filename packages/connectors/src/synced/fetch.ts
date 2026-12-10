@@ -7,7 +7,7 @@ import {
   sendOutbound,
 } from "../outbound.ts";
 import type { ConnectContext } from "../types.ts";
-import { throttled } from "./errors.ts";
+import { throttled, waitSeconds } from "./errors.ts";
 import type { ServiceRequest, ServiceResponse, SyncedContext } from "./types.ts";
 
 /**
@@ -130,7 +130,9 @@ export function createServiceFetch(
       await waitTurn(host, request.signal);
       options.onRequest?.();
       const response = await sendOnce(prepared, request, timeoutMs);
-      const asked = retryAfterSeconds(response.headers["retry-after"], now());
+      // A wait the service names is held to a day, as every wait is (`waitSeconds`).
+      const named = retryAfterSeconds(response.headers["retry-after"], now());
+      const asked = named === null ? null : waitSeconds(named);
       if (asked !== null) {
         notBefore = Math.max(notBefore, now() + asked * 1000);
         waitAskedBy = host;

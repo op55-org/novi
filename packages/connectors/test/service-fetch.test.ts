@@ -180,6 +180,31 @@ describe("requests to a service", () => {
     });
   });
 
+  it("holds a wait the service names to a day, however long it asks for", async () => {
+    handlers.set("/forever", (_request, response) =>
+      response.writeHead(429, { "retry-after": "99999999999" }).end(),
+    );
+    handlers.set("/ok", (_request, response) => response.end("fine"));
+    const time = fakeTime();
+    const fetch = createServiceFetch(loopback, {
+      loopbackHttp: "any",
+      sleep: time.sleep,
+      now: time.now,
+    });
+    await expect(fetch(`${base}/forever`, { signal: signal() })).rejects.toMatchObject({
+      code: "rate-limited",
+      details: { retryAfterSeconds: 86_400 },
+    });
+    // The next request waits that day, not the years asked for: a day on, it is sent.
+    await expect(fetch(`${base}/ok`, { signal: signal() })).rejects.toMatchObject({
+      details: { retryAfterSeconds: 86_400 },
+    });
+    await time.sleep(86_400_000);
+    await expect(fetch(`${base}/ok`, { signal: signal() })).resolves.toMatchObject({
+      text: "fine",
+    });
+  });
+
   it("spaces requests when the service says its allowance is nearly used", async () => {
     handlers.set("/low", (_request, response) =>
       response.writeHead(200, { "x-ratelimit-limit": "200", "x-ratelimit-remaining": "5" }).end(),
