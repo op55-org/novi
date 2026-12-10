@@ -1,11 +1,12 @@
 import { createAdaptorServer, type ServerType } from "@hono/node-server";
 import { createConnectContext } from "@novi/connectors";
-import { NoviError } from "@novi/core";
+import { isNoviError, NoviError } from "@novi/core";
 import { sql } from "drizzle-orm";
 import { createApp, type NoviApp } from "./app.ts";
 import { type Config, ConfigError, loadConfig } from "./config.ts";
 import type { ConnectContextFactory } from "./datasources/connections.ts";
 import { ensureSampleDatasource } from "./datasources/sample.ts";
+import { claimSyncFolder } from "./datasources/sync-folder.ts";
 import { databaseFailure, SchemaError } from "./db/database.ts";
 import type { Signals } from "./db/signals.ts";
 import type { EngineDefinition } from "./engines.ts";
@@ -14,7 +15,7 @@ import { ensureSetupLink, recoveryLink } from "./identity/accounts.ts";
 import { createLogger, type Logger } from "./platform/logger.ts";
 import { createSecretBox } from "./platform/secret-box.ts";
 import { openRuntime, type Runtime } from "./runtime.ts";
-import { listenFailure, StartError, saysEnough, startStep } from "./starting.ts";
+import { fileFailure, listenFailure, StartError, saysEnough, startStep } from "./starting.ts";
 
 /**
  * Starting the server: the commands of `main.ts`, for any set of engines.
@@ -114,6 +115,15 @@ async function runServer(
   try {
     // Before any job or request: a database this release does not match is never written to.
     await prepareDatabase(runtime);
+    // A folder of copies another installation uses is never written to or tidied.
+    await startStep(
+      {
+        doing: `checking the folder synced data sources keep their copies in (${config.syncDir})`,
+        cause: (error) => (isNoviError(error) ? error.message : fileFailure(error)),
+        left: "Nothing in it was changed.",
+      },
+      () => claimSyncFolder(runtime.database.db, config.syncDir),
+    );
     // Servers on one PostgreSQL database share query work; one in embedded mode is alone.
     signals = runtime.database.mode === "postgres" ? runtime.database.signals(logger) : null;
     novi = createApp({

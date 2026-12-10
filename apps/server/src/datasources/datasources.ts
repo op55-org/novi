@@ -27,7 +27,7 @@ import type { Actor, Services } from "../services.ts";
 import { datasourceSecret } from "./connections.ts";
 import { checkFormValue, secretControlKeys, splitSecrets } from "./forms.ts";
 import { queueSync, syncKey } from "./sync.ts";
-import { copyState, stopCopySync } from "./synced.ts";
+import { copyState, DEFAULT_COPY_LIMIT_GB, startCopyOver, stopCopySync } from "./synced.ts";
 
 /**
  * Data sources: adding, changing, and removing them (administrators), and
@@ -96,6 +96,16 @@ function checkInterval(engine: EngineDefinition | undefined, minutes: number | u
     "invalid-request",
     `${engine?.driver.displayName ?? "This data source"} syncs at most every ${least} minutes, so that its sync does not use up the account's allowance of requests.`,
     { details: { field: "syncIntervalMinutes" } },
+  );
+}
+
+/** Refuses a largest copy for a database, which keeps no copy. */
+function checkCopyLimit(engine: EngineDefinition | undefined, limit: number | null | undefined): void {
+  if (limit === undefined || limit === null || engine?.synced !== undefined) return;
+  throw new NoviError(
+    "invalid-request",
+    "Only a data source Novi copies has a copy to limit; a database is read where it is.",
+    { details: { field: "copyLimitGb" } },
   );
 }
 
@@ -203,6 +213,10 @@ function detail(
     ),
     timeZone: row.timeZone,
     syncIntervalMinutes: row.syncIntervalMinutes,
+    copyLimitGb:
+      services.engines.get(row.engine)?.synced === undefined
+        ? null
+        : (row.copyLimitGb ?? DEFAULT_COPY_LIMIT_GB),
     profiling: row.profiling,
     schemas: row.schemas,
     statementLimit: row.statementLimit,
@@ -287,6 +301,7 @@ export async function createDatasource(
     settings: FormValue;
     timeZone?: string | null;
     syncIntervalMinutes?: number;
+    copyLimitGb?: number | null;
     profiling?: boolean;
     schemas?: string[] | null;
     statementLimit?: number | null;
@@ -299,6 +314,7 @@ export async function createDatasource(
   checkFormValue(driver.form, input.settings);
   checkSchemas(driver, input.schemas);
   checkInterval(engine, input.syncIntervalMinutes);
+  checkCopyLimit(engine, input.copyLimitGb);
   const { settings, secrets } = splitSecrets(driver.form, input.settings);
   const now = services.clock.now();
   const id = newId(now.getTime());
@@ -314,6 +330,7 @@ export async function createDatasource(
         timeZone: input.timeZone ?? null,
         syncIntervalMinutes:
           input.syncIntervalMinutes ?? engine?.synced?.limits.defaultIntervalMinutes ?? 60,
+        copyLimitGb: input.copyLimitGb ?? null,
         // Profiling reads every table; where the engine bills by data read, it is asked for.
         profiling: input.profiling ?? !driver.capabilities.billsByRead,
         schemas: input.schemas ?? null,
@@ -344,6 +361,7 @@ const PROPERTIES = [
   "name",
   "description",
   "syncIntervalMinutes",
+  "copyLimitGb",
   "profiling",
   "schemas",
   "statementLimit",
@@ -372,6 +390,7 @@ export async function updateDatasource(
     settingsVersion?: number;
     revision?: number;
     syncIntervalMinutes?: number;
+    copyLimitGb?: number | null;
     profiling?: boolean;
     schemas?: string[] | null;
     statementLimit?: number | null;
@@ -401,6 +420,7 @@ export async function updateDatasource(
       fields.schemas !== undefined &&
       JSON.stringify(fields.schemas) !== JSON.stringify(current.schemas);
     checkInterval(services.engines.get(current.engine), fields.syncIntervalMinutes);
+    checkCopyLimit(services.engines.get(current.engine), fields.copyLimitGb);
     if (schemasChanged) checkSchemas(requireDriver(services, current.engine), fields.schemas);
     if (changesConnection) {
       if (basedOn === undefined) {
@@ -454,6 +474,7 @@ export async function updateDatasource(
           ...(fields.syncIntervalMinutes !== undefined
             ? { syncIntervalMinutes: fields.syncIntervalMinutes }
             : {}),
+          ...(fields.copyLimitGb !== undefined ? { copyLimitGb: fields.copyLimitGb } : {}),
           ...(fields.profiling !== undefined ? { profiling: fields.profiling } : {}),
           ...(fields.statementLimit !== undefined ? { statementLimit: fields.statementLimit } : {}),
           ...(fields.cacheTtlSeconds !== undefined
@@ -650,6 +671,21 @@ export async function stopSync(services: Services, actor: Actor, id: string): Pr
   await stopCopySync(services, id, syncKey(id));
   await audit(services, services.db, actor, {
     action: "datasource.sync.stop",
+    entityType: "datasource",
+    entityId: id,
+  });
+}
+
+/**
+ * Starts a source's copy over (`startCopyOver`), whatever state it is in,
+ * and queues the sync that makes it again: at once, or as soon as the sync
+ * under way, which no longer holds the copy, has stopped.
+ */
+export async function startOver(services: Services, actor: Actor, id: string): Promise<void> {
+  await startCopyOver(services, id, syncKey(id));
+  await queueSync(services, services.db, id);
+  await audit(services, services.db, actor, {
+    action: "datasource.copy.start-over",
     entityType: "datasource",
     entityId: id,
   });

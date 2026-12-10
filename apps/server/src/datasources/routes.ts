@@ -10,6 +10,7 @@ import {
   listDatasources,
   listEngines,
   requestSync,
+  startOver,
   stopSync,
   testSaved,
   testSettings,
@@ -53,6 +54,10 @@ export function registerDatasourceRoutes(router: Router, services: Services): vo
   );
   router.route(datasourceRoutes.stopSync, async ({ actor, params }) => {
     await stopSync(services, actor, params.id);
+    return { ok: true as const };
+  });
+  router.route(datasourceRoutes.startCopyOver, async ({ actor, params }) => {
+    await startOver(services, actor, params.id);
     return { ok: true as const };
   });
 
