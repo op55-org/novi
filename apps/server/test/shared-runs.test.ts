@@ -2,7 +2,7 @@ import { type ResultSet, resultRows } from "@novi/core";
 import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 import { rowsOf } from "../src/db/database.ts";
-import { executionWaiters } from "../src/db/schema.ts";
+import { executionWaiters, sharedExecutions } from "../src/db/schema.ts";
 import { STOP_DRAIN_MS } from "../src/pipeline/pipeline.ts";
 import {
   type Cluster,
@@ -94,9 +94,29 @@ for (const { kind, title } of ON) {
               peaks[index] = Math.max(peaks[index] ?? 0, server.novi.services.pipeline.memory.held);
             });
           }, 5);
-          const runs = Array.from({ length: 200 }, (_, index) =>
-            run(on, serverOf(index, 3), "analyst", on.native(`select ${index % 30} as n`)),
+          /** Statements claimed and not yet finished, on every server. */
+          const claimed = async () => {
+            const rows = rowsOf(
+              await on.db.execute(
+                sql`select count(*)::int as n from ${sharedExecutions} where finished_at is null`,
+              ),
+            );
+            return Number(rows[0]?.n);
+          };
+          // Whichever server claims a statement first runs it, and a busy machine would decide
+          // which: one that claimed them all could run no more than its memory holds (four at
+          // once), below the limit. So each statement's first run is sent to a server chosen
+          // here, ten to each, and the other runs once all thirty are claimed.
+          const firsts = Array.from({ length: 30 }, (_, index) =>
+            run(on, index % 3, "analyst", on.native(`select ${index} as n`)),
           );
+          await waitFor(async () => (await claimed()) === 30, 240_000);
+          const runs = [
+            ...firsts,
+            ...Array.from({ length: 170 }, (_, at) =>
+              run(on, serverOf(30 + at, 3), "analyst", on.native(`select ${at % 30} as n`)),
+            ),
+          ];
           const waiting = () =>
             on.servers.reduce(
               (sum, server) => sum + server.novi.services.pipeline.executions.waiters,
@@ -127,9 +147,8 @@ for (const { kind, title } of ON) {
           }
           const budget = on.servers[0]?.novi.services.pipeline.limits.heldResultBytes ?? 0;
           for (const peak of peaks) expect(peak).toBeLessThanOrEqual(budget);
-          // Several servers ran statements, and the runs of each shared the others' executions.
-          expect(executedBy.filter((count) => count > 0).length).toBeGreaterThan(1);
-          expect(executedBy.reduce((sum, count) => sum + count, 0)).toBe(30);
+          // Each server ran the statements it claimed, and the runs of each shared the others'.
+          expect(executedBy).toEqual([10, 10, 10]);
           console.info(
             `200 runs, 30 statements, servers ${signals === "bus" ? "signalled" : "polling"}: the source received ${on.source.received.length}, at most ${on.source.peak} at once (limit ${LIMIT}); servers executed ${executedBy.join(", ")}; result memory held at most ${peaks.join(", ")} bytes per server (budget ${budget}).`,
           );
