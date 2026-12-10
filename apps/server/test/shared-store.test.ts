@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { datasourceRoutes, runRoutes } from "@novi/core";
+import { runRoutes } from "@novi/core";
 import { type Dialect, postgres } from "@novi/sql";
 import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
@@ -10,7 +10,7 @@ import { memoryLogger } from "../src/platform/logger.ts";
 import { createSecretBox } from "../src/platform/secret-box.ts";
 import { type Cluster, startCluster } from "./support/cluster.ts";
 import { opening, run, sleep, waitFor } from "./support/cluster-runs.ts";
-import { TEST_KEY } from "./support/server.ts";
+import { changeSource, TEST_KEY } from "./support/server.ts";
 
 /**
  * The results kept in the application database for every server: what a
@@ -275,11 +275,7 @@ describe("the shared result store", () => {
     const admin = on.client(0, "admin");
     const query = on.native("select 'daily' as n");
     const patch = async (cacheTtlSeconds: number | null) => {
-      const response = await admin.call(datasourceRoutes.update, {
-        params: { id: on.datasourceId },
-        body: { cacheTtlSeconds },
-      });
-      expect(response.status).toBe(200);
+      await changeSource(admin, on.datasourceId, { cacheTtlSeconds });
     };
     expect((await run(on, 0, "analyst", query)).result?.cachedAt).toBeNull();
     expect((await run(on, 1, "analyst", query)).result?.cachedAt).not.toBeNull();

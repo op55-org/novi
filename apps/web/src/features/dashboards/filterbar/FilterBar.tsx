@@ -1,3 +1,4 @@
+import "./filterbar.css";
 import type { Parameter, ParameterValue, ParameterValues } from "@novi/core";
 import { hasValue, sameExpr } from "@novi/query";
 import {

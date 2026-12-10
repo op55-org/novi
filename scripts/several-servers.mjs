@@ -92,7 +92,7 @@ async function installation(url, name) {
   const key = randomBytes(32).toString("base64");
   const ports = [];
   const servers = [];
-  const state = { cookie: "", source: "", site: "" };
+  const state = { cookie: "", source: "", site: "", revision: 0 };
 
   const self = {
     servers,
@@ -191,9 +191,23 @@ async function installation(url, name) {
         );
       }
       state.source = body.id;
+      state.revision = body.revision;
     },
-    patchSource(index, changes) {
-      return self.request(index, "PATCH", `/api/v1/datasources/${state.source}`, changes);
+    /**
+     * Changes the data source's properties, based on the revision of them
+     * last seen (a change based on an older one is refused); answers the
+     * status.
+     */
+    async patchSource(index, changes) {
+      const response = await self.request(index, "PATCH", `/api/v1/datasources/${state.source}`, {
+        ...changes,
+        revision: state.revision,
+      });
+      const body = await response.json().catch(() => null);
+      if (response.status === 200 && typeof body?.revision === "number") {
+        state.revision = body.revision;
+      }
+      return response.status;
     },
     /**
      * A statement of `seconds` answering how many probe statements were
@@ -421,11 +435,9 @@ const CHECKS = {
       const changes = [];
       const changer = (async () => {
         for (let turn = 0; Date.now() < until; turn++) {
-          const response = await on.patchSource(turn % 2, {
-            cacheTtlSeconds: turn % 2 === 0 ? 300 : 600,
-          });
-          changes.push(response.status);
-          await response.text();
+          changes.push(
+            await on.patchSource(turn % 2, { cacheTtlSeconds: turn % 2 === 0 ? 300 : 600 }),
+          );
           await sleep(50);
         }
       })();

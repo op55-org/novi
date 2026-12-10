@@ -49,6 +49,7 @@ export function postgresDriver(): Driver {
       binds: true,
       limits: { time: true, rows: false, bytes: false, read: false },
       billsByRead: false,
+      resumesListing: true,
     },
     async connect(config, context) {
       return new PostgresConnection(
@@ -117,21 +118,53 @@ class PostgresConnection implements Connection {
     });
   }
 
+  /**
+   * Pages of the catalog by keyset: the schemas in order, then each one's
+   * relations by name through the catalog's own index on (name, schema),
+   * so a page costs what it holds, not what the catalog does, and a listing
+   * begins after `options.after` at the same cost. Names compare as the
+   * catalog's `name` type does (byte order), the order they are listed in.
+   */
   async *introspect(options: IntrospectOptions = {}): AsyncIterable<IntrospectedTable[]> {
     const schemas =
       options.schemas === undefined || options.schemas.length === 0 ? null : [...options.schemas];
-    let after: [string, string] = ["", ""];
-    while (true) {
-      if (options.signal?.aborted)
+    const cancelled = () => {
+      if (options.signal?.aborted) {
         throw new NoviError("query-cancelled", "Reading the tables was cancelled.");
-      const page = await this.#wire.session(INTROSPECT_TIMEOUT_MS, (client) =>
-        readCatalogPage(client, schemas, after),
-      );
-      if (page.length === 0) return;
-      yield page;
-      const last = page[page.length - 1];
-      if (page.length < PAGE_SIZE || last === undefined) return;
-      after = [last.schema ?? "", last.name];
+      }
+    };
+    const start = options.after ?? null;
+    cancelled();
+    const namespaces = await this.#wire.session(INTROSPECT_TIMEOUT_MS, async (client) =>
+      (
+        await client.query<{ oid: string; name: string }>(NAMESPACES, [
+          schemas,
+          start?.schema ?? "",
+        ])
+      ).rows.map((row) => ({ oid: String(row.oid), name: String(row.name) })),
+    );
+    let index = 0;
+    let after = start !== null && namespaces[0]?.name === start.schema ? start.name : "";
+    while (index < namespaces.length) {
+      cancelled();
+      const page = await this.#wire.session(INTROSPECT_TIMEOUT_MS, async (client) => {
+        const relations: Record<string, unknown>[] = [];
+        // A page may take the end of one schema and the start of the next.
+        while (relations.length < PAGE_SIZE && index < namespaces.length) {
+          const namespace = namespaces[index] as { oid: string; name: string };
+          const wanted = PAGE_SIZE - relations.length;
+          const rows = (await client.query(RELATIONS, [namespace.oid, after, wanted])).rows;
+          relations.push(...rows);
+          if (rows.length < wanted) {
+            index++;
+            after = "";
+          } else {
+            after = String((rows[rows.length - 1] as Record<string, unknown>).name);
+          }
+        }
+        return describeRelations(client, relations);
+      });
+      if (page.length > 0) yield page;
     }
   }
 
@@ -144,6 +177,22 @@ class PostgresConnection implements Connection {
   }
 }
 
+/** The schemas people's tables may live in, in order, from `$2` on. */
+const NAMESPACES = `
+SELECT n.oid::int8 AS oid, n.nspname AS name
+FROM pg_catalog.pg_namespace n
+WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+  AND n.nspname NOT LIKE 'pg\\_toast%'
+  AND n.nspname NOT LIKE 'pg\\_temp\\_%'
+  AND has_schema_privilege(n.oid, 'USAGE')
+  AND ($1::text[] IS NULL OR n.nspname = ANY($1::text[]))
+  AND n.nspname >= $2::name
+ORDER BY n.nspname`;
+
+/**
+ * At most `$3` relations of one schema (`$1`) after the name `$2`, in order
+ * of name: `pg_class_relname_nsp_index` reads them in that order from `$2`.
+ */
 const RELATIONS = `
 SELECT c.oid::int8 AS oid, n.nspname AS schema, c.relname AS name, c.relkind AS kind,
        obj_description(c.oid, 'pg_class') AS description,
@@ -155,17 +204,13 @@ SELECT c.oid::int8 AS oid, n.nspname AS schema, c.relname AS name, c.relkind AS 
          WHERE pt.partrelid = c.oid) AS partition_key
 FROM pg_catalog.pg_class c
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
+WHERE c.relnamespace = $1::oid
+  AND c.relname > $2::name
+  AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
   AND NOT c.relispartition
-  AND n.nspname NOT IN ('pg_catalog', 'information_schema')
-  AND n.nspname NOT LIKE 'pg\\_toast%'
-  AND n.nspname NOT LIKE 'pg\\_temp\\_%'
-  AND has_schema_privilege(n.oid, 'USAGE')
   AND has_any_column_privilege(c.oid, 'SELECT')
-  AND ($1::text[] IS NULL OR n.nspname = ANY($1::text[]))
-  AND (n.nspname, c.relname) > ($2::text, $3::text)
-ORDER BY n.nspname, c.relname
-LIMIT ${PAGE_SIZE}`;
+ORDER BY c.relname
+LIMIT $3`;
 
 const COLUMNS = `
 SELECT a.attrelid::int8 AS rel, a.attname AS name, format_type(a.atttypid, a.atttypmod) AS type,
@@ -203,14 +248,12 @@ const KINDS: Record<string, IntrospectedTable["kind"]> = {
   f: "external",
 };
 
-/** One page of tables after `after` (schema, name), with their columns and keys. */
-async function readCatalogPage(
+/** The tables of one page's relations (rows of `RELATIONS`), with their columns and keys. */
+async function describeRelations(
   client: pg.PoolClient,
-  schemas: string[] | null,
-  after: [string, string],
+  relations: Record<string, unknown>[],
 ): Promise<IntrospectedTable[]> {
   type Row = Record<string, unknown>;
-  const relations = (await client.query<Row>(RELATIONS, [schemas, after[0], after[1]])).rows;
   if (relations.length === 0) return [];
   const oids = relations.map((row) => String(row.oid));
   const [columns, primaryKeys, foreignKeys] = await Promise.all([

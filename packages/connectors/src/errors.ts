@@ -36,19 +36,41 @@ export function errorField(error: unknown, key: string): string | number | undef
 }
 
 /**
+ * Where in its statement an engine says it failed: `at` counts from 1, in
+ * characters (Unicode code points) or in bytes of the statement's UTF-8, as
+ * the engine counts.
+ */
+export interface DatabasePosition {
+  at: number;
+  unit: "character" | "byte";
+}
+
+/**
  * A statement the data source refused or failed. The message says what to do;
  * the engine's own text goes in `details.databaseMessage`, which the server
  * shows only to people who may write native queries on the source. It may
- * hold values from the query, so it must not be logged.
+ * hold values from the query, so it must not be logged. Where the engine
+ * names a place in the statement, it goes in `details.databasePosition`
+ * and `details.databasePositionUnit`, which the server turns into a place in
+ * a SQL question's text for the same people.
  */
 export function queryFailed(
   databaseMessage: string,
-  options: { code?: string | number | undefined; secrets?: readonly (string | undefined)[] } = {},
+  options: {
+    code?: string | number | undefined;
+    secrets?: readonly (string | undefined)[];
+    position?: DatabasePosition | undefined;
+  } = {},
 ): NoviError {
   const details: Record<string, Json> = {
     databaseMessage: redact(databaseMessage, options.secrets ?? []),
   };
   if (options.code !== undefined) details.databaseCode = String(options.code);
+  const position = options.position;
+  if (position && Number.isSafeInteger(position.at) && position.at >= 1) {
+    details.databasePosition = position.at;
+    details.databasePositionUnit = position.unit;
+  }
   return new NoviError(
     "query-failed",
     "The data source could not run this query. Check the query, or ask someone who can see the database's own error.",

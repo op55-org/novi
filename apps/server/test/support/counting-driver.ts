@@ -75,6 +75,7 @@ export function createCountingDriver(state: CountingState, id = "counting"): Dri
       binds: true,
       limits: { time: false, rows: false, bytes: false, read: false },
       billsByRead: false,
+      resumesListing: false,
     },
     async connect(): Promise<Connection> {
       return {

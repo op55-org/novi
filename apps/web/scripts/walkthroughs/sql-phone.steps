@@ -1,0 +1,28 @@
+# The SQL question sql.steps saved, written on a phone: the editor above
+# its variables, the tables behind a button, and a run. Run it after
+# sql.steps:
+#
+#   node scripts/screenshot.mjs --base <url> --viewport-only --strict \
+#     --sizes phone --script scripts/walkthroughs/sql-phone.steps
+
+/
+  eval=(async () => { const found = await (await fetch("/api/v1/search?q=Orders%20by%20status%20in%20SQL&type=question&limit=50")).json(); location.assign(`/question/${found.items[0].id}`); })()
+  expect=css=.cm-content
+  expect=css=.viz-chart
+  wait=600
+  shot=01-question
+  click=role=button[name="Tables" s]
+  expect=role=dialog[name="Tables"]
+  click=role=dialog[name="Tables"] >> role=button[name="Fields of orders"]
+  expect=role=dialog[name="Tables"] >> role=button[name=/^channel/]
+  wait=300
+  shot=02-tables
+  press=Escape
+  expect-none=role=dialog[name="Tables"]
+  click=css=.cm-content
+  press=ControlOrMeta+End
+  type= LIMIT 3
+  click=role=button[name="Run" s]
+  expect=text=3 rows
+  wait=600
+  shot=03-ran

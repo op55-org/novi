@@ -20,6 +20,7 @@ import { inIds, inTexts } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { cursorSeal, judgedPart, type KeyPart, likeLiteral, readKeyed } from "../db/pages.ts";
 import { dataSources, fields, tables } from "../db/schema.ts";
+import { transaction } from "../db/transactions.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import { humanize, inferSemanticType } from "./naming.ts";
@@ -337,6 +338,25 @@ function shownTo(table: TableMetadata, visible: ReadonlySet<string>): TableMetad
   };
 }
 
+/**
+ * Holds a data source's row for the transaction, and says whether it is
+ * there. Every change to a source's tables and fields takes it first and
+ * reads what it changes after (the order is the source, then its tables,
+ * then their fields), so a sync's page and an administrator's edits of the
+ * same source wait for each other and none is written over: the rows of
+ * tables and fields need no locks of their own. `FOR NO KEY UPDATE`, the
+ * weakest that keeps two writers apart: a run recording an execution on
+ * the source (an insert that refers to its row) does not wait for it.
+ */
+export async function holdSource(executor: Executor, datasourceId: string): Promise<boolean> {
+  const held = await executor
+    .select({ id: dataSources.id })
+    .from(dataSources)
+    .where(eq(dataSources.id, datasourceId))
+    .for("no key update");
+  return held.length > 0;
+}
+
 /** Raises a source's metadata generation: what its tables and fields are has changed. */
 export async function advanceMetadataGeneration(
   executor: Executor,
@@ -395,9 +415,16 @@ export async function updateTable(
 ): Promise<TableMetadata> {
   const { reset = [], ...changes } = input;
   const changed = Object.keys(changes);
-  // Read under the row's lock, so neither a sync nor another edit committed meanwhile is undone.
-  const row = await services.db.transaction(async (tx) => {
-    const [current] = await tx.select().from(tables).where(eq(tables.id, id)).for("update");
+  // Read under the source's lock, so neither a sync nor another edit committed meanwhile is undone.
+  const row = await transaction(services.db, async (tx) => {
+    const [owner] = await tx
+      .select({ datasourceId: tables.datasourceId })
+      .from(tables)
+      .where(eq(tables.id, id));
+    if (!owner || !(await holdSource(tx, owner.datasourceId))) {
+      throw new NoviError("not-found", "There is no such table.");
+    }
+    const [current] = await tx.select().from(tables).where(eq(tables.id, id));
     if (!current) throw new NoviError("not-found", "There is no such table.");
     const edited = nextEdits(current.edited, changed, reset);
     const [updated] = await tx
@@ -506,9 +533,17 @@ export async function updateField(
   const { reset = [], ...changes } = input;
   const { foreignKey, ...rest } = changes;
   const changed = Object.keys(changes);
-  // Read under the row's lock, so neither a sync nor another edit committed meanwhile is undone.
-  const row = await services.db.transaction(async (tx) => {
-    const [current] = await tx.select().from(fields).where(eq(fields.id, id)).for("update");
+  // Read under the source's lock, so neither a sync nor another edit committed meanwhile is undone.
+  const row = await transaction(services.db, async (tx) => {
+    const [owner] = await tx
+      .select({ datasourceId: tables.datasourceId })
+      .from(fields)
+      .innerJoin(tables, eq(tables.id, fields.tableId))
+      .where(eq(fields.id, id));
+    if (!owner || !(await holdSource(tx, owner.datasourceId))) {
+      throw new NoviError("not-found", "There is no such field.");
+    }
+    const [current] = await tx.select().from(fields).where(eq(fields.id, id));
     if (!current) throw new NoviError("not-found", "There is no such field.");
     const edited = nextEdits(current.edited, changed, reset);
     const [updated] = await tx
@@ -527,11 +562,7 @@ export async function updateField(
       })
       .where(eq(fields.id, id))
       .returning();
-    const [owner] = await tx
-      .select({ datasourceId: tables.datasourceId })
-      .from(tables)
-      .where(eq(tables.id, current.tableId));
-    if (owner) await advanceMetadataGeneration(tx, owner.datasourceId);
+    await advanceMetadataGeneration(tx, owner.datasourceId);
     await audit(services, tx, actor, {
       action: "field.update",
       entityType: "field",

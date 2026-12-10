@@ -19,6 +19,7 @@ import {
 import { and, eq, inArray } from "drizzle-orm";
 import type { Executor } from "../db/database.ts";
 import { dataSources, jobs, syncedCopies } from "../db/schema.ts";
+import { transaction } from "../db/transactions.ts";
 import type { Services } from "../services.ts";
 import { copyFolder, datasourceSecret } from "./connections.ts";
 import { advanceMetadataGeneration } from "./metadata.ts";
@@ -370,7 +371,7 @@ export async function syncCopy(
   await writeFile(join(folder, `${file}.json`), JSON.stringify(declaration));
   await rm(join(folder, `${held.file}.tmp`), { recursive: true, force: true });
   const bytes = (await stat(join(folder, file))).size;
-  const published = await services.db.transaction(async (tx) => {
+  const published = await transaction(services.db, async (tx) => {
     const [current] = await tx
       .select()
       .from(syncedCopies)

@@ -284,6 +284,7 @@ export function redshiftDriver(): Driver {
       // Provisioned clusters bill by the hour and serverless by compute
       // time; only Spectrum bills by data read.
       billsByRead: false,
+      resumesListing: true,
     },
     async connect(config, context) {
       const settings = readRedshiftSettings(config);
@@ -352,6 +353,7 @@ class RedshiftConnection implements Connection {
       (work) => this.#wire.session(INTROSPECT_TIMEOUT_MS, work),
       schemas,
       options.signal,
+      options.after,
     );
   }
 

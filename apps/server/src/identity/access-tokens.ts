@@ -14,6 +14,7 @@ import {
 import { and, eq, gt, isNull, lt, or, sql } from "drizzle-orm";
 import type { Executor } from "../db/database.ts";
 import { accessTokens, users } from "../db/schema.ts";
+import { transaction } from "../db/transactions.ts";
 import { hashToken } from "../platform/tokens.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
@@ -129,7 +130,7 @@ export async function createAccessToken(
   }
   const now = services.clock.now();
   const secret = newPersonalToken();
-  const row = await services.db.transaction(async (tx) => {
+  const row = await transaction(services.db, async (tx) => {
     // One person's tokens are counted under a lock on their row, so tokens made at once cannot pass the limit.
     await tx
       .select({ id: users.id })
@@ -206,7 +207,7 @@ export async function revokeAccessToken(
   ownerId: string | null,
 ): Promise<TokenRow> {
   const now = services.clock.now();
-  return services.db.transaction(async (tx) => {
+  return transaction(services.db, async (tx) => {
     const [row] = await tx
       .select()
       .from(accessTokens)

@@ -147,7 +147,7 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
       server?.logs.lines.some(
         (line) =>
           line.msg ===
-          "A connection to the application database was ended while in use; what used it fails.",
+          "A connection to the application database was lost. What ran on it failed; another is opened when one is needed.",
       ),
     ).toBe(true);
   });
@@ -206,9 +206,12 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
     try {
       await reached.promise;
       // An administrator changes the source's cache lifetime meanwhile, and waits for the write.
+      const { revision } = await on
+        .client(0, "admin")
+        .ok(datasourceRoutes.get, { params: { id: on.datasourceId } });
       const changing = on.client(0, "admin").call(datasourceRoutes.update, {
         params: { id: on.datasourceId },
-        body: { cacheTtlSeconds: 300 },
+        body: { cacheTtlSeconds: 300, revision },
       });
       await waitFor(async () => {
         const waiting = rowsOf(

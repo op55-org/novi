@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { agentScopeSchema, agentSettingsSchema } from "../agents.ts";
 import { idSchema } from "../ids.ts";
-import { parameterSchema, structuredQuerySchema } from "../query.ts";
+import { parameterSchema, querySchema } from "../query.ts";
 import { defineRoute } from "../route.ts";
 import {
   entityNameSchema,
@@ -150,7 +150,7 @@ export const draftSchema = z.discriminatedUnion("kind", [
     id: idSchema,
     name: z.string(),
     description: z.string().nullable(),
-    query: structuredQuerySchema,
+    query: querySchema,
     visualization: visualizationSchema,
     replaces: replacesSchema.nullable(),
     collectionId: idSchema.nullable(),

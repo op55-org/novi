@@ -4,6 +4,7 @@ import { type AccessChecker, accessFor, contentAllows } from "../access/checker.
 import { inIds } from "../db/arrays.ts";
 import { cursorSeal, judgedPart, type KeyPart, readKeyed } from "../db/pages.ts";
 import { accessTokens, collections, dataSources, users } from "../db/schema.ts";
+import { transaction } from "../db/transactions.ts";
 import type { Router } from "../http/router.ts";
 import {
   createAccessToken,
@@ -125,7 +126,7 @@ export function registerAgents(router: Router, services: Services): void {
   router.route(agentAdminRoutes.settings, async () => readAgentSettingsAt(services.db));
 
   router.route(agentAdminRoutes.updateSettings, async ({ subject, actor, body }) => {
-    await services.db.transaction(async (tx) => {
+    await transaction(services.db, async (tx) => {
       await writeAgentSettings(tx, body, { userId: subject.userId, at: services.clock.now() });
       await audit(services, tx, actor, {
         action: "agents.settings",

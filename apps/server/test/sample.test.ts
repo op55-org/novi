@@ -84,6 +84,17 @@ describe("the sample data source", () => {
       expect(sample.functions).toContain("count");
       expect(sample.functions).not.toContain("median");
       expect(sample.functions).not.toContain("approx-distinct");
+      // Its one language, SQL, with how it writes strings, names, and comments, from its dialect:
+      // the editor reads tags with it.
+      expect(sample.languages).toEqual([
+        {
+          id: "sql",
+          displayName: "SQL",
+          syntax: builtinEngines().find((engine) => engine.driver.id === sample.engine)?.dialect
+            ?.syntax,
+          sql: true,
+        },
+      ]);
 
       // The sync it queued reads the real file through the real driver.
       await server.novi.services.jobs.runDue();

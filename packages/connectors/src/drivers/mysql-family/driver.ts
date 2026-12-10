@@ -336,6 +336,7 @@ export function mysqlFamilyDriver(server: MysqlFamilyServer): Driver {
       binds: true,
       limits: { time: true, rows: false, bytes: false, read: false },
       billsByRead: false,
+      resumesListing: true,
     },
     async connect(config, context) {
       return new MysqlFamilyConnection(server, readServerSettings(config, FORM_OPTIONS), context);
@@ -659,6 +660,8 @@ class MysqlFamilyConnection implements Connection {
       },
       options.schemas,
       signal,
+      undefined,
+      options.after,
     );
   }
 

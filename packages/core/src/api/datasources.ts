@@ -2,7 +2,7 @@ import { z } from "zod";
 import { dataLevelSchema } from "../access.ts";
 import { formSpecSchema, formValueSchema } from "../form.ts";
 import { idSchema } from "../ids.ts";
-import { JOIN_STRATEGIES } from "../query.ts";
+import { JOIN_STRATEGIES, languageIdSchema, nativeSyntaxSchema } from "../query.ts";
 import { defineRoute } from "../route.ts";
 import { timeZoneSchema } from "../types.ts";
 import {
@@ -51,8 +51,32 @@ export const engineCapabilitiesSchema = z.strictObject({
   }),
   /** Whether the engine bills by the data a statement reads (profiling is then off by default). */
   billsByRead: z.boolean(),
+  /** Whether a sync that stopped can go on from where it stopped, rather than list from the start. */
+  resumesListing: z.boolean(),
 });
 export type EngineCapabilities = z.infer<typeof engineCapabilitiesSchema>;
+
+/**
+ * A language people may write an engine's questions in by hand: its id
+ * (`NativeQuery.language`) and the name people see.
+ */
+export const engineLanguageSchema = z.strictObject({
+  id: languageIdSchema,
+  displayName: z.string().min(1).max(64),
+});
+export type EngineLanguage = z.infer<typeof engineLanguageSchema>;
+
+/**
+ * A language a data source's questions may be written in, as the editor
+ * needs it: how its text is written, so tags are found where the server
+ * finds them, and whether it is the engine's SQL, whose questions alone
+ * take field filters and may be built on.
+ */
+export const sourceLanguageSchema = engineLanguageSchema.extend({
+  syntax: nativeSyntaxSchema,
+  sql: z.boolean(),
+});
+export type SourceLanguage = z.infer<typeof sourceLanguageSchema>;
 
 export const engineSchema = z.strictObject({
   id: z.string(),
@@ -76,9 +100,19 @@ export type Engine = z.infer<typeof engineSchema>;
 /**
  * Where a source's sync stands: waiting, running, finished (`ok`), stopped
  * before reading every table (`incomplete`: it continues on the next pass,
- * and what it has not read yet is kept as it was), or `failed`.
+ * and what it has not read yet is kept as it was), ended before reading
+ * every table (`unfinished`: a pass made no progress, or it went on too
+ * long; what it read is kept, and the next sync reads every table from the
+ * start), or `failed` (it could read nothing).
  */
-export const SYNC_STATUSES = ["pending", "running", "ok", "incomplete", "failed"] as const;
+export const SYNC_STATUSES = [
+  "pending",
+  "running",
+  "ok",
+  "incomplete",
+  "unfinished",
+  "failed",
+] as const;
 
 /**
  * What an unfinished sync has read so far. Tables are read schema by
@@ -111,10 +145,14 @@ export const syncStateSchema = z.strictObject({
   lastSyncedAt: instantSchema.nullable(),
   /**
    * What went wrong the last time, or why an incomplete sync stopped,
-   * written for an administrator.
+   * written for an administrator; null for anyone else (a driver's words
+   * say where the source is).
    */
   lastError: z.string().nullable(),
-  /** While a sync has not read every table: what it has read. Null otherwise. */
+  /**
+   * While a sync has not read every table: what it has read. Null otherwise,
+   * and for anyone but an administrator (it names tables).
+   */
   progress: syncProgressSchema.nullable(),
 });
 export type SyncState = z.infer<typeof syncStateSchema>;
@@ -208,6 +246,12 @@ export const datasourceSummarySchema = z.strictObject({
    */
   functions: z.array(z.string()).optional(),
   /**
+   * The languages its questions may be written in by hand, the first the
+   * one a question without a language is in. Absent when its engine is not
+   * available on this server.
+   */
+  languages: z.array(sourceLanguageSchema).max(16).optional(),
+  /**
    * Which rows of a join its engine can keep (`left`, `inner`, `right`,
    * `full`): the builder offers only these. Absent when its engine is not
    * available on this server or does not take SQL.
@@ -231,6 +275,13 @@ export const datasourceDetailSchema = datasourceSummarySchema.extend({
    * revision it was based on.
    */
   settingsVersion: z.number().int().min(1),
+  /**
+   * The revision of its other properties (name, description, sync
+   * interval, sampling, schemas, statement limit, result lifetime), raised
+   * by each change to them. A change to one sends back the revision it was
+   * based on.
+   */
+  revision: z.number().int().min(1),
   /** Whether each secret setting of the engine's form has a value. */
   secrets: z.record(z.string(), z.strictObject({ set: z.boolean() })),
   /** The zone dates and times without one are read in; null for UTC. */
@@ -356,6 +407,12 @@ export const datasourceRoutes = {
        * based on an older revision is refused with `conflict`.
        */
       settingsVersion: z.number().int().min(1).optional(),
+      /**
+       * The revision of its other properties (`revision`) the change is
+       * based on: needed with any of them, and a change based on an older
+       * revision is refused with `conflict`.
+       */
+      revision: z.number().int().min(1).optional(),
       syncIntervalMinutes: syncIntervalSchema.optional(),
       /** Whether its tables are sampled for field profiles after each sync. */
       profiling: z.boolean().optional(),
@@ -371,7 +428,7 @@ export const datasourceRoutes = {
     }),
     response: datasourceDetailSchema,
     summary:
-      "Changes the fields it is given. Changing the connection needs the revision it was based on, and reopens its pool.",
+      "Changes the fields it is given. Each change names the revision it was based on: the connection's (`settingsVersion`), the other properties' (`revision`), or both. Changing the connection reopens its pool.",
   }),
   delete: defineRoute({
     method: "DELETE",
