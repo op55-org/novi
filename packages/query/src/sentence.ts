@@ -5,10 +5,10 @@ import {
   bucketUnit,
   exprText,
   formatNumber,
-  formatTimeText,
   humanize,
   literalText,
   PLACEHOLDER,
+  timeRangeText,
 } from "./display.ts";
 import type { Clause, PartRef } from "./edits.ts";
 import { relativeText, UNIT_WORDS } from "./functions/time.ts";
@@ -64,17 +64,28 @@ export interface SentencePart {
   severity?: "error" | "warning" | undefined;
 }
 
+/** How a sentence is written, beside how its query is resolved. */
+export interface SentenceOptions {
+  /**
+   * The report's time zone, where its days start: a range of times that
+   * starts and ends days there is said in days, months, or years
+   * (`timeRangeText`). UTC when absent.
+   */
+  timeZone?: string | undefined;
+}
+
 /** The question as an ordered list of parts. */
 export function sentence(
   query: StructuredQuery,
   metadata: MetadataProvider,
-  options?: ResolveOptions,
+  options?: ResolveOptions & SentenceOptions,
 ): SentencePart[] {
-  return sentenceOf(resolve(query, metadata, options));
+  return sentenceOf(resolve(query, metadata, options), options);
 }
 
 /** `sentence` for a query already resolved. */
-export function sentenceOf(resolved: ResolvedQuery): SentencePart[] {
+export function sentenceOf(resolved: ResolvedQuery, options: SentenceOptions = {}): SentencePart[] {
+  const timeZone = options.timeZone ?? "UTC";
   const parts: SentencePart[] = [];
   const words = (text: string) => parts.push({ kind: "text", text, diagnostics: [] });
   const phrase = (
@@ -177,7 +188,13 @@ export function sentenceOf(resolved: ResolvedQuery): SentencePart[] {
       list(
         parts,
         stage.filters.map((filter, f) =>
-          phrase("filter", filterText(filter), at("filters", f), index, ref("filters", f)),
+          phrase(
+            "filter",
+            filterText(filter, timeZone),
+            at("filters", f),
+            index,
+            ref("filters", f),
+          ),
         ),
         "and",
       );
@@ -311,10 +328,6 @@ function orList(values: string[]): string {
 }
 
 /**
- * A filter in words: "Status is Paid", "Created at is in the last 12
- * months". A missing column or value is written `…`.
- */
-/**
  * "is in the previous 7 days"; a single day reads as the day it is: "is
  * today", "is yesterday", "is tomorrow".
  */
@@ -328,7 +341,13 @@ function relativeClause(options: Record<string, Json>): string {
   return `is in ${relativeText(options)}`;
 }
 
-export function filterText(expr: ResolvedExpr): string {
+/**
+ * A filter in words: "Status is Paid", "Created at is in the last 12
+ * months", "Created at is in January 2026" (a range of whole days, months,
+ * or years in `timeZone`, the report's). A missing column or value is
+ * written `…`.
+ */
+export function filterText(expr: ResolvedExpr, timeZone = "UTC"): string {
   if (expr.kind !== "call") return exprText(expr, { quote: false });
   const fn = expr.fn;
   const [subject, ...rest] = expr.args;
@@ -337,12 +356,12 @@ export function filterText(expr: ResolvedExpr): string {
     return expr.args
       .map((arg) =>
         arg.kind === "call" && (arg.fn.name === "and" || arg.fn.name === "or")
-          ? `(${filterText(arg)})`
-          : filterText(arg),
+          ? `(${filterText(arg, timeZone)})`
+          : filterText(arg, timeZone),
       )
       .join(` ${fn.name} `);
   }
-  if (fn.name === "not") return `not (${subject ? filterText(subject) : PLACEHOLDER})`;
+  if (fn.name === "not") return `not (${subject ? filterText(subject, timeZone) : PLACEHOLDER})`;
   const operator = fn.operator;
   if (!operator) return exprText(expr, { quote: false });
   const column = subject ? exprText(subject) : PLACEHOLDER;
@@ -358,7 +377,7 @@ export function filterText(expr: ResolvedExpr): string {
     case "time-relative":
       return `${column} ${relativeClause(expr.options)}`;
     case "time-range":
-      return `${column} ${rangeText(rest[0], rest[1])}`;
+      return `${column} ${rangeText(rest[0], rest[1], timeZone)}`;
     case "in":
     case "not-in": {
       const values = rest.map((value) => valueText(value, unit));
@@ -378,15 +397,12 @@ export function filterText(expr: ResolvedExpr): string {
   return `${column} ${label} ${valueText(rest[0], unit)}${caseNote}`;
 }
 
-function rangeText(from: ResolvedExpr | undefined, to: ResolvedExpr | undefined): string {
+function rangeText(
+  from: ResolvedExpr | undefined,
+  to: ResolvedExpr | undefined,
+  timeZone: string,
+): string {
   const text = (end: ResolvedExpr | undefined) =>
-    end?.kind === "literal" && typeof end.value === "string"
-      ? formatTimeText(end.value)
-      : undefined;
-  const start = text(from);
-  const end = text(to);
-  if (start && end) return `is from ${start} up to ${end}`;
-  if (start) return `is on or after ${start}`;
-  if (end) return `is before ${end}`;
-  return "is any time";
+    end?.kind === "literal" && typeof end.value === "string" ? end.value : undefined;
+  return timeRangeText(text(from), text(to), timeZone);
 }

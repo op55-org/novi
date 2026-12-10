@@ -1,5 +1,5 @@
-import type { Json, TimeUnit } from "@novi/core";
-import { parseTime } from "@novi/core";
+import type { Json, TimeUnit, ZonedParts } from "@novi/core";
+import { parseTime, startOf, zonedParts } from "@novi/core";
 import { arity } from "./functions/registry.ts";
 import type { ResolvedCall, ResolvedExpr, ScopeColumn } from "./resolved.ts";
 
@@ -86,6 +86,71 @@ export function formatTimeText(text: string, unit?: TimeUnit): string {
     default:
       return dateTimeFormat.format(date);
   }
+}
+
+/** A day on a clock, in words: "March 5, 2026". */
+const dayWords = (parts: ZonedParts) =>
+  dayFormat.format(new Date(Date.UTC(parts.year, parts.month - 1, parts.day)));
+/** A month on a clock, in words: "March 2026". */
+const monthWords = (parts: ZonedParts) =>
+  monthFormat.format(new Date(Date.UTC(parts.year, parts.month - 1, 1)));
+
+/**
+ * A range of times from `from` (included) up to `to` (not included), as a
+ * filter says it; either end may be missing. Where its ends start days on
+ * `timeZone`'s clock (the report's, where a day starts), it is said in
+ * those days, or the whole months or years they make: "is in January
+ * 2026", "is in 2026", "is on March 5, 2026", "is from March 5, 2026
+ * through March 11, 2026", "is on or after March 5, 2026". Otherwise its
+ * ends are written as they are (`formatTimeText`): "is from March 5, 2026
+ * at 09:30 up to March 5, 2026 at 17:00".
+ */
+export function timeRangeText(
+  from: string | undefined,
+  to: string | undefined,
+  timeZone = "UTC",
+): string {
+  const dayStart = (text: string | undefined) => {
+    if (text === undefined) return undefined;
+    const epoch = parseTime(text, timeZone);
+    return epoch !== null && startOf(epoch, "day", timeZone) === epoch ? epoch : undefined;
+  };
+  const start = dayStart(from);
+  const end = dayStart(to);
+  if (from !== undefined && to !== undefined && start !== undefined && end !== undefined) {
+    if (end <= start) return `is from ${formatTimeText(from)} up to ${formatTimeText(to)}`;
+    const first = zonedParts(start, timeZone);
+    const next = zonedParts(end, timeZone);
+    // The day of the last moment it holds.
+    const last = zonedParts(end - 1, timeZone);
+    const months = next.year * 12 + next.month - (first.year * 12 + first.month);
+    if (first.day === 1 && next.day === 1 && first.month === 1 && next.month === 1) {
+      return months === 12 ? `is in ${first.year}` : `is from ${first.year} through ${last.year}`;
+    }
+    if (first.day === 1 && next.day === 1) {
+      return months === 1
+        ? `is in ${monthWords(first)}`
+        : `is from ${monthWords(first)} through ${monthWords(last)}`;
+    }
+    const oneDay = first.year === last.year && first.month === last.month && first.day === last.day;
+    return oneDay
+      ? `is on ${dayWords(first)}`
+      : `is from ${dayWords(first)} through ${dayWords(last)}`;
+  }
+  if (from !== undefined && to !== undefined) {
+    return `is from ${formatTimeText(from)} up to ${formatTimeText(to)}`;
+  }
+  if (from !== undefined) {
+    return start !== undefined
+      ? `is on or after ${dayWords(zonedParts(start, timeZone))}`
+      : `is on or after ${formatTimeText(from)}`;
+  }
+  if (to !== undefined) {
+    return end !== undefined
+      ? `is before ${dayWords(zonedParts(end, timeZone))}`
+      : `is before ${formatTimeText(to)}`;
+  }
+  return "is any time";
 }
 
 export interface TextOptions {

@@ -454,9 +454,9 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   const parts = useMemo(
     () =>
       structured && metadata
-        ? sentence(structured, metadata.provider, { supports: metadata.supports })
+        ? sentence(structured, metadata.provider, { supports: metadata.supports, timeZone })
         : [],
-    [structured, metadata],
+    [structured, metadata, timeZone],
   );
   const suggestedName = present.proposed?.name ?? sentenceText(parts);
   const newName = native
