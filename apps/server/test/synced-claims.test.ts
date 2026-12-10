@@ -28,7 +28,7 @@ import { opening, run } from "./support/cluster-runs.ts";
  * copy is ever opened for writing.
  */
 
-/** Every path anything opened for writing: DuckDB's writers, renames' and copies' targets, writes. */
+/** Every path anything opened for writing: working copies' writers, renames' and copies' targets, writes. */
 const writes = vi.hoisted(() => ({ paths: [] as { how: string; path: string }[] }));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
@@ -47,17 +47,6 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       return actual.writeFile(...args);
     },
   };
-});
-vi.mock("@duckdb/node-api", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@duckdb/node-api")>();
-  const create = actual.DuckDBInstance.create.bind(actual.DuckDBInstance);
-  actual.DuckDBInstance.create = (async (path?: string, options?: Record<string, string>) => {
-    if (path && options?.access_mode !== "READ_ONLY") {
-      writes.paths.push({ how: "duckdb", path });
-    }
-    return create(path, options);
-  }) as typeof actual.DuckDBInstance.create;
-  return actual;
 });
 
 const ENTRIES: SyncedTable = {
@@ -124,6 +113,15 @@ interface World {
   syncDir: string;
   ask(server: number): Promise<{ n: unknown; total: unknown }>;
   row(): Promise<typeof syncedCopies.$inferSelect>;
+}
+
+/** Records every file a working copy's writer opens: the one way anything opens a copy to write. */
+function watchWriters(): void {
+  const open = WorkingCopy.open.bind(WorkingCopy);
+  vi.spyOn(WorkingCopy, "open").mockImplementation(async (options) => {
+    writes.paths.push({ how: "duckdb", path: options.file });
+    return open(options);
+  });
 }
 
 let world: World | null = null;
@@ -243,6 +241,7 @@ for (const database of CLUSTER_DATABASES) {
     it("publishes nothing from a server that stalled after its read while another took the sync over", async () => {
       const w = await ledgerWorld(database);
       writes.paths = [];
+      watchWriters();
       const first = await w.row();
       expect(first.generation).toBe(1);
       expect(await w.ask(0)).toEqual({ n: 6, total: 210 });
@@ -285,8 +284,11 @@ for (const database of CLUSTER_DATABASES) {
       expect(next.claim).toBeNull();
       expect(await w.ask(0)).toEqual({ n: 6, total: 21_000 });
       expect(await w.ask(1)).toEqual({ n: 6, total: 21_000 });
-      // The copy before never changed while it was published, and nothing wrote a published copy.
+      // The copy before never changed while it was published, and nothing wrote a published copy
+      // (of the writes seen: working copies opened, and the rename that made the new copy).
       expect(digest(published)).toBe(before);
+      expect(writes.paths.filter((write) => write.how === "duckdb").length).toBeGreaterThan(1);
+      expect(writes.paths.some((write) => basename(write.path) === next.file)).toBe(true);
       expect(await writesToPublished(w)).toEqual([]);
       const [source] = await w.on.db
         .select({ status: dataSources.syncStatus })
@@ -344,6 +346,8 @@ for (const database of CLUSTER_DATABASES) {
 
     it("publishes nothing from a sync whose job ended as it finished, and the next goes on", async () => {
       const w = await ledgerWorld(database);
+      writes.paths = [];
+      watchWriters();
       service.rows = service.rows.map((row) => ({ ...row, amount: Number(row.amount) * 2 }));
       const stalled = holdAfterFinish();
       const ended = new AbortController();

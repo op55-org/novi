@@ -183,6 +183,13 @@
       "when": 1796899872451,
       "tag": "0025_trashed_question_snapshots",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796904601575,
+      "tag": "0026_synced_claims",
+      "breakpoints": true
     }
   ]
 }
