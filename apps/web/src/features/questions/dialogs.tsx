@@ -33,25 +33,24 @@ import type { QuestionDraft } from "./draft.ts";
 import type { QuestionMetadata } from "./metadata.ts";
 
 /**
- * The columns a save stores with a built question, as `describe()` gives
- * them. A question written in SQL sends none: its columns are known only
- * from running it, and the server stores them then.
+ * The columns a draft returns, as `describe()` gives them for a built
+ * question: what a dashboard's draft of its own question is wired by until
+ * it is saved. A question written in SQL has none until it runs. A save
+ * sends none: the server stores the columns itself.
  */
-export function savedColumns(
+export function draftColumns(
   draft: QuestionDraft,
   metadata: QuestionMetadata | undefined,
-): { resultColumns?: QueryColumn[] } {
+): QueryColumn[] {
   return draft.query.type === "structured" && metadata
-    ? { resultColumns: describeQuery(draft.query, metadata.provider) }
-    : {};
+    ? describeQuery(draft.query, metadata.provider)
+    : [];
 }
 
 export interface SaveDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   draft: QuestionDraft;
-  /** What the query library knows of a built question's data; none for SQL. */
-  metadata: QuestionMetadata | undefined;
   /** The name it is offered under: the sentence. */
   suggestedName: string;
   /** Where it goes unless the person picks another collection. */
@@ -75,7 +74,6 @@ export function SaveDialog({
   open,
   onOpenChange,
   draft,
-  metadata,
   suggestedName,
   collectionId,
   title,
@@ -119,7 +117,6 @@ export function SaveDialog({
       collectionId: collection,
       query: sent.query,
       visualization: sent.visualization,
-      ...savedColumns(sent, metadata),
     };
     // Held until the page has taken the answer: the reads that follow it are part of
     // the save, so the dialog cannot be closed between the answer and the page acting on it.
@@ -273,16 +270,11 @@ export function useSaveChanges(
 ) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (input: {
-      draft: QuestionDraft;
-      metadata: QuestionMetadata | undefined;
-      revision: number;
-    }) => {
+    mutationFn: (input: { draft: QuestionDraft; revision: number }) => {
       if (!question) throw new Error("There is no saved question to change.");
       const body = {
         query: input.draft.query,
         visualization: input.draft.visualization,
-        ...savedColumns(input.draft, input.metadata),
       };
       return send(
         input.revision,

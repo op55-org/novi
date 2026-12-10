@@ -1,0 +1,202 @@
+import {
+  collectionRoutes,
+  EVERYONE_GROUP_ID,
+  permissionRoutes,
+  ROOT_COLLECTION_ID,
+} from "@novi/core";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { COLLECTION_TREE_LOCK, TREE_CHANGES_AT_ONCE } from "../src/db/transactions.ts";
+import {
+  type FreshDatabase,
+  freshDatabase,
+  hasPostgres,
+  ON_REAL_SESSIONS,
+  type TestSession,
+  testSession,
+  watch,
+} from "./support/postgres.ts";
+import { makeGroup, revisionOf, type TestClient } from "./support/server.ts";
+import { buildWorld, type World } from "./support/world.ts";
+
+/**
+ * The collection tree's lock, on real sessions: the content grants are
+ * saved under it, so a grant and a collection moving into a personal one
+ * at once cannot both be kept; and its waits are bounded, by `lock_timeout`
+ * and by how many of a server's changes may hold a connection for it, so
+ * a change held up answers "try again" and never takes the connections
+ * reads need.
+ */
+
+const tryAgain = {
+  status: 503,
+  body: {
+    error: {
+      code: "unavailable",
+      message: "Someone else was changing the same things at the same moment. Try again.",
+    },
+  },
+};
+
+describe.skipIf(!hasPostgres)(`the collection tree's lock ${ON_REAL_SESSIONS}`, () => {
+  let database: FreshDatabase;
+  let world: World;
+  let session: TestSession;
+  let eve: TestClient;
+  let movers: string;
+  let board: string;
+
+  beforeAll(async () => {
+    database = await freshDatabase();
+    world = await buildWorld({ database: await database.open({ poolSize: 10 }) });
+    session = await testSession(database.url);
+    movers = await makeGroup(world.admin, "Movers");
+    board = await makeGroup(world.admin, "Board");
+    eve = await world.server.addUser(world.admin, {
+      email: "eve@example.com",
+      name: "Eve",
+      groupIds: [movers],
+    });
+  }, 120_000);
+  afterAll(async () => {
+    await session?.end();
+    await world?.server.stop();
+    await database?.drop();
+  });
+
+  /** A collection P that Eve may edit, holding Finance team, holding Board only, both Eve's. */
+  async function place() {
+    const make = async (who: TestClient, name: string, parentId: string) =>
+      (await who.ok(collectionRoutes.create, { body: { name, parentId } })).id;
+    const p = await make(world.admin, "P", ROOT_COLLECTION_ID);
+    const content = await world.admin.ok(permissionRoutes.content, {});
+    const saved = await world.admin.ok(permissionRoutes.replaceContent, {
+      body: {
+        revision: content.revision,
+        grants: [
+          ...content.grants,
+          { groupId: EVERYONE_GROUP_ID, collectionId: p, level: "none" },
+          { groupId: movers, collectionId: p, level: "edit" },
+        ],
+      },
+    });
+    // Eve makes what she will move, so she may make it hers.
+    const finance = await make(eve, "Finance team", p);
+    const boardOnly = await make(eve, "Board only", finance);
+    const restriction = {
+      revision: saved.revision,
+      grants: [
+        ...saved.grants,
+        { groupId: movers, collectionId: boardOnly, level: "none" as const },
+        { groupId: board, collectionId: boardOnly, level: "edit" as const },
+      ],
+    };
+    return { finance, boardOnly, restriction };
+  }
+
+  it("keeps one of a grant and a move into a personal collection made at once: the grant first", async () => {
+    const { finance, boardOnly, restriction } = await place();
+    const personal = (await eve.me()).user.personalCollectionId;
+    // The grants' save is held after it took the tree's lock, by the revision it raises.
+    await session.query("begin");
+    await session.query("select 1 from settings where key = 'content-grants-revision' for update");
+    const restricting = watch(
+      world.admin.call(permissionRoutes.replaceContent, { body: restriction }),
+    );
+    expect(await session.settledOrWaiting(restricting.settled, 1)).toBe(false);
+    const moving = watch(
+      eve.call(collectionRoutes.move, {
+        params: { id: finance },
+        body: {
+          revision: await revisionOf(world.server, "collection", finance),
+          parentId: personal,
+        },
+      }),
+    );
+    // The move waits for the tree's lock, which the grants' save holds.
+    expect(await session.settledOrWaiting(moving.settled, 2)).toBe(false);
+    await session.query("commit");
+    expect((await restricting.promise).status).toBe(200);
+    // It meets the restriction: Finance team now holds a collection Eve may not change.
+    expect(await moving.promise).toMatchObject({
+      status: 403,
+      body: { error: { message: expect.stringMatching(/holds collections you cannot change/) } },
+    });
+    expect((await eve.call(collectionRoutes.get, { params: { id: boardOnly } })).status).toBe(404);
+  });
+
+  it("keeps one of a grant and a move into a personal collection made at once: the move first", async () => {
+    const { finance, boardOnly, restriction } = await place();
+    const personal = (await eve.me()).user.personalCollectionId;
+    // The move is held after it took the tree's lock, by the collection's row it locks.
+    await session.query("begin");
+    await session.query("select 1 from collections where id = $1 for update", [finance]);
+    const moving = watch(
+      eve.call(collectionRoutes.move, {
+        params: { id: finance },
+        body: {
+          revision: await revisionOf(world.server, "collection", finance),
+          parentId: personal,
+        },
+      }),
+    );
+    expect(await session.settledOrWaiting(moving.settled, 1)).toBe(false);
+    const restricting = watch(
+      world.admin.call(permissionRoutes.replaceContent, { body: restriction }),
+    );
+    expect(await session.settledOrWaiting(restricting.settled, 2)).toBe(false);
+    await session.query("commit");
+    expect((await moving.promise).status).toBe(200);
+    expect(await restricting.promise).toMatchObject({
+      status: 400,
+      body: {
+        error: { message: "Personal collections belong to their owner; they take no grants." },
+      },
+    });
+    // Nothing under a personal collection carries a grant, and saving again is accepted.
+    const after = await world.admin.ok(permissionRoutes.content, {});
+    expect(after.grants.some((grant) => grant.collectionId === boardOnly)).toBe(false);
+    await world.admin.ok(permissionRoutes.replaceContent, {
+      body: { revision: after.revision, grants: after.grants },
+    });
+  });
+
+  it("answers changes held up by the tree's lock with try again, and leaves the pool to reads", async () => {
+    await session.query("begin");
+    // A move in flight elsewhere, as one of a great many collections holds it.
+    await session.query("select pg_advisory_xact_lock($1)", [COLLECTION_TREE_LOCK]);
+    try {
+      const began = performance.now();
+      const changes = Array.from({ length: 10 }, (_, index) =>
+        world.admin.call(collectionRoutes.create, {
+          body: { name: `Waiting ${index}`, parentId: world.ids.shared },
+        }),
+      );
+      // As many as may hold a connection wait for the lock, and no more.
+      const watched = watch(Promise.all(changes));
+      expect(await session.settledOrWaiting(watched.settled, TREE_CHANGES_AT_ONCE)).toBe(false);
+      const reads = performance.now();
+      expect((await world.viewer.call(collectionRoutes.tree, {})).status).toBe(200);
+      expect(
+        (await world.viewer.call(collectionRoutes.items, { params: { id: world.ids.shared } }))
+          .status,
+      ).toBe(200);
+      expect(performance.now() - reads).toBeLessThan(2000);
+      expect(await session.waiting()).toBeLessThanOrEqual(TREE_CHANGES_AT_ONCE);
+      const answers = await watched.promise;
+      for (const answer of answers) expect(answer).toMatchObject(tryAgain);
+      // Each waited a bounded time: for its turn, then for the lock.
+      expect(performance.now() - began).toBeLessThan(15_000);
+    } finally {
+      await session.query("rollback");
+    }
+    expect(world.server.logs.lines.filter((line) => line.level === "error")).toEqual([]);
+    // Once it is let go, changes are made again.
+    expect(
+      (
+        await world.admin.call(collectionRoutes.create, {
+          body: { name: "After", parentId: world.ids.shared },
+        })
+      ).status,
+    ).toBe(200);
+  }, 60_000);
+});

@@ -31,10 +31,12 @@ import {
   setDashboardTrashed,
 } from "./dashboards.ts";
 import { recentItems, trashItems } from "./items.ts";
+import { previewMove } from "./moves.ts";
 import {
   createQuestion,
   getQuestion,
   moveQuestion,
+  questionDependents,
   setQuestionTrashed,
   updateQuestion,
 } from "./questions.ts";
@@ -80,6 +82,9 @@ export function registerContentRoutes(router: Router, services: Services): void 
   router.route(questionRoutes.get, async ({ subject, params }) =>
     getQuestion(services, accessFor(services, subject), subject, params.id),
   );
+  router.route(questionRoutes.dependents, async ({ subject, params }) =>
+    questionDependents(services, accessFor(services, subject), params.id),
+  );
   router.route(questionRoutes.update, async ({ subject, actor, params, body }) =>
     updateQuestion(services, accessFor(services, subject), actor, params.id, body),
   );
@@ -116,6 +121,15 @@ export function registerContentRoutes(router: Router, services: Services): void 
   router.route(dashboardRoutes.save, async ({ subject, actor, params, body }) =>
     saveDashboard(services, accessFor(services, subject), actor, params.id, body),
   );
+  for (const [kind, routes] of [
+    ["collection", collectionRoutes],
+    ["question", questionRoutes],
+    ["dashboard", dashboardRoutes],
+  ] as const) {
+    router.route(routes.movePreview, async ({ subject, actor, params, query }) =>
+      previewMove(services, accessFor(services, subject), actor, kind, params.id, query.to),
+    );
+  }
   router.route(dashboardRoutes.move, async ({ subject, actor, params, body }) =>
     moveDashboard(services, accessFor(services, subject), actor, params.id, body),
   );
@@ -151,7 +165,9 @@ export function registerContentRoutes(router: Router, services: Services): void 
     items: await recentItems(services, accessFor(services, subject), subject.userId),
   }));
 
-  router.route(settingsRoutes.get, async () => readSettings(services.db));
+  // The limits a page says, from what this server holds runs to.
+  const limits = () => ({ downloadRows: services.pipeline.limits.downloadMaxRows });
+  router.route(settingsRoutes.get, async () => readSettings(services.db, limits()));
   router.route(settingsRoutes.update, async ({ subject, actor, body }) => {
     await transaction(services.db, async (tx) => {
       await updateSettings(tx, body, { userId: subject.userId, at: services.clock.now() });
@@ -162,6 +178,6 @@ export function registerContentRoutes(router: Router, services: Services): void 
         details: { changed: Object.keys(body).filter((key) => key !== "revision") },
       });
     });
-    return readSettings(services.db);
+    return readSettings(services.db, limits());
   });
 }

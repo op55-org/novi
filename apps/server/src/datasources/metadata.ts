@@ -16,6 +16,7 @@ import {
 } from "@novi/core";
 import { and, asc, eq, getTableColumns, ilike, or, sql } from "drizzle-orm";
 import { type AccessChecker, dataAllows } from "../access/checker.ts";
+import { tableAllows } from "../access/statements.ts";
 import { inIds, inTexts } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { cursorSeal, judgedPart, type KeyPart, likeLiteral, readKeyed } from "../db/pages.ts";
@@ -177,8 +178,8 @@ async function seenAccess(
 
 /**
  * The active tables of a source the subject may see, without their fields,
- * a part at a time by schema and name: judged in bounded batches, so a
- * source of many tables costs the same per part.
+ * a part at a time by schema and name: those they may not see are left out
+ * in the statement, so a part reads what it gives.
  */
 export async function tableList(
   services: Pick<Services, "db" | "secrets">,
@@ -193,9 +194,15 @@ export async function tableList(
     { expr: sql`${tables.id}`, kind: "text", direction: "asc" },
   ];
   const pattern = input.q === undefined ? undefined : `%${likeLiteral(input.q)}%`;
+  // Tables the person may not see are not read.
   const where = and(
     eq(tables.datasourceId, datasourceId),
     eq(tables.active, true),
+    tableAllows(await checker.dataReach("view"), {
+      id: sql`${tables.id}`,
+      datasourceId: sql`${tables.datasourceId}`,
+      schema: sql`${tables.schema}`,
+    }),
     pattern === undefined
       ? undefined
       : or(ilike(tables.name, pattern), ilike(tables.displayName, pattern)),

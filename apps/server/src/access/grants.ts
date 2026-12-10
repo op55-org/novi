@@ -30,7 +30,7 @@ import {
   tables,
   users,
 } from "../db/schema.ts";
-import { transaction } from "../db/transactions.ts";
+import { transaction, treeChange } from "../db/transactions.ts";
 import { audit } from "../services/audit.ts";
 import { bumpCounter, CONTENT_GRANTS_REVISION, readCounter } from "../services/settings.ts";
 import type { Actor, Services } from "../services.ts";
@@ -127,7 +127,9 @@ async function contentPermissionsIn(executor: Executor): Promise<ContentPermissi
 
 /**
  * Replaces every content grant. Personal collections take none (they are
- * their owner's), and a grant names each group and collection once.
+ * their owner's), and a grant names each group and collection once:
+ * decided inside the change's transaction, under the collection tree's
+ * lock, as changes to where collections are decide theirs.
  */
 export async function replaceContentGrants(
   services: Services,
@@ -142,7 +144,9 @@ export async function replaceContentGrants(
     }
     seen.add(key);
   }
-  return transaction(services.db, async (tx) => {
+  // Under the collection tree's lock, so a collection moving into a personal one meanwhile is
+  // either seen there and its grant refused, or meets the grant and is refused itself.
+  return treeChange(services.db, "shared", async (tx) => {
     await requireGroups(
       tx,
       input.grants.map((grant) => grant.groupId),

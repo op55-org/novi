@@ -85,19 +85,53 @@ export function resolveContentLevel(
 }
 
 /**
+ * Content grants by the collection they are on, made once for deciding
+ * many paths against the same grants: deciding a path then reads the
+ * grants on its collections alone, never every grant.
+ */
+export class ContentGrantIndex {
+  readonly #byCollection = new Map<string, ContentGrant[]>();
+  /** How many grants deciding has read so far: what a caller may hold to what it decided. */
+  reads = 0;
+
+  constructor(grants: readonly ContentGrant[]) {
+    for (const grant of grants) {
+      const at = this.#byCollection.get(grant.collectionId);
+      if (at) at.push(grant);
+      else this.#byCollection.set(grant.collectionId, [grant]);
+    }
+  }
+
+  /** The grants on one collection. */
+  on(collectionId: string): readonly ContentGrant[] {
+    const at = this.#byCollection.get(collectionId) ?? [];
+    this.reads += at.length + 1;
+    return at;
+  }
+}
+
+/**
  * The groups whose members can open what is in a collection: each group
  * whose level on it, as `resolveContentLevel` decides for that group alone,
- * is `view` or more. Only groups that some grant names can be among them.
- * Administrators can open everything whatever this says. `path` is as for
- * `resolveContentLevel`.
+ * is `view` or more (the nearest grant to the group on the path decides).
+ * Only groups that some grant names can be among them. Administrators can
+ * open everything whatever this says. `path` is as for
+ * `resolveContentLevel`; the path is walked once, reading only the grants
+ * on its collections, so pass a `ContentGrantIndex` to decide many.
  */
 export function groupsThatCanSee(
-  grants: readonly ContentGrant[],
+  grants: readonly ContentGrant[] | ContentGrantIndex,
   path: readonly string[],
 ): string[] {
-  const groups = [...new Set(grants.map((grant) => grant.groupId))];
-  return groups.filter((groupId) =>
-    contentLevels.allows(resolveContentLevel(grants, new Set([groupId]), path), "view"),
+  const index = grants instanceof ContentGrantIndex ? grants : new ContentGrantIndex(grants);
+  const decided = new Map<string, ContentLevel>();
+  for (const collectionId of path) {
+    for (const grant of index.on(collectionId)) {
+      if (!decided.has(grant.groupId)) decided.set(grant.groupId, grant.level);
+    }
+  }
+  return [...decided].flatMap(([groupId, level]) =>
+    contentLevels.allows(level, "view") ? [groupId] : [],
   );
 }
 

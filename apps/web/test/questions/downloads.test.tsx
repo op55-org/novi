@@ -42,7 +42,7 @@ async function download(user: ReturnType<typeof userEvent.setup>, format: "CSV" 
   const answer = screen.getByRole("region", { name: "Answer" });
   await user.click(within(answer).getByRole("button", { name: "Download" }));
   const menu = await screen.findByRole("menu");
-  expect(within(menu).getByText("Download up to 1,000,000 rows")).toBeDefined();
+  expect(await within(menu).findByText("Download up to 1,000,000 rows")).toBeDefined();
   await user.click(within(menu).getByRole("menuitem", { name: format }));
 }
 
@@ -58,7 +58,7 @@ describe("downloading a question's rows", () => {
     await waitFor(() => expect(api.downloads).toHaveLength(1));
     expect(api.downloads[0]).toEqual({
       path: `/api/v1/questions/${ID}/download`,
-      body: { format: "csv" },
+      body: { format: "csv", revision: 1 },
     });
 
     // A change makes a draft: its rows are the query's as it stands.
@@ -97,7 +97,35 @@ describe("downloading a question's rows", () => {
     expect((await screen.findByRole("note")).textContent).toContain("Showing the first 2 rows.");
     await user.click(await screen.findByRole("button", { name: "Download all rows" }));
     await waitFor(() => expect(api.downloads).toHaveLength(1));
-    expect(api.downloads[0]?.body).toEqual({ format: "csv" });
+    expect(api.downloads[0]?.body).toEqual({ format: "csv", revision: 1 });
+  });
+
+  it("says the download limit the server holds downloads to", async () => {
+    const api = shop();
+    api.downloadRows = 2500;
+    openQuestion(api, `/question/${ID}`);
+    await screen.findByText("42");
+    const user = userEvent.setup();
+    const answer = screen.getByRole("region", { name: "Answer" });
+    await user.click(within(answer).getByRole("button", { name: "Download" }));
+    const menu = await screen.findByRole("menu");
+    expect(await within(menu).findByText("Download up to 2,500 rows")).toBeDefined();
+  });
+
+  it("names the revision shown, and says so when someone changed the question since", async () => {
+    const api = shop();
+    openQuestion(api, `/question/${ID}`);
+    await screen.findByText("42");
+    api.saveAsSomeoneElse(ID, { name: "Order count, renamed" });
+    const user = userEvent.setup();
+    await download(user, "CSV");
+    await waitFor(() => expect(api.downloads).toHaveLength(1));
+    expect(api.downloads[0]?.body).toEqual({ format: "csv", revision: 1 });
+    expect(
+      await screen.findByText(
+        "This question changed since you opened it. Reload it to download what it is now.",
+      ),
+    ).toBeDefined();
   });
 });
 

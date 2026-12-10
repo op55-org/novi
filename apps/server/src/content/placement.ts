@@ -1,9 +1,9 @@
 import { ROOT_COLLECTION_ID } from "@novi/core";
-import { eq } from "drizzle-orm";
-import type { ContentFacts, TrashState } from "../access/actions.ts";
+import { eq, sql } from "drizzle-orm";
+import type { ContentFacts, Making, TrashState } from "../access/actions.ts";
 import { type AccessChecker, unseen } from "../access/checker.ts";
 import { inIds } from "../db/arrays.ts";
-import type { Executor } from "../db/database.ts";
+import { type Executor, rowsOf } from "../db/database.ts";
 import { dashboards } from "../db/schema.ts";
 
 /**
@@ -150,4 +150,55 @@ export function trashWords(trash: TrashState, owned: boolean): string {
   return owned
     ? "The dashboard this question belongs to is in the trash."
     : "The collection this question is in is in the trash.";
+}
+
+/**
+ * Who made a thing, as a move into someone's own items asks
+ * (`access/actions.ts`, `decideMove`), read as `executor` sees it. `place`
+ * is where it is: a question's or dashboard's collection, or the
+ * collection itself.
+ */
+export async function makingOf(
+  executor: Executor,
+  checker: AccessChecker,
+  kind: "collection" | "dashboard" | "question",
+  id: string,
+  place: string,
+): Promise<Making> {
+  const me = checker.subject.type === "user" ? checker.subject.userId : null;
+  const theirs = me !== null && (await checker.personalOwner(place)) === me;
+  if (checker.isAdmin || me === null || theirs) {
+    return { administrator: checker.isAdmin, theirs, made: false };
+  }
+  const someoneElse = (column: string) => sql`${sql.raw(column)} is distinct from ${me}::uuid`;
+  const statement =
+    kind === "question"
+      ? sql`select not exists (select 1 from questions q where q.id = ${id}::uuid
+          and ${someoneElse("q.created_by")}) as made`
+      : kind === "dashboard"
+        ? sql`select not exists (select 1 from dashboards d where d.id = ${id}::uuid
+              and ${someoneElse("d.created_by")})
+            and not exists (select 1 from questions q where q.dashboard_id = ${id}::uuid
+              and ${someoneElse("q.created_by")}) as made`
+        : sql`with recursive below as (
+              select id from collections where id = ${id}::uuid
+              union
+              select c.id from collections c join below b on c.parent_id = b.id
+            )
+            select not exists (select 1 from collections c join below b on b.id = c.id
+                where ${someoneElse("c.created_by")})
+              and not exists (select 1 from dashboards d join below b on b.id = d.collection_id
+                where ${someoneElse("d.created_by")})
+              and not exists (select 1 from questions q
+                left join dashboards d on d.id = q.dashboard_id
+                join below b on b.id = coalesce(q.collection_id, d.collection_id)
+                where ${someoneElse("q.created_by")}) as made`;
+  const [row] = rowsOf(await executor.execute(statement));
+  return { administrator: false, theirs, made: row?.made === true };
+}
+
+/** Whether a collection a thing would move to is in the person's own items. */
+export async function intoOf(checker: AccessChecker, to: string): Promise<{ theirOwn: boolean }> {
+  const me = checker.subject.type === "user" ? checker.subject.userId : null;
+  return { theirOwn: me !== null && (await checker.personalOwner(to)) === me };
 }

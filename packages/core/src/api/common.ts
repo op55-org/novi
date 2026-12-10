@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { idSchema } from "../ids.ts";
-import { hasControlCharacters } from "../sort-key.ts";
+import { nameCharacterProblem } from "../names.ts";
 
 /**
  * Pieces every area of the API shares. Each area's contracts are in a file
@@ -51,16 +51,17 @@ export type PersonSummary = z.infer<typeof personSummarySchema>;
 
 /**
  * A name people type for something they make: a collection, a question, a
- * group. It holds no control characters (line breaks, tabs), which lists
- * could not show or order.
+ * group. It holds only characters that are shown, in the direction they
+ * are written (`names.ts`), which lists can show and order.
  */
 export const entityNameSchema = z
   .string()
   .trim()
   .min(1, "A name is needed.")
   .max(255, "A name can be at most 255 characters.")
-  .refine((name) => !hasControlCharacters(name), {
-    message: "A name cannot hold line breaks, tabs, or other control characters.",
+  .superRefine((name, context) => {
+    const problem = nameCharacterProblem(name);
+    if (problem !== null) context.addIssue({ code: "custom", message: problem });
   });
 
 /** A description people type; empty text is stored as none. */

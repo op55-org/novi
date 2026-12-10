@@ -57,7 +57,8 @@ describe("a dashboard full screen", () => {
   useBoxes(1200, 800);
 
   it("keeps a filter's control, a card's menu, and a toast inside what is shown", async () => {
-    openDashboard(shop());
+    const api = shop();
+    openDashboard(api);
     await screen.findByRole("region", { name: "Orders" });
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Full screen" }));
@@ -78,6 +79,12 @@ describe("a dashboard full screen", () => {
     await user.click(within(menu).getByRole("menuitem", { name: "CSV" }));
     const toast = await screen.findByText("Novi could not download this question");
     expect(full.contains(toast)).toBe(true);
+    // It named the revisions the page shows, of the dashboard and of the card's question.
+    expect(api.callsTo("POST", /\/download$/)[0]?.body).toMatchObject({
+      format: "csv",
+      revision: 1,
+      questionRevision: 1,
+    });
 
     // Back from full screen, they float over the page again.
     await user.click(screen.getByRole("button", { name: "Leave full screen" }));

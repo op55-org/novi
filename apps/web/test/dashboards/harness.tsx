@@ -102,7 +102,6 @@ export function question(
     updatedAt: NOW,
     actions: { rename: true, edit: true, move: true, trash: true, restore: false },
     canEditQuery: true,
-    dependents: 0,
     audience: { kind: "everyone" },
   };
 }
@@ -249,6 +248,8 @@ export class FakeDashboardApi {
   /** Who may sign in, each with `PASSWORD`. */
   people: Me[] = [me(true), BO];
   board: Dashboard = dashboard();
+  /** How many questions are built on each question, by id; none when absent. */
+  dependents = new Map<string, number>();
   /**
    * The collections the person may see, each with who can open it: the
    * dashboard's (shared) and the person's own. A move refuses one the
@@ -442,6 +443,15 @@ export class FakeDashboardApi {
     if (route === `GET /api/v1/datasources/${DATASOURCE}/tables`) {
       return ok({ datasourceId: DATASOURCE, tables: [orders, customers] });
     }
+    if (route === "GET /api/v1/settings") {
+      return ok({
+        siteName: "Novi",
+        reportTimeZone: "UTC",
+        weekStart: 1,
+        revision: 0,
+        limits: { downloadRows: 1_000_000 },
+      });
+    }
     if (route === "GET /api/v1/search" && this.refuseSearch) return this.refuseSearch;
     if (route === "GET /api/v1/recents" || route === "GET /api/v1/search") {
       const search = url.searchParams.get("q")?.toLowerCase() ?? "";
@@ -472,6 +482,29 @@ export class FakeDashboardApi {
       return part
         ? ok(part)
         : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
+    }
+    const dependents = /^GET \/api\/v1\/questions\/([^/]+)\/dependents$/.exec(route);
+    if (dependents?.[1]) {
+      // As the server: told only to someone who may put it in the trash (a dashboard's own
+      // question, by editing its dashboard) or change its query.
+      const found = this.questions.get(dependents[1]);
+      if (!found) {
+        return refuse(
+          404,
+          "not-found",
+          "There is no such question, or you do not have access to it.",
+        );
+      }
+      const trashes =
+        found.dashboardId === this.board.id ? this.board.actions.edit : found.actions.trash;
+      if (!trashes && !found.canEditQuery) {
+        return refuse(
+          403,
+          "forbidden",
+          "Only someone who may put this question in the trash or change its query is told what is built on it.",
+        );
+      }
+      return ok({ count: this.dependents.get(found.id) ?? 0 });
     }
     const questionGet = /^GET \/api\/v1\/questions\/([^/]+)$/.exec(route);
     if (questionGet?.[1]) {
@@ -580,6 +613,50 @@ export class FakeDashboardApi {
           "forbidden",
           "You can see this collection but not change it. Ask an administrator for edit access.",
         );
+      }
+      // The questions named with it move in the same change: every one, or none of them.
+      const along = (body.questions ?? []) as { id: string; revision: number }[];
+      const shown = new Set(
+        this.board.cards.flatMap((card) => (card.kind === "question" ? [card.questionId] : [])),
+      );
+      for (const named of along) {
+        const found = this.questions.get(named.id);
+        if (!found) {
+          return refuse(
+            404,
+            "not-found",
+            "There is no such question, or you do not have access to it.",
+          );
+        }
+        if (!shown.has(named.id)) {
+          return refuse(
+            400,
+            "invalid-request",
+            "A question named to move with the dashboard is not on one of its cards.",
+          );
+        }
+        if (named.revision !== found.revision) {
+          return refuse(409, "conflict", "Someone changed this question since you opened it.");
+        }
+      }
+      for (const named of along) {
+        const found = this.questions.get(named.id);
+        if (!found) continue;
+        const moved = {
+          ...found,
+          collectionId: to.id,
+          audience: to.audience,
+          revision: found.revision + 1,
+        };
+        this.questions.set(moved.id, moved);
+        this.board = {
+          ...this.board,
+          cards: this.board.cards.map((card) =>
+            card.kind === "question" && card.questionId === moved.id
+              ? { ...card, question: shownOf(moved) }
+              : card,
+          ),
+        };
       }
       this.board = {
         ...this.board,

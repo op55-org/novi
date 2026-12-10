@@ -4,7 +4,7 @@ import {
   descriptionSchema,
   entityNameSchema,
   ownedQuestionSchema,
-  tabSchema,
+  tabInputSchema,
   visualizationSchema,
 } from "./api/index.ts";
 import { idSchema } from "./ids.ts";
@@ -436,7 +436,7 @@ export const draftDashboardInput = z.strictObject({
   name: entityNameSchema,
   description: descriptionSchema.optional(),
   filters: z.array(parameterSchema).max(50).optional(),
-  tabs: z.array(tabSchema).max(50).optional(),
+  tabs: z.array(tabInputSchema).max(50).optional(),
   cards: z.array(cardInputSchema).max(500),
   questions: z
     .array(ownedQuestionSchema)

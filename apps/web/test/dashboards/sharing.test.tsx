@@ -9,9 +9,8 @@ import { FakeDashboardApi, openDashboard, QUESTIONS, shownOf } from "./harness.t
 
 /**
  * Sharing a dashboard: it says who can open it, and moves it where others
- * can with the questions on it they could not open, through the routes
- * Move uses; one already shared tells its author of questions its readers
- * cannot see.
+ * can with the questions on it they could not open, in one request; one
+ * already shared tells its author of questions its readers cannot see.
  */
 
 const MINE = "0193b000-0000-7000-8000-0000000f0001";
@@ -82,12 +81,20 @@ describe("sharing a dashboard", () => {
 
     await user.click(within(dialog).getByRole("button", { name: "Move" }));
     expect(await within(dialog).findByText("Everyone can open this dashboard.")).toBeTruthy();
-    // Its questions first, then itself, each over the revision read.
+    // Itself and its questions in one request, each over the revision read: all or nothing.
     const moves = api.calls.filter((call) => call.path.endsWith("/move"));
     expect(moves.map((call) => [call.path, call.body])).toEqual([
-      [`/api/v1/questions/${orders.id}/move`, { revision: 1, collectionId: TEAM }],
-      [`/api/v1/questions/${customers.id}/move`, { revision: 1, collectionId: TEAM }],
-      [`/api/v1/dashboards/${DASHBOARD_ID}/move`, { revision: 1, collectionId: TEAM }],
+      [
+        `/api/v1/dashboards/${DASHBOARD_ID}/move`,
+        {
+          revision: 1,
+          collectionId: TEAM,
+          questions: [
+            { id: orders.id, revision: 1 },
+            { id: customers.id, revision: 1 },
+          ],
+        },
+      ],
     ]);
     expect(api.board.collectionId).toBe(TEAM);
   });
@@ -125,10 +132,11 @@ describe("sharing a dashboard", () => {
     await user.click(within(dialog).getByRole("button", { name: "Move them to Team" }));
     await waitFor(() => expect(api.questions.get(orders.id)?.collectionId).toBe(TEAM));
     expect(api.questions.get(customers.id)?.collectionId).toBe(TEAM);
-    // Nothing moved the dashboard, which was already there.
-    expect(api.calls.some((call) => call.path === `/api/v1/dashboards/${DASHBOARD_ID}/move`)).toBe(
-      false,
-    );
+    // One request, which leaves the dashboard where it already was.
+    expect(api.board.collectionId).toBe(TEAM);
+    expect(
+      api.calls.filter((call) => call.path.endsWith("/move")).map((call) => call.path),
+    ).toEqual([`/api/v1/dashboards/${DASHBOARD_ID}/move`]);
     await user.click(within(dialog).getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByText(/People who open it cannot see/)).toBeNull());
   });

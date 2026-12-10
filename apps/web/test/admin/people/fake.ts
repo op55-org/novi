@@ -20,6 +20,9 @@ import { vi } from "vitest";
 import { partOf } from "../../wire.ts";
 import { type Answer, type Call, field, ok, refuse, table } from "../harness.tsx";
 
+/** The server's limits, as its settings say them. */
+const LIMITS = { downloadRows: 1_000_000 };
+
 /**
  * Novi's people, groups, permissions, and settings in memory, answering as
  * the server does: the last active administrator cannot leave or be
@@ -691,7 +694,7 @@ export class FakePeopleNovi {
       }
     }
     if (route === "GET /api/v1/settings") {
-      return ok({ ...this.settings, revision: this.settingsRevision });
+      return ok({ ...this.settings, revision: this.settingsRevision, limits: LIMITS });
     }
     if (route === "PATCH /api/v1/settings") {
       const { revision, ...changes } = body;
@@ -703,7 +706,7 @@ export class FakePeopleNovi {
         );
       }
       this.changeSettings(changes as Partial<InstanceSettings>);
-      return ok({ ...this.settings, revision: this.settingsRevision });
+      return ok({ ...this.settings, revision: this.settingsRevision, limits: LIMITS });
     }
     return refuse(404, "not-found", `The fake has no ${route}.`);
   }

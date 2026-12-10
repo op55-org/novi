@@ -50,6 +50,18 @@ async function download(
   return { status: response.status, headers: response.headers, body, json };
 }
 
+/** A question's revision now. */
+const questionAt = async (id: string) =>
+  (await world.clients.admin.ok(questionRoutes.get, { params: { id } })).revision;
+
+/** A dashboard's revision now, and its card's question's. */
+async function cardAt(dashboardId: string, cardId: string) {
+  const read = await world.clients.admin.ok(dashboardRoutes.get, { params: { id: dashboardId } });
+  const card = read.cards.find((each) => each.id === cardId);
+  const question = card?.kind === "question" && card.question.available ? card.question : null;
+  return { revision: read.revision, questionRevision: question?.revision ?? 1 };
+}
+
 /** The runs recorded as downloads. */
 const downloads = () =>
   world.server.services.db
@@ -61,7 +73,7 @@ describe("a download", () => {
   it("writes every row of a saved question, past the rows a run shows, named after it", async () => {
     const result = await download(world.clients.viewer, runRoutes.downloadQuestion, {
       params: { id: world.ids.questions.plainOrders },
-      body: { format: "csv" },
+      body: { format: "csv", revision: await questionAt(world.ids.questions.plainOrders) },
     });
     expect(result.status).toBe(200);
     expect(result.headers.get("content-type")).toBe("text/csv; charset=utf-8");
@@ -90,7 +102,7 @@ describe("a download", () => {
   it("applies the person's row policies", async () => {
     const result = await download(world.clients.regional, runRoutes.downloadQuestion, {
       params: { id: world.ids.questions.byCountryVia },
-      body: { format: "jsonl" },
+      body: { format: "jsonl", revision: await questionAt(world.ids.questions.byCountryVia) },
     });
     expect(result.status).toBe(200);
     const rows = result.body
@@ -108,7 +120,7 @@ describe("a download", () => {
     expect(viewer.json).toMatchObject({ error: { code: "forbidden" } });
     const nobody = await download(world.clients.nobody, runRoutes.downloadQuestion, {
       params: { id: world.ids.questions.plainOrders },
-      body: { format: "csv" },
+      body: { format: "csv", revision: 99 },
     });
     // A question they may not see answers as one that does not exist.
     expect(nobody.status).toBe(404);
@@ -147,7 +159,11 @@ describe("a download", () => {
   it("of a dashboard card applies the dashboard's filters, and is named after the card", async () => {
     const result = await download(world.clients.viewer, runRoutes.downloadCard, {
       params: { id: world.ids.dashboard, cardId: world.ids.cards.byStatus },
-      body: { format: "csv", parameters: { status: "Shipped" } },
+      body: {
+        format: "csv",
+        ...(await cardAt(world.ids.dashboard, world.ids.cards.byStatus)),
+        parameters: { status: "Shipped" },
+      },
     });
     expect(result.status).toBe(200);
     expect(csvLines(result.body)).toEqual([
@@ -253,11 +269,123 @@ describe("a card a filter no longer fits", () => {
     });
     const result = await download(world.clients.admin, runRoutes.downloadCard, {
       params: { id: created.id, cardId },
-      body: { format: "csv", parameters: { status: "Shipped" } },
+      body: {
+        format: "csv",
+        ...(await cardAt(created.id, cardId)),
+        parameters: { status: "Shipped" },
+      },
     });
     expect(result.status).toBe(422);
     expect(result.json).toMatchObject({
       error: { code: "invalid-query", details: { parameterId: "status" } },
     });
+  });
+});
+
+describe("a download for a revision", () => {
+  it("is refused once what it names has changed, saying so, and goes on at the new one", async () => {
+    const { admin, viewer } = world.clients;
+    const question = await admin.ok(questionRoutes.create, {
+      body: { name: "Changing", collectionId: world.ids.shared, query: world.table("orders") },
+    });
+    const board = await admin.ok(dashboardRoutes.create, {
+      body: { name: "Changing board", collectionId: world.ids.shared },
+    });
+    const cardId = newId();
+    const saved = await admin.ok(dashboardRoutes.save, {
+      params: { id: board.id },
+      body: {
+        revision: board.revision,
+        name: "Changing board",
+        description: null,
+        parameters: [],
+        tabs: [],
+        cards: [
+          {
+            id: cardId,
+            tabId: null,
+            kind: "question",
+            questionId: question.id,
+            x: 0,
+            y: 0,
+            w: 4,
+            h: 4,
+          },
+        ],
+      },
+    });
+    const shown = await cardAt(board.id, cardId);
+    expect(shown).toEqual({ revision: saved.revision, questionRevision: question.revision });
+    const ofQuestion = (revision: number) =>
+      download(viewer, runRoutes.downloadQuestion, {
+        params: { id: question.id },
+        body: { format: "csv", revision },
+      });
+    const ofCard = (revisions: { revision: number; questionRevision: number }) =>
+      download(viewer, runRoutes.downloadCard, {
+        params: { id: board.id, cardId },
+        body: { format: "csv", ...revisions },
+      });
+    expect((await ofQuestion(question.revision)).status).toBe(200);
+    expect((await ofCard(shown)).status).toBe(200);
+
+    // Someone changes the question: what was shown is not what would be downloaded.
+    const changed = await admin.ok(questionRoutes.update, {
+      params: { id: question.id },
+      body: { revision: question.revision, query: world.table("products") },
+    });
+    const stale = await ofQuestion(question.revision);
+    expect(stale.status).toBe(409);
+    expect(stale.json).toMatchObject({
+      error: {
+        code: "conflict",
+        message: "This question changed since you opened it. Reload it to download what it is now.",
+      },
+    });
+    const staleCard = await ofCard(shown);
+    expect(staleCard.json).toMatchObject({
+      error: {
+        code: "conflict",
+        message:
+          "This card's question changed since you opened the dashboard. Reload it to download what it shows now.",
+      },
+    });
+    expect((await ofQuestion(changed.revision)).status).toBe(200);
+    expect((await ofCard({ ...shown, questionRevision: changed.revision })).status).toBe(200);
+
+    // Someone saves the dashboard.
+    await admin.ok(dashboardRoutes.save, {
+      params: { id: board.id },
+      body: {
+        revision: saved.revision,
+        name: "Changing board, renamed",
+        description: null,
+        parameters: [],
+        tabs: [],
+        cards: [
+          {
+            id: cardId,
+            tabId: null,
+            kind: "question",
+            questionId: question.id,
+            x: 0,
+            y: 0,
+            w: 4,
+            h: 4,
+          },
+        ],
+      },
+    });
+    const staleBoard = await ofCard({ ...shown, questionRevision: changed.revision });
+    expect(staleBoard.json).toMatchObject({
+      error: {
+        code: "conflict",
+        message:
+          "This dashboard changed since you opened it. Reload it to download what it shows now.",
+      },
+    });
+    // Nothing was recorded as downloaded for the refusals.
+    const recorded = await downloads();
+    expect(recorded.filter((run) => run.questionId === question.id)).toHaveLength(4);
   });
 });

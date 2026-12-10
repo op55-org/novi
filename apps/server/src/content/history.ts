@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import { type SQL, sql } from "drizzle-orm";
 import { type Database, type Executor, rowsOf } from "../db/database.ts";
 import type { Services } from "../services.ts";
 
@@ -67,30 +67,62 @@ export async function pruneHistoryOf(
 
 /**
  * Removes snapshots older than `HISTORY_DAYS` that a newer snapshot of the
- * same thing follows, oldest first, in batches. Answers how many were
- * removed.
+ * same thing follows, oldest first, in batches. What it reads is what it
+ * may remove (`revisions.superseded`, which the save of the next snapshot
+ * sets), from where the batch before ended, so a sweep's cost follows what
+ * it removes, never the snapshots of things unchanged for years. It never
+ * removes a question's snapshot that a dashboard's snapshot still there
+ * names (by id and revision): that one goes once the dashboard's has.
+ * Answers how many it removed and how many it read.
  */
-export async function pruneOldHistory(db: Database, now: Date): Promise<number> {
+export async function pruneOldHistory(
+  db: Database,
+  now: Date,
+): Promise<{ removed: number; read: number }> {
   const before = new Date(now.getTime() - HISTORY_DAYS * 24 * 60 * 60_000);
   let removed = 0;
+  let read = 0;
+  let after: { at: string; id: string } | null = null;
   for (let batch = 0; batch < AGE_BATCHES; batch++) {
-    const result = await db.execute(sql`
-      delete from revisions
-      where id in (
-        select r.id from revisions r
-        where r.created_at < ${before}
-          and exists (
-            select 1 from revisions n
-            where n.entity_type = r.entity_type and n.entity_id = r.entity_id
-              and n.revision > r.revision
-          )
-        order by r.created_at
-        limit ${AGE_BATCH}
-      )
-      returning id`);
-    const count = rowsOf(result).length;
-    removed += count;
-    if (count < AGE_BATCH) break;
+    const beyond: SQL =
+      after === null
+        ? sql`true`
+        : sql`(r.created_at, r.id) > (${after.at}::timestamptz, ${after.id}::uuid)`;
+    const [row] = rowsOf(
+      await db.execute(sql`
+        with candidates as (
+          select r.id, r.created_at,
+            r.entity_type = 'question' and exists (
+              select 1 from revisions d
+              where d.entity_type = 'dashboard'
+                and d.entity_id = (case when r.snapshot->>'dashboardId' ~ ${UUID}
+                  then (r.snapshot->>'dashboardId')::uuid end)
+                and d.snapshot->'questions' @> jsonb_build_array(
+                  jsonb_build_object('id', r.entity_id::text, 'revision', r.revision))
+            ) as named
+          from revisions r
+          where r.superseded and r.created_at < ${before} and ${beyond}
+          order by r.created_at, r.id
+          limit ${AGE_BATCH}
+        ),
+        gone as (
+          delete from revisions where id in (select id from candidates where not named)
+          returning id
+        ),
+        last as (select created_at, id from candidates order by created_at desc, id desc limit 1)
+        select (select count(*) from candidates)::int as read,
+          (select count(*) from gone)::int as removed,
+          (select created_at from last)::text as last_at,
+          (select id from last)::text as last_id`),
+    );
+    const readNow = Number(row?.read ?? 0);
+    read += readNow;
+    removed += Number(row?.removed ?? 0);
+    if (readNow < AGE_BATCH || row?.last_at == null) break;
+    after = { at: String(row.last_at), id: String(row.last_id) };
   }
-  return removed;
+  return { removed, read };
 }
+
+/** A uuid's text, as a pattern a snapshot's id is checked against before it is cast. */
+const UUID = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";

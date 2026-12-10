@@ -1,7 +1,7 @@
-import { collectionRoutes, nameSortKey, newId, searchRoutes, trashRoutes } from "@novi/core";
-import { sql } from "drizzle-orm";
+import { collectionRoutes, newId, searchRoutes, trashRoutes } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type CountedDatabase, openCountedDatabase } from "./support/counted-database.ts";
+import { type CollectionRowInput, insertCollections as insertRows } from "./support/rows.ts";
 import { revisionOf } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
@@ -13,25 +13,9 @@ import { buildWorld, type World } from "./support/world.ts";
  * personal collection is read for anyone else.
  */
 
-/** Collections inserted as rows, their keys made as the server makes them. */
-async function insertCollections(
-  world: World,
-  rows: { id: string; parentId: string; personalOwnerId: string | null; name: string }[],
-) {
-  const at = world.server.clock.now();
-  for (let start = 0; start < rows.length; start += 10_000) {
-    const slice = rows.slice(start, start + 10_000);
-    await world.server.services.db.execute(sql`
-      insert into collections (id, parent_id, owner_id, personal_owner_id, name, sort_key, created_at, updated_at)
-      select r.id, r.parent_id, null, r.personal_owner_id, r.name, r.sort_key, ${at}, ${at}
-      from unnest(
-        ${sql.param(slice.map((row) => row.id))}::uuid[],
-        ${sql.param(slice.map((row) => row.parentId))}::uuid[],
-        ${sql.param(slice.map((row) => row.personalOwnerId))}::uuid[],
-        ${sql.param(slice.map((row) => row.name))}::text[],
-        ${sql.param(slice.map((row) => nameSortKey(row.name)))}::text[]
-      ) as r(id, parent_id, personal_owner_id, name, sort_key)`);
-  }
+/** Collections inserted as rows, their keys and paths made as the server makes them. */
+function insertCollections(world: World, rows: CollectionRowInput[]) {
+  return insertRows(world.server.services.db, rows, world.server.clock.now());
 }
 
 describe("seventy thousand collections", () => {
