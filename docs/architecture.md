@@ -2256,7 +2256,7 @@ says how.
   nothing up: it takes any measure, with one row for each step where the
   measure does not add up. Under such a measure a table's totals cell is
   empty; its accessible name says the measure is not totalled ("Average
-  is not totalled"). "Total" stands under the first shown column that is
+  is not totalled", Herceg's `noTotalName`). "Total" stands under the first shown column that is
   not a measure, wherever columns are moved or hidden, and under no
   measure; with none shown, the row alone is named "Total".
 - **No mark covers another.** A chart along an axis fits where each row

@@ -81,6 +81,13 @@ describe("grid models of drawings", () => {
       return model.columnLayout.map((_, index) => totals.textAt(index));
     };
     expect(row()).toEqual(["", "Total", "", "7"]);
+    // The average does not add up: its empty cell is named, and no other is.
+    const names = () => {
+      const totals = model.totalsRow;
+      if (totals === null) throw new Error("no totals row");
+      return model.columnLayout.map((_, index) => totals.cellAt(index).name);
+    };
+    expect(names()).toEqual(["Average is not totalled", undefined, undefined, undefined]);
     // Herceg's own moving, hiding, and pinning: the word follows the first shown grouping.
     model.moveColumn("team", "region");
     expect(row()).toEqual(["", "Total", "", "7"]);
@@ -89,6 +96,7 @@ describe("grid models of drawings", () => {
     expect(row()).toEqual(["", "Total", "7"]);
     model.pinColumn("count", "left");
     expect(row()).toEqual(["7", "", "Total"]);
+    expect(names()).toEqual([undefined, "Average is not totalled", undefined]);
     model.setColumnVisible("region", false);
     expect(row()).toEqual(["7", ""]);
     expect(model.totalsRow?.label).toBe(-1);
