@@ -507,7 +507,12 @@ over each variation; one still left fails, naming it.
   tile's number, and every tooltip Herceg writes for bars, lines,
   points, areas, heatmap cells, sectors, and funnel stages (up to the
   5,000 Herceg writes in one SVG), each held to the result through the
-  column's display;
+  column's display; its text alternative writes a bar's, a line's, an
+  area's, or a point's values as their columns do, and where a value
+  axis writes its ticks short ("48.2K") no tooltip or text alternative
+  does;
+- ticks a value axis whose measures are whole at whole numbers, each
+  where it stands (`test/whole.ts`);
 - stands for its rows when clicked (`test/clicks.ts`): every item each
   data mark draws is clicked as Herceg's guide says a clicked item is
   made (its groups, its row, its rows), and read as the page reads it;

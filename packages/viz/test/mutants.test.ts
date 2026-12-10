@@ -364,6 +364,7 @@ describe("the reviewer's charts made to be wrong", () => {
     expect(faultsOf(mutant, "bar", result, {})).toEqual([
       expect.stringContaining("bar hands Herceg 3 rows the result does not hold"),
       "3 tooltips say what no row is (“A / Count: 100”)",
+      "its text alternative writes no value of its bars as its column does (100.4)",
       "3 clicks on bar stand for other rows than they are drawn from (team A, count 100: its rows are none of the result's)",
     ]);
   });
@@ -1183,7 +1184,43 @@ describe("the new kinds of drawing made to be wrong", () => {
 });
 
 describe("a tooltip made to be wrong", () => {
-  it("one that writes a value as its axis shortens it fails: the tooltip names no row's value", async () => {
+  it("a waterfall that writes its values as its axis shortens them fails: its text alternative says them short", async () => {
+    const result = fixtures.makeResult(
+      [
+        { name: "step", displayName: "Step", baseType: "string" },
+        {
+          name: "amount",
+          displayName: "Amount",
+          baseType: "decimal",
+          kind: "aggregation",
+          additive: true,
+        },
+      ],
+      [
+        ["Revenue", 48_210.46],
+        ["Costs", -21_640.2],
+        ["Refunds", -2_150.75],
+      ],
+    );
+    expect(
+      faultsOf(await registry.load("waterfall"), "waterfall", result, {}).filter((fault) =>
+        fault.includes("short"),
+      ),
+    ).toEqual([]);
+    const mutant = await changed("waterfall", (input, build) => {
+      const drawing = chart(build(input));
+      const y = drawing.options.y ?? {};
+      const format = "format" in y ? y.format : undefined;
+      if (format === undefined) throw new Error("The waterfall's axis writes its ticks in full.");
+      return { ...drawing, options: { ...drawing.options, y: { ...y, tooltipFormat: format } } };
+    });
+    // Herceg titles no waterfall: its text alternative says what a tooltip would.
+    expect(faultsOf(mutant, "waterfall", result, {})).toContainEqual(
+      expect.stringMatching(/^its text alternative writes a value short \(.+\), as its axis does$/),
+    );
+  });
+
+  it("one that writes a value as its axis shortens it fails: its tooltips and its text alternative name no row's value", async () => {
     const result = fixtures.checkoutFunnel();
     expect(faultsOf(await registry.load("bar"), "bar", result, {})).toEqual([]);
     const mutant = await changed("bar", (input, build) => {
@@ -1197,8 +1234,13 @@ describe("a tooltip made to be wrong", () => {
         options: { ...drawing.options, y: { ...drawing.options.y, tooltipFormat: format } },
       };
     });
-    expect(faultsOf(mutant, "bar", result, {})).toContainEqual(
+    const faults = faultsOf(mutant, "bar", result, {});
+    expect(faults).toContainEqual(
       expect.stringMatching(/^\d+ tooltips say what no row is \(“.*: -?[\d.,]+[KMBT]”\)$/),
+    );
+    // Herceg's text alternative writes values as tooltips do.
+    expect(faults).toContainEqual(
+      expect.stringMatching(/^its text alternative writes no value of its bars as its column does/),
     );
   });
 

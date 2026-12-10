@@ -1,5 +1,5 @@
 import type { ResultSet } from "@novi/core";
-import { renderToSVG } from "herceg";
+import { type ChartConfig, renderToSVG } from "herceg";
 import {
   type ChartDrawing,
   columnNamed,
@@ -695,4 +695,115 @@ export function tileTextFaults(text: string, value: number | null, what: string)
   const number = writtenNumber(text);
   if (number === undefined) return [`${what} writes “${text}” for ${value}`];
   return says(number, value) ? [] : [`${what} writes “${text}” for ${value}`];
+}
+
+/**
+ * Faults of a chart's text alternative against the columns' own writing:
+ * where it describes a bar's, a line's, an area's, or a point's values, it
+ * writes them as their columns do ("12,345.68"), however the axis shortens
+ * its ticks ("12K"): of each such mark, at least one value of a measure it
+ * draws is said in it so written. (Herceg says each series' least, greatest,
+ * and last value, of the series it lists.)
+ */
+export function descriptionFaults(
+  read: DrawingRead,
+  marks: readonly DataMark[],
+  result: ResultSet,
+  naming: Naming,
+): string[] {
+  const faults: string[] = [];
+  const said = read.description;
+  for (const { spec } of marks) {
+    if (!["bar", "line", "area", "point"].includes(String(spec.type))) continue;
+    // Values of rows placed along the other axis (a point: along both, and sized).
+    const across = (
+      spec.type === "point"
+        ? [...fieldsOf(spec, "x"), ...fieldsOf(spec, "y"), ...fieldsOf(spec, "size")]
+        : fieldsOf(spec, spec.orient === "y" ? "y" : "x")
+    ).filter((field) => columnNamed(result.columns, field) !== undefined);
+    const placed = (row: number) =>
+      across.every((field) => {
+        const value = rowValue(result, field, row);
+        return value !== null && (typeof value !== "number" || Number.isFinite(value));
+      });
+    const written = valueFields(spec)
+      .filter((field) => columnNamed(result.columns, field) !== undefined)
+      .flatMap((field) =>
+        Array.from({ length: result.rowCount }, (_, row) => row).flatMap((row) => {
+          const value = rowValue(result, field, row);
+          return typeof value === "number" && Number.isFinite(value) && placed(row)
+            ? [naming.written(field, value)]
+            : [];
+        }),
+      );
+    if (written.length === 0 || written.some((text) => said.includes(text))) continue;
+    faults.push(
+      `its text alternative writes no value of its ${String(spec.type)}s as its column does (${written[0]})`,
+    );
+  }
+  return faults;
+}
+
+/** A number written short, as a compact format writes it: "48.2K", "1.5M". */
+const SHORT = /(?<![\w.,])-?\d+(?:\.\d+)?[KMBT](?![\w])/;
+
+/**
+ * Faults of what names one value where a value axis writes its ticks
+ * short ("48.2K"): Herceg writes a tooltip and the text alternative by
+ * each value's field, not by the axis, so neither writes a value short
+ * where no measure's column does. Every chart with a value axis is held,
+ * whatever its marks.
+ */
+export function shortenedFaults(
+  options: ChartConfig,
+  marks: readonly unknown[],
+  result: ResultSet,
+  naming: Naming,
+  description: string,
+  titles: readonly string[] | undefined,
+  size: { width: number; height: number },
+): string[] {
+  const compact = [options.x, options.y, options.yRight].some((axis) => {
+    const format =
+      axis !== null && typeof axis === "object" && "format" in axis ? axis.format : undefined;
+    return (
+      format !== null &&
+      typeof format === "object" &&
+      "notation" in format &&
+      format.notation === "compact"
+    );
+  });
+  if (!compact) return [];
+  // Where a column's own format writes large values short, they may be so.
+  const ownShort = result.columns.some(
+    (column) =>
+      ["integer", "float", "decimal"].includes(column.baseType) &&
+      SHORT.test(naming.written(column.name, 123_456)),
+  );
+  if (ownShort || marks.length === 0) return [];
+  const faults: string[] = [];
+  const said = SHORT.exec(description)?.[0];
+  if (said !== undefined)
+    faults.push(`its text alternative writes a value short (${said}), as its axis does`);
+  // Titles of every mark Herceg titles, drawn here where they were not.
+  let written = titles;
+  if (written === undefined) {
+    try {
+      const svg = renderToSVG({ ...options, ...size }, { tooltip: "title" });
+      written = [...svg.matchAll(/<title>([^<]*)<\/title>/g)].map((match) =>
+        decoded(match[1] ?? ""),
+      );
+    } catch (error) {
+      // Past Herceg's most titles, or a mark it writes none for (a waterfall).
+      if (!MOST_TITLES.test(String(error)) && !/tooltip: "title" goes on/.test(String(error))) {
+        throw error;
+      }
+      written = [];
+    }
+  }
+  const titled = written.find((title) => SHORT.test(title));
+  if (titled !== undefined) {
+    faults.push(`its tooltips write a value short (${SHORT.exec(titled)?.[0]}), as its axis does`);
+  }
+  return faults;
 }

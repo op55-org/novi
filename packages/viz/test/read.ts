@@ -58,8 +58,10 @@ import {
 import { preparedFaults } from "./prepared.ts";
 import {
   categoryFaults,
+  descriptionFaults,
   keysInOrder,
   markTextFaults,
+  shortenedFaults,
   tileTextFaults,
   tooltipFaults,
 } from "./texts.ts";
@@ -386,6 +388,10 @@ function chartFaults(
   faults.push(...categoryFaults(read, marks, result, naming, order));
   faults.push(...markTextFaults(read, marks, result, naming, stored));
   faults.push(...tooltipFaults(drawing, marks, result, naming, SIZE, titles));
+  faults.push(...descriptionFaults(read, marks, result, naming));
+  faults.push(
+    ...shortenedFaults(drawing.options, marks, result, naming, read.description, titles, SIZE),
+  );
   faults.push(...chartClickFaults(drawing, marks, result));
   faults.push(...wholeTickFaults(read, marks, drawing.options, result));
   for (const issue of drawing.issues ?? []) {
