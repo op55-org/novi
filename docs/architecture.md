@@ -1087,7 +1087,10 @@ written in, registered with the server as one entry
   keeps the places until the engine's own time limit for the statement
   has passed; where the engine has none (InfluxDB), until the run's own
   time limit with its margin has passed (`RunControl.engineLimit`), the
-  longest Novi would have let the statement run. The pipeline counts
+  longest Novi would have let the statement run. Where servers share a
+  source's limit, the place stays this server's part meanwhile, and a run
+  on another server waits for it; that wait is the run's own, counted
+  against its time for a turn as any wait for a place. The pipeline counts
   stops (`Pipeline.stops`) and logs each that was not confirmed.
 - SQLite runs in worker threads and DuckDB on its own threads, so a long
   query does not hold up the server. SQLite cannot be interrupted from
@@ -1666,7 +1669,12 @@ the rows of servers that died) runs on the pool, on its own.
    still open after 2 seconds is closed.
 3. Gives up its claims (a waiter on another server claims the statement and
    runs it), gives back its places once its statements have ended (at most
-   3 seconds), and deletes its row.
+   3 seconds), and deletes its row. A statement whose stop is not settled
+   by then (one the engine cannot confirm stopped, on an engine with no
+   time limit of its own) keeps no place once its server is gone: the
+   server says so in its log, and the engine may run it beside the
+   statements of others until it notices its request closed, as with a
+   server that dies.
 
 It ends within 8 seconds of step 1. When a statement it stopped has not
 ended in its engine (SQLite cannot be stopped mid-step from outside its
