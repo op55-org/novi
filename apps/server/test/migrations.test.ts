@@ -12,6 +12,8 @@ import { migrate } from "drizzle-orm/pglite/migrator";
 import pg from "pg";
 import { afterEach, describe, expect, it } from "vitest";
 import { embeddedDatabase, openPostgresDatabase } from "../src/db/database.ts";
+// The PostgreSQL server of the run, which upgrades are also tried on; null where there is none.
+import { POSTGRES_URL } from "./support/cluster.ts";
 
 /**
  * Migrations that change saved documents: a database at the release before
@@ -19,9 +21,6 @@ import { embeddedDatabase, openPostgresDatabase } from "../src/db/database.ts";
  */
 
 const FOLDER = fileURLToPath(new URL("../drizzle", import.meta.url));
-
-/** The PostgreSQL server upgrades are also tried on; null when none is named. */
-const POSTGRES_URL: string | null = process.env.NOVI_TEST_POSTGRES_URL ?? null;
 
 type Journal = { entries: { tag: string }[] };
 
