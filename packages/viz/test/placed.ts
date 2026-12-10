@@ -10,6 +10,7 @@ import {
   EMPTY,
   fieldKind,
   fieldRules,
+  type HercegTable,
   type MarkInfo,
   pairOf,
   type StoredSettings,
@@ -29,9 +30,14 @@ import { type AxisSide, axisMap, type DrawingRead, type Rect, readDrawing } from
  * same chart drawn with that axis shown.
  */
 
-/** A data mark of a chart: its spec, and what the drawing says it draws. */
+/**
+ * A data mark of a chart: its spec, the table Herceg was handed for it
+ * (`handed.ts`), and what the drawing says it draws (which rows it filled
+ * in, and what a click on it stands for).
+ */
 export interface DataMark {
   spec: Spec;
+  table: HercegTable;
   info: MarkInfo;
 }
 
@@ -90,7 +96,13 @@ function seriesTitle(stored: StoredSettings, key: string): string | undefined {
  */
 export interface Naming {
   value(field: string, key: string, series?: boolean): string;
-  measure(name: string): string;
+  /**
+   * A measure's name: its series' title where the series are measures
+   * (`series`, the default), its column's title, else its display name.
+   */
+  measure(name: string, series?: boolean): string;
+  /** A number of a field, as its display writes it in full (a tooltip's, a cell's). */
+  written(field: string, value: number): string;
 }
 
 export function namingOf(result: ResultSet, stored: StoredSettings): Naming {
@@ -111,13 +123,20 @@ export function namingOf(result: ResultSet, stored: StoredSettings): Naming {
       if (key === EMPTY) return missingText(rules, field) ?? "(empty)";
       return displayOf(rules, { field, kind }, where).text(Number(key));
     },
-    measure(name) {
+    measure(name, series = true) {
       const title = columns[name]?.title?.trim();
       return (
-        seriesTitle(stored, name) ??
+        (series ? seriesTitle(stored, name) : undefined) ??
         (title === undefined || title === "" ? undefined : title) ??
         columnNamed(result.columns, name)?.displayName ??
         name
+      );
+    },
+    written(field, value) {
+      const column = columnNamed(result.columns, field);
+      const kind = column === undefined ? "number" : fieldKind(column);
+      return displayOf(rules, { field, kind: kind === "time" ? "time" : "number" }, where).text(
+        value,
       );
     },
   };
@@ -217,23 +236,24 @@ export interface Placed {
  * positive total.
  */
 export function placedOf(mark: DataMark, options: ChartConfig, result: ResultSet): Placed[] {
-  const { spec, info } = mark;
+  const { spec, table } = mark;
   const horizontal = spec.orient === "y";
   const position = fieldOf(spec, horizontal ? "y" : "x");
   const fields = valueFields(spec).filter((field) => hasColumn(result, field));
   const series = seriesField(spec);
-  // `{ offset, groupBy }` stacks pairs: each value field's apart (`"field"`).
+  // `{ offset, groupBy }` is a stack's object form. Pairs that stack stack
+  // each value field apart: the suite's own rule, whatever the mark asks.
   const stackOptions =
     spec.stack !== null && typeof spec.stack === "object" ? (spec.stack as Spec) : undefined;
   const fill = spec.stack === "fill" || stackOptions?.offset === "fill";
   const stacked = spec.stack === true || fill || stackOptions !== undefined;
-  const apart = stackOptions?.groupBy === "field";
   const paired = pairedBy(spec);
+  const apart = stacked && paired !== undefined;
   const point = spec.type === "line" || spec.type === "point";
   const { order } = colorScaleOf(options);
   const kind = (field: string) => {
     try {
-      return info.table.kind(field);
+      return table.kind(field);
     } catch {
       return undefined;
     }
@@ -294,8 +314,10 @@ export function placedOf(mark: DataMark, options: ChartConfig, result: ResultSet
  * leaves a series' slot empty where a place lacks it: a bar stands at the
  * name the axis writes nearest it where the axis names every place it
  * draws, else in the band whose middle is nearest it. Along a number or
- * time axis, the bars are split at the widest gaps (`bandsOf`), and take
- * their places in ascending order. Undefined where the bands cannot be
+ * time axis, a bar stands at the place nearest it where `pixels` says
+ * where each stands; else the bars are split at the widest gaps
+ * (`bandsOf`), and take their places in ascending order: rightward, and
+ * up the plot. Undefined where the bands cannot be
  * told apart.
  */
 export function barsByPlace<B extends Rect>(
@@ -305,10 +327,11 @@ export function barsByPlace<B extends Rect>(
   options: ChartConfig,
   keys: ReadonlySet<string>,
   naming: Naming,
+  pixels?: ReadonlyMap<string, number>,
 ): Map<string, B[]> | undefined {
   const horizontal = mark.spec.orient === "y";
   const position = fieldOf(mark.spec, horizontal ? "y" : "x") ?? "";
-  const table = mark.info.table;
+  const { table } = mark;
   const categorical = (() => {
     try {
       return table.kind(position) === "category";
@@ -325,9 +348,23 @@ export function barsByPlace<B extends Rect>(
     ).key;
   if (keys.size === 0) return out;
   if (!categorical) {
+    // Where the places stand is known, and they stand apart (wider than
+    // the least width of a place's bars twice): each bar stands at the
+    // nearest. Closer places share pixels, and are split by gaps.
+    const at = [...keys].map((key) => ({ key, at: pixels?.get(key) }));
+    const spots = at.flatMap((one) => (one.at === undefined ? [] : [one.at])).sort((a, b) => a - b);
+    const apart = spots.slice(1).every((spot, index) => spot - (spots[index] ?? 0) >= 4);
+    if (at.every((one) => one.at !== undefined) && at.length > 0 && apart) {
+      const centers = at.map(({ key, at: pixel }) => ({ key, at: pixel ?? 0 }));
+      for (const box of boxes) add(nearest(centers, box), box);
+      return out;
+    }
     const bands = bandsOf(boxes, horizontal, keys.size);
     if (bands === undefined) return undefined;
-    const ordered = [...keys].sort((a, b) => Number(a) - Number(b));
+    // Bands run down the page; a number or time axis runs up it.
+    const ordered = [...keys].sort((a, b) =>
+      horizontal ? Number(b) - Number(a) : Number(a) - Number(b),
+    );
     bands.forEach((band, index) => {
       for (const box of band) add(ordered[index] ?? "", box);
     });

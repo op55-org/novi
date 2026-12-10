@@ -1,0 +1,647 @@
+import {
+  binEnd,
+  binRange,
+  bucketEnd,
+  type ClickedValue,
+  type ResultColumn,
+  type ResultSet,
+  valueAt,
+} from "@novi/core";
+import type { ItemTarget, ProvenanceGroup } from "herceg";
+import {
+  type ChartDrawing,
+  clickedValues,
+  type GridDrawing,
+  type PivotDrawing,
+  type TileDrawing,
+} from "../src/index.ts";
+import { FALSE_LABEL, TRUE_LABEL } from "../src/table.ts";
+import { fieldOf, fieldsOf, type Spec } from "./accounting.ts";
+import type { DataMark } from "./placed.ts";
+import { seriesField, valueFields } from "./placed.ts";
+import { channelFields, NONE, resultKey, tableKey } from "./prepared.ts";
+
+/**
+ * Clicks, held to the rows they stand for. The suite clicks every item
+ * each data mark draws: a bar of each place and series, each row of a
+ * line, an area, points, candles, a radar and a dial, each slice and
+ * stage, each cell of a heatmap, each node of a tree at every level, each
+ * flow, each box, each bin the query made. A click is Herceg's target as
+ * its guide documents it ("What a clicked item stands for": the groups
+ * each kind of item carries, its row where it is one row's, and its
+ * rows), built from the table the mark was handed, and read as the page
+ * reads it (`clickedValues`).
+ *
+ * What a click must stand for is the suite's own: the result's rows the
+ * item stands for (those holding its values of what places it), each
+ * grouping the mark reads that is the same in all of them (a range for a
+ * time bucket or a bin, none for the empty group), and where it is one
+ * row's, the measure it shows. A row the chart filled in stands for its
+ * groupings alone, and an item of rows the result does not hold (a pie's
+ * "Other") for nothing. A click that stands for nothing where its rows
+ * name values fails, as does one that names other values.
+ *
+ * A table's cells, a pivot's, and a tile are clicked too: a cell stands
+ * for its value, after its row's groupings in a summary; a pivot's cell
+ * for its row's and column's groupings, and its value where it is one
+ * row's; a tile for the value it shows.
+ *
+ * Herceg names the field an item of a mark of several value fields shows
+ * only by its series key, which its guide calls opaque: such an item's
+ * measure may be named or not, and is held to the row where it is.
+ */
+
+/** An item a mark draws: what places it, its rows of the mark's table, and its target's parts. */
+interface Item {
+  /** The fields whose values make the item: its place, its series, its node's path. */
+  fields: readonly string[];
+  positions: number[];
+  groups: ProvenanceGroup[];
+  /** The value field it shows, where the mark has several. */
+  shows?: string | undefined;
+  series?: string | undefined;
+  /** For a row's item: every field it reads places it. */
+  row?: number | undefined;
+  /** An item of every row sharing its `itemKey` value: no one row's, however many share it. */
+  keyed?: boolean | undefined;
+}
+
+/** At most this many items of a mark are clicked, spread over its table. */
+const ITEMS = 120;
+
+/** Faults of the clicks on a chart's data marks. */
+export function chartClickFaults(
+  drawing: ChartDrawing,
+  marks: readonly DataMark[],
+  result: ResultSet,
+): string[] {
+  const faults: string[] = [];
+  for (const mark of marks) {
+    const id = String(mark.spec.id);
+    const index = drawing.options.marks.findIndex(
+      (one) => (one as { spec?: { id?: unknown } }).spec?.id === id,
+    );
+    const items = itemsOf(mark);
+    if (items === undefined) continue;
+    const rowsOf = heldRows(mark, items, result);
+    let nothing = 0;
+    let wrong = 0;
+    let first: string | undefined;
+    for (const item of spread(items)) {
+      const target = targetOf(mark, index, item);
+      const clicked = clickedValues({ target }, { result, drawing });
+      const fault = clickFault(mark, item, clicked, result, rowsOf);
+      if (fault === "nothing") nothing++;
+      else if (fault !== undefined) {
+        wrong++;
+        first ??= `${written(clicked)}: ${fault}`;
+      }
+    }
+    if (nothing > 0) faults.push(`${nothing} clicks on ${id} stand for nothing`);
+    if (wrong > 0) {
+      faults.push(
+        `${wrong} clicks on ${id} stand for other rows than they are drawn from (${first})`,
+      );
+    }
+  }
+  return faults;
+}
+
+/** Faults of the clicks on a table's cells. */
+export function gridClickFaults(drawing: GridDrawing, result: ResultSet): string[] {
+  const summary = result.columns.some((column) => column.kind === "aggregation");
+  let wrong = 0;
+  let first: string | undefined;
+  const shown = drawing.columns.filter((column) => !column.hidden);
+  for (const row of spread([...Array(result.rowCount).keys()])) {
+    for (const { column } of shown) {
+      const own = columnOf(result, column);
+      if (own === undefined) continue;
+      const required = [
+        ...(summary
+          ? result.columns
+              .filter((one) => one.kind === "breakout" && one.name !== column)
+              .map((one) => clickedOf(one, valueIn(result, one.name, row), result.timeZone))
+          : []),
+        clickedOf(own, valueIn(result, column, row), result.timeZone),
+      ];
+      const clicked = clickedValues({ kind: "cell", row, column }, { result, drawing });
+      if (!sameSet(clicked, required)) {
+        wrong++;
+        first ??= `${written(clicked)} for ${written(required)}`;
+      }
+    }
+  }
+  return wrong > 0
+    ? [`${wrong} clicks on cells stand for what their cells are not (${first})`]
+    : [];
+}
+
+/** Faults of the clicks on a pivot's cells. */
+export function pivotClickFaults(drawing: PivotDrawing, result: ResultSet): string[] {
+  const rows = columnOf(result, drawing.rows);
+  const across = columnOf(result, drawing.pivot);
+  if (rows === undefined || across === undefined) return [];
+  // A cell is named as Herceg's pivot grid holds its keys: booleans by their labels.
+  const key = (name: string, row: number) => {
+    const value = valueIn(result, name, row);
+    return typeof value === "boolean" ? (value ? TRUE_LABEL : FALSE_LABEL) : value;
+  };
+  const cells = new Map<string, number[]>();
+  for (let row = 0; row < result.rowCount; row++) {
+    const at = JSON.stringify([key(rows.name, row), key(across.name, row)]);
+    cells.set(at, [...(cells.get(at) ?? []), row]);
+  }
+  let wrong = 0;
+  let first: string | undefined;
+  for (const own of spread([...cells.values()])) {
+    const [row = 0] = own;
+    const groupings = [
+      clickedOf(rows, valueIn(result, rows.name, row), result.timeZone),
+      clickedOf(across, valueIn(result, across.name, row), result.timeZone),
+    ];
+    for (const { column } of drawing.measures) {
+      const measure = columnOf(result, column);
+      if (measure === undefined) continue;
+      const click = {
+        kind: "pivot-cell" as const,
+        rows: key(rows.name, row),
+        pivot: key(across.name, row),
+        measure: column,
+      };
+      const clicked = clickedValues(click, { result, drawing });
+      // A cell of one row stands for that row's value too.
+      const required =
+        own.length === 1
+          ? [...groupings, clickedOf(measure, valueIn(result, column, row), result.timeZone)]
+          : groupings;
+      if (!sameSet(clicked, required)) {
+        wrong++;
+        first ??= `${written(clicked)} for ${written(required)}`;
+      }
+    }
+  }
+  return wrong > 0
+    ? [`${wrong} clicks on a pivot's cells stand for what their cells are not (${first})`]
+    : [];
+}
+
+/** Faults of a click on a tile: it stands for the value the tile shows. */
+export function tileClickFaults(drawing: TileDrawing, result: ResultSet): string[] {
+  const { value } = drawing.tile;
+  if (value === null) return [];
+  const clicked = clickedValues({ kind: "tile" }, { result, drawing });
+  if (clicked.length === 0) return ["a click on the tile stands for nothing"];
+  // A bucket's or a bin's start stands for its range; an endless value is carried as none.
+  const shows = (one: ClickedValue) =>
+    "value" in one
+      ? one.value === value || (one.value === null && !Number.isFinite(value))
+      : Number(one.from) <= value && (value < Number(one.to) || Number(one.from) === value);
+  return clicked.some(shows)
+    ? []
+    : [`a click on the tile stands for ${written(clicked)}, not the ${value} it shows`];
+}
+
+/**
+ * The items a mark draws, as Herceg's guide says each kind of item is
+ * made: undefined for a mark whose items the suite cannot make (a
+ * histogram of bins Herceg chooses).
+ */
+function itemsOf({ spec, table }: DataMark): Item[] | undefined {
+  const own = (field: string | undefined): field is string =>
+    field !== undefined && has(table, field);
+  const series = seriesField(spec);
+  const by = (fields: readonly (string | undefined)[], extra?: Partial<Item>) =>
+    groupedItems(table, fields.filter(own), extra);
+  switch (String(spec.type)) {
+    case "bar": {
+      const place = fieldOf(spec, spec.orient === "y" ? "y" : "x");
+      const values = valueFields(spec);
+      const [value] = values;
+      if (values.length <= 1) {
+        return groupedItems(table, [place, series].filter(own), {}, (row) =>
+          value === undefined ? true : finite(table, value, row),
+        );
+      }
+      // A bar of each value field at each place: the field is its series.
+      return values.flatMap((field) =>
+        groupedItems(table, [place].filter(own), { shows: field }, (row) =>
+          finite(table, field, row),
+        ),
+      );
+    }
+    case "histogram": {
+      const bins = spec.bins;
+      const step =
+        bins !== null && typeof bins === "object" ? (bins as { step?: unknown }).step : undefined;
+      const start =
+        bins !== null && typeof bins === "object" ? (bins as { start?: unknown }).start : undefined;
+      const x = fieldOf(spec, "x");
+      if (typeof step !== "number" || !own(x)) return undefined;
+      // Bins the query made: each row stands in its own.
+      const from = typeof start === "number" ? start : 0;
+      const numbers = table.numbers(x);
+      const out = new Map<number, number[]>();
+      for (let row = 0; row < table.length; row++) {
+        const value = numbers[row] ?? Number.NaN;
+        if (!Number.isFinite(value)) continue;
+        const bin = Math.floor((value - from) / step + 1e-9);
+        out.set(bin, [...(out.get(bin) ?? []), row]);
+      }
+      return [...out].map(([bin, positions]) => ({
+        fields: [],
+        positions,
+        groups: [{ field: x, from: from + bin * step, to: from + (bin + 1) * step }],
+      }));
+    }
+    case "pie":
+    case "funnel":
+      return by([fieldOf(spec, "category")]);
+    case "heatmap":
+      return by([fieldOf(spec, "x"), fieldOf(spec, "y")]);
+    case "boxplot":
+      return by([fieldOf(spec, "x"), series]);
+    case "sankey":
+      return by([fieldOf(spec, "source"), fieldOf(spec, "target")]);
+    case "radar": {
+      // A spoke's point of each series. Herceg's guide gives no groups for
+      // a point it sums of several rows, so only a point of one row is
+      // clicked.
+      const value = fieldOf(spec, "value");
+      return groupedItems(table, [fieldOf(spec, "category"), series].filter(own), {}, (row) =>
+        value === undefined ? true : finite(table, value, row),
+      ).filter((item) => item.positions.length === 1);
+    }
+    case "treemap":
+    case "sunburst": {
+      // A node at each level: each level's field at its name, from the top.
+      const path = fieldsOf(spec, "path").filter(own);
+      return path.flatMap((_, depth) => groupedItems(table, path.slice(0, depth + 1)));
+    }
+    default: {
+      // A row of a mark with `itemKey`: every row sharing its value, named
+      // by it. Any other item is a row: no groups, its row. A row is drawn
+      // where each number it is placed or sized by is finite.
+      const fields = readFields(spec).filter(own);
+      const drawn = (row: number) =>
+        fields.every((field) => table.kind(field) !== "number" || finite(table, field, row));
+      const key = typeof spec.itemKey === "string" && own(spec.itemKey) ? spec.itemKey : undefined;
+      if (key !== undefined) return groupedItems(table, [key], { keyed: true }, drawn);
+      const items: Item[] = [];
+      for (let row = 0; row < table.length; row++) {
+        if (!drawn(row)) continue;
+        items.push({
+          fields,
+          positions: [row],
+          groups: [],
+          row,
+          series: own(series) ? String(table.value(series, row)) : undefined,
+        });
+      }
+      return items;
+    }
+  }
+}
+
+/** Items of a table's rows grouped by fields, each carrying its fields' values as groups. */
+function groupedItems(
+  table: DataMark["table"],
+  fields: readonly string[],
+  extra: Partial<Item> = {},
+  drawn: (row: number) => boolean = () => true,
+): Item[] {
+  const out = new Map<string, number[]>();
+  for (let row = 0; row < table.length; row++) {
+    if (!drawn(row)) continue;
+    const key = JSON.stringify(fields.map((field) => tableKey(table, field, row)));
+    out.set(key, [...(out.get(key) ?? []), row]);
+  }
+  return [...out.values()].map((positions) => {
+    const [row = 0] = positions;
+    return {
+      fields,
+      positions,
+      groups: fields.map((field) => groupOf(table, field, row)),
+      row: positions.length === 1 ? row : undefined,
+      ...extra,
+    };
+  });
+}
+
+/** A field's value at a row as an item's group: a time marked as one. */
+function groupOf(table: DataMark["table"], field: string, row: number): ProvenanceGroup {
+  const value = table.value(field, row);
+  const own = typeof value === "number" && Number.isNaN(value) ? null : value;
+  return table.kind(field) === "time" ? { field, value: own, time: true } : { field, value: own };
+}
+
+/** The target Herceg's click gives for an item, as its guide describes one. */
+function targetOf(mark: DataMark, index: number, item: Item): ItemTarget {
+  const { table } = mark;
+  const target = {
+    kind: "item",
+    mark: index,
+    markId: String(mark.spec.id),
+    item: JSON.stringify([item.fields, item.positions[0], item.shows]),
+    series: item.series,
+    row: item.row,
+    panel: "",
+    box: { x: 0, y: 0, width: 0, height: 0 },
+    provenance: { groups: item.groups, condition: null, source: undefined },
+    rows: () => ({ table, positions: Uint32Array.from(item.positions) }),
+  };
+  return target as unknown as ItemTarget;
+}
+
+/**
+ * The rows of the result a mark draws: each of its table's rows holds the
+ * result's rows alike in every field the mark reads (none for a row the
+ * chart filled in, or one the result does not hold, such as a pie's
+ * "Other"); `rows` maps each table row to them, and `drawn` holds those
+ * of every item drawn.
+ */
+function heldRows(
+  { spec, table, info }: DataMark,
+  items: readonly Item[],
+  result: ResultSet,
+): {
+  rows: (table: number) => number[];
+  drawn: ReadonlyMap<string | undefined, ReadonlySet<number>>;
+  read: string[];
+} {
+  const read = readFields(spec).filter(
+    (field) => has(table, field) && columnOf(result, field) !== undefined,
+  );
+  const index = new Map<string, number[]>();
+  for (let row = 0; row < result.rowCount; row++) {
+    const key = JSON.stringify(read.map((field) => resultKey(valueIn(result, field, row))));
+    index.set(key, [...(index.get(key) ?? []), row]);
+  }
+  const rows = (position: number) =>
+    info.filled?.[position] === 1
+      ? []
+      : (index.get(JSON.stringify(read.map((field) => tableKey(table, field, position)))) ?? []);
+  // The rows drawn of each value field a mark draws apart, or of all.
+  const drawn = new Map<string | undefined, Set<number>>();
+  const x = fieldOf(spec, "x");
+  if (spec.type === "histogram" && x !== undefined) {
+    // Bins the query made: every row with a value stands in one.
+    const own = new Set<number>();
+    drawn.set(undefined, own);
+    for (let row = 0; row < result.rowCount; row++) {
+      const value = valueIn(result, x, row);
+      if (typeof value === "number" && Number.isFinite(value)) own.add(row);
+    }
+  } else {
+    for (const item of items) {
+      const own = drawn.get(item.shows) ?? new Set<number>();
+      drawn.set(item.shows, own);
+      for (const position of item.positions) for (const row of rows(position)) own.add(row);
+    }
+  }
+  return { rows, drawn, read };
+}
+
+/**
+ * What is wrong with a click on an item, worked out from the result:
+ * undefined where the click stands for the item's rows. Among the rows
+ * the mark draws, those its values select (a value, or a range holding
+ * a time bucket's or a bin's start) are the item's rows: each grouping it
+ * names holds for all of them, and together they leave out no other. A
+ * measure it names is its one row's value, and an item of one row of a
+ * mark that shows one measure names it. An item of a row the chart filled
+ * in names the groupings that row holds; one of rows the result does not
+ * hold names nothing.
+ */
+function clickFault(
+  mark: DataMark,
+  item: Item,
+  clicked: readonly ClickedValue[],
+  result: ResultSet,
+  held: ReturnType<typeof heldRows>,
+): string | "nothing" | undefined {
+  const { spec, table, info } = mark;
+  const filled = item.positions.filter((position) => info.filled?.[position] === 1);
+  // A bin the query made: the item's rows are the result's in its range.
+  const interval = item.groups.find(
+    (group): group is Extract<ProvenanceGroup, { from: number }> => "from" in group,
+  );
+  const rows = new Set<number>();
+  const drawn = held.drawn.get(item.shows) ?? new Set<number>();
+  if (interval !== undefined) {
+    for (const row of drawn) {
+      const value = valueIn(result, interval.field, row);
+      if (typeof value === "number" && value >= interval.from && value < interval.to) rows.add(row);
+    }
+  } else {
+    for (const position of item.positions) for (const row of held.rows(position)) rows.add(row);
+  }
+  const unheld = item.positions.length - filled.length > 0 && rows.size === 0;
+  if (unheld) return clicked.length === 0 ? undefined : `its rows are none of the result's`;
+  const measured = (value: ClickedValue) => columnOf(result, value.column)?.role === "measure";
+  const groupings = clicked.filter((value) => !measured(value));
+  if (filled.length > 0 && rows.size === 0) {
+    // A row filled in: the groupings it holds, as the result holds them.
+    const want = held.read.flatMap((field) => {
+      const column = columnOf(result, field);
+      if (column === undefined || column.role !== "dimension") return [];
+      const [position = 0] = filled;
+      return [
+        clickedOf(
+          column,
+          asResult(column, result, tableKey(table, field, position)),
+          result.timeZone,
+        ),
+      ];
+    });
+    if (clicked.length === 0 && want.length > 0) return "nothing";
+    const strays = clicked.filter((value) => !want.some((one) => same(one, value)));
+    return strays.length > 0 || want.some((one) => !clicked.some((value) => same(one, value)))
+      ? `a row filled in holds ${written(want)}`
+      : undefined;
+  }
+  // Each grouping named holds for every row of the item.
+  for (const value of groupings) {
+    if (![...rows].every((row) => selects(value, row, result))) {
+      return `not every row it is drawn from holds ${written([value])}`;
+    }
+  }
+  // Together they select no row the mark draws besides the item's, but
+  // rows no grouping tells apart from one of its own (a group on two rows).
+  const groupingColumns = result.columns.filter((column) => column.role === "dimension");
+  const alike = (row: number) =>
+    [...rows].some((own) =>
+      groupingColumns.every(
+        (column) =>
+          resultKey(valueIn(result, column.name, row)) ===
+          resultKey(valueIn(result, column.name, own)),
+      ),
+    );
+  const others = [...drawn].filter(
+    (row) =>
+      !rows.has(row) && !alike(row) && groupings.every((value) => selects(value, row, result)),
+  );
+  if (others.length > 0)
+    return groupings.length === 0 ? "nothing" : `it selects ${others.length} rows more`;
+  // A measure named is its one row's value; one shown alone is named.
+  // Rows alike in every field it reads hold one value of each.
+  const single = item.positions.length === 1 && rows.size > 0;
+  for (const value of clicked.filter(measured)) {
+    if (!single || ![...rows].every((row) => selects(value, row, result))) {
+      return `${written([value])} is no one row's value of it`;
+    }
+  }
+  if (single && item.shows === undefined && item.keyed !== true) {
+    const shown = valueFieldsOf(spec).filter(
+      (field) => columnOf(result, field)?.role === "measure",
+    );
+    const [only] = shown;
+    if (
+      shown.length === 1 &&
+      only !== undefined &&
+      !clicked.some((value) => value.column === only)
+    ) {
+      return `it does not name the ${only} it shows`;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Whether a row holds what a clicked value names: the value, or a start
+ * within its range. A click carries an endless number as none, as JSON
+ * has no other way to.
+ */
+function selects(value: ClickedValue, row: number, result: ResultSet): boolean {
+  const held = valueIn(result, value.column, row);
+  const own = typeof held === "number" && !Number.isFinite(held) ? null : held;
+  if ("value" in value) return resultKey(own) === resultKey(value.value);
+  if (typeof own !== "number") return false;
+  return own >= Number(value.from) && (own < Number(value.to) || own === Number(value.from));
+}
+
+/** The fields a mark reads: those its channels place, size, or color by, and its rows' `itemKey`. */
+function readFields(spec: Spec): string[] {
+  const key = typeof spec.itemKey === "string" ? [spec.itemKey] : [];
+  return [...new Set([...channelFields(spec), ...key])];
+}
+
+/** The fields a mark's items show as values, where it shows one; a row's item, every measure it reads. */
+function valueFieldsOf(spec: Spec): string[] {
+  switch (String(spec.type)) {
+    case "bar":
+    case "line":
+    case "area":
+      return valueFields(spec);
+    case "heatmap":
+      return fieldsOf(spec, "color");
+    case "boxplot":
+    case "histogram":
+      // A box's statistics and a bin's count are no row's value.
+      return [];
+    case "pie":
+    case "funnel":
+    case "treemap":
+    case "sunburst":
+    case "sankey":
+    case "radar":
+    case "gauge":
+      return fieldsOf(spec, "value");
+    default:
+      return channelFields(spec);
+  }
+}
+
+/** A value of a column as a click names it: a range for a time bucket or a bin. */
+function clickedOf(
+  column: ResultColumn,
+  value: string | number | boolean | null,
+  timeZone: string,
+): ClickedValue {
+  if (typeof value === "number" && column.unit !== undefined) {
+    return { column: column.name, from: value, to: bucketEnd(value, column.unit, timeZone) };
+  }
+  if (typeof value === "number" && column.binning !== undefined) {
+    const range = binRange(value, column.binning, column.baseType);
+    return {
+      column: column.name,
+      from: range?.from ?? value,
+      to: range?.to ?? binEnd(value, column.binning),
+    };
+  }
+  return { column: column.name, value };
+}
+
+/** A key of a table's value, as the result holds it: the result's own value of that key. */
+function asResult(
+  column: ResultColumn,
+  result: ResultSet,
+  key: string,
+): string | number | boolean | null {
+  if (key === NONE) return null;
+  for (let row = 0; row < result.rowCount; row++) {
+    const value = valueIn(result, column.name, row);
+    if (resultKey(value) === key) return value;
+  }
+  const number = Number(key);
+  return column.baseType === "string" || !Number.isFinite(number) ? key : number;
+}
+
+function columnOf(result: ResultSet, name: string): ResultColumn | undefined {
+  return result.columns.find((column) => column.name === name);
+}
+
+function valueIn(result: ResultSet, name: string, row: number): string | number | boolean | null {
+  const data = result.data[result.columns.findIndex((column) => column.name === name)];
+  if (data === undefined) return null;
+  const value = valueAt(data, row);
+  return typeof value === "number" && Number.isNaN(value) ? null : value;
+}
+
+function has(table: DataMark["table"], field: string): boolean {
+  try {
+    table.kind(field);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function finite(table: DataMark["table"], field: string, row: number): boolean {
+  try {
+    return Number.isFinite(table.numbers(field)[row] ?? Number.NaN);
+  } catch {
+    return false;
+  }
+}
+
+/** At most `ITEMS` of a list, spread over it: the first, the last, and evenly between. */
+function spread<T>(items: readonly T[]): T[] {
+  if (items.length <= ITEMS) return [...items];
+  const step = (items.length - 1) / (ITEMS - 1);
+  return [...Array(ITEMS).keys()].flatMap((index) => {
+    const item = items[Math.round(index * step)];
+    return item === undefined ? [] : [item];
+  });
+}
+
+function same(a: ClickedValue, b: ClickedValue): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function sameSet(a: readonly ClickedValue[], b: readonly ClickedValue[]): boolean {
+  return a.length === b.length && a.every((one) => b.some((other) => same(one, other)));
+}
+
+/** Clicked values as a fault writes them. */
+function written(values: readonly ClickedValue[]): string {
+  return values.length === 0
+    ? "nothing"
+    : values
+        .map((one) =>
+          "value" in one
+            ? `${one.column} ${String(one.value)}`
+            : `${one.column} ${one.from}–${one.to}`,
+        )
+        .join(", ");
+}

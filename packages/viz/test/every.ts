@@ -1,15 +1,20 @@
 import type { Json, ResultSet } from "@novi/core";
+import { renderToSVG } from "herceg";
 import { describe, expect, it } from "vitest";
 import {
   accepts,
   type ColumnControl,
+  type Drawing,
   type Drawn,
   drawingToSVG,
+  drawPicture,
   drawsAsImage,
+  drawsAsPicture,
   drawWith,
   family,
   fieldKind,
   isAdditive,
+  isBinned,
   noticeTexts,
   type PanelControl,
   type ResultStats,
@@ -23,8 +28,11 @@ import {
 import { account, PRIVATE_KEY, readText, specOf } from "./accounting.ts";
 import { crossBases, crossResults } from "./cross.ts";
 import { fixtureResults, render, staticContext } from "./helpers.ts";
+import { KNOWN, type KnownFault } from "./known.ts";
 import { NOTICES } from "./notices.ts";
-import { drawingFaults, MARKS_READ } from "./read.ts";
+import { decoded, reported } from "./omissions.ts";
+import { drawingFaults, MARKS_READ, SIZE } from "./read.ts";
+import { columnsRead, roleFaults } from "./roles.ts";
 
 /** Said where a column a picker chose is gone, or cannot be used there. */
 const GONE = "{setting}: “{column}” is no longer in the results.";
@@ -67,10 +75,22 @@ export interface SuiteOptions {
   /** Hold only these of the registry's visualizations to the suite. */
   only?: readonly string[];
   /**
+   * Hold these of the built-in visualizations in this run, as one part of
+   * the whole suite run in several files (`PARTS`), so test workers share
+   * it; the built-in lists of unread and known faults apply.
+   */
+  part?: readonly string[];
+  /**
    * The visualizations whose marks the suite cannot read from their
    * drawing, each with why; the built-in ones' are `UNREAD`.
    */
   unread?: Readonly<Record<string, string>>;
+  /**
+   * Faults found and not mended yet, each named with why (`KNOWN` for the
+   * built-in ones): left out of a visualization's failures, and a failure
+   * themselves once nothing drawn shows them.
+   */
+  known?: readonly KnownFault[];
 }
 
 /**
@@ -82,7 +102,6 @@ export interface SuiteOptions {
  * place and size are the result's, though their pixels are not read.
  */
 export const UNREAD: Readonly<Record<string, string>> = {
-  heatmap: "Herceg draws a heatmap's cells as one raster image in its SVG.",
   boxplot:
     "A box stands for its rows' quartiles, which Herceg computes; reading them back needs its method of quartiles.",
   sankey: "A flow is a band between nodes whose width the reader does not yet measure.",
@@ -155,17 +174,23 @@ function madeSettings(
     );
     for (const picker of pickers) {
       const value = drawnSettings[picker.key];
-      if (value !== null && value !== undefined && !(Array.isArray(value) && value.length === 0)) {
+      const offered = offeredBy(picker, result);
+      // A picker that chose for itself is moved: to another column it
+      // offers, and a list reversed and grown by one.
+      if (typeof value === "string") {
+        const other = offered.find((one) => one.name !== value && !chosen.has(one.name));
+        if (other !== undefined) made.push({ [picker.key]: other.name });
         continue;
       }
-      const offered = result.columns.filter((one) =>
-        accepts(picker.accepts, {
-          role: one.role,
-          family: family(one),
-          semanticType: one.semanticType,
-          additive: isAdditive(one),
-        }),
-      );
+      if (Array.isArray(value) && value.length > 0) {
+        const list = value.filter((name): name is string => typeof name === "string");
+        if (list.length > 1) made.push({ [picker.key]: [...list].reverse() });
+        const other = offered.find((one) => !list.includes(one.name) && !chosen.has(one.name));
+        if (other !== undefined && list.length < picker.max) {
+          made.push({ [picker.key]: [...list, other.name] });
+        }
+        continue;
+      }
       const column = offered.find((one) => !chosen.has(one.name));
       if (column === undefined) continue;
       const choice: StoredSettings = {
@@ -183,6 +208,22 @@ function madeSettings(
       if (next !== undefined) {
         for (const more of madeSettings(implementation, id, result, next, depth + 1)) {
           if (more.seriesSettings !== undefined) made.push({ ...choice, ...more });
+        }
+      }
+    }
+    // Two pickers of one column each that offer each other's choice trade them.
+    const singles = pickers.filter(
+      (picker) => picker.max === 1 && typeof drawnSettings[picker.key] === "string",
+    );
+    for (const [index, one] of singles.entries()) {
+      for (const other of singles.slice(index + 1)) {
+        const mine = String(drawnSettings[one.key]);
+        const theirs = String(drawnSettings[other.key]);
+        if (
+          offeredBy(one, result).some((column) => column.name === theirs) &&
+          offeredBy(other, result).some((column) => column.name === mine)
+        ) {
+          made.push({ [one.key]: theirs, [other.key]: mine });
         }
       }
     }
@@ -228,11 +269,33 @@ function madeSettings(
             ]),
           ),
         });
+        // A display alone, so what it changes is its own.
+        made.push({
+          [control.key]: Object.fromEntries(
+            result.columns.map((column) => [
+              column.name,
+              { display: displayFor(fieldKind(column)) },
+            ]),
+          ),
+        });
       }
     }
   }
   if (first !== undefined && depth === 0) made.push(savedWithEveryColumn(panel, pickers, first));
   return made;
+}
+
+/** The columns of a result a picker offers, by the panel's filter. */
+function offeredBy(picker: ColumnControl, result: ResultSet): ResultSet["columns"] {
+  return result.columns.filter((one) =>
+    accepts(picker.accepts, {
+      role: one.role,
+      family: family(one),
+      semanticType: one.semanticType,
+      additive: isAdditive(one),
+      binned: isBinned(one),
+    }),
+  );
 }
 
 /** A display a column of a kind takes: a format and a missing text, or a missing text alone. */
@@ -322,6 +385,278 @@ export function untriedControls(panel: SettingsPanel, tried: readonly StoredSett
     .filter((path) => !set.has(path));
 }
 
+/** A setting tried over a result: as drawn, and the drawing with none over the same result. */
+export interface Trial {
+  result: ResultSet;
+  settings: StoredSettings;
+  seen: Seen;
+  none: Seen;
+}
+
+/**
+ * The controls a setting moves: those it gives a value other than the
+ * drawing it is seen against resolved (with none, or the same setting
+ * without it), where the drawing then differs from that one in the way
+ * the value says. A column chosen is read by a mark, the columns of a
+ * list each read (a list reversed is held to its order by `roleFaults`),
+ * a text written is shown or names a field in the field rules Herceg is
+ * handed (which it writes wherever it names the field), and a color saved
+ * is drawn. Any other value changes what is drawn, and counts only where
+ * it is the one value changed, so the change is its own. A control set
+ * for each series or column moves when one entry does.
+ */
+export function movedControls(panel: SettingsPanel, trial: Trial): string[] {
+  const { seen, none, result, settings } = trial;
+  if (seen.drawn === undefined || seen.shown === undefined || seen.text === undefined) return [];
+  if (none.drawn === undefined || none.shown === undefined) return [];
+  const differs = seen.shown !== none.shown;
+  const text = seen.text;
+  const shown = seen.shown.toLowerCase();
+  const drawing = seen.drawn.drawing;
+  const read = new Set([...columnsRead(drawing, result).values()].flat());
+  const labels = new Set(labelsOf(drawing));
+  const defaults = none.drawn.settings as Record<string, unknown>;
+  const controls = controlsOf(panel);
+  // The values each control is given that are not those it is seen against.
+  const given = controls.map(({ path, control }) => ({
+    path,
+    control,
+    values: offDefault(settings, defaults, path),
+  }));
+  const changed = given.filter(({ values }) => values.length > 0).length;
+  const says = (control: PanelControl, value: unknown): boolean => {
+    switch (control.kind) {
+      case "column":
+        // What a drawing of its own reads, the suite cannot see: the
+        // change is its own where it is the one value changed.
+        if (drawing.kind === "element") return differs && changed === 1;
+        if (typeof value === "string") return differs && read.has(value);
+        return (
+          differs &&
+          changed === 1 &&
+          Array.isArray(value) &&
+          value.every((name) => typeof name === "string" && read.has(name))
+        );
+      case "text":
+        return (
+          typeof value === "string" && value !== "" && (text.includes(value) || labels.has(value))
+        );
+      case "color":
+        return typeof value === "string" && shown.includes(value.toLowerCase());
+      default:
+        return differs && changed === 1;
+    }
+  };
+  return given.flatMap(({ path, control, values }) =>
+    values.some((value) => says(control, value)) ? [path] : [],
+  );
+}
+
+/**
+ * The values a setting gives a control (by its path, `key.inner` for each
+ * series or column) that differ from the ones it is seen against.
+ */
+function offDefault(
+  settings: StoredSettings,
+  defaults: Record<string, unknown>,
+  path: string,
+): unknown[] {
+  const [key = "", inner] = path.split(".");
+  const own = settings[key];
+  if (inner === undefined) return own !== undefined && !same(own, defaults[key]) ? [own] : [];
+  if (own === null || typeof own !== "object" || Array.isArray(own)) return [];
+  const before = record(defaults[key]);
+  return Object.entries(own).flatMap(([entry, values]) => {
+    const value = record(values)?.[inner];
+    return value !== undefined && !same(value, record(before?.[entry])?.[inner]) ? [value] : [];
+  });
+}
+
+/** A stored value as a record, where it is one. */
+function record(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+/** The labels a drawing's field rules give fields: Herceg writes them wherever it names one. */
+function labelsOf(drawing: Drawing): string[] {
+  const fields =
+    drawing.kind === "chart"
+      ? drawing.options.fields
+      : drawing.kind === "grid" || drawing.kind === "pivot"
+        ? drawing.fields
+        : undefined;
+  const rules = Array.isArray(fields) ? fields : Object.values(fields ?? {});
+  return rules.flatMap((rule) => {
+    const label = record(rule)?.label;
+    return typeof label === "string" ? [label] : [];
+  });
+}
+
+/** A result a visualization is drawn over: the settings tried, and the drawing with none. */
+interface Run {
+  name: string;
+  result: ResultSet;
+  stats: ResultStats;
+  none: Seen;
+  tried: StoredSettings[];
+  /** The visualization's own variations for the result. */
+  variations: readonly StoredSettings[];
+}
+
+/** How a setting tried over a result is named in a failure. */
+function labelOf(name: string, settings: StoredSettings): string {
+  return Object.keys(settings).length === 0 ? name : `${name} ${JSON.stringify(settings)}`;
+}
+
+/** At most this many settings are tried to move one control the others left. */
+const TRIES = 64;
+
+/**
+ * Moves the controls the settings tried left where they were: each seen
+ * against a setting that gave it a value, less that value; then given
+ * each value it was given or offers, over each of the visualization's own
+ * variations, seen against the variation. Every setting so drawn is held
+ * to the suite (`hold`). Returns the controls moved.
+ */
+function moveTheRest(
+  implementation: VisualizationImplementation,
+  id: string,
+  runs: readonly Run[],
+  moved: ReadonlySet<string>,
+  hold: (label: string, faults: readonly string[]) => void,
+): string[] {
+  const { panel } = implementation;
+  const out: string[] = [];
+  const seenOf = new Map<string, Seen>();
+  const see = (run: Run, settings: StoredSettings): Seen => {
+    const key = labelOf(run.name, settings);
+    let seen = seenOf.get(key);
+    if (seen === undefined) {
+      seen = examine(implementation, id, run.result, settings, run.stats);
+      seenOf.set(key, seen);
+      // A setting tried already has been held.
+      if (!run.tried.some((one) => same(one, settings))) hold(key, seen.faults);
+    }
+    return seen;
+  };
+  for (const { path, control } of controlsOf(panel)) {
+    if (moved.has(path)) continue;
+    const [key = "", inner] = path.split(".");
+    const tries: { run: Run; settings: StoredSettings; base: StoredSettings }[] = [];
+    const values: unknown[] = [];
+    for (const run of runs) {
+      const defaults = (run.none.drawn?.settings ?? {}) as Record<string, unknown>;
+      for (const settings of run.tried) {
+        const given = offDefault(settings, defaults, path);
+        if (given.length === 0) continue;
+        for (const value of given) if (!values.some((one) => same(one, value))) values.push(value);
+        const base = without(settings, key, inner);
+        if (Object.keys(base).length > 0) tries.push({ run, settings, base });
+      }
+    }
+    if (inner === undefined) {
+      if (control.kind === "choice") values.push(...control.options.map((option) => option.value));
+      if (control.kind === "toggle") values.push(true, false);
+      for (const run of runs) {
+        // A picker chooses among the run's own columns.
+        const own =
+          control.kind === "column"
+            ? new Set(offeredBy(control, run.result).map((column) => column.name))
+            : undefined;
+        const fit = values.filter(
+          (value) =>
+            own === undefined ||
+            (typeof value === "string"
+              ? own.has(value)
+              : Array.isArray(value) && value.every((name) => own.has(String(name)))),
+        );
+        for (const variation of run.variations) {
+          if (key in variation) continue;
+          for (const value of fit.slice(0, 6)) {
+            tries.push({ run, settings: { ...variation, [key]: value as Json }, base: variation });
+          }
+        }
+      }
+    }
+    for (const { run, settings, base } of tries.slice(0, TRIES)) {
+      const none = see(run, base);
+      const seen = see(run, settings);
+      if (movedControls(panel, { result: run.result, settings, seen, none }).includes(path)) {
+        out.push(path);
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/** A setting without one control's values: a key, or one key of each series' or column's entry. */
+function without(settings: StoredSettings, key: string, inner: string | undefined): StoredSettings {
+  const { [key]: own, ...rest } = settings;
+  if (inner === undefined) return rest;
+  const entries = record(own);
+  if (entries === undefined) return rest;
+  const kept: Record<string, Json> = {};
+  for (const [entry, values] of Object.entries(entries)) {
+    const { [inner]: _, ...others } = record(values) ?? {};
+    if (Object.keys(others).length > 0) kept[entry] = others as Json;
+  }
+  return Object.keys(kept).length > 0 ? { ...rest, [key]: kept } : rest;
+}
+
+/** The controls of a panel none of the trials moved (`movedControls`): each must be moved by some. */
+export function unmovedControls(panel: SettingsPanel, moved: Iterable<string>): string[] {
+  const all = new Set(moved);
+  return controlsOf(panel)
+    .map(({ path }) => path)
+    .filter((path) => !all.has(path));
+}
+
+/** A drawing's markup without the ids Herceg numbers each drawing's parts by. */
+function withoutIds(markup: string): string {
+  return markup.replace(/herceg-[a-z]+-\d+/g, "herceg");
+}
+
+/**
+ * What a drawing shows, to tell two apart: as the suite renders it, and
+ * for a chart the field rules Herceg writes its values by, for a table its
+ * columns as a page draws them (a bar behind numbers, colored cells), and
+ * for a tile all a page draws of it (its sparkline drawn).
+ */
+function shownOf(drawing: Drawing, markup: string): string {
+  switch (drawing.kind) {
+    case "grid":
+      return `${markup}\n${JSON.stringify(drawing.columns)}`;
+    case "tile": {
+      const tile = drawing.tile;
+      const sparkline =
+        tile.type === "trend" && tile.sparkline !== null
+          ? withoutIds(renderToSVG({ ...tile.sparkline, width: 200, height: 60 }))
+          : null;
+      return `${markup}\n${JSON.stringify({ ...tile, sparkline })}`;
+    }
+    case "chart":
+      // The field rules Herceg is handed: it writes values by them wherever
+      // it names a field, tooltips among them.
+      return `${withoutIds(markup)}\n${JSON.stringify(drawing.options.fields ?? null)}`;
+    default:
+      return withoutIds(markup);
+  }
+}
+
+/** Whether two stored values are the same: equal, or lists and records of the same. */
+function same(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  return [...keys].every((key) =>
+    same((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]),
+  );
+}
+
 /**
  * What is wrong with a visualization drawn: that it throws, writes a key
  * as text, leaves a row out unsaid, or draws what is not the numbers.
@@ -333,28 +668,66 @@ export function faultsOf(
   settings: StoredSettings,
   stats: ResultStats = resultStats(result),
 ): string[] {
+  return examine(implementation, id, result, settings, stats).faults;
+}
+
+/** A visualization drawn with a setting: what is wrong with it, and what it shows. */
+export interface Seen {
+  faults: string[];
+  /** The drawing, where it is drawn. */
+  drawn?: Drawn | undefined;
+  /**
+   * What it shows, to tell two drawings apart: as the suite renders it
+   * (`render`), with what a page draws of a table's columns and a tile
+   * beside the words, where it is drawn.
+   */
+  shown?: string | undefined;
+  /** The words it shows, where it is drawn. */
+  text?: string | undefined;
+}
+
+/** A visualization drawn with a setting, held to the suite (`faultsOf`). */
+export function examine(
+  implementation: VisualizationImplementation,
+  id: string,
+  result: ResultSet,
+  settings: StoredSettings,
+  stats: ResultStats = resultStats(result),
+): Seen {
   const failures: string[] = [];
   let drawn: Drawn;
+  let markup: string;
+  let drawnChart: ReturnType<typeof reported> | undefined;
   try {
     drawn = drawWith(implementation, id, result, settings, staticContext(), stats);
-    const shown = readText(render(drawn.drawing, result, drawn.settings));
-    if (PRIVATE_KEY.test(shown)) failures.push("a key is written as text");
+    // A chart is drawn once, as `render` draws it, with Herceg's report.
+    drawnChart = drawn.drawing.kind === "chart" ? reported(drawn.drawing, SIZE) : undefined;
+    markup = drawnChart?.svg ?? render(drawn.drawing, result, drawn.settings);
+    if (PRIVATE_KEY.test(readText(markup))) failures.push("a key is written as text");
   } catch (error) {
     for (const entry of staleSettings(error) ?? [])
       said.add(entry.reason === "gone" ? GONE : UNFIT);
-    return [error instanceof Error ? error.message : String(error)];
+    return { faults: [error instanceof Error ? error.message : String(error)] };
   }
   for (const notice of drawn.notices) {
     for (const one of [notice, ...(notice.each ?? [])]) said.add(one.source);
   }
   for (const issue of drawn.issues) said.add(issue.source ?? issue.message);
   // What changes the reading is said in the export, in the notices' words.
-  if (drawsAsImage(drawn.drawing)) {
-    const exported = readText(drawingToSVG(drawn, result, staticContext()));
-    for (const text of noticeTexts(drawn.notices)) {
-      if (!exported.includes(text)) failures.push(`its export does not say "${text}"`);
+  const notices = noticeTexts(drawn.notices);
+  if (notices.length > 0 && drawsAsImage(drawn.drawing)) {
+    // Its lines wrapped to the drawing's width: read word by word.
+    const exported = words(decoded(readText(drawingToSVG(drawn, result, staticContext()))));
+    for (const text of notices) {
+      if (!exported.includes(words(text))) failures.push(`its export does not say "${text}"`);
     }
   }
+  // A picture says what its drawing says, every row left out among it.
+  // Drawn whenever it says something, and with no settings, where a
+  // picture could say what its drawing does not.
+  const pictured = notices.length > 0 || Object.keys(settings).length === 0;
+  if (pictured && drawsAsPicture(drawn.drawing))
+    failures.push(...pictureFaults(implementation, id, result, settings, drawn, stats));
   const { drawing } = drawn;
   if (drawing.truncated !== result.truncated) failures.push("cut short unsaid");
   const { rows, shown } = account(drawing, result);
@@ -366,9 +739,66 @@ export function faultsOf(
     }
   }
   failures.push(...colorFaults(drawn, settings));
-  failures.push(...drawingFaults(drawing, result, settings));
-  return failures;
+  failures.push(
+    ...roleFaults(implementation.panel, drawn, result, settings, (pinned) => {
+      try {
+        return drawWith(implementation, id, result, pinned, staticContext(), stats);
+      } catch {
+        return undefined;
+      }
+    }),
+  );
+  failures.push(...drawingFaults(drawing, result, settings, drawn.settings, drawnChart));
+  return { faults: failures, drawn, shown: shownOf(drawing, markup), text: readText(markup) };
 }
+
+/**
+ * Faults of a drawing's picture (`drawPicture`): it says the notices its
+ * drawing says, no more and no fewer, each in the same words and written
+ * in the picture, its lines wrapped to its width; so what the suite
+ * accounts for of the drawing (every row drawn or said to be left out)
+ * holds for the picture too.
+ */
+function pictureFaults(
+  implementation: VisualizationImplementation,
+  id: string,
+  result: ResultSet,
+  settings: StoredSettings,
+  drawn: Drawn,
+  stats: ResultStats,
+): string[] {
+  let picture: ReturnType<typeof drawPicture>;
+  try {
+    picture = drawPicture(implementation, id, result, settings, PICTURE, stats);
+  } catch (error) {
+    return [
+      `its picture cannot be drawn: ${error instanceof Error ? error.message : String(error)}`,
+    ];
+  }
+  const faults: string[] = [];
+  const said = noticeTexts(drawn.notices);
+  const pictured = noticeTexts(picture.notices);
+  for (const text of said)
+    if (!pictured.includes(text)) faults.push(`its picture does not say "${text}"`);
+  for (const text of pictured)
+    if (!said.includes(text)) faults.push(`its picture says "${text}", which its drawing does not`);
+  const written = words(decoded(readText(picture.svg)));
+  for (const text of pictured) {
+    if (!written.includes(words(text))) faults.push(`its picture does not write "${text}"`);
+  }
+  return faults;
+}
+
+/** A text's words, one space apart: as it reads however its lines are wrapped. */
+function words(text: string): string {
+  return text
+    .split(/\s+/)
+    .filter((word) => word !== "")
+    .join(" ");
+}
+
+/** How the suite draws a picture: the page's light mode, in English. */
+const PICTURE = { title: "Drawn by the suite", theme: "light", locale: "en-US" } as const;
 
 /**
  * A color saved for a series is the color it is drawn in (the chart's
@@ -411,15 +841,145 @@ function marksRead(drawn: Drawn): boolean {
   });
 }
 
+/** What the suite found of a visualization over results: each fault with the setting that showed it. */
+export interface Held {
+  faults: { label: string; fault: string }[];
+  /** Every setting tried. */
+  tried: StoredSettings[];
+  /** The visualization's own variations, over every result. */
+  declared: StoredSettings[];
+  /** Whether the suite read the marks of every drawing. */
+  read: boolean;
+}
+
+/**
+ * A visualization held to the suite over the results it fits, with every
+ * setting worth trying (`settingsToTry`): what each drawing shows wrong,
+ * and every control no setting moves (`movedControls`, then `moveTheRest`).
+ */
+export function heldToSuite(
+  implementation: VisualizationImplementation,
+  id: string,
+  results: readonly { name: string; result: ResultSet; settings?: readonly StoredSettings[] }[],
+  fits: (result: ResultSet, stats: ResultStats) => boolean,
+): Held {
+  const held: Held = { faults: [], tried: [], declared: [], read: true };
+  const moved = new Set<string>();
+  const runs: Run[] = [];
+  const hold = (label: string, faults: readonly string[]) => {
+    for (const fault of faults) held.faults.push({ label, fault });
+  };
+  for (const { name, result, settings: own = [] } of results) {
+    const stats = resultStats(result);
+    if (!fits(result, stats)) continue;
+    let first: Drawn | undefined;
+    try {
+      first = drawWith(implementation, id, result, {}, staticContext(), stats);
+      held.read &&= marksRead(first);
+    } catch {
+      // Its failure is reported where it is tried.
+    }
+    const variations = implementation.variations?.(result.columns, stats) ?? [];
+    held.declared.push(...variations);
+    let none: Seen | undefined;
+    const run: Run = { name, result, stats, none: { faults: [] }, tried: [], variations };
+    for (const settings of [...settingsToTry(implementation, id, result, stats, first), ...own]) {
+      held.tried.push(settings);
+      run.tried.push(settings);
+      const seen = examine(implementation, id, result, settings, stats);
+      // The first tried is none: what each other setting moves is seen against it.
+      none ??= seen;
+      run.none = none;
+      for (const path of movedControls(implementation.panel, { result, settings, seen, none })) {
+        moved.add(path);
+      }
+      hold(labelOf(name, settings), seen.faults);
+    }
+    runs.push(run);
+  }
+  // Controls left where they were are moved apart from the rest.
+  for (const path of moveTheRest(implementation, id, runs, moved, hold)) moved.add(path);
+  hold(
+    id,
+    unmovedControls(implementation.panel, moved).map((path) => unmovedFault(path)),
+  );
+  return held;
+}
+
+/** The suite's words for a control no setting moves. */
+export function unmovedFault(path: string): string {
+  return `“${path}” is moved by no setting`;
+}
+
+/**
+ * The examples the registry's visualizations bring (`example`), each with
+ * its visualization's id, loaded once per registry. The suite keeps its
+ * own results besides (the fixtures, and the cross of what can go wrong:
+ * missing values, negative and zero ones, a group on two rows, a period
+ * with no rows, rows cut short), which the examples do not cover.
+ */
+function examplesOf(
+  registry: VisualizationRegistry,
+): Promise<{ id: string; result: ResultSet; settings?: StoredSettings | undefined }[]> {
+  let loading = EXAMPLES.get(registry);
+  if (loading === undefined) {
+    loading = Promise.all(
+      registry.list().map(async (definition) => {
+        const example = await definition.example?.();
+        return example === undefined ? [] : [{ id: definition.id, ...example }];
+      }),
+    ).then((each) => each.flat());
+    EXAMPLES.set(registry, loading);
+  }
+  return loading;
+}
+
+const EXAMPLES = new WeakMap<
+  VisualizationRegistry,
+  Promise<{ id: string; result: ResultSet; settings?: StoredSettings | undefined }[]>
+>();
+
+/**
+ * The built-in visualizations in parts of about equal time, each held to
+ * the suite in a file of its own (`accounting*.test.ts`) so test workers
+ * share the run; `accounting.test.ts` holds that they are every one.
+ */
+export const PARTS: readonly (readonly string[])[] = [
+  ["area"],
+  ["bar"],
+  ["line", "combo"],
+  ["row", "heatmap", "radar", "sankey", "histogram", "boxplot", "candlestick", "map"],
+  [
+    "scatter",
+    "table",
+    "pivot",
+    "number",
+    "trend",
+    "gauge",
+    "progress",
+    "pie",
+    "funnel",
+    "treemap",
+    "sunburst",
+  ],
+];
+
+/** Describes the suite every visualization of a registry is held to (`SuiteOptions`). */
 export function describeEveryVisualization(
   registry: VisualizationRegistry,
   options: SuiteOptions = {},
 ): void {
   const { only } = options;
   const unread = options.unread ?? UNREAD;
+  const known = options.known ?? (only === undefined ? KNOWN : []);
+  const { part } = options;
   const definitions = registry
     .list()
-    .filter((definition) => only === undefined || only.includes(definition.id));
+    .filter(
+      (definition) =>
+        (only === undefined || only.includes(definition.id)) &&
+        (part === undefined || part.includes(definition.id)),
+    );
   const results = [...fixtureResults(), ...crossResults()];
 
   describe("every visualization, over every result it fits, with every setting worth trying", () => {
@@ -431,39 +991,39 @@ export function describeEveryVisualization(
     for (const definition of definitions) {
       it(`${definition.id} draws every row or counts it, and draws what the numbers are`, async () => {
         const implementation = await definition.load();
+        const own = known.filter((entry) => entry.visualizations.includes(definition.id));
+        const shown = new Set<KnownFault>();
+        // Its own example with the settings it was given; every other's as a result.
+        const examples = (await examplesOf(registry)).map((example) => ({
+          name: `the example of ${example.id}`,
+          result: example.result,
+          settings:
+            example.id === definition.id && example.settings !== undefined
+              ? [example.settings]
+              : [],
+        }));
+        const held = heldToSuite(
+          implementation,
+          definition.id,
+          [...results, ...examples],
+          (result, stats) => definition.suitability(result.columns, stats).fits,
+        );
         const failures: string[] = [];
-        const tried: StoredSettings[] = [];
-        const declared: StoredSettings[] = [];
-        let read = true;
-        for (const { name, result } of results) {
-          const stats = resultStats(result);
-          if (!definition.suitability(result.columns, stats).fits) continue;
-          let first: Drawn | undefined;
-          try {
-            first = drawWith(implementation, definition.id, result, {}, staticContext(), stats);
-            read &&= marksRead(first);
-          } catch {
-            // Its failure is reported below.
-          }
-          declared.push(...(implementation.variations?.(result.columns, stats) ?? []));
-          for (const settings of settingsToTry(
-            implementation,
-            definition.id,
-            result,
-            stats,
-            first,
-          )) {
-            tried.push(settings);
-            const label =
-              Object.keys(settings).length === 0 ? name : `${name} ${JSON.stringify(settings)}`;
-            for (const fault of faultsOf(implementation, definition.id, result, settings, stats)) {
-              failures.push(`${label}: ${fault}`);
-            }
-          }
+        for (const { label, fault } of held.faults) {
+          const entry = own.find((one) => one.fault.test(fault));
+          if (entry === undefined) failures.push(`${label}: ${fault}`);
+          else shown.add(entry);
         }
-        expect(failures).toEqual([]);
-        // Every control a person can set is tried; numbers and bands by its variations.
+        const { tried, declared, read } = held;
         const { panel } = implementation;
+        expect(failures).toEqual([]);
+        // A known fault nothing shows any more is mended: take it out of the list.
+        expect(
+          own.filter((entry) => !shown.has(entry)).map((entry) => entry.name),
+          "known faults no drawing shows",
+        ).toEqual([]);
+        // Every control a person can set is moved, and changes the drawing as
+        // its value says (above); numbers and bands by its variations.
         expect(untriedControls(panel, tried), "controls of the panel no setting sets").toEqual([]);
         const ranged = controlsOf(panel).flatMap(({ path, control }) =>
           control.kind === "number" || control.kind === "bands" ? [path] : [],
@@ -489,7 +1049,7 @@ export function describeEveryVisualization(
         // Each is read in `notices.ts` before it ships.
         const known = new Set(NOTICES.map((entry) => entry.source));
         expect([...said].filter((source) => !known.has(source))).toEqual([]);
-        expect(said.size).toBeGreaterThan(20);
+        expect(said.size).toBeGreaterThan(part === undefined ? 20 : 0);
       });
 
       it("draws every result as its automatic choice", async () => {

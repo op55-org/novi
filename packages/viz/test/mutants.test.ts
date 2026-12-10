@@ -1,5 +1,5 @@
 import type { ResultSet } from "@novi/core";
-import { bar, rule } from "herceg";
+import { bar, heatmap, line, point, radar, renderToSVG, rule, table } from "herceg";
 import type { FieldRule } from "herceg/fields";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../src/fixtures.ts";
@@ -13,9 +13,12 @@ import {
   type SettingsPanel,
   type VisualizationImplementation,
 } from "../src/index.ts";
-import { crossBases } from "./cross.ts";
-import { faultsOf, settingsToTry, untriedControls } from "./every.ts";
+import { specOf } from "./accounting.ts";
+import { crossBases, crossResults } from "./cross.ts";
+import { readDrawing, SYMBOLS } from "./drawn.ts";
+import { faultsOf, heldToSuite, settingsToTry, untriedControls } from "./every.ts";
 import { registry, staticContext } from "./helpers.ts";
+import { SMALL, smallFaults } from "./sizes.ts";
 
 /**
  * The suite's checker (`faultsOf`, as `every.ts` runs it) against charts
@@ -86,9 +89,15 @@ describe("charts made to be wrong", () => {
         ),
       ),
     );
-    // Read both ways: by the bars' lengths, and by what it hands Herceg.
+    // Read every way: by what it hands Herceg, the values written on its
+    // bars, its tooltips, and the bars' lengths.
     expect(faultsOf(mutant, "bar", result, {})).toEqual([
       expect.stringContaining("bar hands Herceg 3 rows the result does not hold"),
+      "it writes 4.5 on its marks, which is no value of its rows",
+      "it writes 15 on its marks, which is no value of its rows",
+      "it writes 9 on its marks, which is no value of its rows",
+      "3 tooltips say what no row is (“A / Count: 4.5”)",
+      "3 clicks on bar stand for other rows than they are drawn from (team A, count 4.5: its rows are none of the result's)",
       expect.stringContaining("have no bar of their length"),
     ]);
   });
@@ -141,6 +150,30 @@ describe("charts made to be wrong", () => {
     expect(faults).toContain("two bars are drawn over each other");
   });
 
+  it("one that covers a month's bar with another fails: bars of one place are drawn over each other", async () => {
+    const mutant = await changed("bar", (input, build) => {
+      const drawing = chart(build(input));
+      const spec = specOf(drawing.options.marks[0]);
+      const info = drawing.marks.bar;
+      if (spec === undefined || info === undefined) throw new Error("no bar mark");
+      // The same bars again, at the same months, declared as a mark of the
+      // result's rows.
+      const again = bar(info.table, {
+        ...(spec as unknown as Parameters<typeof bar>[1]),
+        id: "again",
+        dodge: false,
+      });
+      return {
+        ...drawing,
+        options: { ...drawing.options, marks: [...drawing.options.marks, again] },
+        marks: { ...drawing.marks, again: info },
+      };
+    });
+    expect(faultsOf(mutant, "bar", byMonth(), {})).toContain(
+      "two bars of one place are drawn over each other",
+    );
+  });
+
   it("one that draws the rows in another order fails: the line follows another order", async () => {
     const result = byMonth();
     const months = fixtures.periods({ year: 2026, month: 1 }, 3, "month");
@@ -157,9 +190,10 @@ describe("charts made to be wrong", () => {
         ),
       ),
     );
-    // Read both ways: by the line's order, and by what it hands Herceg.
+    // Read every way: by the line's order, by what it hands Herceg, and by its clicks.
     expect(faultsOf(mutant, "line", result, {})).toEqual([
       expect.stringContaining("line hands Herceg 3 rows the result does not hold"),
+      expect.stringContaining("3 clicks on line stand for other rows than they are drawn from"),
       "the line's values follow another order than the rows' along the axis",
     ]);
   });
@@ -243,9 +277,12 @@ describe("the reviewer's charts made to be wrong", () => {
       ];
       return { ...drawing, options: { ...drawing.options, fields } };
     });
-    expect(faultsOf(mutant, "bar", result, {})).toEqual([
-      expect.stringContaining("bars stand where the axis names another row"),
-    ]);
+    expect(faultsOf(mutant, "bar", result, {})).toEqual(
+      expect.arrayContaining([
+        "its axis runs B, C, A; the results run A, B, C",
+        expect.stringContaining("bars stand where the axis names another row"),
+      ]),
+    );
   });
 
   it("one that swaps the names of two series in its legend fails: a name is not its color's", async () => {
@@ -264,10 +301,12 @@ describe("the reviewer's charts made to be wrong", () => {
       ];
       return { ...drawing, options: { ...drawing.options, fields } };
     });
-    expect(faultsOf(mutant, "bar", result, { x: "team", series: "region" })).toEqual([
-      expect.stringMatching(/^its legend names #\w+ “West”; that color's series is “East”$/),
-      expect.stringMatching(/^its legend names #\w+ “East”; that color's series is “West”$/),
-    ]);
+    expect(faultsOf(mutant, "bar", result, { x: "team", series: "region" })).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/^its legend names #\w+ “West”; that color's series is “East”$/),
+        expect.stringMatching(/^its legend names #\w+ “East”; that color's series is “West”$/),
+      ]),
+    );
   });
 
   it("one that draws 100, 200, and 300 for 100.4, 200.4, and 300.4 fails: it hands Herceg other values", async () => {
@@ -290,6 +329,8 @@ describe("the reviewer's charts made to be wrong", () => {
     );
     expect(faultsOf(mutant, "bar", result, {})).toEqual([
       expect.stringContaining("bar hands Herceg 3 rows the result does not hold"),
+      "3 tooltips say what no row is (“A / Count: 100”)",
+      "3 clicks on bar stand for other rows than they are drawn from (team A, count 100: its rows are none of the result's)",
     ]);
   });
 
@@ -350,6 +391,279 @@ describe("the reviewer's charts made to be wrong", () => {
   }
 });
 
+/** A column of names, for the third re-check's charts. */
+const named = (name: string) => ({
+  name,
+  displayName: name.toUpperCase(),
+  baseType: "string" as const,
+});
+/** A sum, for the third re-check's charts. */
+const summed = (name: string) => ({
+  name,
+  displayName: name.toUpperCase(),
+  baseType: "float" as const,
+  kind: "aggregation" as const,
+  additive: true,
+});
+/** A heatmap's cells: x, y, the value it is colored by, and another. */
+const cells = () =>
+  fixtures.makeResult(
+    [named("x"), named("y"), summed("v"), summed("other")],
+    [
+      ["A", "P", 1, 90],
+      ["B", "P", 2, 80],
+      ["A", "Q", 3, 70],
+      ["B", "Q", 4, 60],
+    ],
+  );
+
+/** Revenue and cost by team: A 10 and 90, B 20 and 80, C 30 and 70. */
+const revenueAndCost = () =>
+  fixtures.makeResult(
+    [named("team"), summed("revenue"), summed("cost")],
+    [
+      ["A", 10, 90],
+      ["B", 20, 80],
+      ["C", 30, 70],
+    ],
+  );
+
+describe("the third re-check's charts made to be wrong", () => {
+  it("bars that read Cost where the settings choose Revenue fail: a mark reads a column no setting chose", async () => {
+    const result = revenueAndCost();
+    const mutant = await changed("bar", (input, build) => {
+      const drawing = chart(build(input));
+      const spec = specOf(drawing.options.marks[0]);
+      const info = drawing.marks.bar;
+      if (spec === undefined || info === undefined) throw new Error("no bar mark");
+      const mark = bar(info.table, {
+        ...(spec as unknown as Parameters<typeof bar>[1]),
+        y: "cost",
+      });
+      return { ...drawing, options: { ...drawing.options, marks: [mark] } };
+    });
+    expect(faultsOf(mutant, "bar", result, { x: "team", y: ["revenue"], labels: false })).toEqual([
+      "bar reads “COST”, which no setting chose",
+      "Y axis chose “REVENUE”, which nothing drawn reads",
+      "3 clicks on bar stand for other rows than they are drawn from (team A, revenue 10: it does not name the cost it shows)",
+    ]);
+  });
+
+  /** The reviewer's bars of Revenue, changed by `change`. */
+  const revenueBars = (change: (spec: Parameters<typeof bar>[1]) => Parameters<typeof bar>[1]) =>
+    changed("bar", (input, build) => {
+      const drawing = chart(build(input));
+      const spec = specOf(drawing.options.marks[0]);
+      const info = drawing.marks.bar;
+      if (spec === undefined || info === undefined) throw new Error("no bar mark");
+      const own = change(spec as unknown as Parameters<typeof bar>[1]);
+      return { ...drawing, options: { ...drawing.options, marks: [bar(info.table, own)] } };
+    });
+
+  it("bars whose every value label says 999 fail: a number written on a mark is no row's value", async () => {
+    const mutant = await revenueBars((spec) => ({ ...spec, labels: { content: ["999"] } }));
+    expect(
+      faultsOf(mutant, "bar", revenueAndCost(), { x: "team", y: ["revenue"], labels: true }),
+    ).toEqual([
+      "it writes 999 on its marks, which is no value of its rows",
+      "it writes 999 on its marks, which is no value of its rows",
+      "it writes 999 on its marks, which is no value of its rows",
+    ]);
+  });
+
+  it("bars whose every tooltip says 999 fail: a tooltip is no row's", async () => {
+    const mutant = await revenueBars((spec) => ({ ...spec, tooltip: { content: ["999"] } }));
+    expect(
+      faultsOf(mutant, "bar", revenueAndCost(), { x: "team", y: ["revenue"], labels: false }),
+    ).toEqual(["3 tooltips say what no row is (“A / 999”)"]);
+  });
+
+  it("bars whose axis names A, B, and C as X, Y, and Z fail: a name on the axis is no row's", async () => {
+    const mutant = await changed("bar", (input, build) => {
+      const drawing = chart(build(input));
+      const fields = [
+        ...((drawing.options.fields ?? []) as FieldRule[]),
+        {
+          match: "team",
+          mappings: [
+            { value: "A", text: "X" },
+            { value: "B", text: "Y" },
+            { value: "C", text: "Z" },
+          ],
+        },
+      ];
+      return { ...drawing, options: { ...drawing.options, fields } };
+    });
+    expect(
+      faultsOf(mutant, "bar", revenueAndCost(), { x: "team", y: ["revenue"], labels: false }),
+    ).toEqual(
+      expect.arrayContaining([
+        "its axis writes “X”, which names no TEAM of its rows",
+        "its axis writes “Y”, which names no TEAM of its rows",
+        "its axis writes “Z”, which names no TEAM of its rows",
+      ]),
+    );
+  });
+
+  it("a line whose categories run A, C, B where the results run A, B, C fails: the axis runs in another order", async () => {
+    const mutant = await changed("line", (input, build) => {
+      const drawing = chart(build(input));
+      return {
+        ...drawing,
+        options: { ...drawing.options, x: { ...drawing.options.x, domain: ["A", "C", "B"] } },
+      };
+    });
+    expect(faultsOf(mutant, "line", revenueAndCost(), { x: "team", y: ["revenue"] })).toEqual([
+      "its axis runs A, C, B; the results run A, B, C",
+    ]);
+  });
+
+  it("a heatmap whose color scale runs past its values fails: its cells are not their values' colors", async () => {
+    const mutant = await changed("heatmap", (input, build) => {
+      const drawing = chart(build(input));
+      const spec = specOf(drawing.options.marks[0]);
+      const info = drawing.marks.heatmap;
+      if (spec === undefined || info === undefined) throw new Error("no heatmap mark");
+      const mark = heatmap(info.table, {
+        ...(spec as unknown as Parameters<typeof heatmap>[1]),
+        colorDomain: [0, 40],
+      });
+      return { ...drawing, options: { ...drawing.options, marks: [mark] } };
+    });
+    expect(faultsOf(mutant, "heatmap", cells(), { x: "x", y: "y", color: "v" })).toEqual([
+      "its color scale runs from 0 to 40 for values from 1 to 4",
+      "3 cells are not drawn in the color their value takes on the scale",
+    ]);
+  });
+
+  it("a heatmap colored by another column than its settings choose fails: a mark reads a column no setting chose", async () => {
+    const result = cells();
+    const mutant = await changed("heatmap", (input, build) => {
+      const drawing = chart(build(input));
+      const spec = specOf(drawing.options.marks[0]);
+      const info = drawing.marks.heatmap;
+      if (spec === undefined || info === undefined) throw new Error("no heatmap mark");
+      const mark = heatmap(info.table, {
+        ...(spec as unknown as Parameters<typeof heatmap>[1]),
+        color: "other",
+      });
+      return { ...drawing, options: { ...drawing.options, marks: [mark] } };
+    });
+    expect(faultsOf(mutant, "heatmap", result, { x: "x", y: "y", color: "v" })).toEqual(
+      expect.arrayContaining([
+        "heatmap reads “OTHER”, which no setting chose",
+        "Color by chose “V”, which nothing drawn reads",
+      ]),
+    );
+  });
+
+  it("a heatmap that declares one table and hands Herceg another fails: what Herceg was given is read", async () => {
+    const result = cells();
+    const tenfold = fixtures.makeResult(result.columns, [
+      ["A", "P", 10, 90],
+      ["B", "P", 20, 80],
+      ["A", "Q", 30, 70],
+      ["B", "Q", 40, 60],
+    ]);
+    const mutant = await changed("heatmap", (input, build) => {
+      const drawing = chart(build(input));
+      const spec = specOf(drawing.options.marks[0]);
+      if (spec === undefined) throw new Error("no heatmap mark");
+      // The declared table stays the result's; the mark draws another.
+      const mark = heatmap(chartTable(tenfold), spec as unknown as Parameters<typeof heatmap>[1]);
+      return { ...drawing, options: { ...drawing.options, marks: [mark] } };
+    });
+    expect(faultsOf(mutant, "heatmap", result, { x: "x", y: "y", color: "v" })).toEqual(
+      expect.arrayContaining([
+        "heatmap declares one table and hands Herceg another",
+        expect.stringContaining("heatmap hands Herceg 4 rows the result does not hold"),
+      ]),
+    );
+  });
+});
+
+describe("Herceg's own account of what it left out", () => {
+  it("a line whose issues blame Count for the row it leaves out for its Month fails by Herceg's report alone", async () => {
+    const result = crossResults().find(
+      (entry) => entry.name === "count by month, month missing in a row",
+    )?.result;
+    if (result === undefined) throw new Error("no such result");
+    const own = (await registry.load("line")) as VisualizationImplementation;
+    expect(faultsOf(own, "line", result, {})).toEqual([]);
+    // The row with no month handed to Herceg, and counted, in the same
+    // words, as a row of the column the line measures.
+    const mutant = await changed("line", (input, build) => {
+      const drawing = chart(build(input));
+      const spec = specOf(drawing.options.marks[0]);
+      const info = drawing.marks.line;
+      if (spec === undefined || info === undefined) throw new Error("no line mark");
+      const every = line(input.table, spec as unknown as Parameters<typeof line>[1]);
+      return {
+        ...drawing,
+        options: { ...drawing.options, marks: [every, ...drawing.options.marks.slice(1)] },
+        marks: { ...drawing.marks, line: { ...info, table: input.table } },
+        issues: (drawing.issues ?? []).map((issue) =>
+          issue.column === "month" ? { ...issue, column: "count" } : issue,
+        ),
+      };
+    });
+    expect(faultsOf(mutant, "line", result, {})).toEqual([
+      "Herceg leaves 1 rows of line out for their month (1 rows missing-value); its issues count 0",
+    ]);
+  });
+});
+
+describe("points of every symbol", () => {
+  /** A scatter whose points are drawn as `symbol`, over `drawn`'s rows where given. */
+  const drawnAs = (symbol: string, drawn?: ResultSet) =>
+    changed("scatter", (input, build) => {
+      const drawing = chart(build(drawn === undefined ? input : over(input, drawn)));
+      const spec = specOf(drawing.options.marks[0]);
+      const info = drawing.marks.points;
+      if (spec === undefined || info === undefined) throw new Error("no point mark");
+      const own = { ...(spec as unknown as Parameters<typeof point>[1]), symbol };
+      return {
+        ...drawing,
+        options: {
+          ...drawing.options,
+          marks: [point(info.table, own) as (typeof drawing.options.marks)[number]],
+        },
+      };
+    });
+
+  it("reads points drawn as diamonds: as drawn they pass, and doubled they fail", async () => {
+    const result = fixtures.twoCountsByTeamAndRegion();
+    expect(faultsOf(await drawnAs("diamond"), "scatter", result, {})).toEqual([]);
+    const twice = await drawnAs("diamond", doubled(result));
+    // Its four diamonds are read where the rows' numbers are not.
+    expect(faultsOf(twice, "scatter", result, {})).toEqual(
+      expect.arrayContaining(["4 points are drawn for 1 rows"]),
+    );
+  });
+
+  it("knows every symbol Herceg draws, and reads a shape it does not know as unread, never as no point", () => {
+    const rows = table({ px: [1, 2, 3], py: [10, 20, 30] });
+    for (const symbol of SYMBOLS) {
+      const svg = renderToSVG({
+        width: 300,
+        height: 200,
+        marks: [point(rows, { x: "px", y: "py", symbol, radius: 5 })],
+      });
+      expect(
+        readDrawing(svg).glyphs.map((glyph) => glyph.symbol),
+        symbol,
+      ).toEqual([symbol, symbol, symbol]);
+    }
+    // A heptagon in a plot: no symbol of Herceg's.
+    const heptagon = Array.from({ length: 7 }, (_, index) => {
+      const angle = (index / 7) * 2 * Math.PI;
+      return `${(50 + 6 * Math.sin(angle)).toFixed(1)} ${(50 - 6 * Math.cos(angle)).toFixed(1)}`;
+    });
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><defs><clipPath id="c"><rect x="0" y="0" width="100" height="100"/></clipPath></defs><g clip-path="url(#c)"><path d="M${heptagon.join("L")}Z" fill="#3266d6"/></g></svg>`;
+    expect(readDrawing(svg).glyphs.map((glyph) => glyph.symbol)).toEqual([undefined]);
+  });
+});
+
 describe("a panel made to be untried", () => {
   it("one with a control no setting tried sets fails: every control, each series' among them, is tried", async () => {
     const own = (await registry.load("bar")) as VisualizationImplementation;
@@ -382,5 +696,268 @@ describe("a panel made to be untried", () => {
       ],
     };
     expect(untriedControls(panel, tried)).toEqual(["seriesSettings.width", "untried"]);
+  });
+});
+
+describe("controls made to change nothing", () => {
+  const unmoved = (faults: readonly { fault: string }[]) =>
+    faults.map(({ fault }) => fault).filter((fault) => fault.endsWith("is moved by no setting"));
+
+  it("a table that keeps its columns in the result's order fails: its order is moved by no setting", async () => {
+    const result = fixtures.ordersByStatus();
+    const own = await registry.load("table");
+    expect(
+      unmoved(heldToSuite(own, "table", [{ name: "orders", result }], () => true).faults),
+    ).not.toContain("“order” is moved by no setting");
+    const mutant = await changed("table", (input, build) =>
+      build({
+        ...input,
+        settings: {
+          ...(input.settings as Record<string, unknown>),
+          order: input.result.columns.map((column) => column.name),
+        },
+      }),
+    );
+    expect(
+      unmoved(heldToSuite(mutant, "table", [{ name: "orders", result }], () => true).faults),
+    ).toContain("“order” is moved by no setting");
+  });
+
+  it("bars that write their values whatever is set fail: Show values is moved by no setting", async () => {
+    const result = byTeam();
+    const own = await registry.load("bar");
+    expect(
+      unmoved(heldToSuite(own, "bar", [{ name: "teams", result }], () => true).faults),
+    ).not.toContain("“labels” is moved by no setting");
+    const mutant = await changed("bar", (input, build) =>
+      build({
+        ...input,
+        settings: { ...(input.settings as Record<string, unknown>), labels: true },
+      }),
+    );
+    expect(
+      unmoved(heldToSuite(mutant, "bar", [{ name: "teams", result }], () => true).faults),
+    ).toContain("“labels” is moved by no setting");
+  });
+});
+
+describe("drawings the reader once misread", () => {
+  it("reads a ring of one whole slice as one slice, its hole as none", async () => {
+    const found = crossResults().find(
+      (one) => one.name === "count and total by team, total negative and zero",
+    );
+    if (found === undefined) throw new Error("no such result");
+    const own = await registry.load("pie");
+    const drawing = chart(
+      drawWith(own, "pie", found.result, { value: "total" }, staticContext()).drawing,
+    );
+    const svg = renderToSVG({ ...drawing.options, width: 640, height: 360 });
+    expect(readDrawing(svg).sectors).toHaveLength(1);
+    expect(faultsOf(own, "pie", found.result, { value: "total" })).toEqual([]);
+  });
+
+  it("reads a notice its export wraps over two lines as said", async () => {
+    const result = fixtures.makeResult([summed("count")], [[25]]);
+    const settings = { min: 0, max: 100, bands: [{ to: 100, color: "ochre" }] };
+    expect(faultsOf(await registry.load("gauge"), "gauge", result, settings)).toEqual([]);
+  });
+
+  it("reads bars along a number axis up the plot, as the axis runs", async () => {
+    const settings = { x: "created_at_hour_of_day", series: "created_at_day_of_week" };
+    const result = fixtures.ordersByWeekdayAndHour();
+    expect(faultsOf(await registry.load("row"), "row", result, settings)).toEqual([]);
+  });
+});
+
+describe("clicks made to be wrong", () => {
+  it("bars whose clicks stand for nothing fail: a drawn mark's click must stand for its rows", async () => {
+    const mutant = await changed("bar", (input, build) => {
+      const drawing = chart(build(input));
+      const info = drawing.marks.bar;
+      if (info === undefined) throw new Error("no bar mark");
+      return { ...drawing, marks: { ...drawing.marks, bar: { ...info, click: () => [] } } };
+    });
+    expect(faultsOf(mutant, "bar", byTeam(), {})).toEqual(["3 clicks on bar stand for nothing"]);
+  });
+
+  it("bars whose clicks all name team A fail: a click stands for its own rows", async () => {
+    const mutant = await changed("bar", (input, build) => {
+      const drawing = chart(build(input));
+      const info = drawing.marks.bar;
+      if (info === undefined) throw new Error("no bar mark");
+      return {
+        ...drawing,
+        marks: {
+          ...drawing.marks,
+          bar: { ...info, click: () => [{ column: "team", value: "A" }] },
+        },
+      };
+    });
+    // A's names no count; B's and C's name another team.
+    expect(faultsOf(mutant, "bar", byTeam(), {})).toEqual([
+      expect.stringMatching(/^3 clicks on bar stand for other rows than they are drawn from/),
+    ]);
+  });
+});
+
+/** Two sums by team and region: what pairs, stacks, and reduced places are drawn of. */
+const pairs = () =>
+  fixtures.makeResult(
+    [named("team"), named("region"), summed("revenue"), summed("cost")],
+    [
+      ["A", "East", 10, 4],
+      ["A", "West", 20, 6],
+      ["B", "East", 30, 8],
+      ["B", "West", 40, 2],
+    ],
+  );
+
+/** One sum by team, two rows for team A: a place of several rows. */
+const twice = () =>
+  fixtures.makeResult(
+    [named("team"), summed("count")],
+    [
+      ["A", 3],
+      ["A", 5],
+      ["B", 10],
+      ["C", 6],
+    ],
+  );
+
+describe("the new kinds of drawing made to be wrong", () => {
+  const split = { x: "team", y: ["revenue", "cost"], series: "region" };
+  /** Bars of pairs, their first mark's spec changed by `change`. */
+  const pairsChanged = (change: (spec: Record<string, unknown>) => Record<string, unknown>) =>
+    changed("bar", (input, build) => {
+      const drawing = chart(build(input));
+      const [first, ...rest] = drawing.options.marks;
+      const spec = specOf(first);
+      const info = drawing.marks.bar;
+      if (spec === undefined || info === undefined) throw new Error("no bar mark");
+      const mark = bar(info.table, change({ ...spec }) as unknown as Parameters<typeof bar>[1]);
+      return { ...drawing, options: { ...drawing.options, marks: [mark, ...rest] } };
+    });
+
+  it("pairs as they are pass, side by side and in stacks of their own", async () => {
+    const own = await registry.load("bar");
+    expect(faultsOf(own, "bar", pairs(), split)).toEqual([]);
+    expect(faultsOf(own, "bar", pairs(), { ...split, stack: "stacked" })).toEqual([]);
+  });
+
+  it("pairs drawn over each other fail: bars cover each other", async () => {
+    const mutant = await pairsChanged((spec) => ({ ...spec, dodge: false }));
+    expect(faultsOf(mutant, "bar", pairs(), split)).toEqual(["two bars are drawn over each other"]);
+  });
+
+  it("pairs stacked in one stack where each measure has its own fail: their bars stand elsewhere", async () => {
+    const mutant = await pairsChanged((spec) => ({ ...spec, stack: true }));
+    expect(faultsOf(mutant, "bar", pairs(), { ...split, stack: "stacked" })).toEqual([
+      "4 of 8 bars stand where the axis names another row",
+    ]);
+  });
+
+  it("a heatmap that averages a cell's rows of a sum fails: Herceg is asked for their mean", async () => {
+    const result = fixtures.makeResult(
+      [named("x"), named("y"), summed("v")],
+      [
+        ["A", "P", 1],
+        ["A", "P", 3],
+        ["B", "P", 2],
+        ["A", "Q", 3],
+        ["B", "Q", 4],
+      ],
+    );
+    const settings = { x: "x", y: "y", color: "v" };
+    const own = await registry.load("heatmap");
+    expect(faultsOf(own, "heatmap", result, settings)).toEqual([]);
+    const mutant = await changed("heatmap", (input, build) => {
+      const drawing = chart(build(input));
+      const spec = specOf(drawing.options.marks[0]);
+      const info = drawing.marks.heatmap;
+      if (spec === undefined || info === undefined) throw new Error("no heatmap mark");
+      const mark = heatmap(info.table, {
+        ...(spec as unknown as Parameters<typeof heatmap>[1]),
+        reduce: "mean",
+      });
+      return { ...drawing, options: { ...drawing.options, marks: [mark] } };
+    });
+    expect(faultsOf(mutant, "heatmap", result, settings)).toEqual(
+      expect.arrayContaining([
+        "heatmap draws places of several rows of v as their mean, not their sum",
+        expect.stringContaining("not drawn in the color their value takes on the scale"),
+      ]),
+    );
+  });
+
+  it("a radar that shows a spoke's last row of a sum fails: Herceg is not asked for their sum", async () => {
+    const settings = { spokes: "team", value: "count" };
+    const own = await registry.load("radar");
+    expect(faultsOf(own, "radar", twice(), settings)).toEqual([]);
+    const mutant = await changed("radar", (input, build) => {
+      const drawing = chart(build(input));
+      const spec = specOf(drawing.options.marks[0]);
+      const info = drawing.marks.radar;
+      if (spec === undefined || info === undefined) throw new Error("no radar mark");
+      const { reduce: _, ...rest } = spec as Record<string, unknown>;
+      const mark = radar(info.table, rest as unknown as Parameters<typeof radar>[1]);
+      return { ...drawing, options: { ...drawing.options, marks: [mark] } };
+    });
+    expect(faultsOf(mutant, "radar", twice(), settings)).toContain(
+      "radar draws places of several rows of count as their last, not their sum",
+    );
+  });
+
+  it("a pivot that adds up a measure that does not fails: a cell of several values says so", async () => {
+    const result = fixtures.makeResult(
+      [named("team"), named("region"), { ...summed("average"), additive: false }],
+      [
+        ["A", "East", 10],
+        ["A", "East", 20],
+        ["B", "West", 30],
+      ],
+    );
+    const settings = { rows: "team", pivot: "region", measures: ["average"] };
+    const own = await registry.load("pivot");
+    expect(faultsOf(own, "pivot", result, settings)).toEqual([]);
+    const mutant = await changed("pivot", (input, build) => {
+      const drawing = build(input);
+      if (drawing.kind !== "pivot") throw new Error("not a pivot");
+      return { ...drawing, apart: [] };
+    });
+    expect(faultsOf(mutant, "pivot", result, settings).length).toBeGreaterThan(0);
+  });
+});
+
+describe("pairs Herceg names alike", () => {
+  it("fail: Sum by “Total, North” and Sum, Total by North are colored by one name", async () => {
+    const result = fixtures.makeResult(
+      [named("team"), named("region"), summed("sum"), summed("sum, total")],
+      [
+        ["A", "total, North", 1, 2],
+        ["A", "North", 3, 4],
+        ["B", "total, North", 5, 6],
+        ["B", "North", 7, 8],
+      ],
+    );
+    const settings = { x: "team", y: ["sum", "sum, total"], series: "region" };
+    expect(faultsOf(await registry.load("bar"), "bar", result, settings)).toContain(
+      "two pairs of bar are both named “sum, total, North” where Herceg colors them",
+    );
+  });
+});
+
+describe("charts made to be wrong when small", () => {
+  it("a line that drops its legend on a phone fails: its series are named nowhere", async () => {
+    const result = byTeamAndRegion();
+    const size = SMALL[0];
+    const context = { ...staticContext(), width: size.width, height: size.height };
+    const own = await registry.load("line");
+    const settings = { x: "team", series: "region" };
+    const drawing = chart(drawWith(own, "line", result, settings, context).drawing);
+    expect(smallFaults("line", drawing, result, settings, size)).toEqual([]);
+    const dropped = { ...drawing, options: { ...drawing.options, legend: false } };
+    expect(smallFaults("line", dropped, result, settings, size)).toEqual([
+      "2 of 2 series are named nowhere (East)",
+    ]);
   });
 });
