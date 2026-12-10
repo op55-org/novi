@@ -552,6 +552,19 @@ export interface VisualizationImplementation<S = unknown> {
 }
 
 /**
+ * A result a visualization draws, with settings a person set: what the
+ * developer gallery shows it with, and what the tests that draw every
+ * registered visualization draw it with.
+ */
+export interface VisualizationExample {
+  /** What the result is, as a person would name it ("Revenue by category"). */
+  title: string;
+  result: ResultSet;
+  /** Settings a person set; none where left out. */
+  settings?: StoredSettings | undefined;
+}
+
+/**
  * A visualization: what the picker needs at once (light, synchronous), and
  * its implementation, loaded when it is used (a dynamic `import()`, so its
  * code is not loaded until then).
@@ -568,4 +581,11 @@ export interface VisualizationDefinition {
   skeleton?: SkeletonShape | undefined;
   suitability(columns: readonly VizColumn[], stats: ResultStats): Suitability;
   load(): Promise<VisualizationImplementation>;
+  /**
+   * Its example (`VisualizationExample`), loaded only when asked for (a
+   * dynamic `import()`), so the picker loads none of it. Every
+   * visualization brings one: the gallery and the web app's tests draw it
+   * on its own, so no shared sample changes when one is added.
+   */
+  example?(): Promise<VisualizationExample>;
 }

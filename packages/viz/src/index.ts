@@ -85,6 +85,7 @@ export type {
   TileDrawing,
   TrendTile,
   VisualizationDefinition,
+  VisualizationExample,
   VisualizationGroup,
   VisualizationIcon,
   VisualizationImplementation,
@@ -104,6 +105,7 @@ export {
   staleSettings,
   type VisualizationChoice,
 } from "./draw.ts";
+export { shopExample } from "./examples.ts";
 export {
   type ColumnSettings,
   type DisplayIssue,

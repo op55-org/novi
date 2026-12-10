@@ -13,6 +13,7 @@ import {
   rowsMeeting,
   SettingsReader,
   shapeOf,
+  shopExample,
   titleSection,
   type VisualizationDefinition,
   type VisualizationImplementation,
@@ -253,4 +254,5 @@ export const rankedList: VisualizationDefinition = {
     return fit(0.3);
   },
   load: async () => implementation as VisualizationImplementation,
+  example: shopExample((shop) => shop.revenueByProduct(), "Revenue by product"),
 };

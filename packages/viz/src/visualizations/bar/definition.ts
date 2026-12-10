@@ -6,6 +6,7 @@ import {
   type VisualizationDefinition,
   type VisualizationImplementation,
 } from "../../contracts.ts";
+import { shopExample } from "../../examples.ts";
 import type { ResultStats } from "../../stats.ts";
 import {
   axisGrouping,
@@ -55,4 +56,5 @@ export const bar: VisualizationDefinition = {
     preferring(fits(columns, stats), ["one-period", "few-numbers", "few-names"], columns, stats),
   load: async () =>
     (await import("./implementation.ts")).implementation as VisualizationImplementation,
+  example: shopExample((shop) => shop.ordersByStatus(), "Orders by status"),
 };

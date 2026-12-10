@@ -340,6 +340,22 @@ export function totalRevenue(): ResultSet {
   return makeResult([REVENUE], [[1_368_253.1]]);
 }
 
+/** One share: the orders delivered on time, as a share of all orders. */
+export function onTimeShare(): ResultSet {
+  return makeResult(
+    [
+      {
+        name: "on_time_share",
+        displayName: "Delivered on time",
+        baseType: "float",
+        kind: "aggregation",
+        semanticType: "percentage",
+      },
+    ],
+    [[0.874]],
+  );
+}
+
 /** Orders by the order total, in bins $20 wide. */
 export function ordersByTotalBins(): ResultSet {
   const counts = [412, 1650, 2380, 2104, 1588, 1102, 760, 498, 330, 214, 140, 88, 51, 30, 17, 9];

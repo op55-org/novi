@@ -6,6 +6,7 @@ import {
   type VisualizationDefinition,
   type VisualizationImplementation,
 } from "../../contracts.ts";
+import { shopExample } from "../../examples.ts";
 import type { ResultStats } from "../../stats.ts";
 import {
   axisGrouping,
@@ -51,4 +52,5 @@ export const row: VisualizationDefinition = {
   suitability: (columns, stats) => preferring(fits(columns, stats), ["many-names"], columns, stats),
   load: async () =>
     (await import("./implementation.ts")).implementation as VisualizationImplementation,
+  example: shopExample((shop) => shop.revenueByProduct(), "Revenue by product"),
 };
