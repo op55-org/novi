@@ -230,8 +230,10 @@ export function refusalOf(error: NoviError, results: AgentResultKind): ToolRefus
     results === "rows" && typeof error.details?.databaseMessage === "string"
       ? error.details.databaseMessage
       : undefined;
+  // Novi's own refusal may carry, as data, the words of the refusal it stands for.
+  const told = typeof error.details?.reason === "string" ? error.details.reason : undefined;
   const data = {
-    ...(own ? {} : { reason: error.message }),
+    ...(own ? (told === undefined ? {} : { reason: told }) : { reason: error.message }),
     ...(listed.length > 0 ? { problems: listed.slice(0, 50) } : {}),
     ...(database !== undefined ? { reason: `${error.message} ${database}` } : {}),
   };

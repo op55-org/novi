@@ -41,6 +41,14 @@ import { isAdministrator, type Subject } from "../identity/subject.ts";
  * data sources and collections it is limited to. A narrowing never widens,
  * and what it cannot decide is `none`. `isAdmin`, which callers use to pass
  * everything, is false for an agent, so every shortcut goes through here.
+ *
+ * An agent writes (`edit`) only with `content:publish`, and only inside the
+ * collections its token is limited to or, with no such limit, inside the
+ * person's own collection: everywhere else the person may edit, it may
+ * view. Since every change decides its level inside its own transaction,
+ * under the collection tree's lock, so does every change an agent makes,
+ * and no tool has its own rule to forget. And an agent changes nothing it
+ * may not see (`changesOnlyWhatItSees`).
  */
 
 /** A collection's place in its tree. */
@@ -146,18 +154,41 @@ export interface CheckerServices {
   db: Executor;
 }
 
+/** How a checker decides beyond its subject. */
+export interface CheckerOptions {
+  /**
+   * Judges an agent's draft as its person will save it: within the
+   * token's data sources and collections, but writing wherever the person
+   * may, and changing what the agent may not see. See `draftingChecker`.
+   */
+  drafting?: boolean;
+}
+
 export class AccessChecker {
   readonly subject: Subject;
   readonly #services: CheckerServices;
+  readonly #drafting: boolean;
   #contentGrants: Promise<ContentGrant[]> | undefined;
   #everyContentGrant: Promise<ContentGrant[]> | undefined;
   readonly #dataGrants = new Map<string, Promise<DataGrant[]>>();
   readonly #nodes = new Map<string, CollectionNode>();
   readonly #namedTables = new Map<string, Promise<TableAccess>>();
 
-  constructor(services: CheckerServices, subject: Subject) {
+  constructor(services: CheckerServices, subject: Subject, options: CheckerOptions = {}) {
     this.#services = services;
     this.subject = subject;
+    this.#drafting = options.drafting === true;
+  }
+
+  /**
+   * Whether a change through this checker must leave alone what the
+   * subject may not see (a card's question, the data a question reads)
+   * rather than change, replace, or trash it: true for an agent, which
+   * acts unseen; false for a person, and for an agent's draft, which its
+   * person saves.
+   */
+  get changesOnlyWhatItSees(): boolean {
+    return this.invocation !== null && !this.#drafting;
   }
 
   /** Administrators and the system pass every check; an agent never does. */
@@ -191,15 +222,33 @@ export class AccessChecker {
     }
   }
 
-  /** A content level as the agent may use it: within its collections, at most `view` without `content:publish`. */
+  /**
+   * A content level as the agent may use it: within its collections, and
+   * `edit` only where it may write (`#writesIn`), `view` elsewhere.
+   */
   #narrowContent(level: ContentLevel, path: readonly CollectionNode[]): ContentLevel {
     const invocation = this.invocation;
     if (!invocation) return level;
     if (!invocation.scopes.has("content:read")) return "none";
     const limit = invocation.collectionIds;
     if (limit !== null && !path.some((node) => limit.has(node.id))) return "none";
-    const cap: ContentLevel = invocation.scopes.has("content:publish") ? "edit" : "view";
+    const cap: ContentLevel = this.#writesIn(invocation, path) ? "edit" : "view";
     return contentAllows(cap, level) ? level : cap;
+  }
+
+  /**
+   * Whether an agent may write in a collection, whose path is whole and
+   * inside its collection limit: for a draft, wherever its person may; else
+   * only with `content:publish`, and then inside the collections its token
+   * is limited to or, with no such limit, inside the person's own
+   * collection alone (where the tree's top is theirs).
+   */
+  #writesIn(invocation: Invocation, path: readonly CollectionNode[]): boolean {
+    if (this.#drafting) return true;
+    if (!invocation.scopes.has("content:publish")) return false;
+    if (invocation.collectionIds !== null) return true;
+    const owner = path.at(-1)?.ownerId ?? null;
+    return owner !== null && this.subject.type === "user" && owner === this.subject.userId;
   }
 
   /** Whether the agent may read this data source at all; true for a person. */
@@ -403,24 +452,6 @@ export class AccessChecker {
     return (await this.collectionLevels([id])).get(id) ?? "none";
   }
 
-  /**
-   * Whether an agent may publish into this collection: inside the
-   * collections its token is limited to, or, without such a limit, inside
-   * the person's own collection alone. True for a person. Whether they may
-   * write there is decided as always; this is the agent's narrowing on top.
-   */
-  async mayPublishIn(id: string): Promise<boolean> {
-    const invocation = this.invocation;
-    if (!invocation) return true;
-    await this.#ensureNodes([id]);
-    const path = pathOf(this.#nodes, id);
-    if (!isWholePath(path)) return false;
-    const limit = invocation.collectionIds;
-    if (limit !== null) return path.some((node) => limit.has(node.id));
-    const userId = this.subject.type === "user" ? this.subject.userId : null;
-    return path.some((node) => node.ownerId !== null && node.ownerId === userId);
-  }
-
   /** The collection that decides a question's access: its own, or its dashboard's. */
   async questionCollection(place: QuestionPlace): Promise<string | null> {
     if (place.collectionId !== null) return place.collectionId;
@@ -582,23 +613,19 @@ export function accessFor(services: CheckerServices, subject: Subject): AccessCh
 
 /**
  * The checker that judges what an agent drafts as its person will save it:
- * the token's data sources and collections still limit it, but not the cap
- * that `content:publish` lifts, since the person saves a draft themselves.
- * Refused for an agent without `drafts:write`; a person's own checker is
- * returned as it is.
+ * the token's data sources and collections still limit it, but not where
+ * an agent may write or what it may change unseen, since the person saves
+ * a draft themselves. Refused for an agent without `drafts:write`; a
+ * person's own checker is returned as it is.
  */
 export function draftingChecker(services: CheckerServices, checker: AccessChecker): AccessChecker {
   const invocation = checker.invocation;
-  const subject = checker.subject;
-  if (!invocation || subject.type !== "user") return checker;
+  if (!invocation || checker.subject.type !== "user") return checker;
   if (!invocation.scopes.has("drafts:write")) {
     throw new NoviError(
       "forbidden",
       "This token may not save drafts. Its owner can make one with the scope to save drafts.",
     );
   }
-  return accessFor(services, {
-    ...subject,
-    invocation: { ...invocation, scopes: new Set([...invocation.scopes, "content:publish"]) },
-  });
+  return new AccessChecker(services, checker.subject, { drafting: true });
 }

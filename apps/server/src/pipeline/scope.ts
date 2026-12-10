@@ -9,7 +9,6 @@ import type { Executor } from "../db/database.ts";
 import { isUnreadableDocument } from "../db/documents.ts";
 import { questions } from "../db/schema.ts";
 import { readInstanceSettings } from "../services/settings.ts";
-import type { Services } from "../services.ts";
 import { SourceMetadata } from "./metadata.ts";
 
 /**
@@ -126,7 +125,7 @@ const scopes = new WeakMap<AccessChecker, QueryScope>();
  * The scope of a checker's request. A checker belongs to one subject and one
  * request, so its scope does too; it goes when the checker does.
  */
-export function scopeFor(services: Pick<Services, "db">, checker: AccessChecker): QueryScope {
+export function scopeFor(services: { db: Executor }, checker: AccessChecker): QueryScope {
   let scope = scopes.get(checker);
   if (!scope) {
     scope = new QueryScope(services.db, checker);

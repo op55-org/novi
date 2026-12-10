@@ -2719,7 +2719,7 @@ checker decides as for the person, then narrows:
 | `data:read` | Run queries and see rows. | No statement is prepared without it (`requireRows` in the pipeline's prepare phase). |
 | `data:sql` | Send SQL, where the person may write SQL. | `native` only with it. |
 | `drafts:write` | Save drafts. | Drafts are judged by `draftingChecker`, as the person would save them, within the token's limits. |
-| `content:publish` | Publish its own drafts. | Content up to `edit`. |
+| `content:publish` | Publish its own drafts. | Content up to `edit`, and only inside the collections the token is limited to or, with no such limit, inside the person's own collection; `view` wherever else the person may edit. |
 
 - Who can open a collection, question, or dashboard (the groups' names,
   or everyone), which people see in the app, is told to no agent, whatever
@@ -2729,6 +2729,18 @@ checker decides as for the person, then narrows:
   collections hides every other collection and what it holds. The
   person's own collection is not implied: a token limited to Finance does
   not write to it.
+- Where an agent may write is part of the narrowing, so every change
+  decides it as it decides a person's level: inside the change's own
+  transaction, under the collection tree's lock. A folder of the person's
+  moved into a shared collection while a publish is under way is caught by
+  the publish's transaction, and a tool that writes cannot write where
+  another may not.
+- An agent changes nothing it may not see (`changesOnlyWhatItSees`, also
+  decided in the change's transaction): not a question whose data the
+  token may not read, nor a dashboard's card whose question it may not
+  read (a card it keeps may move; one it takes off would put the
+  dashboard's own question in the trash). A person may; an agent is told
+  to hand the person the draft's link.
 - A person who is an administrator keeps their access to content and
   data through an agent, but an agent is never an administrator for
   administration (`isAdministrator` is false), and no tool offers any.
@@ -2791,7 +2803,9 @@ may hold rows and the person may write SQL) under `data`.
   the collections its token is limited to, though the person may write
   more widely: a place everyone sees (the root collection of a new
   installation, where everyone may save) is chosen by the person, by
-  limiting a token to it or by saving the draft from its link.
+  limiting a token to it or by saving the draft from its link. The rule is
+  the checker's (above), not the tool's; a refusal says to hand over the
+  draft's link, with the save's own reason under `data.reason`.
 - Publishing is idempotent: the draft is marked published inside the
   transaction of the save it makes, so a publish called twice, or twice
   at once, saves once and answers the same. A new dashboard is made in two

@@ -318,8 +318,8 @@ describe("a 2025 client that goes away", () => {
     };
     try {
       const gone = new AbortController();
-      const request = server.app
-        .request(
+      const request = Promise.resolve(
+        server.app.request(
           new Request(new URL("/mcp", ORIGIN), {
             method: "POST",
             signal: gone.signal,
@@ -347,7 +347,8 @@ describe("a 2025 client that goes away", () => {
               },
             }),
           }),
-        )
+        ),
+      )
         .then((response) => response.body?.cancel())
         .catch(() => undefined);
       await running;

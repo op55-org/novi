@@ -207,13 +207,37 @@ async function outlineOf(
  * dashboard's) and on the data it reads.
  */
 export async function canSeeQuestion(
-  services: Pick<Services, "db">,
+  services: { db: Executor },
   checker: AccessChecker,
   row: Pick<QuestionRow, "collectionId" | "dashboardId" | "query">,
 ): Promise<boolean> {
   if (!contentAllows(await checker.questionContentLevel(row), "view")) return false;
   return canSeeData(await queryAccess(services, checker, row.query));
 }
+
+/**
+ * Refuses a change, by a subject that changes only what it sees (an
+ * agent), to a question that reads data it may not see. Decided in the
+ * change's transaction, on the question as it locked it.
+ */
+async function requireSeen(
+  tx: Executor,
+  decide: AccessChecker,
+  current: Pick<QuestionRow, "id" | "collectionId" | "dashboardId">,
+): Promise<void> {
+  const [read] = await tx
+    .select({ query: questions.query })
+    .from(questions)
+    .where(eq(questions.id, current.id));
+  if (read && (await canSeeQuestion({ db: tx }, decide, { ...current, query: read.query }))) {
+    return;
+  }
+  throw new NoviError("forbidden", UNSEEN_CHANGE);
+}
+
+/** Why an agent may not change something it may not see. */
+export const UNSEEN_CHANGE =
+  "An agent changes only what it may see, and this reads data its token may not read.";
 
 /**
  * Refuses a question whose query and drawing take more than
@@ -410,6 +434,7 @@ async function changeQuestion(
     const facts = await questionFacts(decide, current, owner);
     // Someone who may not change it is told so before anything of its state.
     if (!contentAllows(facts.level, "edit")) requireAction(facts, action);
+    if (decide.changesOnlyWhatItSees) await requireSeen(tx, decide, current);
     if (current.revision !== revision) throw new NoviError("conflict", STALE);
     requireAction(facts, action);
     const set = await change(tx, decide, current);

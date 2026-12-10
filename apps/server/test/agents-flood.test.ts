@@ -34,7 +34,7 @@ for (const kind of CLUSTER_DATABASES) {
     let cluster: Cluster;
 
     beforeAll(async () => {
-      cluster = await startCluster({ servers: 1, database: kind });
+      cluster = await startCluster({ servers: 1, database: kind, statementLimit: 4 });
       await turnOnAgents(cluster.client(0, "admin"), {
         requestsPerMinute: LIMIT,
         tokenBudget: BUDGET,

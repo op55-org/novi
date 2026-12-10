@@ -1,9 +1,9 @@
-import { NoviError, publishDraftInput, publishDraftOutput } from "@novi/core";
+import { isNoviError, NoviError, publishDraftInput, publishDraftOutput } from "@novi/core";
 import { and, eq, isNull } from "drizzle-orm";
 import { createDashboard, saveDashboard } from "../../content/dashboards.ts";
 import { createQuestion, updateQuestion, type WithinChange } from "../../content/questions.ts";
 import type { Executor } from "../../db/database.ts";
-import { dashboards, drafts, questions, revisions } from "../../db/schema.ts";
+import { drafts, revisions } from "../../db/schema.ts";
 import { appLink } from "../answers.ts";
 import {
   type DraftRow,
@@ -13,6 +13,10 @@ import {
   questionDocumentOf,
 } from "../drafts.ts";
 import { defineTool, refuse, type ToolContext } from "../registry.ts";
+
+/** What an agent is told when a publish is refused: what it may do, and what to do instead. */
+const ELSEWHERE =
+  "This token publishes only into the person's own collection, or into the collections it is limited to, and changes only what it may see. Give the person the draft's link to save it themselves. data.reason says what refused it.";
 
 /** Thrown inside a save's transaction when another call published the draft first; undoes the save. */
 class PublishedMeanwhile extends Error {}
@@ -111,18 +115,8 @@ export const publishDraft = defineTool({
           : `This draft was made from revision ${row.replacesRevision}, so it replaces only that revision. Read it again and make a new draft.`,
       );
     }
-    // An agent publishes into the person's own collection, or into those its token is limited to;
-    // anywhere else, the person saves it from the draft's link.
-    const target =
-      row.replacesId === null
-        ? (input.collectionId ?? row.collectionId ?? subject.personalCollectionId)
-        : await placeOf(context, row);
-    if (target === null || !(await checker.mayPublishIn(target))) {
-      throw refuse(
-        "forbidden",
-        "This token publishes only into the person's own collection, or into the collections it is limited to. Give the person the draft's link to save it there themselves.",
-      );
-    }
+    // Where it may write, and that it changes nothing it may not see, each save decides in its
+    // own transaction through the token's checker; a refusal is told with what to do instead.
     // Whether this call's save is the one that published it; a save undone later never says so.
     let mine = false;
     const within = markPublished(context, row, input.change, () => {
@@ -174,6 +168,9 @@ export const publishDraft = defineTool({
         }
       }
     } catch (error) {
+      if (isNoviError(error) && error.code === "forbidden") {
+        throw refuse("forbidden", ELSEWHERE, { reason: error.message });
+      }
       if (!(error instanceof PublishedMeanwhile)) throw error;
     }
     const [published] = await services.db.select().from(drafts).where(eq(drafts.id, row.id));
@@ -183,24 +180,6 @@ export const publishDraft = defineTool({
     return answer(context, published, !mine);
   },
 });
-
-/** Where what a draft replaces is: its collection, or its dashboard's; null when it is not there. */
-async function placeOf(context: ToolContext, row: DraftRow): Promise<string | null> {
-  if (row.replacesId === null) return null;
-  const db = context.services.db;
-  if (row.kind === "dashboard") {
-    const [dashboard] = await db
-      .select({ collectionId: dashboards.collectionId })
-      .from(dashboards)
-      .where(eq(dashboards.id, row.replacesId));
-    return dashboard?.collectionId ?? null;
-  }
-  const [question] = await db
-    .select({ collectionId: questions.collectionId, dashboardId: questions.dashboardId })
-    .from(questions)
-    .where(eq(questions.id, row.replacesId));
-  return question ? context.checker.questionCollection(question) : null;
-}
 
 /**
  * A new dashboard is made empty, then its document saved: the draft names
