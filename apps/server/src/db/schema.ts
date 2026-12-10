@@ -642,6 +642,14 @@ export const collections = pgTable(
      * leave other people's personal collections out in SQL.
      */
     personalOwnerId: uuid("personal_owner_id"),
+    /**
+     * The collections from the top of its tree (the root, or a personal
+     * collection) down to it, itself included: what a list decides access
+     * on in its statement (`access/checker.ts`). Written with its place,
+     * under the tree's lock; empty for one whose place reaches no top,
+     * which nobody but an administrator sees.
+     */
+    path: uuid("path").array().notNull().default(sql`'{}'::uuid[]`),
     name: text("name").notNull(),
     sortKey: sortKey(),
     description: text("description"),
@@ -716,6 +724,11 @@ export const dashboards = pgTable(
 
 export const QUERY_TYPES = ["structured", "native"] as const;
 
+/** The tables a question's query names, by schema and name. */
+export const namedTablesSchema = z.array(
+  z.strictObject({ schema: z.string().nullable(), table: z.string() }),
+);
+
 /** A saved question: in a collection, or belonging to exactly one dashboard. */
 export const questions = pgTable(
   "questions",
@@ -736,6 +749,16 @@ export const questions = pgTable(
     }),
     queryType: text("query_type", { enum: QUERY_TYPES }).notNull(),
     query: document(querySchema, "query")("query").notNull(),
+    /**
+     * The tables its query names (its source and its joins' sources), as
+     * `@novi/query`'s `requiredMetadata` reads them from the query alone;
+     * none for SQL, which needs the whole source. Written with the query,
+     * so a list decides data access in its statement (`access/checker.ts`);
+     * null until the server has written it.
+     */
+    namedTables: document(namedTablesSchema.nullable(), "list of named tables")("named_tables"),
+    /** The saved questions its query is built on, directly; null until written, as `namedTables`. */
+    builtOn: uuid("built_on").array(),
     visualization: document(visualizationSchema, "visualization")("visualization").notNull(),
     resultColumns: document(
       resultColumnsSchema,
@@ -753,6 +776,8 @@ export const questions = pgTable(
     index("questions_collection_idx").on(t.collectionId),
     index("questions_dashboard_idx").on(t.dashboardId),
     index("questions_datasource_idx").on(t.datasourceId),
+    // What is built on a question (`dependents`).
+    index("questions_built_on_idx").using("gin", t.builtOn),
     index("questions_items_name_idx")
       .on(t.collectionId, byBytes(t.sortKey), t.id)
       .where(sql`${t.archivedAt} is null`),
@@ -853,11 +878,17 @@ export const revisions = pgTable(
     note: text("note"),
     /** The token of the agent that published it; null for a person's own save. */
     agentTokenId: uuid("agent_token_id"),
+    /**
+     * A newer snapshot of the same thing follows it, so the history's age
+     * bound may remove it; a thing's last snapshot never is. Set when the
+     * next one is written.
+     */
+    superseded: boolean("superseded").notNull().default(false),
   },
   (t) => [
     unique("revisions_entity_revision_key").on(t.entityType, t.entityId, t.revision),
-    // The history's age bound reads the oldest first (`content/history.ts`).
-    index("revisions_created_idx").on(t.createdAt),
+    // The history's age bound reads what it may remove, the oldest first (`content/history.ts`).
+    index("revisions_superseded_idx").on(t.createdAt, t.id).where(sql`${t.superseded}`),
   ],
 );
 

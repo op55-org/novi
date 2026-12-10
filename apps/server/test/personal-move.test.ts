@@ -7,6 +7,7 @@ import {
   questionRoutes,
   searchRoutes,
 } from "@novi/core";
+import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { documentOf } from "./support/dashboards.ts";
 import { makeGroup, revisionOf, type TestClient } from "./support/server.ts";
@@ -198,11 +199,11 @@ describe("a collection that holds what its mover may not see", () => {
     });
   });
 
-  it("moves into its mover's own collection when they may edit all of it, and becomes theirs alone", async () => {
-    const drafts = await world.admin.ok(collectionRoutes.create, {
+  it("moves into its mover's own collection when they made all of it, and becomes theirs alone", async () => {
+    const drafts = await eve.ok(collectionRoutes.create, {
       body: { name: "Eve's drafts", parentId: world.ids.shared },
     });
-    const inside = await world.admin.ok(collectionRoutes.create, {
+    const inside = await eve.ok(collectionRoutes.create, {
       body: { name: "Zebra notes", parentId: drafts.id },
     });
     const personal = (await eve.me()).user.personalCollectionId;
@@ -275,5 +276,57 @@ describe("a collection that holds what its mover may not see", () => {
       },
       "not-found",
     );
+  });
+});
+
+describe("a collection in the trash that carries sharing, under a personal collection", () => {
+  it("does not come back there until its sharing is taken off", async () => {
+    const world = await buildWorld();
+    try {
+      const { admin } = world;
+      const kept = await admin.ok(collectionRoutes.create, {
+        body: { name: "Kept", parentId: world.ids.shared },
+      });
+      const content = await admin.ok(permissionRoutes.content, {});
+      const withGrant = [
+        ...content.grants,
+        { groupId: world.ids.sales, collectionId: kept.id, level: "view" as const },
+      ];
+      await admin.ok(permissionRoutes.replaceContent, {
+        body: { revision: content.revision, grants: withGrant },
+      });
+      await admin.ok(collectionRoutes.trash, {
+        params: { id: kept.id },
+        body: { revision: await revisionOf(world.server, "collection", kept.id) },
+      });
+      // What no route makes, as a release before the rule could have left it: the trashed
+      // collection's place is now inside a personal collection, with its grant.
+      const personal = world.ids.viewerPersonal;
+      const db = world.server.services.db;
+      await db.execute(sql`
+        update collections set parent_id = ${personal}::uuid,
+          path = (select path from collections where id = ${personal}::uuid) || id,
+          personal_owner_id = ${world.ids.viewer}::uuid
+        where id = ${kept.id}::uuid`);
+      const revision = await revisionOf(world.server, "collection", kept.id);
+      const refused = await admin.fails(
+        collectionRoutes.restore,
+        { params: { id: kept.id }, body: { revision } },
+        "invalid-request",
+      );
+      expect(refused.message).toBe(
+        "This collection has its own sharing, or holds a collection that does. Remove that sharing before making it personal.",
+      );
+      const now = await admin.ok(permissionRoutes.content, {});
+      await admin.ok(permissionRoutes.replaceContent, {
+        body: {
+          revision: now.revision,
+          grants: now.grants.filter((grant) => grant.collectionId !== kept.id),
+        },
+      });
+      await admin.ok(collectionRoutes.restore, { params: { id: kept.id }, body: { revision } });
+    } finally {
+      await world.server.stop();
+    }
   });
 });

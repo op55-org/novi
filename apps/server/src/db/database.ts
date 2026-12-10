@@ -11,6 +11,7 @@ import pg from "pg";
 import type { Logger } from "../platform/logger.ts";
 import { applicationDatabaseError, CommitUnknown, isConnectionLost } from "./errors.ts";
 import { DATABASE_LIMITS } from "./limits.ts";
+import { fillQuestionReads } from "./question-reads.ts";
 import * as schema from "./schema.ts";
 import { noSignals, postgresSignals, type Signals } from "./signals.ts";
 import { fillSortKeys } from "./sort-keys.ts";
@@ -288,7 +289,9 @@ export function databaseFailure(error: unknown): string {
  * another server, which reads it first, waits for the upgrade and then
  * sees it), refuses a database a newer release has upgraded, applies the
  * migrations it lacks in order, writes the sort keys of rows that have
- * none, and records this release. A migration that fails leaves the
+ * none (and of every row when the database's keys were written by other
+ * rules: `sort-keys.ts`) and what each question's query names where it is
+ * not written, and records this release. A migration that fails leaves the
  * database as it was (`MigrationError` names it). `db` is where it runs:
  * the connection holding the migration lock, in PostgreSQL mode.
  */
@@ -329,8 +332,10 @@ async function migrateChecked(db: Database): Promise<void> {
         );
       }
       applying = "writing sort keys";
-      // Rows the migrations gave a sort key column get their keys before anything reads them.
+      // Rows the migrations gave a sort key column, or whose keys other rules wrote, get their
+      // keys before anything reads them, and questions what their queries name.
       await fillSortKeys(tx);
+      await fillQuestionReads(tx);
       const value = JSON.stringify({ release: RELEASE, migration: expectedMigration().tag });
       await tx.execute(
         sql`insert into settings (key, value, updated_at) values (${SCHEMA_RELEASE_KEY}, ${value}::jsonb, now())

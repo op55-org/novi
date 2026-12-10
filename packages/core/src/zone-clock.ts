@@ -42,6 +42,17 @@ export interface ZoneClock {
   zonedParts(epochMs: number, timeZone: string): ZonedParts;
   zoneOffset(epochMs: number, timeZone: string): number;
   zonedToEpoch(parts: WallClockReading, timeZone: string): number;
+  /**
+   * The instant at which `timeZone`'s clock reads `wall`, a reading written
+   * as milliseconds from 1970 as if it were UTC's, by `zonedToEpoch`'s rule.
+   */
+  fromWall(wall: number, timeZone: string): number;
+  /**
+   * A reading written as `fromWall` takes it, moved by whole days or months
+   * on the calendar, the time of day kept; a month on, the day is clamped
+   * to the month's last.
+   */
+  moveWall(wall: number, amount: number, unit: "day" | "month"): number;
   isDateOnly(text: string): boolean;
   parseTime(text: string, timeZone: string): number | null;
   parseIsoText(text: string, timeZone: string): number | null;
@@ -73,22 +84,33 @@ export function zoneClock(): ZoneClock {
 
   const positiveModulo = (value: number, by: number): number => ((value % by) + by) % by;
 
+  /** A date's parts read in UTC: the reading of a clock `epochMs` names. */
+  const utcParts = (epochMs: number): ZonedParts => {
+    const date = new Date(epochMs);
+    return {
+      year: date.getUTCFullYear(),
+      month: date.getUTCMonth() + 1,
+      day: date.getUTCDate(),
+      hour: date.getUTCHours(),
+      minute: date.getUTCMinutes(),
+      second: date.getUTCSeconds(),
+      millisecond: date.getUTCMilliseconds(),
+      weekday: date.getUTCDay(),
+    };
+  };
+
   const zonedParts = (epochMs: number, timeZone: string): ZonedParts => {
     // An instant outside the range a Date holds reads as NaN in every part
     // (Intl refuses to format it), so arithmetic on it gives NaN.
-    if (timeZone === "UTC" || Number.isNaN(new Date(epochMs).getTime())) {
-      const date = new Date(epochMs);
-      return {
-        year: date.getUTCFullYear(),
-        month: date.getUTCMonth() + 1,
-        day: date.getUTCDate(),
-        hour: date.getUTCHours(),
-        minute: date.getUTCMinutes(),
-        second: date.getUTCSeconds(),
-        millisecond: date.getUTCMilliseconds(),
-        weekday: date.getUTCDay(),
-      };
-    }
+    if (timeZone === "UTC" || Number.isNaN(new Date(epochMs).getTime())) return utcParts(epochMs);
+    // The clock reads the instant moved by its offset, which is whole seconds.
+    const offset = zoneOffset(epochMs, timeZone);
+    const wall = epochMs + offset;
+    return Math.abs(wall) <= LAST_INSTANT ? utcParts(wall) : formattedParts(epochMs, timeZone);
+  };
+
+  /** What `timeZone`'s clock reads at `epochMs`, as `Intl` formats it. */
+  const formattedParts = (epochMs: number, timeZone: string): ZonedParts => {
     const fields: Record<string, string> = {};
     for (const part of formatter(timeZone).formatToParts(new Date(epochMs))) {
       fields[part.type] = part.value;
@@ -122,13 +144,90 @@ export function zoneClock(): ZoneClock {
     return date.getTime();
   };
 
-  const zoneOffset = (epochMs: number, timeZone: string): number => {
-    if (timeZone === "UTC") return 0;
-    return wallClock(zonedParts(epochMs, timeZone)) - epochMs;
+  /** How far the clock is ahead of UTC at `epochMs`, as `Intl` formats it. */
+  const formattedOffset = (epochMs: number, timeZone: string): number =>
+    wallClock(formattedParts(epochMs, timeZone)) - epochMs;
+
+  // For an hour asked about more than twice, the zone's offset at its two
+  // ends and the instant of a change between them, found once: so an offset
+  // is a lookup rather than a formatting of the instant (`Intl` takes
+  // microseconds, and SQLite asks for one for each row). Finding the ends
+  // costs two formattings, so an hour asked about once or twice (a scan
+  // over the years asks for an offset and a reading) is formatted as it is
+  // asked. A change is found between an hour's ends by halving, to the
+  // millisecond; two changes within one hour that undo each other are not
+  // seen, and the zone database has none.
+  const HOUR = 3_600_000;
+  const CACHE_LIMIT = 1_000_000;
+  /** The farthest instant from 1970 a `Date` holds, either way. */
+  const LAST_INSTANT = 8.64e15;
+  interface Hours {
+    /** How many times each hour not yet kept was asked about. */
+    asked: Map<number, number>;
+    /** The offset at the start of an hour. */
+    starts: Map<number, number>;
+    /** The instant of the change within an hour. */
+    changes: Map<number, number>;
+  }
+  const zones = new Map<string, Hours>();
+  const hoursOf = (timeZone: string): Hours => {
+    let hours = zones.get(timeZone);
+    if (hours === undefined || hours.starts.size + hours.asked.size >= CACHE_LIMIT) {
+      hours = { asked: new Map(), starts: new Map(), changes: new Map() };
+      zones.set(timeZone, hours);
+    }
+    return hours;
+  };
+  const hourStart = (hours: Hours, hour: number, timeZone: string): number => {
+    let offset = hours.starts.get(hour);
+    if (offset === undefined) {
+      offset = formattedOffset(hour * HOUR, timeZone);
+      hours.starts.set(hour, offset);
+    }
+    return offset;
+  };
+  const changeWithin = (hours: Hours, hour: number, timeZone: string, before: number): number => {
+    const known = hours.changes.get(hour);
+    if (known !== undefined) return known;
+    let low = hour * HOUR;
+    let high = low + HOUR;
+    while (high - low > 1) {
+      const middle = Math.floor((low + high) / 2);
+      if (formattedOffset(middle, timeZone) === before) low = middle;
+      else high = middle;
+    }
+    hours.changes.set(hour, high);
+    return high;
   };
 
-  const zonedToEpoch = (parts: WallClockReading, timeZone: string): number => {
-    const wall = wallClock(parts);
+  const zoneOffset = (epochMs: number, timeZone: string): number => {
+    if (timeZone === "UTC") return 0;
+    // Past the calendar a Date holds there is no offset, and arithmetic on it gives NaN.
+    if (!(Math.abs(epochMs) <= LAST_INSTANT)) return Number.NaN;
+    const hour = Math.floor(epochMs / HOUR);
+    // An hour whose end is past that calendar is read from the instant itself.
+    if ((hour + 1) * HOUR > LAST_INSTANT || hour * HOUR < -LAST_INSTANT) {
+      return formattedOffset(epochMs, timeZone);
+    }
+    const hours = hoursOf(timeZone);
+    const asked = hours.asked.get(hour) ?? 0;
+    if (asked < 2) {
+      hours.asked.set(hour, asked + 1);
+      return formattedOffset(epochMs, timeZone);
+    }
+    const before = hourStart(hours, hour, timeZone);
+    const after = hourStart(hours, hour + 1, timeZone);
+    if (!Number.isFinite(before) || !Number.isFinite(after)) {
+      return formattedOffset(epochMs, timeZone);
+    }
+    if (before === after) return before;
+    return epochMs < changeWithin(hours, hour, timeZone, before) ? before : after;
+  };
+
+  const zonedToEpoch = (parts: WallClockReading, timeZone: string): number =>
+    fromWall(wallClock(parts), timeZone);
+
+  const fromWall = (wall: number, timeZone: string): number => {
     if (timeZone === "UTC") return wall;
     // The offset just before and just after any change near this reading.
     const before = zoneOffset(wall - 86_400_000, timeZone);
@@ -140,6 +239,16 @@ export function zoneClock(): ZoneClock {
     // twice at both (take the first); one skipped at neither (take the later).
     if (zoneOffset(early, timeZone) === wall - early) return early;
     return late;
+  };
+
+  const moveWall = (wall: number, amount: number, unit: "day" | "month"): number => {
+    if (unit === "day") return wall + amount * 86_400_000;
+    const date = new Date(wall);
+    const months = date.getUTCFullYear() * 12 + date.getUTCMonth() + amount;
+    const year = Math.floor(months / 12);
+    const month = months - year * 12 + 1;
+    date.setUTCFullYear(year, month - 1, Math.min(date.getUTCDate(), daysIn(year, month)));
+    return date.getTime();
   };
 
   const DATE_ONLY = /^([+-]?\d{4,6})-(\d{2})-(\d{2})$/;
@@ -167,28 +276,72 @@ export function zoneClock(): ZoneClock {
     return (text.startsWith("-") ? -1 : 1) * (hours * 60 + minutes) * 60_000;
   };
 
+  /** Whether the calendar has a reading's day and time: no 13th month, no February 30th, no 25 o'clock. */
+  const onCalendar = (reading: Required<WallClockReading>): boolean =>
+    reading.month >= 1 &&
+    reading.month <= 12 &&
+    reading.day >= 1 &&
+    reading.day <= daysIn(reading.year, reading.month) &&
+    reading.hour <= 23 &&
+    reading.minute <= 59 &&
+    reading.second <= 59;
+
+  /** `count` digits of `text` from `at` as a number, or NaN where one is not a digit. */
+  const digitsAt = (text: string, at: number, count: number): number => {
+    let value = 0;
+    for (let index = at; index < at + count; index++) {
+      const digit = text.charCodeAt(index) - 48;
+      if (digit < 0 || digit > 9) return Number.NaN;
+      value = value * 10 + digit;
+    }
+    return value;
+  };
+
+  /**
+   * A reading as SQL writes one, `YYYY-MM-DD HH:MM:SS.sss` (or with `T`, or
+   * without the fraction), read without the general grammar: it is what
+   * SQLite hands over for each row. Undefined for any other text.
+   */
+  const sqlReading = (text: string): Required<WallClockReading> | undefined => {
+    const fraction = text.length === 23;
+    if (
+      (text.length !== 19 && !fraction) ||
+      text[4] !== "-" ||
+      text[7] !== "-" ||
+      (text[10] !== " " && text[10] !== "T") ||
+      text[13] !== ":" ||
+      text[16] !== ":" ||
+      (fraction && text[19] !== ".")
+    ) {
+      return undefined;
+    }
+    const reading = {
+      year: digitsAt(text, 0, 4),
+      month: digitsAt(text, 5, 2),
+      day: digitsAt(text, 8, 2),
+      hour: digitsAt(text, 11, 2),
+      minute: digitsAt(text, 14, 2),
+      second: digitsAt(text, 17, 2),
+      millisecond: fraction ? digitsAt(text, 20, 3) : 0,
+    };
+    return Object.values(reading).some(Number.isNaN) ? undefined : reading;
+  };
+
   /**
    * The instant text in the grammar of `parseTime` names, or null when it is
    * not in the grammar or names a day or time the calendar does not have.
    */
   const parseMatch = (match: RegExpExecArray, timeZone: string): number | null => {
-    const year = Number(match[1]);
-    const month = Number(match[2]);
-    const day = Number(match[3]);
-    if (month < 1 || month > 12 || day < 1 || day > daysIn(year, month)) return null;
-    const hour = Number(match[4] ?? 0);
-    const minute = Number(match[5] ?? 0);
-    const second = Number(match[6] ?? 0);
-    if (hour > 23 || minute > 59 || second > 59) return null;
     const reading = {
-      year,
-      month,
-      day,
-      hour,
-      minute,
-      second,
+      year: Number(match[1]),
+      month: Number(match[2]),
+      day: Number(match[3]),
+      hour: Number(match[4] ?? 0),
+      minute: Number(match[5] ?? 0),
+      second: Number(match[6] ?? 0),
       millisecond: Number((match[7] ?? "0").padEnd(3, "0").slice(0, 3)),
     };
+    if (!onCalendar(reading)) return null;
     const zone = match[8];
     let epoch: number;
     if (zone === undefined) epoch = zonedToEpoch(reading, timeZone);
@@ -201,6 +354,12 @@ export function zoneClock(): ZoneClock {
   };
 
   const parseTime = (text: string, timeZone: string): number | null => {
+    const reading = sqlReading(text);
+    if (reading !== undefined) {
+      if (!onCalendar(reading)) return null;
+      const epoch = zonedToEpoch(reading, timeZone);
+      return Number.isFinite(epoch) ? epoch : null;
+    }
     const trimmed = text.trim();
     const day = DATE_ONLY.exec(trimmed);
     if (day) return parseMatch(day, timeZone);
@@ -218,7 +377,50 @@ export function zoneClock(): ZoneClock {
 
   const pad = (value: number, width = 2): string => String(value).padStart(width, "0");
 
+  /** Two digits of each number below 100. */
+  const TWO_DIGITS = Array.from({ length: 100 }, (_, value) =>
+    value < 10 ? `0${value}` : `${value}`,
+  );
+
+  /**
+   * A clock's reading of `wall` milliseconds from 1970 in the years 0 to
+   * 9999, as `formatLocal` writes it: the day found from the count of days
+   * by the proleptic Gregorian calendar's cycles (400 years, 100, 4, and 1),
+   * without a `Date`, since SQLite asks for one for each row.
+   */
+  const writeWall = (wall: number): string => {
+    const days = Math.floor(wall / 86_400_000);
+    let rest = wall - days * 86_400_000;
+    // Days from 0000-03-01, so a leap day ends its year.
+    const shifted = days + 719_468;
+    const era = Math.floor(shifted / 146_097);
+    const ofEra = shifted - era * 146_097;
+    const yearOfEra = Math.floor(
+      (ofEra -
+        Math.floor(ofEra / 1460) +
+        Math.floor(ofEra / 36_524) -
+        Math.floor(ofEra / 146_096)) /
+        365,
+    );
+    const ofYear =
+      ofEra - (365 * yearOfEra + Math.floor(yearOfEra / 4) - Math.floor(yearOfEra / 100));
+    const fromMarch = Math.floor((5 * ofYear + 2) / 153);
+    const day = ofYear - Math.floor((153 * fromMarch + 2) / 5) + 1;
+    const month = fromMarch < 10 ? fromMarch + 3 : fromMarch - 9;
+    const year = yearOfEra + era * 400 + (month <= 2 ? 1 : 0);
+    const hour = Math.floor(rest / 3_600_000);
+    rest -= hour * 3_600_000;
+    const minute = Math.floor(rest / 60_000);
+    rest -= minute * 60_000;
+    const second = Math.floor(rest / 1000);
+    const millisecond = rest - second * 1000;
+    const two = (value: number) => TWO_DIGITS[value] as string;
+    return `${two(Math.floor(year / 100))}${two(year % 100)}-${two(month)}-${two(day)}T${two(hour)}:${two(minute)}:${two(second)}.${millisecond < 10 ? "00" : millisecond < 100 ? "0" : ""}${millisecond}`;
+  };
+
   const formatLocal = (epochMs: number, timeZone: string): string => {
+    const wall = epochMs + zoneOffset(epochMs, timeZone);
+    if (wall >= -62_167_219_200_000 && wall < 253_402_300_800_000) return writeWall(wall);
     const parts = zonedParts(epochMs, timeZone);
     return `${pad(parts.year, 4)}-${pad(parts.month)}-${pad(parts.day)}T${pad(parts.hour)}:${pad(parts.minute)}:${pad(parts.second)}.${pad(parts.millisecond, 3)}`;
   };
@@ -227,6 +429,8 @@ export function zoneClock(): ZoneClock {
     zonedParts,
     zoneOffset,
     zonedToEpoch,
+    fromWall,
+    moveWall,
     isDateOnly,
     parseTime,
     parseIsoText,

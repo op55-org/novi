@@ -565,7 +565,10 @@ describe("a question in the trash", () => {
     });
     await runResult(world.clients.viewer, runRoutes.question, { params: { id: built }, body: {} });
     const before = await world.clients.admin.ok(questionRoutes.get, { params: { id: base } });
-    expect(before.dependents).toBe(1);
+    const dependents = await world.clients.admin.ok(questionRoutes.dependents, {
+      params: { id: base },
+    });
+    expect(dependents.count).toBe(1);
     await world.clients.admin.ok(questionRoutes.trash, {
       params: { id: base },
       body: { revision: before.revision },

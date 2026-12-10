@@ -17,4 +17,11 @@ export const DATABASE_LIMITS = {
   keepAliveMs: 10_000,
   /** A heartbeat, on its connection of its own: past it the statement is given up and its connection replaced. */
   heartbeatMs: 5_000,
+  /**
+   * A change's wait for the collection tree's lock (`lock_timeout`, for the
+   * rest of its transaction), and for its turn among this server's changes
+   * that take it (`transactions.ts`, `treeChange`): past it the change is
+   * answered "try again".
+   */
+  treeLockWaitMs: 4_000,
 } as const;

@@ -20,6 +20,7 @@ import { type ZoneClock, zoneClock, zoneClockSource } from "./zone-clock.ts";
  * | --- | --- |
  * | `novi_to_zone(epochMs, zone)` | The wall-clock time in `zone` at an instant, as `YYYY-MM-DD HH:MM:SS.sss` (`formatLocal`). |
  * | `novi_from_zone(text, zone)` | The instant at which `zone`'s clock reads `text` (`parseTime`); text with an offset is that instant. |
+ * | `novi_move_local(epochMs, amount, unit, zone)` | The instant `epochMs` moved by `amount` whole `'day'`s or `'month'`s on `zone`'s clock, the reading it lands on read as `novi_from_zone` reads it: what `novi_from_zone(strftime(…, novi_to_zone(epochMs, zone), '+amount days'), zone)` gives (months with `'floor'`), in one call. |
  * | `novi_iso_instant(text, zone)` | The instant ISO text names: with an offset, that instant; without one, a reading of `zone`'s clock (`parseIsoText`). |
  * | `novi_iso_day(text)` | The day ISO text starts with, as `YYYY-MM-DD`, when the text is in `parseIsoText`'s grammar. |
  * | `novi_fold(text)` | Text with Unicode simple case folding applied, for matching that ignores case. |
@@ -200,6 +201,26 @@ export function sqliteFunctions(clock: ZoneClock): SqliteFunctions {
       novi_from_zone(text: unknown, zone: unknown): number | null {
         if (typeof text !== "string" || typeof zone !== "string") return null;
         return clock.parseTime(text, zone);
+      },
+      novi_move_local(
+        epochMs: unknown,
+        amount: unknown,
+        unit: unknown,
+        zone: unknown,
+      ): number | null {
+        if (typeof epochMs !== "number" && typeof epochMs !== "bigint") return null;
+        if (typeof amount !== "number" && typeof amount !== "bigint") return null;
+        if ((unit !== "day" && unit !== "month") || typeof zone !== "string") return null;
+        // SQLite's own date arithmetic reads and gives the years 0 to 9999,
+        // and missing outside them, which this keeps.
+        const first = -62_167_219_200_000;
+        const end = 253_402_300_800_000;
+        const at = Number(epochMs);
+        const wall = at + clock.zoneOffset(at, zone);
+        if (!(wall >= first && wall < end)) return null;
+        const moved = clock.moveWall(wall, Number(amount), unit);
+        if (!(moved >= first && moved < end)) return null;
+        return clock.fromWall(moved, zone);
       },
       novi_iso_instant(text: unknown, zone: unknown): number | null {
         if (typeof text !== "string" || typeof zone !== "string") return null;

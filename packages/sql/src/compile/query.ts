@@ -28,7 +28,14 @@ import { chunkSize, empty, ident, isEmpty, join, raw, type Sql, sql, word } from
 import { bounded, type ColumnReader, ExprCompiler, Statement } from "./expr.ts";
 import { splitGroups } from "./groups.ts";
 import { intoQuestion, withFiltersMoved } from "./move.ts";
-import { GROUP_SHARED_SIZE, pairwise, SHARED_SIZE, shareFinder, withShared } from "./share.ts";
+import {
+  GROUP_SHARED_SIZE,
+  instantReads,
+  pairwise,
+  SHARED_SIZE,
+  shareFinder,
+  withShared,
+} from "./share.ts";
 
 /**
  * Statements: stages as nested `SELECT`s over the source, explicit and
@@ -775,7 +782,7 @@ export class QueryCompiler {
     }
 
     // Parts a dialect writes more than once are computed once (`share.ts`).
-    stage = pairwise(stage);
+    stage = pairwise(instantReads(stage));
     const sharing = withShared(stage, this.repeated(stage, inputReader, perGroup));
     stage = sharing.stage;
     // Custom columns that read other custom columns are computed once each,

@@ -156,6 +156,7 @@ export async function writePlacedRevision(
       and r.revision = ${placed.revision - 1}::int
     returning id`);
   if (rowsOf(result).length > 0) {
+    await supersede(tx, entityType, placed.id, placed.revision);
     await queueHistoryPrune(services, tx, entityType, placed.id, placed.revision);
     return;
   }
@@ -186,5 +187,20 @@ async function insert(
     createdBy: userId,
     createdAt: services.clock.now(),
   });
+  await supersede(tx, entityType, entityId, revision);
   await queueHistoryPrune(services, tx, entityType, entityId, revision);
+}
+
+/** Marks a thing's snapshots before `revision` as followed by a newer one (`superseded`). */
+async function supersede(
+  tx: Executor,
+  entityType: "question" | "dashboard",
+  entityId: string,
+  revision: number,
+): Promise<void> {
+  // Found on the table's unique key: in practice the one snapshot before it.
+  await tx.execute(sql`
+    update revisions set superseded = true
+    where entity_type = ${entityType} and entity_id = ${entityId}::uuid
+      and revision < ${revision}::int and not superseded`);
 }

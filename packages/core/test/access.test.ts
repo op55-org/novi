@@ -2,12 +2,16 @@ import { describe, expect, it } from "vitest";
 import {
   attr,
   type ContentGrant,
+  ContentGrantIndex,
+  type ContentLevel,
   call,
   col,
+  contentLevels,
   type DataGrant,
   explainTableAccess,
   grantChangesNothing,
   groupsLiftingPolicy,
+  groupsThatCanSee,
   resolveContentLevel,
   resolveGroupSourceAccess,
   resolveSourceAccess,
@@ -352,5 +356,62 @@ describe("groupsLiftingPolicy", () => {
     ];
     expect(groupsLiftingPolicy(grants, restricted, orders)).toEqual([everyone]);
     expect(groupsLiftingPolicy([restricted], restricted, orders)).toEqual([]);
+  });
+});
+
+describe("groupsThatCanSee", () => {
+  /** Grants of many groups on many collections, the same every run. */
+  function grantsOf(count: number, groups: number, collections: number): ContentGrant[] {
+    const levels: ContentLevel[] = ["none", "view", "edit"];
+    const seen = new Set<string>();
+    const grants: ContentGrant[] = [];
+    let state = 7;
+    const next = (n: number) => {
+      state = (state + 0x6d2b79f5) >>> 0;
+      let t = state;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) % n;
+    };
+    while (grants.length < count) {
+      const groupId = `g${next(groups)}`;
+      const collectionId = `c${next(collections)}`;
+      if (seen.has(`${groupId}/${collectionId}`)) continue;
+      seen.add(`${groupId}/${collectionId}`);
+      grants.push({ groupId, collectionId, level: levels[next(3)] as ContentLevel });
+    }
+    return grants;
+  }
+
+  it("names each group whose own level there is view or more, as resolveContentLevel decides", () => {
+    const grants = grantsOf(300, 12, 40);
+    const groups = [...new Set(grants.map((grant) => grant.groupId))];
+    const index = new ContentGrantIndex(grants);
+    for (let at = 0; at < 40; at++) {
+      const path = [`c${at}`, `c${(at * 7) % 40}`, `c${(at * 13) % 40}`, "c0"];
+      const expected = groups.filter((groupId) =>
+        contentLevels.allows(resolveContentLevel(grants, new Set([groupId]), path), "view"),
+      );
+      expect(groupsThatCanSee(index, path).sort()).toEqual(expected.sort());
+      expect(groupsThatCanSee(grants, path).sort()).toEqual(expected.sort());
+    }
+  });
+
+  it("reads only the grants on the paths it decides, however many there are", () => {
+    // 20,000 grants of 200 groups over 10,000 collections; a level of 100 shown, two deep.
+    const grants = grantsOf(20_000, 200, 10_000);
+    const index = new ContentGrantIndex(grants);
+    let onPaths = 0;
+    for (let node = 0; node < 100; node++) {
+      const path = [`c${node}`, "c9999"];
+      onPaths += path.reduce(
+        (sum, id) => sum + grants.filter((grant) => grant.collectionId === id).length,
+        0,
+      );
+      groupsThatCanSee(index, path);
+    }
+    // One read per collection on each path, and one per grant on it: nothing of the rest.
+    expect(index.reads).toBe(100 * 2 + onPaths);
+    expect(index.reads).toBeLessThan(1000);
   });
 });

@@ -389,40 +389,44 @@ describe("decimal arithmetic", () => {
   }, 900_000);
 });
 
-describe("a total of decimals on MySQL and MariaDB", () => {
-  /** Whether `sum` of a column of `type` is refused on `dialect`, with the message for a number too large. */
-  const refused = (dialect: Dialect, type: string): boolean => {
-    const column: ColumnInfo = {
-      name: "d",
-      displayName: "d",
-      baseType: "decimal",
-      databaseType: type,
-      semanticType: null,
-      temporalStorage: null,
-      primaryKey: false,
-      foreignKey: null,
-      visibility: "visible",
-      display: null,
-      fingerprint: null,
-    };
+describe("decimals MySQL and MariaDB refuse by their declared digits", () => {
+  /** `stage` over a table of decimal columns of `types` on `dialect`: the refusal's message, or null where it is computed. */
+  const refusal = (
+    dialect: Dialect,
+    types: Record<string, string>,
+    stage: Stage,
+  ): string | null => {
+    const columns = Object.entries(types).map(
+      ([name, type]): ColumnInfo => ({
+        name,
+        displayName: name,
+        baseType: "decimal",
+        databaseType: type,
+        semanticType: null,
+        temporalStorage: null,
+        primaryKey: false,
+        foreignKey: null,
+        visibility: "visible",
+        display: null,
+        fingerprint: null,
+      }),
+    );
     const query: StructuredQuery = {
       type: "structured",
       version: 1,
       datasourceId: DATASOURCE,
       source: { type: "table", schema: "s", table: "t" },
-      stages: [{ aggregations: [{ name: "total", expr: call("sum", [col("d")]) }] }],
+      stages: [stage],
     };
     const resolved = resolve(
       query,
-      metadataFrom([{ schema: "s", name: "t", displayName: "t", columns: [column] }]),
+      metadataFrom([{ schema: "s", name: "t", displayName: "t", columns }]),
     );
     try {
       compile(resolved, dialect, { reportTimeZone: "UTC", weekStart: 1 });
-      return false;
+      return null;
     } catch (error) {
-      if (isNoviError(error) && error.message.includes("past the largest the database holds")) {
-        return true;
-      }
+      if (isNoviError(error)) return error.message;
       throw error;
     }
   };
@@ -430,11 +434,64 @@ describe("a total of decimals on MySQL and MariaDB", () => {
   it.each([
     { dialect: mariadb, name: "MariaDB" },
     { dialect: mysql, name: "MySQL" },
-  ])("is refused on $name where a running total could need more than nine words", ({ dialect }) => {
-    // Fifteen more whole digits, for up to 10^15 rows, and a word for a carry.
-    expect(refused(dialect, "decimal(10,2)")).toBe(false);
-    expect(refused(dialect, "decimal(38,10)")).toBe(false);
-    expect(refused(dialect, "decimal(50,20)")).toBe(true);
-    expect(refused(dialect, "decimal(65,30)")).toBe(true);
-  });
+  ])(
+    "refuse a total on $name where a running total could need more than nine words, saying why",
+    ({ dialect, name }) => {
+      const total = (type: string) =>
+        refusal(
+          dialect,
+          { d: type },
+          { aggregations: [{ name: "v", expr: call("sum", [col("d")]) }] },
+        );
+      // Fifteen more whole digits, for up to 10^15 rows, and a word for a carry.
+      expect(total("decimal(10,2)")).toBeNull();
+      expect(total("decimal(38,10)")).toBeNull();
+      expect(total("decimal(50,20)")).not.toBeNull();
+      expect(total("decimal(65,30)")).toBe(
+        `${name} cannot total “d” exactly: together they are declared with more digits than it computes exactly. Ask an administrator for a column type with fewer digits, or use “As a number” on one of them to compute approximately.`,
+      );
+    },
+  );
+
+  it.each([
+    { dialect: mariadb, name: "MariaDB" },
+    { dialect: mysql, name: "MySQL" },
+  ])(
+    "refuse on $name few products of money, quantities, and rates, naming the columns",
+    ({ dialect, name }) => {
+      const types = { money: "decimal(19,4)", quantity: "decimal(10,2)", rate: "decimal(9,6)" };
+      const names = Object.keys(types);
+      const refused: Record<number, number> = {};
+      let message: string | null = null;
+      for (let factors = 2; factors <= 5; factors++) {
+        refused[factors] = 0;
+        const visit = (chosen: string[]) => {
+          if (chosen.length < factors) {
+            for (const each of names) visit([...chosen, each]);
+            return;
+          }
+          const product = call(
+            "*",
+            chosen.map((each) => col(each)),
+          );
+          const why = refusal(dialect, types, {
+            custom: [{ name: "v", expr: product }],
+            fields: [{ type: "custom", name: "v" }],
+          });
+          if (why !== null) {
+            refused[factors] = (refused[factors] ?? 0) + 1;
+            message ??= why;
+          }
+        };
+        visit([]);
+      }
+      // Of 9, 27, 81, and 243 products; MariaDB computed each refused one exactly.
+      expect(refused).toEqual({ 2: 0, 3: 0, 4: 9, 5: 121 });
+      expect(message).toMatch(
+        new RegExp(
+          `^${name} cannot multiply “(money|quantity|rate)”(, “\\w+”)*,? (and “\\w+” )?exactly: together they are declared with more digits than it computes exactly\\. Multiply fewer of them in one step, or ask an administrator for column types with fewer digits, or use “As a number” on one of them to compute approximately\\.$`,
+        ),
+      );
+    },
+  );
 });

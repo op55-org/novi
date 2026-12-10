@@ -1,8 +1,19 @@
-import type { DownloadFormat } from "@novi/core";
-import { file } from "../../api/index.ts";
+import { type DownloadFormat, settingsRoutes } from "@novi/core";
+import { useQuery } from "@tanstack/react-query";
+import { apiQuery, file } from "../../api/index.ts";
+import { t } from "../../i18n/index.ts";
 
-/** The most rows a download holds (the server's download limit). */
-export const DOWNLOAD_ROWS = 1_000_000;
+/**
+ * What a download menu says of how many rows it writes: the server's
+ * download limit, from the instance's description (`settingsRoutes.get`),
+ * which it holds downloads to. Null until that has come, and then the menu
+ * says nothing of it.
+ */
+export function useDownloadLimitLabel(): string | null {
+  const settings = useQuery(apiQuery(settingsRoutes.get));
+  const rows = settings.data?.limits.downloadRows;
+  return rows === undefined ? null : t("Download up to {count} rows", { count: rows });
+}
 
 /**
  * Downloads every row of a run as a file the browser saves: a download

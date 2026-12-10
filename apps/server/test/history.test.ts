@@ -1,7 +1,7 @@
 import { dashboardRoutes, dashboardSnapshotSchema, questionRoutes } from "@novi/core";
 import { and, asc, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { HISTORY_DAYS, HISTORY_REVISIONS } from "../src/content/history.ts";
+import { HISTORY_DAYS, HISTORY_REVISIONS, pruneOldHistory } from "../src/content/history.ts";
 import { jobs, revisions } from "../src/db/schema.ts";
 import { addOwnedQuestion, documentOf } from "./support/dashboards.ts";
 import { buildWorld, type World } from "./support/world.ts";
@@ -151,5 +151,73 @@ describe("history", () => {
       collectionId: world.ids.salesTeam,
       archived: false,
     });
+  });
+
+  it("reads, to prune by age, only what it may remove, from where the batch before ended", async () => {
+    const db = world.server.services.db;
+    const now = world.server.clock.now();
+    // What the tests before left to remove goes first.
+    await pruneOldHistory(db, now);
+    // 30,000 things unchanged for three years, and 20 with 100 old snapshots each.
+    await db.execute(sql`
+      insert into revisions (id, entity_type, entity_id, revision, snapshot, created_at)
+      select gen_random_uuid(), 'question', gen_random_uuid(), 1, '{"version":1}'::jsonb,
+        now() - interval '3 years' + (n || ' seconds')::interval
+      from generate_series(1, 30000) as n`);
+    await db.execute(sql`
+      insert into revisions (id, entity_type, entity_id, revision, snapshot, created_at, superseded)
+      select gen_random_uuid(), 'dashboard', t.id, r, '{"version":2,"questions":[]}'::jsonb,
+        now() - interval '2 years' + (r || ' minutes')::interval, r < 100
+      from (select gen_random_uuid() as id from generate_series(1, 20)) t, generate_series(1, 100) as r`);
+    const first = await pruneOldHistory(db, now);
+    expect(first).toEqual({ removed: 20 * 99, read: 20 * 99 });
+    // With nothing left to remove, a sweep reads nothing.
+    expect(await pruneOldHistory(db, now)).toEqual({ removed: 0, read: 0 });
+  });
+
+  it("never removes by age a question's snapshot that a dashboard's snapshot still there names", async () => {
+    const board = await world.analyst.ok(dashboardRoutes.create, {
+      body: { name: "Named", collectionId: world.ids.shared },
+    });
+    const own = await addOwnedQuestion(world.analyst, board.id, {
+      name: "Own at one",
+      query: world.orders(),
+    });
+    // The question changes in a later save, so its first snapshot is followed by another.
+    const document = documentOf(own.dashboard);
+    await world.analyst.ok(dashboardRoutes.save, {
+      params: { id: board.id },
+      body: {
+        ...document,
+        questions: (document.questions ?? []).map((question) => ({
+          ...question,
+          name: "Own at two",
+        })),
+      },
+    });
+    const db = world.server.services.db;
+    // The question's snapshots are old; the dashboard's are not.
+    await db.execute(sql`
+      update revisions set created_at = created_at - make_interval(days => ${HISTORY_DAYS + 30})
+      where entity_id = ${own.id}::uuid`);
+    const named = async () => (await historyOf("question", own.id)).map((row) => row.revision);
+    expect(await named()).toEqual([1, 2]);
+    await pruneOldHistory(db, world.server.clock.now());
+    // Its first is named by the dashboard's snapshot that added it, which is kept.
+    expect(await named()).toEqual([1, 2]);
+    // Once that one has gone too, so does the question's.
+    await db.execute(sql`
+      update revisions set created_at = created_at - make_interval(days => ${HISTORY_DAYS + 30})
+      where entity_id = ${board.id}::uuid`);
+    await pruneOldHistory(db, world.server.clock.now());
+    await pruneOldHistory(db, world.server.clock.now());
+    expect(await named()).toEqual([2]);
+    const left = await historyOf("dashboard", board.id);
+    for (const row of left) {
+      const snapshot = dashboardSnapshotSchema.parse(row.snapshot);
+      for (const question of snapshot.questions) {
+        expect(await named()).toContain(question.revision);
+      }
+    }
   });
 });

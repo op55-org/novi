@@ -45,11 +45,7 @@ function office(dependents: number) {
   };
   api.board = dashboard({
     cards: [
-      questionCard(
-        { ...shown, dependents },
-        { x: 0, y: 0, w: 12, h: 6 },
-        { id: OWN, questionId: own.id },
-      ),
+      questionCard(shown, { x: 0, y: 0, w: 12, h: 6 }, { id: OWN, questionId: own.id }),
       questionCard(
         shownOf(QUESTIONS.byStatus.question),
         { x: 12, y: 0, w: 12, h: 6 },
@@ -57,7 +53,18 @@ function office(dependents: number) {
       ),
       heading,
     ],
+    questions: [
+      {
+        id: own.id,
+        name: own.name,
+        description: own.description,
+        query: own.query,
+        visualization: own.visualization,
+        revision: own.revision,
+      },
+    ],
   });
+  api.dependents.set(own.id, dependents);
   return api;
 }
 

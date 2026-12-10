@@ -20,6 +20,7 @@ import type {
   Compiled,
   Dialect,
   FunctionWriter,
+  ListChoice,
   TimeDialect,
   TimeOps,
   TimeSettings,
@@ -139,6 +140,45 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
   };
 
   /**
+   * The buckets that hold the first instant a dialect's conversions reach
+   * (`TimeDialect.zoneRange`) but start before it, one of each unit at most:
+   * each one's first reading, the reading its first moment shows, and that
+   * moment, as core works them out, since the engine cannot convert one into
+   * another there. So such a bucket keeps its first moment wherever it is
+   * used (R3), where it would be missing.
+   */
+  let straddles: { label: string; shown: string; at: number }[] | undefined;
+  const straddling = (): readonly { label: string; shown: string; at: number }[] => {
+    if (straddles !== undefined) return straddles;
+    straddles = [];
+    const first = t.zoneRange?.surely[0];
+    if (first === undefined || report === "UTC") return straddles;
+    const seen = new Set<string>();
+    for (const unit of ["hour", "day", "week", "month", "quarter", "year"] as const) {
+      const at = startOf(first, unit, report, weekStart);
+      const label = bucketReading(first, unit, report, weekStart);
+      if (at >= first || seen.has(label)) continue;
+      seen.add(label);
+      straddles.push({ label, shown: formatLocal(at, report), at });
+    }
+    return straddles;
+  };
+
+  /** `otherwise`, but where `label` is the first reading of a bucket that straddles the range's start (`straddling`), `known` of it. */
+  const unlessStraddling = (
+    label: Sql,
+    known: (bucket: { label: string; shown: string; at: number }) => Sql,
+    otherwise: Sql,
+  ): Sql => {
+    const buckets = straddling();
+    if (buckets.length === 0) return otherwise;
+    const cases = buckets.map(
+      (bucket) => sql`WHEN ${label} = ${param(bucket.label, "local")} THEN ${known(bucket)}`,
+    );
+    return sql`(CASE ${join(cases, " ")} ELSE ${otherwise} END)`;
+  };
+
+  /**
    * The first moment of the bucket whose first reading is `label` (R3): the
    * reading's instant (R2), or where the zone skips the reading part of the
    * way into a change, the change. Read with the offset before the change,
@@ -149,12 +189,18 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
   const firstMoment = (label: Sql): Sql => {
     const read = t.fromLocal(label, report);
     const known = report === "UTC" ? [] : labelDistances();
-    if (known.length === 0) return read;
+    if (known.length === 0) {
+      return unlessStraddling(label, (bucket) => param(bucket.at, "instant"), read);
+    }
     const steps = known.map((distance) => {
       const back = t.addMinutes(read, param(-distance / 60_000, "integer"));
       return sql`WHEN ${t.toLocal(back, report)} >= ${label} THEN ${back}`;
     });
-    return sql`(CASE ${join(steps, " ")} ELSE ${read} END)`;
+    return unlessStraddling(
+      label,
+      (bucket) => param(bucket.at, "instant"),
+      sql`(CASE ${join(steps, " ")} ELSE ${read} END)`,
+    );
   };
 
   const toInstant = (value: Compiled): Sql => {
@@ -189,15 +235,23 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
         // whose midnight it skips): read as the instant it stands for (R2),
         // and a bucket's first reading as its first moment (R3).
         if (report === "UTC" || value.reading === "shown") return value.sql;
-        return value.reading === "ordered" && labelDistances().length > 0
-          ? t.toLocal(firstMoment(value.sql), report)
-          : shown(value.sql);
-      case "source-local":
-        // A reading the zone skips becomes the reading it stands for, so even
-        // in the same zone a stored reading is read as an instant first.
-        return source === report && source === "UTC"
-          ? value.sql
-          : t.toLocal(t.fromLocal(value.sql, source), report);
+        if (value.reading !== "ordered") return shown(value.sql);
+        return unlessStraddling(
+          value.sql,
+          (bucket) => param(bucket.shown, "local"),
+          labelDistances().length > 0
+            ? t.toLocal(firstMoment(value.sql), report)
+            : shown(value.sql),
+        );
+      case "source-local": {
+        // A reading the zone skips becomes the reading it stands for: in the
+        // same zone, the reading its instant shows, written the shorter way.
+        const through = t.toLocal(t.fromLocal(value.sql, source), report);
+        if (source !== report) return through;
+        if (report === "UTC") return value.sql;
+        const direct = shown(value.sql);
+        return direct.size <= through.size ? direct : through;
+      }
       case "date":
         return t.dateToLocal(value.sql);
     }
@@ -236,6 +290,51 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
     next: (start) => shiftBucket(start, 1, unit, report, weekStart),
   });
 
+  /**
+   * The one stored value of a column equal to an instant, where the column
+   * equal to it is that stored value: undefined where the equality is
+   * written otherwise (a wall-clock reading near a clock change, an instant
+   * finer than milliseconds, which equals the millisecond as a range), and
+   * `none` where no stored value is equal to it (a day, against an instant
+   * that is not its midnight).
+   */
+  const storedPoint = (
+    stored: NonNullable<Compiled["stored"]>,
+    at: number,
+    databaseType: string | undefined,
+  ): ListChoice | "none" | undefined => {
+    if (!t.ordered.has(stored.storage)) return undefined;
+    switch (stored.storage) {
+      case "instant":
+        if (databaseType !== undefined && t.finerThanMilliseconds?.(databaseType) === true) {
+          return undefined;
+        }
+        return databaseType !== undefined && t.instantAs?.(databaseType) === "local"
+          ? { value: formatLocal(at, "UTC"), kind: "local" }
+          : { value: at, kind: "instant" };
+      case "epoch-seconds": {
+        const seconds = at / 1000;
+        return { value: seconds, kind: Number.isInteger(seconds) ? "integer" : "number" };
+      }
+      case "epoch-ms":
+        return { value: at, kind: "integer" };
+      case "date": {
+        // A day equals an instant only at its midnight; otherwise no day does.
+        const day = formatDay(at, report);
+        return parseTime(day, report) === at ? { value: day, kind: "date" } : "none";
+      }
+      case "local": {
+        const offset = zoneOffset(at, source);
+        const steady = [at - 2 * DAY, at + 2 * DAY].every(
+          (when) => zoneOffset(when, source) === offset,
+        );
+        return steady ? { value: formatLocal(at + offset, "UTC"), kind: "local" } : undefined;
+      }
+      default:
+        return undefined;
+    }
+  };
+
   /** A stored column compared with an instant as it is stored, when its storage allows. */
   const compareStored = (
     operator: Comparison,
@@ -245,6 +344,11 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
   ): Sql | undefined => {
     if (!t.ordered.has(stored.storage)) return undefined;
     const column = stored.column;
+    if (operator === "=") {
+      const point = storedPoint(stored, at, databaseType);
+      if (point === "none") return FALSE();
+      if (point !== undefined) return sql`(${column} = ${param(point.value, point.kind)})`;
+    }
     const op = raw(operator);
     switch (stored.storage) {
       case "instant": {
@@ -607,7 +711,26 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
     return sql`(${toInstant(left)} ${op} ${toInstant(right)})`;
   };
 
-  return { toInstant, toReportLocal, shown, compare, between, sortable };
+  const storedEqual = (value: Compiled, constant: Compiled): ListChoice | "none" | undefined => {
+    if (
+      value.stored === undefined ||
+      value.bucket !== undefined ||
+      value.storedRead?.present !== undefined ||
+      !isTimeConstant(constant)
+    ) {
+      return undefined;
+    }
+    // As `compare` writes it: a point in time is compared as stored (`compareStored`).
+    const condition = constantCondition("=", value, constant);
+    if (condition === undefined || condition.kind === "none") return "none";
+    if (condition.kind !== "point") return undefined;
+    return storedPoint(value.stored, condition.at, value.databaseType);
+  };
+
+  const moveInstant = (value: Compiled, amount: Sql, unit: "day" | "month"): Sql | undefined =>
+    t.moveInstant?.(toInstant(value), amount, unit, report);
+
+  return { toInstant, toReportLocal, shown, compare, between, sortable, storedEqual, moveInstant };
 }
 
 /**
@@ -925,7 +1048,12 @@ const timeDiff: FunctionWriter = (context) => {
  * minutes and hours are spans of the instant; days and longer move the
  * reading on the report zone's clock, which is then read as the instant it
  * stands for (R2), so a reading the move lands on that the zone skips is
- * never kept as a time. A date moved by days or longer stays a date.
+ * never kept as a time. Where the dialect shows a reading as the zone
+ * does in one step (`shownLocal`), the result is that reading; elsewhere
+ * a reading shown is the instant read back, and the result is the instant:
+ * a later move, an aggregate, or a comparison takes it as it is, and it is
+ * read on the report zone's clock once, where it is shown. A date moved by
+ * days or longer stays a date.
  */
 const timeAdd: FunctionWriter = (context) => {
   const [value, amount] = context.args as [Compiled, Compiled];
@@ -944,16 +1072,33 @@ const timeAdd: FunctionWriter = (context) => {
   const scale = unit === "week" ? 7 : unit === "quarter" ? 3 : unit === "year" ? 12 : 1;
   const steps = scale === 1 ? count : sql`(${count} * ${raw(String(scale))})`;
   const step = unit === "day" || unit === "week" ? "day" : "month";
+  if (context.call.type !== "date") {
+    const inOneCall = context.time.moveInstant(value, steps, step);
+    if (inOneCall !== undefined) return { sql: inOneCall, type: "datetime", time: "instant" };
+  }
   const moved = t.addLocal(context.time.toReportLocal(value), steps, step);
   if (context.call.type === "date")
     return { sql: t.localToDate(moved), type: "date", time: "date" };
-  return {
-    sql: context.time.shown(moved),
-    type: "datetime",
-    time: "report-local",
-    reading: "shown",
-  };
+  // Where the engine shows a reading as the zone does in one step
+  // (`shownLocal`), the reading is kept: it takes fewer conversions, and
+  // repeats the moved reading fewer times, than reading it as an instant.
+  if (t.shownLocal !== undefined) {
+    return {
+      sql: context.time.shown(moved),
+      type: "datetime",
+      time: "report-local",
+      reading: "shown",
+    };
+  }
+  return { sql: context.time.toInstant(asReading(moved)), type: "datetime", time: "instant" };
 };
+
+/** A reading of the report zone's clock Novi computed, as a value. */
+const asReading = (local: Sql): Compiled => ({
+  sql: local,
+  type: "datetime",
+  time: "report-local",
+});
 
 /** A time in a half-open range: from (included) up to (not included). */
 const timeRange: FunctionWriter = (context) => {
@@ -981,6 +1126,12 @@ const timeRelative: FunctionWriter = (context) =>
   context.unsupported(
     "Relative dates are turned into ranges before a query is compiled (resolveRelativeTimes).",
   );
+
+/** `AS_INSTANT` of `share.ts`: a stored time as the instant it stands for. */
+export const asInstant: FunctionWriter = (context) => {
+  const [value] = context.args as [Compiled];
+  return { sql: context.time.toInstant(value), type: "datetime", time: "instant" };
+};
 
 /** The time functions, written the same way for every dialect on its primitives. */
 export const TIME_WRITERS: Record<string, FunctionWriter> = {

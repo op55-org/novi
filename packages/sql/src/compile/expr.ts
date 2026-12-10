@@ -13,7 +13,8 @@ import type { CallContext, Compiled, Dialect, TimeOps, TimeSettings } from "../d
 import { writerFor } from "../functions.ts";
 import { numberParam, param, raw } from "../sql.ts";
 import { affirmation } from "./functions.ts";
-import { timeOps } from "./time.ts";
+import { AS_INSTANT } from "./share.ts";
+import { asInstant, timeOps } from "./time.ts";
 
 /**
  * Compiling expressions: a resolved expression becomes SQL for a dialect,
@@ -81,6 +82,13 @@ const OVERFLOWS = new Set(["+", "-", "*", "/", "power", "exp", "to-number"]);
  * result is made missing where it is used, once for each group.
  */
 const AGGREGATES_CARRYING = new Set(["sum", "avg", "variance", "stddev", "min", "max"]);
+
+/**
+ * Aggregates of finite values whose result may still not be finite: a
+ * median's or a percentile's step between two values near the largest
+ * double, of opposite signs (`quantileOf`).
+ */
+const AGGREGATES_STEPPING = new Set(["median", "percentile"]);
 
 /**
  * Where a function reads a double as it is, an infinity or not a number
@@ -236,7 +244,7 @@ export class ExprCompiler {
       expansionBuilder(this.statement.functions, call.path),
     );
     if (formula !== undefined) return this.compile(formula, use);
-    const writer = writerFor(call.fn, dialect);
+    const writer = call.fn === AS_INSTANT ? asInstant : writerFor(call.fn, dialect);
     let compiled: Compiled;
     if (writer) {
       const args = call.args.map((arg, index) => {
@@ -266,7 +274,7 @@ export class ExprCompiler {
           carriers.some((arg) => arg.nonFinite === true);
         const overflows = dialect.overflow === "infinity" && OVERFLOWS.has(call.fn.name);
         const aggregate =
-          AGGREGATES_CARRYING.has(call.fn.name) &&
+          (AGGREGATES_CARRYING.has(call.fn.name) || AGGREGATES_STEPPING.has(call.fn.name)) &&
           (args[0]?.type === "float" || args[0]?.nonFinite === true);
         if (carried || overflows || aggregate) compiled = { ...compiled, nonFinite: true };
       }

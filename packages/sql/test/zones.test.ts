@@ -11,6 +11,7 @@ import {
   metadataFrom,
   parseTime,
   resolveDateRange,
+  shiftBucket,
   startOf,
   zonedParts,
 } from "@novi/core";
@@ -352,6 +353,42 @@ describe("wall-clock readings in zones whose changes are not an hour (R2)", () =
           const at = parseTime(wall, zone) as number;
           return [index + 1, at, at];
         }),
+      });
+    }
+  });
+
+  it("move each reading on its own zone's clock as core moves the instant it stands for", async () => {
+    const moved = (amount: number, unit: TimeUnit) =>
+      call("time-add", [col("wall"), lit(amount)], { unit });
+    const custom = (exprs: Record<string, Expr>) => ({
+      ...byId,
+      fields: [col("id"), ...Object.keys(exprs).map((name) => ({ type: "custom" as const, name }))],
+      custom: Object.entries(exprs).map(([name, expr]) => ({ name, expr })),
+    });
+    for (const zone of ZONES) {
+      const instants = READINGS.map((wall) => parseTime(wall, zone) as number);
+      // Read by one function, the column is read as that function reads it;
+      // by several, as one instant they share.
+      const alone = await everywhere("walls", custom({ day: moved(1, "day") }), zone, zone);
+      const shared = await everywhere(
+        "walls",
+        custom({
+          day: moved(1, "day"),
+          month: moved(-1, "month"),
+          hour: call("time-part", [col("wall")], { part: "hour-of-day" }),
+        }),
+        zone,
+        zone,
+      );
+      expect({ zone, alone, shared }).toEqual({
+        zone,
+        alone: instants.map((at, index) => [index + 1, addUnits(at, 1, "day", zone)]),
+        shared: instants.map((at, index) => [
+          index + 1,
+          addUnits(at, 1, "day", zone),
+          addUnits(at, -1, "month", zone),
+          zonedParts(at, zone).hour,
+        ]),
       });
     }
   });
@@ -946,7 +983,104 @@ describe("times near the ends of the range a server converts", () => {
     });
   }
 
-  it("filter, drill to, and join on days near each end exactly as they show them, east and west of UTC", async () => {
+  /**
+   * Buckets near the ends, of each unit, against core: shown as their first
+   * moment, moved by no time and by one unit, compared with themselves
+   * moved, filtered on, and clicked, with the times the engine does not
+   * convert missing. A bucket that holds the first instant the engine
+   * converts but starts before it keeps its first moment in each of those.
+   */
+  async function bucketsHold(
+    engine: Engine,
+    table: "edgeat" | "edgewest" | "edgeeast",
+    column: string,
+    instants: number[],
+    source: string,
+    report: string,
+  ): Promise<void> {
+    const [low, high] = RANGES[engine.id] ?? [-Infinity, Infinity];
+    const converts = (at: number) => at >= low && at <= high;
+    for (const unit of ["hour", "day", "week", "month", "year"] as const) {
+      const bucket = call("time-bucket", [col(column)], { unit });
+      const rows = await edgeRows(
+        engine,
+        table,
+        {
+          ...byId,
+          custom: [
+            { name: "b", expr: bucket },
+            { name: "still", expr: call("time-add", [bucket, lit(0)], { unit: "minute" }) },
+            { name: "next", expr: call("time-add", [bucket, lit(1)], { unit }) },
+            {
+              name: "same",
+              expr: call("=", [bucket, call("time-add", [bucket, lit(0)], { unit: "minute" })]),
+            },
+          ],
+          fields: [
+            col("id"),
+            { type: "custom", name: "b" },
+            { type: "custom", name: "still" },
+            { type: "custom", name: "next" },
+            { type: "custom", name: "same" },
+          ],
+        },
+        source,
+        report,
+      );
+      const want = instants.map((at, index) => {
+        if (!converts(at)) return [index + 1, null, null, null, 0];
+        const start = startOf(at, unit, report, 1);
+        const next = shiftBucket(start, 1, unit, report, 1);
+        // An hour on is arithmetic on the instant; a day or more is read on the clock.
+        return [index + 1, start, start, unit === "hour" || converts(next) ? next : null, 1];
+      });
+      const context = { engine: engine.id, table, source, report, unit };
+      expect({ ...context, rows }).toEqual({ ...context, rows: want });
+      for (const start of new Set(want.flatMap((row) => (row[1] === null ? [] : [row[1]])))) {
+        const holding = want.flatMap((row) => (row[1] === start ? [[row[0]]] : []));
+        const filtered = await edgeRows(
+          engine,
+          table,
+          { ...byId, filters: [call("=", [bucket, instant(start as number)])] },
+          source,
+          report,
+        );
+        const summary: StructuredQuery = {
+          type: "structured",
+          version: 1,
+          datasourceId: DATASOURCE,
+          source: { type: "table", schema: SCHEMAS[engine.id], table },
+          stages: [
+            {
+              breakouts: [{ name: "b", expr: bucket }],
+              aggregations: [{ name: "count", expr: call("count", []) }],
+            },
+          ],
+        };
+        const behind = drills(
+          summary,
+          [{ column: "b", from: start as number, to: bucketEnd(start as number, unit, report) }],
+          metadataOn(engine.id),
+          { timeZone: report },
+        ).find((drill) => drill.kind === "underlying")?.query as StructuredQuery;
+        const clicked = await edgeRows(
+          engine,
+          table,
+          { ...(behind.stages[0] as Stage), ...byId },
+          source,
+          report,
+        );
+        expect({ ...context, bucket: iso(start as number), filtered, clicked }).toEqual({
+          ...context,
+          bucket: iso(start as number),
+          filtered: holding,
+          clicked: holding,
+        });
+      }
+    }
+  }
+
+  it("filter, drill to, and join on days near each end exactly as they show them, and keep each bucket's first moment, east and west of UTC", async () => {
     for (const engine of engines) {
       const [first, last] = ends(engine.id);
       const instants = [first, last].flatMap((end) => AROUND.map((step) => end + step));
@@ -958,7 +1092,10 @@ describe("times near the ends of the range a server converts", () => {
         ],
         instants.map((at, index) => [index + 1, iso(at)]),
       );
-      for (const report of REPORTS) await daysHold(engine, "edgeat", "at", instants, "UTC", report);
+      for (const report of REPORTS) {
+        await daysHold(engine, "edgeat", "at", instants, "UTC", report);
+        await bucketsHold(engine, "edgeat", "at", instants, "UTC", report);
+      }
       // Wall-clock times of a zone west and one east of UTC, read in the other.
       for (const [table, source, report] of [
         ["edgewest", NY, "Europe/Berlin"],
@@ -973,9 +1110,10 @@ describe("times near the ends of the range a server converts", () => {
           instants.map((at, index) => [index + 1, formatLocal(at, source).replace("T", " ")]),
         );
         await daysHold(engine, table, "wall", instants, source, report);
+        await bucketsHold(engine, table, "wall", instants, source, report);
       }
     }
-  }, 300_000);
+  }, 900_000);
 
   it("select by a bucket the rows whose bucket the engine shows as it, for generated times, zones, and units", async () => {
     const seed = 20261207;

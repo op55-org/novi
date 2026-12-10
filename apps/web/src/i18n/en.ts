@@ -9,6 +9,10 @@ import type { Catalog } from "./translate.ts";
 export const en: Catalog = {
   ...VIZ_MESSAGES,
   "{count} rows": { one: "{count} row", other: "{count} rows" },
+  "Download up to {count} rows": {
+    one: "Download up to {count} row",
+    other: "Download up to {count} rows",
+  },
   "{count} questions built on it will not run while it is in the trash.": {
     one: "A question built on it will not run while it is in the trash.",
     other: "{count} questions built on it will not run while it is in the trash.",

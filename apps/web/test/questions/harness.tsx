@@ -79,7 +79,6 @@ export function savedQuestion(id: string, name: string, query: Query): Question 
     updatedAt: NOW,
     actions: { rename: true, edit: true, move: true, trash: true, restore: false },
     canEditQuery: true,
-    dependents: 0,
     audience: { kind: "personal" },
   };
 }
@@ -136,6 +135,10 @@ export class FakeQuestionApi {
   /** Who may sign in, each with `PASSWORD`. */
   people: Me[] = [ANA, BO];
   questions = new Map<string, Question>();
+  /** How many questions are built on each, by id; none when absent. */
+  dependents = new Map<string, number>();
+  /** The most rows a download writes, as the server's settings say. */
+  downloadRows = 1_000_000;
   /** Dashboards search finds, with what the person may do to each. */
   dashboards: Item[] = [];
   tables: TableMetadata[] = [orders, customers];
@@ -261,6 +264,21 @@ export class FakeQuestionApi {
     }
     if (download) {
       this.downloads.push({ path: url.pathname, body });
+      // As the server: a saved question's download names the revision shown, refused once it
+      // has changed.
+      const of = /^\/api\/v1\/questions\/([^/]+)\/download$/.exec(url.pathname);
+      const current = of?.[1] ? this.questions.get(of[1]) : undefined;
+      if (current && body?.revision !== current.revision) {
+        const refused = refuse(
+          409,
+          "conflict",
+          "This question changed since you opened it. Reload it to download what it is now.",
+        );
+        return new Response(JSON.stringify(refused.body), {
+          status: refused.status,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
       return new Response("id\n1\n", { headers: { "Content-Type": "text/csv" } });
     }
     return this.wire.fetch(input, init);
@@ -503,6 +521,15 @@ export class FakeQuestionApi {
         ? ok({ questions: part.items, nextCursor: part.nextCursor })
         : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
     }
+    if (route === "GET /api/v1/settings") {
+      return ok({
+        siteName: "Novi",
+        reportTimeZone: "UTC",
+        weekStart: 1,
+        revision: 0,
+        limits: { downloadRows: this.downloadRows },
+      });
+    }
     if (route === "GET /api/v1/recents") return ok({ items: [] });
     if (route === "GET /api/v1/search") {
       // The dashboards it holds, in parts as the server gives them: a cursor it never gave is refused.
@@ -545,7 +572,43 @@ export class FakeQuestionApi {
       }
       return ok(this.statement(body.query as StructuredQuery));
     }
+    // As the server's contracts: a change takes only what it names, and refuses anything else.
+    const known =
+      route === "POST /api/v1/questions"
+        ? ["name", "description", "collectionId", "dashboardId", "query", "visualization"]
+        : /^PATCH \/api\/v1\/questions\/[^/]+$/.test(route)
+          ? ["revision", "name", "description", "query", "visualization"]
+          : null;
+    const unknown =
+      known === null ? undefined : Object.keys(body).find((key) => !known.includes(key));
+    if (unknown !== undefined) {
+      return refuse(
+        400,
+        "invalid-request",
+        `The request is not valid: unknown field "${unknown}".`,
+      );
+    }
     if (route === "POST /api/v1/questions") return this.create(body);
+    const dependents = /^GET \/api\/v1\/questions\/([^/]+)\/dependents$/.exec(route);
+    if (dependents?.[1]) {
+      // As the server: told only to someone who may put it in the trash or change its query.
+      const found = this.questions.get(dependents[1]);
+      if (!found) {
+        return refuse(
+          404,
+          "not-found",
+          "There is no such question, or you do not have access to it.",
+        );
+      }
+      if (!found.actions.trash && !found.canEditQuery) {
+        return refuse(
+          403,
+          "forbidden",
+          "Only someone who may put this question in the trash or change its query is told what is built on it.",
+        );
+      }
+      return ok({ count: this.dependents.get(found.id) ?? 0 });
+    }
     const get = /^GET \/api\/v1\/questions\/([^/]+)$/.exec(route);
     if (get?.[1]) {
       const found = this.questions.get(get[1]);

@@ -16,7 +16,14 @@ import {
   type QueryColumn,
 } from "@novi/core";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
-import { actionsOf, type ContentAction, isTrashed, requireAction } from "../access/actions.ts";
+import {
+  actionsOf,
+  type ContentAction,
+  type ContentFacts,
+  isTrashed,
+  requireAction,
+  requireMove,
+} from "../access/actions.ts";
 import {
   type AccessChecker,
   accessFor,
@@ -28,21 +35,30 @@ import { authorizeWire } from "../access/query-access.ts";
 import { inIds, notInIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { isUnreadableDocument } from "../db/documents.ts";
+import { questionReads } from "../db/question-reads.ts";
 import { dashboardCards, dashboards, dashboardTabs, questions, users } from "../db/schema.ts";
-import { transaction } from "../db/transactions.ts";
+import { treeChange } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { targetKey } from "../pipeline/parameters.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
-import { lockCollectionTree, requireWritableCollection } from "./collections.ts";
+import { requireWritableCollection } from "./collections.ts";
+import { Decided } from "./decided.ts";
 import { type QuestionRow, recordView } from "./items.ts";
-import { dashboardFacts, ownerDashboards, questionTrash, trashWords } from "./placement.ts";
+import {
+  dashboardFacts,
+  intoOf,
+  makingOf,
+  ownerDashboards,
+  questionTrash,
+  trashWords,
+} from "./placement.ts";
 import {
   authorizeQueryChange,
   canSeeQuestion,
   checkQuestionSize,
-  countDependents,
   kilobytes,
+  moveQuestionIn,
   type WithinChange,
 } from "./questions.ts";
 import { writeDashboardRevision, writePlacedRevision, writeQuestionRevision } from "./revisions.ts";
@@ -210,7 +226,6 @@ function describeCard(
   card: CardRow,
   dashboardId: string,
   shown: CardQuestions & {
-    dependents: Map<string, number>;
     /** Who can open each question shown, by its id. */
     audiences: Map<string, CollectionAudience>;
   },
@@ -259,7 +274,6 @@ function describeCard(
       ownedByDashboard: owned,
       canEdit: canEdit && editing === "as-granted",
       revision: row.revision,
-      ...(owned ? { dependents: shown.dependents.get(row.id) ?? 0 } : {}),
       audience: shown.audiences.get(row.id) ?? { kind: "groups", groups: [], more: 0 },
     },
     overrides: card.overrides,
@@ -399,10 +413,6 @@ export async function describeDashboard(
     cards.flatMap((card) => (card.questionId ? [card.questionId] : [])),
   );
   const owned = [...shown.visible.values()].filter((each) => each.row.dashboardId === row.id);
-  const dependents = await countDependents(
-    services.db,
-    owned.map((each) => each.row.id),
-  );
   // Each question shown is opened by who can open what is in its collection; the dashboard's
   // own, by who can open the dashboard.
   const placeOf = (question: QuestionRow) =>
@@ -431,7 +441,7 @@ export async function describeDashboard(
       describeCard(
         card,
         row.id,
-        { ...shown, dependents, audiences },
+        { ...shown, audiences },
         isTrashed(facts.trash) ? "read-only" : "as-granted",
       ),
     ),
@@ -484,8 +494,7 @@ export async function createDashboard(
   await requireWritableCollection(checker, input.collectionId);
   const now = services.clock.now();
   const id = newId(now.getTime());
-  const row = await transaction(services.db, async (tx) => {
-    await lockCollectionTree(tx, "shared");
+  const row = await treeChange(services.db, "shared", async (tx) => {
     await requireWritableCollection(accessFor({ db: tx }, checker.subject), input.collectionId);
     const [inserted] = await tx
       .insert(dashboards)
@@ -720,6 +729,7 @@ function asSaved(dashboardId: string, change: OwnedChange, now: Date): QuestionR
     datasourceId: input.query.datasourceId,
     queryType: input.query.type,
     query: input.query,
+    ...questionReads(input.query),
     visualization: input.visualization,
     archivedAt: null,
     updatedBy: stored?.updatedBy ?? null,
@@ -927,9 +937,8 @@ export async function saveDashboard(
     document,
   );
 
-  const row = await transaction(services.db, async (tx) => {
+  const row = await treeChange(services.db, "shared", async (tx) => {
     // Decided again on the dashboard's place as this transaction sees it.
-    await lockCollectionTree(tx, "shared");
     const decide = accessFor({ db: tx }, checker.subject);
     await requireCurrent(decide, await lockDashboard(tx, id), document.revision, "edit");
     if (decide.changesOnlyWhatItSees) {
@@ -1090,6 +1099,7 @@ async function writeOwned(
           datasourceId: input.query.datasourceId,
           queryType: input.query.type,
           query: input.query,
+          ...questionReads(input.query),
           visualization: input.visualization,
           resultColumns: columns([]),
           revision: 1,
@@ -1131,6 +1141,7 @@ async function writeOwned(
         datasourceId: input.query.datasourceId,
         queryType: input.query.type,
         query: input.query,
+        ...questionReads(input.query),
         visualization: input.visualization,
         resultColumns: columns(locked.resultColumns),
         archivedAt: null,
@@ -1159,13 +1170,14 @@ async function writeOwned(
 async function requireCurrent(
   checker: AccessChecker,
   row: Pick<DashboardRow, "collectionId" | "archivedAt" | "revision">,
-  revision: number,
+  revision: number | null,
   action: ContentAction,
-): Promise<void> {
+): Promise<ContentFacts> {
   const facts = await dashboardFacts(checker, row);
   if (!contentAllows(facts.level, "edit")) requireAction(facts, action);
-  if (row.revision !== revision) throw new NoviError("conflict", STALE);
+  if (revision !== null && row.revision !== revision) throw new NoviError("conflict", STALE);
   requireAction(facts, action);
+  return facts;
 }
 
 /** A dashboard's row, locked for the rest of the transaction. */
@@ -1178,24 +1190,25 @@ async function lockDashboard(tx: Executor, id: string): Promise<DashboardRow> {
 /**
  * Runs one change to a dashboard's place or trash state in its own
  * transaction: the collection tree's shared lock, the dashboard's row
- * locked against the revision the client read, and the action decided as
- * the transaction sees it. The change raises the revision.
+ * locked against the revision the client read (a null one decides on it
+ * as it is, for a move's account, which writes nothing), and the action
+ * decided as the transaction sees it. The change raises the revision.
  */
 async function changeDashboard(
   services: Services,
   checker: AccessChecker,
   actor: Actor & { subject: UserSubject },
   id: string,
-  revision: number,
+  revision: number | null,
   action: ContentAction,
   change: (
     tx: Executor,
     decide: AccessChecker,
     current: PlacedDashboard,
+    facts: ContentFacts,
   ) => Promise<Partial<typeof dashboards.$inferInsert>>,
 ): Promise<ChangedDashboard> {
-  const placed = await transaction(services.db, async (tx) => {
-    await lockCollectionTree(tx, "shared");
+  const placed = await treeChange(services.db, "shared", async (tx) => {
     // Only where it is: one whose documents this version cannot read can still be put away.
     const [current] = await tx
       .select(placeColumns)
@@ -1204,8 +1217,8 @@ async function changeDashboard(
       .for("update");
     if (!current) throw unseen("dashboard");
     const decide = accessFor({ db: tx }, checker.subject);
-    await requireCurrent(decide, current, revision, action);
-    const set = await change(tx, decide, current);
+    const facts = await requireCurrent(decide, current, revision, action);
+    const set = await change(tx, decide, current, facts);
     const [updated] = await tx
       .update(dashboards)
       .set({
@@ -1238,14 +1251,29 @@ async function changeDashboard(
   }
 }
 
+/**
+ * Moves a dashboard, with its own questions, to a collection, and the
+ * questions its cards show that are named with it, each decided as its
+ * own move is (`moveQuestionIn`): all in one transaction, so all of it
+ * moves or none. Where it is already, only the named questions move.
+ */
 export function moveDashboard(
   services: Services,
   checker: AccessChecker,
   actor: Actor & { subject: UserSubject },
   id: string,
-  input: { revision: number; collectionId: string },
+  input: {
+    revision: number | null;
+    collectionId: string;
+    questions?: readonly { id: string; revision: number }[] | undefined;
+  },
+  options: { decideOnly?: boolean } = {},
 ): Promise<ChangedDashboard> {
   const { collectionId } = input;
+  const along = input.questions ?? [];
+  if (new Set(along.map((question) => question.id)).size !== along.length) {
+    throw new NoviError("invalid-request", "A question is named twice to move with the dashboard.");
+  }
   return changeDashboard(
     services,
     checker,
@@ -1253,8 +1281,34 @@ export function moveDashboard(
     id,
     input.revision,
     "move",
-    async (tx, decide, current) => {
+    async (tx, decide, current, facts) => {
       await requireWritableCollection(decide, collectionId);
+      requireMove(
+        facts,
+        await makingOf(tx, decide, "dashboard", id, current.collectionId),
+        await intoOf(decide, collectionId),
+      );
+      if (options.decideOnly) throw new Decided();
+      for (const question of along) {
+        // Only a question one of its cards shows goes with it; each is decided as its own move.
+        const [shown] = await tx
+          .select({ id: dashboardCards.id })
+          .from(dashboardCards)
+          .where(
+            and(eq(dashboardCards.dashboardId, id), eq(dashboardCards.questionId, question.id)),
+          )
+          .limit(1);
+        if (!shown) {
+          throw new NoviError(
+            "invalid-request",
+            "A question named to move with the dashboard is not on one of its cards.",
+          );
+        }
+        await moveQuestionIn(tx, services, checker, actor, question.id, {
+          revision: question.revision,
+          collectionId,
+        });
+      }
       await audit(services, tx, actor, {
         action: "dashboard.move",
         entityType: "dashboard",
