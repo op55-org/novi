@@ -235,17 +235,24 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
    * beyond for the server: a reading near an end is still read, and one
    * past it is missing where it is read (`fromLocal`, `shownLocal`).
    */
-  function readWithOffsets(local: Sql, name: string): { earlier: Sql; later: Sql } {
+  function readWithOffsets(
+    local: Sql,
+    name: string,
+  ): { earlier: Sql; later: Sql; before: Sql; after: Sql } {
     const at = zone(name);
-    const read = (probe: Sql) => {
-      const offset = sql`TIMESTAMPDIFF(SECOND, ${probe}, CONVERT_TZ(${probe}, '+00:00', ${at}))`;
-      return sql`(${local} - INTERVAL ${offset} SECOND)`;
-    };
-    const before = product.convertible(sql`(${local} - INTERVAL 1 DAY)`);
-    const after = product.convertible(sql`(${local} + INTERVAL 1 DAY)`);
+    const offset = (probe: Sql) =>
+      sql`TIMESTAMPDIFF(SECOND, ${probe}, CONVERT_TZ(${probe}, '+00:00', ${at}))`;
+    const before = offset(
+      sql`COALESCE(${product.convertible(sql`(${local} - INTERVAL 1 DAY)`)}, ${FIRST_CONVERTIBLE})`,
+    );
+    const after = offset(
+      sql`COALESCE(${product.convertible(sql`(${local} + INTERVAL 1 DAY)`)}, ${product.lastConvertible})`,
+    );
     return {
-      earlier: read(sql`COALESCE(${before}, ${FIRST_CONVERTIBLE})`),
-      later: read(sql`COALESCE(${after}, ${product.lastConvertible})`),
+      earlier: sql`(${local} - INTERVAL ${before} SECOND)`,
+      later: sql`(${local} - INTERVAL ${after} SECOND)`,
+      before,
+      after,
     };
   }
 
@@ -256,15 +263,18 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
    * reading again and the offset a day before does not (the reading is
    * after a change that day); otherwise the offset before stands, which
    * is the first instant of a reading shown twice and reads a skipped
-   * reading with the offset before the change. Missing where that instant
-   * is outside the range the server converts.
+   * reading with the offset before the change. Away from a change the two
+   * offsets agree and the reading is read with either, so a row asks for
+   * three conversions there and the checks only near a change (`CASE`
+   * stops at its first true condition). Missing where that instant is
+   * outside the range the server converts.
    */
   function fromLocal(local: Sql, name: string): Sql {
     if (name === "UTC") return local;
-    const { earlier, later } = readWithOffsets(local, name);
+    const { earlier, later, before, after } = readWithOffsets(local, name);
     const shows = (instant: Sql) => sql`CONVERT_TZ(${instant}, '+00:00', ${zone(name)}) = ${local}`;
     return product.convertible(
-      sql`(CASE WHEN NOT ${shows(earlier)} AND ${shows(later)} THEN ${later} ELSE ${earlier} END)`,
+      sql`(CASE WHEN ${before} = ${after} THEN ${earlier} WHEN NOT ${shows(earlier)} AND ${shows(later)} THEN ${later} ELSE ${earlier} END)`,
     );
   }
 
