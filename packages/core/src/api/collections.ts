@@ -95,7 +95,11 @@ export const dataAudienceSchema = z.strictObject({
   groups: z.array(z.strictObject({ id: idSchema, name: z.string() })).max(AUDIENCE_NAMES),
   /** Whether more groups than those named can see it. */
   others: z.boolean(),
-  /** How many of its questions some who can open it cannot see the data of: a dashboard's cards; 1 for a question. */
+  /**
+   * How many of its questions some who can open it cannot see the data of:
+   * of a dashboard's cards, those whose data the person asking may see; 1
+   * for a question.
+   */
   questions: z.number().int().min(1),
 });
 export type DataAudience = z.infer<typeof dataAudienceSchema>;
@@ -120,8 +124,9 @@ export const movePreviewSchema = z.strictObject({
   /**
    * For a question or a dashboard: of those who can open the destination,
    * who can see its data there (`dataAudienceSchema`); null when all of
-   * them can, for a collection, or where the person may not see the
-   * destination.
+   * them can, for a collection, where the person may not see the
+   * destination, or where they may not see its data themselves (a
+   * dashboard's cards whose data they may not see are left out).
    */
   data: dataAudienceSchema.nullable(),
   /**

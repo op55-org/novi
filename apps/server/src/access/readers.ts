@@ -15,6 +15,7 @@ import {
 import { eq } from "drizzle-orm";
 import { inIds } from "../db/arrays.ts";
 import { dataGrants, groups } from "../db/schema.ts";
+import { inspectAccess, lowestLevel } from "../pipeline/authorize.ts";
 import { scopeFor } from "../pipeline/scope.ts";
 import { resolveSources } from "../pipeline/sources.ts";
 import type { Services } from "../services.ts";
@@ -29,8 +30,11 @@ import { type AccessChecker, type Openers, toDataGrant } from "./checker.ts";
  * where each question it is built on is), applied to each group as a
  * member of it alone would have them: that group's grants and Everyone's.
  * What a question reads is resolved once, as the person asking may see it;
- * each group is then judged in memory. What cannot be resolved counts as
- * seen by no group, as the pipeline counts it as `none`.
+ * each group is then judged in memory. Only data the person asking may
+ * see is spoken of: a question whose data they may not see themselves (as
+ * a run of it as saved would decide), or that cannot be resolved for them,
+ * is left out, so the answer tells nobody of grants on data they are
+ * denied, nor whether a data source they may not use exists.
  */
 
 /** What one question reads, as far as deciding who may see it goes. */
@@ -42,7 +46,10 @@ interface Reading {
   places: (string | null)[];
 }
 
-/** What a query reads, resolved as the person may see it; null when it cannot be decided. */
+/**
+ * What a query reads, resolved as the person may see it; null when they
+ * may not see its data, or it cannot be resolved for them.
+ */
 async function readingOf(
   services: Services,
   checker: AccessChecker,
@@ -54,6 +61,7 @@ async function readingOf(
       resolve: {},
       trash: "read",
     });
+    if (!dataLevels.allows(lowestLevel(await inspectAccess(checker, graph)), "view")) return null;
     const reads = [graph.root.reads, ...[...graph.questions.values()].map((node) => node.reads)];
     if (reads.some((each) => !each.bound)) return null;
     const tables = new Map<string, { tableId: string; schema: string | null }>();
@@ -103,9 +111,11 @@ const opens = (openers: Openers | undefined, groupId: string): boolean =>
  * Of those who can open a thing in collection `collectionId`, which groups
  * can see the data its questions read (one question; a dashboard's cards'):
  * null where everyone who can open it can see all of it, where it is in
- * someone's own items, or where administrators alone can open it.
- * `checker` is the person asking: groups are named only where they may
- * otherwise know them by name (`DataAudience`).
+ * someone's own items, where administrators alone can open it, or where
+ * the person asking may see the data of none of its questions. `checker`
+ * is the person asking: only questions whose data they may see are judged,
+ * and groups are named only where they may otherwise know them by name
+ * (`DataAudience`).
  */
 export async function dataAudience(
   services: Services,
@@ -118,12 +128,15 @@ export async function dataAudience(
   if (openers.kind === "groups" && openers.groupIds.length === 0) return null;
   if (queries.length === 0) return null;
 
-  const readings: (Reading | null)[] = [];
-  for (const query of queries) readings.push(await readingOf(services, checker, query));
+  const readings: Reading[] = [];
+  for (const query of queries) {
+    const reading = await readingOf(services, checker, query);
+    if (reading !== null) readings.push(reading);
+  }
+  if (readings.length === 0) return null;
   const grants = new Map<string, DataGrant[]>();
   const places = new Map<string, Openers>();
   for (const reading of readings) {
-    if (reading === null) continue;
     if (!grants.has(reading.datasourceId)) {
       grants.set(reading.datasourceId, await everyDataGrant(services, reading.datasourceId));
     }
@@ -133,8 +146,7 @@ export async function dataAudience(
   }
 
   /** Whether a member of `groupId` alone (with Everyone's grants) may see what `reading` reads. */
-  const sees = (groupId: string, reading: Reading | null): boolean => {
-    if (reading === null) return false;
+  const sees = (groupId: string, reading: Reading): boolean => {
     const ids = new Set([EVERYONE_GROUP_ID, groupId]);
     const held = grants.get(reading.datasourceId) ?? [];
     for (const table of reading.tables) {

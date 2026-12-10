@@ -8,7 +8,7 @@ import {
   ROOT_COLLECTION_ID,
 } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { TestClient } from "./support/server.ts";
+import { makeGroup, type TestClient } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
 /**
@@ -19,10 +19,15 @@ import { buildWorld, type World } from "./support/world.ts";
  * grants and Everyone's). A group is named only where the person asking may
  * otherwise know it by name.
  *
+ * Only data the person asking may see is spoken of: of a question whose
+ * data they may not see, nothing is said, as for one on a data source that
+ * does not exist.
+ *
  * The world (`support/world.ts`): Everyone sees Shop but not its `hr`
  * schema; Analysts build on all of it, with SQL; Sales build on `orders`,
  * limited by a row policy. Shared is open to everyone, Finance to
- * Analysts, Sales team to Sales.
+ * Analysts, Sales team to Sales. Here Payroll, in no collection's
+ * audience, also sees `hr`, without SQL.
  */
 
 let world: World;
@@ -45,6 +50,23 @@ beforeAll(async () => {
       body: { name: "Sales only", parentId: ROOT_COLLECTION_ID },
     })
   ).id;
+  const payroll = await makeGroup(world.admin, "Payroll");
+  const data = await world.admin.ok(permissionRoutes.data, { params: { id: world.ids.source } });
+  await world.admin.ok(permissionRoutes.replaceData, {
+    params: { id: world.ids.source },
+    body: {
+      revision: data.revision,
+      grants: [
+        ...data.grants,
+        {
+          groupId: payroll,
+          datasourceId: world.ids.source,
+          scope: { kind: "schema", schema: "hr" },
+          level: "view",
+        },
+      ],
+    },
+  });
   const content = await world.admin.ok(permissionRoutes.content, {});
   await world.admin.ok(permissionRoutes.replaceContent, {
     body: {
@@ -98,31 +120,55 @@ const only = (names: string[], others = false, questions = 1): DataAudience => (
 
 describe("who of those who can open a thing can see its data", () => {
   it.each([
-    // [who asks, what, where to, what they read]
+    // [who asks, what, kind, the thing, where to, what they are told]
     ["the administrator", "orders, which everyone sees", "question", "orders", "shared", null],
     [
       "the administrator",
-      "salaries, which only Analysts see",
+      "salaries, which Analysts and Payroll see",
       "question",
       "salaries",
       "shared",
-      only(["Analysts"]),
+      only(["Analysts", "Payroll"]),
     ],
     [
-      "the viewer, who may not know Analysts by name",
+      "an analyst, who may not know Payroll by name",
       "salaries",
       "question",
       "salaries",
       "shared",
-      only([], true),
+      only(["Analysts"], true),
     ],
     [
-      "a seller, who knows Analysts as who can open the destination",
+      "an analyst, where Analysts and Sales can open it",
       "salaries",
       "question",
       "salaries",
       "both",
       only(["Analysts"]),
+    ],
+    [
+      "the administrator, where no group that can open it sees the data",
+      "salaries",
+      "question",
+      "salaries",
+      "salesOnly",
+      only([]),
+    ],
+    [
+      "the viewer, who may not see the data of salaries",
+      "salaries",
+      "question",
+      "salaries",
+      "shared",
+      null,
+    ],
+    [
+      "a seller, who may not see the data of salaries",
+      "salaries",
+      "question",
+      "salaries",
+      "both",
+      null,
     ],
     [
       "a seller, whose group's row policy limits orders but not to nothing",
@@ -131,14 +177,6 @@ describe("who of those who can open a thing can see its data", () => {
       "orders",
       "salesOnly",
       null,
-    ],
-    [
-      "a seller, where no group that can open it sees the data",
-      "salaries",
-      "question",
-      "salaries",
-      "salesOnly",
-      only([]),
     ],
     [
       "the administrator",
@@ -172,13 +210,31 @@ describe("who of those who can open a thing can see its data", () => {
       "shared",
       only(["Analysts"], false, 2),
     ],
+    [
+      "an analyst",
+      "the dashboard, two of whose cards everyone cannot see",
+      "dashboard",
+      "dashboard",
+      "shared",
+      only(["Analysts"], false, 2),
+    ],
+    [
+      "the viewer, who sees the data of its orders card alone",
+      "the dashboard",
+      "dashboard",
+      "dashboard",
+      "shared",
+      null,
+    ],
   ] as const)("%s, previewing %s", async (who, _what, kind, thing, to, expected) => {
     const client =
-      who === "the administrator"
+      who.startsWith("the administrator")
         ? world.admin
         : who.startsWith("the viewer")
           ? world.viewer
-          : world.seller;
+          : who.startsWith("an analyst")
+            ? world.analyst
+            : world.seller;
     const ids: Record<string, string> = {
       ...world.ids,
       orders: world.ids.ordersQuestion,

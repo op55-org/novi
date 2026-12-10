@@ -2844,6 +2844,10 @@ for SQL), for each group as a member of it alone (its grants and
 Everyone's); a row policy is not counted. Groups are named only where the
 person may otherwise know them by name (theirs, those named as who can
 open the collection, any for an administrator); more are said as others.
+Only data the person may see is spoken of: of a question whose data they
+may not see themselves, as a run of it as saved would decide, nothing is
+said, as for one on a data source that does not exist, and a dashboard's
+account counts only the cards whose data they may see.
 For a dashboard it lists the questions its cards show
 that are in someone's own items and that the person may see, each with
 whose items it is in, whether it is offered checked (only the person's
