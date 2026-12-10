@@ -313,11 +313,17 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     enableBeforeUnload: changed,
     withResolver: true,
   });
-  // The draft is in the tab's store already. When the session ends unasked, so is the dashboard's
-  // draft it is built for, for as long as the person takes to sign in again.
+  // The draft, and a rename sent and not saved, are in the tab's store already. When the session
+  // ends unasked, so is the dashboard's draft it is built for, for as long as the person takes to
+  // sign in again.
   useKeepOnEnd(() => {
     const forIt = forDashboard ? keepStashedEditForSignIn(keep, forDashboard) : false;
-    return forIt || changed || (question === null && keptKeyOf(keep, search.q) !== null);
+    return (
+      forIt ||
+      changed ||
+      (question === null && keptKeyOf(keep, search.q) !== null) ||
+      (question !== null && keptRename(keep, question.id) !== undefined)
+    );
   });
 
   // -- Editing --

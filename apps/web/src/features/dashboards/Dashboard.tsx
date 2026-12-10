@@ -784,16 +784,21 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
 
   // A session that ends without the person's asking keeps their changes for their next sign-in,
   // which comes back here and restores them as coming back from building a question does.
+  // A save on its way or waiting for the person's choice keeps its mark and the revision it was
+  // made on, so the choice is asked again after the sign-in, as after a reload.
   useKeepOnEnd(() => {
     const current = latestState.current;
     if (!latest.current.editing || !isDirty(current)) return false;
+    const kept = peekStashedEdit(keep, dashboard.id);
+    const saving = kept?.saving;
     return (
       stashEdit(keep, dashboard.id, {
-        revision: current.revision,
+        revision: kept && saving ? kept.revision : current.revision,
         base: current.saved,
         draft: current.present,
         tabId: latestTab.current,
         forSignIn: true,
+        ...(saving ? { saving } : {}),
       }) !== null
     );
   });

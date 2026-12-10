@@ -2326,8 +2326,10 @@ Every response carries one (`apps/server/src/http/security.ts`).
   kept in the tab with that revision (`question-rename.…`), and a reload
   sends it again from there. A save waiting for the person's choice is
   kept too (`question-asking.…`; a dashboard's draft in
-  `dashboard-edit.…`, marked as sent or asked), and a reload asks the
-  choice again. A name still being typed ends with a reload, as with
+  `dashboard-edit.…`, marked as sent or asked), and a reload, or the
+  person's sign-in after their session ended unasked, asks the choice
+  again; a rename sent and not saved counts as unsaved work the sign-in
+  page says is kept. A name still being typed ends with a reload, as with
   Escape; a dialog's own edit ends with its dialog. On every screen, the choice opens
   with focus on keeping the person's changes, so Enter alone never
   discards them.
