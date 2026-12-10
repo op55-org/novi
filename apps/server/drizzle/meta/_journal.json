@@ -176,6 +176,13 @@
       "when": 1796898243449,
       "tag": "0024_history_superseded",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796899872451,
+      "tag": "0025_trashed_question_snapshots",
+      "breakpoints": true
     }
   ]
 }

@@ -230,6 +230,8 @@ describe("a dashboard's own questions on no card", () => {
     const shown = "0193a000-0000-7000-8000-0000000000c2";
     const loose = "0193a000-0000-7000-8000-0000000000c3";
     const card = "0193a000-0000-7000-8000-0000000000c4";
+    // One with no history at all, as a release before snapshots of own questions left it.
+    const bare = "0193a000-0000-7000-8000-0000000000c5";
     await client.query(
       `INSERT INTO dashboards (id, collection_id, name, sort_key, parameters, created_at, updated_at)
        VALUES ($1, '${ROOT_COLLECTION_ID}', 'Board', 'board', '[]', now(), now())`,
@@ -248,6 +250,11 @@ describe("a dashboard's own questions on no card", () => {
       );
     }
     await client.query(
+      `INSERT INTO questions (id, dashboard_id, name, sort_key, description, query_type, query, visualization, result_columns, created_at, updated_at)
+       VALUES ($1, $2, 'Bare', 'bare', 'Never saved since', 'native', '{"type": "native"}', '{"type": "table"}', '[]', now(), now())`,
+      [bare, board],
+    );
+    await client.query(
       `INSERT INTO dashboard_cards (id, dashboard_id, kind, question_id, x, y, w, h, content, overrides, wiring)
        VALUES ($1, $2, 'question', $3, 0, 0, 4, 4, '{}', '{}', '[]')`,
       [card, board, shown],
@@ -259,6 +266,7 @@ describe("a dashboard's own questions on no card", () => {
     expect(rows.rows).toEqual([
       { id: shown, revision: 1, archived: false },
       { id: loose, revision: 2, archived: true },
+      { id: bare, revision: 2, archived: true },
     ]);
     const history = await client.query<{ revision: number; snapshot: Record<string, unknown> }>(
       "SELECT revision, snapshot FROM revisions WHERE entity_id = $1 ORDER BY revision",
@@ -267,6 +275,36 @@ describe("a dashboard's own questions on no card", () => {
     expect(history.rows).toEqual([
       { revision: 1, snapshot: { version: 1, name: "Own", archived: false } },
       { revision: 2, snapshot: { version: 1, name: "Own", archived: true } },
+    ]);
+    // Whatever put it in the trash wrote the snapshot of the revision it is there at.
+    const made = await client.query<{ revision: number; snapshot: unknown; superseded: boolean }>(
+      "SELECT revision, snapshot, superseded FROM revisions WHERE entity_id = $1 ORDER BY revision",
+      [bare],
+    );
+    expect(made.rows).toEqual([
+      {
+        revision: 2,
+        superseded: false,
+        snapshot: {
+          version: 1,
+          name: "Bare",
+          description: "Never saved since",
+          collectionId: null,
+          dashboardId: board,
+          query: { type: "native" },
+          visualization: { type: "table" },
+          resultColumns: [],
+          archived: true,
+        },
+      },
+    ]);
+    const followed = await client.query<{ revision: number; superseded: boolean }>(
+      "SELECT revision, superseded FROM revisions WHERE entity_id = $1 ORDER BY revision",
+      [loose],
+    );
+    expect(followed.rows).toEqual([
+      { revision: 1, superseded: true },
+      { revision: 2, superseded: false },
     ]);
   });
 });
