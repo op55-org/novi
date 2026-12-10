@@ -403,6 +403,30 @@ describe("Azure DevOps against a service that sends too much", { timeout: 120_00
     }
   });
 
+  it("reads a property's Name, not a prefixed attribute of the same local name", async () => {
+    const { org, standIn, kind } = await standInWith({ items: 3 });
+    const metadata = org.metadata();
+    const title = '<Property Name="Title" Type="Edm.String">';
+    expect(metadata).toContain(title);
+    standIn.metadataText = metadata.replaceAll(
+      title,
+      '<Property Name="Title" x:Name="AreaPath" Type="Edm.String">',
+    );
+    const harness = new CopyHarness({
+      folder: mkdtempSync(join(root, "prefixed-")),
+      kind,
+      config: PAT,
+      service: standIn.service(),
+    });
+    expect(await harness.pass()).toMatchObject({ finished: true });
+    const titles = await harness.query("select title from work_items order by id");
+    expect(titles.map(([value]) => value)).toEqual([
+      expect.stringMatching(/ 1$/),
+      expect.stringMatching(/ 2$/),
+      expect.stringMatching(/ 3$/),
+    ]);
+  });
+
   it("asks for pages no larger than it reads, and bounds what each answer may be", async () => {
     const { standIn, kind } = await standInWith({ items: 5 });
     const asked: { url: string; maxBytes: number | undefined; prefer: string | undefined }[] = [];
@@ -530,7 +554,8 @@ describe("reading a service's XML", () => {
       /too deep|does not match|not closed/,
     ],
     ["a tag that never ends", (count) => `<Schema><Property Name="${"a".repeat(count)}`, /./],
-    ["a comment that never ends", (count) => `<Schema><!--${"-".repeat(count)}`, /./],
+    ["a comment that never ends", (count) => `<Schema><!--${"- ".repeat(count)}`, /never closed/],
+    ["a comment of dashes", (count) => `<Schema><!--${"-".repeat(count)}`, /a comment holds --/],
     [
       "entities that expand",
       (count) =>
@@ -568,6 +593,100 @@ describe("reading a service's XML", () => {
       expect(work).toBeGreaterThanOrEqual(text.length - 1);
       expect(work).toBeLessThanOrEqual(2 * text.length);
     }
+  });
+
+  /** Each start the scanner gives for `text`: its name and attributes. */
+  function starts(text: string): [string, Record<string, string>][] {
+    const seen: [string, Record<string, string>][] = [];
+    scanXml(text, "The document", {
+      ...LIMITS,
+      onStart: (start) => seen.push([start.name, Object.fromEntries(start.attributes)]),
+      onEnd() {},
+    });
+    return seen;
+  }
+
+  const notWellFormed: [string, string, RegExp][] = [
+    [
+      "an attribute given twice",
+      `<Property Name="Title" Name="Secret"/>`,
+      /the same attribute twice/,
+    ],
+    ["a < in a value", `<Property Name="a<b"/>`, /an attribute's value holds a </],
+    ["a quote for a name", `<"Property" Name="x"/>`, /a character XML does not allow in names/],
+    ["a quote in a name", `<Property Na"me="x"/>`, /a character XML does not allow in names/],
+    ["a name that begins with a digit", `<1Property/>`, /a character XML does not allow in names/],
+    ["two roots", `<a/><b/>`, /more than one root element/],
+    ["text before the root", `junk<a/>`, /text outside its root element/],
+    ["text after the root", `<a/>junk`, /text outside its root element/],
+    ["a section outside the root", `<![CDATA[x]]><a/>`, /text outside its root element/],
+    ["no root", `<?xml version="1.0"?><!-- only this -->`, /no root element/],
+    ["nothing", ``, /no root element/],
+    ["-- inside a comment", `<!-- a -- b --><a/>`, /a comment holds --/],
+    ["a comment that ends in -", `<a><!-- a ---></a>`, /a comment holds --/],
+    [
+      "a reference to half a surrogate pair",
+      `<a n="&#xD800;"/>`,
+      /refers to a character XML does not allow/,
+    ],
+    [
+      "a reference to a control character",
+      `<a n="&#x1;"/>`,
+      /refers to a character XML does not allow/,
+    ],
+    ["a reference to nothing", `<a n="&#0;"/>`, /refers to a character XML does not allow/],
+    [
+      "a reference to a non-character",
+      `<a n="&#xFFFE;"/>`,
+      /refers to a character XML does not allow/,
+    ],
+    ["a reference past Unicode", `<a n="&#x110000;"/>`, /refers to a character XML does not allow/],
+    ["a reference with an upper-case X", `<a n="&#X41;"/>`, /unknown reference/],
+    ["a reference with letters after its digits", `<a n="&#65abc;"/>`, /unknown reference/],
+    ["a reference never ended", `<a n="&amp"/>`, /unknown reference/],
+    [
+      "a control character written in a value",
+      `<a n="\u0001"/>`,
+      /a value holds a character XML does not allow/,
+    ],
+    [
+      "half a surrogate pair written in a value",
+      `<a n="\uD800"/>`,
+      /a value holds a character XML does not allow/,
+    ],
+    ["attributes with no space between", `<a b="1"c="2"/>`, /not followed by space/],
+  ];
+
+  it.each(notWellFormed)("refuses %s, as XML does, saying why", (_, text, why) => {
+    const { refused } = scan(text);
+    expect(refused).toMatch(/^The document could not be read \(/);
+    expect(refused).toMatch(why);
+  });
+
+  it("gives an attribute by its name as written, so a prefixed one is not the unprefixed one", () => {
+    expect(starts(`<Property Name="Title" x:Name="AreaPath" Type="Edm.String"/>`)).toEqual([
+      ["Property", { Name: "Title", "x:Name": "AreaPath", Type: "Edm.String" }],
+    ]);
+    expect(starts(`<Property x:Name="AreaPath" Type="Edm.String"/>`)).toEqual([
+      ["Property", { "x:Name": "AreaPath", Type: "Edm.String" }],
+    ]);
+    // An element is given by its name without its prefix.
+    expect(starts(`<edm:EntityType Name="W"></edm:EntityType>`)).toEqual([
+      ["EntityType", { Name: "W" }],
+    ]);
+  });
+
+  it("reads a value's line ends and tabs as spaces and its references as written, as XML does", () => {
+    expect(
+      starts(
+        `<a n="one\r\ntwo\rthree\nfour\tfive" m="x&#10;y&#9;z&#13;" k='&lt;&quot;&apos;&gt;&amp;&#x1F600;&#128512;'/>`,
+      ),
+    ).toEqual([["a", { n: "one two three four five", m: "x\ny\tz\r", k: `<"'>&😀😀` }]]);
+  });
+
+  it("reads what XML allows around the root: a byte-order mark, a declaration, comments, instructions, and space", () => {
+    const text = `\uFEFF<?xml version="1.0"?>\n<!-- before -->\n<𝔼𝕟𝕥𝕚𝕥𝕪 𝒩="😀"><!-- - inside - --><![CDATA[<x>]]></𝔼𝕟𝕥𝕚𝕥𝕪>\n<?after?>\n`;
+    expect(starts(text)).toEqual([["𝔼𝕟𝕥𝕚𝕥𝕪", { 𝒩: "😀" }]]);
   });
 
   it("refuses a document past its length before reading it", () => {

@@ -1561,7 +1561,11 @@ asks its questions there.
   of at most 1,000 items, counts a page's items before reading it, and
   reads its metadata with a scanner whose work is linear in the
   document's length (`synced/xml.ts`), refusing a document type
-  declaration. Amazon DynamoDB asks for pages of at most 5,000 items,
+  declaration. What the scanner gives, it reads as XML does or refuses:
+  one root element, each attribute once and by its name as written (a
+  prefixed `x:Name` is not `Name`), no `<` in a value, only references
+  to characters XML allows, and names and comments as XML writes them.
+  Amazon DynamoDB asks for pages of at most 5,000 items,
   refuses one of more than it asked for or of more than 16 MB, has at
   most one request in flight for each of at most 8 segments of a scan,
   and reads at most 500 tables.
