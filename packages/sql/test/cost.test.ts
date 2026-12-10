@@ -76,19 +76,29 @@ const REPORTED_PAIRS = 5;
 /** Pairs of a budgeted moved time, whose ratios are far above the noise and whose runs take seconds. */
 const MOVE_PAIRS = 3;
 /** The ratio `question` aims at on `engine`. */
-const aimOf = (question: Question, engine: EngineId): number => question.aim?.[engine] ?? BUDGET;
+const aimOf = (question: Question, engine: Engine): number =>
+  question.aim?.[engine.name] ?? question.aim?.[engine.id] ?? BUDGET;
 const REPORT = process.env.NOVI_COST_REPORT;
 const REPORTING = REPORT !== undefined && REPORT !== "";
 const ONLY = process.env.NOVI_COST_ONLY;
 const ENGINES = process.env.NOVI_COST_ENGINES?.split(",").filter((id) => id !== "");
-/** Whether `engine` is timed in this run (`NOVI_COST_ENGINES`). */
-const chosen = (engine: { id: string }): boolean =>
-  ENGINES === undefined || ENGINES.length === 0 || ENGINES.includes(engine.id);
+/** Whether `engine` is timed in this run (`NOVI_COST_ENGINES`, by id or name). */
+const chosen = (engine: { id: string; name: string }): boolean =>
+  ENGINES === undefined ||
+  ENGINES.length === 0 ||
+  ENGINES.includes(engine.id) ||
+  ENGINES.includes(engine.name);
 /** Whether `question` is timed in this run (`NOVI_COST_ONLY`). */
 const asked = (question: { name: string }): boolean =>
   ONLY === undefined || ONLY === "" || new RegExp(ONLY).test(question.name);
 /** The engines that run in this process, whose work is this process's processor time. */
-const IN_PROCESS: ReadonlySet<EngineId> = new Set(["sqlite", "duckdb", "postgres", "redshift"]);
+const IN_PROCESS: ReadonlySet<string> = new Set(["sqlite", "duckdb", "postgres", "redshift"]);
+/**
+ * Whether `engine` runs in this process: by its name, since PostgreSQL on
+ * a server shares PGlite's id, and Redshift only as the stand-in.
+ */
+const inProcess = (engine: Engine): boolean =>
+  IN_PROCESS.has(engine.name) && (engine.id !== "redshift" || engine.standIn);
 
 interface Types {
   int: string;
@@ -296,8 +306,11 @@ interface Question {
   statesOn?: Partial<Record<EngineId, number>>;
   /** The zone the question is asked in, where not UTC. */
   zone?: string;
-  /** The ratio of its time to the plain statement's aimed at, where not `BUDGET`. */
-  aim?: Partial<Record<EngineId, number>>;
+  /**
+   * The ratio of its time to the plain statement's aimed at, where not
+   * `BUDGET`: by engine name (`postgres (server)`) or id.
+   */
+  aim?: Partial<Record<string, number>>;
   /** The most its text may be, as a multiple of the plain statement's, where not `TEXT_BUDGET`. */
   text?: Partial<Record<EngineId, number>>;
   /** The engines that refuse it before it runs, and the reason a test finds in the refusal. */
@@ -345,6 +358,7 @@ const MOVES: Record<number, Pick<Question, "aim" | "text" | "refusedOn" | "pairs
       sqlite: 4.5,
       duckdb: 20,
       postgres: 12,
+      "postgres (server)": 8,
       redshift: 550,
       clickhouse: 3,
       mariadb: 45,
@@ -360,6 +374,7 @@ const MOVES: Record<number, Pick<Question, "aim" | "text" | "refusedOn" | "pairs
       sqlite: 11,
       duckdb: 70,
       postgres: 70,
+      "postgres (server)": 110,
       clickhouse: 7,
       mariadb: 110,
       mysql: 110,
@@ -654,7 +669,7 @@ const quantile = (values: readonly number[], p: number): number => {
  */
 async function once(engine: Engine, request: Request): Promise<number> {
   const run = () => engine.raw(request.text, request.params, request.kinds);
-  if (IN_PROCESS.has(engine.id)) {
+  if (inProcess(engine)) {
     const before = process.cpuUsage();
     await run();
     const used = process.cpuUsage(before);
@@ -719,7 +734,8 @@ async function pairs(
 }
 
 interface Measured extends Partial<Timing> {
-  engine: EngineId;
+  /** The engine's name (`Engine.name`): PostgreSQL on PGlite and on a server share an id. */
+  engine: string;
   question: string;
   clock: "cpu" | "wall";
   plainChars: number;
@@ -765,8 +781,13 @@ async function measure(
   timed = true,
 ): Promise<{ shape?: PlanShape; measured: Measured }> {
   const plain = render(question.plain(engine.id), engine.dialect);
-  const clock = IN_PROCESS.has(engine.id) ? ("cpu" as const) : ("wall" as const);
-  const base = { engine: engine.id, question: question.name, clock, plainChars: plain.text.length };
+  const clock = inProcess(engine) ? ("cpu" as const) : ("wall" as const);
+  const base = {
+    engine: engine.name,
+    question: question.name,
+    clock,
+    plainChars: plain.text.length,
+  };
   const result = compiled(engine, question);
   if (!result.ok) {
     return { measured: { ...base, refused: result.diagnostics.map((d) => d.message).join(" ") } };
@@ -792,8 +813,8 @@ describe("what the rules about values ordinary tables do not hold cost", () => {
           question.pairs ?? PAIRS,
           timed,
         );
-        measured.push({ ...result, aim: aimOf(question, engine.id) });
-        const name = { engine: engine.id, question: question.name };
+        measured.push({ ...result, aim: aimOf(question, engine) });
+        const name = { engine: engine.name, question: question.name };
         const refusal = question.refusedOn?.[engine.id];
         expect
           .soft({
@@ -831,7 +852,7 @@ describe("what the rules about values ordinary tables do not hold cost", () => {
           .soft({
             ...name,
             ratio: result.ratio,
-            far: (result.ratio ?? Infinity) > aimOf(question, engine.id) * NOISE[result.clock],
+            far: (result.ratio ?? Infinity) > aimOf(question, engine) * NOISE[result.clock],
           })
           .toEqual({ ...name, ratio: result.ratio, far: false });
       }
@@ -847,15 +868,15 @@ describe("what the rules about values ordinary tables do not hold cost", () => {
       const [one, three, five] = sizes;
       if (engine.id === "redshift") {
         // Its planner may copy each move into each of its uses: refused past a size.
-        expect({ engine: engine.id, five }).toEqual({ engine: engine.id, five: undefined });
+        expect({ engine: engine.name, five }).toEqual({ engine: engine.name, five: undefined });
         continue;
       }
       // A day and an hour more each time: the second pair adds no more than the first.
       const first = (three ?? Infinity) - (one ?? Infinity);
       const second = (five ?? Infinity) - (three ?? Infinity);
       expect
-        .soft({ engine: engine.id, sizes, linear: second <= first * 1.1 })
-        .toEqual({ engine: engine.id, sizes, linear: true });
+        .soft({ engine: engine.name, sizes, linear: second <= first * 1.1 })
+        .toEqual({ engine: engine.name, sizes, linear: true });
     }
   });
 
@@ -867,9 +888,9 @@ describe("what the rules about values ordinary tables do not hold cost", () => {
         const plain = render(question.plain(engine.id), engine.dialect);
         const timing = await pairs(engine, plain, plain, PAIRS);
         measured.push({
-          engine: engine.id,
+          engine: engine.name,
           question: "same statement",
-          clock: IN_PROCESS.has(engine.id) ? "cpu" : "wall",
+          clock: inProcess(engine) ? "cpu" : "wall",
           plainChars: plain.text.length,
           chars: plain.text.length,
           ...timing,

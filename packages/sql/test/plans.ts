@@ -126,7 +126,9 @@ function postgresShape(rows: unknown[][]): PlanShape {
     if (below) shape.perRow.push(...texts(own).filter((text) => guard.test(text)));
     if (aggregate) {
       const calls = new Set(texts(node.Output).flatMap((text) => callsIn(text, AGGREGATE_NAMES)));
-      shape.states += calls.size;
+      // A parallel plan keeps each state in each worker (`Partial`) and
+      // combines them once (`Finalize`): the states are the final step's.
+      if (node["Partial Mode"] !== "Partial") shape.states += calls.size;
       shape.perRow.push(...[...calls].filter((call) => guard.test(call)));
     }
     for (const child of children ?? []) walk(child, below || aggregate);

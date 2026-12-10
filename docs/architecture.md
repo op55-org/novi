@@ -518,11 +518,11 @@ loaded machine. A wall-clock time moved in a named zone, once and five
 times (a day and an hour in turn), is held the same way against the same
 moves of the stored reading with no zone, each engine to an aim a little
 over what it reached: one move takes 2.6 times the plain statement's
-time on ClickHouse, 3.3 on InfluxDB, 3.9 on SQLite, 10.5 on PostgreSQL
-(PGlite), 17 on DuckDB, 38 on MariaDB, and 487 on the Redshift stand-in,
-whose planner copies each part into each of its uses (below; at 45 s a
-run it is timed only for the record); five take 6.2, 7.7, 9.4, 63, 63,
-and 98, and the stand-in refuses five. The aim was 3 for one move. Where a zone's conversions are the engine's own,
+time on ClickHouse, 3.3 on InfluxDB, 3.9 on SQLite, 6.9 on a PostgreSQL
+17 server and 10.5 on PGlite, 17 on DuckDB, 38 on MariaDB, and 487 on the
+Redshift stand-in, whose planner copies each part into each of its uses
+(below; at 45 s a run it is timed only for the record); five take 6.2,
+7.7, 9.4, 99 and 63, 63, and 98, and the stand-in refuses five. The aim was 3 for one move. Where a zone's conversions are the engine's own,
 each costs several plain moves (on DuckDB a move of a `TIMESTAMP` is
 about 18 ns a row, a conversion through ICU about 70), and R2 takes two
 to show the stored reading as its instant does (a reading the zone skips
