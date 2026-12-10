@@ -224,10 +224,14 @@ export class Claims {
   #claimOf(stored: string, token: string): Claim {
     const mine = and(eq(sharedExecutions.key, stored), eq(sharedExecutions.claimToken, token));
     let ended = false;
+    // Only while it is this claim's: the server may have claimed the statement again since.
+    const letGo = () => {
+      if (this.#held.get(stored) === token) this.#held.delete(stored);
+    };
     const end = async (values: Partial<typeof sharedExecutions.$inferInsert> | null) => {
       if (ended) return;
       ended = true;
-      this.#held.delete(stored);
+      letGo();
       try {
         if (values === null) await this.#db.delete(sharedExecutions).where(mine);
         else
@@ -276,12 +280,12 @@ export class Claims {
         committed: async () => {
           if (ended) return;
           ended = true;
-          this.#held.delete(stored);
+          letGo();
           await this.#signals.publish("novi_executions", stored);
         },
         lost: () => {
           ended = true;
-          this.#held.delete(stored);
+          letGo();
         },
       },
       failed: (error) =>

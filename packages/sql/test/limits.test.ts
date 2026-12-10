@@ -321,7 +321,7 @@ describe("bound values and moved times", () => {
       const [one, five, ten] = [size(1), size(5), size(10)];
       // Linear: the last five steps add about what the four before them did.
       for (const measure of ["text", "values"] as const) {
-        const growth = { engine: engine.id, measure, late: ten[measure] - five[measure] };
+        const growth = { engine: engine.name, measure, late: ten[measure] - five[measure] };
         expect(growth).toEqual({
           ...growth,
           late: expect.toBeOneOf(
@@ -338,8 +338,11 @@ describe("bound values and moved times", () => {
       // moves, a day for each odd move and an hour for each even one.
       const days = Math.ceil((steps - 2) / 2);
       const hours = Math.floor((steps - 2) / 2);
-      expect({ engine: engine.id, moved: Number(late?.[0]?.[0]) - Number(early[0]?.[0]) }).toEqual({
-        engine: engine.id,
+      expect({
+        engine: engine.name,
+        moved: Number(late?.[0]?.[0]) - Number(early[0]?.[0]),
+      }).toEqual({
+        engine: engine.name,
         moved: (days * 24 + hours) * 3_600_000,
       });
     }
@@ -351,10 +354,10 @@ describe("bound values and moved times", () => {
       const resolved = resolve(chain(steps)(engine.id), metadataFrom(relations(engine.id)));
       const result = tryCompile(resolved, engine.dialect, { weekStart: 1, ...NY });
       expect({
-        engine: engine.id,
+        engine: engine.name,
         refused: result.ok ? [] : result.diagnostics.map((d) => d.message),
       }).toEqual({
-        engine: engine.id,
+        engine: engine.name,
         refused:
           steps > 10
             ? []
@@ -370,8 +373,8 @@ describe("bound values and moved times", () => {
       const { request } = compileFor(engine, chain(most(engine))(engine.id), NY);
       const sent = request.params.map((value, index) => `${request.kinds[index]}:${String(value)}`);
       // The zone, the amounts, and the order's id: each sent once.
-      expect({ engine: engine.id, repeated: sent.length - new Set(sent).size }).toEqual({
-        engine: engine.id,
+      expect({ engine: engine.name, repeated: sent.length - new Set(sent).size }).toEqual({
+        engine: engine.name,
         repeated: engine.dialect.namesParams === true ? 0 : expect.any(Number),
       });
     }

@@ -168,7 +168,7 @@ async function idsWhere(filter: Expr, zone: string, now?: number): Promise<numbe
       now,
     );
     found.set(
-      engine.id,
+      engine.name,
       rows.map((row) => Number(row[0])),
     );
   }
@@ -230,8 +230,8 @@ describe("clock buckets", () => {
           },
           zone,
         );
-        expect({ engine: engine.id, zone, id, unit, bucket: iso(Number(rows[0]?.[0])) }).toEqual({
-          engine: engine.id,
+        expect({ engine: engine.name, zone, id, unit, bucket: iso(Number(rows[0]?.[0])) }).toEqual({
+          engine: engine.name,
           zone,
           id,
           unit,
@@ -264,12 +264,14 @@ describe("clock buckets", () => {
             },
             zone,
           );
-          expect({ engine: engine.id, zone, unit, rows: rows.map((r) => r.map(Number)) }).toEqual({
-            engine: engine.id,
-            zone,
-            unit,
-            rows: expected,
-          });
+          expect({ engine: engine.name, zone, unit, rows: rows.map((r) => r.map(Number)) }).toEqual(
+            {
+              engine: engine.name,
+              zone,
+              unit,
+              rows: expected,
+            },
+          );
         }
       }
     }
@@ -345,12 +347,12 @@ describe("clock buckets", () => {
               zone,
             );
             expect({
-              engine: engine.id,
+              engine: engine.name,
               zone,
               unit,
               amount,
               rows: rows.map((r) => r.map(Number)),
-            }).toEqual({ engine: engine.id, zone, unit, amount, rows: expected });
+            }).toEqual({ engine: engine.name, zone, unit, amount, rows: expected });
           }
         }
       }

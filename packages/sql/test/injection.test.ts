@@ -172,8 +172,8 @@ describe("values", () => {
           reportTimeZone: "UTC",
           sourceTimeZone: "UTC",
         });
-        expect({ engine: engine.id, value, rows }).toEqual({
-          engine: engine.id,
+        expect({ engine: engine.name, value, rows }).toEqual({
+          engine: engine.name,
           value,
           rows: [[0]],
         });

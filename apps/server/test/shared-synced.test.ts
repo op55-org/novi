@@ -1,0 +1,271 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type {
+  Connection,
+  PullBatch,
+  PullEnd,
+  SyncedKind,
+  SyncedRow,
+  SyncedTable,
+} from "@novi/connectors";
+import { datasourceRoutes, type Query, resultRows } from "@novi/core";
+import { and, eq } from "drizzle-orm";
+import { afterEach, describe, expect, it } from "vitest";
+import { dataSources, storedResults } from "../src/db/schema.ts";
+import { type EngineDefinition, syncedEngine } from "../src/engines.ts";
+import { CLUSTER_DATABASES, type Cluster, startCluster } from "./support/cluster.ts";
+import { opening, run, waitFor } from "./support/cluster-runs.ts";
+
+/**
+ * A synced source on servers that share the application database and the
+ * folder of copies: one server syncs, every server reads the copy it
+ * published. Its statements share the source's limit as any source's do,
+ * and a result read from one copy is never kept or served as the next
+ * copy's, on the server that synced or another.
+ */
+
+const ENTRIES: SyncedTable = {
+  name: "entries",
+  key: ["id"],
+  columns: [
+    { name: "id", type: "integer" },
+    { name: "amount", type: "integer" },
+  ],
+};
+
+/** Rows the service holds; every pull reads them all. */
+const service = { rows: [] as SyncedRow[] };
+
+const ledger: SyncedKind = {
+  id: "ledger",
+  displayName: "Ledger",
+  form: {
+    sections: [{ controls: [{ key: "book", kind: "text", label: "Book", required: true }] }],
+  },
+  limits: { defaultIntervalMinutes: 30, minIntervalMinutes: 10 },
+  scope: (config) => ({ book: String(config.book ?? "") }),
+  async connect() {
+    return {
+      test: async () => ({ version: "ledger 1" }),
+      tables: async () => [ENTRIES],
+      async pull() {
+        const rows = [...service.rows];
+        async function* batches(): AsyncGenerator<PullBatch, PullEnd> {
+          yield { rows, resume: null };
+          return { mark: null };
+        }
+        return { replaces: { kind: "table" }, batches: batches() };
+      },
+      async close() {},
+    };
+  },
+};
+
+/** Statements at the copy: how many are in the engine at once, and a hold for the next. */
+const statements = {
+  running: 0,
+  peak: 0,
+  /** Every statement waits here while it is set. */
+  hold: null as Promise<void> | null,
+  /** The next statement alone waits here; then it is cleared. */
+  holdNext: null as Promise<void> | null,
+};
+
+/** The synced engine, its statements counted and held as they reach the copy. */
+function countedLedger(): EngineDefinition {
+  const engine = syncedEngine(ledger);
+  const driver = engine.driver;
+  return {
+    ...engine,
+    driver: {
+      ...driver,
+      async connect(config, context): Promise<Connection> {
+        const connection = await driver.connect(config, context);
+        return {
+          test: () => connection.test(),
+          introspect: (options) => connection.introspect(options),
+          close: () => connection.close(),
+          async run(request, options) {
+            statements.running++;
+            statements.peak = Math.max(statements.peak, statements.running);
+            try {
+              const next = statements.holdNext;
+              statements.holdNext = null;
+              if (next) await next;
+              if (statements.hold) await statements.hold;
+              return await connection.run(request, options);
+            } finally {
+              statements.running--;
+            }
+          },
+        };
+      },
+    },
+  };
+}
+
+let cluster: Cluster | null = null;
+let syncDir: string | null = null;
+afterEach(async () => {
+  await cluster?.stop();
+  cluster = null;
+  if (syncDir) rmSync(syncDir, { recursive: true, force: true });
+  syncDir = null;
+});
+
+/** Two servers sharing a folder of copies, and a ledger source on them, synced once by server 0. */
+async function withLedger(options: {
+  database: (typeof CLUSTER_DATABASES)[number];
+  statementLimit: number;
+  cacheTtlSeconds?: number;
+}) {
+  Object.assign(statements, { running: 0, peak: 0, hold: null, holdNext: null });
+  service.rows = [
+    { id: 1, amount: 10 },
+    { id: 2, amount: 20 },
+  ];
+  syncDir = mkdtempSync(join(tmpdir(), "novi-shared-synced-"));
+  cluster = await startCluster({
+    servers: 2,
+    database: options.database,
+    statementLimit: 4,
+    engines: [countedLedger()],
+    env: { NOVI_SYNC_DIR: syncDir },
+  });
+  const on = cluster;
+  const source = await on.client(0, "admin").ok(datasourceRoutes.create, {
+    body: {
+      name: "Ledger",
+      engine: "ledger",
+      settings: { book: "main" },
+      access: "none",
+      profiling: false,
+      statementLimit: options.statementLimit,
+      ...(options.cacheTtlSeconds ? { cacheTtlSeconds: options.cacheTtlSeconds } : {}),
+    },
+  });
+  /** Runs `server`'s due jobs (the source's sync among them) until none is left. */
+  const sync = async (server: number) => {
+    const jobs = on.servers[server]?.novi.services.jobs;
+    while (await jobs?.runNext()) {
+      // Next.
+    }
+  };
+  /** Queues the source's next sync and runs it on `server`. */
+  const syncAgain = async (server: number) => {
+    await on.client(0, "admin").ok(datasourceRoutes.sync, { params: { id: source.id } });
+    await sync(server);
+  };
+  await sync(0);
+  const copy = async () =>
+    (await on.client(0, "admin").ok(datasourceRoutes.get, { params: { id: source.id } })).copy;
+  expect((await copy())?.lastRun).toMatchObject({ outcome: "published" });
+  const native = (text: string): Query => ({
+    type: "native",
+    version: 1,
+    datasourceId: source.id,
+    text,
+    tags: [],
+  });
+  /** What `server` answers, as the administrator, to `text`: its rows and the copy's moment. */
+  const ask = async (server: number, text: string) => {
+    const answer = await run(on, server, "admin", native(text));
+    if (answer.error || !answer.result) throw new Error(JSON.stringify(answer.error));
+    return { rows: resultRows(answer.result), asOf: answer.result.asOf };
+  };
+  return { on, id: source.id, sync, syncAgain, copy, ask, native };
+}
+
+for (const database of CLUSTER_DATABASES) {
+  describe(`a synced source on two servers sharing its copies, on ${database}`, () => {
+    it("keeps its statement limit across the servers, as any source does", {
+      timeout: 120_000,
+    }, async () => {
+      const LIMIT = 2;
+      const { on, ask } = await withLedger({ database, statementLimit: LIMIT });
+      const gate = opening();
+      statements.hold = gate.promise;
+      const asked = Array.from({ length: 8 }, (_, index) =>
+        ask(index % 2, `SELECT count(*) + ${index} AS n FROM entries`),
+      );
+      await waitFor(() => statements.running === LIMIT, 60_000);
+      const runningThen = statements.running;
+      gate.open();
+      const answers = await Promise.all(asked);
+      expect(runningThen).toBe(LIMIT);
+      expect(answers.map((answer) => answer.rows)).toEqual(
+        Array.from({ length: 8 }, (_, index) => [{ n: 2 + index }]),
+      );
+      expect(statements.peak).toBeLessThanOrEqual(LIMIT);
+      expect(on.servers.every((server) => !server.dead)).toBe(true);
+    });
+
+    it("serves no result of the copy before as the next copy's, on the server that synced or another", {
+      timeout: 120_000,
+    }, async () => {
+      const { ask, syncAgain } = await withLedger({
+        database,
+        statementLimit: 4,
+        cacheTtlSeconds: 600,
+      });
+      const COUNT = "SELECT count(*) AS n FROM entries";
+      const first = await ask(1, COUNT);
+      expect(first.rows).toEqual([{ n: 2 }]);
+      expect(first.asOf).toBeTruthy();
+      // Kept: server 0 is answered from what server 1 stored.
+      expect(await ask(0, COUNT)).toEqual(first);
+
+      service.rows.push({ id: 3, amount: 30 });
+      await syncAgain(0);
+      for (const server of [1, 0]) {
+        const after = await ask(server, COUNT);
+        expect(after.rows).toEqual([{ n: 3 }]);
+        expect(Date.parse(after.asOf as string)).toBeGreaterThan(Date.parse(first.asOf as string));
+      }
+    });
+
+    it("answers a run that waited through a publish from the copy it read, and keeps it for no copy", {
+      timeout: 120_000,
+    }, async () => {
+      const { on, id, ask, syncAgain, copy } = await withLedger({
+        database,
+        statementLimit: 1,
+        cacheTtlSeconds: 600,
+      });
+      const before = (await copy())?.asOf as string;
+      // Server 1's one place is held by another statement, so its question waits for it.
+      const gate = opening();
+      statements.holdNext = gate.promise;
+      const holding = ask(1, "SELECT 'holds the place' AS seen");
+      await waitFor(() => statements.running === 1, 60_000);
+      const gateOf1 = on.servers[1]?.novi.services.pipeline.gate;
+      const waiting = ask(1, "SELECT count(*) AS n FROM entries");
+      await waitFor(() => gateOf1?.waiting(`source:${id}`) === 1, 60_000);
+
+      // Server 0 publishes the next copy while the question waits, having read the source before it.
+      service.rows.push({ id: 3, amount: 30 });
+      await syncAgain(0);
+      gate.open();
+      await holding;
+      const answer = await waiting;
+      // It read the copy published while it waited, and says so: rows and moment agree.
+      expect(answer.rows).toEqual([{ n: 3 }]);
+      expect(Date.parse(answer.asOf as string)).toBeGreaterThan(Date.parse(before));
+      // Neither it nor the statement held through the publish was kept under the generation each began with.
+      const [current] = await on.db
+        .select({ generation: dataSources.metadataGeneration })
+        .from(dataSources)
+        .where(eq(dataSources.id, id));
+      const kept = await on.db
+        .select({ generation: storedResults.metadataGeneration, kind: storedResults.kind })
+        .from(storedResults)
+        .where(and(eq(storedResults.datasourceId, id), eq(storedResults.kind, "cache")));
+      expect(kept.filter((entry) => entry.generation !== current?.generation)).toEqual([]);
+      // Asked again, on either server, it is the new copy's answer.
+      for (const server of [0, 1]) {
+        expect((await ask(server, "SELECT count(*) AS n FROM entries")).rows).toEqual([{ n: 3 }]);
+      }
+    });
+  });
+}

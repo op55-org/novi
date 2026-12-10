@@ -6,6 +6,7 @@ import {
   type Driver,
   type DriverValue,
   type RunEnd,
+  type RunHandle,
   type RunRead,
   stoppedError,
 } from "@novi/connectors";
@@ -51,7 +52,7 @@ import { and, eq } from "drizzle-orm";
 import { unseen } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
 import type { PoolLease } from "../datasources/connections.ts";
-import { momentaryFailure } from "../db/errors.ts";
+import { isApplicationDatabaseError, momentaryFailure } from "../db/errors.ts";
 import { dataSources, queryExecutions, questions } from "../db/schema.ts";
 import { languageNames, queryLanguage } from "../engines.ts";
 import { invocationRecord } from "../identity/invocation.ts";
@@ -87,6 +88,7 @@ import { holdsNumber, tablePolicy } from "./policies.ts";
 import type { QueryScope } from "./scope.ts";
 import { DEFAULT_STATEMENT_LIMIT, type WorkClass } from "./shares.ts";
 import { graphErrors, resolveSources, type SourceGraph } from "./sources.ts";
+import { inOwnWords } from "./words.ts";
 
 /**
  * The query pipeline: every run, whatever asked for it, goes through the
@@ -237,9 +239,11 @@ export interface RunContext {
   deadline: number;
   /**
    * When the run's wait for its turn ends, as `performance.now()`:
-   * `queueWaitMs` from when it began, for every wait together (a place, room
-   * in memory, its server current), including one it waits as the run an
-   * execution passed to.
+   * `queueWaitMs` from when it began, for every wait of its own together (a
+   * place, room in memory, its server current). Time it spends waiting on
+   * another run's execution, on this server or another, moves it later: a
+   * run an execution passes to, or that claims a statement whose runner
+   * stopped, has what is left of its own time.
    */
   turnBy: number;
   question: QuestionRow | null;
@@ -1027,7 +1031,12 @@ async function execute(context: RunContext): Promise<void> {
       if (!(error instanceof StoredGone)) throw error;
     }
   }
-  const joined = await executions.join(key, waiter, (control) => obtain(context, key, control));
+  const joinedAt = performance.now();
+  const joined = await executions.join(key, waiter, (control) => {
+    // Started now, or passed on to this run by the one that started it.
+    context.turnBy += performance.now() - joinedAt;
+    return obtain(context, key, control);
+  });
   context.executed = joined.result;
   context.release = joined.release;
   context.cacheHit = joined.joined || joined.fromCache;
@@ -1084,11 +1093,14 @@ async function obtain(
       }
       return runClaimed(context, key, control, claim);
     }
+    const waitedFrom = performance.now();
     const outcome = await claims.wait(key, {
       signal: control.signal,
       deadline: context.deadline,
       onState: (state) => control.setState(state),
     });
+    // Waiting on another server's execution is not this run's wait for its turn.
+    context.turnBy += performance.now() - waitedFrom;
     if (outcome.type === "failed") throw outcome.error;
     if (outcome.type === "free") continue;
     const entry = await cache.handed(outcome.entryId, key);
@@ -1451,17 +1463,61 @@ async function executeStatement(
 /**
  * Opens the source and starts the statement. Authorization is done by now,
  * so a refusal here comes from the operator's rules for hosts and files:
- * it is the source that cannot be reached, said as such.
+ * it is the source that cannot be reached, said as such. What the driver
+ * throws without describing it, starting or while its rows arrive, is the
+ * data source's (`sourceError`).
  */
-async function reach<T>(work: () => Promise<T>): Promise<T> {
+async function reach(work: () => Promise<RunHandle>): Promise<RunHandle> {
+  let handle: RunHandle;
   try {
-    return await work();
+    handle = await work();
   } catch (error) {
     if (isNoviError(error) && error.code === "forbidden") {
       throw new NoviError("datasource-unavailable", error.message);
     }
-    throw error;
+    throw sourceError(error);
   }
+  const rows = handle.batches;
+  return {
+    ...handle,
+    batches: {
+      [Symbol.asyncIterator]() {
+        const iterator = rows[Symbol.asyncIterator]();
+        const step = async (
+          next: Promise<IteratorResult<DriverValue[][], RunEnd>>,
+        ): Promise<IteratorResult<DriverValue[][], RunEnd>> => {
+          try {
+            return await next;
+          } catch (error) {
+            throw sourceError(error);
+          }
+        };
+        return {
+          next: () => step(iterator.next()),
+          return: (value?: RunEnd | PromiseLike<RunEnd>) =>
+            iterator.return
+              ? step(iterator.return(value))
+              : Promise.resolve({ done: true as const, value: value as RunEnd }),
+        };
+      },
+    },
+  };
+}
+
+/**
+ * An error out of a data source's driver that it did not describe as a
+ * `NoviError` (a bare socket error, a fault of the driver): the data
+ * source's, never taken for the application database's by its look. The
+ * person reads what they read for a source that cannot be reached; an
+ * administrator, the driver's own words (`publicError`). An error the
+ * application database's pool raised (the lease reads it) stays its own.
+ */
+function sourceError(error: unknown): unknown {
+  if (isNoviError(error) || isApplicationDatabaseError(error)) return error;
+  const words = error instanceof Error ? error.message : String(error);
+  return new NoviError("datasource-unavailable", `The data source failed: ${words}`, {
+    cause: error,
+  });
 }
 
 async function normalize(context: RunContext): Promise<void> {
@@ -1783,6 +1839,11 @@ async function publicError(context: RunContext, error: unknown): Promise<NoviErr
       `The query failed on the server. The error was logged with run id ${context.runId}.`,
     );
   }
+  // Cancelled while its server stops (a caller's signal may join the server's own lifetime,
+  // as an agent's does): running it again will be answered, by this server or another.
+  if (error.code === "query-cancelled" && context.env.services.pipeline.lifetime.aborted) {
+    return restarting();
+  }
   const failure = placeInText(context, error);
   // Where a source is (its host, port, database, or file) is for administrators.
   if (failure.code === "datasource-unavailable" && !context.env.scope.checker.isAdmin) {
@@ -1852,10 +1913,20 @@ function indexOf(text: string, at: number, unit: "character" | "byte"): number |
 
 const cancelled = (): NoviError => stoppedError("cancelled");
 const stopping = (): NoviError =>
-  new NoviError("unavailable", "This server is stopping. Try again in a moment.", {
-    details: { retryAfterSeconds: 2 },
-  });
+  inOwnWords(
+    new NoviError("unavailable", "This server is stopping. Try again in a moment.", {
+      details: { retryAfterSeconds: 2 },
+    }),
+  );
 const timedOut = (): NoviError => stoppedError("timeout");
+const restarting = (): NoviError =>
+  inOwnWords(
+    new NoviError(
+      "query-cancelled",
+      "Novi's server is restarting, which stopped this query. Run it again.",
+      { details: { retryAfterSeconds: 2 } },
+    ),
+  );
 
 /** A phase's product, which must exist once that phase has run. */
 function need<T>(value: T | null, phase: PhaseName): T {

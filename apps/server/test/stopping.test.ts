@@ -5,19 +5,32 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
-import { authRoutes, datasourceRoutes, routeUrl, runEventSchema, runRoutes } from "@novi/core";
+import {
+  authRoutes,
+  datasourceRoutes,
+  healthRoutes,
+  routeUrl,
+  runEventSchema,
+  runRoutes,
+} from "@novi/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { STOP_MS } from "../src/start.ts";
 
 /**
  * Stopping a real server (`node src/main.ts`, embedded mode, a data
  * directory of its own) while a statement runs that its engine cannot stop
- * mid-step: SQLite counting to three billion in a thread of its own.
+ * mid-step (SQLite counting to three billion in a thread of its own) and a
+ * download is being written.
  */
 
 const SERVER = fileURLToPath(new URL("..", import.meta.url));
 const SLOW =
   "with recursive c(x) as (select 1 union all select x + 1 from c where x < 3000000000) select count(*) from c";
+/** Rows of a hundred bytes and more, far more than the stop leaves time to write. */
+const MANY =
+  "with recursive c(x) as (select 1 union all select x + 1 from c where x < 100000000) select x, printf('%0100d', x) as pad from c";
+/** How long the server answers not ready before it stops serving, in seconds. */
+const NOT_READY_SECONDS = 1.5;
 
 let child: ChildProcess | null = null;
 let dataDir: string | null = null;
@@ -50,8 +63,8 @@ function exists(pid: number): boolean {
   }
 }
 
-describe("a server that stops with a run in flight", () => {
-  it("cancels it, says it stopped, and ends within the time it states, leaving no process", {
+describe("a server that stops with a run and a download in flight", () => {
+  it("answers not ready first, cuts them as restarting, logs only through its logger, and ends within the time it states", {
     timeout: 60_000,
   }, async () => {
     dataDir = await mkdtemp(join(tmpdir(), "novi-stopping-"));
@@ -65,6 +78,8 @@ describe("a server that stops with a run in flight", () => {
         NOVI_PORT: String(port),
         NOVI_HOST: "127.0.0.1",
         NOVI_SITE_URL: base,
+        NOVI_STOP_NOT_READY_SECONDS: String(NOT_READY_SECONDS),
+        NOVI_DOWNLOAD_MAX_ROWS: "100000000",
       },
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -79,11 +94,20 @@ describe("a server that stops with a run in flight", () => {
         try {
           lines.push(JSON.parse(line) as Record<string, unknown>);
         } catch {
-          // Not a log line.
+          printed.push(line);
         }
       }
     });
-    server.stderr?.resume();
+    // Everything the server prints is a log line, but Node's own notice that SQLite is
+    // experimental.
+    const printed: string[] = [];
+    server.stderr?.on("data", (chunk: Buffer) => {
+      for (const line of chunk.toString().split("\n")) {
+        if (line.trim() !== "" && !/ExperimentalWarning|--trace-warnings/.test(line)) {
+          printed.push(line);
+        }
+      }
+    });
     const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) =>
       server.once("exit", (code, signal) => resolve({ code, signal })),
     );
@@ -131,21 +155,56 @@ describe("a server that stops with a run in flight", () => {
         .filter((line) => line.trim() !== "")
         .map((line) => runEventSchema.parse(JSON.parse(line)));
     })();
+    // A download read as fast as it comes.
+    const downloading = await fetch(`${base}${routeUrl(runRoutes.downloadAdHoc.path)}`, {
+      method: "POST",
+      headers: { ...headers, cookie },
+      body: JSON.stringify({
+        query: { type: "native", version: 1, datasourceId: sample, text: MANY, tags: [] },
+        format: "csv",
+      }),
+    });
+    expect(downloading.status).toBe(200);
+    const file = (async () => {
+      const reader = (downloading.body as ReadableStream<Uint8Array>).getReader();
+      try {
+        for (;;) if ((await reader.read()).done) return "complete";
+      } catch {
+        return "failed";
+      }
+    })();
     // The statement is under way in SQLite.
     await new Promise((resolve) => setTimeout(resolve, 1_500));
 
     const signalled = performance.now();
     server.kill("SIGTERM");
+    // Not ready at once, and still serving.
+    const ready = await fetch(`${base}${routeUrl(healthRoutes.ready.path)}`);
+    const live = await fetch(`${base}${routeUrl(healthRoutes.live.path)}`);
+    const askedMs = performance.now() - signalled;
     const ending = await exited;
     const tookMs = performance.now() - signalled;
     const events = await stream;
 
-    expect(tookMs).toBeLessThan(STOP_MS);
+    expect(askedMs).toBeLessThan(NOT_READY_SECONDS * 1000);
+    expect(ready.status).toBe(503);
+    expect(live.status).toBe(200);
+    expect(tookMs).toBeGreaterThanOrEqual(NOT_READY_SECONDS * 1000);
+    expect(tookMs).toBeLessThan(NOT_READY_SECONDS * 1000 + STOP_MS);
     expect(lines.map((line) => line.msg)).toContain("Novi stopped.");
-    // The run was cancelled, and its stream ended with that.
+    // The run was cancelled, and its stream ended saying the server is restarting.
     const last = events.at(-1);
     expect(last?.type).toBe("error");
-    expect(last?.type === "error" ? last.error.code : null).toBe("query-cancelled");
+    expect(last?.type === "error" ? last.error : null).toMatchObject({
+      code: "query-cancelled",
+      message: expect.stringContaining("Run it again"),
+    });
+    // The download's file never looks complete, and its end went through the logger.
+    expect(await file).toBe("failed");
+    expect(lines.map((line) => line.msg)).toContain(
+      "A streamed answer ended before it was complete.",
+    );
+    expect(printed).toEqual([]);
     // The SQLite thread could not stop mid-step: the process ended by its signal, with it.
     expect(ending.signal ?? ending.code).not.toBeNull();
     expect(exists(server.pid as number)).toBe(false);
@@ -153,16 +212,19 @@ describe("a server that stops with a run in flight", () => {
     const database = new PGlite(join(dataDir, "db"));
     try {
       const recorded = await database.query<{ error_code: string | null; context: string }>(
-        "select error_code, context from query_executions where context = 'ad-hoc'",
+        "select error_code, context from query_executions where context in ('ad-hoc', 'download') order by context",
       );
-      expect(recorded.rows.map((row) => row.error_code)).toEqual(["query-cancelled"]);
+      expect(recorded.rows).toEqual([
+        { error_code: "query-cancelled", context: "ad-hoc" },
+        { error_code: "query-cancelled", context: "download" },
+      ]);
       const rows = await database.query<{ n: number }>("select count(*)::int as n from servers");
       expect(rows.rows[0]?.n).toBe(0);
     } finally {
       await database.close();
     }
     console.info(
-      `Stopping with a SQLite statement in flight took ${Math.round(tookMs)} ms (stated at most ${STOP_MS} ms); the process ended by ${ending.signal ?? `exit code ${ending.code}`}.`,
+      `Stopping with a SQLite statement and a download in flight took ${Math.round(tookMs)} ms (not ready for ${NOT_READY_SECONDS * 1000} ms, then at most ${STOP_MS} ms); the process ended by ${ending.signal ?? `exit code ${ending.code}`}.`,
     );
   });
 });

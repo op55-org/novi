@@ -300,3 +300,68 @@ describe("a server that loses the application database while it runs a claimed s
     expect(logged).not.toContain("EMEA");
   });
 });
+
+describe("a statement a server claims again", () => {
+  it("stays its own while its earlier claim of the statement ends late", {
+    timeout: 30_000,
+  }, async () => {
+    cluster = await startCluster({ servers: 1, statementLimit: 2 });
+    const on = cluster;
+    const claims = on.servers[0]?.novi.services.pipeline.claims;
+    if (!claims) throw new Error("No claims on a server of a cluster.");
+    const deadline = Date.now() + 60_000;
+    const first = await claims.claim("a statement", on.datasourceId, deadline);
+    // Its lease lapses (its server was slow), and the server claims the statement again.
+    await on.db.update(sharedExecutions).set({ leaseExpiresAt: sql`now() - interval '1 second'` });
+    const second = await claims.claim("a statement", on.datasourceId, deadline);
+    expect(first).not.toBeNull();
+    expect(second).not.toBeNull();
+    // The first claim's runner learns only now that its claim was taken over.
+    first?.write.lost();
+    // Stopping gives up every claim the server holds: the second one too.
+    await claims.stop();
+    expect(await on.db.select().from(sharedExecutions)).toEqual([]);
+  });
+});
+
+describe("a run that waited on another server's statement longer than a run waits for its turn", () => {
+  it.each([{ how: "stops" as const }, { how: "dies" as const }])(
+    "takes the statement over when its runner $how",
+    { timeout: 120_000 },
+    async ({ how }) => {
+      const QUEUE_WAIT = 1_500;
+      cluster = await startCluster({
+        servers: 2,
+        statementLimit: 5,
+        delayMs: 10,
+        signals: "bus",
+        timing: { heartbeatMs: 200, leaseMs: 1_000, pollMs: 100, fastPollMs: 50 },
+        runLimits: { perUser: 50, queueWaitMs: QUEUE_WAIT },
+      });
+      const on = cluster;
+      let opened = false;
+      const gates: (() => void)[] = [];
+      on.source.hold = () =>
+        opened ? null : new Promise<void>((resolve) => void gates.push(resolve));
+      const query = on.native("select 'a long report' as n");
+      const runner = run(on, 0, "analyst", query).catch(() => null);
+      await waitFor(() => on.source.running === 1);
+      const waiter = run(on, 1, "admin", query);
+      // It waits on server 0's execution longer than a run may wait for its turn.
+      await sleep(QUEUE_WAIT + 1_000);
+      if (how === "stops") await on.retire(0);
+      else await on.kill(0);
+      // It claims the statement and runs it itself, or is answered first if it was refused.
+      const first = await Promise.race([
+        waitFor(() => on.source.received.length === 2, 60_000).then(() => "ran" as const),
+        waiter.then(() => "answered" as const),
+      ]);
+      opened = true;
+      for (const open of gates) open();
+      const answer = await waiter;
+      await runner;
+      expect(answer.error).toBeNull();
+      expect(first).toBe("ran");
+    },
+  );
+});

@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { hostname } from "node:os";
 import { and, eq, gt, lt, sql } from "drizzle-orm";
 import { type Database, RELEASE } from "../db/database.ts";
+import { isUnreachable } from "../db/errors.ts";
 import { servers } from "../db/schema.ts";
 import type { Logger } from "../platform/logger.ts";
 
@@ -41,6 +42,16 @@ import type { Logger } from "../platform/logger.ts";
  * **Rejoining.** A heartbeat that finds its row gone writes it again; its
  * `onRejoin` listeners give up what the server held before (its rows went
  * with the old one) before it counts as current again.
+ *
+ * **Its pool, not only its heartbeat.** What a server holds is its own only
+ * while it can do the work that keeps it, on its pool. After each heartbeat
+ * one statement on the pool deletes the rows of servers that died. When the
+ * database has answered none of them for a lease (the pool's connections are
+ * all held, or cannot be had; an error from the database is an answer), the
+ * heartbeat deletes the server's own row instead of renewing it, on its own
+ * connection: the server gives up everything it holds, as a server that died
+ * would, and is not current. Once that statement is answered again, the
+ * next heartbeat finds the row gone and the server rejoins.
  */
 
 /** How the servers keep time with each other, in milliseconds. */
@@ -139,6 +150,14 @@ export function createMembership(deps: {
   let beating: Promise<void> = Promise.resolve();
   /** The work after a heartbeat under way, if any: a heartbeat never waits for it, and never starts a second. */
   let following: Promise<void> | null = null;
+  /** The statement on the pool after a heartbeat under way, if any; likewise. */
+  let probing: Promise<void> | null = null;
+  /** When a statement on the pool after a heartbeat last succeeded, on the monotonic clock. */
+  let workedAt = Number.NEGATIVE_INFINITY;
+  /** Why the server gave up what it holds, until it joins the others again; null while it has not. */
+  let gaveUp: "paused" | "pool" | null = null;
+  /** When the last heartbeat began: a much longer gap than `heartbeatMs` means the server did not run. */
+  let previousBeat: Moment = NEVER;
 
   /** Renews the row, or writes it when it is gone; returns whether it was gone. */
   async function renew(): Promise<boolean> {
@@ -163,6 +182,20 @@ export function createMembership(deps: {
   async function beat(): Promise<void> {
     // Current from when the statement was sent: the row's new lease began no earlier.
     const sent = momentNow();
+    // How long the server went without running a timer, by either clock: a process or a
+    // machine that was paused, asleep, or starved of the processor.
+    const pausedMs = Math.max(
+      sent.monotonic - previousBeat.monotonic,
+      sent.wall - previousBeat.wall,
+    );
+    previousBeat = sent;
+    if (sent.monotonic - workedAt > timing.leaseMs) {
+      await giveUp(
+        pausedMs > timing.leaseMs ? "paused" : "pool",
+        Math.max(pausedMs, sent.monotonic - workedAt),
+      );
+      return;
+    }
     let rejoined: boolean;
     try {
       rejoined = await renew();
@@ -172,9 +205,17 @@ export function createMembership(deps: {
     }
     if (stopped) return;
     if (rejoined && started) {
-      logger.warn("This server's heartbeat had lapsed; it joined the others again.", {
-        serverId: id,
-      });
+      logger.warn(
+        gaveUp === "paused"
+          ? "This server runs again after a pause, and joined the other servers again."
+          : gaveUp === "pool"
+            ? "This server's connections to the application database answer again; it joined the other servers again."
+            : pausedMs > timing.leaseMs
+              ? `This server did not run for ${seconds(pausedMs)} (its process or machine was paused or starved of the processor), so its row lapsed and the other servers took its places and statements; it joined them again. If this happens often, look for what pauses it: a processor limit, a machine going to sleep, a debugger.`
+              : "This server's heartbeat did not reach the application database for a lease, so its row lapsed and the other servers took its places and statements; it joined them again. If this happens often, check the network and the database's load.",
+        { serverId: id },
+      );
+      gaveUp = null;
       // What it held went with its old row: given up before it counts as current again.
       for (const task of rejoins) {
         try {
@@ -188,16 +229,58 @@ export function createMembership(deps: {
     follow();
   }
 
-  /** Starts the work that follows a heartbeat, unless the last one's is still under way. */
+  /**
+   * The work after its heartbeats has not succeeded for a lease: the server
+   * is not current, and its row, with everything it holds, is deleted on the
+   * heartbeat's own connection, so other servers may take its places and
+   * claims at once.
+   */
+  async function giveUp(why: "paused" | "pool", forMs: number): Promise<void> {
+    lastBeat = NEVER;
+    if (gaveUp === null) {
+      gaveUp = why;
+      logger.warn(
+        why === "paused"
+          ? `This server did not run for ${seconds(forMs)} (its process or machine was paused or starved of the processor), longer than its lease: the other servers take its places and statements, and it joins them again. If this happens often, look for what pauses it: a processor limit, a machine going to sleep, a debugger.`
+          : `This server's connections to the application database answered nothing for ${seconds(forMs)}: every one was in use, or the database could not be reached. It gives its places and statements to the other servers until they answer. If this happens often, look for long statements holding its connections (application name "novi" in pg_stat_activity).`,
+        { serverId: id, seconds: Math.round(forMs / 1000) },
+      );
+    }
+    try {
+      await heartbeatDb.delete(servers).where(eq(servers.id, id));
+    } catch (error) {
+      // Its row lapses on its own.
+      logger.warn("A server could not give up its row; it lapses on its own.", {
+        serverId: id,
+        error,
+      });
+    }
+    follow();
+  }
+
+  /**
+   * Starts what follows a heartbeat: the statement on the pool, and the work
+   * of the server's parts, each unless its last is still under way. While
+   * the server has given up what it holds, only the statement runs: the rest
+   * waits for the row the next heartbeat writes again.
+   */
   function follow(): void {
-    if (following !== null || stopped) return;
-    following = (async () => {
+    if (stopped) return;
+    probing ??= (async () => {
       try {
         // Rows of servers that died; what they held goes with them.
         await db.delete(servers).where(lt(servers.expiresAt, sql`now()`));
+        workedAt = performance.now();
       } catch (error) {
+        // An answer from the database, even a refusal, shows the pool can serve.
+        if (!isUnreachable(error)) workedAt = performance.now();
         logger.warn("Deleting the rows of servers that stopped failed.", { serverId: id, error });
       }
+    })().finally(() => {
+      probing = null;
+    });
+    if (following !== null || gaveUp !== null) return;
+    following = (async () => {
       for (const task of beats) {
         try {
           await task();
@@ -209,6 +292,9 @@ export function createMembership(deps: {
       following = null;
     });
   }
+
+  /** A duration in whole seconds, for an operator to read. */
+  const seconds = (ms: number) => `${Math.round(ms / 1000)} seconds`;
 
   const tick = () => {
     if (stopped) return;
@@ -244,6 +330,8 @@ export function createMembership(deps: {
       const sent = momentNow();
       await renew();
       lastBeat = sent;
+      previousBeat = sent;
+      workedAt = sent.monotonic;
       started = true;
       timer = setTimeout(tick, timing.heartbeatMs);
       timer.unref();
@@ -275,6 +363,7 @@ export function createMembership(deps: {
       if (timer) clearTimeout(timer);
       await beating;
       await following;
+      await probing;
       lastBeat = NEVER;
       try {
         await db.delete(servers).where(eq(servers.id, id));
