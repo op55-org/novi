@@ -1602,8 +1602,9 @@ asks its questions there.
   on from there.
 - **How old an answer is.** A pool's lease carries its copy's `as_of`;
   a result keeps it (`ResultSet.asOf`), the result's footer says "Data as
-  of 14:05", a dashboard card says it in its menu and when expanded, a
-  download's file name ends with it (`Orders (as of 2026-12-10 14.05).csv`,
+  of 14:05", a dashboard card says it in its menu and when expanded (one
+  function writes all three, `dataAsOf`, in the report's zone, the zone
+  of the times beside it, wherever the person is), a download's file name ends with it (`Orders (as of 2026-12-10 14.05).csv`,
   on the report zone's clock), and `run_query` answers agents with it
   (`asOf`). To agents' tools a synced source is a data source like any
   other: they list it, describe its tables, and run queries on its copy;

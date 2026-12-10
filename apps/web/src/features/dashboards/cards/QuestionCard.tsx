@@ -17,7 +17,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { memo, type ReactNode, useCallback, useState, useSyncExternalStore } from "react";
-import { formatAsOf, formatRelative } from "../../../i18n/format.ts";
+import { dataAsOf, formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
 import {
   Button,
@@ -92,10 +92,10 @@ export interface CardAnswer {
   refused: boolean;
   failure: unknown;
   /**
-   * For a card on a source Novi copies: when the copy its answer read was
-   * taken; null otherwise, and for an answer out of date.
+   * For a card on a source Novi copies: how old the copy its answer read is,
+   * in words (`dataAsOf`); null otherwise, and for an answer out of date.
    */
-  asOf: string | null;
+  dataAsOf: string | null;
 }
 
 /**
@@ -133,7 +133,7 @@ export function cardAnswer(
     outOfDate,
     refused: isNoviError(failure) && failure.code === "forbidden",
     failure,
-    asOf: result?.asOf !== undefined && !outOfDate ? result.asOf : null,
+    dataAsOf: result === undefined || outOfDate ? null : dataAsOf(result),
   };
 }
 
@@ -221,7 +221,7 @@ export const QuestionCard = memo(function QuestionCard({
 
   const answer = cardAnswer(card, state, planned, registry);
   if (!answer) return null;
-  const { title, visualization, run, type, outOfDate, refused, failure, asOf } = answer;
+  const { title, visualization, run, type, outOfDate, refused, failure } = answer;
   const result = run.status === "failed" ? undefined : run.result;
   // The page says once that the cards' streams failed; this card stays quiet.
   const quiet = failure !== undefined && shared !== null && state.failedWithStream;
@@ -229,11 +229,8 @@ export const QuestionCard = memo(function QuestionCard({
   const menu: MenuEntry[] = [];
   if (!editing) {
     // A card on a source Novi copies says how old its copy is.
-    if (asOf !== null) {
-      menu.push(
-        { kind: "label", label: t("Data as of {when}", { when: formatAsOf(asOf) }) },
-        { kind: "separator" },
-      );
+    if (answer.dataAsOf !== null) {
+      menu.push({ kind: "label", label: answer.dataAsOf }, { kind: "separator" });
     }
     menu.push({
       label: t("Expand"),
