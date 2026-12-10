@@ -22,21 +22,26 @@ import { t } from "../../../i18n/index.ts";
 import {
   Button,
   EmptyState,
+  errorMessage,
   IconButton,
   LinkButton,
   Menu,
   NoAccess,
   SegmentedControl,
+  useToast,
 } from "../../../ui/index.ts";
 import { DrillMenu } from "../../drills/index.ts";
 import { DOWNLOAD_ROWS, formatDuration, RunStatus } from "../../runs/index.ts";
 import {
   type ColumnSort,
   type HeaderSort,
-  useVisualizationRegistry,
+  pictureEntries,
+  storedVisualization,
   Visualization,
   type VisualizationClickEvent,
   VisualizationPicker,
+  VisualizationPickerButton,
+  type VisualizationPicture,
   VisualizationSettings,
 } from "../../visualization/index.ts";
 import type { QuestionMetadata } from "../metadata.ts";
@@ -97,10 +102,12 @@ export function ResultArea({
   onDownload,
   notice,
 }: ResultAreaProps) {
-  const registry = useVisualizationRegistry();
   const [view, setView] = useState<"chart" | "table">("chart");
   const [panel, setPanel] = useState<"picker" | "settings" | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
+  // The drawing on screen as a picture, while it can be one.
+  const [picture, setPicture] = useState<VisualizationPicture | null>(null);
+  const toast = useToast();
   const result = snapshot.result;
 
   // Callbacks read the latest values through refs, so the visualization keeps its props and does not draw again.
@@ -144,11 +151,12 @@ export function ResultArea({
   const downloadCsv = useCallback(() => latest.current.onDownload?.("csv"), []);
   const onTypeChange = useCallback((type: string) => {
     const { onVisualizationChange: change, visualization: current } = latest.current;
-    change?.({ type, settings: current.settings });
+    change?.(storedVisualization(type, current.settings, current.version));
   }, []);
-  const onSettings = useCallback((settings: StoredSettings) => {
+  // Settings come back at the version they are stored at, which is kept with them.
+  const onSettings = useCallback((settings: StoredSettings, version: number | undefined) => {
     const { onVisualizationChange: change, visualization: current } = latest.current;
-    change?.({ type: current.type, settings }, "settings");
+    change?.(storedVisualization(current.type, settings, version), "settings");
   }, []);
 
   // The table's headers show the order its rows arrived in: the question's, or while the answer
@@ -224,6 +232,7 @@ export function ResultArea({
         run={run}
         type={visualization.type}
         settings={visualization.settings}
+        version={visualization.version}
         showTable={view === "table"}
         label={label}
         onClick={onDrill && current ? onClick : undefined}
@@ -233,6 +242,7 @@ export function ResultArea({
         onEditSettings={onVisualizationChange ? () => setPanel("settings") : undefined}
         headerSort={headerSort}
         emptyDescription={emptyDescription}
+        onPicture={setPicture}
       />
     );
   }
@@ -254,20 +264,12 @@ export function ResultArea({
         />
         {onVisualizationChange ? (
           <>
-            <Button
-              size="compact"
-              variant={panel === "picker" ? "secondary" : "quiet"}
-              aria-pressed={panel === "picker"}
-              aria-expanded={panel === "picker"}
+            <VisualizationPickerButton
+              value={visualization.type}
+              result={result ?? undefined}
+              pressed={panel === "picker"}
               onClick={() => setPanel(panel === "picker" ? null : "picker")}
-            >
-              {t("Visualization: {name}", {
-                name:
-                  visualization.type === "auto"
-                    ? t("Automatic")
-                    : t(registry.get(visualization.type)?.name ?? visualization.type),
-              })}
-            </Button>
+            />
             <Button
               size="compact"
               variant={panel === "settings" ? "secondary" : "quiet"}
@@ -300,6 +302,14 @@ export function ResultArea({
                 icon: <Download aria-hidden />,
                 onSelect: () => onDownload("jsonl"),
               },
+              // A picture of what is drawn, while it answers the question as it stands.
+              ...pictureEntries(current && !notice ? picture : null, (error) =>
+                toast({
+                  title: t("Novi could not make the picture"),
+                  description: errorMessage(error),
+                  tone: "error",
+                }),
+              ),
             ]}
           />
         ) : null}
@@ -340,6 +350,7 @@ export function ResultArea({
               result={result ?? undefined}
               type={visualization.type}
               settings={visualization.settings}
+              version={visualization.version}
               onChange={onSettings}
             />
           </aside>

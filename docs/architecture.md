@@ -325,10 +325,15 @@ unique; a query whose output would repeat one is invalid.
 
 **Stages** make "filter on an aggregate", "average of daily sums", and
 "question built on a question" one mechanism. The compiler handles any
-number. The builder makes one stage (summaries, groupings, filters,
-sorting, a limit) and shows the parts of any query it is given; adding a
-second stage, a join, a custom column, or a saved question as the data is
-planned in the builder and exists in the query library.
+number. The builder makes a stage's summaries, groupings, filters,
+sorting, limit, joins, custom columns, and listed columns, and a second
+stage that only filters what a summary returns (a filter on the result);
+it shows and removes the parts of any query it is given. A saved question
+is offered as the data, or to join, beside the tables: `GET
+/api/v1/datasources/:id/questions` lists, a part at a time and by name,
+the source's questions the person may build on (`query` on every table
+each reads; for one in SQL, SQL on the source), and says of one in SQL
+whose columns are not known until it runs again (`columnsKnown: false`).
 
 **Defaults the compiler applies.** A stage that groups and has no sort is
 sorted by its groupings. A stage that neither groups nor sorts keeps the
@@ -715,6 +720,8 @@ every edit on generated queries broken in each of these ways.
 | Edits (`newQuery`, `addFilter`, `addJoin`, `replacePart`, `removePart`, `addField`, `useDefaultFields`, `sortByColumns`, ...) | An `EditResult`: the new query, with names assigned to the parts added and the parts the edit broke dropped and listed (the base of undo); or the query unchanged with `refused`, the reason in words. A stage or part index out of range, a value its clause cannot hold, and removing a stage's last column are refused, never thrown; with `buildableOnly`, so is an edit that would make the query read a table the person may not build on that it did not read before. Edits never change the query given, and their result always parses. |
 | `resultSort(query, metadata)` | The last stage's sorts as columns of the result, as a table's headers show them; `sortByColumns` sets them from a header click. |
 | `joinCondition(query, stage, source, context)` | The condition linking a stage's input to a table or question through the one foreign key between them, in either direction; nothing when there is no single key. `addJoin` uses it when given no condition, and passes the alias it allocates to a condition given as a function. |
+| `joinSides(query, stage, join, context)`, `joinPairs(on, alias)`, `pairsCondition(pairs)`, `joinRepeatsRows(query, stage, index, context)` | For a join added by pairing a column of each side: the columns each side may pair (the stage's input and its joins; the joined table's or question's), the pairs a condition is made of and back, and whether a row of the input can match several joined rows (`matchesAtMostOne`: the condition equates the joined table's single-column primary key, or a saved question's one grouping, or the question returns one row). |
+| `parseFormula(text, columns)`, `printFormula(expr, columns)`, `readFormula(query, target, text, context)`, `formulaOf(query, target, expr, context)`, `formulaCompletions(query, target, text, cursor, context)` | Formulas for a custom column or a summary: `[Column]`, numbers, `"text"`, operators, and functions by name (`coalesce([Discount], 0)`). The reader and the printer round-trip every expression the schema accepts, checked on generated ones. `readFormula` reads a formula in its place in the query and gives its type and each problem as a span of the text, from `resolve`'s diagnostics; completions are the columns at that point and the functions the engine has. |
 | `filterTargets(query, metadata)` | The columns a dashboard parameter can be wired to, with the field each comes from (custom columns that are a field included). |
 | `applyParameters(query, wiring, values)`, `parameterFilter(parameter, column, value)` | The query with parameter filters added, each made by `buildFilter`, and the values for a native question's tags. A value that does not fit, a required parameter without one, and a wiring to a target the query does not have are diagnostics, never dropped silently (see [Parameters](#parameters)). |
 | `resolveRelativeTimes(query, now, timeZone, weekStart)` | The query with relative periods turned into half-open ranges of instants, and an end a change of the clock crosses back into a comparison of the bucket (R3). It never turns an invalid constant into a valid one; comparisons of buckets and days with constants are left to the compiler (R3, R4). |
@@ -766,7 +773,9 @@ parameter casts (an `exact` number is bound as text and cast to an exact
 type); each registry function it supports (and a `supports` list the
 builder reads: a data source's description carries it as `functions`, and
 the builder offers and accepts only those, while a question that uses
-another says which function the data source cannot run); how it reads each way of storing time (R1), which of them
+another says which function the data source cannot run); the joins it
+can make (`joinStrategies`, carried the same way: MySQL and MariaDB have
+no full join, so the builder does not offer "Every row of both"); how it reads each way of storing time (R1), which of them
 sort as their times do (`time.ordered`), and time truncation and
 arithmetic in a zone (R2, R3); null ordering; true division; boolean
 results, and how a condition is made true or false for every row where
@@ -1721,15 +1730,23 @@ says how.
 | Member | Does |
 | --- | --- |
 | `id`, `name`, `icon`, `group`, `skeleton` | Shown in the picker: the icon as its shapes, the group a built-in one or its own; the skeleton while it loads. |
+| `example()` | A result it draws and settings a person set, loaded only when asked for: the developer gallery and the web app's tests draw every registered visualization on its own. |
 | `suitability(columns, stats)` | How well it fits a result (its columns' roles, row count, distinct counts), with a reason when it does not. |
-| `panel` | The settings panel as sections of controls: column pickers, choices, toggles, numbers, colors, formats, and settings repeated per series or per column. |
+| `panel` | The settings panel as sections of controls: column pickers, choices, toggles, numbers, colors, formats, and settings repeated per series or per column. Every panel shows its sections in one order, read from what each holds (`orderedSections`): names and colors, then the data mapping (closed while the automatic mapping stands), then the rest. |
+| `settingsVersion`, `upgrades` | The version of the shape its settings are stored in (1 where left out), and a step from each older version, with settings stored at it for the tests. |
 | `resolve(columns, stats, stored)` | Complete settings: what the person set, filled in from the result, with an issue for each stored setting it could not keep and why (`gone`, `dropped`, `unfit`, `invalid`, `unmet`). |
 | `build(input)` | What to draw, and how to read a click on it. A chart names each mark drawn of the result's rows, with its table, and each other mark (a goal, values written on marks, a total) as an annotation. |
 | `variations(columns, stats)` | Settings worth drawing a result with besides the panel's choices and toggles, for the suite every visualization is held to. |
 
 - **Settings are stored sparse.** A question stores only what someone
   changed, and its chart type stays "automatic" until someone picks one, so
-  a chart adapts when its query changes instead of breaking. "Automatic"
+  a chart adapts when its query changes instead of breaking. They are
+  stored with the version of their shape (`Visualization.version`, left
+  out for 1, so settings saved before there were versions read as 1):
+  older ones are brought up through the implementation's steps before
+  they are drawn or edited (`upgradeSettings`); newer ones are not drawn,
+  and the chart says a newer version of Novi made them and offers its
+  table, which draws without them. "Automatic"
   is a ranking over the registry: the fitting visualization that asks most
   strongly to draw the result ([The automatic choice](extending.md#the-definition)).
 - **`build` returns a drawing**: Herceg chart options, a grid, a pivot, a
@@ -1757,7 +1774,8 @@ says how.
   other setting drawn otherwise than set is said.
 - **What changes the reading is said wherever the drawing is read**: beside
   it, in its accessible description (a chart's own, which ends with
-  them), and in its exports, in the same words, from one list
+  them), and in its pictures and exports (as text a reader sees under
+  the drawing), in the same words, from one list
   (`Drawn.notices`, `noticesOf`): the rows cut short, rows not drawn, rows
   drawn otherwise (cut off, gathered as "Other"), then the
   settings not used as saved. A notice names a setting by its label in the
@@ -1929,9 +1947,37 @@ wrong, under every setting a person can set ([Tests](extending.md#tests)).
 | Distribution and relation | Scatter and bubble, histogram, box plot, heatmap |
 | Flow and other | Sankey, radar, candlestick, map of points |
 
-In Node, Herceg writes charts as SVG and PDF; that is what exports and
-scheduled reports will use. A drawing can be written as SVG
-(`drawingToSVG`); no screen offers a chart as a picture yet.
+**A chart as a picture.** "Download" on a question's answer, on a
+dashboard card, and on a card's expanded view offers the drawing on
+screen as SVG and PNG beside its rows, made in the browser from the same implementation, result, and
+settings, by the registry alone (`drawPicture`, `Visualization`'s
+`onPicture`):
+
+| Part | Is |
+| --- | --- |
+| Size | 960 by 540 CSS pixels, a 16:9 slide's size in points, so on a whole slide its text reads at the size it has on screen; taller where its words need room. PNG at twice that (1920 by 1080). |
+| Theme | The mode on screen, in literal colors on Novi's card surface. |
+| Title | The settings' title, else the question's or card's name; the settings' description under it. Wrapped to the width, three lines at most. |
+| Drawing | Drawn again at the room left, with no title of its own: a chart's Herceg static SVG (its legend among it), a tile written by Novi, or a self-drawn visualization's `toSVG`. |
+| Notices | Every notice the drawing says of itself (`Drawn.notices`), under it in its words, wrapped, in the quieter ink, which holds 4.5:1 on the surface in both modes. Herceg's own caption of what it left out (`omissionCaption`) is not drawn: Novi's notices say more. |
+| File | `<name>.svg` or `<name>.png`, the question's name without what file systems refuse. |
+
+The document says how it looks in presentation attributes alone: no
+style elements or attributes, no scripts, nothing that loads from
+elsewhere; text from a database or a person is escaped, and a picture
+that would run or load something is refused. The PNG is the SVG drawn
+as an image from a `blob:` address on a canvas, which the content
+security policy's `img-src` allows for this alone
+([Content security policy](#content-security-policy)); it is drawn in the fonts of the
+system it is made on, since an image cannot use the page's.
+
+Tables and pivot tables offer no picture: a picture holds the rows that
+fit in it, which for most results is a part of the answer that looks
+like the whole; their rows are downloaded as files instead. A
+self-drawn visualization without `toSVG` offers none either.
+
+In Node, Herceg writes charts as SVG and PDF; `drawPicture` runs there
+too, for scheduled reports.
 
 ## Dashboards
 
@@ -2572,7 +2618,8 @@ Every response carries one (`apps/server/src/http/security.ts`).
 | `script-src 'self'`, `script-src-attr 'none'` | Scripts from the site; no inline scripts, event attributes, or `eval` | The theme script that runs before the first paint is a file. |
 | `style-src 'self' 'nonce-…'` | Stylesheets from the site, and `<style>` elements carrying the page's nonce | Libraries add `<style>` elements as the app runs (below). |
 | `style-src-attr 'none'` | No `style` attribute | The app and Herceg size and place elements through the CSSOM (`element.style`), which no policy governs; nothing writes a `style` attribute as markup. |
-| `font-src`, `img-src`, `worker-src`, `connect-src`, `base-uri`, `form-action` | The site | Fonts and icons are files of the build; nothing loads a `data:` or `blob:` URL, and the app starts no worker. |
+| `img-src 'self' blob:` | Images from the site, and `blob:` addresses the page's own scripts made | A chart is saved as PNG by drawing its SVG picture, as an image from such an address, on a canvas ([A chart as a picture](#visualizations)). Nothing loads a `data:` URL. |
+| `font-src`, `worker-src`, `connect-src`, `base-uri`, `form-action` | The site | Fonts and icons are files of the build; nothing loads a `data:` or `blob:` URL, and the app starts no worker. |
 | `frame-ancestors 'none'`, `object-src 'none'` | Nothing | No framing or plugins. |
 
 - **The nonce.** The server makes 128 random bits for each response of
@@ -2834,7 +2881,8 @@ Every response carries one (`apps/server/src/http/security.ts`).
   of the content security policy, and with `--strict` on console errors and
   warnings too. With `--script` it
   walks through a flow against a running server: steps that click, fill
-  in, fail or hold requests, and shoot each state on the way.
+  in, fail or hold requests, save and check a file the page downloads, and
+  shoot each state on the way.
   `apps/web/scripts/walkthroughs/` holds the walkthroughs, with a script
   that prepares the server where one is needed, and a program one needs
   running beside it (the sign-in walkthrough's provider), started first

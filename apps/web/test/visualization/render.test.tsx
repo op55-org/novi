@@ -1,6 +1,7 @@
+import { resultStats } from "@novi/viz";
 import { screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { sample, showcaseOf } from "../../src/features/dev/visualizationSamples.ts";
+import { rankedList } from "../../src/features/dev/rankedList.ts";
 import {
   Visualization,
   type VisualizationRendered,
@@ -11,36 +12,42 @@ import { registry, renderWithRegistry, useBoxes, useConsoleRecorder } from "./ha
 describe("every visualization", () => {
   useBoxes();
   const console = useConsoleRecorder();
+  const definitions = registry.list().map((definition) => [definition.id, definition] as const);
 
-  const showcases = registry
-    .list()
-    .map((definition) => [definition.id, showcaseOf(definition)] as const);
-
-  it("has a sample in the gallery for every registered visualization", () => {
-    expect(showcases.filter(([, showcase]) => showcase === undefined)).toEqual([]);
+  it("brings an example of its own, which it fits", async () => {
+    const without: string[] = [];
+    for (const definition of [...registry.list(), rankedList]) {
+      const example = await definition.example?.();
+      if (example === undefined) {
+        without.push(`${definition.id} brings no example`);
+        continue;
+      }
+      const fit = definition.suitability(example.result.columns, resultStats(example.result));
+      if (!fit.fits) without.push(`${definition.id} does not fit its example: ${fit.reason}`);
+    }
+    expect(without).toEqual([]);
   });
 
-  it.each(showcases)(
-    "%s draws its sample without console errors or warnings",
-    async (_type, entry) => {
-      if (entry === undefined) throw new Error("No sample fits it.");
-      const result = sample(entry.sample)?.result();
-      if (result === undefined) throw new Error(`No sample ${entry.sample}.`);
-      const run: VisualizationRun = { status: "done", result };
+  it.each(definitions)(
+    "%s draws its example without console errors or warnings",
+    async (type, definition) => {
+      const example = await definition.example?.();
+      if (example === undefined) throw new Error("It brings no example.");
+      const run: VisualizationRun = { status: "done", result: example.result };
       const onRender = vi.fn<(rendered: VisualizationRendered) => void>();
       renderWithRegistry(
         <div style={{ width: 640, height: 400 }}>
           <Visualization
             run={run}
-            type={entry.type}
-            settings={entry.settings ?? {}}
-            label={`Sample ${entry.type}`}
+            type={type}
+            settings={example.settings ?? {}}
+            label={example.title}
             onRender={onRender}
           />
         </div>,
       );
       await waitFor(() => expect(onRender).toHaveBeenCalled(), { timeout: 4000 });
-      expect(onRender.mock.calls[0]?.[0].type).toBe(entry.type);
+      expect(onRender.mock.calls[0]?.[0].type).toBe(type);
       expect(screen.queryByText("Novi could not draw this visualization")).toBeNull();
       expect(console.messages).toEqual([]);
     },

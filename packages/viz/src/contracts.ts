@@ -354,8 +354,10 @@ export interface PivotDrawing {
   rows: string;
   /** The grouping whose values become columns. */
   pivot: string;
-  /** The measures in each cell, with their titles. */
-  measures: { column: string; title: string }[];
+  /** The measures in each cell, with their titles and their columns' CSS pixels. */
+  measures: { column: string; title: string; width?: number | undefined }[];
+  /** CSS pixels of the column of the rows' values. */
+  rowsWidth?: number | undefined;
   /**
    * The measures that do not add up, whose cells are never added: a cell
    * shows the one value its rows hold, the measure's missing text where
@@ -532,8 +534,36 @@ export interface ElementDrawing {
  */
 export type Drawing = ChartDrawing | GridDrawing | PivotDrawing | TileDrawing | ElementDrawing;
 
+/**
+ * How settings stored at one version of a visualization's settings are
+ * brought to the next (see `VisualizationImplementation.upgrades`).
+ */
+export interface SettingsUpgrade {
+  /** The settings as the next version stores them. Pure: the stored ones are not changed. */
+  step(stored: StoredSettings): StoredSettings;
+  /**
+   * Settings stored at this version and what `step` makes of each: the
+   * tests every visualization is held to read each, so a step cannot
+   * drift from what was stored.
+   */
+  examples: readonly { stored: StoredSettings; upgraded: StoredSettings }[];
+}
+
 /** What is loaded when a visualization is used: its panel, how it resolves settings, and how it draws. */
 export interface VisualizationImplementation<S = unknown> {
+  /**
+   * The version of the shape its settings are stored in, 1 where left
+   * out, stored with them (`Visualization.version`, left out for 1).
+   * Changing what a stored key means raises it and adds an upgrade from
+   * the version before.
+   */
+  settingsVersion?: number | undefined;
+  /**
+   * Steps from each older version to the next, by the version they read:
+   * `{ 1: …, 2: … }` for settings at version 3. Settings stored at an older
+   * version are brought up step by step before they are read.
+   */
+  upgrades?: Readonly<Record<number, SettingsUpgrade>> | undefined;
   panel: SettingsPanel;
   /** Complete settings from the stored ones and the result; never throws for stale settings. */
   resolve(columns: readonly VizColumn[], stats: ResultStats, stored: StoredSettings): Resolved<S>;
@@ -553,6 +583,19 @@ export interface VisualizationImplementation<S = unknown> {
 }
 
 /**
+ * A result a visualization draws, with settings a person set: what the
+ * developer gallery shows it with, and what the tests that draw every
+ * registered visualization draw it with.
+ */
+export interface VisualizationExample {
+  /** What the result is, as a person would name it ("Revenue by category"). */
+  title: string;
+  result: ResultSet;
+  /** Settings a person set; none where left out. */
+  settings?: StoredSettings | undefined;
+}
+
+/**
  * A visualization: what the picker needs at once (light, synchronous), and
  * its implementation, loaded when it is used (a dynamic `import()`, so its
  * code is not loaded until then).
@@ -569,4 +612,11 @@ export interface VisualizationDefinition {
   skeleton?: SkeletonShape | undefined;
   suitability(columns: readonly VizColumn[], stats: ResultStats): Suitability;
   load(): Promise<VisualizationImplementation>;
+  /**
+   * Its example (`VisualizationExample`), loaded only when asked for (a
+   * dynamic `import()`), so the picker loads none of it. Every
+   * visualization brings one: the gallery and the web app's tests draw it
+   * on its own, so no shared sample changes when one is added.
+   */
+  example?(): Promise<VisualizationExample>;
 }

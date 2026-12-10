@@ -3,6 +3,7 @@ import {
   type VisualizationDefinition,
   type VisualizationImplementation,
 } from "../../contracts.ts";
+import { shopExample } from "../../examples.ts";
 import { treemapFit } from "../../suitability.ts";
 
 /** Treemap. Its icon is Lucide's "layout-dashboard" (ISC License; see ../ICONS-LICENSE.txt). */
@@ -20,4 +21,5 @@ export const treemap: VisualizationDefinition = {
   suitability: (columns, stats) => treemapFit(columns, stats),
   load: async () =>
     (await import("./implementation.ts")).implementation as VisualizationImplementation,
+  example: shopExample((shop) => shop.revenueByProduct(), "Revenue by product"),
 };

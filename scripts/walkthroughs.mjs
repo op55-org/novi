@@ -51,6 +51,8 @@ const START_TIMEOUT_MS = 60 * 1000;
 const WALKTHROUGHS = [
   { name: "foundation", script: "foundation.steps", sizes: "desktop", setsUp: true },
   { name: "question", script: "question.txt", sizes: "desktop", viewportOnly: true },
+  { name: "builder", script: "builder.steps", sizes: "desktop", viewportOnly: true },
+  { name: "builder-phone", script: "builder-phone.steps", sizes: "phone", viewportOnly: true },
   {
     name: "dashboard",
     script: "dashboard.steps",
@@ -99,6 +101,13 @@ const WALKTHROUGHS = [
     sizes: "desktop",
     viewportOnly: true,
     prepare: { script: "policy-nothing-prepare.mjs" },
+  },
+  {
+    name: "pictures",
+    script: "pictures.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+    prepare: { script: "pictures-prepare.mjs" },
   },
   {
     name: "admin-data",

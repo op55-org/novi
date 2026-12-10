@@ -1,30 +1,29 @@
 import { type ResultSet, valueAt } from "@novi/core";
 import {
-  baseOptions,
   builtinVisualizations,
   type CommonSettings,
   createVisualizationRegistry,
   type ElementInput,
   type ElementRenderer,
+  escapeText,
   family,
   fit,
-  IssueList,
   isNumber,
   misfit,
+  preferring,
   readCommon,
-  rowsMeeting,
+  resultStats,
   SettingsReader,
   type StoredSettings,
   shapeOf,
+  shopExample,
   titleSection,
   type VisualizationDefinition,
-  type VisualizationGroup,
   type VisualizationImplementation,
 } from "@novi/viz";
 import * as fixtures from "@novi/viz/fixtures";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { point } from "herceg";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -37,6 +36,7 @@ import {
   VisualizationSettings,
 } from "../../src/features/visualization/index.ts";
 import { TooltipProvider } from "../../src/ui/index.ts";
+import { dotPlot, EXPERIMENTS } from "./dot-plot/definition.ts";
 import { useBoxes } from "./harness.tsx";
 
 /**
@@ -45,8 +45,6 @@ import { useBoxes } from "./harness.tsx";
  * that draws itself. The web app learns of them from the registry alone:
  * the picker, the settings panel, the drawing, the states, and clicks.
  */
-
-const EXPERIMENTS: VisualizationGroup = { id: "experiments", label: "Experiments" };
 
 /** Fits a grouping of names and a number to measure; says what is missing otherwise. */
 function namesAndNumber(reason: string): VisualizationDefinition["suitability"] {
@@ -93,66 +91,6 @@ const dataSection = {
   ],
 };
 
-// A dot plot: Herceg options.
-
-interface DotSettings extends CommonSettings {
-  label: string | null;
-  value: string | null;
-  large: boolean;
-}
-
-const dotPlotImplementation: VisualizationImplementation<DotSettings> = {
-  panel: {
-    sections: [
-      dataSection,
-      { title: "Display", controls: [{ kind: "toggle", key: "large", label: "Large dots" }] },
-      titleSection(),
-    ],
-  },
-  resolve(columns, _stats, stored) {
-    const reader = new SettingsReader(columns, stored);
-    const settings: DotSettings = {
-      ...readCommon(reader),
-      ...readNamesAndNumber(reader, columns as ResultSet["columns"]),
-      large: reader.boolean("large", false),
-    };
-    return { settings, issues: reader.issues };
-  },
-  build(input) {
-    const { settings, table } = input;
-    const x = settings.label ?? "";
-    const y = settings.value ?? "";
-    // Herceg leaves out a dot with no number: count those rows, so the page
-    // and the description say how many and why.
-    const issues = new IssueList(input);
-    rowsMeeting(table, [{ column: y, need: "value" }], issues);
-    return {
-      kind: "chart",
-      options: {
-        ...baseOptions(input, settings),
-        marks: [point(table, { id: "dots", x, y, radius: settings.large ? 8 : 4 })],
-      },
-      series: [],
-      marks: { dots: { table, dimensions: [x], measures: [y] } },
-      issues: issues.issues,
-      truncated: input.result.truncated,
-    };
-  },
-};
-
-const dotPlot: VisualizationDefinition = {
-  id: "dot-plot",
-  name: "Dot plot",
-  icon: [
-    ["circle", { cx: "6", cy: "16", r: "2" }],
-    ["circle", { cx: "12", cy: "8", r: "2" }],
-    ["circle", { cx: "18", cy: "12", r: "2" }],
-  ],
-  group: EXPERIMENTS,
-  suitability: namesAndNumber("Needs a grouping of names and a number for the dots."),
-  load: async () => dotPlotImplementation as VisualizationImplementation,
-};
-
 // A ranked list: it draws itself.
 
 interface RankedSettings extends CommonSettings {
@@ -174,37 +112,51 @@ function rankedRows({ result, settings }: ElementInput<RankedSettings>) {
   return rows.sort((a, b) => sign * (a.value - b.value));
 }
 
+/** The list's items: buttons that report a click where the page takes clicks, else text. */
+function items(input: ElementInput<RankedSettings>): HTMLLIElement[] {
+  return rankedRows(input).map((row) => {
+    const item = document.createElement("li");
+    const part = document.createElement(input.onClick ? "button" : "span");
+    part.textContent = `${row.label}: ${row.value}`;
+    part.style.color = input.colors.text;
+    const report = input.onClick;
+    if (report) {
+      part.addEventListener("click", (event) => {
+        const box = part.getBoundingClientRect();
+        report({
+          values: [
+            { column: input.settings.label ?? "", value: row.label },
+            { column: input.settings.value ?? "", value: row.value },
+          ],
+          at: { x: box.x, y: box.y, width: box.width, height: box.height },
+          cause: event instanceof MouseEvent && event.detail === 0 ? "keyboard" : "pointer",
+        });
+      });
+    }
+    item.append(part);
+    return item;
+  });
+}
+
+/** The list as a standalone SVG document: a line of text for each row, written as text. */
+function svgOf(input: ElementInput<RankedSettings>): string {
+  const lines = rankedRows(input).map(
+    (row, index) =>
+      `<text x="8" y="${24 + index * 20}" fill="${escapeText(input.colors.text)}">${escapeText(`${row.label}: ${row.value}`)}</text>`,
+  );
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${input.width}" height="${input.height}" font-family="${escapeText(input.colors.font)}">${lines.join("")}</svg>`;
+}
+
 const rankedRenderer: ElementRenderer<RankedSettings> = {
-  mount(element: HTMLElement, first) {
+  mount(element: HTMLElement, input) {
     const list = document.createElement("ol");
     element.append(list);
-    const draw = (input: ElementInput<RankedSettings>) => {
-      const items = rankedRows(input).map((row) => {
-        const item = document.createElement("li");
-        const part = document.createElement(input.onClick ? "button" : "span");
-        part.textContent = `${row.label}: ${row.value}`;
-        part.style.color = input.colors.text;
-        const report = input.onClick;
-        if (report) {
-          part.addEventListener("click", (event) => {
-            const box = part.getBoundingClientRect();
-            report({
-              values: [
-                { column: input.settings.label ?? "", value: row.label },
-                { column: input.settings.value ?? "", value: row.value },
-              ],
-              at: { x: box.x, y: box.y, width: box.width, height: box.height },
-              cause: event instanceof MouseEvent && event.detail === 0 ? "keyboard" : "pointer",
-            });
-          });
-        }
-        item.append(part);
-        return item;
-      });
-      list.replaceChildren(...items);
-    };
-    draw(first);
+    const draw = (next: ElementInput<RankedSettings>) => list.replaceChildren(...items(next));
+    draw(input);
     return { update: draw, destroy: () => list.remove() };
+  },
+  toSVG(input) {
+    return svgOf(input); // optional: for pictures and exports
   },
 };
 
@@ -245,14 +197,18 @@ const rankedImplementation: VisualizationImplementation<RankedSettings> = {
   }),
 };
 
+const fits = namesAndNumber("Needs a grouping of names and a number to rank them by.");
+
 const rankedList: VisualizationDefinition = {
   id: "ranked-list",
   name: "Ranked list",
   icon: [["path", { d: "M4 6h16M4 12h10M4 18h6" }]],
   group: EXPERIMENTS,
   skeleton: "rows",
-  suitability: namesAndNumber("Needs a grouping of names and a number to rank them by."),
+  suitability: (columns, stats) =>
+    preferring(fits(columns, stats), ["few-names"], columns, stats, 0.95),
   load: async () => rankedImplementation as VisualizationImplementation,
+  example: shopExample((shop) => shop.revenueByCategory(), "Revenue by category"),
 };
 
 const registry = createVisualizationRegistry([...builtinVisualizations(), dotPlot, rankedList]);
@@ -331,6 +287,14 @@ describe("a visualization added by registering it", () => {
     expect(items[0]?.querySelectorAll("svg circle")).toHaveLength(3);
   });
 
+  it("is drawn automatically for the kind of result it asks for more strongly", () => {
+    const stats = resultStats(byCategory);
+    expect(registry.automatic(byCategory.columns, stats)).toBe("ranked-list");
+    // Without it, the built-in visualization that asks for a few names draws them.
+    const builtins = createVisualizationRegistry(builtinVisualizations());
+    expect(builtins.automatic(byCategory.columns, stats)).not.toBe("ranked-list");
+  });
+
   it("is ranked against a result, and says why it does not fit one", () => {
     const { unmount } = withRegistry(
       <VisualizationPicker result={byCategory} value="auto" onValueChange={() => {}} />,
@@ -374,6 +338,10 @@ describe("a visualization added by registering it", () => {
     // The panel is its description; a change applies at once and is stored alone.
     const user = userEvent.setup();
     const panel = within(screen.getByTestId("panel"));
+    // The data mapping is closed while the automatic one stands, and opens to its pickers.
+    const data = await panel.findByRole("button", { name: "Data" });
+    expect(data.getAttribute("aria-expanded")).toBe("false");
+    await user.click(data);
     expect(await panel.findByText("Names")).toBeDefined();
     await user.click(panel.getByRole("radio", { name: "Least first" }));
     expect(stored()).toEqual({ order: "ascending" });

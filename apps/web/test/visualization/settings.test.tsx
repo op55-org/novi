@@ -56,6 +56,7 @@ describe("the settings panel", () => {
 
   it("shows what the visualization draws with now, while nothing is stored", async () => {
     renderWithRegistry(<Page result={fixtures.revenueByMonth()} type="line" />);
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Data" }));
     const x = await screen.findByLabelText("X axis");
     expect(x.textContent).toContain("Created at: Month");
     const shape = screen.getByRole("radiogroup", { name: "Line shape" });
@@ -219,6 +220,8 @@ describe("pickers that may not share a column", () => {
     renderWithRegistry(<Page result={teamsAndRegions()} type="bar" />);
     const user = userEvent.setup();
     const panel = within(screen.getByTestId("panel"));
+    // The data mapping is closed while the automatic mapping stands.
+    await user.click(await panel.findByRole("button", { name: "Data" }));
     await waitFor(() => expect(panel.getByLabelText("X axis").textContent).toContain("Team"));
     await user.click(await panel.findByLabelText(/^Split by/));
     await user.click(await screen.findByRole("option", { name: "Team" }));

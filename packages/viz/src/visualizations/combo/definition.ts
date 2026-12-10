@@ -5,6 +5,7 @@ import {
   type VisualizationDefinition,
   type VisualizationImplementation,
 } from "../../contracts.ts";
+import { shopExample } from "../../examples.ts";
 import type { ResultStats } from "../../stats.ts";
 import { barsAlong, covering, fit, misfit, NEEDS_GROUPING, shapeOf } from "../../suitability.ts";
 
@@ -40,4 +41,7 @@ export const combo: VisualizationDefinition = {
   suitability: fits,
   load: async () =>
     (await import("./implementation.ts")).implementation as VisualizationImplementation,
+  example: shopExample((shop) => shop.revenueByMonth(), "Revenue and orders by month", {
+    y: ["sum_total", "count"],
+  }),
 };
