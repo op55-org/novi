@@ -1,9 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { ADMIN_GROUP_ID, authRoutes, meRoutes, signInProviderRoutes, userRoutes } from "@novi/core";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { openPostgresDatabase } from "../src/db/database.ts";
+import { openPostgresDatabase, rowsOf } from "../src/db/database.ts";
 import { identities, sessions, users } from "../src/db/schema.ts";
 import { createOidcProvider } from "../src/identity/oidc/provider.ts";
 import { createSignInRegistry, passwordProvider } from "../src/identity/providers.ts";
@@ -147,6 +147,49 @@ describe.skipIf(POSTGRES_URL === null)(TITLE, () => {
         .where(eq(identities.subject, who.sub));
       expect([accounts.length, held.length]).toEqual([1, 1]);
     }
+  });
+
+  it("says what happened to someone whose sign-in returns after a newer release upgraded the database", async () => {
+    const { browser, callback } = await toCallback(
+      a,
+      { sub: "mid-upgrade", claims: { email: "mid@example.com", email_verified: true } },
+      "203.0.113.41",
+    );
+    const [record] = rowsOf(
+      await a.services.db.execute(sql`select value from settings where key = 'schema-release'`),
+    );
+    // A newer release migrates the database; server a has not looked since.
+    await a.services.db.execute(
+      sql`insert into drizzle.__drizzle_migrations (hash, created_at)
+          select 'future', max(created_at) + 1000 from drizzle.__drizzle_migrations`,
+    );
+    await a.services.db.execute(
+      sql`update settings set value = '{"release":"9.9.9","migration":"0099_future"}'::jsonb
+          where key = 'schema-release'`,
+    );
+    try {
+      expect(a.services.schema.needs()).toBeNull();
+      const answer = await browser.visit(callback);
+      expect({ status: answer.status, text: answer.body }).toEqual({
+        status: 503,
+        text: "This Novi server is older than its database, which Novi 9.9.9 has upgraded, so it does not serve it. Tell whoever runs Novi to replace this server with Novi 9.9.9 or later.",
+      });
+      const started = await a.services.db
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.email, "mid@example.com"));
+      expect(started).toEqual([]);
+    } finally {
+      await a.services.db.execute(
+        sql`delete from drizzle.__drizzle_migrations where hash = 'future'`,
+      );
+      await a.services.db.execute(
+        sql`update settings set value = ${JSON.stringify(record?.value)}::jsonb where key = 'schema-release'`,
+      );
+      await a.services.schema.refresh();
+      await b.services.schema.refresh();
+    }
+    expect(a.services.schema.needs()).toBeNull();
   });
 
   it("lets one of two disconnections at once take an administrator's only way in, never both", async () => {

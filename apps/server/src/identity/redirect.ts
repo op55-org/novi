@@ -10,6 +10,7 @@ import {
 import { and, eq, gt, isNotNull, isNull } from "drizzle-orm";
 import type { Context, Hono } from "hono";
 import { getCookie } from "hono/cookie";
+import { olderServerMessage } from "../db/database.ts";
 import { isUniqueViolation } from "../db/errors.ts";
 import { type SignInPurpose, signInProviders, signInTransactions } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
@@ -346,6 +347,14 @@ async function callback(services: Services, c: Context<AppEnv>): Promise<Respons
       return fail(error.failure, error.problem, failTo(error.failure));
     // A browser is never left on an error's JSON: the sign-in page says to start again.
     if (isNoviError(error)) {
+      // Refused because a newer release upgraded the database since this attempt began (its
+      // transactions are fenced from the migration's commit): said in the words every request
+      // to this server gets once it has looked, not as a sign-in to start again here.
+      if (error.code === "unavailable") {
+        await services.schema.refresh();
+        const needs = services.schema.needs();
+        if (needs !== null) return c.text(olderServerMessage(needs), 503);
+      }
       services.logger.warn("A sign-in through a provider could not be completed.", {
         requestId: request.requestId,
         providerId,
