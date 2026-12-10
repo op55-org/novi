@@ -1,5 +1,5 @@
 import type { ResultSet } from "@novi/core";
-import { bar, heatmap, line, point, renderToSVG, rule, table } from "herceg";
+import { bar, heatmap, line, point, radar, renderToSVG, rule, table } from "herceg";
 import type { FieldRule } from "herceg/fields";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../src/fixtures.ts";
@@ -790,5 +790,151 @@ describe("clicks made to be wrong", () => {
     expect(faultsOf(mutant, "bar", byTeam(), {})).toEqual([
       expect.stringMatching(/^3 clicks on bar stand for other rows than they are drawn from/),
     ]);
+  });
+});
+
+/** Two sums by team and region: what pairs, stacks, and reduced places are drawn of. */
+const pairs = () =>
+  fixtures.makeResult(
+    [named("team"), named("region"), summed("revenue"), summed("cost")],
+    [
+      ["A", "East", 10, 4],
+      ["A", "West", 20, 6],
+      ["B", "East", 30, 8],
+      ["B", "West", 40, 2],
+    ],
+  );
+
+/** One sum by team, two rows for team A: a place of several rows. */
+const twice = () =>
+  fixtures.makeResult(
+    [named("team"), summed("count")],
+    [
+      ["A", 3],
+      ["A", 5],
+      ["B", 10],
+      ["C", 6],
+    ],
+  );
+
+describe("the new kinds of drawing made to be wrong", () => {
+  const split = { x: "team", y: ["revenue", "cost"], series: "region" };
+  /** Bars of pairs, their first mark's spec changed by `change`. */
+  const pairsChanged = (change: (spec: Record<string, unknown>) => Record<string, unknown>) =>
+    changed("bar", (input, build) => {
+      const drawing = chart(build(input));
+      const [first, ...rest] = drawing.options.marks;
+      const spec = specOf(first);
+      const info = drawing.marks.bar;
+      if (spec === undefined || info === undefined) throw new Error("no bar mark");
+      const mark = bar(info.table, change({ ...spec }) as unknown as Parameters<typeof bar>[1]);
+      return { ...drawing, options: { ...drawing.options, marks: [mark, ...rest] } };
+    });
+
+  it("pairs as they are pass, side by side and in stacks of their own", async () => {
+    const own = await registry.load("bar");
+    expect(faultsOf(own, "bar", pairs(), split)).toEqual([]);
+    expect(faultsOf(own, "bar", pairs(), { ...split, stack: "stacked" })).toEqual([]);
+  });
+
+  it("pairs drawn over each other fail: bars cover each other", async () => {
+    const mutant = await pairsChanged((spec) => ({ ...spec, dodge: false }));
+    expect(faultsOf(mutant, "bar", pairs(), split)).toEqual(["two bars are drawn over each other"]);
+  });
+
+  it("pairs stacked in one stack where each measure has its own fail: their bars stand elsewhere", async () => {
+    const mutant = await pairsChanged((spec) => ({ ...spec, stack: true }));
+    expect(faultsOf(mutant, "bar", pairs(), { ...split, stack: "stacked" })).toEqual([
+      "4 of 8 bars stand where the axis names another row",
+    ]);
+  });
+
+  it("a heatmap that averages a cell's rows of a sum fails: Herceg is asked for their mean", async () => {
+    const result = fixtures.makeResult(
+      [named("x"), named("y"), summed("v")],
+      [
+        ["A", "P", 1],
+        ["A", "P", 3],
+        ["B", "P", 2],
+        ["A", "Q", 3],
+        ["B", "Q", 4],
+      ],
+    );
+    const settings = { x: "x", y: "y", color: "v" };
+    const own = await registry.load("heatmap");
+    expect(faultsOf(own, "heatmap", result, settings)).toEqual([]);
+    const mutant = await changed("heatmap", (input, build) => {
+      const drawing = chart(build(input));
+      const spec = specOf(drawing.options.marks[0]);
+      const info = drawing.marks.heatmap;
+      if (spec === undefined || info === undefined) throw new Error("no heatmap mark");
+      const mark = heatmap(info.table, {
+        ...(spec as unknown as Parameters<typeof heatmap>[1]),
+        reduce: "mean",
+      });
+      return { ...drawing, options: { ...drawing.options, marks: [mark] } };
+    });
+    expect(faultsOf(mutant, "heatmap", result, settings)).toEqual(
+      expect.arrayContaining([
+        "heatmap draws places of several rows of v as their mean, not their sum",
+        expect.stringContaining("not drawn in the color their value takes on the scale"),
+      ]),
+    );
+  });
+
+  it("a radar that shows a spoke's last row of a sum fails: Herceg is not asked for their sum", async () => {
+    const settings = { spokes: "team", value: "count" };
+    const own = await registry.load("radar");
+    expect(faultsOf(own, "radar", twice(), settings)).toEqual([]);
+    const mutant = await changed("radar", (input, build) => {
+      const drawing = chart(build(input));
+      const spec = specOf(drawing.options.marks[0]);
+      const info = drawing.marks.radar;
+      if (spec === undefined || info === undefined) throw new Error("no radar mark");
+      const { reduce: _, ...rest } = spec as Record<string, unknown>;
+      const mark = radar(info.table, rest as unknown as Parameters<typeof radar>[1]);
+      return { ...drawing, options: { ...drawing.options, marks: [mark] } };
+    });
+    expect(faultsOf(mutant, "radar", twice(), settings)).toContain(
+      "radar draws places of several rows of count as their last, not their sum",
+    );
+  });
+
+  it("a pivot that adds up a measure that does not fails: a cell of several values says so", async () => {
+    const result = fixtures.makeResult(
+      [named("team"), named("region"), { ...summed("average"), additive: false }],
+      [
+        ["A", "East", 10],
+        ["A", "East", 20],
+        ["B", "West", 30],
+      ],
+    );
+    const settings = { rows: "team", pivot: "region", measures: ["average"] };
+    const own = await registry.load("pivot");
+    expect(faultsOf(own, "pivot", result, settings)).toEqual([]);
+    const mutant = await changed("pivot", (input, build) => {
+      const drawing = build(input);
+      if (drawing.kind !== "pivot") throw new Error("not a pivot");
+      return { ...drawing, apart: [] };
+    });
+    expect(faultsOf(mutant, "pivot", result, settings).length).toBeGreaterThan(0);
+  });
+});
+
+describe("pairs Herceg names alike", () => {
+  it("fail: Sum by “Total, North” and Sum, Total by North are colored by one name", async () => {
+    const result = fixtures.makeResult(
+      [named("team"), named("region"), summed("sum"), summed("sum, total")],
+      [
+        ["A", "total, North", 1, 2],
+        ["A", "North", 3, 4],
+        ["B", "total, North", 5, 6],
+        ["B", "North", 7, 8],
+      ],
+    );
+    const settings = { x: "team", y: ["sum", "sum, total"], series: "region" };
+    expect(faultsOf(await registry.load("bar"), "bar", result, settings)).toContain(
+      "two pairs of bar are both named “sum, total, North” where Herceg colors them",
+    );
   });
 });

@@ -42,13 +42,21 @@ import {
   legendFaults,
   type Naming,
   namingOf,
+  pairedBy,
   placedOf,
   rowValue,
+  seriesField,
   valueFields,
   withHiddenAxesRead,
 } from "./placed.ts";
 import { preparedFaults } from "./prepared.ts";
-import { categoryFaults, markTextFaults, tileTextFaults, tooltipFaults } from "./texts.ts";
+import {
+  categoryFaults,
+  keysInOrder,
+  markTextFaults,
+  tileTextFaults,
+  tooltipFaults,
+} from "./texts.ts";
 
 /**
  * What a drawing shows, read from what Herceg draws (a chart's SVG, a
@@ -335,6 +343,7 @@ function chartFaults(
   const read = withHiddenAxesRead(drawing, readDrawing(svg), SIZE);
   const naming = namingOf(result, stored);
   faults.push(...legendFaults(read, drawing, marks, result, naming));
+  faults.push(...pairNameFaults(marks, result));
   faults.push(...categoryFaults(read, marks, result, naming, order));
   faults.push(...markTextFaults(read, marks, result, naming, stored));
   faults.push(...tooltipFaults(drawing, marks, result, naming, SIZE, titles));
@@ -870,26 +879,64 @@ function lineOrder(mark: DataMark, result: ResultSet): number[] | undefined {
   return rows.map((row) => own[row] ?? Number.NaN);
 }
 
+/**
+ * Faults of pairs Herceg cannot tell apart: it looks a pair's color up by
+ * its measure and its series value joined by a comma ("revenue, North"),
+ * so two pairs whose joined names are one ("a" and "b, c"; "a, b" and
+ * "c") are drawn in one color. The suite names each pair by its measure
+ * and its value as the result holds them, and fails a chart with two
+ * pairs of one name.
+ */
+function pairNameFaults(marks: readonly DataMark[], result: ResultSet): string[] {
+  const faults: string[] = [];
+  for (const { spec } of marks) {
+    const series = seriesField(spec);
+    if (pairedBy(spec) === undefined || series === undefined) continue;
+    const named = new Map<string, string>();
+    for (const field of valueFields(spec)) {
+      for (const key of keysInOrder(result, series)) {
+        const name = `${field}, ${key}`;
+        const pair = JSON.stringify([field, key]);
+        const other = named.get(name);
+        if (other !== undefined && other !== pair) {
+          faults.push(
+            `two pairs of ${String(spec.id)} are both named “${name}” where Herceg colors them`,
+          );
+        }
+        named.set(name, pair);
+      }
+    }
+  }
+  return faults;
+}
+
 // Areas.
 
 /**
- * The colors of each value field's pairs where a mark stacks pairs apart
- * (`stack.groupBy: "field"`), looked up as Herceg names them ("revenue,
- * North"); undefined where it stacks them together.
+ * The colors of each value field's pairs where a mark stacks pairs: each
+ * measure's stack stands apart, by the suite's own rule for pairs, and a
+ * pair's color is looked up as Herceg names it, by its measure and its
+ * series value as the result holds it ("revenue, North"); undefined where
+ * the mark stacks no pairs.
  */
-function stacksApart(spec: Spec, options: ChartConfig): Set<string>[] | undefined {
-  const stack = spec.stack;
-  if (stack === null || typeof stack !== "object" || (stack as Spec).groupBy !== "field") {
-    return undefined;
-  }
+function stacksApart(
+  spec: Spec,
+  options: ChartConfig,
+  result: ResultSet,
+): Set<string>[] | undefined {
+  const stacked = spec.stack !== undefined && spec.stack !== false && spec.stack !== null;
+  const series = seriesField(spec);
+  if (!stacked || pairedBy(spec) === undefined || series === undefined) return undefined;
   const scale = options.scales?.color;
   const map: Record<string, unknown> = scale && "map" in scale && scale.map ? scale.map : {};
+  const keys = keysInOrder(result, series);
   return valueFields(spec).map(
     (field) =>
       new Set(
-        Object.entries(map)
-          .filter(([lookup]) => lookup.startsWith(`${field}, `))
-          .map(([, color]) => String(color).toLowerCase()),
+        keys.flatMap((key) => {
+          const color = map[`${field}, ${key}`];
+          return typeof color === "string" ? [color.toLowerCase()] : [];
+        }),
       ),
   );
 }
@@ -966,9 +1013,9 @@ function areaFaults(
             .filter(([at]) => Math.abs(at - x) < 0.5)
             .flatMap(([, top, bottom]) => [map(top), map(bottom)]),
         );
-    // Pairs stacked apart (`groupBy: "field"`): each value field's layers
-    // stand on a stack of their own, told by the pairs' colors.
-    const stacks = stacksApart(spec, options);
+    // Pairs stacked: each value field's layers stand on a stack of their
+    // own, told by the pairs' colors.
+    const stacks = stacksApart(spec, options, result);
     const tops = new Map<number, { value: number; color: string }[]>();
     for (const run of alone) {
       const [x, y] = run.points[0] ?? [0, 0];

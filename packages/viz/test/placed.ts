@@ -241,13 +241,14 @@ export function placedOf(mark: DataMark, options: ChartConfig, result: ResultSet
   const position = fieldOf(spec, horizontal ? "y" : "x");
   const fields = valueFields(spec).filter((field) => hasColumn(result, field));
   const series = seriesField(spec);
-  // `{ offset, groupBy }` stacks pairs: each value field's apart (`"field"`).
+  // `{ offset, groupBy }` is a stack's object form. Pairs that stack stack
+  // each value field apart: the suite's own rule, whatever the mark asks.
   const stackOptions =
     spec.stack !== null && typeof spec.stack === "object" ? (spec.stack as Spec) : undefined;
   const fill = spec.stack === "fill" || stackOptions?.offset === "fill";
   const stacked = spec.stack === true || fill || stackOptions !== undefined;
-  const apart = stackOptions?.groupBy === "field";
   const paired = pairedBy(spec);
+  const apart = stacked && paired !== undefined;
   const point = spec.type === "line" || spec.type === "point";
   const { order } = colorScaleOf(options);
   const kind = (field: string) => {

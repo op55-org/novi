@@ -1,5 +1,5 @@
 import { type ResultSet, valueAt } from "@novi/core";
-import { type ChartDrawing, type HercegTable, isEmptyKey } from "../src/index.ts";
+import { type ChartDrawing, type HercegTable, isAdditive, isEmptyKey } from "../src/index.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
 import { fieldOf, type Spec, specOf } from "./accounting.ts";
 import { handed } from "./handed.ts";
@@ -103,6 +103,7 @@ export function preparedFaults(drawing: ChartDrawing, result: ResultSet): string
     }
     if (own.table !== info.table) faults.push(`${id} declares one table and hands Herceg another`);
     faults.push(...markFaults(spec, own.table, info.filled, result));
+    faults.push(...reduceFaults(spec, own.table, result));
   }
   return faults;
 }
@@ -178,6 +179,43 @@ function markFaults(
     );
   }
   return faults;
+}
+
+/**
+ * Faults of how a mark that draws one place of several rows combines
+ * them (a radar's spoke of a series, a heatmap's cell; Herceg's `reduce`,
+ * the last by default): a measure that adds up is shown as its rows' sum,
+ * and of any other only the last is drawn, the rest left out and counted
+ * (`account`).
+ */
+function reduceFaults(spec: Spec, table: HercegTable, result: ResultSet): string[] {
+  const type = String(spec.type);
+  const places =
+    type === "radar"
+      ? [fieldOf(spec, "category"), fieldOf(spec, "series")]
+      : type === "heatmap"
+        ? [fieldOf(spec, "x"), fieldOf(spec, "y")]
+        : undefined;
+  const value = fieldOf(spec, type === "heatmap" ? "color" : "value");
+  if (places === undefined || value === undefined) return [];
+  const fields = places.filter(
+    (field): field is string => field !== undefined && has(table, field),
+  );
+  const column = result.columns.find((one) => one.name === value);
+  if (column === undefined || !isAdditive(column)) return [];
+  const seen = new Set<string>();
+  let shared = 0;
+  for (let row = 0; row < table.length; row++) {
+    const key = JSON.stringify(fields.map((field) => tableKey(table, field, row)));
+    if (seen.has(key)) shared++;
+    seen.add(key);
+  }
+  const reduce = typeof spec.reduce === "string" ? spec.reduce : "last";
+  return shared > 0 && reduce !== "sum"
+    ? [
+        `${String(spec.id)} draws places of several rows of ${value} as their ${reduce}, not their sum`,
+      ]
+    : [];
 }
 
 /** Whether a field places a mark (a position), rather than sizing it. */
