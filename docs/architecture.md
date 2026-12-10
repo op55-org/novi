@@ -2271,7 +2271,12 @@ Every response carries one (`apps/server/src/http/security.ts`).
 - A table's headers sort the rows on screen when the result is complete.
   When it was cut short, a page may take header clicks itself
   (`headerSort`): the question page then changes the question's sort and
-  runs it again, since sorting the rows on screen would sort only some.
+  runs it again, since sorting the rows on screen would sort only some;
+  the arrows change when the answer, sorted, is shown, and while an answer
+  is out of date a header does nothing. A table's grid model sorts nothing
+  by itself (Herceg's `sortMode: "manual"`): a header click asks, and the
+  page or the table answers, so one model serves both through a change of
+  who decides, keeping its scroll. A pivot's headers sort its rows.
 - Development builds have galleries at `/dev/ui` (every component in every
   state) and `/dev/visualizations` (every visualization at card and page
   size, awkward results, every state, and timings of large results).

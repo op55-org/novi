@@ -11,8 +11,13 @@ import {
   pivotModelOptions,
   toHercegTable,
 } from "@novi/viz";
-import { rowView } from "herceg";
-import { createGridModel, type GridEvents, type GridModelOptions } from "herceg/grid";
+import { type RowView, rowView, type Schema, type SortKey } from "herceg";
+import {
+  createGridModel,
+  type GridEvents,
+  type GridModelOptions,
+  type GridSortRequest,
+} from "herceg/grid";
 import { createPivotGridModel } from "herceg/grid/pivot";
 import {
   type PointerEvent,
@@ -113,6 +118,16 @@ function useClickPlace() {
  * zone and locale) and kept: new settings change its columns, fields,
  * totals, and totals label in place, so its sort and scroll stay. Rows are
  * never rendered by React; the grid mounts only those in view.
+ *
+ * Headers sort through the page or through this view, never by
+ * themselves: the model is made with `sortMode: "manual"`, so a header
+ * click (or Enter or Space on a header) only asks (`onSortRequest`). With
+ * `headerSort.onSort` the page decides, and the arrows change only when
+ * its answer, sorted, is shown; without it this sorts the rows the grid
+ * holds (the view) and then shows the order on the headers. One mode for
+ * both keeps one model through a change of who decides (a question's
+ * answer going out of date and back), so scroll and sort stay, and rows
+ * never show unsorted first.
  */
 export function GridView({
   drawing,
@@ -128,12 +143,11 @@ export function GridView({
   const options = useMemo(() => gridModelOptions(drawing, table, view), [drawing, table, view]);
   const { timeZone, locale } = drawing;
   // Made once per view, zone, and locale; later options are applied below.
-  // The page's sort is applied before the first draw, so rows never show
-  // unsorted first.
+  // The page's order is shown before the first draw: the rows arrived in it.
   const model = useMemo(() => {
-    const made = createGridModel(options);
+    const made = createGridModel({ ...options, sortMode: "manual" });
     madeWith.set(made, options);
-    if (headerSort !== undefined) applyHeaderSort(made, headerSort);
+    if (headerSort !== undefined) showPageSort(made, view, headerSort);
     return made;
   }, [view, timeZone, locale]);
 
@@ -144,7 +158,21 @@ export function GridView({
     applyOptions(model, before, options);
   }, [model, options]);
 
-  useHeaderSort(model, headerSort);
+  useLayoutEffect(() => {
+    if (headerSort !== undefined) showPageSort(model, view, headerSort);
+  }, [model, view, headerSort]);
+
+  const onSortRequest = (request: GridSortRequest) => {
+    // Asked of a grid that has changed since: not about what it shows now.
+    if (request.revision !== model.revision) return;
+    const onSort = headerSort?.onSort;
+    if (onSort !== undefined) {
+      onSort(request.sort.map(toColumnSort));
+      return;
+    }
+    sortRows(view, request.sort);
+    model.setSort(request.sort);
+  };
 
   const { box, onPointerDownCapture, place } = useClickPlace();
   const nameUntotalled = useUntotalledNames(box, model, drawing.untotalled);
@@ -170,6 +198,7 @@ export function GridView({
         ariaDescription={description}
         theme={THEME}
         style={{ width: "100%", height: "100%" }}
+        onSortRequest={onSortRequest}
         onCellClick={onClick ? handleCellClick : undefined}
         onRender={() => {
           nameUntotalled();
@@ -206,65 +235,39 @@ function applyOptions(
   if (before?.totals && before.totals !== options.totals) before.totals.dispose();
 }
 
-type SortableModel = Pick<
-  ReturnType<typeof createGridModel>,
-  "sort" | "setSort" | "cycleSort" | "columnLayout" | "columnIndex"
->;
-
-const toKey = (sort: ColumnSort) => ({
+const toKey = (sort: ColumnSort): SortKey => ({
   field: sort.column,
-  order: sort.direction === "asc" ? ("ascending" as const) : ("descending" as const),
+  order: sort.direction === "asc" ? "ascending" : "descending",
 });
 
-/**
- * Shows the page's order on the headers, and with `onSort` hands header
- * clicks to the page. Herceg's grid sorts the rows on a header click
- * itself and has no way to ask the application first, so the model's
- * `cycleSort` (what a header click calls) is replaced while the page
- * decides, and put back after.
- */
-function useHeaderSort(model: SortableModel, headerSort: HeaderSort | undefined): void {
-  useLayoutEffect(() => {
-    if (headerSort !== undefined) applyHeaderSort(model, headerSort);
-  }, [model, headerSort]);
+const toColumnSort = (key: SortKey): ColumnSort => ({
+  column: key.field,
+  direction: key.order === "descending" ? "desc" : "asc",
+});
 
-  useLayoutEffect(() => {
-    const onSort = headerSort?.onSort;
-    if (onSort === undefined) return;
-    const target = model as { cycleSort?: SortableModel["cycleSort"] };
-    target.cycleSort = (column, options) => {
-      const field = model.columnLayout[model.columnIndex(column)]?.field;
-      if (field == null) return;
-      const current = headerSort?.sorted ?? [];
-      const own = current.find((sort) => sort.column === field);
-      // Ascending, then descending, then not sorted by it, as Herceg's own headers go.
-      const next: ColumnSort | null =
-        own === undefined
-          ? { column: field, direction: "asc" }
-          : own.direction === "asc"
-            ? { column: field, direction: "desc" }
-            : null;
-      const others = options?.additive ? current.filter((sort) => sort.column !== field) : [];
-      onSort(next ? [...others, next] : others);
-    };
-    return () => {
-      delete target.cycleSort;
-    };
-  }, [model, headerSort]);
+/** Sorts the rows the view holds by `keys`, keeping its filter; none puts them back as they arrived. */
+function sortRows(view: RowView<Schema>, keys: readonly SortKey[]): void {
+  const sorted = view.query.sort ?? [];
+  if (keys.length === 0 && sorted.length === 0) return;
+  view.setQuery({ ...view.query, sort: keys.length > 0 ? keys : undefined });
 }
 
-/** Sorts the model as the page says, on the columns it has; nothing when it is already so. */
-function applyHeaderSort(model: SortableModel, headerSort: HeaderSort): void {
-  const fields = new Set(model.columnLayout.map((column) => column.field));
+/** The page's order each model last showed, so a page saying it again leaves a person's own sort. */
+const pageSorts = new WeakMap<object, string>();
+
+/**
+ * Shows the page's order (`headerSort.sorted`, on the model's columns) on
+ * the headers, with the rows as they arrived, which is in that order;
+ * nothing when the page says what it said before.
+ */
+function showPageSort(model: TableModel, view: RowView<Schema>, headerSort: HeaderSort): void {
+  const fields = new Set(model.columns.map((column) => column.field));
   const keys = headerSort.sorted.filter((sort) => fields.has(sort.column)).map(toKey);
-  const same =
-    keys.length === model.sort.length &&
-    keys.every(
-      (key, index) =>
-        model.sort[index]?.field === key.field &&
-        (model.sort[index]?.order ?? "ascending") === key.order,
-    );
-  if (!same) model.setSort(keys);
+  const said = JSON.stringify(keys);
+  if (pageSorts.get(model) === said) return;
+  pageSorts.set(model, said);
+  sortRows(view, []);
+  model.setSort(keys);
 }
 
 /** The options a grid model was made with or last given. */
