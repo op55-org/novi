@@ -376,6 +376,17 @@ export interface Dialect extends RenderTarget {
    */
   orderByOutputs?: "alias" | "expression" | undefined;
   /**
+   * Where `ORDER BY` reads a sort key that is not a column of the select
+   * (a column of the input, a time sorted by its instant): in the same
+   * select, or (`subquery`) as an extra column of a select of its own,
+   * which the statement sorts by and leaves out. `subquery` is for an
+   * engine that finds an output's name ambiguous beside a column of the
+   * input with that name which it sorts by but does not output
+   * (DataFusion: `SELECT CAST(t2.c0 AS VARCHAR) AS c0 … ORDER BY t2.c0`).
+   * `select` where absent.
+   */
+  orderByInputs?: "select" | "subquery" | undefined;
+  /**
    * A table's column offered as text whose stored type does not behave as
    * text in every operation (an enum sorts by its declaration, an address
    * by its bits, and the engine's text functions may refuse either), read

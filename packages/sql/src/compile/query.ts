@@ -726,6 +726,8 @@ export class QueryCompiler {
       const shown = final ? dialect.output(value) : value.sql;
       return sql`${shown} AS ${raw(outputAliases[index] as string)}`;
     });
+    /** The alias of each column of `select`, in its order. */
+    const selected = [...outputAliases];
 
     // The order: the stage's own when it groups or sorts, else the one its input keeps.
     // Each key, with the output it is when it sorts as that output does, or
@@ -770,21 +772,24 @@ export class QueryCompiler {
         } else if (!stage.grouped || key.derived) {
           const alias = `s${index}`;
           select.push(sql`${key.value} AS ${raw(alias)}`);
+          selected.push(alias);
           order.push({ alias, direction: key.direction });
         }
       });
     }
 
-    const clauses: Sql[] = [sql`SELECT ${join(select, ", ")}`, sql`FROM ${from}`];
+    // What the select reads, filters, and groups by.
+    const body: Sql[] = [sql`FROM ${from}`];
     const filters = remaining
       .filter((filter) => !layered || filter.level === deepest)
       .map((filter) => compiler.compile(filter.expr, "condition").sql);
-    if (filters.length > 0) clauses.push(sql`WHERE ${join(filters, " AND ")}`);
+    if (filters.length > 0) body.push(sql`WHERE ${join(filters, " AND ")}`);
     if (stage.breakouts.length > 0) {
-      clauses.push(
+      body.push(
         sql`GROUP BY ${raw(stage.breakouts.map((_, index) => String(index + 1)).join(", "))}`,
       );
     }
+    let clauses: Sql[] = [sql`SELECT ${join(select, ", ")}`, ...body];
 
     const limit =
       final && maxRows !== undefined ? Math.min(stage.limit ?? maxRows, maxRows) : stage.limit;
@@ -812,8 +817,32 @@ export class QueryCompiler {
           }
         });
       }
-      const sorted = complete.map((key) => dialect.orderKey(key.value, key.direction));
-      if (sorted.length > 0) clauses.push(sql`ORDER BY ${join(sorted, ", ")}`);
+      if (
+        dialect.orderByInputs === "subquery" &&
+        complete.some((key) => key.output === undefined)
+      ) {
+        // Sort keys that are not outputs become columns of a select of their
+        // own, which this one reads and sorts by (`Dialect.orderByInputs`).
+        const alias = this.statement.alias();
+        const inner = [...select];
+        const sorted = complete.map((key, index) => {
+          let name = key.output === undefined ? undefined : outputAliases[key.output];
+          if (name === undefined) {
+            name = `o${index}`;
+            inner.push(sql`${key.value} AS ${raw(name)}`);
+          }
+          return dialect.orderKey(sql`${raw(alias)}.${raw(name)}`, key.direction);
+        });
+        const columns = selected.map((name) => sql`${raw(alias)}.${raw(name)} AS ${raw(name)}`);
+        clauses = [
+          sql`SELECT ${join(columns, ", ")}`,
+          sql`FROM (${join([sql`SELECT ${join(inner, ", ")}`, ...body], "\n")}) AS ${raw(alias)}`,
+          sql`ORDER BY ${join(sorted, ", ")}`,
+        ];
+      } else {
+        const sorted = complete.map((key) => dialect.orderKey(key.value, key.direction));
+        if (sorted.length > 0) clauses.push(sql`ORDER BY ${join(sorted, ", ")}`);
+      }
     }
     if (limit !== undefined) {
       if (!Number.isSafeInteger(limit) || limit < 0)
