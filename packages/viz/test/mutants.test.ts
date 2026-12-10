@@ -756,6 +756,12 @@ describe("drawings the reader once misread", () => {
     expect(faultsOf(own, "pie", found.result, { value: "total" })).toEqual([]);
   });
 
+  it("reads a notice its export wraps over two lines as said", async () => {
+    const result = fixtures.makeResult([summed("count")], [[25]]);
+    const settings = { min: 0, max: 100, bands: [{ to: 100, color: "ochre" }] };
+    expect(faultsOf(await registry.load("gauge"), "gauge", result, settings)).toEqual([]);
+  });
+
   it("reads bars along a number axis up the plot, as the axis runs", async () => {
     const settings = { x: "created_at_hour_of_day", series: "created_at_day_of_week" };
     const result = fixtures.ordersByWeekdayAndHour();

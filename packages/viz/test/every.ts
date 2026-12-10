@@ -716,9 +716,10 @@ export function examine(
   // What changes the reading is said in the export, in the notices' words.
   const notices = noticeTexts(drawn.notices);
   if (notices.length > 0 && drawsAsImage(drawn.drawing)) {
-    const exported = readText(drawingToSVG(drawn, result, staticContext()));
-    for (const text of noticeTexts(drawn.notices)) {
-      if (!exported.includes(text)) failures.push(`its export does not say "${text}"`);
+    // Its lines wrapped to the drawing's width: read word by word.
+    const exported = words(decoded(readText(drawingToSVG(drawn, result, staticContext()))));
+    for (const text of notices) {
+      if (!exported.includes(words(text))) failures.push(`its export does not say "${text}"`);
     }
   }
   // A picture says what its drawing says, every row left out among it.
@@ -781,16 +782,19 @@ function pictureFaults(
     if (!pictured.includes(text)) faults.push(`its picture does not say "${text}"`);
   for (const text of pictured)
     if (!said.includes(text)) faults.push(`its picture says "${text}", which its drawing does not`);
-  const words = (text: string) =>
-    text
-      .split(/\s+/)
-      .filter((word) => word !== "")
-      .join(" ");
   const written = words(decoded(readText(picture.svg)));
   for (const text of pictured) {
     if (!written.includes(words(text))) faults.push(`its picture does not write "${text}"`);
   }
   return faults;
+}
+
+/** A text's words, one space apart: as it reads however its lines are wrapped. */
+function words(text: string): string {
+  return text
+    .split(/\s+/)
+    .filter((word) => word !== "")
+    .join(" ");
 }
 
 /** How the suite draws a picture: the page's light mode, in English. */
