@@ -1701,15 +1701,23 @@ says how.
 | Member | Does |
 | --- | --- |
 | `id`, `name`, `icon`, `group`, `skeleton` | Shown in the picker: the icon as its shapes, the group a built-in one or its own; the skeleton while it loads. |
+| `example()` | A result it draws and settings a person set, loaded only when asked for: the developer gallery and the web app's tests draw every registered visualization on its own. |
 | `suitability(columns, stats)` | How well it fits a result (its columns' roles, row count, distinct counts), with a reason when it does not. |
-| `panel` | The settings panel as sections of controls: column pickers, choices, toggles, numbers, colors, formats, and settings repeated per series or per column. |
+| `panel` | The settings panel as sections of controls: column pickers, choices, toggles, numbers, colors, formats, and settings repeated per series or per column. Every panel shows its sections in one order, read from what each holds (`orderedSections`): names and colors, then the data mapping (closed while the automatic mapping stands), then the rest. |
+| `settingsVersion`, `upgrades` | The version of the shape its settings are stored in (1 where left out), and a step from each older version, with settings stored at it for the tests. |
 | `resolve(columns, stats, stored)` | Complete settings: what the person set, filled in from the result, with an issue for each stored setting it could not keep and why (`gone`, `dropped`, `unfit`, `invalid`, `unmet`). |
 | `build(input)` | What to draw, and how to read a click on it. A chart names each mark drawn of the result's rows, with its table, and each other mark (a goal, values written on marks, a total) as an annotation. |
 | `variations(columns, stats)` | Settings worth drawing a result with besides the panel's choices and toggles, for the suite every visualization is held to. |
 
 - **Settings are stored sparse.** A question stores only what someone
   changed, and its chart type stays "automatic" until someone picks one, so
-  a chart adapts when its query changes instead of breaking. "Automatic"
+  a chart adapts when its query changes instead of breaking. They are
+  stored with the version of their shape (`Visualization.version`, left
+  out for 1, so settings saved before there were versions read as 1):
+  older ones are brought up through the implementation's steps before
+  they are drawn or edited (`upgradeSettings`); newer ones are not drawn,
+  and the chart says a newer version of Novi made them and offers its
+  table, which draws without them. "Automatic"
   is a ranking over the registry: the fitting visualization that asks most
   strongly to draw the result ([The automatic choice](extending.md#the-definition)).
 - **`build` returns a drawing**: Herceg chart options, a grid, a pivot, a
@@ -1737,7 +1745,8 @@ says how.
   other setting drawn otherwise than set is said.
 - **What changes the reading is said wherever the drawing is read**: beside
   it, in its accessible description (a chart's own, which ends with
-  them), and in its exports, in the same words, from one list
+  them), and in its pictures and exports (as text a reader sees under
+  the drawing), in the same words, from one list
   (`Drawn.notices`, `noticesOf`): the rows cut short, rows not drawn, rows
   drawn otherwise (cut off, gathered as "Other"), then the
   settings not used as saved. A notice names a setting by its label in the
@@ -1909,9 +1918,37 @@ wrong, under every setting a person can set ([Tests](extending.md#tests)).
 | Distribution and relation | Scatter and bubble, histogram, box plot, heatmap |
 | Flow and other | Sankey, radar, candlestick, map of points |
 
-In Node, Herceg writes charts as SVG and PDF; that is what exports and
-scheduled reports will use. A drawing can be written as SVG
-(`drawingToSVG`); no screen offers a chart as a picture yet.
+**A chart as a picture.** "Download" on a question's answer, on a
+dashboard card, and on a card's expanded view offers the drawing on
+screen as SVG and PNG beside its rows, made in the browser from the same implementation, result, and
+settings, by the registry alone (`drawPicture`, `Visualization`'s
+`onPicture`):
+
+| Part | Is |
+| --- | --- |
+| Size | 960 by 540 CSS pixels, a 16:9 slide's size in points, so on a whole slide its text reads at the size it has on screen; taller where its words need room. PNG at twice that (1920 by 1080). |
+| Theme | The mode on screen, in literal colors on Novi's card surface. |
+| Title | The settings' title, else the question's or card's name; the settings' description under it. Wrapped to the width, three lines at most. |
+| Drawing | Drawn again at the room left, with no title of its own: a chart's Herceg static SVG (its legend among it), a tile written by Novi, or a self-drawn visualization's `toSVG`. |
+| Notices | Every notice the drawing says of itself (`Drawn.notices`), under it in its words, wrapped, in the quieter ink, which holds 4.5:1 on the surface in both modes. Herceg's own caption of what it left out (`omissionCaption`) is not drawn: Novi's notices say more. |
+| File | `<name>.svg` or `<name>.png`, the question's name without what file systems refuse. |
+
+The document says how it looks in presentation attributes alone: no
+style elements or attributes, no scripts, nothing that loads from
+elsewhere; text from a database or a person is escaped, and a picture
+that would run or load something is refused. The PNG is the SVG drawn
+as an image from a `blob:` address on a canvas, which the content
+security policy's `img-src` allows for this alone
+([Content security policy](#content-security-policy)); it is drawn in the fonts of the
+system it is made on, since an image cannot use the page's.
+
+Tables and pivot tables offer no picture: a picture holds the rows that
+fit in it, which for most results is a part of the answer that looks
+like the whole; their rows are downloaded as files instead. A
+self-drawn visualization without `toSVG` offers none either.
+
+In Node, Herceg writes charts as SVG and PDF; `drawPicture` runs there
+too, for scheduled reports.
 
 ## Dashboards
 
@@ -2550,7 +2587,8 @@ Every response carries one (`apps/server/src/http/security.ts`).
 | `script-src 'self'`, `script-src-attr 'none'` | Scripts from the site; no inline scripts, event attributes, or `eval` | The theme script that runs before the first paint is a file. |
 | `style-src 'self' 'nonce-…'` | Stylesheets from the site, and `<style>` elements carrying the page's nonce | Libraries add `<style>` elements as the app runs (below). |
 | `style-src-attr 'none'` | No `style` attribute | The app and Herceg size and place elements through the CSSOM (`element.style`), which no policy governs; nothing writes a `style` attribute as markup. |
-| `font-src`, `img-src`, `worker-src`, `connect-src`, `base-uri`, `form-action` | The site | Fonts and icons are files of the build; nothing loads a `data:` or `blob:` URL, and the app starts no worker. |
+| `img-src 'self' blob:` | Images from the site, and `blob:` addresses the page's own scripts made | A chart is saved as PNG by drawing its SVG picture, as an image from such an address, on a canvas ([A chart as a picture](#visualizations)). Nothing loads a `data:` URL. |
+| `font-src`, `worker-src`, `connect-src`, `base-uri`, `form-action` | The site | Fonts and icons are files of the build; nothing loads a `data:` or `blob:` URL, and the app starts no worker. |
 | `frame-ancestors 'none'`, `object-src 'none'` | Nothing | No framing or plugins. |
 
 - **The nonce.** The server makes 128 random bits for each response of
@@ -2813,7 +2851,8 @@ Every response carries one (`apps/server/src/http/security.ts`).
   of the content security policy, and with `--strict` on console errors and
   warnings too. With `--script` it
   walks through a flow against a running server: steps that click, fill
-  in, fail or hold requests, and shoot each state on the way.
+  in, fail or hold requests, save and check a file the page downloads, and
+  shoot each state on the way.
   `apps/web/scripts/walkthroughs/` holds the walkthroughs, with a script
   that prepares the server where one is needed, and a program one needs
   running beside it (the sign-in walkthrough's provider), started first

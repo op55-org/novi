@@ -17,6 +17,9 @@ import { ElementView } from "./ElementView.tsx";
 import { GridView, PivotView } from "./GridView.tsx";
 import { TileView } from "./TileView.tsx";
 
+export { drawsAsPicture } from "@novi/viz";
+export { savePicture } from "./picture.ts";
+
 /**
  * The module that draws, loaded when a result is first drawn: Herceg, its
  * React chart and grids, and Novi's views over them. Nothing here is in the

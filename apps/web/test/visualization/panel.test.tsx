@@ -1,0 +1,155 @@
+import type { ResultSet } from "@novi/core";
+import { orderedSections, type StoredSettings, sectionPurpose } from "@novi/viz";
+import * as fixtures from "@novi/viz/fixtures";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useState } from "react";
+import { describe, expect, it } from "vitest";
+import { VisualizationSettings } from "../../src/features/visualization/index.ts";
+import { registry, renderWithRegistry, useBoxes } from "./harness.tsx";
+
+/**
+ * The settings panel puts what people change most first, the same way for
+ * every visualization: names and colors, then the data mapping (closed
+ * while the automatic one stands), then the rest; a section never repeats
+ * its one field's word, and controls that cannot act are not shown.
+ */
+
+function Panel({
+  result,
+  type,
+  start,
+}: {
+  result: ResultSet;
+  type: string;
+  start: StoredSettings;
+}) {
+  const [settings, setSettings] = useState(start);
+  return (
+    <div data-testid="panel">
+      <VisualizationSettings
+        result={result}
+        type={type}
+        settings={settings}
+        onChange={(next) => setSettings(next)}
+      />
+    </div>
+  );
+}
+
+/** The panel's sections as shown: each heading, whether it is open, and its fields' labels. */
+function shownSections() {
+  const panel = screen.getByTestId("panel");
+  return [...panel.querySelectorAll<HTMLElement>(".viz-panel__section")].map((section) => {
+    const toggle = section.querySelector<HTMLElement>(".viz-panel__toggle");
+    const labels = [...section.querySelectorAll<HTMLElement>(".viz-setting__label")].map(
+      (label) => label.textContent?.trim() ?? "",
+    );
+    return {
+      heading: toggle?.textContent?.trim() ?? null,
+      open: toggle?.getAttribute("aria-expanded") === "true",
+      labels,
+    };
+  });
+}
+
+/** The words of a name that say what it is: not "and", "of", "the", or the like. */
+function words(text: string): Set<string> {
+  const small = new Set(["and", "of", "the", "a", "an", "by", "for", "in", "on", "to", "each"]);
+  return new Set(
+    text
+      .toLowerCase()
+      .split(/[^\p{L}\p{N}]+/u)
+      .filter((word) => word.length > 0 && !small.has(word)),
+  );
+}
+
+describe("the order and words of every visualization's panel", () => {
+  useBoxes();
+  const definitions = registry.list().map((definition) => [definition.id, definition] as const);
+
+  it.each(definitions)("%s", async (type, definition) => {
+    const example = await definition.example?.();
+    if (example === undefined) throw new Error("It brings no example.");
+    const settings = example.settings ?? {};
+    renderWithRegistry(<Panel result={example.result} type={type} start={settings} />);
+    await waitFor(() =>
+      expect(screen.getByTestId("panel").querySelector("[aria-busy]")).toBeNull(),
+    );
+    // Series are read from a drawing, once it is made.
+    await new Promise((done) => setTimeout(done, 50));
+    const implementation = await registry.load(type);
+    const declared = orderedSections(implementation.panel);
+    const shown = shownSections();
+    const faults: string[] = [];
+
+    // The headings shown come in the declared order: names and colors, the mapping, the rest.
+    const headings = shown.flatMap((section) => (section.heading ? [section.heading] : []));
+    const order = declared
+      .map((section) => section.title)
+      .filter((title) => headings.includes(title));
+    if (headings.join(" | ") !== order.join(" | ")) {
+      faults.push(`sections shown as ${headings.join(" | ")}, declared ${order.join(" | ")}`);
+    }
+    if (headings.includes("Colors and names") && headings[0] !== "Colors and names") {
+      faults.push("names and colors are not first");
+    }
+
+    for (const section of shown) {
+      if (section.heading === null) continue;
+      const declaredSection = declared.find((each) => each.title === section.heading);
+      // The mapping is closed while the automatic one stands; open where someone set it.
+      if (declaredSection !== undefined && sectionPurpose(declaredSection) === "mapping") {
+        const set = declaredSection.controls.some((control) => settings[control.key] !== undefined);
+        if (section.open !== set) {
+          faults.push(`${section.heading} is ${section.open ? "open" : "closed"}`);
+        }
+      }
+      // A section never repeats its one field's word.
+      if (section.labels.length === 1) {
+        const heading = words(section.heading);
+        const repeated = [...words(section.labels[0] ?? "")].filter((word) => heading.has(word));
+        if (repeated.length > 0) faults.push(`${section.heading} over ${section.labels[0]}`);
+      }
+    }
+    expect(faults).toEqual([]);
+  });
+});
+
+describe("the panel's fields", () => {
+  useBoxes();
+
+  it("shows a goal's label once there is a goal", async () => {
+    renderWithRegistry(<Panel result={fixtures.ordersByStatus()} type="bar" start={{}} />);
+    const goal = await screen.findByLabelText("Goal line");
+    expect(screen.queryByLabelText("Goal label")).toBeNull();
+    await userEvent.setup().type(goal, "1000");
+    expect(await screen.findByLabelText("Goal label")).toBeTruthy();
+  });
+
+  it("offers no order or way out for the only measure, and both for two", async () => {
+    renderWithRegistry(
+      <Panel result={fixtures.revenueByMonth()} type="line" start={{ y: ["sum_total"] }} />,
+    );
+    const user = userEvent.setup();
+    const data = await screen.findByRole("button", { name: /^Data/ });
+    // Someone chose the measure: the mapping is open.
+    expect(data.getAttribute("aria-expanded")).toBe("true");
+    const y = await screen.findByRole("group", { name: /^Y axis/ });
+    expect(within(y).queryByRole("button", { name: /^Move / })).toBeNull();
+    expect(within(y).queryByRole("button", { name: /^Take / })).toBeNull();
+    await user.click(within(y).getByRole("button", { name: /^Add a column to Y axis/ }));
+    await user.click(await screen.findByRole("option", { name: "Count" }));
+    expect(within(y).getAllByRole("button", { name: /^Move / })).toHaveLength(4);
+    expect(within(y).getAllByRole("button", { name: /^Take / })).toHaveLength(2);
+  });
+
+  it("opens the data mapping where the chart needs a choice", async () => {
+    // Saved with a column the results no longer have.
+    renderWithRegistry(
+      <Panel result={fixtures.revenueByMonth()} type="line" start={{ x: "created_at_week" }} />,
+    );
+    const data = await screen.findByRole("button", { name: /^Data/ });
+    expect(data.getAttribute("aria-expanded")).toBe("true");
+  });
+});

@@ -4,6 +4,7 @@ import {
   type VisualizationDefinition,
   type VisualizationImplementation,
 } from "../../contracts.ts";
+import { shopExample } from "../../examples.ts";
 import { lineFit } from "../../suitability.ts";
 
 /** Line. Its icon is Lucide's "chart-line" (ISC License; see ../ICONS-LICENSE.txt). */
@@ -20,4 +21,5 @@ export const line: VisualizationDefinition = {
     preferring(lineFit(columns, stats), ["periods", "many-numbers"], columns, stats),
   load: async () =>
     (await import("./implementation.ts")).implementation as VisualizationImplementation,
+  example: shopExample((shop) => shop.revenueByMonthAndCategory(), "Revenue by month and category"),
 };

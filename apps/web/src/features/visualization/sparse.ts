@@ -59,3 +59,15 @@ export function removeAt(settings: StoredSettings, path: SettingPath): StoredSet
   else copy[key] = next as JsonObject;
   return copy;
 }
+
+/**
+ * A visualization as a question or a card stores it: its type, its sparse
+ * settings, and the version they are stored at, left out for 1.
+ */
+export function storedVisualization(
+  type: string,
+  settings: StoredSettings,
+  version: number | undefined,
+): { type: string; settings: StoredSettings; version?: number } {
+  return version === undefined || version === 1 ? { type, settings } : { type, settings, version };
+}
