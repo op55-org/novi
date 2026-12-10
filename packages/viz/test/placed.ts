@@ -795,3 +795,42 @@ export function withHiddenAxesRead(
     },
   };
 }
+
+/**
+ * The roles of a waterfall's steps, along the result's rows in their
+ * order, by the suite's own reading: of a column of the result where the
+ * mark reads one, else as Novi's settings stored say (the first step a
+ * starting balance with `opening`, the last the total with `closing:
+ * "last"`, every other step relative), with a total the mark adds at the
+ * end unless `closing` is "last" or "none". A row with no time or number
+ * for its step has no step, and no role.
+ */
+export function waterfallRoles(
+  spec: Spec,
+  result: ResultSet,
+  stored: StoredSettings,
+): { roles: (string | undefined)[]; added: boolean } {
+  const x = fieldOf(spec, "x");
+  const measure = fieldOf(spec, "measure");
+  const closing = typeof stored.closing === "string" ? stored.closing : "added";
+  const column = x === undefined ? undefined : columnNamed(result.columns, x);
+  const named = column === undefined || fieldKind(column) === "category";
+  const steps: number[] = [];
+  for (let row = 0; row < result.rowCount; row++) {
+    if (named || (x !== undefined && rowValue(result, x, row) !== null)) steps.push(row);
+  }
+  const first = steps[0];
+  const last = steps.at(-1);
+  const roles: (string | undefined)[] = Array.from({ length: result.rowCount }, () => undefined);
+  for (const row of steps) {
+    if (measure !== undefined && hasColumn(result, measure)) {
+      const value = rowValue(result, measure, row);
+      roles[row] = value === null ? undefined : String(value);
+    } else if (measure === undefined) roles[row] = "relative";
+    else if (closing === "last" && row === last) roles[row] = "total";
+    else if (stored.opening === true && row === first) roles[row] = "absolute";
+    else roles[row] = "relative";
+  }
+  const added = measure !== undefined && !hasColumn(result, measure) && closing === "added";
+  return { roles, added };
+}

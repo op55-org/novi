@@ -52,6 +52,7 @@ import {
   slotsOf,
   stacks,
   valueFields,
+  waterfallRoles,
   withHiddenAxesRead,
 } from "./placed.ts";
 import { preparedFaults } from "./prepared.ts";
@@ -92,6 +93,7 @@ import {
  * | Gauges | The arc's share of the dial, as the value between the dial's ends |
  * | Heatmaps of up to 4,096 cells | Each cell in the bands its axes name for its row's places, a band in size, in the color its value takes on the legend's scale, whose ends are the values' lowest and highest |
  * | Candles, price bars | Each candle in time order: its reach the low and the high, its level edges (a body's top and bottom, a bar's ticks) the open and the close |
+ * | Waterfalls | Each step's body, left to right, from the total before it to the total after it, by the suite's own running total along the result's rows |
  * | Tiles | The number, the period compared, and a trend's line as a line |
  * | Tables, pivots | Each cell's text, as the result's value written |
  */
@@ -110,6 +112,7 @@ export const MARKS_READ: ReadonlySet<string> = new Set([
   "sunburst",
   "gauge",
   "candlestick",
+  "waterfall",
 ]);
 
 /** The size drawings are read at. */
@@ -423,6 +426,8 @@ function chartFaults(
   if (heatmaps.length > 0) faults.push(...cellFaults(read, heatmaps, result, naming));
   const candles = of("candlestick");
   if (candles.length > 0) faults.push(...candleFaults(read, candles, result));
+  const waterfalls = of("waterfall");
+  if (waterfalls.length > 0) faults.push(...waterfallFaults(read, waterfalls, result, stored));
   return faults;
 }
 
@@ -1274,6 +1279,75 @@ function edgesOf(points: readonly [number, number][]): [number, number, number][
  * level edges are a filled body's top and bottom, a hollow body's level
  * sides, or a bar's ticks, left at the open and right at the close.
  */
+/**
+ * Each step of a waterfall, left to right, against the suite's own running
+ * total (Herceg's guide, "Marks", Waterfalls) along the result's rows in
+ * their order, each of the role the suite reads for it (`waterfallRoles`):
+ * a relative step's body from the total before it to the total after it,
+ * an absolute one's from zero to its amount, a total's from zero to the
+ * total so far. A step with no amount is not drawn, and its total is
+ * carried past it; a step that changes nothing is a pixel thick.
+ */
+function waterfallFaults(
+  read: DrawingRead,
+  marks: readonly DataMark[],
+  result: ResultSet,
+  stored: StoredSettings,
+): string[] {
+  const map = axisMap(read, "left");
+  const plot = read.plots[0];
+  if (map === undefined || plot === undefined) return [];
+  const faults: string[] = [];
+  for (const { spec } of marks) {
+    const x = fieldOf(spec, "x");
+    const y = fieldOf(spec, "y");
+    if (x === undefined || y === undefined) continue;
+    const { roles, added } = waterfallRoles(spec, result, stored);
+    const expected: { low: number; high: number }[] = [];
+    let total = 0;
+    for (let row = 0; row < result.rowCount; row++) {
+      const role = roles[row];
+      const amount = rowValue(result, y, row);
+      if (role === "total") {
+        expected.push({ low: Math.min(0, total), high: Math.max(0, total) });
+        continue;
+      }
+      if (typeof amount !== "number" || !Number.isFinite(amount) || role === undefined) continue;
+      const before = role === "absolute" ? 0 : total;
+      total = role === "absolute" ? amount : total + amount;
+      expected.push({ low: Math.min(before, total), high: Math.max(before, total) });
+    }
+    if (added) expected.push({ low: Math.min(0, total), high: Math.max(0, total) });
+    const bodies = read.boxes
+      .filter((box) => box.x0 >= plot.x0 - ROUNDING && box.x1 <= plot.x1 + ROUNDING)
+      .sort((a, b) => a.x0 - b.x0);
+    if (bodies.length !== expected.length) {
+      faults.push(`${bodies.length} steps are drawn for ${expected.length} steps of the rows`);
+      continue;
+    }
+    const unit = Math.abs(map(ROUNDING) - map(0));
+    // A step that changes nothing is drawn a pixel thick.
+    const pixel = Math.abs(map(1) - map(0));
+    const tolerance = (value: number) => unit * 2 + Math.abs(value) * 0.005;
+    const astray = bodies.filter((box, index) => {
+      const own = expected[index];
+      if (own === undefined) return true;
+      const low = Math.min(map(box.y0), map(box.y1));
+      const high = Math.max(map(box.y0), map(box.y1));
+      return own.high - own.low < pixel
+        ? Math.abs((low + high) / 2 - own.low) > pixel + tolerance(own.low)
+        : Math.abs(low - own.low) > tolerance(own.low) ||
+            Math.abs(high - own.high) > tolerance(own.high);
+    });
+    if (astray.length > 0) {
+      faults.push(
+        `${astray.length} of ${bodies.length} steps do not reach from the total before them to the total after them`,
+      );
+    }
+  }
+  return faults;
+}
+
 function candleFaults(read: DrawingRead, marks: readonly DataMark[], result: ResultSet): string[] {
   const map = axisMap(read, "left");
   if (map === undefined) return [];

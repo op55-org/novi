@@ -285,6 +285,24 @@ export function shownRows(spec: Spec, table: HercegTable, options: ChartConfig):
       }
       break;
     }
+    case "waterfall": {
+      // A step needs its place, a role of the three, and (but for a total,
+      // which draws the total so far) a finite amount. Steps run along x
+      // unless they stand on y (a category y, or `orient: "y"`).
+      const y = fieldOf(spec, "y");
+      const alongY = spec.orient === "y" || (y !== undefined && table.kind(y) === "category");
+      const position = fieldOf(spec, alongY ? "y" : "x");
+      const amountField = fieldOf(spec, alongY ? "x" : "y");
+      const measure = fieldOf(spec, "measure");
+      const role = (row: number) =>
+        measure === undefined ? "relative" : String(table.value(measure, row) ?? "");
+      if (position !== undefined) each((row) => placed(table, position, row));
+      if (measure !== undefined) each((row) => placed(table, measure, row));
+      if (amountField !== undefined) {
+        each((row) => role(row) === "total" || placed(table, amountField, row));
+      }
+      break;
+    }
     case "gauge":
       // A dial shows its one value, or that it has none.
       return shown.map((_, row) => row === 0);

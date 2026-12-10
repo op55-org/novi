@@ -1,5 +1,17 @@
 import type { ResultSet } from "@novi/core";
-import { bar, heatmap, line, point, radar, renderToSVG, rule, table } from "herceg";
+import {
+  bar,
+  type ColumnInput,
+  encodedCategory,
+  heatmap,
+  line,
+  point,
+  radar,
+  renderToSVG,
+  rule,
+  table,
+  waterfall,
+} from "herceg";
 import type { FieldRule } from "herceg/fields";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../src/fixtures.ts";
@@ -944,6 +956,70 @@ describe("the new kinds of drawing made to be wrong", () => {
       return { ...drawing, apart: [] };
     });
     expect(faultsOf(mutant, "pivot", result, settings).length).toBeGreaterThan(0);
+  });
+});
+
+describe("a waterfall made to be wrong", () => {
+  it("one that walks its steps in another order than the result's fails: its totals are no row's", async () => {
+    const { profitBridge } = await import("../src/visualizations/waterfall/example.ts");
+    const result = profitBridge();
+    const settings = { labels: "total" };
+    expect(faultsOf(await registry.load("waterfall"), "waterfall", result, settings)).toEqual([]);
+    const mutant = await changed("waterfall", (input, build) => {
+      const drawing = chart(build(input));
+      const x = drawing.options.x;
+      if (x === undefined || !("domain" in x) || !Array.isArray(x.domain)) {
+        throw new Error("no steps in order");
+      }
+      const steps = x.domain.map(String);
+      // The last step first, the added total kept last.
+      const reordered = [steps.at(-2) ?? "", ...steps.slice(0, -2), steps.at(-1) ?? ""];
+      return { ...drawing, options: { ...drawing.options, x: { ...x, domain: reordered } } };
+    });
+    expect(faultsOf(mutant, "waterfall", result, settings)).toContainEqual(
+      expect.stringMatching(/^it writes .* on its marks, which is no value of its rows$/),
+    );
+  });
+});
+
+describe("a waterfall whose steps start at zero", () => {
+  it("fails: its steps do not reach from the total before them", async () => {
+    const { profitBridge } = await import("../src/visualizations/waterfall/example.ts");
+    const result = profitBridge();
+    const mutant = await changed("waterfall", (input, build) => {
+      const drawing = chart(build(input));
+      const spec = specOf(drawing.options.marks[0]);
+      const info = drawing.marks.waterfall;
+      if (spec === undefined || info === undefined) throw new Error("no waterfall mark");
+      const measure = String(spec.measure);
+      // Every step a reset: each drawn from zero to its own amount.
+      const columns: Record<string, ColumnInput> = {};
+      for (const name of [String(spec.x), String(spec.y)]) {
+        columns[name] =
+          info.table.kind(name) === "category"
+            ? encodedCategory(Int32Array.from(info.table.categories(name).codes), [
+                ...info.table.categories(name).dictionary,
+              ])
+            : Float64Array.from(info.table.numbers(name));
+      }
+      const { codes } = info.table.categories(measure);
+      columns[measure] = encodedCategory(
+        Int32Array.from(codes, () => 0),
+        ["absolute"],
+      );
+      const rows = table(columns);
+      const mark = waterfall(rows, {
+        ...(spec as unknown as Parameters<typeof waterfall>[1]),
+      });
+      return {
+        ...drawing,
+        options: { ...drawing.options, marks: [mark] },
+        marks: { waterfall: { ...info, table: rows } },
+      };
+    });
+    expect(faultsOf(mutant, "waterfall", result, { closing: "none" })).toContainEqual(
+      expect.stringMatching(/steps do not reach from the total before them/),
+    );
   });
 });
 

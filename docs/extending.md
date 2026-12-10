@@ -199,7 +199,11 @@ const panel: SettingsPanel = {
 | `bands` | A list of `{ to, color }`: a gauge's bands. |
 | `per-series`, `per-column` | Settings by series key or column name, each with its own controls. |
 
-Any control can say `visibleWhen` (shown while another setting has one of
+Whether a control shows is one rule, `shownWhen`: its `visibleWhen`, and
+for a column picker a choice to make over the result (it takes more than
+one column, may be left empty, or holds a column stored that is gone); a
+picker that can only ever hold the column it holds is not shown. Any
+control can say `visibleWhen` (shown while another setting has one of
 some values, `{ key, in }`, or has any value, `{ key, set: true }`: a
 goal's label once there is a goal), `advanced` (under "More options"),
 and `help`: a few words,
@@ -465,9 +469,8 @@ over each variation; one still left fails, naming it.
   what each mark hands Herceg and Herceg's documented rules);
 - leaves out nothing Herceg reports leaving out unless its issues count
   it (`test/omissions.ts`, from `renderToSVG(options, { report: true })`).
-  Marks Herceg reports as `unreported` (histograms, box plots, treemaps,
-  sunbursts, gauges) are listed in `test/omissions.test.ts` with what
-  holds them instead;
+  Marks Herceg reports as `unreported` (gauges) are listed in
+  `test/omissions.test.ts` with what holds them instead;
 - hands Herceg the result's values exactly (`test/prepared.ts`), read
   from what Herceg was given: `test/setup.ts` records each mark's table
   and channels as Herceg's mark functions receive them (`test/handed.ts`).
@@ -486,15 +489,18 @@ over each variation; one still left fails, naming it.
   its mark (a bar's length, a point's place in any of Herceg's symbols,
   an area's thickness, a slice's share, a heatmap cell's place, size, and
   color on its scale, a cell's text); nothing stands for no value; along
-  a number or time axis, bars of one place never cover each other and
-  only places closer than a bar's least width (2 pixels) share pixels;
+  a number or time axis, no bar covers another, crowded places are read
+  in the pixel columns Herceg draws them in (each series' lane from zero
+  to the nearest end of its rows there, then on to the farthest), and only
+  stacks of places closer than a stack's least width (2 pixels) share
+  pixels;
   no bar passes the plot's edge; a line follows its axis' order; every
   mark is declared; each issue is in the chart's description;
 - draws each row where it belongs (`test/placed.ts`): a bar in the band
   the axis names for its place, from its bottom to its top in a stack
   (pairs that stack, each measure apart); each series' marks in that
   series' color; each legend entry naming the series drawn in its
-  swatch's color; no two pairs Herceg would name alike;
+  swatch's color; every pair in its mark's color scale by its parts;
 - writes what its rows are (`test/texts.ts`): value labels, the names
   along a category axis and their order (the result's, rising, or
   falling, as set), legend entries, a pie's and a funnel's labels, a

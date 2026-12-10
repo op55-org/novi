@@ -4,6 +4,7 @@ import {
   type ChartDrawing,
   columnNamed,
   EMPTY,
+  type HercegTable,
   isAdditive,
   type StoredSettings,
 } from "../src/index.ts";
@@ -18,6 +19,7 @@ import {
   rowValue,
   seriesField,
   valueFields,
+  waterfallRoles,
 } from "./placed.ts";
 
 /**
@@ -38,8 +40,9 @@ export function writtenNumber(text: string): { value: number; half: number } | u
   const plain = text
     .trim()
     .replaceAll("−", "-")
-    .replace(/^-?[$€£¥]/, (sign) => sign.slice(0, -1));
-  const match = /^(-?)(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?\s?([KMBT%]?)$/.exec(plain);
+    .replace(/^[-+]?[$€£¥]/, (sign) => sign.slice(0, -1));
+  // A change is written with its sign ("+1,260"), as a waterfall writes a step.
+  const match = /^([-+]?)(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?\s?([KMBT%]?)$/.exec(plain);
   if (!match) return undefined;
   const scale = { "": 1, K: 1e3, M: 1e6, B: 1e9, T: 1e12, "%": 0.01 }[match[4] ?? ""] ?? 1;
   const decimals = match[3]?.length ?? 0;
@@ -48,6 +51,35 @@ export function writtenNumber(text: string): { value: number; half: number } | u
     value: (match[1] === "-" ? -1 : 1) * digits * scale,
     half: 0.5 * 10 ** -decimals * scale,
   };
+}
+
+/**
+ * The totals a waterfall carries, by Herceg's rule (its guide, "Marks",
+ * Waterfalls) along the steps in the result's order, of the roles the
+ * suite reads (`waterfallRoles`): from zero, a relative step adding its
+ * amount, an absolute one setting the total to it, a total leaving it;
+ * each step's total after it, and a total the mark adds the total so far.
+ */
+function balances(spec: Spec, result: ResultSet, stored: StoredSettings): number[] {
+  const y = fieldOf(spec, "y");
+  if (y === undefined || columnNamed(result.columns, y) === undefined) return [];
+  const { roles, added } = waterfallRoles(spec, result, stored);
+  const out: number[] = [];
+  let total = 0;
+  for (let row = 0; row < result.rowCount; row++) {
+    const amount = rowValue(result, y, row);
+    const role = roles[row];
+    if (role === "total") {
+      out.push(total);
+      continue;
+    }
+    if (typeof amount !== "number" || !Number.isFinite(amount) || role === undefined) continue;
+    if (role === "absolute") total = amount;
+    else if (role === "relative") total += amount;
+    out.push(total);
+  }
+  if (added) out.push(total);
+  return out;
 }
 
 /** Whether a number written stands for a value: within half its last digit, and a hair. */
@@ -276,6 +308,7 @@ export function markTextFaults(
     // The numbers it draws: along the value axis of marks along an axis, else its value channels.
     const fields = [
       ...(["bar", "line", "area", "point"].includes(type) ? valueFields(spec) : []),
+      ...(type === "waterfall" ? fieldsOf(spec, "y") : []),
       ...["value", "size", "open", "high", "low", "close", "weight", "color"].flatMap((key) =>
         fieldsOf(spec, key),
       ),
@@ -308,6 +341,7 @@ export function markTextFaults(
     if (type === "gauge") {
       for (const end of [spec.min, spec.max]) if (typeof end === "number") amounts.push(end);
     }
+    if (type === "waterfall") amounts.push(...balances(spec, result, stored));
   }
   const positive = amounts.filter((value) => value > 0);
   const whole = wholes.length > 0;

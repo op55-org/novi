@@ -1,4 +1,4 @@
-import type { Json } from "@novi/core";
+import type { Json, ResultSet } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../src/fixtures.ts";
 import {
@@ -33,14 +33,23 @@ function held(settings: unknown, key: string): string[] {
   return storedColumns((settings as Record<string, Json | undefined>)[key]);
 }
 
-/** Whether a picker shows for these resolved settings. */
-function shown(control: ColumnControl, settings: unknown): boolean {
-  if (control.visibleWhen === undefined) return true;
-  const value =
-    settings !== null && typeof settings === "object"
-      ? (settings as Record<string, unknown>)[control.visibleWhen.key]
-      : undefined;
-  return shownWhen(control.visibleWhen, value);
+/** Whether a picker shows for these resolved settings, as the panel shows it. */
+function shown(
+  implementation: VisualizationImplementation,
+  control: ColumnControl,
+  result: ResultSet,
+  stored: StoredSettings,
+  settings: unknown,
+): boolean {
+  return shownWhen(control, {
+    panel: implementation.panel,
+    columns: result.columns,
+    stored,
+    resolved: (key) =>
+      settings !== null && typeof settings === "object"
+        ? (settings as Record<string, unknown>)[key]
+        : undefined,
+  });
 }
 
 /** The settings a person makes by choosing `name` with a picker, from `stored` and what it holds now. */
@@ -88,7 +97,7 @@ describe("a picker offers only what its chart takes", () => {
             faults.push(`${fixture} ${JSON.stringify(start)}: ${pair}`);
           }
           for (const picker of columnPickers(implementation.panel)) {
-            if (!shown(picker, before.settings)) continue;
+            if (!shown(implementation, picker, result, start, before.settings)) continue;
             const now = held(before.settings, picker.key);
             for (const column of offeredColumns(
               implementation.panel,

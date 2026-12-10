@@ -224,14 +224,14 @@ function Sections({
   );
 }
 
-/**
- * Whether a control shows: always, while the setting it depends on has
- * one of some values, or while that setting has any value.
- */
+/** Whether a control shows, by the one rule every panel follows (`shownWhen`). */
 function visible(control: PanelControl, context: PanelContext): boolean {
-  if (!("visibleWhen" in control) || control.visibleWhen === undefined) return true;
-  const when = control.visibleWhen;
-  return shownWhen(when, resolvedAt(context.resolved, [when.key]));
+  return shownWhen(control, {
+    panel: context.panel,
+    columns: context.result.columns,
+    stored: context.stored,
+    resolved: (key) => resolvedAt(context.resolved, [key]),
+  });
 }
 
 /** Whether a control has anything to show for this result. */

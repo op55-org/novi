@@ -89,14 +89,6 @@ export const KNOWN: readonly KnownFault[] = [
     },
   },
   {
-    name: "a chart of one grouping offers no picker for it that cannot move",
-    reason:
-      "Pie, funnel, trend, combo, and candlestick fit only results of one grouping, so its picker only ever offers the column it holds: a control that cannot act, which the first-hour review (finding 14) asks not to show. Whether it goes, or these charts fit more groupings, is the charts'.",
-    visualizations: ["pie", "funnel", "trend", "combo", "candlestick"],
-    fault: /^“(dimension|path|x)” is moved by no setting$/,
-    example: { type: "pie", result: () => fixtures.ordersByStatus(), settings: {}, every: true },
-  },
-  {
     name: "a scatter's point stands for its row when clicked",
     reason:
       "A scatter declares only its groupings of names as what its points stand for, and every axis as a measure: over a result with no grouping of names (bins of totals, a month and a size) a click on a point names nothing, and where an axis holds a grouping (a latitude) it names no measure. What a point stands for is the charts'.",

@@ -17,14 +17,51 @@ export type PanelVisibility =
   | NonNullable<FormControl["visibleWhen"]>
   | { key: string; set: true; in?: undefined };
 
+/** What decides whether a control shows (`shownWhen`). */
+export interface ShownContext<C extends VizColumn = VizColumn> {
+  panel: SettingsPanel;
+  /** The result's columns. */
+  columns: readonly C[];
+  /** The settings as stored. */
+  stored: Readonly<Record<string, Json>>;
+  /** What a setting resolved to, by its key. */
+  resolved: (key: string) => unknown;
+}
+
 /**
- * Whether a control shown by `when` shows, given the value its key's
- * setting resolved to: always without `when`.
+ * Whether a control shows: while its `visibleWhen` holds for the value its
+ * key's setting resolved to, and, for a column picker, while it has a
+ * choice to make over this result: more than one column it takes (a
+ * column another picker holds counts, since choosing it moves that one),
+ * one it can also be left without, one it does not hold, or a column
+ * stored for it that it no longer holds. A picker that can only ever hold
+ * the column it holds cannot act, and does not show.
  */
-export function shownWhen(when: PanelVisibility | undefined, value: unknown): boolean {
-  if (when === undefined) return true;
-  if ("set" in when && when.set) return value !== undefined && value !== null && value !== "";
-  return (when.in ?? []).some((allowed) => allowed === value);
+export function shownWhen<C extends VizColumn>(
+  control: PanelControl,
+  context: ShownContext<C>,
+): boolean {
+  const when = "visibleWhen" in control ? control.visibleWhen : undefined;
+  if (when !== undefined) {
+    const value = context.resolved(when.key);
+    const holds =
+      "set" in when && when.set
+        ? value !== undefined && value !== null && value !== ""
+        : (when.in ?? []).some((allowed) => allowed === value);
+    if (!holds) return false;
+  }
+  if (control.kind !== "column") return true;
+  const taken = offeredColumns({ sections: [] }, control, context.columns, {});
+  const resolved = context.resolved(control.key);
+  const held = storedColumns(
+    typeof resolved === "string" || Array.isArray(resolved) ? (resolved as Json) : undefined,
+  );
+  return (
+    taken.length > 1 ||
+    (control.min === 0 && taken.length > 0) ||
+    taken.some((column) => !held.includes(column.name)) ||
+    storedColumns(context.stored[control.key]).some((name) => !held.includes(name))
+  );
 }
 
 /** A form's control as a panel takes it: shown by a `PanelVisibility`. */

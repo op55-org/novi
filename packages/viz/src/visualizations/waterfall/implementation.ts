@@ -1,0 +1,372 @@
+import { NoviError } from "@novi/core";
+import {
+  axis,
+  type ChartConfig,
+  type ColumnInput,
+  encodedCategory,
+  table,
+  waterfall,
+} from "herceg";
+import type { FieldRule } from "herceg/fields";
+import {
+  axisTitle,
+  baseOptions,
+  legendOption,
+  requireColumn,
+  valueAxisFormat,
+  withNames,
+  withSeriesTitles,
+} from "../../charts/common.ts";
+import { chosenColor } from "../../colors.ts";
+import { isAdditive, isDimension, isMeasure, type VizColumn } from "../../columns.ts";
+import type { ChartDrawing, StoredSettings, VisualizationImplementation } from "../../contracts.ts";
+import { labelOf } from "../../fields.ts";
+import { IssueList, unmet } from "../../issues.ts";
+import type { PanelControl } from "../../panel.ts";
+import {
+  type CommonSettings,
+  columnsSection,
+  columnTitle,
+  LEGEND_PLACES,
+  type LegendPlace,
+  legendControl,
+  readCommon,
+  SettingsReader,
+  titleSection,
+} from "../../settings.ts";
+import { NEEDS_ADDITIVE } from "../../suitability.ts";
+import { EMPTY, type HercegTable } from "../../table.ts";
+import { wordsOf } from "../../words.ts";
+import { ONE_ROW_A_STEP } from "./definition.ts";
+
+/** Where a waterfall's closing total comes from. */
+export type Closing = "added" | "last" | "none";
+
+/** What a waterfall writes at each step. */
+export type WaterfallLabels = "none" | "step" | "total" | "both";
+
+export interface WaterfallSettings extends CommonSettings {
+  /** The grouping whose values are the steps, in the result's order. */
+  x: string | null;
+  /** The number each step adds or takes away. */
+  y: string | null;
+  /** The first step is a starting balance: the total is set to it. */
+  opening: boolean;
+  /** A total after the last step, added by Novi; the last step as that total; or none. */
+  closing: Closing;
+  labels: WaterfallLabels;
+  connectors: boolean;
+  legend: LegendPlace;
+  /** Colors of steps that rise, that fall, and of totals; null for the theme's. */
+  increase: string | null;
+  decrease: string | null;
+  total: string | null;
+  xTitle: string;
+  yTitle: string;
+  showXAxis: boolean;
+  showYAxis: boolean;
+}
+
+/**
+ * The key of the closing total Novi adds: no value a database returns is
+ * it, so a step named "Total" stays a step. Its fields write it "Total".
+ */
+export const ADDED_TOTAL = "(total)";
+
+/** Herceg's roles of a step, as its `measure` field holds them. */
+const ROLES = ["relative", "absolute", "total"] as const;
+
+const isStep = (column: VizColumn) => isDimension(column);
+const isAmount = (column: VizColumn) => isMeasure(column) && isAdditive(column);
+
+const panelControls: { data: PanelControl[]; display: PanelControl[]; colors: PanelControl[] } = {
+  data: [
+    {
+      kind: "column",
+      key: "x",
+      label: "Steps",
+      accepts: { role: "dimension" },
+      min: 1,
+      max: 1,
+      owns: ["xTitle"],
+    },
+    {
+      kind: "column",
+      key: "y",
+      label: "Amount",
+      accepts: { role: "measure", families: ["number"], additive: true },
+      min: 1,
+      max: 1,
+      owns: ["yTitle"],
+      apartFrom: ["x"],
+    },
+  ],
+  display: [
+    { kind: "toggle", key: "opening", label: "First step is a starting balance" },
+    {
+      kind: "choice",
+      key: "closing",
+      label: "Total at the end",
+      options: [
+        { value: "added", label: "Added" },
+        { value: "last", label: "The last step" },
+        { value: "none", label: "None" },
+      ],
+    },
+    {
+      kind: "choice",
+      key: "labels",
+      label: "Values",
+      options: [
+        { value: "none", label: "None" },
+        { value: "step", label: "Each step" },
+        { value: "total", label: "Running total" },
+        { value: "both", label: "Both" },
+      ],
+    },
+    { kind: "toggle", key: "connectors", label: "Lines between steps" },
+    legendControl(),
+  ],
+  colors: [
+    { kind: "color", key: "increase", label: "Increase" },
+    { kind: "color", key: "decrease", label: "Decrease" },
+    { kind: "color", key: "total", label: "Total" },
+  ],
+};
+
+export const implementation: VisualizationImplementation<WaterfallSettings> = {
+  panel: {
+    sections: [
+      { title: "Data", controls: panelControls.data },
+      { title: "Display", controls: panelControls.display },
+      { title: "Colors", controls: panelControls.colors },
+      {
+        title: "Axes",
+        controls: [
+          { kind: "toggle", key: "showXAxis", label: "Show the x axis" },
+          { kind: "text", key: "xTitle", label: "X axis title" },
+          { kind: "toggle", key: "showYAxis", label: "Show the y axis" },
+          { kind: "text", key: "yTitle", label: "Y axis title" },
+        ],
+      },
+      titleSection(),
+      columnsSection(),
+    ],
+  },
+
+  resolve(columns, stats, stored) {
+    const reader = new SettingsReader(columns, stored, implementation.panel);
+    const common = readCommon(reader);
+    const x = reader.column(
+      "x",
+      isStep,
+      (free) => columns.find((one) => isStep(one) && free(one))?.name ?? null,
+    );
+    const y = reader.column(
+      "y",
+      isAmount,
+      (free) => columns.find((one) => isAmount(one) && free(one))?.name ?? null,
+    );
+    const steps = stats.rowCount;
+    return {
+      settings: {
+        ...common,
+        x,
+        y,
+        opening: reader.boolean("opening", false),
+        closing: reader.choice("closing", ["added", "last", "none"] as const, "added"),
+        labels: reader.choice(
+          "labels",
+          ["none", "step", "total", "both"] as const,
+          steps <= 12 ? "step" : "none",
+        ),
+        connectors: reader.boolean("connectors", true),
+        legend: reader.choice("legend", LEGEND_PLACES, "top"),
+        increase: reader.color("increase"),
+        decrease: reader.color("decrease"),
+        total: reader.color("total"),
+        xTitle: reader.text("xTitle", x === null ? "" : columnTitle(columns, common.columns, x)),
+        yTitle: reader.text("yTitle", y === null ? "" : columnTitle(columns, common.columns, y)),
+        showXAxis: reader.boolean("showXAxis", true),
+        showYAxis: reader.boolean("showYAxis", true),
+      },
+      issues: reader.issues,
+    };
+  },
+
+  variations(): StoredSettings[] {
+    // Colors of the suite's own for each kind of step.
+    return [{ increase: "#7a3fb2", decrease: "#2b8a3e", total: "#b4541a" }];
+  },
+
+  build(input): ChartDrawing {
+    const { result, settings, context, stats } = input;
+    const x = requireColumn(result.columns, settings.x, "a grouping for the steps");
+    const y = requireColumn(result.columns, settings.y, "a number for each step");
+    if (!isAdditive(y)) throw new NoviError("unsupported", NEEDS_ADDITIVE);
+    const say = wordsOf(context);
+    // Steps are bands in the result's order: a time or a number as its name.
+    // A row with no time or number has no step (as on an axis of them) and
+    // is counted; a row with no name is the empty group's step.
+    const issues = new IssueList(input);
+    const placedByName = input.table.kind(x.name) === "category";
+    const named = withNames(input, input.table, x);
+    const source = named.table;
+    const { codes, dictionary } = source.categories(x.name);
+    const amounts = source.numbers(y.name);
+    const rowCount = source.length;
+    const order: number[] = [];
+    const seen = new Set<number>();
+    for (let row = 0; row < rowCount; row++) {
+      const code = codes[row] ?? -1;
+      if (!placedByName && dictionary[code] === EMPTY) {
+        issues.add("missing", x.name, 1);
+        continue;
+      }
+      if (seen.has(code)) throw new NoviError("unsupported", ONE_ROW_A_STEP);
+      seen.add(code);
+      order.push(row);
+    }
+    // A step needs its amount; the last step as the closing total does not
+    // (Herceg draws the total so far there, whatever it holds).
+    const last = order.at(-1);
+    const first = order[0];
+    const kept = order.filter((row) => {
+      if (settings.closing === "last" && row === last) return true;
+      const reason = unmet(amounts[row] ?? Number.NaN, "value");
+      if (reason === undefined) return true;
+      issues.add(reason, y.name, 1);
+      return false;
+    });
+    const roleOf = (row: number): (typeof ROLES)[number] =>
+      settings.closing === "last" && row === last
+        ? "total"
+        : settings.opening && row === first
+          ? "absolute"
+          : "relative";
+    const added = settings.closing === "added" && kept.length > 0;
+    const steps = [...dictionary];
+    const addedCode = steps.length;
+    if (added) steps.push(ADDED_TOTAL);
+    const stepCodes = Int32Array.from([
+      ...kept.map((row) => codes[row] ?? -1),
+      ...(added ? [addedCode] : []),
+    ]);
+    const values = Float64Array.from([
+      ...kept.map((row) => amounts[row] ?? Number.NaN),
+      ...(added ? [Number.NaN] : []),
+    ]);
+    const roles = Int32Array.from([
+      ...kept.map((row) => ROLES.indexOf(roleOf(row))),
+      ...(added ? [ROLES.indexOf("total")] : []),
+    ]);
+    const columns: Record<string, ColumnInput> = {
+      [x.name]: encodedCategory(stepCodes, steps),
+      [y.name]: values,
+      [ROLE]: encodedCategory(roles, [...ROLES]),
+    };
+    const rows: HercegTable = table(columns, { origin: source });
+    const filled = added
+      ? Uint8Array.from({ length: rows.length }, (_, row) => (row === rows.length - 1 ? 1 : 0))
+      : undefined;
+    // Each step is written as the column writes its value; the added total "Total".
+    const fields: FieldRule[] = withSeriesTitles(named.fields, x.name, {
+      ...named.titles,
+      ...(added ? { [ADDED_TOTAL]: say("Total") } : {}),
+    });
+
+    // The value axis spans every balance the steps carry.
+    const balances = runningTotals(
+      kept.map((row) => ({ amount: amounts[row] ?? 0, role: roleOf(row) })),
+    );
+    const format = valueAxisFormat([y], settings.columns, stats, [
+      Math.min(0, ...balances),
+      Math.max(0, ...balances),
+    ]);
+    const colors = {
+      ...(settings.increase ? { rise: chosenColor(settings.increase, context.theme) } : {}),
+      ...(settings.decrease ? { fall: chosenColor(settings.decrease, context.theme) } : {}),
+      ...(settings.total ? { totalColor: chosenColor(settings.total, context.theme) } : {}),
+    };
+    const labels =
+      settings.labels === "none"
+        ? {}
+        : { labels: settings.labels === "step" ? true : { value: settings.labels } };
+    const options: ChartConfig = {
+      ...baseOptions(input, settings),
+      fields,
+      legend: legendOption(settings.legend, 3, context),
+      x: {
+        show: settings.showXAxis,
+        ...axisTitle(settings.xTitle, context),
+        // The steps stand in the result's order, the added total last.
+        domain: [
+          ...kept.map((row) => dictionary[codes[row] ?? -1] ?? ""),
+          ...(added ? [ADDED_TOTAL] : []),
+        ],
+      },
+      y: {
+        show: settings.showYAxis,
+        ...axisTitle(settings.yTitle, context),
+        ...(format ? { format } : {}),
+      },
+      // Every step is named, its name turned where the names would meet.
+      ...(settings.showXAxis
+        ? {
+            guides: [
+              axis({
+                scale: "x",
+                labels: { overlap: "show", rotation: { candidates: [0, -45, -90] } },
+              }),
+            ],
+          }
+        : {}),
+      marks: [
+        waterfall(rows, {
+          id: "waterfall",
+          x: x.name,
+          y: y.name,
+          measure: ROLE,
+          connectors: settings.connectors,
+          label: labelOf(fields, y),
+          ...labels,
+          ...colors,
+        }),
+      ],
+    };
+    return {
+      kind: "chart",
+      options,
+      series: [],
+      marks: {
+        waterfall: {
+          table: rows,
+          dimensions: [x.name],
+          measures: [y.name],
+          ...(filled ? { filled } : {}),
+          // The added total is no step of the result: a click on it names nothing.
+          ...(added
+            ? { click: (target) => (target.row === rows.length - 1 ? [] : undefined) }
+            : {}),
+        },
+      },
+      truncated: result.truncated,
+      issues: issues.issues,
+    };
+  },
+};
+
+/** The field of each step's role in the table Herceg is handed: no column of the result is named so. */
+const ROLE = "role";
+
+/** The balance after each step, as Herceg carries it: from zero, reset by an absolute step. */
+function runningTotals(
+  steps: readonly { amount: number; role: (typeof ROLES)[number] }[],
+): number[] {
+  let total = 0;
+  return steps.map(({ amount, role }) => {
+    if (role === "absolute") total = amount;
+    else if (role === "relative") total += amount;
+    return total;
+  });
+}

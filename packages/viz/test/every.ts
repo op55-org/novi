@@ -21,6 +21,7 @@ import {
   resultStats,
   type SettingsPanel,
   type StoredSettings,
+  shownWhen,
   staleSettings,
   type VisualizationImplementation,
   type VisualizationRegistry,
@@ -865,6 +866,12 @@ export function heldToSuite(
 ): Held {
   const held: Held = { faults: [], tried: [], declared: [], read: true };
   const moved = new Set<string>();
+  // The column pickers a person sees over some result: one with no choice
+  // to make there (`shownWhen`) cannot be moved, and is not held to.
+  const pickers = controlsOf(implementation.panel).filter(
+    ({ control }) => control.kind === "column",
+  );
+  const seenPickers = new Set<string>();
   const runs: Run[] = [];
   const hold = (label: string, faults: readonly string[]) => {
     for (const fault of faults) held.faults.push({ label, fault });
@@ -878,6 +885,16 @@ export function heldToSuite(
       held.read &&= marksRead(first);
     } catch {
       // Its failure is reported where it is tried.
+    }
+    const resolved = first?.settings as Record<string, unknown> | undefined;
+    for (const { path, control } of pickers) {
+      const context = {
+        panel: implementation.panel,
+        columns: result.columns,
+        stored: {},
+        resolved: (key: string) => resolved?.[key],
+      };
+      if (resolved === undefined || shownWhen(control, context)) seenPickers.add(path);
     }
     const variations = implementation.variations?.(result.columns, stats) ?? [];
     held.declared.push(...variations);
@@ -899,9 +916,10 @@ export function heldToSuite(
   }
   // Controls left where they were are moved apart from the rest.
   for (const path of moveTheRest(implementation, id, runs, moved, hold)) moved.add(path);
+  const unseen = pickers.map(({ path }) => path).filter((path) => !seenPickers.has(path));
   hold(
     id,
-    unmovedControls(implementation.panel, moved).map((path) => unmovedFault(path)),
+    unmovedControls(implementation.panel, [...moved, ...unseen]).map((path) => unmovedFault(path)),
   );
   return held;
 }
@@ -948,7 +966,7 @@ export const PARTS: readonly (readonly string[])[] = [
   ["area"],
   ["bar"],
   ["line", "combo"],
-  ["row", "heatmap", "radar", "sankey", "histogram", "boxplot", "candlestick", "map"],
+  ["row", "heatmap", "radar", "sankey", "histogram", "boxplot", "candlestick", "map", "waterfall"],
   [
     "scatter",
     "table",
