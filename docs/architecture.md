@@ -1461,8 +1461,10 @@ asks its questions there.
   where its pull goes on from, in one transaction. Rows reach the file a
   batch at a time, so a sync holds one batch whatever the size of the
   service, and the working copy's writer uses at most 64 MB
-  (`WRITER_MEMORY_MB`, more for a table of many columns), spilling to the
-  copy's folder beyond it. A failure keeps the copy before. A change of
+  (`WRITER_MEMORY_MB`; 256 KiB a column for a table of more than 256
+  columns, so 500 MB for the widest), spilling to the copy's folder beyond
+  it. It writes row groups of 8,192 rows, since writing one holds a block
+  of each of its columns. A failure keeps the copy before. A change of
   scope starts the copy over; a new token does not. A copy's declaration
   this release cannot build on (damaged, or written by an older release)
   starts it over too, saying so in the last run; one a newer release wrote

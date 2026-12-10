@@ -150,6 +150,38 @@ describe("the store's bounds", { timeout: 120_000 }, () => {
     );
   });
 
+  it("writes a full read of many rows of a wide table in the memory it gives the writer", async () => {
+    // Items of several shapes make a table of hundreds of columns, each row filling a third.
+    const columns = ["id", ...Array.from({ length: 299 }, (_, index) => `c${index}`)];
+    const total = 40_000;
+    const batchRows = 3_000;
+    const file = await withCopy(
+      [{ ...table("many_shapes", columns), openColumns: true }],
+      async (copy, folder) => {
+        await copy.begin("many_shapes", wholeTable);
+        for (let at = 0; at < total; at += batchRows) {
+          const rows = Array.from({ length: Math.min(batchRows, total - at) }, (_, offset) => {
+            const id = at + offset;
+            const row: Record<string, Json> = { id };
+            for (let column = id % 3; column < 299; column += 3) {
+              row[`c${column}`] = `value ${id} of column ${column}`;
+            }
+            return row;
+          });
+          await copy.write("many_shapes", { rows, resume: at });
+        }
+        await copy.end("many_shapes", { mark: null });
+        await copy.finish();
+        return join(folder, "work-1.duckdb");
+      },
+    );
+    const [counted] = await readBack(
+      file,
+      `SELECT count(*)::INTEGER AS n, count("c298")::INTEGER AS held, max("c2") AS v FROM many_shapes`,
+    );
+    expect(counted).toEqual({ n: total, held: 13_333, v: "value 9998 of column 2" });
+  }, 600_000);
+
   it("refuses a pull that leads back to a place it read, so a service cannot keep it going round", async () => {
     await withCopy([table("circle", ["id", "v"])], async (copy) => {
       await copy.begin("circle", { kind: "rows" });

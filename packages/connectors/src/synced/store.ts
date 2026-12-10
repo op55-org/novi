@@ -42,7 +42,8 @@ import type {
  *   (`WORKING_VERSION`): a working copy of another is begun again.
  * - **One row per key.** Changes replace rows of the same key; a full read
  *   or a slice is written to a stage first, and replaces the table (or its
- *   slice) when it ends, keeping the last row given for each key.
+ *   slice) when it ends, keeping the last row given for each key. The stage
+ *   of a full read becomes the table, so the rows are not written twice.
  * - **Columns follow the declaration.** A column a table no longer
  *   declares is dropped; a new or retyped one makes the table be read in
  *   full (the rows already there have no value for it), except in an open
@@ -75,8 +76,8 @@ import type {
 /** The version of a copy's declaration beside its file. */
 export const COPY_VERSION = 1;
 
-/** The version of a working copy's record of its progress (`__novi_sync`). */
-export const WORKING_VERSION = 2;
+/** The version of a working copy's record of its progress (`__novi_sync`) and its stages. */
+export const WORKING_VERSION = 3;
 
 /** What the store declares of a copy's tables, kept beside its file (`copy-….json`). */
 export interface CopyDeclaration {
@@ -200,6 +201,17 @@ const PROGRESS = `${RESERVED_PREFIX}_sync`;
 const SEQ = `${RESERVED_PREFIX}_seq`;
 /** Rows a DuckDB data chunk holds at most. */
 const CHUNK_ROWS = 2048;
+/**
+ * The catalog the working file is attached as, named in every statement on
+ * a table of the copy: DuckDB looks for `main.x` in its system catalog too,
+ * where a table a service names `duckdb_tables` would meet DuckDB's own view.
+ */
+const WORK = "work";
+/**
+ * The rows of a row group the writer writes: DuckDB's own (122,880) holds
+ * far more of each column in memory while it checkpoints a wide table.
+ */
+const ROW_GROUP_ROWS = 8192;
 
 /**
  * The memory a working copy's writer may use, in megabytes, for tables up
@@ -212,11 +224,15 @@ export const WRITER_MEMORY_MB = 64;
 
 /**
  * The memory the writer needs for each column of the table it writes, in
- * KiB: DuckDB holds every column of a chunk at its full width (2,048 rows),
- * as text and as the table's type. Measured: 900 columns write in 64 MB,
- * 1,800 in 128 MB, 2,000 in 200 MB, 4,000 in 500 MB.
+ * KiB: a row group is written a block (256 KiB) of each column at a time,
+ * and DuckDB holds every column of a chunk at its full width (2,048 rows),
+ * as text and as the table's type. Measured with row groups of
+ * `ROW_GROUP_ROWS`, each row holding text of about 25 characters in a third
+ * of the columns: 300 columns of 40,000 rows write in 64 MB; 1,000 of
+ * 30,000 rows fail in 125 MB and write in 250 MB; 2,000 of 15,000 rows
+ * write in 500 MB.
  */
-const KIB_PER_COLUMN = 128;
+const KIB_PER_COLUMN = 256;
 
 /** The most columns a table of a copy has: wider ones fail, naming the table. */
 export const MAX_COLUMNS = 2_000;
@@ -239,6 +255,9 @@ export const MAX_BATCH_CELLS = 16_000_000;
 /** The most parts a split table (`SyncedTable.splitBy`) becomes. */
 export const MAX_PARTS = 100;
 
+/** Columns whose values a split table's parts are counted for in one statement. */
+const PRESENCE_COLUMNS = 32;
+
 /** The most text one batch's values may come to, in characters. */
 export const MAX_BATCH_BYTES = 32 * 1024 * 1024;
 
@@ -249,12 +268,15 @@ export const MAX_PLACE_BYTES = 64 * 1024;
 export const MAX_PLACE_DEPTH = 32;
 
 const quote = (name: string): string => `"${name.replaceAll('"', '""')}"`;
-const stageTable = (name: string) => `${PROGRESS}.${quote(`stage ${name}`)}`;
+/**
+ * A table's stage: beside the copy's tables, under a name no kind's table
+ * can have, so a full read's can become the table by a change of name.
+ */
+const stageName = (name: string) => `${RESERVED_PREFIX}_stage ${name}`;
+const stageTable = (name: string) => `${WORK}.main.${quote(stageName(name))}`;
 const keysTable = (name: string) => `${PROGRESS}.${quote(`keys ${name}`)}`;
 /** The values a split table's full read has found of the column it is split by. */
 const partsTable = (name: string) => `${PROGRESS}.${quote(`parts ${name}`)}`;
-/** The last row of each key of a full read, made when it ends. */
-const latestTable = (name: string) => `${PROGRESS}.${quote(`latest ${name}`)}`;
 /** The store's temporary tables: in the temporary catalog, under names no kind's table can have. */
 const temporary = (name: string) => `${RESERVED_PREFIX}_${name}`;
 const temporaryTable = (name: string) => `temp.main.${quote(temporary(name))}`;
@@ -617,12 +639,6 @@ export class WorkingCopy {
   readonly #baseMemoryMb: number;
   #memoryMb: number;
   #closed = false;
-  /**
-   * The file's own catalog, named in every statement on a table of the
-   * copy: DuckDB looks for `main.x` in its system catalog too, where a
-   * table a service names `duckdb_tables` would meet DuckDB's own view.
-   */
-  readonly #catalog: string;
 
   private constructor(
     file: string,
@@ -630,10 +646,8 @@ export class WorkingCopy {
     connection: DuckDBConnection,
     states: Map<string, TableState>,
     memoryMb: number,
-    catalog: string,
   ) {
     this.file = file;
-    this.#catalog = catalog;
     this.#instance = instance;
     this.#connection = connection;
     this.#states = states;
@@ -664,27 +678,33 @@ export class WorkingCopy {
       await copyFile(options.base.file, options.file, constants.COPYFILE_FICLONE);
     }
     const memoryMb = options.memoryLimitMb ?? WRITER_MEMORY_MB;
-    let instance: DuckDBInstance;
-    try {
-      instance = await DuckDBInstance.create(options.file, {
-        autoinstall_known_extensions: "false",
-        autoload_known_extensions: "false",
-        allow_community_extensions: "false",
-        allow_unsigned_extensions: "false",
-        memory_limit: `${memoryMb}MB`,
-        temp_directory: options.tempDirectory,
-        threads: "2",
-      });
-    } catch (error) {
-      throw new NoviError(
-        "unavailable",
-        /lock/i.test(messageOf(error))
-          ? "Another sync is still writing this data source's next copy. Try again in a minute."
-          : `Novi could not open the data source's next copy: ${messageOf(error).split("\n")[0]}`,
-      );
-    }
+    const instance = await DuckDBInstance.create(":memory:", {
+      autoinstall_known_extensions: "false",
+      autoload_known_extensions: "false",
+      allow_community_extensions: "false",
+      allow_unsigned_extensions: "false",
+      memory_limit: `${memoryMb}MB`,
+      temp_directory: options.tempDirectory,
+      threads: "2",
+    });
     const connection = await instance.connect();
     try {
+      // The file is attached rather than opened so its row groups can be small: writing one
+      // holds a block of each column at once (see `KIB_PER_COLUMN`).
+      await connection
+        .run(
+          `ATTACH '${options.file.replaceAll("'", "''")}' AS ${WORK} (ROW_GROUP_SIZE ${ROW_GROUP_ROWS})`,
+        )
+        .catch((error: unknown) => {
+          throw new NoviError(
+            "unavailable",
+            /lock/i.test(messageOf(error))
+              ? "Another sync is still writing this data source's next copy. Try again in a minute."
+              : `Novi could not open the data source's next copy: ${messageOf(error).split("\n")[0]}`,
+          );
+        });
+      await connection.run(`USE ${WORK}`);
+      await connection.run("SET write_buffer_row_group_count = 1");
       await connection.run("SET TimeZone = 'UTC'");
       if (exists) {
         const versions = (
@@ -738,10 +758,7 @@ export class WorkingCopy {
           ]);
         }
       }
-      const catalog = String(
-        (await connection.runAndReadAll("SELECT current_database()")).getRowsJson()[0]?.[0] ?? "",
-      );
-      return new WorkingCopy(options.file, instance, connection, states, memoryMb, catalog);
+      return new WorkingCopy(options.file, instance, connection, states, memoryMb);
     } catch (error) {
       connection.closeSync();
       instance.closeSync();
@@ -751,7 +768,7 @@ export class WorkingCopy {
 
   /** A table of the copy, as statements name it. */
   #mainTable(name: string): string {
-    return `${quote(this.#catalog)}.main.${quote(name)}`;
+    return `${WORK}.main.${quote(name)}`;
   }
 
   /** The rows written by this working copy so far, over every table. */
@@ -1006,8 +1023,8 @@ export class WorkingCopy {
   async #alignStage(name: string, table: SyncedTable): Promise<void> {
     const rows = (
       await this.#connection.runAndReadAll(
-        `SELECT column_name, data_type FROM duckdb_columns() WHERE schema_name = '${PROGRESS}' AND table_name = $1`,
-        [`stage ${name}`],
+        `SELECT column_name, data_type FROM duckdb_columns() WHERE database_name = '${WORK}' AND schema_name = 'main' AND table_name = $1`,
+        [stageName(name)],
       )
     ).getRowsJson();
     const staged = new Map(rows.map(([column, type]) => [String(column), String(type)]));
@@ -1392,6 +1409,18 @@ export class WorkingCopy {
   }
 
   /**
+   * Leaves only the last row of each key in a table's stage, found from the
+   * key and the order alone: a window over every column of a wide table
+   * needs more memory than the writer has.
+   */
+  async #keepLast(name: string, table: SyncedTable): Promise<void> {
+    const stage = stageTable(name);
+    await this.#run(
+      `DELETE FROM ${stage} WHERE ${quote(SEQ)} IN (SELECT ${quote(SEQ)} FROM (SELECT ${quote(SEQ)}, row_number() OVER (PARTITION BY ${table.key.map(quote).join(", ")} ORDER BY ${quote(SEQ)} DESC) AS n FROM ${stage}) WHERE n > 1)`,
+    );
+  }
+
+  /**
    * Replaces a table read in full with the last row of each key its stage
    * holds: with the columns that hold a value, for an open table (and
    * every column it declares); or as its parts, for a split table, each
@@ -1406,13 +1435,10 @@ export class WorkingCopy {
     const table = state.table;
     const columns = table.columns;
     const key = new Set(table.key);
-    const latest = latestTable(name);
+    const stage = stageTable(name);
     const one = async (sql: string, values: DuckDBValue[] = []) =>
       (await this.#connection.runAndReadAll(sql, values)).getRowsJson();
-    await this.#run(`DROP TABLE IF EXISTS ${latest}`);
-    await this.#run(
-      `CREATE TABLE ${latest} AS SELECT ${columns.map((column) => quote(column.name)).join(", ")} FROM ${stageTable(name)} QUALIFY row_number() OVER (PARTITION BY ${table.key.map(quote).join(", ")} ORDER BY ${quote(SEQ)} DESC) = 1`,
-    );
+    await this.#keepLast(name, table);
     const declared = new Set((state.declared ?? columns).map((column) => column.name));
     // What may be left out of what is made: the columns an open table found (not those it
     // declares); every column but the key, of each part of a split table.
@@ -1434,19 +1460,25 @@ export class WorkingCopy {
     const made: TableState[] = [];
     await this.#run(`DROP TABLE IF EXISTS ${this.#mainTable(name)}`);
     if (table.splitBy === undefined) {
-      const held =
-        counts.length === 0
-          ? []
-          : ((await one(`SELECT ${counts.join(", ")} FROM ${latest}`))[0] ?? []);
+      const held: unknown[] = [];
+      for (let at = 0; at < counts.length; at += PRESENCE_COLUMNS) {
+        const some = counts.slice(at, at + PRESENCE_COLUMNS);
+        held.push(...((await one(`SELECT ${some.join(", ")} FROM ${stage}`))[0] ?? []));
+      }
       const kept = holding(held);
-      await this.#run(
-        `CREATE TABLE ${this.#mainTable(name)} AS SELECT ${kept.map((column) => quote(column.name)).join(", ")} FROM ${latest}`,
-      );
+      // The stage becomes the table: copying it would hold a block of each column twice over.
+      for (const column of [
+        SEQ,
+        ...columns.filter((each) => !kept.includes(each)).map((each) => each.name),
+      ]) {
+        await this.#run(`ALTER TABLE ${stage} DROP COLUMN ${quote(column)}`);
+      }
+      await this.#run(`ALTER TABLE ${stage} RENAME TO ${quote(name)}`);
       state.table = { ...table, columns: kept };
     } else {
       const split = columns.find((column) => givenName(column) === table.splitBy);
       if (split === undefined) {
-        const rows = Number((await one(`SELECT count(*) FROM ${latest}`))[0]?.[0] ?? 0);
+        const rows = Number((await one(`SELECT count(*) FROM ${stage}`))[0]?.[0] ?? 0);
         if (rows > 0) {
           throw new NoviError(
             "datasource-unavailable",
@@ -1464,14 +1496,13 @@ export class WorkingCopy {
       await this.#run(`DROP TABLE IF EXISTS ${this.#mainTable(old)}`);
       await this.#run(`DELETE FROM ${PROGRESS}.progress WHERE name = $1`, [old]);
     }
-    await this.#run(`DROP TABLE ${latest}`);
     await this.#run(`DROP TABLE IF EXISTS ${partsTable(name)}`);
     return { made, dropped };
   }
 
   /**
    * Makes a table of the copy for each value of `split` in a full read's
-   * last rows (`latestTable`), saving each as read: named `<table> <value>`
+   * last rows (its stage, once only the last row of each key is left), saving each as read: named `<table> <value>`
    * as the service would (`<table> without <column>` for rows without
    * one), keeping the name it had in the copy before.
    */
@@ -1485,16 +1516,29 @@ export class WorkingCopy {
     before: readonly TableState[],
   ): Promise<TableState[]> {
     const table = state.table;
-    const latest = latestTable(name);
+    const stage = stageTable(name);
     const value = asText(split, quote(split.name));
-    const parts = (
-      await this.#connection.runAndReadAll(
-        `SELECT ${value} AS part, ${optional.map((column) => `count(${quote(column.name)})`).join(", ") || "0"} FROM ${latest} GROUP BY 1 ORDER BY 1 NULLS LAST LIMIT ${MAX_PARTS + 2}`,
+    const read = async (sql: string) => (await this.#connection.runAndReadAll(sql)).getRowsJson();
+    const values = (
+      await read(
+        `SELECT ${value} FROM ${stage} GROUP BY 1 ORDER BY 1 NULLS LAST LIMIT ${MAX_PARTS + 2}`,
       )
-    ).getRowsJson();
-    if (parts.filter((part) => part[0] !== null).length > MAX_PARTS) {
+    ).map((row) => row[0] ?? null);
+    if (values.filter((part) => part !== null).length > MAX_PARTS) {
       throw tooManyParts(given, givenName(split));
     }
+    // Which columns each part's rows hold, counted a few dozen columns at a time: one count of
+    // every column of a wide table at once needs more memory than the writer has.
+    const counts = new Map(values.map((part) => [JSON.stringify(part), [] as unknown[]]));
+    for (let at = 0; at < optional.length; at += PRESENCE_COLUMNS) {
+      const some = optional.slice(at, at + PRESENCE_COLUMNS);
+      for (const row of await read(
+        `SELECT ${value}, ${some.map((column) => `count(${quote(column.name)})`).join(", ")} FROM ${stage} GROUP BY 1`,
+      )) {
+        counts.get(JSON.stringify(row[0] ?? null))?.push(...row.slice(1));
+      }
+    }
+    const parts = values.map((part) => [part, ...(counts.get(JSON.stringify(part)) ?? [])]);
     const source = table.label ?? table.name;
     const column = givenName(split);
     const serviceName = (part: unknown) =>
@@ -1518,9 +1562,11 @@ export class WorkingCopy {
       const partName = reuse.get(label) ?? fresh.get(label) ?? label;
       const kept = holding(part.slice(1), split);
       const names = new Set(kept.map((each) => each.name));
+      // A part is copied from the stage: a block of each of its columns read, and one written.
+      await this.#fit(2 * kept.length);
       await this.#run(`DROP TABLE IF EXISTS ${this.#mainTable(partName)}`);
       await this.#run(
-        `CREATE TABLE ${this.#mainTable(partName)} AS SELECT ${kept.map((each) => quote(each.name)).join(", ")} FROM ${latest} WHERE ${
+        `CREATE TABLE ${this.#mainTable(partName)} AS SELECT ${kept.map((each) => quote(each.name)).join(", ")} FROM ${stage} WHERE ${
           part[0] === null ? `${quote(split.name)} IS NULL` : `${value} = $1`
         }`,
         part[0] === null ? [] : [String(part[0])],
@@ -1570,8 +1616,6 @@ export class WorkingCopy {
       if (pull?.staged) {
         const columns = state.table.columns;
         const list = columns.map((column) => quote(column.name)).join(", ");
-        const key = state.table.key.map(quote).join(", ");
-        const latest = `SELECT ${list} FROM ${stageTable(name)} QUALIFY row_number() OVER (PARTITION BY ${key} ORDER BY ${quote(SEQ)} DESC) = 1`;
         if (pull.replaces.kind === "table") {
           parts = await this.#replaceFromStage(name, given, state);
         } else if (pull.replaces.kind === "from") {
@@ -1583,9 +1627,12 @@ export class WorkingCopy {
               .join(" AND ")})`,
             [textOf(given, column, from.value)],
           );
-          await this.#run(`INSERT INTO ${this.#mainTable(name)} (${list}) ${latest}`);
+          await this.#keepLast(name, state.table);
+          await this.#run(
+            `INSERT INTO ${this.#mainTable(name)} (${list}) SELECT ${list} FROM ${stageTable(name)}`,
+          );
         }
-        await this.#run(`DROP TABLE ${stageTable(name)}`);
+        await this.#run(`DROP TABLE IF EXISTS ${stageTable(name)}`);
       }
       if (pull?.replaces.kind === "rows" && pull.replaces.sweep === true) {
         // Rows whose key the service no longer listed are gone.
@@ -1645,6 +1692,14 @@ export class WorkingCopy {
         );
       }
     }
+    const stages = (
+      await this.#connection.runAndReadAll(
+        `SELECT table_name FROM duckdb_tables() WHERE database_name = '${WORK}' AND schema_name = 'main' AND starts_with(table_name, $1)`,
+        [stageName("")],
+      )
+    ).getRowsJson();
+    for (const [stage] of stages)
+      await this.#run(`DROP TABLE ${WORK}.main.${quote(String(stage))}`);
     await this.#run(`DROP SCHEMA ${PROGRESS} CASCADE`);
     await this.#run("CHECKPOINT");
     this.close();
