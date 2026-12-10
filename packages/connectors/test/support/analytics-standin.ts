@@ -1057,6 +1057,8 @@ export interface StandInOptions {
   principal?: { tenantId: string; clientId: string; clientSecret: string };
   /** The projects the account may read, by name; every one when absent. */
   readable?: string[];
+  /** How long it takes to answer each request to the feed, in milliseconds (a slow service). */
+  delayMs?: number;
 }
 
 /** A request it was sent: the path and query, and which entity set or endpoint. */
@@ -1072,8 +1074,8 @@ export interface SeenRequest {
 /** The stand-in, listening on a loopback port of its own. */
 export class AnalyticsStandIn {
   readonly organization: Organization;
-  readonly options: Required<Omit<StandInOptions, "readable" | "principal">> &
-    Pick<StandInOptions, "readable" | "principal">;
+  readonly options: Required<Omit<StandInOptions, "readable" | "principal" | "delayMs">> &
+    Pick<StandInOptions, "readable" | "principal" | "delayMs">;
   readonly requests: SeenRequest[] = [];
   /** Answer the next requests to the feed with 429 and this `Retry-After`. */
   throttle: { count: number; retryAfter: number } | null = null;
@@ -1198,6 +1200,10 @@ export class AnalyticsStandIn {
       ...(request.headers.prefer ? { prefer: String(request.headers.prefer) } : {}),
     });
 
+    if (this.options.delayMs) {
+      const delay = this.options.delayMs;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
     // Signing in.
     const authorization = request.headers.authorization ?? "";
     const basic = /^Basic (.+)$/.exec(authorization);

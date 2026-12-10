@@ -32,3 +32,20 @@
   |click=role=button[name="More"]|click=role=menuitem[name="Remove data source"]
   |fill=role=dialog >> role=textbox::Boards
   |click=role=dialog >> role=button[name="Remove data source"]|expect=text=Removed|wait=300
+
+# Stopping a sync under way: a source over the stand-in that answers slowly, stopped in its
+# first sync. It says it stopped, not that it failed; it has no copy yet; it is removed again.
+/admin/datasources|click=role=link[name="Add a data source"]
+  |click=role=link[name=/Azure DevOps Boards/]|expect=role=textbox[name=/Organization/]
+  |fill=role=textbox[name="Name" s]::Slow boards
+  |click=role=button[name="Advanced options"]|click=role=radio[name="Azure DevOps Server"]
+  |fill=role=textbox[name=/Collection address/]::${NOVI_WALKTHROUGH_ADO_SLOW_URL}
+  |fill=css=input[type="password"]::${NOVI_WALKTHROUGH_ADO_TOKEN}
+  |click=role=button[name="Connect" s]|expect=role=heading[name="Slow boards" s]
+  |expect=role=button[name="Stop sync"]|wait=300|shot=syncing
+  |click=role=button[name="Stop sync"]|expect=role=button[name="Stopping…"]|shot=stopping
+  |expect=role=button[name="Sync now"]|expect=text=Sync stopped|expect=text=/^Last sync/
+  |expect-none=text=Sync failed|expect-none=text=/^Data as of/|wait=300|shot=stopped
+  |click=role=button[name="More"]|click=role=menuitem[name="Remove data source"]
+  |fill=role=dialog >> role=textbox::Slow boards
+  |click=role=dialog >> role=button[name="Remove data source"]|expect=text=Removed|wait=300

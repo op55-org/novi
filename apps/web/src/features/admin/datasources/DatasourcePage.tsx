@@ -239,7 +239,7 @@ function CopyRun({ copy, sync }: { copy: CopyState; sync: DatasourceDetail["sync
     <p className="ds-copy-run">
       {facts.join(" · ")}
       {sync.progress?.stoppedBy === "requested" && sync.lastError ? (
-        <span>{` ${sync.lastError}`}</span>
+        <span className="ds-copy-run__said">{sync.lastError}</span>
       ) : null}
     </p>
   );
@@ -261,14 +261,16 @@ function StopSyncButton({ detail }: { detail: DatasourceDetail }) {
         description: error.message,
       }),
   });
-  const stopping = stop.isPending || detail.copy?.stopping === true;
+  // Asked: the sync stops within a batch, and the button says so until it has.
+  const asked = detail.copy?.stopping === true;
   return (
     <Button
       icon={<Square />}
-      loading={stopping}
-      onClick={() => (stopping ? undefined : stop.mutate())}
+      loading={stop.isPending}
+      disabled={asked}
+      onClick={() => (stop.isPending || asked ? undefined : stop.mutate())}
     >
-      {stopping ? t("Stopping…") : t("Stop sync")}
+      {asked ? t("Stopping…") : t("Stop sync")}
     </Button>
   );
 }
