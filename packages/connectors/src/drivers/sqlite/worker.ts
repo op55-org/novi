@@ -71,8 +71,9 @@ export type WorkerRequest =
     }
   | { type: "next"; batchSize: number }
   | { type: "close" }
-  | { type: "tables" }
-  | { type: "describe"; names: string[] };
+  /** The tables and views with their kinds, in order of name, after `after` when given. */
+  | { type: "tables"; after?: string }
+  | { type: "describe"; tables: { name: string; kind: string }[] };
 
 export interface WorkerFailure {
   ok: false;
@@ -86,7 +87,7 @@ export type WorkerReply =
   | { ok: true; type: "opened"; version: string }
   | { ok: true; type: "rows"; columns: WorkerColumn[]; rows: WorkerValue[][]; done: boolean }
   | { ok: true; type: "closed" }
-  | { ok: true; type: "tables"; names: string[] }
+  | { ok: true; type: "tables"; tables: { name: string; kind: string }[] }
   | { ok: true; type: "described"; tables: WorkerTable[] };
 
 /** The thread's code. Self-contained: see the module comment. */
@@ -157,17 +158,22 @@ export function sqliteWorkerMain(
       .prepare(sql)
       .all(...params) as unknown as unknown[][];
 
-  const describeTable = (name: string, estimates: Map<string, number>): WorkerTable | null => {
-    const listed = all(
-      "SELECT type FROM pragma_table_list WHERE schema = 'main' AND name = ?",
-      name,
-    );
-    const type = String(listed[0]?.[0] ?? "");
+  /**
+   * A table or view the listing gave, with its kind: looked up by name alone,
+   * so describing one costs the same however many the file holds. Null when
+   * it is gone since it was listed.
+   */
+  const describeTable = (
+    name: string,
+    type: string,
+    estimates: Map<string, number>,
+  ): WorkerTable | null => {
     if (type !== "table" && type !== "view" && type !== "virtual") return null;
     const columnsOf = all(
       'SELECT name, type, "notnull", pk, hidden FROM pragma_table_xinfo(?) ORDER BY cid',
       name,
     );
+    if (columnsOf.length === 0) return null;
     const keys = all(
       'SELECT id, seq, "table", "from", "to" FROM pragma_foreign_key_list(?) ORDER BY id, seq',
       name,
@@ -269,16 +275,20 @@ export function sqliteWorkerMain(
         closeCursor();
         return { ok: true, type: "closed" };
       case "tables": {
-        const names = all(
-          "SELECT name FROM pragma_table_list WHERE schema = 'main' AND type IN ('table', 'view', 'virtual') AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name",
-        ).map((row) => String(row[0]));
-        return { ok: true, type: "tables", names };
+        const listed =
+          "SELECT name, type FROM pragma_table_list WHERE schema = 'main' AND type IN ('table', 'view', 'virtual') AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'";
+        const tables = (
+          request.after === undefined
+            ? all(`${listed} ORDER BY name`)
+            : all(`${listed} AND name > ? ORDER BY name`, request.after)
+        ).map((row) => ({ name: String(row[0]), kind: String(row[1]) }));
+        return { ok: true, type: "tables", tables };
       }
       case "describe": {
         const estimates = rowEstimates();
         const tables: WorkerTable[] = [];
-        for (const name of request.names) {
-          const table = describeTable(name, estimates);
+        for (const { name, kind } of request.tables) {
+          const table = describeTable(name, kind, estimates);
           if (table !== null) tables.push(table);
         }
         return { ok: true, type: "described", tables };

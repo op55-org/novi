@@ -160,7 +160,11 @@ export class FakeNovi {
   changeElsewhere(id: string, body: Record<string, unknown>): Answer {
     const detail = this.sources.get(id);
     if (!detail) throw new Error(`No source ${id}`);
-    return this.change(detail, { ...body, settingsVersion: detail.settingsVersion });
+    return this.change(detail, {
+      ...body,
+      settingsVersion: detail.settingsVersion,
+      revision: detail.revision,
+    });
   }
 
   private answer(method: string, path: string, body: Record<string, unknown>): Answer {
@@ -282,6 +286,7 @@ export class FakeNovi {
       tableCount: 0,
       settings,
       settingsVersion: 1,
+      revision: 1,
       secrets,
       timeZone: typeof body.timeZone === "string" ? body.timeZone : null,
       syncIntervalMinutes:
@@ -387,6 +392,24 @@ export class FakeNovi {
         );
       }
     }
+    const changesProperties = DATASOURCE_PROPERTIES.some((key) => body[key] !== undefined);
+    if (changesProperties) {
+      if (body.revision === undefined) {
+        return refuse(
+          400,
+          "invalid-request",
+          "A change to a data source must say which revision of it it is based on (revision).",
+          { field: "revision" },
+        );
+      }
+      if (body.revision !== detail.revision) {
+        return refuse(
+          409,
+          "conflict",
+          "Someone changed this data source while you were editing. Reload it and make your changes again.",
+        );
+      }
+    }
     const schemasChanged =
       body.schemas !== undefined && JSON.stringify(body.schemas) !== JSON.stringify(detail.schemas);
     if (schemasChanged && body.schemas !== null && !engine.capabilities.schemas) {
@@ -426,6 +449,7 @@ export class FakeNovi {
       settings: stored,
       secrets,
       settingsVersion: changesConnection ? detail.settingsVersion + 1 : detail.settingsVersion,
+      revision: changesProperties ? detail.revision + 1 : detail.revision,
       // A new connection or other schemas start a sync.
       ...(changesConnection || schemasChanged
         ? { sync: { ...detail.sync, status: "pending" as const, progress: null } }
@@ -507,10 +531,22 @@ export class FakeNovi {
   }
 }
 
+/** A data source's properties under its `revision`, as the server has them: all but the connection. */
+const DATASOURCE_PROPERTIES = [
+  "name",
+  "description",
+  "syncIntervalMinutes",
+  "profiling",
+  "schemas",
+  "statementLimit",
+  "cacheTtlSeconds",
+] as const;
+
 function summary(detail: DatasourceDetail, isAdmin: boolean) {
   const {
     settings,
     settingsVersion,
+    revision,
     secrets,
     timeZone,
     syncIntervalMinutes,
@@ -544,6 +580,7 @@ export function savedSource(
     tableCount: 0,
     settings: {},
     settingsVersion: 1,
+    revision: 1,
     secrets: Object.fromEntries(secretKeys(engine.form).map((key) => [key, { set: false }])),
     timeZone: null,
     syncIntervalMinutes: 60,

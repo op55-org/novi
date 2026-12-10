@@ -62,7 +62,7 @@ describe("the pool of connections to the application database", () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
 
     expect(logger.lines.map((line) => line.msg)).toContain(
-      "A connection to the application database was lost while idle. Another is opened when one is needed.",
+      "A connection to the application database was lost. What ran on it failed; another is opened when one is needed.",
     );
     // What the line says of the error is its code, never its text.
     expect(JSON.stringify(logger.lines)).not.toContain("stack");

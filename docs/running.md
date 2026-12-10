@@ -14,6 +14,7 @@ modes and lists every setting.
 - [New versions](#new-versions)
 - [Backups](#backups)
 - [Locked out](#locked-out)
+- [When Novi does not start](#when-novi-does-not-start)
 - [On AWS](#on-aws)
 
 ## Try it
@@ -855,6 +856,11 @@ Moving to a new version is therefore a short pause, not a rolling change:
 once the database moves ahead, servers of the old version report not ready
 until they are replaced.
 
+| From the moment the new version's migration… | A server of the old version… |
+| --- | --- |
+| begins | finishes the changes it had begun; one it begins waits for the migration. |
+| commits | refuses every change it begins, and within 5 seconds answers every request but `/api/v1/health/*` (its API, `/mcp`, and sign-in callbacks) with 503: *This Novi server is older than its database, which Novi X has upgraded, so it does not serve it. Tell whoever runs Novi to replace this server with Novi X or later.* Its background work pauses: a job under way stops within 30 seconds, and a server of the new version takes it up once its lease runs out (2 minutes). |
+
 1. Back up ([Backups](#backups)).
 2. Start the new image in place of the old one. It brings its database up
    to date at startup; when several servers start together, one does it
@@ -912,6 +918,43 @@ docker stop -t 30 novi
 docker run --rm -v novi:/data novi recovery-link you@example.com
 docker start novi
 ```
+
+## When Novi does not start
+
+A server that cannot start logs one line at `error` level saying what it
+was doing and to what, what went wrong, what it left, and what to do, and
+exits with code 1, holding nothing (in embedded mode, the data directory
+is free again). The line never holds a password or the whole
+`NOVI_DATABASE_URL`: it names the database by host, port, and name.
+
+| The log says | Do |
+| --- | --- |
+| Another Novi process is using the data directory … | Embedded mode admits one process. Stop the other one (the line names its lock file, who wrote it, and when it last changed), then start this one again. |
+| … opening its data directory … failed: the user Novi runs as may not write there. | Give that user the directory, or set `NOVI_DATA_DIR` to one it may write. The line says the same of a full disk and a read-only file system. |
+| … connecting to the database at *host:port/name* failed: nothing is listening at that address and port. | Start PostgreSQL, or correct the host and port in `NOVI_DATABASE_URL`. |
+| … failed: the database refused the password. | Correct the user and password in `NOVI_DATABASE_URL`. |
+| … failed: there is no such database. | Create it, or correct its name in `NOVI_DATABASE_URL`. |
+| … failed: the user may not do this. | Give the user ownership of the database, or the rights to create and change tables in it. |
+| Migration *name* failed: … The database was left as it was | Nothing of the upgrade was kept. Fix what the line names and start again, or restore the backup and start the release that made it. |
+| The database was upgraded by Novi *X* … | This server is older than its database. Start Novi *X* or later ([New versions](#new-versions)). |
+| … listening on *host:port* failed: another process is listening on that port. | Stop that process, or set `NOVI_PORT` to a free port. |
+
+The same words name the other causes the line can give: no host by that
+name, a name that could not be looked up, no answer in time, a connection
+the database closed, a user not let in from this host (`pg_hba.conf`), no
+connections left, and a database starting up or shutting down. Readiness
+(`/api/v1/health/ready`) answers with the same words while the database
+does not answer, and says the schema is missing only when it is.
+
+**The data directory's lock.** An embedded server rewrites its lock file
+in the data directory every second. A server starting on a directory that
+has one watches it for 4 seconds: a lock that changes is held, whatever
+process or host it names, and the server is refused; a lock that does not
+change was left by a server that crashed or lost power, and is taken
+over. So a restart after a crash waits about 4 seconds; after a clean stop
+there is no lock, and none. A server stopped longer than that (a paused
+machine) finds its lock taken when it resumes and exits before it writes
+anything more.
 
 ## On AWS
 

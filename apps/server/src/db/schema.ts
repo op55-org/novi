@@ -15,6 +15,7 @@ import {
   querySchema,
   ROOT_COLLECTION_ID,
   resultColumnsSchema,
+  SYNC_STATUSES,
   syncProgressSchema,
   syncSchemasSchema,
   userAttributesSchema,
@@ -348,8 +349,6 @@ export const memberships = pgTable(
 // Data sources and their metadata
 // ---------------------------------------------------------------------------
 
-export const SYNC_STATUSES = ["pending", "running", "ok", "incomplete", "failed"] as const;
-
 export const dataSources = pgTable(
   "data_sources",
   {
@@ -377,6 +376,13 @@ export const dataSources = pgTable(
     syncIntervalMinutes: integer("sync_interval_minutes").notNull().default(60),
     /** Raised whenever the connection changes, so pools and cached results are not reused. */
     settingsVersion: integer("settings_version").notNull().default(1),
+    /**
+     * Raised by each change to its other properties (name, description,
+     * sync interval, sampling, schemas, statement limit, result lifetime):
+     * a change to one names the revision it read and is refused over a
+     * newer one.
+     */
+    revision: integer("revision").notNull().default(1),
     /**
      * Raised by every sync or metadata edit that changes its tables or fields,
      * so cached results (of SQL too) are not served for an older shape.

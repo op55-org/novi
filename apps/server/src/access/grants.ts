@@ -30,6 +30,7 @@ import {
   tables,
   users,
 } from "../db/schema.ts";
+import { transaction } from "../db/transactions.ts";
 import { audit } from "../services/audit.ts";
 import { bumpCounter, CONTENT_GRANTS_REVISION, readCounter } from "../services/settings.ts";
 import type { Actor, Services } from "../services.ts";
@@ -141,7 +142,7 @@ export async function replaceContentGrants(
     }
     seen.add(key);
   }
-  return services.db.transaction(async (tx) => {
+  return transaction(services.db, async (tx) => {
     await requireGroups(
       tx,
       input.grants.map((grant) => grant.groupId),
@@ -346,7 +347,7 @@ export async function replaceDataGrants(
     }
     seen.add(key);
   }
-  return services.db.transaction(async (tx) => {
+  return transaction(services.db, async (tx) => {
     await requireSource(tx, datasourceId);
     await requireGroups(
       tx,

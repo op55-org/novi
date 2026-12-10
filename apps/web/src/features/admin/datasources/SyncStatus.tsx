@@ -83,6 +83,21 @@ export function syncWords(
         title: t("Sync stopped"),
         detail: sync.lastError ?? t("The server did not say why."),
       };
+    case "unfinished":
+      // The round ended before it read every table; what it read is kept.
+      return {
+        tone: "danger",
+        running: false,
+        title: t("Sync did not finish"),
+        detail: [
+          sync.lastError ?? t("The server did not say why."),
+          sync.lastSyncedAt === null
+            ? null
+            : t("The last sync that finished was {when}.", { when: when(sync.lastSyncedAt) }),
+        ]
+          .filter(Boolean)
+          .join(" "),
+      };
     case "failed":
       return {
         tone: "danger",

@@ -4,6 +4,7 @@ import { and, eq, or, sql } from "drizzle-orm";
 import { inIds, inTexts, notInIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { dataSources, fields, syncedCopies, tables } from "../db/schema.ts";
+import { transaction } from "../db/transactions.ts";
 import { queueProfile } from "../pipeline/profile.ts";
 import type { Services } from "../services.ts";
 import { advanceMetadataGeneration } from "./metadata.ts";
@@ -16,10 +17,14 @@ import { humanize, inferSemanticType } from "./naming.ts";
  *
  * - **Rounds and passes.** A round reads every table of the source (of its
  *   chosen schemas), and may take several passes: a pass reads for at most
- *   `SYNC_PASS_MS`, and the next one, queued within a minute, goes on. Each
- *   table records the round that last read it, so a pass skips what its
- *   round has already read and there is no limit on how many tables a
- *   source has.
+ *   `SYNC_PASS_MS`, and the next one, queued within a minute, goes on after
+ *   the last table the round listed (a driver that cannot begin a listing
+ *   there lists from the start). Each table records the round that last
+ *   read it, so a pass skips what its round has already read and there is
+ *   no limit on how many tables a source has.
+ * - **A round ends unfinished** when a pass makes no progress or the round
+ *   began more than `SYNC_ROUND_MS` ago: what it read stands, and the next
+ *   sync reads every table from the start.
  * - **Gone means gone from a schema read in full.** The driver lists each
  *   schema's tables together (see the driver contract), so once a listing
  *   moves past a schema, that schema was read in full: its tables the round
@@ -39,9 +44,10 @@ import { humanize, inferSemanticType } from "./naming.ts";
  *   database failed after some tables were read) leaves the source
  *   `incomplete`, with what the round has read and why it stopped, and
  *   everything it has not read as it was.
- * - **Each page is one transaction** that locks the rows it writes and
- *   reads them there, so an administrator's edit committed at any moment is
- *   seen and kept.
+ * - **Each page is one transaction** that holds the source's row first,
+ *   as every change to its tables and fields does (`holdSource`), and reads
+ *   what it writes after, so an administrator's edit committed at any
+ *   moment is seen and kept.
  */
 
 /** How long one sync job may run before it is stopped. */
@@ -49,6 +55,12 @@ export const SYNC_JOB_TIMEOUT_MS = 15 * 60_000;
 
 /** How long one pass reads before it stops and leaves the rest to the next. */
 export const SYNC_PASS_MS = 10 * 60_000;
+
+/**
+ * How long a round may go on: one that began longer ago ends unfinished at
+ * its next pass, and the next sync reads every table from the start.
+ */
+export const SYNC_ROUND_MS = 24 * 60 * 60_000;
 
 /** How much one pass may do; the default unless a test sets less. */
 export interface SyncLimits {
@@ -69,8 +81,9 @@ const notReadIn = (round: number) =>
 /**
  * Records one page of a listing: upserts its tables and their columns,
  * marking each read in `round`, and skips the tables the round already
- * read. Run in the page's transaction; the rows it changes are locked
- * before they are read.
+ * read. Run in the page's transaction after `holdRound`: the source's row,
+ * which every change to its tables and fields holds first
+ * (`holdSource`), keeps what it reads here as it is until it commits.
  */
 async function applyPage(
   tx: Executor,
@@ -84,8 +97,7 @@ async function applyPage(
   const existing = await tx
     .select()
     .from(tables)
-    .where(and(eq(tables.datasourceId, datasourceId), inTexts(tables.name, names)))
-    .for("update");
+    .where(and(eq(tables.datasourceId, datasourceId), inTexts(tables.name, names)));
   const byKey = new Map(existing.map((row) => [tableKey(row.schema, row.name), row]));
   let changed = false;
   const toRead: { tableId: string; table: IntrospectedTable }[] = [];
@@ -146,8 +158,7 @@ async function applyPage(
         fields.tableId,
         toRead.map((entry) => entry.tableId),
       ),
-    )
-    .for("update");
+    );
   const byTable = new Map<string, FieldRow[]>();
   for (const row of fieldRows) {
     const list = byTable.get(row.tableId) ?? [];
@@ -313,16 +324,19 @@ function newField(
 
 /**
  * Holds the source's row for the transaction, if `round` is still its
- * round. A pass asks this before each of its writes: false means the round
- * is over (the connection or the schemas changed, or the source is gone),
- * and the pass must write nothing.
+ * round. A pass asks this first in each of its transactions: false means
+ * the round is over (the connection or the schemas changed, or the source
+ * is gone), and the pass must write nothing. Held until the transaction
+ * ends, so no change of the round, and no edit of the source's tables or
+ * fields (`holdSource`), comes between the check and the writes; `FOR NO
+ * KEY UPDATE`, so runs recording executions on the source do not wait.
  */
 async function holdRound(tx: Executor, datasourceId: string, round: number): Promise<boolean> {
   const held = await tx
     .select({ id: dataSources.id })
     .from(dataSources)
     .where(and(eq(dataSources.id, datasourceId), eq(dataSources.syncRound, round)))
-    .for("update");
+    .for("no key update");
   return held.length > 0;
 }
 
@@ -362,16 +376,39 @@ function stoppedMessage(stoppedBy: SyncProgress["stoppedBy"], error: unknown): s
     case "requested":
       return "The sync was stopped before it read every table. The next pass continues where it stopped.";
     case "error":
-      return `${isNoviError(error) ? error.message : "The sync stopped unexpectedly; the server log has details."} The tables it had not read yet are kept as they were.`;
+      return `${failureWords(error)} The tables it had not read yet are kept as they were.`;
   }
+}
+
+/** A pass's failure in an administrator's words: the driver's own, or Novi's when it gave none. */
+const failureWords = (error: unknown): string =>
+  isNoviError(error) ? error.message : "The sync stopped unexpectedly; the server log has details.";
+
+/** What an administrator reads about a round that ended before it read every table. */
+function unfinishedMessage(why: "no-progress" | "too-old", error: unknown): string {
+  const after =
+    "The tables it read are kept as it read them, and the next sync reads every table from the start.";
+  if (why === "too-old") {
+    return `It was still reading after ${Math.round(SYNC_ROUND_MS / 3_600_000)} hours. ${after}`;
+  }
+  return error === null
+    ? `Its last pass read no table it had not read. ${after}`
+    : `Its last pass read no table it had not read: ${failureWords(error)} ${after}`;
 }
 
 /**
  * One pass of a source's sync: begins a round unless one is unfinished,
- * reads the listing page by page within `limits.budgetMs`, and records the
- * source as synced, incomplete, or failed. A failure is rethrown, so the
- * job is retried (and goes on from what the round has read). A pass whose
- * round ended under it records nothing and returns.
+ * reads the listing page by page within `limits.budgetMs` (from where the
+ * round stopped, when the driver can begin a listing there), and records
+ * the source as synced, incomplete, unfinished, or failed. A failure is
+ * rethrown, so the job is retried. A pass whose round ended under it
+ * records nothing and returns.
+ *
+ * A round ends unfinished, keeping what it read, when a pass makes no
+ * progress (its listing neither ended nor gave a table the round had not
+ * read), or when it began more than `SYNC_ROUND_MS` ago: the next sync
+ * reads every table from the start, so a round that ends `ok` has read
+ * every table once since it began.
  */
 export async function syncDatasource(
   services: Services,
@@ -380,27 +417,45 @@ export async function syncDatasource(
 ): Promise<void> {
   const { signal } = options;
   const budgetMs = options.limits?.budgetMs ?? SYNC_PASS_MS;
+  const begun = services.clock.now();
+  const fresh = sql`${dataSources.syncProgress} is null`;
   const [source] = await services.db
     .update(dataSources)
     .set({
       syncStatus: "running",
-      syncStartedAt: services.clock.now(),
-      syncRound: sql`case when ${dataSources.syncProgress} is null then ${dataSources.syncRound} + 1 else ${dataSources.syncRound} end`,
+      // When its round began: a new round begins now.
+      syncStartedAt: sql`case when ${fresh} or ${dataSources.syncStartedAt} is null then ${begun.toISOString()}::timestamptz else ${dataSources.syncStartedAt} end`,
+      syncRound: sql`case when ${fresh} then ${dataSources.syncRound} + 1 else ${dataSources.syncRound} end`,
     })
     .where(eq(dataSources.id, datasourceId))
     .returning({
       round: dataSources.syncRound,
+      engine: dataSources.engine,
       schemas: dataSources.schemas,
       progress: dataSources.syncProgress,
+      startedAt: dataSources.syncStartedAt,
     });
   if (!source) return; // Deleted since the job was queued.
   const { round, schemas: chosen } = source;
+  const resumes = services.engines.get(source.engine)?.driver.capabilities.resumesListing === true;
+  const tooOld =
+    source.startedAt !== null && begun.getTime() - source.startedAt.getTime() >= SYNC_ROUND_MS;
   const until = Date.now() + budgetMs;
-  let read = source.progress?.tables ?? 0;
-  let through = source.progress?.through ?? null;
+  const before = source.progress;
+  /** Tables the round has read, this pass's included. */
+  let read = before?.tables ?? 0;
+  /** Tables this pass read that the round had not. */
+  let gained = 0;
+  /** The last table listed: a listing that resumes begins after it. */
+  let through = before?.through ?? null;
   /** The schemas this pass's listing has moved past: read in full in this round. */
   const passed = new Set<string | null>();
-  let current: { schema: string | null } | null = null;
+  /** Schemas read in full before this pass: earlier passes' when this one goes on after them. */
+  const passedBefore = resumes ? (before?.schemas ?? 0) : 0;
+  /** The schema the listing is in: a listing that resumes begins in the one it stopped in. */
+  const resumesAt = resumes && before?.through ? before.through : null;
+  let current: { schema: string | null } | null =
+    resumesAt === null ? null : { schema: resumesAt.schema };
   let stoppedBy: SyncProgress["stoppedBy"] | null = null;
   let failure: unknown = null;
   /** Set when a write found the round over: nothing more is recorded. */
@@ -413,16 +468,18 @@ export async function syncDatasource(
   };
   const progressNow = (why: SyncProgress["stoppedBy"]): SyncProgress => ({
     tables: read,
-    schemas: passed.size,
+    schemas: passedBefore + passed.size,
     through,
     stoppedBy: why,
   });
 
   let pool: Awaited<ReturnType<Services["connections"]["lease"]>> | null = null;
   try {
+    if (tooOld) throw new RoundTooOld();
     pool = await services.connections.lease(datasourceId);
     const listing = pool.connection.introspect({
       ...(chosen !== null ? { schemas: chosen } : {}),
+      ...(resumesAt === null ? {} : { after: resumesAt }),
       ...(signal ? { signal } : {}),
     });
     let timeUp = false;
@@ -445,21 +502,21 @@ export async function syncDatasource(
         }
         current = { schema: table.schema };
       }
-      const last = page.at(-1);
-      if (last) through = { schema: last.schema, name: last.name };
+      const last = batch.at(-1);
+      const listed = last ? { schema: last.schema, name: last.name } : through;
       const now = services.clock.now();
-      const applied = await services.db.transaction(async (tx) => {
+      const progress = { ...progressNow(before?.stoppedBy ?? "time-limit"), through: listed };
+      const applied = await transaction(services.db, async (tx) => {
         if (!(await holdRound(tx, datasourceId, round))) return null;
         const result = await applyPage(tx, now, datasourceId, round, page);
         let changed = result.changed;
         for (const schema of finished) {
           if (await retireUnread(tx, now, datasourceId, round, schema)) changed = true;
         }
-        read += result.read;
         // Kept as it goes, so a pass that ends without a word still leaves its round to continue.
         await tx
           .update(dataSources)
-          .set({ syncProgress: progressNow(source.progress?.stoppedBy ?? "time-limit") })
+          .set({ syncProgress: { ...progress, tables: progress.tables + result.read } })
           .where(eq(dataSources.id, datasourceId));
         if (changed) await advanceMetadataGeneration(tx, datasourceId);
         return result.read;
@@ -468,6 +525,9 @@ export async function syncDatasource(
         ended = true;
         break;
       }
+      read += applied;
+      gained += applied;
+      through = listed;
       if (signal?.aborted) {
         stoppedBy = "stopped";
         break;
@@ -475,7 +535,7 @@ export async function syncDatasource(
       if (applied > 0 && Date.now() >= until) timeUp = true;
     }
   } catch (error) {
-    failure = error;
+    failure = error instanceof RoundTooOld ? null : error;
     stoppedBy = signal?.aborted ? "stopped" : "error";
   } finally {
     pool?.release();
@@ -485,7 +545,7 @@ export async function syncDatasource(
   const now = services.clock.now();
   if (stoppedBy === null) {
     // The listing ended: every table of the chosen schemas was read.
-    const finished = await services.db.transaction(async (tx) => {
+    const finished = await transaction(services.db, async (tx) => {
       if (!(await holdRound(tx, datasourceId, round))) return false;
       if (await retireUnread(tx, now, datasourceId, round)) {
         await advanceMetadataGeneration(tx, datasourceId);
@@ -517,15 +577,34 @@ export async function syncDatasource(
       .update(dataSources)
       .set({
         syncStatus: "failed",
-        lastSyncError: isNoviError(failure)
-          ? failure.message
-          : "Sync failed unexpectedly; the server log has details.",
+        lastSyncError: failureWords(failure),
         syncProgress: null,
       })
       .where(stillThisRound)
       .returning({ id: dataSources.id });
     if (recorded.length === 0) return roundEnded();
     throw failure;
+  }
+  if (tooOld || gained === 0) {
+    // The round goes no further: what it read stands, and the next sync begins another.
+    const recorded = await services.db
+      .update(dataSources)
+      .set({
+        syncStatus: "unfinished",
+        lastSyncError: unfinishedMessage(tooOld ? "too-old" : "no-progress", failure),
+        syncProgress: null,
+        syncRound: round + 1,
+      })
+      .where(stillThisRound)
+      .returning({ id: dataSources.id });
+    if (recorded.length === 0) return roundEnded();
+    services.logger.warn("A sync ended before it read every table; the next one starts over.", {
+      datasourceId,
+      tables: read,
+      why: tooOld ? "too-old" : "no-progress",
+    });
+    if (failure !== null) throw failure;
+    return;
   }
   const recorded = await services.db
     .update(dataSources)
@@ -544,6 +623,9 @@ export async function syncDatasource(
   });
   if (failure !== null) throw failure;
 }
+
+/** A round that began too long ago: the pass ends it without reading. */
+class RoundTooOld extends Error {}
 
 /**
  * Queues a sync for each source whose interval has passed since its last
