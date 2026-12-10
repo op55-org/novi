@@ -578,7 +578,7 @@ its last sync, and every answer says so ("Data as of 14:05").
 | Organization | | The name in `dev.azure.com/fabrikam`. |
 | Projects | Every project the account can read | Or chosen projects, by name, one per line. An account that cannot read every project must choose. |
 | Sign in with | Personal access token | Or a Microsoft Entra service principal. |
-| Personal access token | | With the **Analytics (Read)** scope (`vso.analytics`), and no other. |
+| Token | | A personal access token with the **Analytics (Read)** scope (`vso.analytics`), and no other. |
 | Tenant ID, Client ID, Client secret | | A service principal's (below). |
 | Service (advanced) | Azure DevOps Services | Or Azure DevOps Server 2020 or later, with its collection address (`https://devops.example.com/tfs/DefaultCollection`). Server takes a personal access token only. |
 | Days of board history (advanced) | 365 | How far back `board_days` goes. Changing it reads `board_days` again. |

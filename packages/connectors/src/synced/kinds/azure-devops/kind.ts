@@ -84,7 +84,7 @@ const FORM: FormSpec = {
         {
           key: "token",
           kind: "secret",
-          label: "Personal access token",
+          label: "Token",
           help: "With the Analytics (Read) scope. Everyone Novi lets see this data source sees all the token can read: Azure DevOps area permissions do not carry over.",
           required: true,
           visibleWhen: { key: "signIn", in: ["pat"] },
