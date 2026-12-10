@@ -9,5 +9,8 @@ export default defineConfig({
       "../../scripts/mariadb-test-server.mjs",
       "../../scripts/postgres-test-server.mjs",
     ],
+    // Each file opens every engine here before its tests, the servers among them, and makes
+    // its tables in each: on a busy machine that outlasts the default of ten seconds.
+    hookTimeout: 60_000,
   },
 });
