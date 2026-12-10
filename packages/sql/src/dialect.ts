@@ -112,6 +112,19 @@ export interface StoredRead {
   nonFinite?: boolean | undefined;
 }
 
+/** A constant of a list bound as one value (`Dialect.bindList`), and the kind it is bound as. */
+export interface ListChoice {
+  value: string | number | boolean;
+  kind: ParamKind;
+}
+
+/** What is known of the value a list's constants are compared with (`Dialect.bindList`). */
+export interface ListSubject {
+  type: BaseType;
+  /** The type as the database names it, where it is a stored column of a known type. */
+  databaseType?: string | undefined;
+}
+
 /** An expression written for a dialect, with what the compiler knows of its value. */
 export interface Compiled {
   sql: Sql;
@@ -274,6 +287,15 @@ export interface TimeOps {
    * that skips some, its instant.
    */
   sortable(value: Compiled): Compiled;
+  /**
+   * Where `compare("=", value, constant)` is a stored column equal to one
+   * bound value (a time constant against a column compared as stored, away
+   * from clock changes): that value and its kind, so a list of such
+   * constants can be bound as one (`Dialect.bindList`) and compared with
+   * `stored.column`; `none` where no stored value equals the constant;
+   * undefined where the comparison is written otherwise.
+   */
+  storedEqual(value: Compiled, constant: Compiled): ListChoice | "none" | undefined;
 }
 
 /** Parts of a wall-clock time a dialect can extract, as whole numbers. */
@@ -418,18 +440,22 @@ export interface Dialect extends RenderTarget {
   /** The longest list one `IN` holds; longer lists are split into several joined by `OR`. */
   maxInList: number;
   /**
-   * A list of constants of one kind a value is compared with (`in`,
-   * `not-in`), bound as one value, where the engine takes a list as one
-   * parameter: so a list of any length binds one value, and `maxParams`
-   * counts it once. Given the constants (none missing: the compiler keeps
-   * Novi's rule for a missing one), the list's fragment (`listParam`), why
-   * it is refused (past what one value may hold), or undefined to bind each
-   * constant as its own.
+   * The constants a value is compared with (`in`, `not-in`) bound as one
+   * value, where the engine takes a list as one parameter: so a list of any
+   * length binds one value, and `maxParams` counts it once. Given the
+   * constants (none missing: the compiler keeps Novi's rule for a missing
+   * one) and what is known of the value they are compared with (for a
+   * stored time, the column as stored), the list's fragment (`listParam`),
+   * why it is refused (past what one value may hold), or undefined to bind
+   * each constant as its own. The list matches what comparing the value
+   * with each constant would: a constant that cannot be a value of the
+   * value's type matches nothing, and is left out where the engine would
+   * otherwise read it as another value.
    */
   bindList?:
     | ((
-        values: readonly (string | number | boolean)[],
-        kind: ParamKind,
+        choices: readonly ListChoice[],
+        subject: ListSubject,
       ) => Sql | { refused: string } | undefined)
     | undefined;
   /**

@@ -20,6 +20,7 @@ import type {
   Compiled,
   Dialect,
   FunctionWriter,
+  ListChoice,
   TimeDialect,
   TimeOps,
   TimeSettings,
@@ -286,6 +287,47 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
     next: (start) => shiftBucket(start, 1, unit, report, weekStart),
   });
 
+  /**
+   * The one stored value of a column equal to an instant, where the column
+   * equal to it is that stored value: undefined where the equality is
+   * written otherwise (a wall-clock reading near a clock change), and
+   * `none` where no stored value is equal to it (a day, against an instant
+   * that is not its midnight).
+   */
+  const storedPoint = (
+    stored: NonNullable<Compiled["stored"]>,
+    at: number,
+    databaseType: string | undefined,
+  ): ListChoice | "none" | undefined => {
+    if (!t.ordered.has(stored.storage)) return undefined;
+    switch (stored.storage) {
+      case "instant":
+        return databaseType !== undefined && t.instantAs?.(databaseType) === "local"
+          ? { value: formatLocal(at, "UTC"), kind: "local" }
+          : { value: at, kind: "instant" };
+      case "epoch-seconds": {
+        const seconds = at / 1000;
+        return { value: seconds, kind: Number.isInteger(seconds) ? "integer" : "number" };
+      }
+      case "epoch-ms":
+        return { value: at, kind: "integer" };
+      case "date": {
+        // A day equals an instant only at its midnight; otherwise no day does.
+        const day = formatDay(at, report);
+        return parseTime(day, report) === at ? { value: day, kind: "date" } : "none";
+      }
+      case "local": {
+        const offset = zoneOffset(at, source);
+        const steady = [at - 2 * DAY, at + 2 * DAY].every(
+          (when) => zoneOffset(when, source) === offset,
+        );
+        return steady ? { value: formatLocal(at + offset, "UTC"), kind: "local" } : undefined;
+      }
+      default:
+        return undefined;
+    }
+  };
+
   /** A stored column compared with an instant as it is stored, when its storage allows. */
   const compareStored = (
     operator: Comparison,
@@ -295,6 +337,11 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
   ): Sql | undefined => {
     if (!t.ordered.has(stored.storage)) return undefined;
     const column = stored.column;
+    if (operator === "=") {
+      const point = storedPoint(stored, at, databaseType);
+      if (point === "none") return FALSE();
+      if (point !== undefined) return sql`(${column} = ${param(point.value, point.kind)})`;
+    }
     const op = raw(operator);
     switch (stored.storage) {
       case "instant": {
@@ -644,7 +691,23 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
     return sql`(${toInstant(left)} ${op} ${toInstant(right)})`;
   };
 
-  return { toInstant, toReportLocal, shown, compare, between, sortable };
+  const storedEqual = (value: Compiled, constant: Compiled): ListChoice | "none" | undefined => {
+    if (
+      value.stored === undefined ||
+      value.bucket !== undefined ||
+      value.storedRead?.present !== undefined ||
+      !isTimeConstant(constant)
+    ) {
+      return undefined;
+    }
+    // As `compare` writes it: a point in time is compared as stored (`compareStored`).
+    const condition = constantCondition("=", value, constant);
+    if (condition === undefined || condition.kind === "none") return "none";
+    if (condition.kind !== "point") return undefined;
+    return storedPoint(value.stored, condition.at, value.databaseType);
+  };
+
+  return { toInstant, toReportLocal, shown, compare, between, sortable, storedEqual };
 }
 
 /**

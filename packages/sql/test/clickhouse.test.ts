@@ -34,8 +34,8 @@ describe("ClickHouse statements", () => {
     expect(request.text).toContain("{p1:String}");
     expect(request.text).toContain("{p2:Float64}");
     expect(request.text).toContain("{p3:DateTime64(3, 'UTC')}");
-    // A list of choices is one array (`Dialect.bindList`).
-    expect(request.text).toContain("IN {p4:Array(Int64)}");
+    // A list of choices is one array in the column's own type (`Dialect.bindList`).
+    expect(request.text).toContain("IN {p4:Array(Int32)}");
     expect(request.params).toEqual([
       "paid'); DROP TABLE orders; --",
       10.5,

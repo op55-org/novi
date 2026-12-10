@@ -727,7 +727,13 @@ covers. What most often needs care:
   before it is sent; the driver refuses the same before sending. Where
   the engine takes a list as one parameter, `bindList` binds the choices
   of `in` and `not-in` as one value (`listParam`), so a list of any length
-  counts once against `maxParams`.
+  counts once against `maxParams`. It is told what the choices are
+  compared with (a stored column's own type, or for a stored time the
+  column as stored), and must match what comparing with each choice
+  would: where the engine would read a choice as another value (wrapping
+  a whole number past its type, cutting places, clamping a day), leave it
+  out, since it matches nothing. `listParam` takes the engine's own name
+  of the values' type where the dialect writes it from the column's.
 - **Conditions** (`definite`): where the engine takes `IS TRUE` only in a
   `WHERE` clause (Redshift), say how a condition is made true or false for
   every row.
