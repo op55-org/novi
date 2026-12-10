@@ -114,6 +114,89 @@ const READS = new Set(["SELECT", "WITH", "VALUES"]);
  */
 const INFLUXQL_READS = new Set(["SELECT", "SHOW"]);
 
+/** What InfluxDB 3 answers of InfluxQL's `SHOW` statements, as people name them. */
+const ANSWERED_SHOWS =
+  "SHOW MEASUREMENTS, SHOW FIELD KEYS, SHOW TAG KEYS, SHOW TAG VALUES, and SHOW RETENTION POLICIES";
+
+/** A column of a `SHOW` statement's answer: text, or true or false. */
+const shown = (name: string, type: "Utf8" | "Boolean" = "Utf8"): PlanColumn => ({ name, type });
+
+/**
+ * Each class of InfluxQL's `SHOW` statements (its reference), by its words
+ * after `SHOW`, and what Novi does with it on InfluxDB 3: the columns of
+ * its answer, as the answer names and types them (the plan of `SHOW
+ * RETENTION POLICIES` names others), or why it is refused before it is
+ * sent. InfluxDB 3 answers five; it refuses the others as it parses them.
+ * Longer classes come before those they begin with.
+ */
+const SHOW_STATEMENTS: readonly {
+  words: readonly string[];
+  columns?: readonly PlanColumn[];
+  refusal?: string;
+}[] = [
+  { words: ["TAG", "VALUES", "EXACT", "CARDINALITY"] },
+  { words: ["TAG", "VALUES", "CARDINALITY"] },
+  { words: ["MEASUREMENTS"], columns: [shown("iox::measurement"), shown("name")] },
+  {
+    words: ["FIELD", "KEYS"],
+    columns: [shown("iox::measurement"), shown("fieldKey"), shown("fieldType")],
+  },
+  { words: ["TAG", "KEYS"], columns: [shown("iox::measurement"), shown("tagKey")] },
+  // A key without a value in the time asked (the last day, unless the statement says) has none.
+  {
+    words: ["TAG", "VALUES"],
+    columns: [shown("iox::measurement"), shown("key"), shown("value")],
+  },
+  {
+    words: ["RETENTION", "POLICIES"],
+    columns: [shown("iox::database"), shown("name"), shown("duration")],
+  },
+  {
+    words: ["DATABASES"],
+    refusal:
+      "A data source reads one database, so Novi does not run SHOW DATABASES, which lists the server's others. Its own measurements are listed by SHOW MEASUREMENTS.",
+  },
+  { words: ["CONTINUOUS", "QUERIES"] },
+  { words: ["DIAGNOSTICS"] },
+  { words: ["FIELD", "KEY", "EXACT", "CARDINALITY"] },
+  { words: ["FIELD", "KEY", "CARDINALITY"] },
+  { words: ["GRANTS"] },
+  { words: ["MEASUREMENT", "EXACT", "CARDINALITY"] },
+  { words: ["MEASUREMENT", "CARDINALITY"] },
+  { words: ["QUERIES"] },
+  { words: ["SERIES", "EXACT", "CARDINALITY"] },
+  { words: ["SERIES", "CARDINALITY"] },
+  { words: ["SERIES"] },
+  { words: ["SHARD", "GROUPS"] },
+  { words: ["SHARDS"] },
+  { words: ["STATS"] },
+  { words: ["SUBSCRIPTIONS"] },
+  { words: ["TAG", "KEY", "EXACT", "CARDINALITY"] },
+  { words: ["TAG", "KEY", "CARDINALITY"] },
+  { words: ["USERS"] },
+];
+
+/**
+ * The columns of an InfluxQL `SHOW` statement's answer (`SHOW_STATEMENTS`);
+ * undefined for any other statement. One InfluxDB 3 does not answer, or
+ * Novi does not run, is refused in words of its own.
+ */
+function showColumns(text: string): readonly PlanColumn[] | undefined {
+  const words = influxqlWords(text, 5) ?? [];
+  if (words[0] !== "SHOW") return undefined;
+  const after = words.slice(1);
+  const found = SHOW_STATEMENTS.find((each) =>
+    each.words.every((word, index) => after[index] === word),
+  );
+  if (found?.columns !== undefined) return found.columns;
+  const named = found === undefined ? "This SHOW statement" : `SHOW ${found.words.join(" ")}`;
+  throw new NoviError(
+    "unsupported",
+    found?.refusal ??
+      `InfluxDB 3 answers ${ANSWERED_SHOWS}, and no other: ${named} is not one of them.`,
+  );
+}
+
 /** The languages a run may be in, by `RunRequest.kind`, and where each is sent. */
 const LANGUAGES = {
   sql: "/api/v3/query_sql",
@@ -641,6 +724,8 @@ class InfluxdbConnection implements Connection {
     const params = sentParams(request.params as SqlParam[], kinds, language);
     if (language === "sql") checkStatement(request.text, { lexer: POSTGRES_LEXER, reads: READS });
     else checkInfluxql(request.text);
+    // A SHOW statement's columns are its answer's, which its plan may not say.
+    const answered = language === "influxql" ? showColumns(request.text) : undefined;
     const label = runLabel(options.runId);
     // The run's label leads the statement, so the server's list of queries names it.
     const text = `/* ${label} */ ${request.text}`;
@@ -665,12 +750,15 @@ class InfluxdbConnection implements Connection {
     let columns: RunColumn[];
     let readers: ((value: unknown) => DriverValue)[];
     try {
-      const described = await untilStopped(
-        language === "sql"
-          ? this.#describe(text, params, lease)
-          : this.#explain(text, params, lease),
-        control,
-      );
+      const described =
+        answered !== undefined
+          ? answered
+          : await untilStopped(
+              language === "sql"
+                ? this.#describe(text, params, lease)
+                : this.#explain(text, params, lease),
+              control,
+            );
       columns = described.map((column) => ({
         name: column.name,
         databaseType: column.type,
@@ -719,7 +807,9 @@ class InfluxdbConnection implements Connection {
           if (line === "") continue;
           const row = parseRow(line);
           // A name the plan did not give would be read as missing values.
-          for (const name in row) if (!known.has(name)) throw unknownColumn();
+          for (const name in row) {
+            if (!known.has(name)) throw answered ? unknownShownColumn(name) : unknownColumn();
+          }
           const values = names.map((name, index) =>
             (readers[index] as (value: unknown) => DriverValue)(row[name]),
           );
@@ -843,40 +933,49 @@ function sentParams(
  * says so of more.
  */
 function checkInfluxql(text: string): void {
-  const keyword = influxqlKeyword(text);
-  if (keyword === undefined) {
+  const words = influxqlWords(text, 1);
+  if (words === undefined) {
     throw new NoviError(
       "invalid-query",
       "A comment in this query is not closed. Close it and run the query again.",
     );
   }
-  if (keyword === null) throw emptyStatement();
+  const keyword = words[0];
+  if (keyword === undefined) throw emptyStatement();
   if (!INFLUXQL_READS.has(keyword)) throw notReadOnly(`This ${keyword} statement`);
 }
 
 /**
- * The first word of InfluxQL text, upper-cased, after space and comments:
- * null when there is none, undefined when a comment is not closed.
+ * The first `count` words of InfluxQL text, upper-cased, each after space
+ * and comments: fewer where the text has fewer (none for text of space and
+ * comments alone), undefined when a comment is not closed. A word is
+ * letters; what is not ends the list (an empty word where text follows).
  */
-function influxqlKeyword(text: string): string | null | undefined {
+function influxqlWords(text: string, count: number): string[] | undefined {
+  const words: string[] = [];
   let at = 0;
-  for (;;) {
-    while (at < text.length && /\s/.test(text[at] as string)) at += 1;
-    if (text.startsWith("--", at)) {
-      const end = text.indexOf("\n", at);
-      if (end === -1) return null;
-      at = end + 1;
-    } else if (text.startsWith("/*", at)) {
-      const end = text.indexOf("*/", at + 2);
-      if (end === -1) return undefined;
-      at = end + 2;
-    } else break;
+  while (words.length < count) {
+    for (;;) {
+      while (at < text.length && /\s/.test(text[at] as string)) at += 1;
+      if (text.startsWith("--", at)) {
+        const end = text.indexOf("\n", at);
+        if (end === -1) return words;
+        at = end + 1;
+      } else if (text.startsWith("/*", at)) {
+        const end = text.indexOf("*/", at + 2);
+        if (end === -1) return undefined;
+        at = end + 2;
+      } else break;
+    }
+    if (at >= text.length) return words;
+    const word = /[A-Za-z]+/y;
+    word.lastIndex = at;
+    const found = word.exec(text);
+    if (found === null) return [...words, ""];
+    words.push(found[0].toUpperCase());
+    at = word.lastIndex;
   }
-  const word = /[A-Za-z]+/y;
-  word.lastIndex = at;
-  const found = word.exec(text);
-  if (found === null) return at >= text.length ? null : "";
-  return found[0].toUpperCase();
+  return words;
 }
 
 /** Refuses two columns of one name: rows arrive named by column, so they could not be told apart. */
@@ -923,6 +1022,14 @@ function unknownColumn(): NoviError {
   return new NoviError(
     "invalid-query",
     "Novi cannot tell this query's columns apart: InfluxDB writes their names in its plan as they are, and one of them holds a colon followed by a type and a comma. Give that column a plain name (… AS another_name).",
+  );
+}
+
+/** The refusal of a row of a `SHOW` statement's answer with a column its class does not have. */
+function unknownShownColumn(name: string): NoviError {
+  return new NoviError(
+    "query-failed",
+    `InfluxDB answered this SHOW statement with a column Novi does not know it to have ("${name}"), so Novi cannot read its answer. Check that the server runs InfluxDB 3 Core or Enterprise.`,
   );
 }
 

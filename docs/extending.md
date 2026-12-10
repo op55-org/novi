@@ -1043,7 +1043,7 @@ Things to settle for a language, as InfluxQL did:
 | What hides `{{` from the lexer | `'…'` and `"…"` with backslash escapes, `--` and `/* */` comments, and regular expressions `/…/` wherever its grammar lets an operand begin (`NativeSyntax.regexes`: at the start, after `SELECT`, `FROM`, `WHERE`, `BY`, `AND`, `OR`, and after `(`, `,`, a qualified measurement's `.`, and every operator); after an operand `/` divides |
 | How values are bound | Named parameters `$1`, `$2`, … in the request's body; the engine's own placeholders in the text are refused |
 | What a value may be | Text, numbers, true or false, and times as text; a number the language cannot hold exactly and a missing value are refused |
-| What the columns are | A run's types from the engine (InfluxQL: the plan's schema from `EXPLAIN VERBOSE`); a result whose columns cannot be told apart is refused |
+| What the columns are | A run's types from the engine (InfluxQL: the plan's schema from `EXPLAIN VERBOSE`; a `SHOW` statement's, its answer's, held by the driver for each class the server answers, since a plan may name others); a result whose columns cannot be told apart is refused |
 | What only reads | Statements the driver lets through (`SELECT`, `SHOW`), with the server the second lock |
 | Built on | Never: only SQL is embedded in SQL |
 

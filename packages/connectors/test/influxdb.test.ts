@@ -664,6 +664,112 @@ if (server.url === null || server.token === null) {
         expect(since.values[2]).toEqual([150]);
       });
 
+      it("answers each SHOW statement InfluxDB 3 answers, with the columns of its answer", async () => {
+        const text = (column: string) => [column, "string"];
+        const shows: [string, string[][], unknown[][]][] = [
+          [
+            "SHOW MEASUREMENTS WITH MEASUREMENT =~ /^(customers|orders)$/",
+            [text("iox::measurement"), text("name")],
+            [
+              ["measurements", "measurements"],
+              ["customers", "orders"],
+            ],
+          ],
+          [
+            "SHOW FIELD KEYS FROM orders",
+            [text("iox::measurement"), text("fieldKey"), text("fieldType")],
+            [
+              ["orders", "orders", "orders"],
+              ["customer_id", "id", "total"],
+              ["integer", "integer", "float"],
+            ],
+          ],
+          [
+            "SHOW TAG KEYS FROM orders",
+            [text("iox::measurement"), text("tagKey")],
+            [["orders"], ["region"]],
+          ],
+          // Its values are the last day's unless the statement says another time.
+          [
+            'SHOW TAG VALUES FROM readings WITH KEY = "host" WHERE time > 0',
+            [text("iox::measurement"), text("key"), text("value")],
+            [["readings"], ["host"], ["alpha"]],
+          ],
+          [
+            "SHOW RETENTION POLICIES",
+            [text("iox::database"), text("name"), text("duration")],
+            [[made], ["autogen"], ["0s"]],
+          ],
+        ];
+        for (const [statement, columns, values] of shows) {
+          expect({ statement, ...(await read(influxql(statement))) }).toEqual({
+            statement,
+            columns,
+            values,
+          });
+        }
+      });
+
+      it("refuses every other SHOW statement of InfluxQL in words true of it, before it is sent", async () => {
+        // Every SHOW of InfluxQL's reference that InfluxDB 3 does not answer, with what follows
+        // its class where its grammar needs it.
+        const unanswered = [
+          ["CONTINUOUS QUERIES", ""],
+          ["DIAGNOSTICS", ""],
+          ["FIELD KEY CARDINALITY", ""],
+          ["FIELD KEY EXACT CARDINALITY", ""],
+          ["GRANTS", " FOR admin"],
+          ["MEASUREMENT CARDINALITY", ""],
+          ["MEASUREMENT EXACT CARDINALITY", ""],
+          ["QUERIES", ""],
+          ["SERIES", ""],
+          ["SERIES CARDINALITY", ""],
+          ["SERIES EXACT CARDINALITY", ""],
+          ["SHARD GROUPS", ""],
+          ["SHARDS", ""],
+          ["STATS", ""],
+          ["SUBSCRIPTIONS", ""],
+          ["TAG KEY CARDINALITY", ""],
+          ["TAG KEY EXACT CARDINALITY", ""],
+          ["TAG VALUES CARDINALITY", ' WITH KEY = "host"'],
+          ["TAG VALUES EXACT CARDINALITY", ' WITH KEY = "host"'],
+          ["USERS", ""],
+        ];
+        const answers =
+          "SHOW MEASUREMENTS, SHOW FIELD KEYS, SHOW TAG KEYS, SHOW TAG VALUES, and SHOW RETENTION POLICIES";
+        for (const [words, rest] of unanswered) {
+          const statement = `SHOW ${words}${rest}`;
+          // The server refuses it as it parses it, so what Novi says of it is true.
+          await expect(
+            admin("POST", "/api/v3/query_influxql", { db: made, q: statement, format: "jsonl" }),
+          ).rejects.toThrow(/invalid SHOW/);
+          const error = await failure(connection.run(influxql(statement), options()));
+          expect({ statement, code: error.code, message: error.message }).toEqual({
+            statement,
+            code: "unsupported",
+            message: `InfluxDB 3 answers ${answers}, and no other: SHOW ${words} is not one of them.`,
+          });
+        }
+        // One that is no class at all.
+        expect((await failure(connection.run(influxql("SHOW NOTHING"), options()))).message).toBe(
+          `InfluxDB 3 answers ${answers}, and no other: This SHOW statement is not one of them.`,
+        );
+        // The server's other databases are not this data source's.
+        expect(
+          await admin("POST", "/api/v3/query_influxql", {
+            db: made,
+            q: "SHOW DATABASES",
+            format: "jsonl",
+          }),
+        ).toContain(`"iox::database":"${made}"`);
+        const databases = await failure(connection.run(influxql("SHOW DATABASES"), options()));
+        expect({ code: databases.code, message: databases.message }).toEqual({
+          code: "unsupported",
+          message:
+            "A data source reads one database, so Novi does not run SHOW DATABASES, which lists the server's others. Its own measurements are listed by SHOW MEASUREMENTS.",
+        });
+      });
+
       it("compares a whole number past 2^53 exactly", async () => {
         await write(made, [
           "orders,region=east id=9007199254740993i,customer_id=3i,total=1 1709553600000000001",

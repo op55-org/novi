@@ -715,7 +715,12 @@ InfluxDB 3 Enterprise compacts files and has no such limit.
 
 **InfluxQL.** A question written by hand may be in InfluxQL instead of
 SQL (its `language` is `influxql`). Novi runs `SELECT` and `SHOW`
-statements, one at a time. Variables are value tags (`{{host}}`), sent as
+statements, one at a time. InfluxDB 3 answers `SHOW MEASUREMENTS`,
+`SHOW FIELD KEYS`, `SHOW TAG KEYS`, `SHOW TAG VALUES` (the last day's
+values, unless the statement names a time: `WHERE time > now() - 30d`),
+and `SHOW RETENTION POLICIES`, and no other `SHOW`; Novi says so before it
+sends one. `SHOW DATABASES` is refused, since a data source reads one
+database and it would list the server's others. Variables are value tags (`{{host}}`), sent as
 parameters: text, numbers, true or false, and times, which InfluxQL reads
 as times where they are compared with `time`. Field filters, which Novi
 writes as SQL, are refused in InfluxQL, as is a question built on an
