@@ -12,6 +12,7 @@ import {
   type TrialDecision,
   type UserAttributes,
   userAttributesSchema,
+  withoutHiddenCharacters,
 } from "@novi/core";
 import { and, eq, sql } from "drizzle-orm";
 import { inIds, inTexts } from "../db/arrays.ts";
@@ -89,16 +90,15 @@ export function attributeOf(value: Json | undefined): AttributeValue | null {
 }
 
 /**
- * A name for a new account: what the provider says, without control
- * characters or the marks that change the direction text is drawn in
- * (which would let a name show as other text), else the address before
- * its `@`.
+ * A name for a new account: what the provider says, without the
+ * characters a name cannot hold (`core`'s `names.ts`: control characters,
+ * the marks that change the direction text is drawn in, which would let a
+ * name show as other text, and characters that are not shown), else the
+ * address before its `@`.
  */
 export function newName(identity: Pick<ExternalIdentity, "name">, email: string): string {
   const parsed = entityNameSchema.safeParse(
-    (identity.name ?? "")
-      .replace(/\p{Bidi_Control}+/gu, "")
-      .replace(/\p{Cc}+/gu, " ")
+    withoutHiddenCharacters(identity.name ?? "")
       .replace(/\s+/g, " ")
       .slice(0, 255),
   );

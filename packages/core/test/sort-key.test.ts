@@ -2,9 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   collectionRoutes,
   compareSortKeys,
+  dashboardRoutes,
   hasControlCharacters,
   MAX_SORT_KEY_BYTES,
+  nameCharacterProblem,
   nameSortKey,
+  withoutHiddenCharacters,
 } from "../src/index.ts";
 
 /** Names in the order the keys give them. */
@@ -281,7 +284,88 @@ describe("a name's sort key, in a dozen scripts", () => {
   });
 });
 
+const RULE =
+  "A name cannot hold line breaks, tabs, or characters that are not shown or that change the direction of text.";
+
 describe("a name", () => {
+  it.each([
+    { name: "Orders\u200Bby month", remove: "the zero-width space (U+200B)" },
+    { name: "Invoice \u202Efdp.exe", remove: "the right-to-left override (U+202E)" },
+    { name: "Line\u2028two", remove: "the line separator (U+2028)" },
+    { name: "Para\u2029two", remove: "the paragraph separator (U+2029)" },
+    { name: "Tab\tname", remove: "the tab (U+0009)" },
+    { name: "Orders\nby month", remove: "the line break (U+000A)" },
+    { name: "Orders\u0085", remove: "the hidden character U+0085" },
+    {
+      name: "a\u2066b\u2069c",
+      remove: "the left-to-right isolate (U+2066) and the pop directional isolate (U+2069)",
+    },
+    { name: "soft\u00ADhyphen", remove: "the soft hyphen (U+00AD)" },
+    { name: "Hebrew \u200Fmark", remove: "the right-to-left mark (U+200F)" },
+    { name: "Orders\uFEFFby month", remove: "the zero-width no-break space (U+FEFF)" },
+    { name: "tag\u{E0041}", remove: "the hidden character U+E0041" },
+    { name: "half \uD800 a pair", remove: "the hidden character U+D800" },
+    {
+      name: "\u200B\u202E\u2028\u200B\u2066",
+      remove:
+        "the zero-width space (U+200B), the right-to-left override (U+202E), the line separator (U+2028), and 1 more like it",
+    },
+  ])("is refused holding $remove, saying to remove it", ({ name, remove }) => {
+    const made = collectionRoutes.create.body?.safeParse({
+      name,
+      parentId: "00000000-0000-7000-8000-000000000010",
+    });
+    expect(made?.success).toBe(false);
+    expect(made?.error?.issues[0]?.message).toBe(`${RULE} Remove ${remove}.`);
+    expect(nameCharacterProblem(name)).toBe(`${RULE} Remove ${remove}.`);
+  });
+
+  it.each([
+    "Orders by month",
+    "Zoë Zander",
+    "مرحبا بالعالم",
+    "שלום עולם",
+    "नमस्ते",
+    // Zero-width joiner and non-joiner, which Indic scripts and Persian need.
+    "क्\u200Dष",
+    "می\u200Cخواهم",
+    // Emoji sequences: joined, with a presentation selector, a subdivision's flag.
+    "👨\u200D👩\u200D👧 family",
+    "❤\uFE0F",
+    "🏴\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F} Scotland",
+  ])("is taken holding %s", (name) => {
+    expect(nameCharacterProblem(name)).toBeNull();
+    const made = collectionRoutes.create.body?.safeParse({
+      name,
+      parentId: "00000000-0000-7000-8000-000000000010",
+    });
+    expect(made?.success).toBe(true);
+  });
+
+  it("is held to the rule in a dashboard's tabs as in every name", () => {
+    const tab = { id: "00000000-0000-7000-8000-000000000020", name: "North\u202E" };
+    const saved = dashboardRoutes.save.body?.safeParse({
+      revision: 1,
+      name: "Sales",
+      description: null,
+      parameters: [],
+      tabs: [tab],
+      cards: [],
+    });
+    expect(saved?.success).toBe(false);
+    expect(saved?.error?.issues[0]?.message).toBe(
+      `${RULE} Remove the right-to-left override (U+202E).`,
+    );
+  });
+
+  it("made from someone else's text, keeps what is shown and makes breaks blanks", () => {
+    expect(withoutHiddenCharacters("Mallory \u202Egnp.exe\u202C\u200B\u2028x\ty")).toBe(
+      "Mallory gnp.exe x y",
+    );
+    const flag = "🏴\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}";
+    expect(withoutHiddenCharacters(`${flag}\u{E0041} a\u200Db`)).toBe(`${flag} a\u200Db`);
+  });
+
   it("holds no control characters", () => {
     expect(hasControlCharacters("Orders\nby month")).toBe(true);
     expect(hasControlCharacters("Orders\u0085")).toBe(true);
@@ -291,8 +375,6 @@ describe("a name", () => {
       parentId: "00000000-0000-7000-8000-000000000010",
     });
     expect(made?.success).toBe(false);
-    expect(made?.error?.issues[0]?.message).toBe(
-      "A name cannot hold line breaks, tabs, or other control characters.",
-    );
+    expect(made?.error?.issues[0]?.message).toBe(`${RULE} Remove the hidden character U+0001.`);
   });
 });

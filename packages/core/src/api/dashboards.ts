@@ -91,6 +91,12 @@ export const tabSchema = z.strictObject({
 });
 export type Tab = z.infer<typeof tabSchema>;
 
+/** A tab as a save sends it, its name held to the rule for every name. */
+export const tabInputSchema = z.strictObject({
+  id: idSchema,
+  name: entityNameSchema,
+});
+
 /**
  * A card's question as the dashboard shows it: enough to draw the card. A
  * person who may not see the question gets `available: false` and nothing
@@ -242,7 +248,7 @@ export const dashboardDocumentSchema = z.strictObject({
   name: entityNameSchema,
   description: descriptionSchema,
   parameters: z.array(parameterSchema).max(50),
-  tabs: z.array(tabSchema).max(50),
+  tabs: z.array(tabInputSchema).max(50),
   cards: z.array(cardInputSchema).max(500),
   questions: z.array(ownedQuestionSchema).max(500).optional(),
 });

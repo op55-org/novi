@@ -553,7 +553,7 @@ describe("addresses", () => {
     }
   });
 
-  it("refuses an address the invitation schema refuses, and takes direction marks out of names", async () => {
+  it("refuses an address the invitation schema refuses, and takes hidden characters out of names", async () => {
     const world = await ssoWorld({ admission: { newPeople: "anyone" } });
     try {
       const odd = await world.signIn(
@@ -564,10 +564,10 @@ describe("addresses", () => {
         person("odd-2", {
           email: "odd@example.com",
           email_verified: true,
-          name: "Mallory ‮gnp.exe‬ ⁦x⁩",
+          name: "Mallory ‮gnp.exe‬ ⁦x⁩\u200B\u2028y",
         }),
       );
-      expect((await named.browser.ok(meRoutes.get, {})).user.name).toBe("Mallory gnp.exe x");
+      expect((await named.browser.ok(meRoutes.get, {})).user.name).toBe("Mallory gnp.exe x y");
     } finally {
       await world.stop();
     }
