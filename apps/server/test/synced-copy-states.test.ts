@@ -1,4 +1,15 @@
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,7 +26,12 @@ import {
 import { datasourceRoutes, type Json, NoviError, type Query, runRoutes } from "@novi/core";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { claimSyncFolder } from "../src/datasources/sync-folder.ts";
+import {
+  claimSyncFolder,
+  installationId,
+  MARKER,
+  ownsSyncFolder,
+} from "../src/datasources/sync-folder.ts";
 import { syncCopy, tidyCopies } from "../src/datasources/synced.ts";
 import { dataSources, jobs, syncedCopies } from "../src/db/schema.ts";
 import { syncedEngine } from "../src/engines.ts";
@@ -786,6 +802,117 @@ describe("a service that echoes a secret", () => {
 });
 
 describe("a folder of copies", () => {
+  /** A new folder, given to `use` and removed after. */
+  async function inFolder(use: (folder: string) => Promise<void>) {
+    const folder = mkdtempSync(join(tmpdir(), "novi-marker-"));
+    try {
+      await use(folder);
+    } finally {
+      const marker = join(folder, MARKER);
+      if (existsSync(marker)) chmodSync(marker, 0o600);
+      rmSync(folder, { recursive: true, force: true });
+    }
+  }
+  const write = (folder: string, text: string) => writeFileSync(join(folder, MARKER), text);
+  const asRoot = process.getuid?.() === 0;
+
+  const unreadable: [string, (folder: string, ours: string) => void, RegExp][] = [
+    ["empty", (folder) => write(folder, ""), /Its marker \(\.novi-installation\.json\) is empty\./],
+    ["blank", (folder) => write(folder, " \n"), /is empty\./],
+    ["not JSON", (folder) => write(folder, "{version"), /is damaged: it is not JSON\./],
+    [
+      "JSON Novi did not write",
+      (folder) => write(folder, JSON.stringify({ version: 2, installation: "someone" })),
+      /is damaged: it is not one Novi wrote\./,
+    ],
+    [
+      "of a newer release",
+      (folder) =>
+        write(
+          folder,
+          JSON.stringify({ version: 3, installation: randomUUID(), folder: randomUUID(), more: 1 }),
+        ),
+      /was written by a newer release of Novi, which this server cannot read\. Run that release or a later one\./,
+    ],
+    ["a folder", (folder) => mkdirSync(join(folder, MARKER)), /is a folder, not a file\./],
+    [
+      "a link to nothing",
+      (folder) => symlinkSync(join(folder, "gone.json"), join(folder, MARKER)),
+      /is a link to a file that is not there\./,
+    ],
+    ...(asRoot
+      ? []
+      : ([
+          [
+            "unreadable by the user Novi runs as",
+            (folder: string, ours: string) => {
+              write(folder, ours);
+              chmodSync(join(folder, MARKER), 0o000);
+            },
+            /Novi cannot read its marker \(\.novi-installation\.json\): EACCES\. Check that the user Novi runs as may read it\./,
+          ],
+        ] as const)),
+  ];
+
+  it.each(unreadable)(
+    "refuses a marker that is %s, saying what it is, and claims nothing there",
+    async (_, make, why) => {
+      await claimSyncFolder(server.services.db, syncDir);
+      const ours = readFileSync(join(syncDir, MARKER), "utf8");
+      await inFolder(async (folder) => {
+        make(folder, ours);
+        const refused = await claimSyncFolder(server.services.db, folder).then(
+          () => null,
+          (error: unknown) => error as Error,
+        );
+        expect(refused?.message).toMatch(
+          /^Novi cannot tell whether the folder synced data sources keep their copies in \(.*, NOVI_SYNC_DIR\) is this installation's, so it does not use it\. /,
+        );
+        expect(refused?.message).toMatch(why);
+        expect(refused?.message).toMatch(
+          /If the folder is this installation's alone, remove the marker and Novi writes it again; otherwise give this installation a folder of its own\.$/,
+        );
+        expect(refused?.message).not.toMatch(/another Novi installation/);
+        expect(await ownsSyncFolder(server.services.db, folder)).toBe(false);
+      });
+    },
+  );
+
+  it("takes a marker of this installation however it is reached, and one written before folders had ids", async () => {
+    const installation = await installationId(server.services.db);
+    const ours = await claimSyncFolder(server.services.db, syncDir);
+    // A link to this installation's marker is its marker.
+    await inFolder(async (folder) => {
+      symlinkSync(join(syncDir, MARKER), join(folder, MARKER));
+      expect(await claimSyncFolder(server.services.db, folder)).toBe(ours);
+      expect(await ownsSyncFolder(server.services.db, folder)).toBe(true);
+    });
+    // A marker of the first shape: the folder is known by the installation's id.
+    await inFolder(async (folder) => {
+      write(folder, JSON.stringify({ version: 1, installation }));
+      expect(await claimSyncFolder(server.services.db, folder)).toBe(installation);
+    });
+    // And of another installation, refused as another's.
+    await inFolder(async (folder) => {
+      write(folder, JSON.stringify({ version: 1, installation: randomUUID() }));
+      await expect(claimSyncFolder(server.services.db, folder)).rejects.toThrow(
+        /belongs to another Novi installation/,
+      );
+    });
+    // An empty folder: this installation marks it, with an id of its own.
+    await inFolder(async (folder) => {
+      const made = await claimSyncFolder(server.services.db, folder);
+      expect(made).not.toBe(ours);
+      expect(JSON.parse(readFileSync(join(folder, MARKER), "utf8"))).toEqual({
+        version: 2,
+        installation,
+        folder: made,
+      });
+      expect(await claimSyncFolder(server.services.db, folder)).toBe(made);
+      expect(readdirSync(folder)).toEqual([MARKER]);
+    });
+  });
+
   it("belongs to one installation: another touches nothing there and syncs nothing there", async () => {
     const id = await addLedger();
     await runJobs();
