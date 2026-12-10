@@ -310,6 +310,12 @@ is offered as the data, or to join, beside the tables: `GET
 the source's questions the person may build on (`query` on every table
 each reads; for one in SQL, SQL on the source), and says of one in SQL
 whose columns are not known until it runs again (`columnsKnown: false`).
+It lists none on a source whose engine builds no questions (no dialect),
+and no question written in another of the engine's languages. The builder
+offers a source to build on only when its summary says the engine builds
+questions (`capabilities.structured`); Browse says of one that does not
+which languages its questions are written in, by the summary's
+`languages`.
 
 **Defaults the compiler applies.** A stage that groups and has no sort is
 sorted by its groupings. A stage that neither groups nor sorts keeps the

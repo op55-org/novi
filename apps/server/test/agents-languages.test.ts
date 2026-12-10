@@ -9,6 +9,8 @@ import {
   metadataRoutes,
   NoviError,
   newId,
+  questionRoutes,
+  ROOT_COLLECTION_ID,
   SQLITE_FUNCTIONS,
 } from "@novi/core";
 import { type Dialect, type NativeLanguage, sqlite, sqlLanguage } from "@novi/sql";
@@ -23,7 +25,8 @@ import { createTestServer, type TestClient, type TestServer } from "./support/se
  * SQLite in memory, one taking SQL and a language of its own, and one
  * taking only its own language, with no dialect. What the tools say of a
  * data source, what they take and refuse, and how results are kept apart,
- * are read from the engines' declarations alone.
+ * are read from the engines' declarations alone. So are the saved questions
+ * the builder offers to build on.
  */
 
 /** A language of the toys' own: written and bound as SQLite's SQL is, run as requests of its own kind. */
@@ -375,5 +378,36 @@ describe("a dashboard's own question written by hand, drafted and published", ()
     expect(dashboard.questions.map((question) => question.query)).toMatchObject([
       { type: "native", language: "toyql" },
     ]);
+  });
+});
+
+describe("saved questions offered to build on", () => {
+  it("are those written in the engine's SQL, and none on an engine with no dialect", async () => {
+    const save = (name: string, datasourceId: string, language?: string) =>
+      admin.ok(questionRoutes.create, {
+        body: {
+          name,
+          collectionId: ROOT_COLLECTION_ID,
+          query: {
+            type: "native" as const,
+            version: 1 as const,
+            datasourceId,
+            ...(language === undefined ? {} : { language }),
+            text: "SELECT region FROM sales",
+            tags: [],
+          },
+        },
+      });
+    await save("In its first language", twoId);
+    await save("In SQL", twoId, "sql");
+    await save("In ToyQL", twoId, "toyql");
+    await save("Only ToyQL", ownId);
+    const offered = async (id: string) =>
+      (await admin.ok(metadataRoutes.questions, { params: { id }, query: {} })).questions.map(
+        (question) => question.name,
+      );
+    // A question in ToyQL is not embedded in SQL, so nothing is built on it.
+    expect(await offered(twoId)).toEqual(["In its first language", "In SQL"]);
+    expect(await offered(ownId)).toEqual([]);
   });
 });
