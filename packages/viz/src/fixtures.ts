@@ -335,6 +335,28 @@ export function checkoutFunnel(): ResultSet {
   );
 }
 
+/** The checkout funnel as unique visitors reaching each step: a distinct count, which does not add up. */
+export function checkoutVisitors(): ResultSet {
+  return makeResult(
+    [
+      { name: "step", displayName: "Step", baseType: "string" },
+      {
+        name: "count_distinct_visitor",
+        displayName: "Distinct values of Visitor",
+        baseType: "integer",
+        kind: "aggregation",
+        additive: false,
+      },
+    ],
+    [
+      ["Visited the shop", 21_044],
+      ["Viewed a product", 15_310],
+      ["Added to cart", 5_206],
+      ["Paid", 2_871],
+    ],
+  );
+}
+
 /** One number: revenue this year. */
 export function totalRevenue(): ResultSet {
   return makeResult([REVENUE], [[1_368_253.1]]);

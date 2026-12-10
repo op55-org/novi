@@ -111,6 +111,13 @@ export const NEEDS_GROUPING =
 export const NEEDS_ADDITIVE =
   "Needs a number that adds up, such as a count or a sum; averages and distinct counts do not.";
 
+/**
+ * Why a funnel of a measure that does not add up cannot draw its rows:
+ * Herceg draws a step of several rows as their sum.
+ */
+export const ONE_ROW_PER_STEP =
+  "Needs one row for each step: its number does not add up, so rows of one step cannot be combined.";
+
 /** A measure that adds up: something to measure whose values are sums or counts. */
 export const isAdditiveMeasure = (column: VizColumn): boolean =>
   isMeasure(column) && isAdditive(column);
