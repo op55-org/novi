@@ -2277,6 +2277,10 @@ and by the admin screens to explain):
 - New data sources ask who may use them: everyone may build questions,
   everyone may see saved questions, or administrators only.
 
+An agent is decided as its person is, then narrowed by its token's scopes
+and limits ([Who an agent is](#who-an-agent-is)): it never gets what its
+person would be refused.
+
 All decisions go through one module in the server. Routes never test
 groups themselves, and API responses carry what the person may do
 (`actions` on every collection, dashboard, question, and listed item:
@@ -2286,25 +2290,25 @@ app offers exactly those and never recomputes them.
 
 ## Agents
 
-Novi can be used by software agents as well as by people: an assistant
-inside the app, and outside agents (a chat app, an editor, a script)
-through the Model Context Protocol. Both use one set of tools over the same
-services and the same access rules as the web app. The parts marked
-planned are not built; the design below is what the rest of the app is
-kept ready for.
+Novi can be used by software agents as well as by people: outside agents
+(a chat app, an editor, a script) through the Model Context Protocol now,
+and an assistant inside the app later. Both use one set of tools over the
+same services and the same access rules as the web app. Running agents is
+in [running.md](running.md#agents); adding a tool, in
+[extending.md](extending.md#adding-a-tool-for-agents).
 
 | Part | Design | Status |
 | --- | --- | --- |
-| Typed documents | Queries, visualization settings, parameters, and dashboard layouts are JSON documents with schemas in `core`. Every edit function of the query library is total: it returns the new query, what it had to drop, or a refusal, and `resolve` returns problems with paths and messages, so a model can correct itself. `sentence()` shows a person what an agent built in the product's words. | Exists |
-| Typed routes | Every route is a contract in `core`. A JSON Schema of each (for tools and an OpenAPI description) is derived from it. | Contracts exist; the derived descriptions are planned |
-| Who an agent is | The person who authorized it is the ceiling: an agent can do nothing that person cannot, and their row policies apply. Under that ceiling the agent has an identity of its own: the client, the token, the scopes the person approved (read content, read data, save drafts, publish), the data sources and collections it was limited to, and its budgets. Access rules take that invocation context with the subject; audit events and query executions record it; a person or an administrator can revoke it. | Subjects exist; the invocation context is planned |
-| Tools | A registry. A tool is a name, a description, input and output schemas, the scope it needs, and a handler over the server's services: find content, list data sources and tables, describe a table, check a query, run a query, read a question or dashboard, draft a question or dashboard. | Planned |
-| Proposing and committing | Tools make drafts. A draft becomes a saved question or dashboard, or replaces one, only by an act of the person in the app, or, for an outside client, by a separate tool that needs the publish scope, the revision being replaced, and a description of the change that is recorded. Saving is idempotent, nothing is deleted by a tool, and a draft goes to the person's own collection unless they chose another. | Planned |
-| What leaves Novi | Disclosure is decided apart from access. For each model provider, and for outside clients, an administrator chooses what tool results may hold: metadata only, or rows as well, with limits per call and in total. "Metadata only" covers every path: no rows, sample values, value lists, stored SQL, descriptions marked sensitive, or database error text. Once a result has left for an outside client, Novi no longer controls it; the consent screen says so. | Planned |
-| Budgets | Per invocation and per person: tool calls, statements and their warehouse work, rows and bytes returned in total, and model usage. | Planned |
-| MCP server | An adapter over the tool registry at `/mcp`, built on a maintained implementation of the protocol, speaking JSON-RPC over streamable HTTP (not the app's own run stream), for named protocol revisions and tested against named clients. Bearer tokens only, checked apart from the browser's cookie and cross-site rules. Novi is the resource server and its own authorization server: discovery of both, authorization code with PKCE, tokens bound to this resource, a person, and scopes, with expiry and revocation; client metadata fetched under the same host rules as data sources. Personal access tokens for scripts. Off until an administrator turns it on. | Planned |
+| Typed documents | Queries, visualization settings, parameters, and dashboard layouts are JSON documents with schemas in `core`. Every edit function of the query library is total, and `resolve` returns problems with paths and messages, so a model can correct itself. `sentence()` shows a person what an agent built in the product's words. | Exists |
+| Typed routes | Every route is a contract in `core`; each tool's input and output are zod schemas in `core` (`agent-tools.ts`), from which their JSON Schemas are derived. | Exists; an OpenAPI description of the routes is planned |
+| Who an agent is | An invocation travels with the person's subject (below). | Exists |
+| Tools | A registry in the services (`apps/server/src/agents`), eleven tools. | Exists |
+| Proposing and committing | Drafts, and a publish tool that needs its own scope. | Exists |
+| What leaves Novi | One choice per installation for outside clients: metadata only, or rows as well. | Exists; a choice per model provider is planned |
+| Budgets | Per token and per person, per day. | Exists for calls, statements, rows, bytes returned, bytes read; model usage is planned |
+| MCP server | `/mcp`, with personal access tokens. | Exists; Novi as its own authorization server (discovery, authorization code with PKCE, tokens bound to this resource, registered clients) is planned |
 | Assistant | A panel in the app. The person asks; a model calls the same tools, in a loop Novi runs; what it makes appears as a draft the person reviews and saves. | Planned |
-| Model providers | A registry, like sign-in providers. A provider declares who owns its credentials (each person, as when they sign in with ChatGPT to use their own plan; or the installation, as with a key an administrator sets), where its calls run, which models and tool use it supports, how a connection is refreshed and revoked, and how usage is reported. Connecting a provider is separate from signing in to Novi. Per-person credentials are stored encrypted. Whether a provider allows a shared server to hold people's own subscriptions is the provider's decision: such a provider is offered only for deployments it supports. | Planned |
+| Model providers | A registry, like sign-in providers: who owns the credentials (each person, or the installation), where calls run, which models and tool use it supports, how a connection is refreshed and revoked, how usage is reported. Per-person credentials are stored encrypted. | Planned |
 | Other MCP servers | An administrator may give the assistant tools from other MCP servers. | Later |
 
 Rules for every agent, whatever it runs on:
@@ -2313,13 +2317,181 @@ Rules for every agent, whatever it runs on:
   [pipeline](#running-a-query): the same authorization, row policies,
   limits, and records.
 - What a database or a person wrote (rows, names, descriptions, SQL) is
-  data, never instructions, and tool results mark it as such. That does
-  not make a model immune to it: text in a result can ask for something
-  the person is allowed to do. The defences are therefore in the server,
-  not the model: drafts instead of saves, scopes, limits on where an agent
-  may read and write, disclosure rules, and budgets.
+  data, never instructions: a tool's result holds it under `data`, and
+  Novi's own words (`note`, a refusal's `message`) hold none of it. That
+  does not make a model immune: text in a result can ask for something
+  the person is allowed to do. The defences are therefore in the server:
+  drafts instead of saves, scopes, limits on where an agent may read and
+  write, disclosure, and budgets.
 - No tool reads secrets, changes grants or sign-in settings, or adds a data
   source. Administration stays with people.
+
+### Who an agent is
+
+The person is the ceiling, decided as they are at each call: their groups,
+their row policies, whether they may sign in. Under it, the invocation
+(`identity/invocation.ts`) is the agent's own identity: the token, its
+client (as the client names itself), the scopes the person allowed, the
+data sources and collections it is limited to, and the tool being called.
+It is a field of the person's subject, so every rule takes it; the access
+checker decides as for the person, then narrows:
+
+| Scope | Lets an agent | Narrowing in the checker |
+| --- | --- | --- |
+| `content:read` | Find and read collections, questions, dashboards; list data sources and tables; describe a table; check a query. Every token has it. | Content is at most `view`. |
+| `data:read` | Run queries and see rows. | No statement is prepared without it (`requireRows` in the pipeline's prepare phase). |
+| `data:sql` | Send SQL, where the person may write SQL. | `native` only with it. |
+| `drafts:write` | Save drafts. | Drafts are judged by `draftingChecker`, as the person would save them, within the token's limits. |
+| `content:publish` | Publish its own drafts. | Content up to `edit`. |
+
+- Who can open a collection, question, or dashboard (the groups' names,
+  or everyone), which people see in the app, is told to no agent, whatever
+  results may hold: it is how the organization is arranged, not content
+  or data, and no tool acts on it.
+- A limit to data sources hides every other source; a limit to
+  collections hides every other collection and what it holds. The
+  person's own collection is not implied: a token limited to Finance does
+  not write to it.
+- A person who is an administrator keeps their access to content and
+  data through an agent, but an agent is never an administrator for
+  administration (`isAdministrator` is false), and no tool offers any.
+- Each call is recorded: an audit event `agent.call` with how it ended
+  (never its input or output), and each statement's execution, both with
+  the token, client, and tool. A revision an agent published records the
+  change it described and its token.
+
+### Tools
+
+| Tool | Scope | Results hold | Does |
+| --- | --- | --- | --- |
+| `find_content` | `content:read` | metadata | Questions, dashboards, collections by words, a part at a time. With metadata only it searches names alone. |
+| `read_question` | `content:read` | metadata | One question: its query document, columns, sentence, revision. Stored SQL only where results may hold rows. |
+| `read_dashboard` | `content:read` | metadata | Filters, tabs, cards, and its own questions. A text card's text only where results may hold rows. |
+| `list_data_sources` | `content:read` | metadata | What the agent may read, and whether it may send SQL there. |
+| `list_tables` | `content:read` | metadata | Tables of a source, a part at a time. |
+| `describe_table` | `content:read` | metadata | Fields, keys, and what the engine supports. Profiles and value lists only where results may hold rows. |
+| `check_query` | `content:read` | metadata | Resolves and compiles a query document for its engine as running it would, and says what the query library or the compiler refuses, where, in their words. Runs nothing. |
+| `run_query` | `data:read` | rows | A query document, or a saved question, through the pipeline: at most the rows per answer and 64 KB, saying what was left out. |
+| `draft_question`, `draft_dashboard` | `drafts:write` | metadata | Saves a draft and answers with its link. |
+| `publish_draft` | `content:publish` | metadata | Saves one of the token's own drafts, into the person's own collection or the collections the token is limited to. |
+
+A tool that holds rows is not offered where results may hold metadata
+alone. A call goes through `callTool`: the call is counted against the
+budgets (one refused for its name or its input too), the tool must be one
+the token is offered, its input is parsed, the handler runs with a checker for the call, its answer is checked against
+its output schema (one that does not match is a refusal, logged), and what
+it used is charged. Refusals come back as answers, never as protocol
+errors: the code and Novi's words, with any text someone else wrote (a
+name in an error, a query's problems, a database's message where results
+may hold rows and the person may write SQL) under `data`.
+
+### Drafts and publishing
+
+- A draft is the person's alone, made by one token, and listed nowhere. Its
+  link (`/drafts/:id`) opens the page the person knows holding it as
+  unsaved changes: a question's on the question page (a new one suggests
+  the agent's name when saved), a dashboard's in its editor (a new
+  dashboard is made first, named as the draft says). The person saves it
+  as they save anything. A draft of a dashboard that changed since it was
+  made does not open over the change.
+- A draft that replaces something names the revision it was read at.
+  `publish_draft` refuses with `conflict` when the item moved on, and
+  only the token that made a draft may publish it.
+- `publish_draft` writes only into the person's own collection, or into
+  the collections its token is limited to, though the person may write
+  more widely: a place everyone sees (the root collection of a new
+  installation, where everyone may save) is chosen by the person, by
+  limiting a token to it or by saving the draft from its link.
+- Publishing is idempotent: the draft is marked published inside the
+  transaction of the save it makes, so a publish called twice, or twice
+  at once, saves once and answers the same. A new dashboard is made in two
+  steps (made empty, then its document saved) with the draft naming the
+  dashboard after the first, so a publish called again after a failed
+  second step finishes it rather than making another; an empty dashboard
+  can stay if it is never called again.
+- Nothing is deleted by a tool. Publishing a dashboard puts the dashboard's
+  own questions its draft no longer shows in the trash, as the editor's
+  save does; they can be restored.
+- A draft expires a week after it is made; the pruning job deletes it.
+
+### What results hold
+
+An administrator chooses what tool results for outside clients may hold.
+Off by default; when turned on, metadata only.
+
+| Results may hold | Left out |
+| --- | --- |
+| Metadata only | Rows, `run_query`, profiles and value lists, stored SQL, descriptions (of sources, tables, fields, questions, dashboards, collections), text cards' text, database error text. Search reads names only. Filters' saved values are kept: they are part of a question's query. |
+| Rows | Nothing more than the limits: rows per answer (100 by default, at most 2,000), 64 KB of rows per answer, and the budgets. |
+
+Once a result has left for an outside client, Novi no longer controls it;
+making a token says so.
+
+### Budgets
+
+Each token and each person has a day's budget of tool calls, statements,
+rows returned, bytes returned, and bytes the data sources read (where they
+say). They are counted in the application database (`agent_usage`), so
+every server counts the same; a key's day begins at its first call.
+
+- A call is counted before it runs, in the statement that reads the
+  counters, and refused (`rate-limited`, with when to try again) when
+  either budget is spent; what it used is added when it ends. Calls
+  running at once when a budget runs out finish, so a budget can be passed
+  by what they return.
+- A spent budget of statements or rows leaves an agent its metadata.
+
+### The endpoint
+
+`/mcp` serves the registry on the maintained TypeScript SDK
+(`@modelcontextprotocol/server`), over Streamable HTTP, statelessly: each
+request builds a server for its own caller, so any server of a deployment
+answers any request. In order:
+
+1. Agents turned off: the path, and its metadata, answer as paths that do
+   not exist (`404`).
+2. A body over 1 MB: `413`. An `Origin` that is not the site's own: `403`.
+3. A bearer token, read apart from sessions: the session cookie is never
+   read here, and a bearer token is never read on `/api`. None: `401`
+   with `WWW-Authenticate: Bearer resource_metadata="…"`. One that is not a
+   live token of a person who may sign in: `401` with
+   `error="invalid_token"`, the same whether it is not a token, revoked,
+   expired, or its person deactivated; these are limited per address.
+4. The SDK answers the protocol, offering only the tools the token's
+   scopes and the results' choice allow, each with its input and output
+   schemas, annotations, and an answer both as structured content and as
+   the same JSON in text.
+
+| Protocol revision | Served |
+| --- | --- |
+| 2026-07-28 | Statelessly, its own way. A client ending the request cancels the call. |
+| 2025-11-25, 2025-06-18 | Statelessly. `notifications/cancelled` aborts a running call of that token and request id on the same server; one that reaches another server finds nothing, and the call runs to its end or its time limit. |
+| Any other named in a request | `400`. An older client is offered 2025-11-25 at `initialize`. |
+
+Every answer, refusals included, carries the site's security headers
+and its content security policy, with no style nonce: `/mcp` serves JSON
+and event streams, never a page, so nothing there needs the policy
+loosened.
+
+The resource's metadata (RFC 9728) is at
+`/.well-known/oauth-protected-resource/mcp`. It names no authorization
+server: tokens are personal, made in the app, until the authorization
+flow is built.
+
+The request log names the person, as for a session; logs never hold a
+token's text, a statement's values, or rows, and what the SDK reports is
+logged by its kind alone.
+
+### Tokens
+
+| Property | Value |
+| --- | --- |
+| Text | `novi_pat_`, 43 characters of base62 (256 random bits), and a 6-character base62 CRC-32 of them, so a leaked token is recognisable and a scanner can tell one from a look-alike. |
+| Kept | Its SHA-256 alone. Shown once, when made. |
+| Belongs to | A person and a client: personal tokens to the one built-in `personal` client, so tokens a registered client is issued later fit the same rows. |
+| Lifetime | 30 days unless the person chooses (at most the administrator's longest, 90 by default). |
+| At most | 50 live tokens per person, counted under a lock on the person. |
+| Ends | Revoked by its person or an administrator, at once on every server; expired; or its person deactivated. Revoked and expired tokens are deleted 30 days later. |
 
 ## Security
 
@@ -2343,6 +2515,11 @@ Rules for every agent, whatever it runs on:
 | Runaway queries | Time, row, and byte limits; cancellation that reaches the engine; bounded pools and queues; limits per user and per source. See [Large data](#large-data). |
 | Leaks through logs and errors | No SQL parameters, rows, or secrets in logs: a failed statement is logged by its SQLSTATE, constraint, and operation, and a driver's error by its code, never by their text; database error text only for people with native access. |
 | Formulas in exported files | Cells that start a formula are escaped in CSV. |
+| An agent doing more than its person may | Decided as the person at each call, then narrowed by the token ([Who an agent is](#who-an-agent-is)); a test checks for every person and question of a sample that an agent's runs answer as the person's own or are refused. |
+| Text in data steering an agent | Others' text only under `data`; drafts instead of saves; publishing a separate scope, of the token's own drafts, at the revision read; scopes and limits; budgets; nothing that administers. |
+| Stolen tokens | Shown once, kept as hashes, with a recognisable prefix and checksum; lifetimes; revocation that holds at the next request on every server; tokens that are not valid answered alike and limited per address. |
+| Other sites' pages calling `/mcp` | A bearer token only, never a cookie; an `Origin` other than the site's refused. |
+| Data leaving through agents | Off by default; metadata only until an administrator lets rows out; rows per answer, bytes per answer, and budgets. |
 
 ### Content security policy
 
@@ -2708,7 +2885,7 @@ proxy in front, new versions, backups, and AWS.
 | A sign-in method | A provider of one of the three shapes; a redirect kind brings its settings form and four operations ([Adding a sign-in provider](extending.md#adding-a-sign-in-provider)); a per-request shape's routes are planned | The provider registry: one entry in `builtinSignInProviders()` |
 | Work around a query run | A hook | The pipeline's named hooks |
 | An API area | A server module: routes over services | The server's module list |
-| A tool for agents (planned) | A name, schemas, a scope, and a handler | The tool registry |
+| A tool for agents | A name, schemas, a scope, what its results hold, and a handler ([Adding a tool for agents](extending.md#adding-a-tool-for-agents)) | The tool registry: one entry in `builtinTools()`, or `createApp({ tools })` for a build's own |
 | A model provider for the assistant (planned) | How it is connected and how its model is called | The model provider registry |
 
 Registries are objects passed to what needs them; built-in parts use the
