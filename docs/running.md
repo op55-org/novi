@@ -907,7 +907,7 @@ its last sync, and every answer says so.
 | Access key ID, Secret access key | | An IAM user's, with the policy below and nothing more. |
 | Role to assume | | With the server's role: optionally, a role (`arn:aws:iam::123456789012:role/novi-reader`) that Novi assumes through STS, to read as that role. |
 | External ID | | The one the role's trust policy asks for, if any. |
-| Tables | Every table in the region | Or chosen tables, one per line, as DynamoDB names them. At most 500. |
+| Tables | Every table in the region | Or chosen tables, typed one per line as DynamoDB names them. At most 500. Testing the connection (and so connecting, or saving a change) refuses a name DynamoDB cannot describe, beside the field. |
 | Split tables | | A table and the attribute that tells its kinds of item apart, one per line: `AppData: type` (below). |
 | Read units a second (advanced) | Automatic | The most a sync reads each second: a fifth of a provisioned table's read capacity, at most 100; 100 for an on-demand table. At most 40,000. |
 | Endpoint (advanced) | The region's | Only for a VPC endpoint, or DynamoDB Local. It is held to the same host rules as any other. |

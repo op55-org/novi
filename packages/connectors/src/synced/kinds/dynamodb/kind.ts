@@ -457,6 +457,19 @@ class DynamoDbConnection implements SyncedConnection {
             });
             return described(name, answer.Table);
           } catch (error) {
+            // A table named in the form that cannot be described is a setting to correct, not
+            // a service out of reach: DynamoDB says AccessDenied for a table the account may
+            // not describe, whether it exists or not.
+            const code = error instanceof Error ? error.name : "";
+            if (
+              this.#settings.chosen !== null &&
+              ["ResourceNotFoundException", "AccessDeniedException", "AccessDenied"].includes(code)
+            ) {
+              throw invalid(
+                `Novi cannot describe the table ${name} in ${this.#region}: there is none by that name, or the account may not describe it. Check the name as DynamoDB spells it (capitals count), the region, and that the account has dynamodb:DescribeTable on it.`,
+                "tableNames",
+              );
+            }
             throw awsError(error, { region: this.#region, action: "describe", table: name });
           }
         }),

@@ -485,11 +485,27 @@ describe("Amazon DynamoDB", { timeout: 120_000 }, () => {
         "The account may not list the tables in eu-west-1 (dynamodb:ListTables). Give it dynamodb:ListTables, dynamodb:DescribeTable, and dynamodb:Scan.",
     });
     standIn.denied.clear();
+    // A table named in the form that cannot be described is a setting to correct, on its field.
+    const misnamed = {
+      code: "invalid-request",
+      message:
+        "Novi cannot describe the table missing in eu-west-1: there is none by that name, or the account may not describe it. Check the name as DynamoDB spells it (capitals count), the region, and that the account has dynamodb:DescribeTable on it.",
+      details: { field: "tableNames" },
+    };
     expect(
       await testFails({ ...KEYS(), tables: "chosen", tableNames: "orders\nmissing" }),
-    ).toMatchObject({
-      message: "There is no table named missing in eu-west-1 that the account can read.",
+    ).toMatchObject(misnamed);
+    standIn.denied.add("DescribeTable");
+    expect(await testFails({ ...KEYS(), tables: "chosen", tableNames: "missing" })).toMatchObject(
+      misnamed,
+    );
+    // Every table, as listed: a table the account may not describe is a permission to give.
+    expect(await testFails(KEYS())).toMatchObject({
+      code: "datasource-unavailable",
+      message:
+        "The account may not read orders in eu-west-1 (dynamodb:DescribeTable). Give it dynamodb:ListTables, dynamodb:DescribeTable, and dynamodb:Scan.",
     });
+    standIn.denied.clear();
     expect(await testFails({ ...KEYS(), splits: "orders: customer" })).toMatchObject({
       message: "orders cannot be split by customer, which is part of its key.",
     });
