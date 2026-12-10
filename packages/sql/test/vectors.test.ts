@@ -263,8 +263,8 @@ describe("support", () => {
     // MySQL has no aggregate for a median or a percentile, and MariaDB's are window functions only.
     const without = new Set(["sqlite", "mariadb", "mysql"]);
     for (const engine of engines) {
-      expect({ engine: engine.id, median: supports(engine, "median") }).toEqual({
-        engine: engine.id,
+      expect({ engine: engine.name, median: supports(engine, "median") }).toEqual({
+        engine: engine.name,
         median: !without.has(engine.id),
       });
     }

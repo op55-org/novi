@@ -171,8 +171,8 @@ describe("case", () => {
     const uppers = upperTable();
     for (const engine of engines.filter((each) => CASE_DIFFERENCES[each.id] === undefined)) {
       const got = await caseOn(engine, CASED);
-      expect({ engine: engine.id, mapped: got }).toEqual({
-        engine: engine.id,
+      expect({ engine: engine.name, mapped: got }).toEqual({
+        engine: engine.name,
         mapped: CASED.map((char) => [mapped(char, lowers), mapped(char, uppers)]),
       });
     }
@@ -192,8 +192,8 @@ describe("case", () => {
         const [lower, upper] = got[index] as [string, string];
         return lower !== mapped(char, lowers) || upper !== mapped(char, uppers);
       });
-      expect({ engine: engine.id, differ }).toEqual({
-        engine: engine.id,
+      expect({ engine: engine.name, differ }).toEqual({
+        engine: engine.name,
         differ: chars.filter((char) =>
           listed.test(char + mapped(char, lowers) + mapped(char, uppers)),
         ),
@@ -221,7 +221,7 @@ describe("case", () => {
         );
         return rows[0]?.[0];
       };
-      const label = { engine: engine.id };
+      const label = { engine: engine.name };
       const hooked = await ask(call("contains", [lit("Ɦ"), lit("ɦ")]));
       expect({ ...label, contains: Boolean(Number(hooked) || hooked === true) }).toEqual({
         ...label,

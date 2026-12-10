@@ -413,7 +413,10 @@ describe("bins on every engine", () => {
           { filters: [call("=", [col("b"), lit(1e16)])] },
         ),
       );
-      expect({ engine: engine.id, later }).toEqual({ engine: engine.id, later: [[1e16, tens]] });
+      expect({ engine: engine.name, later }).toEqual({
+        engine: engine.name,
+        later: [[1e16, tens]],
+      });
       // 9223372036854775807 is in the bin from 9223372036854775800, which the type holds.
       const whole = await rowsOf(
         engine,
@@ -423,8 +426,8 @@ describe("bins on every engine", () => {
           fields: [{ type: "custom", name: "t" }],
         }),
       );
-      expect({ engine: engine.id, whole }).toEqual({
-        engine: engine.id,
+      expect({ engine: engine.name, whole }).toEqual({
+        engine: engine.name,
         whole: [["9223372036854775800"]],
       });
     }
@@ -435,7 +438,7 @@ describe("bins on every engine", () => {
     for (const engine of engines) {
       for (const { name, binning, exact } of cases) {
         if (SKIP[engine.id]?.includes(name)) continue;
-        const context = { engine: engine.id, column: name, ...binning };
+        const context = { engine: engine.name, column: name, ...binning };
         const labels = await labelsOn(engine, name, binning, exact);
         // The oracle's bin of each row, where it has one.
         const oracle = Array.from({ length: ROWS }, (_, row) => {

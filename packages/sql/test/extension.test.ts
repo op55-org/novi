@@ -62,7 +62,7 @@ describe("a function added by registration", () => {
         sourceTimeZone: "UTC",
       });
       // Order 4's quantity is 3.
-      expect({ engine: engine.id, rows }).toEqual({ engine: engine.id, rows: [[27]] });
+      expect({ engine: engine.name, rows }).toEqual({ engine: engine.name, rows: [[27]] });
     }
     // Without SQL for a dialect, the function is not offered there (R6).
     expect(supportedFunctions(mysql, functions).has("cube")).toBe(false);

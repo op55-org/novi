@@ -340,8 +340,8 @@ describe("doubles at the edges of their range", () => {
           const got = answer(rows[index]?.[1] ?? null);
           return Object.is(got, want) ? [] : [{ a, b, want, got }];
         });
-        expect({ engine: engine.id, name, differ }).toEqual({
-          engine: engine.id,
+        expect({ engine: engine.name, name, differ }).toEqual({
+          engine: engine.name,
           name,
           differ: [],
         });
@@ -380,8 +380,8 @@ describe("doubles at the edges of their range", () => {
           const got = answer(rows[index]?.[1] ?? null);
           return Object.is(got, value) ? [] : [{ a, b, want: value, got }];
         });
-        expect({ engine: engine.id, steps, differ }).toEqual({
-          engine: engine.id,
+        expect({ engine: engine.name, steps, differ }).toEqual({
+          engine: engine.name,
           steps,
           differ: [],
         });
@@ -409,7 +409,7 @@ describe("doubles at the edges of their range", () => {
           return right ? [] : [{ group, name, want: want.value, got }];
         });
       });
-      expect({ engine: engine.id, differ }).toEqual({ engine: engine.id, differ: [] });
+      expect({ engine: engine.name, differ }).toEqual({ engine: engine.name, differ: [] });
     }
   }, 300_000);
 
@@ -435,7 +435,7 @@ describe("doubles at the edges of their range", () => {
             : [{ argument, want: Math.exp(argument), got: exponential }]),
         ];
       });
-      expect({ engine: engine.id, differ }).toEqual({ engine: engine.id, differ: [] });
+      expect({ engine: engine.name, differ }).toEqual({ engine: engine.name, differ: [] });
     }
   }, 300_000);
 });

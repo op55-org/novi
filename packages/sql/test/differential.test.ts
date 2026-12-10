@@ -198,7 +198,8 @@ describe("describe() against the engines", () => {
           });
         }
         if (reference === undefined) reference = rows;
-        else expect({ engine: engine.id, rows }).toEqual({ engine: engine.id, rows: reference });
+        else
+          expect({ engine: engine.name, rows }).toEqual({ engine: engine.name, rows: reference });
       }
     });
   }

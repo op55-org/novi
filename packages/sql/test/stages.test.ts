@@ -147,7 +147,7 @@ describe("filters on a bin or a bucket a stage before made", () => {
           ["grouped", grouped],
           ["rows", rows],
         ] as const) {
-          const context = { engine: engine.id, label, shape };
+          const context = { engine: engine.name, label, shape };
           const moved = await rowsOf(engine, stages());
           const kept = await rowsOf(engine, stages(ALL));
           expect({ ...context, moved }).toEqual({ ...context, moved: kept });
@@ -227,12 +227,12 @@ describe("filters on a bin or a bucket a stage before made", () => {
       const kept = outer(ALL);
       const rows = async (statement: ReturnType<typeof outer>) =>
         tidy(await run(engine, statement.request, statement.decoding, settings));
-      expect({ engine: engine.id, rows: await rows(moved) }).toEqual({
-        engine: engine.id,
+      expect({ engine: engine.name, rows: await rows(moved) }).toEqual({
+        engine: engine.name,
         rows: [[0.6, 2]],
       });
-      expect({ engine: engine.id, rows: await rows(kept) }).toEqual({
-        engine: engine.id,
+      expect({ engine: engine.name, rows: await rows(kept) }).toEqual({
+        engine: engine.name,
         rows: [[0.6, 2]],
       });
       // Through both of the question's stages into the one that bins, the table's.
@@ -269,7 +269,7 @@ describe("filters on a bin or a bucket a stage before made", () => {
       ];
       const moved = await rowsOf(engine, stages());
       const kept = await rowsOf(engine, stages(ALL));
-      expect({ engine: engine.id, moved }).toEqual({ engine: engine.id, moved: kept });
+      expect({ engine: engine.name, moved }).toEqual({ engine: engine.name, moved: kept });
     }
   });
 });

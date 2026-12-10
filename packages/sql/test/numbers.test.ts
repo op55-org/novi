@@ -166,15 +166,18 @@ describe("exact numbers are bound as written, or refused", () => {
         engine,
         count(call("=", [col("i64"), lit("9223372036854775809", "number")])),
       );
-      expect({ engine: engine.id, equal, below }).toEqual({
-        engine: engine.id,
+      expect({ engine: engine.name, equal, below }).toEqual({
+        engine: engine.name,
         equal: { rows: [[0]] },
         below: { rows: [[1]] },
       });
       if (engine.id === "sqlite") {
         expect(past).toEqual({ refused: expect.stringContaining("9223372036854775807") });
       } else {
-        expect({ engine: engine.id, past }).toEqual({ engine: engine.id, past: { rows: [[0]] } });
+        expect({ engine: engine.name, past }).toEqual({
+          engine: engine.name,
+          past: { rows: [[0]] },
+        });
       }
       const literals = await answer(engine, {
         custom: [
@@ -188,8 +191,8 @@ describe("exact numbers are bound as written, or refused", () => {
         ],
         fields: [{ type: "custom", name: "same" }],
       });
-      expect({ engine: engine.id, literals }).toEqual({
-        engine: engine.id,
+      expect({ engine: engine.name, literals }).toEqual({
+        engine: engine.name,
         literals: { rows: [[false]] },
       });
     }
@@ -277,8 +280,8 @@ describe("a double past a double's range is missing inside the statement", () =>
   it.each(cases)("%s", async (_, expr, expected) => {
     for (const engine of engines) {
       const outcome = await answer(engine, held(expr));
-      expect({ engine: engine.id, outcome }).toEqual({
-        engine: engine.id,
+      expect({ engine: engine.name, outcome }).toEqual({
+        engine: engine.name,
         outcome: { rows: [expected] },
       });
     }
@@ -295,8 +298,8 @@ describe("a double past a double's range is missing inside the statement", () =>
     ] as const) {
       for (const engine of keepingRange(engines)) {
         const outcome = await answer(engine, held(expr));
-        expect({ engine: engine.id, outcome }).toEqual({
-          engine: engine.id,
+        expect({ engine: engine.name, outcome }).toEqual({
+          engine: engine.name,
           outcome: { rows: [expected] },
         });
       }
@@ -308,8 +311,8 @@ describe("whole-number arithmetic", () => {
   it("never wraps or fails on a 32-bit column whose result a wider type holds", async () => {
     for (const engine of engines) {
       const outcome = await answer(engine, held(call("+", [col("i32"), col("i32")])));
-      expect({ engine: engine.id, outcome }).toEqual({
-        engine: engine.id,
+      expect({ engine: engine.name, outcome }).toEqual({
+        engine: engine.name,
         outcome: { rows: [[4294967294, false, true]] },
       });
     }
@@ -320,22 +323,22 @@ describe("whole-number arithmetic", () => {
       const outcome = await answer(engine, held(call("+", [col("i64"), lit(1)])));
       if (engine.id === "clickhouse" || engine.id === "duckdb") {
         // ClickHouse and DuckDB compute it in a wider type that holds it (Int128, HUGEINT).
-        expect({ engine: engine.id, outcome }).toEqual({
-          engine: engine.id,
+        expect({ engine: engine.name, outcome }).toEqual({
+          engine: engine.name,
           outcome: { rows: [[2 ** 63, false, true]] },
         });
         continue;
       }
-      expect({ engine: engine.id, failed: "failed" in outcome }).toEqual({
-        engine: engine.id,
+      expect({ engine: engine.name, failed: "failed" in outcome }).toEqual({
+        engine: engine.name,
         failed: true,
       });
       if (!("failed" in outcome) || engine.standIn) continue;
       expect({
-        engine: engine.id,
+        engine: engine.name,
         message: engine.dialect.mapError(outcome.failed).message,
       }).toEqual({
-        engine: engine.id,
+        engine: engine.name,
         message: NUMBER_OVERFLOW,
       });
     }
@@ -347,8 +350,8 @@ describe("rounding", () => {
     for (const engine of engines) {
       for (const value of [col("near_half"), lit(0.000000000049999999999)]) {
         const outcome = await answer(engine, held(call("round", [value, lit(10)])));
-        expect({ engine: engine.id, outcome }).toEqual({
-          engine: engine.id,
+        expect({ engine: engine.name, outcome }).toEqual({
+          engine: engine.name,
           outcome: { rows: [[0, false, false]] },
         });
       }
@@ -360,8 +363,8 @@ describe("rounding", () => {
       for (const value of [1e100, -1.5e300, 1.7976931348623157e308, 123456789e30]) {
         for (const digits of [2, 0, -2]) {
           const outcome = await answer(engine, held(call("round", [lit(value), lit(digits)])));
-          expect({ engine: engine.id, value, digits, outcome }).toEqual({
-            engine: engine.id,
+          expect({ engine: engine.name, value, digits, outcome }).toEqual({
+            engine: engine.name,
             value,
             digits,
             outcome: { rows: [[value, false, value > 0]] },
@@ -433,8 +436,8 @@ describe("rounding", () => {
           }
         }
       }
-      expect({ engine: engine.id, wrong: wrong.slice(0, 10) }).toEqual({
-        engine: engine.id,
+      expect({ engine: engine.name, wrong: wrong.slice(0, 10) }).toEqual({
+        engine: engine.name,
         wrong: [],
       });
     }
@@ -602,13 +605,13 @@ describe("a native question's numbers", () => {
         const zones = { reportTimeZone: "UTC", sourceTimeZone: "UTC" };
         return run(engine, result.request, result.decoding, zones);
       };
-      expect({ engine: engine.id, typed: await sum(TYPES[engine.id].int) }).toEqual({
-        engine: engine.id,
+      expect({ engine: engine.name, typed: await sum(TYPES[engine.id].int) }).toEqual({
+        engine: engine.name,
         typed: [[4294967294]],
       });
       // ClickHouse's arithmetic wraps in a type too narrow, so it must know the width.
-      expect({ engine: engine.id, untyped: await sum(undefined) }).toEqual({
-        engine: engine.id,
+      expect({ engine: engine.name, untyped: await sum(undefined) }).toEqual({
+        engine: engine.name,
         untyped:
           engine.id === "clickhouse"
             ? [expect.stringContaining("did not say how large")]

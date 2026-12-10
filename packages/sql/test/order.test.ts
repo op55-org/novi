@@ -117,7 +117,7 @@ async function twiceEverywhere(
     const compiled = compile(resolved, engine.dialect, { ...settings, maxRows: 2000 });
     for (let time = 0; time < 2; time++) {
       const rows = tidy(await run(engine, compiled.request, compiled.decoding, settings));
-      found.push({ engine: engine.id, rows });
+      found.push({ engine: engine.name, rows });
     }
   }
   const first = found[0]?.rows ?? [];

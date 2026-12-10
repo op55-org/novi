@@ -231,7 +231,7 @@ describe("bound values and moved times", () => {
       const [one, five, ten] = [size(1), size(5), size(10)];
       // Linear: the last five steps add about what the four before them did.
       for (const measure of ["text", "values"] as const) {
-        const growth = { engine: engine.id, measure, late: ten[measure] - five[measure] };
+        const growth = { engine: engine.name, measure, late: ten[measure] - five[measure] };
         expect(growth).toEqual({
           ...growth,
           late: expect.toBeOneOf(
@@ -260,8 +260,8 @@ describe("bound values and moved times", () => {
       const { request } = compileFor(engine, chain(10)(engine.id), NY);
       const sent = request.params.map((value, index) => `${request.kinds[index]}:${String(value)}`);
       // The zone, the amounts, and the order's id: each sent once.
-      expect({ engine: engine.id, repeated: sent.length - new Set(sent).size }).toEqual({
-        engine: engine.id,
+      expect({ engine: engine.name, repeated: sent.length - new Set(sent).size }).toEqual({
+        engine: engine.name,
         repeated: engine.dialect.namesParams === true ? 0 : expect.any(Number),
       });
     }
@@ -280,10 +280,10 @@ describe("bound values and moved times", () => {
       const resolved = resolve(list(1001)(engine.id), metadataFrom(relations(engine.id)));
       const result = tryCompile(resolved, engine.dialect, { reportTimeZone: "UTC", weekStart: 1 });
       expect({
-        engine: engine.id,
+        engine: engine.name,
         refused: result.ok ? [] : result.diagnostics.map((d) => d.message),
       }).toEqual({
-        engine: engine.id,
+        engine: engine.name,
         refused:
           engine.id === "clickhouse"
             ? [
