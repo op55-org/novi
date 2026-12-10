@@ -1,4 +1,5 @@
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -18,8 +19,9 @@ import { claimSyncFolder } from "../src/datasources/sync-folder.ts";
 import { syncCopy, tidyCopies } from "../src/datasources/synced.ts";
 import { dataSources, syncedCopies } from "../src/db/schema.ts";
 import { syncedEngine } from "../src/engines.ts";
+import { createHttpServer } from "../src/start.ts";
 import { runError, runResult } from "./support/sample-world.ts";
-import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
+import { createTestServer, ORIGIN, type TestClient, type TestServer } from "./support/server.ts";
 
 /**
  * What becomes of a synced source's copy when things go wrong, through the
@@ -72,6 +74,8 @@ const service = {
   /** The pull waits here, until it is aborted. */
   hold: null as Promise<void> | null,
   holding: null as (() => void) | null,
+  /** How long a connection test takes to answer. */
+  testMs: 0,
 };
 
 const ledger: SyncedKind = {
@@ -92,7 +96,10 @@ const ledger: SyncedKind = {
   async connect() {
     if (service.refuse) throw service.refuse;
     return {
-      test: async () => ({ version: "ledger 1" }),
+      async test() {
+        await new Promise((resolve) => setTimeout(resolve, service.testMs));
+        return { version: "ledger 1" };
+      },
       tables: async () => [ENTRIES],
       async pull(_table, request): Promise<Pull> {
         if (service.wait !== null) {
@@ -148,6 +155,7 @@ beforeEach(() => {
   service.refuse = null;
   service.hold = null;
   service.holding = null;
+  service.testMs = 0;
   disk.free = null;
   disk.writeFails = false;
 });
@@ -289,14 +297,37 @@ describe("starting a copy over", () => {
     });
   }
 
-  it("is an administrator's to ask", async () => {
+  it("is an administrator's to ask: anyone else is answered alike whether the source is there or not", async () => {
     const id = await addLedger();
+    const missing = "0193a000-0000-7000-8000-0000000000ff";
     const analyst = await server.addUser(admin, {
       email: `analyst-${sources}@example.com`,
       name: "Analyst",
     });
-    const refused = await analyst.call(datasourceRoutes.startCopyOver, { params: { id } });
-    expect(refused.status).toBe(403);
+    // They may use the source's data, and still not manage its copy.
+    const theirs = await analyst.ok(datasourceRoutes.list, {});
+    expect(theirs.datasources.map((source) => source.id)).toContain(id);
+    const routes = [
+      datasourceRoutes.startCopyOver,
+      datasourceRoutes.sync,
+      datasourceRoutes.stopSync,
+      datasourceRoutes.get,
+    ];
+    for (const route of routes) {
+      const there = await analyst.call(route, { params: { id } });
+      const notThere = await analyst.call(route, { params: { id: missing } });
+      expect({ route: route.path, status: there.status }).toEqual({
+        route: route.path,
+        status: 403,
+      });
+      expect({ route: route.path, ...notThere, headers: null }).toEqual({
+        route: route.path,
+        ...there,
+        headers: null,
+      });
+      // An administrator, who may see every source, is told one is not there.
+      await admin.fails(route, { params: { id: missing } }, "not-found");
+    }
   });
 });
 
@@ -528,6 +559,33 @@ describe("a failure after a sync begins", () => {
     expect(said.message).not.toContain(KEY);
     expect(said.message).toContain("[hidden]");
     service.refuse = null;
+  });
+});
+
+describe("a connection test that takes its time", () => {
+  it("is answered after the bound on a request's arrival has passed, on a real socket", async () => {
+    const id = await addLedger();
+    service.testMs = 1_500;
+    // The shipped bounds (15 s, 30 s) shortened: they bound a request's arrival, not its answer.
+    const http = createHttpServer(server.app.fetch, {
+      headersTimeout: 400,
+      requestTimeout: 600,
+      connectionsCheckingInterval: 50,
+    });
+    await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
+    try {
+      const { port } = http.address() as AddressInfo;
+      const started = Date.now();
+      const response = await fetch(`http://127.0.0.1:${port}/api/v1/datasources/${id}/test`, {
+        method: "POST",
+        headers: { origin: ORIGIN, "x-novi-request": "1", cookie: admin.cookie ?? "" },
+      });
+      expect(await response.json()).toEqual({ version: "ledger 1" });
+      expect(response.status).toBe(200);
+      expect(Date.now() - started).toBeGreaterThanOrEqual(1_400);
+    } finally {
+      await new Promise((resolve) => http.close(resolve));
+    }
   });
 });
 
