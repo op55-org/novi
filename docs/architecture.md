@@ -3049,9 +3049,11 @@ and by the admin screens to explain):
   the name of every group that can open a collection they can open (its
   `audience`); when something was made, from its id (a UUIDv7 holds its
   creation time); the ids, never the names, of the collections above one
-  they can open (its path); and, from `actions.move` being false on a
+  they can open (its path); from `actions.move` being false on a
   collection they may otherwise move, that something inside it is not
-  theirs to edit.
+  theirs to edit; and that an id they send for a dashboard's new question
+  is one another question has: one answer (`conflict`), whatever that
+  question is, wherever it is, and whoever may see it.
 - Seeing content never gives data: both grants are always needed.
 - Queries run as the person asking, never as their author.
 - Personal collections are their owner's (and administrators').

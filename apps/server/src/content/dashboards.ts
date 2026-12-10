@@ -74,10 +74,21 @@ import { NEWER_QUESTION, newerVersion } from "./unreadable.ts";
  */
 
 const PART_TAKEN =
-  "Another dashboard has a card, tab, or question with an id this save uses. Reload the dashboard, then make your change again.";
+  "Another dashboard has a card or tab with an id this save uses. Reload the dashboard, then make your change again.";
 
 const STALE =
   "Someone saved this dashboard since you opened it. Reload it to see their changes, then make yours again.";
+
+/**
+ * The one answer to a dashboard's question listed with an id another
+ * question has, in a collection or on another dashboard, seen or not,
+ * named by what the request sent alone.
+ */
+const ownIdTaken = (name: string) =>
+  new NoviError(
+    "conflict",
+    `The dashboard's question “${name}” has an id another question has. Give it a new id, then save again.`,
+  );
 
 type DashboardRow = typeof dashboards.$inferSelect;
 type CardRow = typeof dashboardCards.$inferSelect;
@@ -683,16 +694,12 @@ async function ownedChanges(
   for (const input of listed) {
     const row = stored.get(input.id);
     // A question the saver may not see is, to them, one that does not exist: wherever it
-    // lives, listing it tells nothing of it and changes nothing of it.
+    // lives, listing it tells nothing of it and changes nothing of it. An id another question
+    // has is answered one way, whatever that question is and whoever may see it, before anything
+    // of it is decided.
+    if (row && row.dashboardId !== dashboardId) throw ownIdTaken(input.name);
     if (row && !(await canSeeQuestion(services, checker, row))) throw unseen("question");
     if (!row && input.revision !== undefined) throw unseen("question");
-    if (row && row.dashboardId !== dashboardId) {
-      throw invalid(
-        row.dashboardId === null
-          ? "A question in a collection cannot be made the dashboard's own. Show it on a card instead."
-          : "A card shows a question that belongs to another dashboard.",
-      );
-    }
     checkQuestionSize(input.name, { query: input.query, visualization: input.visualization });
     const queryChanged = !row || !sameJson(row.query, input.query);
     const changed =
@@ -1114,7 +1121,7 @@ async function writeOwned(
         })
         .onConflictDoNothing({ target: questions.id })
         .returning();
-      if (!made) throw new NoviError("conflict", PART_TAKEN);
+      if (!made) throw ownIdTaken(input.name);
       await writeQuestionRevision(services, tx, made, userId);
       await audit(services, tx, actor, {
         action: "question.create",
