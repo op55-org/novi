@@ -1,6 +1,6 @@
 import { createServer, request as httpRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import type { FormValue } from "@novi/core";
+import { type FormValue, isNoviError, NoviError } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   azureDevOpsBoards,
@@ -8,6 +8,7 @@ import {
   createConnectContext,
   createServiceFetch,
   createSyncedKindRegistry,
+  errorWithoutSecrets,
   type SyncedContext,
   type SyncedKind,
   syncedDriver,
@@ -215,5 +216,71 @@ describe("a kind's network", () => {
       );
       expect(refused.length).toBe(before + 1);
     }
+  });
+});
+
+describe("a kind's errors", () => {
+  const token = "pat-Abc+/123=xyz";
+  const config = { account: "a", token };
+  const echoes = [
+    `the token ${token} was refused`,
+    `GET /items?token=${encodeURIComponent(token)} failed`,
+    `Authorization: Basic ${Buffer.from(`:${token}`).toString("base64")}`,
+  ];
+
+  /** The synced engine over a kind whose test (or connect) throws what `fail` makes. */
+  async function testing(fail: () => Error, at: "connect" | "test" = "test") {
+    const kind = feedKind(new Feed());
+    const echoing: SyncedKind = {
+      ...kind,
+      async connect(given, context) {
+        if (at === "connect") throw fail();
+        const connection = await kind.connect(given, context);
+        return {
+          ...connection,
+          test: async () => {
+            throw fail();
+          },
+        };
+      },
+    };
+    const source = await syncedDriver(echoing).connect(config, {
+      ...createConnectContext(),
+      synced: { copy: null, service: { fetch: () => Promise.reject(new Error("no network")) } },
+    });
+    return source.test().then(
+      () => null,
+      (error: unknown) => error,
+    );
+  }
+
+  it.each(echoes)("never give the form's secrets back from a connection test: %s", async (echo) => {
+    const refused = await testing(
+      () =>
+        new NoviError("datasource-unavailable", `The service said: ${echo}`, {
+          details: { said: echo, nested: [{ again: echo }] },
+        }),
+    );
+    expect(isNoviError(refused) && refused.code).toBe("datasource-unavailable");
+    const shown = JSON.stringify(isNoviError(refused) ? refused.toBody() : refused);
+    expect(shown).toContain("[hidden]");
+    expect(shown).not.toContain(token);
+    expect(shown).not.toContain(encodeURIComponent(token));
+    expect(shown).not.toContain(Buffer.from(`:${token}`).toString("base64"));
+  });
+
+  it("take them out of an error that is not Novi's, and out of one thrown on connecting", async () => {
+    for (const at of ["connect", "test"] as const) {
+      const refused = await testing(() => new TypeError(`fetch ${echoes[1]}`), at);
+      expect(refused).toBeInstanceOf(Error);
+      expect((refused as Error).message).not.toContain(encodeURIComponent(token));
+      expect((refused as Error).name).toBe("TypeError");
+      expect((refused as Error).cause).toBeUndefined();
+    }
+  });
+
+  it("are bounded in length", () => {
+    const long = errorWithoutSecrets(new NoviError("datasource-unavailable", "x".repeat(5000)), []);
+    expect(Array.from(long.message).length).toBe(1000);
   });
 });

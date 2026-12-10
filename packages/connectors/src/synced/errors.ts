@@ -1,4 +1,11 @@
-import { isNoviError, NoviError } from "@novi/core";
+import {
+  type FormSpec,
+  type FormValue,
+  isNoviError,
+  type Json,
+  NoviError,
+  secretKeys,
+} from "@novi/core";
 
 /**
  * The longest a service may make a sync wait, in seconds: a day. A wait
@@ -76,4 +83,48 @@ export function withoutSecrets(
   return chars.length <= MAX_SERVICE_TEXT
     ? out
     : `${chars.slice(0, MAX_SERVICE_TEXT - 1).join("")}…`;
+}
+
+/** The values of a form's secrets in `config`: what `withoutSecrets` takes out. */
+export function secretsOf(form: FormSpec, config: FormValue): string[] {
+  return secretKeys(form).flatMap((key) => {
+    const value = config[key];
+    return typeof value === "string" ? [value] : [];
+  });
+}
+
+/** `value` with `withoutSecrets` applied to every string in it. */
+function jsonWithoutSecrets(value: Json, secrets: readonly string[]): Json {
+  if (typeof value === "string") return withoutSecrets(value, secrets);
+  if (Array.isArray(value)) return value.map((item) => jsonWithoutSecrets(item, secrets));
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, jsonWithoutSecrets(item, secrets)]),
+    );
+  }
+  return value;
+}
+
+/**
+ * An error a kind threw, as the server may show or log it: a `NoviError`
+ * keeps its code, with the form's secrets taken out of its message and
+ * details (`withoutSecrets`); anything else becomes an `Error` whose
+ * message has them taken out, and nothing more of it (no cause, whose
+ * text could hold one). Used on every error of a connection test and a
+ * sync, whatever the kind.
+ */
+export function errorWithoutSecrets(error: unknown, secrets: readonly string[]): Error {
+  if (isNoviError(error)) {
+    return new NoviError(error.code, withoutSecrets(error.message, secrets), {
+      ...(error.details === undefined
+        ? {}
+        : {
+            details: jsonWithoutSecrets(error.details, secrets) as Record<string, Json>,
+          }),
+    });
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  const cleaned = new Error(withoutSecrets(message, secrets));
+  cleaned.name = error instanceof Error ? error.name : "Error";
+  return cleaned;
 }

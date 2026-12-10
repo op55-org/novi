@@ -9,6 +9,7 @@ import type {
   RunOptions,
   RunRequest,
 } from "../types.ts";
+import { errorWithoutSecrets, secretsOf } from "./errors.ts";
 import { checkScope } from "./scope.ts";
 import type { CopyDeclaration } from "./store.ts";
 import type { SyncedContext, SyncedKind } from "./types.ts";
@@ -115,11 +116,16 @@ class SyncedSource implements Connection {
   /** Reaches the service, as the kind tests it. */
   async test(): Promise<{ version: string }> {
     const signal = AbortSignal.timeout(TEST_MS);
-    const connection = await this.#kind.connect(this.#config, this.#synced.service);
     try {
-      return await connection.test(signal);
-    } finally {
-      await connection.close().catch(() => undefined);
+      const connection = await this.#kind.connect(this.#config, this.#synced.service);
+      try {
+        return await connection.test(signal);
+      } finally {
+        await connection.close().catch(() => undefined);
+      }
+    } catch (error) {
+      // What the service said may echo a credential: none of the form's comes back.
+      throw errorWithoutSecrets(error, secretsOf(this.#kind.form, this.#config));
     }
   }
 

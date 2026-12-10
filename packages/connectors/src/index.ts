@@ -19,8 +19,10 @@ export { createSampleDatabase, type SampleDatabaseOptions } from "./sample/sampl
 export { type SyncedCopy, type SyncedSourceContext, syncedDriver } from "./synced/driver.ts";
 export {
   DEFAULT_WAIT_SECONDS,
+  errorWithoutSecrets,
   MAX_SERVICE_TEXT,
   MAX_WAIT_SECONDS,
+  secretsOf,
   throttled,
   throttledFor,
   waitSeconds,

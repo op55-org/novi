@@ -502,6 +502,28 @@ describe("a failure after a sync begins", () => {
     expect(error).toContain("[hidden]");
     expect(error.length).toBeLessThanOrEqual(1000);
   });
+
+  it("keeps them out of the log of a failure it did not expect, and out of a connection test", async () => {
+    const id = await addLedger();
+    service.refuse = new TypeError(`fetch to https://ledger.example.com/?key=${KEY} failed`);
+    expect(await pass(id)).toBeInstanceOf(TypeError);
+    const logged = JSON.stringify(server.logs.lines);
+    expect(logged).toContain("A synced source's sync failed.");
+    expect(logged).not.toContain(KEY);
+    expect((await detail(id)).sync.lastError).toBe(
+      "The sync failed unexpectedly; the server log has details.",
+    );
+
+    service.refuse = new NoviError("datasource-unavailable", `The ledger refused ${KEY}`);
+    const said = await admin.fails(
+      datasourceRoutes.test,
+      { body: { engine: "ledger", settings: { book: "x" }, datasourceId: id } },
+      "datasource-unavailable",
+    );
+    expect(said.message).not.toContain(KEY);
+    expect(said.message).toContain("[hidden]");
+    service.refuse = null;
+  });
 });
 
 describe("a folder of copies", () => {

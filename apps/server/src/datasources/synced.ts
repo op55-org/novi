@@ -2,11 +2,13 @@ import { randomBytes } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, stat, statfs, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  errorWithoutSecrets,
   isOtherWorkingCopy,
   type PassEnd,
   readDeclaration,
   runPass,
   type SyncedKind,
+  secretsOf,
   WorkingCopy,
   withoutSecrets,
 } from "@novi/connectors";
@@ -17,7 +19,6 @@ import {
   type Json,
   NoviError,
   type SyncProgress,
-  secretKeys,
 } from "@novi/core";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { type Executor, RELEASE, rowsOf } from "../db/database.ts";
@@ -190,14 +191,6 @@ function configOf(
   return config;
 }
 
-/** The values of a form's secrets in `config`, to take out of anything kept or shown. */
-function secretsIn(kind: SyncedKind, config: FormValue): string[] {
-  return secretKeys(kind.form).flatMap((key) => {
-    const value = config[key];
-    return typeof value === "string" ? [value] : [];
-  });
-}
-
 /** The copy's row, made by the first sync. */
 async function copyRow(executor: Executor, datasourceId: string, now: Date) {
   await executor
@@ -335,7 +328,7 @@ export async function syncCopy(
   }
   if (options.signal.aborted) return "unfinished";
   const config = configOf(services, source);
-  const secrets = secretsIn(kind, config);
+  const secrets = secretsOf(kind.form, config);
   const scope: Json = kind.scope(config);
   const claim = token();
   const began = services.clock.now();
@@ -921,14 +914,14 @@ async function fail(run: Run, rows: number, requests: number, failure: Failure):
   const { services, datasourceId, claim, folder } = run;
   const { error } = failure;
   const now = services.clock.now();
-  const message = withoutSecrets(
-    isNoviError(error)
-      ? error.message
-      : "The sync failed unexpectedly; the server log has details.",
-    run.secrets,
-  );
+  const message = isNoviError(error)
+    ? withoutSecrets(error.message, run.secrets)
+    : "The sync failed unexpectedly; the server log has details.";
   if (!isNoviError(error)) {
-    services.logger.warn("A synced source's sync failed.", { datasourceId, error });
+    services.logger.warn("A synced source's sync failed.", {
+      datasourceId,
+      error: errorWithoutSecrets(error, run.secrets),
+    });
   }
   let discarded: string | null = null;
   const recorded = await held(services, datasourceId, claim, async (tx, current) => {
