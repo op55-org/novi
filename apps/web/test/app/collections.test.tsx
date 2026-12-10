@@ -369,6 +369,42 @@ describe("a list that could not be read", () => {
     expect(within(nav).queryByText("Collections could not be loaded.")).toBeNull();
   });
 
+  it("says the top-level collections failed, with Retry", async () => {
+    const user = userEvent.setup();
+    const { api } = office();
+    const recover = api.wire.failWhile("GET", /^\/api\/v1\/collections$/, unavailable);
+    const tab = openTab(api, "/");
+    await tab.page().findByRole("heading", { name: "Hello, Ana" });
+    const nav = tab.page().getByRole("navigation", { name: "Main" });
+    expect(await within(nav).findByText("Collections could not be loaded.")).toBeTruthy();
+    recover();
+    await user.click(within(nav).getByRole("button", { name: "Retry" }));
+    expect(await within(nav).findByRole("link", { name: "Our analytics" })).toBeTruthy();
+    expect(within(nav).queryByText("Collections could not be loaded.")).toBeNull();
+  });
+
+  it("says a search that failed, with Retry, and keeps the keyboard in the field", async () => {
+    const user = userEvent.setup();
+    const { api } = office();
+    const recover = api.wire.failWhile("GET", /^\/api\/v1\/search$/, unavailable);
+    const tab = openTab(api, "/");
+    await tab.page().findByRole("heading", { name: "Hello, Ana" });
+    await user.click(tab.page().getByRole("button", { name: "Search" }));
+    const field = await screen.findByRole("combobox", { name: "Search and commands" });
+    await user.type(field, "weekly");
+    const failed = await screen.findByText("Novi's server is restarting. Try again.");
+    const asked = api.callsTo("GET", /^\/api\/v1\/search$/).length;
+    recover();
+    await user.click(
+      within(failed.closest(".ui-list-failure") as HTMLElement).getByRole("button", {
+        name: "Retry",
+      }),
+    );
+    expect(await screen.findByText("Nothing matches “weekly”.")).toBeTruthy();
+    expect(api.callsTo("GET", /^\/api\/v1\/search$/).length).toBeGreaterThan(asked);
+    expect(document.activeElement).toBe(field);
+  });
+
   it("says a later part of a collection failed, keeps what was read, and reads it again on Retry", async () => {
     const user = userEvent.setup();
     const { api, sales } = office();

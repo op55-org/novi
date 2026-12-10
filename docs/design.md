@@ -424,9 +424,13 @@ alone, and its one action.
 A list read a part at a time is never drawn as empty because a part
 failed: a first part that failed is the Error state, and a later one says
 "The rest of the list could not be loaded." under what was read, with
-Retry, and is not asked for again by scrolling. A reading a menu or panel
-waits for (what a click on a card offers, what a filter can be wired to)
-is the same: failed, it says why with Retry in its place.
+Retry, and is not asked for again by scrolling. Every list that can fail
+to load offers Retry in its failed state, by one piece (`ListFailure`):
+the sidebar's collections at every level, the collection picker, search,
+a filter's values. A reading a menu or panel waits for (what a click on a
+card offers, what a filter can be wired to) is the same: failed, it says
+why with Retry in its place, and the keyboard stays in the menu, on its
+first choice once the choices come (`useItemsLoading`).
 
 Beside a drawing, these and the settings it could not use are one line:
 the first, by what changes the reading most (rows cut short or not

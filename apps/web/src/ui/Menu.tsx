@@ -1,7 +1,7 @@
 import "./floating.css";
 import { Check } from "lucide-react";
 import { ContextMenu as ContextPrimitive, DropdownMenu as Primitive } from "radix-ui";
-import type { ReactElement, ReactNode } from "react";
+import { type ReactElement, type ReactNode, type RefObject, useEffect, useRef } from "react";
 import { useFloatingContainer } from "./floating.tsx";
 import { movedOn } from "./returnFocus.ts";
 
@@ -192,4 +192,29 @@ export function ContextMenu({ entries, children, disabled }: ContextMenuProps) {
       </ContextPrimitive.Portal>
     </ContextPrimitive.Root>
   );
+}
+
+/**
+ * Keeps the keyboard in a menu whose items load (`loading`), whatever
+ * draws it: while they are on their way, focus rests on the menu itself,
+ * not on the page an item that went (Retry) dropped it on; when they come,
+ * it is on the first of them, so the arrow keys go on from there.
+ */
+export function useItemsLoading(menu: RefObject<HTMLElement | null>, loading: boolean): void {
+  const before = useRef(loading);
+  useEffect(() => {
+    const element = menu.current;
+    const was = before.current;
+    before.current = loading;
+    if (!element) return;
+    const active = document.activeElement;
+    const lost = !element.contains(active);
+    if (loading && lost) {
+      element.focus({ preventScroll: true });
+    } else if (!loading && was && (lost || active === element)) {
+      element
+        .querySelector<HTMLElement>('[role="menuitem"]:not([data-disabled])')
+        ?.focus({ preventScroll: true });
+    }
+  });
 }

@@ -3,9 +3,9 @@ import type { StructuredQuery } from "@novi/core";
 import type { Drill } from "@novi/query";
 import { ChevronRight, Filter, RotateCw, Rows3, Split, ZoomIn } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
-import type { ReactNode } from "react";
+import { type ReactNode, useRef } from "react";
 import { t } from "../../i18n/index.ts";
-import { useFloatingContainer } from "../../ui/index.ts";
+import { useFloatingContainer, useItemsLoading } from "../../ui/index.ts";
 import type { ScreenRect } from "../visualization/index.ts";
 
 /** An action a page offers for a click before the drills: "Filter this dashboard by Category is Toys". */
@@ -63,6 +63,8 @@ export function DrillMenu({
   const open = drills !== null && anchor !== null;
   const own = actions ?? [];
   const container = useFloatingContainer();
+  const content = useRef<HTMLDivElement>(null);
+  useItemsLoading(content, waiting);
   return (
     <DropdownMenu.Root
       open={open}
@@ -90,6 +92,7 @@ export function DrillMenu({
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal container={container}>
         <DropdownMenu.Content
+          ref={content}
           className="ui-floating drill-menu"
           align="start"
           sideOffset={4}

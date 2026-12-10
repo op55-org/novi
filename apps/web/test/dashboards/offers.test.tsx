@@ -180,8 +180,15 @@ describe("what a card's answer offers", () => {
     expect(within(menu).queryByText("Loading the choices")).toBeNull();
 
     api.refuseQuestionReads = null;
-    await user.click(within(menu).getByRole("menuitem", { name: "Retry" }));
+    // Retry from the keyboard: the item goes while the reading comes, and the keyboard stays in
+    // the menu, on its first choice once the choices come, where the arrow keys go on.
+    within(menu).getByRole("menuitem", { name: "Retry" }).focus();
+    await user.keyboard("{Enter}");
     expect(await within(menu).findByRole("menuitem", { name: "See these Orders" })).toBeDefined();
+    const choices = within(menu).getAllByRole("menuitem");
+    await waitFor(() => expect(document.activeElement).toBe(choices[0]));
+    await user.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(choices[1]);
   });
 
   it("says where a filter would be wired that the card's question could not be read, with Retry", async () => {

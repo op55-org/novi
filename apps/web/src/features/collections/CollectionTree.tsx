@@ -5,7 +5,7 @@ import { Folder, FolderOpen, UserRound } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { apiQuery, useMe } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
-import { Link, Skeleton } from "../../ui/index.ts";
+import { Link, ListFailure, Skeleton } from "../../ui/index.ts";
 import { audienceWords, sameAudience } from "./audience.ts";
 import { Branches } from "./branches.tsx";
 import { collectionIdFromParam, collectionName, collectionParam } from "./items.tsx";
@@ -51,7 +51,11 @@ export function CollectionTree() {
     );
   }
   if (tops.isError) {
-    return <p className="app-tree__error">{t("Collections could not be loaded.")}</p>;
+    return (
+      <ListFailure onRetry={() => void tops.refetch()} retrying={tops.isFetching}>
+        {t("Collections could not be loaded.")}
+      </ListFailure>
+    );
   }
 
   const toggle = (id: string) =>

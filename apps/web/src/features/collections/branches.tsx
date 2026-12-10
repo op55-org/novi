@@ -3,7 +3,7 @@ import { ChevronRight } from "lucide-react";
 import { type ReactNode, useId } from "react";
 import { useListParts } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
-import { Button, LoadMore, Skeleton } from "../../ui/index.ts";
+import { ListFailure, LoadMore, Skeleton } from "../../ui/index.ts";
 
 /**
  * The collection tree a level at a time, as the sidebar and the collection
@@ -108,12 +108,9 @@ function Children({
   }
   if (parts.error && parts.items.length === 0) {
     return (
-      <div className="app-tree__error">
-        <span>{t("Collections could not be loaded.")}</span>{" "}
-        <Button size="compact" variant="quiet" onClick={parts.refetch}>
-          {t("Retry")}
-        </Button>
-      </div>
+      <ListFailure onRetry={parts.refetch} retrying={parts.refetching}>
+        {t("Collections could not be loaded.")}
+      </ListFailure>
     );
   }
   return (
