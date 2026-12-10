@@ -33,6 +33,7 @@ import { DOWNLOAD_ROWS, formatDuration, RunStatus } from "../../runs/index.ts";
 import {
   type ColumnSort,
   type HeaderSort,
+  storedVisualization,
   Visualization,
   type VisualizationClickEvent,
   VisualizationPicker,
@@ -143,11 +144,12 @@ export function ResultArea({
   const downloadCsv = useCallback(() => latest.current.onDownload?.("csv"), []);
   const onTypeChange = useCallback((type: string) => {
     const { onVisualizationChange: change, visualization: current } = latest.current;
-    change?.({ type, settings: current.settings });
+    change?.(storedVisualization(type, current.settings, current.version));
   }, []);
-  const onSettings = useCallback((settings: StoredSettings) => {
+  // Settings come back at the version they are stored at, which is kept with them.
+  const onSettings = useCallback((settings: StoredSettings, version: number | undefined) => {
     const { onVisualizationChange: change, visualization: current } = latest.current;
-    change?.({ type: current.type, settings }, "settings");
+    change?.(storedVisualization(current.type, settings, version), "settings");
   }, []);
 
   // The table's headers show the order its rows arrived in: the question's, or while the answer
@@ -223,6 +225,7 @@ export function ResultArea({
         run={run}
         type={visualization.type}
         settings={visualization.settings}
+        version={visualization.version}
         showTable={view === "table"}
         label={label}
         onClick={onDrill && current ? onClick : undefined}
@@ -331,6 +334,7 @@ export function ResultArea({
               result={result ?? undefined}
               type={visualization.type}
               settings={visualization.settings}
+              version={visualization.version}
               onChange={onSettings}
             />
           </aside>

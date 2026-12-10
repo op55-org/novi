@@ -27,6 +27,13 @@ export {
   VisualizationSettings,
   type VisualizationSettingsProps,
 } from "./settings/VisualizationSettings.tsx";
-export { isChanged, removeAt, type SettingPath, setAt, storedAt } from "./sparse.ts";
+export {
+  isChanged,
+  removeAt,
+  type SettingPath,
+  setAt,
+  storedAt,
+  storedVisualization,
+} from "./sparse.ts";
 export { automaticType, drawnType, type VisualizationState, visualizationState } from "./state.ts";
 export { Visualization, type VisualizationProps } from "./Visualization.tsx";
