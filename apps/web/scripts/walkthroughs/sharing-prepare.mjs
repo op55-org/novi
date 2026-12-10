@@ -17,7 +17,7 @@ const EVERYONE = "00000000-0000-7000-8000-000000000001";
 const ROOT = "00000000-0000-7000-8000-000000000010";
 const PASSWORD = "walkthrough-sharing";
 const NOOR = { email: "noor@example.com", name: "Noor Analyst", group: "Analysts" };
-const SAM = { email: "sam@example.com", name: "Sam Reader", group: null };
+const SAM = { email: "sam.reader@example.com", name: "Sam Reader", group: null };
 
 function parseArgs(argv) {
   const options = { base: null };
