@@ -370,10 +370,9 @@ describe("Azure DevOps Boards", { timeout: 120_000 }, () => {
     });
     // A name of any length is cut in what Novi says of it.
     const long = harnessFor({ ...PAT, projects: "chosen", projectNames: "P".repeat(300) });
-    const said = await long.pass().catch((error: unknown) => error as Error);
-    expect(said.message).toBe(
-      `There is no project named ${"P".repeat(99)}… that the account can read.`,
-    );
+    await expect(long.pass()).rejects.toMatchObject({
+      message: `There is no project named ${"P".repeat(99)}… that the account can read.`,
+    });
     const unknown = harnessFor({ ...PAT, organization: "contoso" });
     await expect(unknown.pass()).rejects.toMatchObject({
       message: expect.stringContaining("no Analytics feed at this address"),
