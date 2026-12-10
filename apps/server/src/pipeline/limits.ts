@@ -2,6 +2,7 @@ import { NoviError } from "@novi/core";
 import {
   type ByClass,
   classCaps,
+  LocalPlaces,
   noneByClass,
   type Places,
   type SourceDemand,
@@ -112,8 +113,13 @@ export function resolveRunLimits(overrides: Partial<RunLimits>): RunLimits {
 export interface Admission {
   /** Its person; null for a run of the system, which takes no person's place. */
   userId: string | null;
-  /** Its data source, and how many statements the source runs at once. */
-  source: { id: string; limit: number };
+  /**
+   * Its data source, how many statements the source runs at once, and
+   * whether that limit holds on each server rather than all of them
+   * together (a source whose data is on each server's own disk: its
+   * engine's `Driver.statementLimitPerServer`).
+   */
+  source: { id: string; limit: number; perServer?: boolean | undefined };
   workClass: WorkClass;
 }
 
@@ -136,6 +142,8 @@ interface Waiter {
   source: string;
   /** Its source's statement limit, as its run read it. */
   limit: number;
+  /** Whether that limit holds on this server alone. */
+  perServer: boolean;
   workClass: WorkClass;
   /** Whether it holds its person's place (it then waits, if at all, for the source's). */
   holdsUser: boolean;
@@ -151,6 +159,8 @@ interface Waiter {
 interface SourceState {
   id: string;
   limit: number;
+  /** Its limit holds on this server alone (`Admission.source.perServer`). */
+  perServer: boolean;
   running: ByClass;
   /** Runs waiting for the source's place, in order of arrival, every class together. */
   queue: Waiter[];
@@ -179,6 +189,8 @@ interface SourceState {
 export class RunGate {
   readonly #limits: GateLimits;
   readonly #places: Places;
+  /** The places of sources whose limit holds on each server: divided with no other server. */
+  readonly #ownPlaces: Places;
   readonly #users = new Map<string, number>();
   readonly #userQueues = new Map<string, Waiter[]>();
   readonly #sources = new Map<string, SourceState>();
@@ -186,6 +198,7 @@ export class RunGate {
   constructor(limits: GateLimits, places: Places) {
     this.#limits = limits;
     this.#places = places;
+    this.#ownPlaces = new LocalPlaces(limits.maintenancePerSource);
     places.onChange((id) => this.#pumpSource(id));
   }
 
@@ -226,7 +239,11 @@ export class RunGate {
       );
     }
     const user = admission.userId === null ? null : `user:${admission.userId}`;
-    const source = this.#source(admission.source.id, admission.source.limit);
+    const source = this.#source(
+      admission.source.id,
+      admission.source.limit,
+      admission.source.perServer === true,
+    );
     let holdsUser = false;
     if (user !== null) {
       if (this.#userFree(user)) {
@@ -261,6 +278,7 @@ export class RunGate {
         user,
         source: source.id,
         limit: admission.source.limit,
+        perServer: admission.source.perServer === true,
         workClass,
         holdsUser,
         since: performance.now(),
@@ -288,14 +306,20 @@ export class RunGate {
     });
   }
 
-  #source(id: string, limit: number): SourceState {
+  #source(id: string, limit: number, perServer: boolean): SourceState {
     let source = this.#sources.get(id);
     if (!source) {
-      source = { id, limit, running: noneByClass(), queue: [] };
+      source = { id, limit, perServer, running: noneByClass(), queue: [] };
       this.#sources.set(id, source);
     }
     source.limit = limit;
+    source.perServer = perServer;
     return source;
+  }
+
+  /** The places a source's runs are counted in: this server's own, or those shared with others. */
+  #placesOf(source: SourceState): Places {
+    return source.perServer ? this.#ownPlaces : this.#places;
   }
 
   /** What this server's runs at a source run and wait for, for the places it holds there. */
@@ -320,7 +344,7 @@ export class RunGate {
   }
 
   #held(source: SourceState): ByClass {
-    return this.#places.held(this.#demand(source));
+    return this.#placesOf(source).held(this.#demand(source));
   }
 
   /** Whether a person's place is free to a newcomer: under the limit, and nobody of theirs waiting. */
@@ -338,7 +362,7 @@ export class RunGate {
     const demand = this.#demand(source);
     demand.waiting[workClass]++;
     demand.waitingSince[workClass] ??= performance.now();
-    return source.running[workClass] < this.#places.held(demand)[workClass];
+    return source.running[workClass] < this.#placesOf(source).held(demand)[workClass];
   }
 
   /** Counts a run as running at its source, and tells the places. */
@@ -373,7 +397,7 @@ export class RunGate {
       const waiter = queue.shift() as Waiter;
       this.#users.set(user, (this.#users.get(user) ?? 0) + 1);
       waiter.holdsUser = true;
-      const source = this.#source(waiter.source, waiter.limit);
+      const source = this.#source(waiter.source, waiter.limit, waiter.perServer);
       if (this.#sourceFree(source, waiter.workClass)) {
         this.#take(source, waiter.workClass);
         this.#admit(waiter);

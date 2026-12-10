@@ -224,6 +224,13 @@ export interface Driver {
    */
   defaultStatementLimit?: number;
   /**
+   * Whether each server reads its own copy of a source's data (a synced
+   * source's copy, on that server's disk), so the statement limit holds on
+   * each server instead of being divided among them: nothing they share is
+   * protected by dividing it. Shared when absent.
+   */
+  statementLimitPerServer?: boolean;
+  /**
    * Opens a pool for one data source. `config` is the form's value with
    * secrets in place. It does not have to reach the database yet: `test`
    * does that.

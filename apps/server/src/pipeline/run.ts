@@ -193,6 +193,8 @@ export interface RunDatasource {
   metadataGeneration: number;
   /** How many statements it runs at once, all servers together: its own setting, else its engine's default. */
   statementLimit: number;
+  /** The limit holds on each server instead (its engine's `statementLimitPerServer`). */
+  limitPerServer: boolean;
 }
 
 /** A statement ready for the driver, and how to read its rows. */
@@ -634,6 +636,7 @@ async function load(context: RunContext): Promise<void> {
     ...source,
     statementLimit:
       source.statementLimit ?? driver?.defaultStatementLimit ?? DEFAULT_STATEMENT_LIMIT,
+    limitPerServer: driver?.statementLimitPerServer === true,
   };
   if (!engine || !driver) {
     throw new NoviError(
@@ -977,7 +980,7 @@ function admission(context: RunContext) {
   const { kind, refreshes } = context.spec;
   return {
     userId: subject.type === "user" && kind !== "refresh" ? subject.userId : null,
-    source: { id: source.id, limit: source.statementLimit },
+    source: { id: source.id, limit: source.statementLimit, perServer: source.limitPerServer },
     // A refresh does the work of the run that found the entry, in its class.
     workClass: workClassOf(kind === "refresh" ? (refreshes ?? "question") : kind),
   };

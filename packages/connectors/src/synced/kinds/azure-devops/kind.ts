@@ -8,7 +8,7 @@ import type {
   SyncedTable,
 } from "../../types.ts";
 import { type EntityTypes, parseMetadata, type TableSource, tableSources } from "./model.ts";
-import { ANALYTICS_VERSION, type Credentials, literal, ODataClient } from "./odata.ts";
+import { ANALYTICS_VERSION, type Credentials, literal, ODataClient, shownName } from "./odata.ts";
 import { type PullScope, pullTable } from "./pulls.ts";
 
 /**
@@ -264,7 +264,7 @@ class AzureDevOpsConnection implements SyncedConnection {
       if (missing !== undefined) {
         throw new NoviError(
           "datasource-unavailable",
-          `There is no project named ${missing} that the account can read.`,
+          `There is no project named ${shownName(missing)} that the account can read.`,
         );
       }
     }

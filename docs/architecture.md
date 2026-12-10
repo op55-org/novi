@@ -1082,6 +1082,7 @@ written in, registered with the server as one entry
 | `form` | The connection form, as a `FormSpec`: controls, which are secrets, defaults, and the rare short help (labels and placeholders say the rest). The admin form is rendered from it, with every advanced control under one "Advanced options". A text control that takes paths of files on the server says so (`serverPath`): the form lists under it the folders the server may open files from, which `GET /api/v1/engines` sends beside the engines (`fileRoots`), in place of an example path. |
 | `capabilities` | What it supports and how firmly (below). |
 | `defaultStatementLimit` | Optional: how many statements a source of the engine runs at once, all servers together, unless an administrator sets another number (16 when absent). |
+| `statementLimitPerServer` | Optional: each server reads its own copy of a source's data (a synced source's copy on that server's disk), so the limit holds on each server instead of being divided among them. |
 | `connect(config, context)` | Opens a pool and returns a connection with the members below. The context checks hosts and files, gives the source's time zone, what the dialect needs of every session (`session`: functions to register, settings to send), and a work folder of the source's own where the driver lets the engine write temporary files. |
 | `test()` | Checks reachability, credentials, and that the account allows what the dialect needs, with errors a person can act on. |
 | `introspect(options)` | Lists schemas, tables, columns, keys, and the columns each table is partitioned and sorted by, in pages, with schema filters; where it declares `resumesListing`, from after a given table (`after`), each page at the cost of a page. |
@@ -1677,7 +1678,10 @@ server; it is authorized as any run.
 A data source's **statement limit** is how many statements Novi runs on it
 at once, all servers together: set by an administrator per source
 (`statementLimit`, 1 to 1,000), or its engine's default
-(`defaultStatementLimit`, 16 when the engine declares none). Work has
+(`defaultStatementLimit`, 16 when the engine declares none). Where each
+server reads its own copy of the data (a synced source: its engine
+declares `statementLimitPerServer`), the limit holds on each server
+instead, since dividing it would protect nothing they share. Work has
 classes, and each takes places within the limit:
 
 | Class | Runs | May hold, all servers together |

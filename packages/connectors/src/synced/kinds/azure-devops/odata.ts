@@ -132,6 +132,15 @@ export interface ODataPage {
 }
 
 /** Text for an OData literal in a filter: a string in single quotes. */
+/** The most of a project's name an error shows, in characters. */
+const NAME_SHOWN = 100;
+
+/** A project's name as an error shows it: whole when short, cut with an ellipsis when long. */
+export function shownName(name: string): string {
+  const chars = Array.from(name);
+  return chars.length <= NAME_SHOWN ? name : `${chars.slice(0, NAME_SHOWN - 1).join("")}…`;
+}
+
 export function literal(text: string): string {
   return `'${text.replaceAll("'", "''")}'`;
 }
@@ -320,7 +329,7 @@ export class ODataClient {
   /** What a refusal means, in words an administrator can act on. */
   #refusal(response: ServiceResponse, project: string | null): NoviError {
     const pat = this.#options.credentials.kind === "pat";
-    const where = project === null ? "the organization" : `the project ${project}`;
+    const where = project === null ? "the organization" : `the project ${shownName(project)}`;
     const service = this.#options.server ? "Azure DevOps Server" : "Azure DevOps";
     let said = "";
     try {
@@ -355,7 +364,7 @@ export class ODataClient {
           "datasource-unavailable",
           project === null
             ? `${service} has no Analytics feed at this address. Check the organization's name (or the server's address), and that Analytics is turned on.`
-            : `${service} has no project named ${project} that the account can read. Check the project's name.`,
+            : `${service} has no project named ${shownName(project)} that the account can read. Check the project's name.`,
         );
       case 410:
         return new NoviError(

@@ -76,6 +76,8 @@ export function syncedDriver(kind: SyncedKind): Driver {
     form: kind.form,
     // The copy's tables live in one schema, which people need not see.
     capabilities: { ...duckdb.capabilities, schemas: false },
+    // Each server reads the copy on its own disk.
+    statementLimitPerServer: true,
     async connect(config, context) {
       const synced = context.synced;
       if (synced === undefined) {
