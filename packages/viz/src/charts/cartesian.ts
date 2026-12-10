@@ -904,23 +904,30 @@ export function buildCartesian(
           color: scale.map[key] ?? "",
         }));
 
-  // Rows a time or number axis cannot place are counted; a missing measure
-  // is a gap (a line's break, a bar's empty place), never zero.
+  // Rows a time or number axis cannot place are counted and left out here:
+  // Herceg is handed no row it has no place for. A missing measure is a gap
+  // (a line's break, a bar's empty place), never zero; an infinite one is
+  // counted, and Herceg leaves it out as it does a missing one, drawing the
+  // row's other measures.
   const issues = new IssueList(input);
   const needs: Needed[] = [];
   if (!categoryX) needs.push({ column: x.name, need: "value" });
   for (const column of measures) needs.push({ column: column.name, need: "finite" });
   rowsMeeting(source, needs, issues);
+  const onAxis = categoryX
+    ? new Uint8Array(source.length).fill(1)
+    : Uint8Array.from(source.numbers(x.name), (value) => (Number.isFinite(value) ? 1 : 0));
+  const placed = keptRows(source, onAxis, source.fields());
 
   // Rows: a stack of series holds every series at every position any row
   // has; elsewhere, missing periods are filled with zero where asked. The
   // bounds, what is counted, and the drawing all read this one table.
-  let data = source;
+  let data = placed;
   let filled: Uint8Array | undefined;
   const zero = timeX && settings.missing === "zero";
   if (kind === "area" && settings.stack !== "none" && seriesColumn) {
     ({ table: data, filled } = stackTable(
-      source,
+      placed,
       x,
       seriesColumn.name,
       values,
@@ -930,7 +937,7 @@ export function buildCartesian(
     ));
   } else if (zero && (kind === "line" || kind === "area" || kind === "combo")) {
     const made = zeroPeriods(
-      source,
+      placed,
       x,
       seriesColumn?.name ?? null,
       values,
