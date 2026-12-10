@@ -27,6 +27,7 @@ import {
 } from "../../src/db/database.ts";
 import * as schema from "../../src/db/schema.ts";
 import { noSignals, type SignalChannel, type Signals } from "../../src/db/signals.ts";
+import type { EngineDefinition } from "../../src/engines.ts";
 import { ensureSetupLink } from "../../src/identity/accounts.ts";
 import type { ClusterTiming } from "../../src/jobs/servers.ts";
 import type { RunLimits } from "../../src/pipeline/limits.ts";
@@ -430,6 +431,10 @@ export interface ClusterOptions {
   cacheTtlSeconds?: number;
   /** How the source's statements are written: PostgreSQL's dialect unless given. */
   dialect?: Dialect;
+  /** Engines every server offers beside the counting one. */
+  engines?: readonly EngineDefinition[];
+  /** Settings every server reads from its environment, beside the cluster's own. */
+  env?: Record<string, string>;
 }
 
 /** Signals delivered in this process to every server, as PostgreSQL's would be. */
@@ -474,6 +479,7 @@ export async function startCluster(options: ClusterOptions): Promise<Cluster> {
       : await pgliteDatabase(options.signals ?? "none", options.transactions ?? "serial");
   await shared.migrate();
   const config = loadConfig({
+    ...options.env,
     NOVI_SITE_URL: ORIGIN,
     NOVI_DATABASE_URL: "postgres://novi@db.internal/novi",
     NOVI_SECRET_KEY: TEST_KEY.toString("base64"),
@@ -491,7 +497,10 @@ export async function startCluster(options: ClusterOptions): Promise<Cluster> {
       config,
       db: database.db,
       ready: database.ready,
-      engines: [{ driver: createCountingDriver(source), dialect: options.dialect ?? postgres }],
+      engines: [
+        { driver: createCountingDriver(source), dialect: options.dialect ?? postgres },
+        ...(options.engines ?? []),
+      ],
       connectContext: permissiveContext,
       logger: logs,
       secrets: createSecretBox([TEST_KEY]),
