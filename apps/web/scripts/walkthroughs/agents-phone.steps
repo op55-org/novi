@@ -8,6 +8,7 @@
   click=role=button[name="New token"]
   fill=role=dialog >> role=textbox[name=/^Name/]::Phone assistant
   click=role=dialog >> label:has-text("Save drafts for me to open")
+  fill=role=dialog >> input[autocomplete="current-password"]::${NOVI_SCREENSHOT_PASSWORD}
   shot=02-new-token
   click=role=button[name="Make token"]
   expect=role=button[name="Copy token"]

@@ -375,6 +375,22 @@ const adminAgentsRoute = createRoute({
   component: lazyRouteComponent(() => import("../features/admin/agents/index.ts"), "AgentsPage"),
 });
 
+const adminActivityRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "activity",
+  validateSearch: (search: { person?: string; kind?: string } & SearchSchemaInput) => ({
+    person: idSearch(search.person),
+    kind:
+      typeof search.kind === "string" && /^[a-z][a-z.-]{0,63}$/.test(search.kind)
+        ? search.kind
+        : undefined,
+  }),
+  component: lazyRouteComponent(
+    () => import("../features/admin/activity/index.ts"),
+    "ActivityPage",
+  ),
+});
+
 /** Any other path, shown inside the app so the way back is at hand. */
 const appNotFoundRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -443,6 +459,7 @@ const routeTree = rootRoute.addChildren([
       adminSignInProviderRoute,
       adminSettingsRoute,
       adminAgentsRoute,
+      adminActivityRoute,
     ]),
     appNotFoundRoute,
   ]),

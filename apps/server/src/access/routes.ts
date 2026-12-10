@@ -1,7 +1,8 @@
-import { permissionRoutes, userRoutes } from "@novi/core";
+import { activityRoutes, permissionRoutes, userRoutes } from "@novi/core";
 import type { Router } from "../http/router.ts";
 import { policyProblems } from "../pipeline/policies.ts";
 import type { Services } from "../services.ts";
+import { listActivity } from "./activity.ts";
 import { accessFor } from "./checker.ts";
 import {
   explainAccess,
@@ -28,6 +29,9 @@ export function registerAccessRoutes(router: Router, services: Services): void {
     explainAccess(services.db, params.id, params.userId, (datasourceId, limited, attributes) =>
       policyProblems(services, datasourceId, limited, attributes),
     ),
+  );
+  router.route(activityRoutes.list, async ({ subject, query }) =>
+    listActivity(services, accessFor(services, subject), query),
   );
   router.route(userRoutes.invitationAccess, async ({ subject }) =>
     invitationAccess(services, accessFor(services, subject)),

@@ -484,6 +484,16 @@ sampled yet is sampled after the next sync, if sampling is on.
 - *Tokens* lists everyone's live tokens. Revoke one that should not be in
   use: its agent is refused at its next request.
 
+## Activity
+
+- What was done in Novi, newest first: who did what to whom, a sentence
+  each, with when. Administrators only.
+- **Everyone** or one person: what they did, and what was done to them.
+  A kind narrows it to one kind of event, such as *Sign-ins paused*,
+  which says from which address the wrong passwords came.
+- Names are written as they were typed, with any character that hides or
+  reorders text shown as �.
+
 ## Planned screens
 
 - **SQL editor**: write SQL against a data source with completion for its

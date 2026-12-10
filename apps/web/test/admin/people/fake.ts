@@ -1,6 +1,8 @@
 import {
+  type ActivityEvent,
   ADMIN_GROUP_ID,
   type AttributeValue,
+  activityRoutes,
   type CollectionNode,
   type ContentGrant,
   compareSortKeys,
@@ -110,6 +112,8 @@ export class FakePeopleNovi {
   links = 0;
   /** Whether single sign-on is required: no invitations and no one-time links. */
   ssoRequired = false;
+  /** What was done, newest first, as the audit log gives it. */
+  activity: ActivityEvent[] = [];
   calls: Call[] = [];
   /** Answers the next request to a route instead of the fake, once each. */
   interrupts: { method: string; path: RegExp; answer: () => Answer }[] = [];
@@ -566,6 +570,24 @@ export class FakePeopleNovi {
       const part = partOf(people, query);
       if (!part) return refuse(400, "invalid-request", "This list cannot go on from there.");
       return ok({ users: part.items, nextCursor: part.nextCursor, total: people.length });
+    }
+    if (route === "GET /api/v1/activity") {
+      // As the server does: administrators only, a kind it writes, one person's by who and whom.
+      if (!this.isAdmin(ME_ID)) {
+        return refuse(403, "forbidden", "Only administrators can see what was done in Novi.");
+      }
+      const parsed = activityRoutes.list.query?.safeParse(Object.fromEntries(query ?? []));
+      if (!parsed?.success) return refuse(400, "invalid-request", "That request is not valid.");
+      const { person, kind } = parsed.data;
+      const events = this.activity.filter(
+        (event) =>
+          (kind === undefined || event.action === kind) &&
+          (person === undefined ||
+            [event.actor?.id, event.entity?.id, event.person?.id].includes(person)),
+      );
+      const part = partOf(events, query);
+      if (!part) return refuse(400, "invalid-request", "This list cannot go on from there.");
+      return ok({ events: part.items, nextCursor: part.nextCursor });
     }
     if (route === "GET /api/v1/user-attributes") {
       const names = new Set(

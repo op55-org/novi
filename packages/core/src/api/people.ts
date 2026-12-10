@@ -342,6 +342,6 @@ export const groupRoutes = {
     params: memberParams,
     response: okSchema,
     summary:
-      "Removes the membership an administrator gave; one a sign-in provider gives stays. The last active administrator cannot leave Administrators.",
+      "Removes the membership an administrator gave; one a sign-in provider gives stays. The last administrator who can sign in cannot leave Administrators.",
   }),
 };

@@ -1,0 +1,163 @@
+import { type ActivityEvent, ADMIN_GROUP_ID, AUDIT_ACTIONS } from "@novi/core";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { kindLabel, sentenceOf } from "../../../src/features/admin/activity/sentences.ts";
+import { openApp } from "../harness.tsx";
+import { FakePeopleNovi, ME_ID } from "./fake.ts";
+
+/**
+ * Activity: every kind the server writes has its sentence and its name in
+ * the filter; the events come newest first, in parts, for one person or one
+ * kind; names are written with their hidden characters marked; and someone
+ * the server does not let read it is told so.
+ */
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+let counter = 0;
+/** An event of `action`, `minutesAgo` before the fake's now, naming what it is given. */
+function event(
+  action: string,
+  minutesAgo: number,
+  named: Partial<Pick<ActivityEvent, "actor" | "entity" | "person" | "provider" | "details">> = {},
+): ActivityEvent {
+  counter++;
+  return {
+    id: `01a24000-0000-7000-8000-${String(9000 + counter).padStart(12, "0")}`,
+    at: new Date(Date.parse("2026-12-05T10:00:00.000Z") - minutesAgo * 60_000).toISOString(),
+    action,
+    actor: { id: ME_ID, name: "Ana Novak" },
+    entityType: action.split(".")[0] ?? "",
+    entity: null,
+    person: null,
+    provider: null,
+    agent: null,
+    details: {},
+    ...named,
+  };
+}
+
+describe("the sentences", () => {
+  it("has one for every kind the server writes, and a name for it in the filter", () => {
+    const missing = AUDIT_ACTIONS.filter((action) => {
+      const said = sentenceOf(
+        event(action, 0, { entity: { id: "x", name: "Thing" }, person: { id: "y", name: "Bo" } }),
+      );
+      return said === action || said.trim() === "" || kindLabel(action).trim() === "";
+    });
+    expect(missing).toEqual([]);
+  });
+
+  it("shows a kind it has no words for by its name", () => {
+    expect(sentenceOf(event("report.export", 0))).toBe("report.export");
+  });
+
+  it("writes names with what hides or reorders text marked where it was", () => {
+    const said = sentenceOf(
+      event("user.deactivate", 0, { entity: { id: "x", name: "Mallory ‮gnp.exe" } }),
+    );
+    expect(said).toBe("Ana Novak deactivated Mallory �gnp.exe");
+  });
+});
+
+/** Chooses a kind in the kind filter. */
+async function chooseKind(user: ReturnType<typeof userEvent.setup>, label: string) {
+  await user.click(screen.getByRole("button", { name: "Kind" }));
+  await user.click(await screen.findByRole("option", { name: label }));
+}
+
+describe("the Activity page", () => {
+  function world() {
+    const api = new FakePeopleNovi();
+    const bo = api.addPerson({ name: "Bo Berg", email: "bo@example.com" }, ["Support"]);
+    api.activity = [
+      event("user.deactivate", 1, { entity: { id: bo.id, name: "Bo Berg" } }),
+      event("session.sign-in", 5, {
+        actor: { id: bo.id, name: "Bo Berg" },
+        entity: { id: bo.id, name: "Bo Berg" },
+      }),
+      event("group.add-member", 30, {
+        entity: { id: "g", name: "Support" },
+        person: { id: bo.id, name: "Bo Berg" },
+      }),
+      event("question.create", 90, { entity: { id: "q", name: "Revenue by month" } }),
+    ];
+    return { api, bo };
+  }
+
+  const sentences = async () =>
+    within(await screen.findByRole("list", { name: "Activity" }))
+      .getAllByRole("listitem")
+      .map((item) => item.querySelector(".activity__sentence")?.textContent);
+
+  it("lists what was done, newest first, each with when", async () => {
+    const { api } = world();
+    openApp("/admin/activity", api);
+    expect(await sentences()).toEqual([
+      "Ana Novak deactivated Bo Berg",
+      "Bo Berg signed in",
+      "Ana Novak added Bo Berg to Support",
+      "Ana Novak made the question Revenue by month",
+    ]);
+    const list = await screen.findByRole("list", { name: "Activity" });
+    const first = within(list).getAllByRole("listitem")[0];
+    expect(first?.querySelector("time")?.getAttribute("datetime")).toBe(api.activity[0]?.at);
+  });
+
+  it("shows one kind, and goes back to every kind", async () => {
+    const user = userEvent.setup();
+    const { api } = world();
+    openApp("/admin/activity", api);
+    await sentences();
+    await chooseKind(user, "Signed in");
+    await waitFor(async () => expect(await sentences()).toEqual(["Bo Berg signed in"]));
+    await chooseKind(user, "Every kind");
+    await waitFor(async () => expect(await sentences()).toHaveLength(4));
+  });
+
+  it("shows one person's, chosen by name, and everyone's again", async () => {
+    const user = userEvent.setup();
+    const { api, bo } = world();
+    api.activity.push(event("instance.setup", 600));
+    openApp("/admin/activity", api);
+    await sentences();
+    await user.click(screen.getByRole("button", { name: "Person: Everyone" }));
+    const dialog = await screen.findByRole("dialog", { name: "Whose activity" });
+    await user.click(await within(dialog).findByRole("button", { name: /Bo Berg/ }));
+    await waitFor(async () =>
+      expect(await sentences()).toEqual([
+        "Ana Novak deactivated Bo Berg",
+        "Bo Berg signed in",
+        "Ana Novak added Bo Berg to Support",
+      ]),
+    );
+    expect(bo.id).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Everyone" }));
+    await waitFor(async () => expect(await sentences()).toHaveLength(5));
+  });
+
+  it("goes on a part at a time", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    api.activity = Array.from({ length: 60 }, (_, index) =>
+      event("session.sign-out", index, { entity: { id: ME_ID, name: "Ana Novak" } }),
+    );
+    openApp("/admin/activity", api);
+    await waitFor(async () => expect(await sentences()).toHaveLength(50));
+    await user.click(screen.getByRole("button", { name: "Show more" }));
+    await waitFor(async () => expect(await sentences()).toHaveLength(60));
+  });
+
+  it("tells someone the server does not let read it so", async () => {
+    const api = new FakePeopleNovi();
+    api.memberships = api.memberships.filter(
+      (row) => !(row.userId === ME_ID && row.groupId === ADMIN_GROUP_ID),
+    );
+    openApp("/admin/activity", api);
+    expect(await screen.findByText(/the activity/)).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Activity" })).toBeNull();
+  });
+});
