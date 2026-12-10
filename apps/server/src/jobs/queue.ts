@@ -15,13 +15,18 @@ import type { Logger } from "../platform/logger.ts";
  *
  * **Jobs run at least once.** A claim writes a random claim token, counts
  * an attempt, and takes a lease, which the run renews while its handler
- * works. A job whose lease runs out (its server died or stalled) is queued
+ * works. Leases are written and judged on the database's clock (`now()`),
+ * as `servers.ts` does, so servers whose clocks differ agree on whose
+ * lease has run out. A job whose lease runs out (its server died or stalled) is queued
  * again, or failed once its attempts are used up, and another server may
  * then run it while the first, if it was only stalled, is still working.
  * Only the run holding the claim token may renew the lease or record how
  * the job ended, so a run that lost its lease is told (its signal aborts)
- * and changes nothing. Handlers must therefore be safe to repeat, and
- * should stop when their signal aborts.
+ * and changes nothing. A run whose database a newer release upgraded while
+ * it ran is told the same way at its next renewal, and renews no more, so
+ * a server of that release takes the job once its lease runs out. Handlers
+ * must therefore be safe to repeat, and should stop when their signal
+ * aborts.
  *
  * **Every handler has a deadline** (`timeoutMs` when registered). At the
  * deadline its signal aborts; the job fails (and is retried while it has
@@ -91,9 +96,12 @@ export interface JobQueueOptions {
   logger: Logger;
   /**
    * Whether the database has the schema this release expects. While it does
-   * not (a newer release has upgraded it), nothing is scheduled or claimed.
+   * not (a newer release has upgraded it: `needs`), nothing is scheduled or
+   * claimed, and a run under way stops at its next renewal.
    */
-  ready?: () => Promise<{ ok: true } | { ok: false; reason: string }>;
+  ready?: () => Promise<
+    { ok: true } | { ok: false; reason: string; needs?: { release: string | null } }
+  >;
   /** The lease, its renewal, and the grace after a deadline, in milliseconds; tests shorten them. */
   leaseMs?: number;
   renewMs?: number;
@@ -134,7 +142,8 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
   /** Aborts the run in hand when the server stops. */
   let stopping = new AbortController();
 
-  const leaseEnd = () => new Date(clock.now().getTime() + leaseMs);
+  /** The end of a lease taken or renewed now, on the database's clock. */
+  const leaseEnd = () => sql`now() + make_interval(secs => ${leaseMs / 1000})`;
 
   const enqueue: JobQueue["enqueue"] = async (executor, options) => {
     const now = clock.now();
@@ -158,7 +167,8 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
 
   /**
    * Queues again, or fails once its attempts are used up, every running job
-   * whose lease has run out: its server stopped or stalled.
+   * whose lease has run out by the database's clock: its server stopped or
+   * stalled.
    */
   async function reclaimExpired(now: Date): Promise<void> {
     const exhausted = sql`${jobs.attempts} >= ${jobs.maxAttempts}`;
@@ -175,7 +185,7 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
           then 'The server running it stopped before it finished, and it has no attempts left.'
           else 'The server running it stopped before it finished; it was queued again.' end`,
       })
-      .where(and(eq(jobs.status, "running"), lt(jobs.leaseExpiresAt, now)))
+      .where(and(eq(jobs.status, "running"), lt(jobs.leaseExpiresAt, sql`now()`)))
       .returning({ id: jobs.id, kind: jobs.kind, status: jobs.status });
     for (const job of expired) {
       logger.warn("A background job's server stopped before it finished.", {
@@ -204,7 +214,7 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
         lockedAt: now,
         claimToken: randomBytes(16).toString("hex"),
         attempts: sql`${jobs.attempts} + 1`,
-        leaseExpiresAt: new Date(now.getTime() + leaseMs),
+        leaseExpiresAt: leaseEnd(),
       })
       .where(inArray(jobs.id, next))
       .returning();
@@ -278,6 +288,17 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
       renewing = renewing.then(async () => {
         if (lost) return;
         try {
+          const schema = await deps.ready?.();
+          if (schema && !schema.ok && schema.needs !== undefined) {
+            lost = true;
+            controller.abort(
+              new RunEnded(
+                "lease",
+                "A newer release of Novi upgraded the database; a server of that release runs it again.",
+              ),
+            );
+            return;
+          }
           const renewed = await db
             .update(jobs)
             .set({ leaseExpiresAt: leaseEnd() })

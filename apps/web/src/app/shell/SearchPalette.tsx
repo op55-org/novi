@@ -19,6 +19,7 @@ import { call, useMe } from "../../api/index.ts";
 import { collectionParam, itemIcon, itemKind } from "../../features/collections/items.tsx";
 import { t } from "../../i18n/index.ts";
 import { type Command, CommandPalette } from "../../ui/index.ts";
+import { useCanWriteSql } from "../sql.ts";
 import { setThemePreference } from "../theme.ts";
 import { useShell } from "./context.ts";
 import { canAdminister } from "./Sidebar.tsx";
@@ -34,6 +35,7 @@ export function SearchPalette({
   const navigate = useNavigate();
   const me = useMe();
   const shell = useShell();
+  const sql = useCanWriteSql();
 
   const commands = useMemo<Command[]>(() => {
     const go = t("Go to");
@@ -97,13 +99,17 @@ export function SearchPalette({
         icon: <ChartColumnBig aria-hidden />,
         run: () => void navigate({ to: "/question/new", search: {} }),
       },
-      {
-        id: "new-sql",
-        group: create,
-        label: t("New SQL query"),
-        icon: <SquareCode aria-hidden />,
-        run: () => void navigate({ to: "/question/new", search: { mode: "sql" } }),
-      },
+      ...(sql
+        ? [
+            {
+              id: "new-sql",
+              group: create,
+              label: t("New SQL query"),
+              icon: <SquareCode aria-hidden />,
+              run: () => void navigate({ to: "/question/new", search: { mode: "sql" } }),
+            },
+          ]
+        : []),
       {
         id: "new-dashboard",
         group: create,
@@ -141,7 +147,7 @@ export function SearchPalette({
       },
     );
     return list;
-  }, [navigate, me, shell]);
+  }, [navigate, me, shell, sql]);
 
   const search = useCallback(
     async (text: string, signal: AbortSignal): Promise<Command[]> => {

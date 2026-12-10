@@ -7,6 +7,7 @@ import {
   trashRoutes,
 } from "@novi/core";
 import { accessFor } from "../access/checker.ts";
+import { transaction } from "../db/transactions.ts";
 import type { Router } from "../http/router.ts";
 import { audit } from "../services/audit.ts";
 import { readSettings, updateSettings } from "../services/settings.ts";
@@ -37,13 +38,13 @@ import {
   setQuestionTrashed,
   updateQuestion,
 } from "./questions.ts";
-import { search } from "./search.ts";
+import { search, searchCollections } from "./search.ts";
 
 /** Collections, questions, dashboards, search, recent items, the trash, and instance settings. */
 export function registerContentRoutes(router: Router, services: Services): void {
-  router.route(collectionRoutes.tree, async ({ subject }) => ({
-    collections: await collectionTops(services, accessFor(services, subject), subject),
-  }));
+  router.route(collectionRoutes.tree, async ({ subject }) =>
+    collectionTops(services, accessFor(services, subject), subject),
+  );
   router.route(collectionRoutes.children, async ({ subject, params, query }) => {
     const part = await collectionChildren(services, accessFor(services, subject), params.id, query);
     return { collections: part.items, nextCursor: part.nextCursor };
@@ -142,13 +143,17 @@ export function registerContentRoutes(router: Router, services: Services): void 
   router.route(searchRoutes.search, async ({ subject, query }) =>
     search(services, accessFor(services, subject), query),
   );
+  router.route(searchRoutes.collections, async ({ subject, query }) => {
+    const part = await searchCollections(services, accessFor(services, subject), query);
+    return { collections: part.items, nextCursor: part.nextCursor };
+  });
   router.route(searchRoutes.recents, async ({ subject }) => ({
     items: await recentItems(services, accessFor(services, subject), subject.userId),
   }));
 
   router.route(settingsRoutes.get, async () => readSettings(services.db));
   router.route(settingsRoutes.update, async ({ subject, actor, body }) => {
-    await services.db.transaction(async (tx) => {
+    await transaction(services.db, async (tx) => {
       await updateSettings(tx, body, { userId: subject.userId, at: services.clock.now() });
       await audit(services, tx, actor, {
         action: "settings.update",

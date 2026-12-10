@@ -8,6 +8,7 @@ import {
   type UserAttributes,
 } from "@novi/core";
 import { and, eq, sql } from "drizzle-orm";
+import { grantStartingContent } from "../access/grants.ts";
 import { createPersonalCollection } from "../content/personal.ts";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
@@ -22,6 +23,7 @@ import {
   users,
   userTokens,
 } from "../db/schema.ts";
+import { transaction } from "../db/transactions.ts";
 import { audit } from "../services/audit.ts";
 import { readSignInRequired, writeInstanceSettings } from "../services/settings.ts";
 import type { RequestInfo, Services } from "../services.ts";
@@ -169,7 +171,7 @@ export async function completeSetup(
     );
   }
   const passwordHash = await services.passwords.hash(input.password);
-  return services.db.transaction(async (tx) => {
+  return transaction(services.db, async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(${SETUP_LOCK})`);
     if (await hasUsers(tx)) {
       throw new NoviError("conflict", "Novi is already set up. Sign in instead.");
@@ -183,6 +185,7 @@ export async function completeSetup(
       groupIds: [ADMIN_GROUP_ID],
       grantedBy: null,
     });
+    await grantStartingContent(tx, services.clock.now());
     if (input.siteName !== undefined) {
       await writeInstanceSettings(
         tx,
@@ -229,7 +232,7 @@ export async function signInWithPassword(
   const signedIn =
     result === null
       ? null
-      : await services.db.transaction(async (tx) => {
+      : await transaction(services.db, async (tx) => {
           if (!(await result.confirm(tx))) return null;
           const started = await createSession(services, tx, result.userId, provider.id, request);
           await audit(services, tx, userActor(result.userId, request), {
@@ -271,7 +274,7 @@ export async function completePersonLink(
     );
   }
   const passwordHash = await services.passwords.hash(input.password);
-  return services.db.transaction(async (tx) => {
+  return transaction(services.db, async (tx) => {
     const used = await consumeLink(services, tx, input.token, [
       "invitation",
       "password-reset",
@@ -336,7 +339,7 @@ export async function changePassword(
   }
   const verified = user.passwordHash;
   const passwordHash = await services.passwords.hash(input.newPassword);
-  return services.db.transaction(async (tx) => {
+  return transaction(services.db, async (tx) => {
     // Written only over the password that was checked, under the row's lock.
     const changed = await tx
       .update(users)
@@ -382,7 +385,7 @@ export async function recoveryLink(
     .from(users)
     .where(eq(users.email, email.trim().toLowerCase()));
   if (!user) throw new NoviError("not-found", `No one has the email ${email}.`);
-  return services.db.transaction(async (tx) => {
+  return transaction(services.db, async (tx) => {
     if (!user.active) {
       await tx
         .update(users)

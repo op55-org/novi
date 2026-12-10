@@ -1,0 +1,694 @@
+import { EditorSelection } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
+import type { NativeQuery, Question } from "@novi/core";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { newQuestionSearch } from "../../src/features/questions/start.ts";
+import { column, resultOf } from "../dashboards/harness.tsx";
+import { useBoxes } from "../visualization/harness.tsx";
+import { DATASOURCE, datasource, ordersQuery, patternLanguage } from "./fixtures.tsx";
+import { FakeQuestionApi, openQuestion, savedQuestion } from "./harness.tsx";
+
+/**
+ * Writing SQL on the question page, as a person does it: the editor, Run,
+ * the tags found in the text and their settings and controls, the answer,
+ * saving, and the refusals the server sends, over a fake as strict as the
+ * server (SQL without the grant, a required tag without a value, two
+ * statements, a tag the query does not declare, a stale revision).
+ */
+
+// happy-dom sends `selectionchange` at once, from inside CodeMirror's own update of the
+// selection, and whether or not it changed; a browser queues one for a change. The tests move
+// the selection through the editor's state, which needs no word from the page's selection.
+beforeEach(() => {
+  const send = document.dispatchEvent.bind(document);
+  vi.spyOn(document, "dispatchEvent").mockImplementation((event: Event) =>
+    event.type === "selectionchange" ? true : send(event),
+  );
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const ID = "0193b000-0000-7000-8000-00000000d001";
+const NEW_SQL = "/question/new?mode=sql";
+/** More digits than a JavaScript number holds. */
+const LONG = "12345678901234567890";
+
+/** The editor on the page, once it has loaded; named after its language. */
+async function sqlEditor(language = "SQL"): Promise<EditorView> {
+  const content = await screen.findByRole("textbox", { name: language });
+  const view = EditorView.findFromDOM(content);
+  if (!view) throw new Error("The SQL editor has no view.");
+  return view;
+}
+
+/** Types `text` where the cursor is, as a person typing does: in the editor, focused. */
+function type(view: EditorView, text: string) {
+  view.focus();
+  const at = view.state.selection.main.head;
+  view.dispatch({
+    changes: { from: at, insert: text },
+    selection: EditorSelection.cursor(at + text.length),
+    userEvent: "input.type",
+  });
+}
+
+/** Replaces `old` in the editor's text with `next`, as a person editing it does. */
+function change(view: EditorView, old: string, next: string) {
+  const from = view.state.doc.toString().indexOf(old);
+  if (from < 0) throw new Error(`The editor holds no "${old}".`);
+  view.dispatch({
+    changes: { from, to: from + old.length, insert: next },
+    userEvent: "input.type",
+  });
+}
+
+const variables = () => screen.getByRole("list", { name: "Variables" });
+/** The tags listed beside the editor, by what each is called. */
+const tagLabels = () =>
+  within(variables())
+    .getAllByRole("listitem")
+    .map((item) => item.querySelector(".sql-tags__label")?.textContent);
+const tagHead = (label: string) =>
+  within(variables()).getByRole("button", { name: new RegExp(`^${label}`) });
+const chip = (name: string) =>
+  within(screen.getByRole("group", { name: "Filters" })).getByRole("button", {
+    name: new RegExp(`^${name}`),
+  });
+/** The answer, once there is one (before the first run, a line says how to get one). */
+const answer = () => screen.findByRole("region", { name: "Answer" });
+const lastRun = (api: FakeQuestionApi) => api.runs.at(-1);
+
+/** A saved SQL question of the sample shop, by status, with "paid" as its default. */
+function byStatus(): NativeQuery {
+  return {
+    type: "native",
+    version: 1,
+    datasourceId: DATASOURCE,
+    text: "SELECT id, total FROM orders WHERE status = {{status}}",
+    tags: [{ name: "status", kind: "value", type: "text", default: "paid" }],
+  };
+}
+
+function shop() {
+  const api = new FakeQuestionApi();
+  api.answer = () =>
+    resultOf(
+      [
+        column("id", "id", "breakout", "integer"),
+        column("total", "total", "aggregation", "decimal"),
+      ],
+      [
+        [1, 120],
+        [2, 80],
+      ],
+    );
+  return api;
+}
+
+describe("a new SQL query", () => {
+  useBoxes(1200, 800);
+
+  it("runs what was written when Run is pressed, and not before", async () => {
+    const api = shop();
+    openQuestion(api, NEW_SQL);
+    const user = userEvent.setup();
+    expect(await screen.findByRole("heading", { name: "New SQL query" })).toBeDefined();
+    const view = await sqlEditor();
+    type(view, "SELECT id, total FROM orders");
+    expect(await screen.findByText("Run the query to see its answer.")).toBeDefined();
+    expect(api.runs).toHaveLength(0);
+
+    await user.click(screen.getByRole("button", { name: "Run" }));
+    await waitFor(() => expect(api.runs).toHaveLength(1));
+    expect(lastRun(api)?.sql).toMatchObject({ text: "SELECT id, total FROM orders", tags: [] });
+    expect(await within(await answer()).findByText("120")).toBeDefined();
+    // The answer is a table first.
+    expect(within(await answer()).getByRole("grid")).toBeDefined();
+  });
+
+  it("runs with Ctrl or Cmd and Enter from the editor", async () => {
+    const api = shop();
+    openQuestion(api, NEW_SQL);
+    const view = await sqlEditor();
+    type(view, "SELECT 1");
+    view.focus();
+    const user = userEvent.setup();
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    await waitFor(() => expect(api.runs).toHaveLength(1));
+    expect(lastRun(api)?.sql?.text).toBe("SELECT 1");
+  });
+
+  it("types over a selection itself, where the browser would write a style attribute", async () => {
+    const api = shop();
+    openQuestion(api, NEW_SQL);
+    const view = await sqlEditor();
+    type(view, "SELECT status, count FROM orders");
+    /** Types `text` over what is selected, as the browser sends it before changing anything. */
+    const typeOver = (from: number, to: number, text: string) => {
+      view.dispatch({ selection: EditorSelection.range(from, to) });
+      const event = new InputEvent("beforeinput", {
+        inputType: "insertText",
+        data: text,
+        bubbles: true,
+        cancelable: true,
+      });
+      view.contentDOM.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const text = () => view.state.doc.toString();
+
+    // The editor puts the text in, so the browser changes nothing itself.
+    expect(typeOver(0, "SELECT status".length, "SELECT channel")).toBe(true);
+    expect(text()).toBe("SELECT channel, count FROM orders");
+    // A bracket typed over a selection still goes around it.
+    const count = text().indexOf("count");
+    expect(typeOver(count, count + "count".length, "(")).toBe(true);
+    expect(text()).toBe("SELECT channel, (count) FROM orders");
+    // At a cursor, typing stays the browser's.
+    view.dispatch({ selection: EditorSelection.cursor(0) });
+    const atCursor = new InputEvent("beforeinput", {
+      inputType: "insertText",
+      data: "x",
+      bubbles: true,
+      cancelable: true,
+    });
+    view.contentDOM.dispatchEvent(atCursor);
+    expect(atCursor.defaultPrevented).toBe(false);
+  });
+
+  it("finds tags as the server does: not in strings or comments, optional in brackets", async () => {
+    const api = shop();
+    openQuestion(api, NEW_SQL);
+    const user = userEvent.setup();
+    const view = await sqlEditor();
+    type(
+      view,
+      [
+        "SELECT id, total FROM orders -- {{in_a_comment}}",
+        "WHERE status = {{status}} AND note <> '{{in_a_string}}'",
+        "[[AND total > {{least}}]]",
+      ].join("\n"),
+    );
+    await waitFor(() => expect(tagLabels()).toEqual(["Status", "Least"]));
+
+    // Status cannot run without a value: the server says so, and its control opens for one.
+    await user.click(screen.getByRole("button", { name: "Run" }));
+    await waitFor(() => expect(api.runs).toHaveLength(1));
+    expect(lastRun(api)?.parameters).toEqual({});
+    const control = await screen.findByRole("dialog", { name: "Status" });
+    await user.type(within(control).getByRole("combobox"), "paid{Enter}");
+    await user.click(within(control).getByRole("button", { name: "Apply" }));
+
+    // The value runs at once; the optional clause's tag, without one, is not sent.
+    await waitFor(() => expect(api.runs).toHaveLength(2));
+    expect(lastRun(api)?.parameters).toEqual({ status: "paid" });
+    expect(await within(await answer()).findByText("120")).toBeDefined();
+  });
+
+  it("keeps a tag's settings while its name stays in the text, and its values exactly", async () => {
+    const api = shop();
+    openQuestion(api, NEW_SQL);
+    const user = userEvent.setup();
+    const view = await sqlEditor();
+    type(view, "SELECT id, total FROM orders WHERE id = {{id}}");
+    await waitFor(() => expect(tagLabels()).toEqual(["Id"]));
+
+    await user.click(tagHead("Id"));
+    await user.click(screen.getByRole("combobox", { name: "Type" }));
+    await user.click(await screen.findByRole("option", { name: "Number" }));
+    await user.type(screen.getByRole("textbox", { name: "Label" }), "Order");
+    await waitFor(() => expect(tagHead("Order").textContent).toContain("Number"));
+
+    // Typing elsewhere keeps it as set.
+    view.dispatch({ selection: EditorSelection.cursor(view.state.doc.length) });
+    type(view, " LIMIT 5");
+    await waitFor(() => expect(tagHead("Order").textContent).toContain("Number"));
+
+    // A number past what a double holds is sent as its digits.
+    await user.click(screen.getByRole("button", { name: "Run" }));
+    const control = await screen.findByRole("dialog", { name: "Order" });
+    await user.type(within(control).getByRole("combobox"), `${LONG}{Enter}`);
+    await user.click(within(control).getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(lastRun(api)?.parameters).toEqual({ id: LONG }));
+    expect(lastRun(api)?.sql?.tags).toEqual([
+      { name: "id", kind: "value", type: "number", displayName: "Order" },
+    ]);
+
+    // Renamed in the text, it is a new tag, with a new tag's settings.
+    change(view, "{{id}}", "{{order_id}}");
+    await waitFor(() => expect(tagLabels()).toEqual(["Order id"]));
+    expect(tagHead("Order id").textContent).toContain("Text");
+  });
+
+  it("sends a default as absent, and a value cleared as cleared", async () => {
+    const api = shop();
+    openQuestion(api, NEW_SQL);
+    const user = userEvent.setup();
+    const view = await sqlEditor();
+    type(view, "SELECT id FROM orders [[WHERE status = {{status}}]]");
+    await waitFor(() => expect(tagLabels()).toEqual(["Status"]));
+
+    // A default, given in the tag's settings.
+    await user.click(tagHead("Status"));
+    await user.click(screen.getByRole("button", { name: /^None/ }));
+    const defaults = await screen.findByRole("dialog", { name: "Default" });
+    await user.type(within(defaults).getByRole("combobox"), "paid{Enter}");
+    await user.click(within(defaults).getByRole("button", { name: "Use as default" }));
+
+    // Run: the default is the server's to apply, so nothing is sent for it.
+    await user.click(screen.getByRole("button", { name: "Run" }));
+    await waitFor(() => expect(api.runs).toHaveLength(1));
+    expect(lastRun(api)?.parameters).toEqual({});
+    expect(lastRun(api)?.sql?.tags).toEqual([
+      { name: "status", kind: "value", type: "text", default: "paid" },
+    ]);
+
+    // Cleared, it is sent as cleared, and the optional clause goes.
+    await user.click(chip("Status"));
+    await user.click(
+      within(await screen.findByRole("dialog", { name: "Status" })).getByRole("button", {
+        name: "Clear",
+      }),
+    );
+    await waitFor(() => expect(api.runs).toHaveLength(2));
+    expect(lastRun(api)?.parameters).toEqual({ status: null });
+  });
+
+  it("marks a problem in the template once typing rests, and says it under the editor", async () => {
+    const api = shop();
+    openQuestion(api, NEW_SQL);
+    const view = await sqlEditor();
+    type(view, "SELECT id FROM orders [[WHERE status = {{status}}");
+    const problems = await screen.findByRole("list", { name: "Problems" });
+    expect(problems.textContent).toBe("Error: An optional clause `[[` is not closed with `]]`.");
+    // Drawn in pieces where other marks meet it.
+    const marked = [...document.querySelectorAll(".sql-editor__problem")]
+      .map((piece) => piece.textContent)
+      .join("");
+    expect(marked).toBe("[[WHERE");
+    expect(screen.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(true);
+
+    type(view, "]]");
+    await waitFor(() => expect(screen.queryByRole("list", { name: "Problems" })).toBeNull());
+    expect(document.querySelector(".sql-editor__problem")).toBeNull();
+  });
+
+  it("says what the server refuses: a required tag, two statements, SQL without the grant", async () => {
+    const api = shop();
+    openQuestion(api, NEW_SQL);
+    const user = userEvent.setup();
+    const view = await sqlEditor();
+    type(view, "SELECT id FROM orders [[WHERE status = {{status}}]]");
+    await waitFor(() => expect(tagLabels()).toEqual(["Status"]));
+    await user.click(tagHead("Status"));
+    await user.click(screen.getByRole("switch", { name: "Required" }));
+    await waitFor(() => expect(tagHead("Status").textContent).toContain("required"));
+
+    await user.click(screen.getByRole("button", { name: "Run" }));
+    expect(await within(await answer()).findByText("status needs a value.")).toBeDefined();
+    expect(await screen.findByRole("dialog", { name: "Status" })).toBeDefined();
+    await user.keyboard("{Escape}");
+
+    change(view, "[[WHERE status = {{status}}]]", "; SELECT 2");
+    await waitFor(() => expect(screen.queryByRole("list", { name: "Variables" })).toBeNull());
+    await user.click(screen.getByRole("button", { name: "Run" }));
+    expect(
+      await within(await answer()).findByText(
+        "Run one statement at a time: this text holds more than one. Remove the extra statements, or the semicolon between them.",
+      ),
+    ).toBeDefined();
+
+    // The grant taken away while the page is open: the server's words.
+    api.datasource = {
+      ...datasource,
+      access: { sourceLevel: "query", canQuery: true, canWriteNative: false },
+    };
+    change(view, "; SELECT 2", "");
+    await user.click(screen.getByRole("button", { name: "Run" }));
+    expect(
+      await within(await answer()).findByText(
+        "You may build questions on this data source, but not write SQL on it or build on questions written in SQL.",
+      ),
+    ).toBeDefined();
+  });
+
+  it("runs the text selected, and goes to the place an error names in it", async () => {
+    const api = shop();
+    openQuestion(api, NEW_SQL);
+    const user = userEvent.setup();
+    const view = await sqlEditor();
+    type(view, "SELECT 1 AS one;\nSELECT nme FROM orders");
+    const from = view.state.doc.toString().indexOf("SELECT nme");
+    view.dispatch({ selection: EditorSelection.range(from, view.state.doc.length) });
+    const button = await screen.findByRole("button", { name: "Run selection" });
+
+    api.answer = () => ({
+      code: "query-failed",
+      message: "The data source could not run this query.",
+      details: { databaseMessage: "no such column: nme", position: 7 },
+    });
+    await user.click(button);
+    await waitFor(() => expect(api.runs).toHaveLength(1));
+    expect(lastRun(api)?.sql?.text).toBe("SELECT nme FROM orders");
+
+    const alert = await within(await answer()).findByRole("alert");
+    expect(within(alert).getByText("The data source could not run this query.")).toBeDefined();
+    expect(within(alert).getByText("no such column: nme")).toBeDefined();
+    expect(document.querySelector(".sql-editor__problem")?.textContent).toBe("nme");
+    await user.click(within(alert).getByRole("button", { name: "Go to the place in the SQL" }));
+    expect(view.state.selection.main.head).toBe(from + 7);
+    expect(view.hasFocus).toBe(true);
+  });
+
+  it("draws an answer out of date once the text changes, and can stop a run", async () => {
+    const api = shop();
+    openQuestion(api, NEW_SQL);
+    const user = userEvent.setup();
+    const view = await sqlEditor();
+    type(view, "SELECT id, total FROM orders");
+    await user.click(screen.getByRole("button", { name: "Run" }));
+    expect(await within(await answer()).findByText("120")).toBeDefined();
+    expect(document.querySelector(".question-result__stage[data-stale]")).toBeNull();
+
+    type(view, " LIMIT 1");
+    await waitFor(() =>
+      expect(document.querySelector(".question-result__stage[data-stale]")).not.toBeNull(),
+    );
+
+    api.runsGate.close();
+    await user.click(screen.getByRole("button", { name: "Run" }));
+    await user.click(await within(await answer()).findByRole("button", { name: "Cancel" }));
+    expect(
+      await within(await answer()).findByText(
+        "Stopped: this answer is from before your last change.",
+      ),
+    ).toBeDefined();
+    api.runsGate.release();
+    await user.click(within(await answer()).getByRole("button", { name: "Run" }));
+    await waitFor(() =>
+      expect(document.querySelector(".question-result__stage[data-stale]")).toBeNull(),
+    );
+    expect(lastRun(api)?.sql?.text).toBe("SELECT id, total FROM orders LIMIT 1");
+  });
+
+  it("keeps what was typed through a reload of the tab", async () => {
+    const api = shop();
+    const tab = openQuestion(api, NEW_SQL);
+    const view = await sqlEditor();
+    const address = () => (tab.router.state.location.search as { q?: string }).q;
+    const empty = address();
+    type(view, "SELECT id FROM orders WHERE status = {{status}}");
+    // The address names the draft once typing rests, and typing goes on in the same editor.
+    await waitFor(() => expect(address()).not.toBe(empty));
+    expect(view.dom.isConnected).toBe(true);
+    expect(view.hasFocus).toBe(true);
+    const q = address();
+    tab.unmount();
+
+    openQuestion(api, `${NEW_SQL}&q=${q}`, { reload: true });
+    const again = await sqlEditor();
+    expect(again.state.doc.toString()).toBe("SELECT id FROM orders WHERE status = {{status}}");
+    await waitFor(() => expect(tagLabels()).toEqual(["Status"]));
+  });
+
+  it("saves as a question, with its text and tags", async () => {
+    const api = shop();
+    const tab = openQuestion(api, NEW_SQL);
+    const user = userEvent.setup();
+    const view = await sqlEditor();
+    type(view, "SELECT id FROM orders [[WHERE status = {{status}}]]");
+    await waitFor(() => expect(tagLabels()).toEqual(["Status"]));
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const dialog = await screen.findByRole("dialog", { name: "Save question" });
+    await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Orders by status");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.created).toHaveLength(1));
+    expect(api.created[0]?.query).toEqual({
+      type: "native",
+      version: 1,
+      datasourceId: DATASOURCE,
+      text: "SELECT id FROM orders [[WHERE status = {{status}}]]",
+      tags: [{ name: "status", kind: "value", type: "text" }],
+    });
+    await waitFor(() => expect(tab.router.state.location.pathname).toMatch(/^\/question\/0193b/));
+  });
+});
+
+describe("a saved SQL question", () => {
+  useBoxes(1200, 800);
+
+  it("opens in the editor and runs as saved; Save meets someone else's newer revision", async () => {
+    const api = shop();
+    api.questions.set(ID, savedQuestion(ID, "Orders by status", byStatus()));
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    const view = await sqlEditor();
+    expect(view.state.doc.toString()).toBe(byStatus().text);
+    await waitFor(() => expect(api.runs).toHaveLength(1));
+    expect(lastRun(api)).toMatchObject({ questionId: ID, parameters: {} });
+    expect(await within(await answer()).findByText("120")).toBeDefined();
+
+    view.dispatch({ selection: EditorSelection.cursor(view.state.doc.length) });
+    type(view, " LIMIT 10");
+    const save = await screen.findByRole("button", { name: "Save changes" });
+    api.saveAsSomeoneElse(ID, { name: "Theirs" });
+    // Typed just before Save, without a rest: it is saved too.
+    type(view, " OFFSET 5");
+    await user.click(save);
+    expect(
+      await screen.findByRole("dialog", { name: "Someone else saved this question" }),
+    ).toBeDefined();
+    expect(api.updates.at(-1)).toMatchObject({
+      revision: 1,
+      query: { text: `${byStatus().text} LIMIT 10 OFFSET 5` },
+    });
+  });
+
+  it("changes nothing until something is changed: no step to undo, no address", async () => {
+    const api = shop();
+    api.questions.set(ID, savedQuestion(ID, "Orders by status", byStatus()));
+    const tab = openQuestion(api, `/question/${ID}`);
+    await sqlEditor();
+    expect(await within(await answer()).findByText("120")).toBeDefined();
+    // Longer than typing takes to rest.
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(screen.getByRole("button", { name: "Undo" }).hasAttribute("disabled")).toBe(true);
+    expect((tab.router.state.location.search as { q?: string }).q).toBeUndefined();
+    expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+  });
+
+  it("runs the text typed, not the question as saved, when Run comes straight after typing", async () => {
+    const api = shop();
+    api.questions.set(ID, savedQuestion(ID, "Orders by status", byStatus()));
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    const view = await sqlEditor();
+    await waitFor(() => expect(api.runs).toHaveLength(1));
+    view.dispatch({ selection: EditorSelection.cursor(view.state.doc.length) });
+    type(view, " LIMIT 10");
+    await user.click(screen.getByRole("button", { name: "Run" }));
+    await waitFor(() => expect(api.runs).toHaveLength(2));
+    expect(lastRun(api)).toMatchObject({
+      questionId: null,
+      sql: { text: `${byStatus().text} LIMIT 10` },
+    });
+  });
+
+  it("shows someone who may not write SQL its answer and controls, and its text only to read", async () => {
+    const api = shop();
+    api.datasource = {
+      ...datasource,
+      access: { sourceLevel: "view", canQuery: false, canWriteNative: false },
+    };
+    const question: Question = {
+      ...savedQuestion(ID, "Orders by status", byStatus()),
+      actions: { rename: false, edit: false, move: false, trash: false, restore: false },
+      canEditQuery: false,
+    };
+    api.questions.set(ID, question);
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    expect(await within(await answer()).findByText("120")).toBeDefined();
+    expect(screen.queryByRole("textbox", { name: "SQL" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Run" })).toBeNull();
+
+    await user.click(chip("Status"));
+    const control = await screen.findByRole("dialog", { name: "Status" });
+    await user.type(within(control).getByRole("combobox"), "{Backspace}{Backspace}shipped{Enter}");
+    await user.click(within(control).getByRole("button", { name: "Apply" }));
+    await waitFor(() =>
+      expect(lastRun(api)).toMatchObject({ questionId: ID, parameters: { status: "shipped" } }),
+    );
+
+    await user.click(screen.getByRole("button", { name: "More" }));
+    await user.click(await screen.findByRole("menuitem", { name: "View the SQL" }));
+    const dialog = await screen.findByRole("dialog", { name: "SQL" });
+    expect(within(dialog).getByText(byStatus().text)).toBeDefined();
+  });
+});
+
+describe("a built question", () => {
+  useBoxes(1200, 800);
+
+  it("can be copied as SQL, which is its own from then on", async () => {
+    const api = shop();
+    api.questions.set(ID, savedQuestion(ID, "Orders", ordersQuery()));
+    const tab = openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "More" }));
+    await user.click(await screen.findByRole("menuitem", { name: "View the SQL" }));
+    const dialog = await screen.findByRole("dialog", { name: "SQL" });
+    expect(
+      await within(dialog).findByText("A copy in SQL no longer follows this question."),
+    ).toBeDefined();
+    await user.click(within(dialog).getByRole("button", { name: "Edit as SQL" }));
+
+    const view = await sqlEditor();
+    expect(tab.router.state.location.pathname).toBe("/question/new");
+    expect(view.state.doc.toString()).toBe(
+      'SELECT "orders"."id" FROM "orders" WHERE "orders"."status" = {{value1}}',
+    );
+    await waitFor(() => expect(tagLabels()).toEqual(["Value1"]));
+    expect(tagHead("Value1").textContent).toContain("Text");
+  });
+});
+
+describe("who is offered SQL", () => {
+  useBoxes(1200, 800);
+
+  it("is someone who may write SQL on a data source", async () => {
+    const api = shop();
+    const tab = openQuestion(api, NEW_SQL);
+    const user = userEvent.setup();
+    await sqlEditor();
+    await user.click(screen.getByRole("button", { name: "New" }));
+    expect(await screen.findByRole("menuitem", { name: "SQL query" })).toBeDefined();
+    await user.keyboard("{Escape}");
+    tab.unmount();
+
+    const reader = shop();
+    reader.datasource = {
+      ...datasource,
+      access: { sourceLevel: "query", canQuery: true, canWriteNative: false },
+    };
+    openQuestion(reader, NEW_SQL);
+    expect(await screen.findByText("You cannot write SQL on any data source")).toBeDefined();
+    await user.click(screen.getByRole("button", { name: "New" }));
+    expect(await screen.findByRole("menuitem", { name: "Question" })).toBeDefined();
+    expect(screen.queryByRole("menuitem", { name: "SQL query" })).toBeNull();
+  });
+});
+
+describe("a data source whose engine takes more than one language", () => {
+  useBoxes(1200, 800);
+
+  it("offers them by their names, and reads tags and variables as the language does", async () => {
+    const api = shop();
+    api.datasource = {
+      ...datasource,
+      languages: [...(datasource.languages ?? []), patternLanguage],
+    };
+    openQuestion(api, NEW_SQL);
+    const user = userEvent.setup();
+    const view = await sqlEditor();
+    const choice = screen.getByRole("combobox", { name: "Language" });
+    expect(choice.textContent).toContain("SQL");
+    type(view, "SELECT v FROM m WHERE host =~ /{{pattern}}/ [[AND v > {{least}}]]");
+    // In SQL, `/` divides: both are tags, and a variable may be a field filter.
+    await waitFor(() => expect(tagLabels()).toEqual(["Pattern", "Least"]));
+    await user.click(tagHead("Least"));
+    await user.click(screen.getByRole("radio", { name: "Field filter" }));
+    await waitFor(() => expect(tagHead("Least").textContent).toContain("Field filter"));
+
+    // In the other, `/…/` is a pattern, which hides a tag; its variables are values.
+    await user.click(choice);
+    await user.click(await screen.findByRole("option", { name: "InfluxQL" }));
+    await sqlEditor("InfluxQL");
+    expect(screen.getByRole("heading", { name: "New InfluxQL query" })).toBeDefined();
+    await waitFor(() => expect(tagLabels()).toEqual(["Least"]));
+    expect(tagHead("Least").textContent).toContain("Text");
+    await user.click(tagHead("Least"));
+    expect(screen.queryByRole("radio", { name: "Field filter" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Run" }));
+    await waitFor(() => expect(api.runs).toHaveLength(1));
+    expect(lastRun(api)?.sql).toMatchObject({
+      language: "influxql",
+      tags: [{ name: "least", kind: "value", type: "text" }],
+    });
+    expect(await within(await answer()).findByText("120")).toBeDefined();
+
+    // Back in the first, the query names no language, as every query saved before them.
+    await user.click(screen.getByRole("combobox", { name: "Language" }));
+    await user.click(await screen.findByRole("option", { name: "SQL" }));
+    await sqlEditor();
+    await waitFor(() => expect(tagLabels()).toEqual(["Pattern", "Least"]));
+    await user.click(screen.getByRole("button", { name: "Run" }));
+    await waitFor(() => expect(api.runs).toHaveLength(2));
+    expect(lastRun(api)?.sql?.language).toBeUndefined();
+  });
+
+  it("takes values only where its one language is not SQL, and offers no other", async () => {
+    const api = shop();
+    api.datasource = { ...datasource, languages: [patternLanguage] };
+    openQuestion(api, NEW_SQL);
+    const user = userEvent.setup();
+    const view = await sqlEditor("InfluxQL");
+    expect(screen.getByRole("heading", { name: "New InfluxQL query" })).toBeDefined();
+    expect(screen.queryByRole("combobox", { name: "Language" })).toBeNull();
+    type(view, "SELECT v FROM m WHERE host = {{host}} AND path =~ /{{not_a_tag}}/");
+    await waitFor(() => expect(tagLabels()).toEqual(["Host"]));
+    await user.click(tagHead("Host"));
+    expect(screen.queryByRole("radio", { name: "Field filter" })).toBeNull();
+    expect(screen.getByRole("combobox", { name: "Type" })).toBeDefined();
+  });
+});
+
+describe("a SQL question saved from the editor", () => {
+  useBoxes(1200, 800);
+
+  it("is known by its columns once run as saved, and is offered as data and to join", async () => {
+    const api = shop();
+    const tab = openQuestion(api, NEW_SQL);
+    const user = userEvent.setup();
+    const view = await sqlEditor();
+    type(view, "SELECT id, total FROM orders");
+    await user.click(screen.getByRole("button", { name: "Run" }));
+    expect(await within(await answer()).findByText("120")).toBeDefined();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const dialog = await screen.findByRole("dialog", { name: "Save question" });
+    await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Totals in SQL");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(tab.router.state.location.pathname).toMatch(/^\/question\/0193b/));
+    const id = tab.router.state.location.pathname.split("/").at(-1) ?? "";
+    // Opened as saved, it runs with no values: the run the server keeps its columns from.
+    await waitFor(() => expect(api.runs.at(-1)).toMatchObject({ questionId: id, parameters: {} }));
+    await waitFor(() => expect(api.questions.get(id)?.resultColumns).toHaveLength(2));
+    tab.unmount();
+
+    // The data a new question starts from.
+    const start = openQuestion(api, "/question/new");
+    const saved = await screen.findByRole("group", { name: "Saved questions" });
+    const option = within(saved).getByRole("option", { name: /^Totals in SQL/ });
+    expect(option.textContent).not.toContain("Run it first.");
+    await user.click(option);
+    await screen.findByRole("button", { name: "Data: Totals in SQL" });
+    start.unmount();
+
+    // Data from another table, on a question of Orders.
+    const orders = `/question/new?${new URLSearchParams(newQuestionSearch(DATASOURCE, { schema: null, name: "orders" }))}`;
+    openQuestion(api, orders);
+    await screen.findByRole("button", { name: "Data: Orders" });
+    await user.click(await screen.findByRole("button", { name: "Add to the question" }));
+    const popover = await screen.findByRole("dialog", { name: "Add" });
+    await user.click(within(popover).getByRole("option", { name: "Data from another table" }));
+    const joinable = await within(popover).findByRole("group", { name: "Saved questions" });
+    const offered = within(joinable).getByRole("option", { name: /^Totals in SQL/ });
+    expect(offered.textContent).not.toContain("Run it first.");
+  });
+});

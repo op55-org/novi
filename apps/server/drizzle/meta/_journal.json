@@ -127,6 +127,34 @@
       "when": 1796629584665,
       "tag": "0017_sign_in_providers",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796875829574,
+      "tag": "0018_agents",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796886369027,
+      "tag": "0019_synced_copies",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796890079395,
+      "tag": "0020_sync_unfinished",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796890080455,
+      "tag": "0021_datasource_revision",
+      "breakpoints": true
     }
   ]
 }

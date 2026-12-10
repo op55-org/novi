@@ -6,6 +6,7 @@ import type {
   SessionNeeds,
   TemporalStorage,
 } from "@novi/core";
+import type { SyncedSourceContext } from "./synced/driver.ts";
 
 /**
  * The driver contract: what a data source engine implements, and what the
@@ -146,6 +147,13 @@ export interface DriverCapabilities {
    * then off by default for its data sources.
    */
   billsByRead: boolean;
+  /**
+   * Whether `introspect` can begin after a given table
+   * (`IntrospectOptions.after`), each page in time proportional to the
+   * page rather than to the catalog, so a sync that stopped goes on from
+   * there. Without it, each pass of a sync lists from the start.
+   */
+  resumesListing: boolean;
 }
 
 /** What the operator allows connections to reach. The server supplies it; drivers must use it. */
@@ -153,8 +161,15 @@ export interface ConnectContext {
   /**
    * Checks that a host may be connected to, on the address it resolves to,
    * and returns that address to connect to. Throws a `NoviError` otherwise.
+   * With `privateAllowed: false` (requests to a service), an address on a
+   * private network or this machine is refused unless the operator's rules
+   * name it, by host or by address.
    */
-  resolveHost(host: string, port: number): Promise<{ address: string; family: 4 | 6 }>;
+  resolveHost(
+    host: string,
+    port: number,
+    options?: { privateAllowed?: boolean },
+  ): Promise<{ address: string; family: 4 | 6 }>;
   /**
    * Checks that a file may be opened: it resolves symlinks and requires the
    * real path to be under an allowed directory. Returns the real path;
@@ -180,6 +195,12 @@ export interface ConnectContext {
    * none to give.
    */
   workDirectory?: (() => Promise<string>) | undefined;
+  /**
+   * For a synced source's driver (`synced/driver.ts`): the copy its
+   * questions read, and how its kind reaches the service. Absent for every
+   * other engine.
+   */
+  synced?: SyncedSourceContext | undefined;
 }
 
 export interface Driver {
@@ -243,6 +264,13 @@ export interface Connection {
 export interface IntrospectOptions {
   /** Only these schemas; every schema people's tables live in when absent. */
   schemas?: readonly string[];
+  /**
+   * Only the tables after this one in the listing's order (schema, then
+   * name, as the engine sorts them), whether or not it still exists: a
+   * listing that stopped there goes on. Drivers that declare
+   * `resumesListing` honour it; others are not given it.
+   */
+  after?: { schema: string | null; name: string };
   signal?: AbortSignal;
 }
 

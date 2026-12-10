@@ -1,4 +1,5 @@
 import { registerAccessRoutes } from "./access/routes.ts";
+import { registerAgents } from "./agents/routes.ts";
 import { registerContentRoutes } from "./content/routes.ts";
 import { registerDatasourceRoutes } from "./datasources/routes.ts";
 import type { Router } from "./http/router.ts";
@@ -16,5 +17,6 @@ export function registerModules(router: Router, services: Services): void {
   registerContentRoutes(router, services);
   registerDatasourceRoutes(router, services);
   registerPipeline(router, services);
+  registerAgents(router, services);
   registerJobs(services);
 }

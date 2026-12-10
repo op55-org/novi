@@ -118,6 +118,8 @@ export function table(
 export class FakeNovi {
   isAdmin = true;
   engines: Engine[] = ENGINES;
+  /** The folders file sources may open files from, as the server's operator set them. */
+  fileRoots: string[] = ["/data/files", "/mnt/shared"];
   sources = new Map<string, DatasourceDetail>();
   tables = new Map<string, TableMetadata[]>();
   /** What sync found, by table or field id, for putting values back. */
@@ -158,7 +160,11 @@ export class FakeNovi {
   changeElsewhere(id: string, body: Record<string, unknown>): Answer {
     const detail = this.sources.get(id);
     if (!detail) throw new Error(`No source ${id}`);
-    return this.change(detail, { ...body, settingsVersion: detail.settingsVersion });
+    return this.change(detail, {
+      ...body,
+      settingsVersion: detail.settingsVersion,
+      revision: detail.revision,
+    });
   }
 
   private answer(method: string, path: string, body: Record<string, unknown>): Answer {
@@ -169,7 +175,7 @@ export class FakeNovi {
     if (route === "GET /api/v1/me") return ok(me(this.isAdmin));
     const adminOnly = () => refuse(403, "forbidden", "Only administrators can do this.");
     if (route === "GET /api/v1/engines")
-      return this.isAdmin ? ok({ engines: this.engines }) : adminOnly();
+      return this.isAdmin ? ok({ engines: this.engines, fileRoots: this.fileRoots }) : adminOnly();
     if (route === "GET /api/v1/datasources") {
       return ok({
         datasources: [...this.sources.values()].map((detail) => summary(detail, this.isAdmin)),
@@ -178,6 +184,38 @@ export class FakeNovi {
     if (route === "POST /api/v1/datasources/test") return this.test(body);
     if (route === "POST /api/v1/datasources") return this.create(body);
 
+    // Stopping a sync: only a source Novi copies has one to stop, as the server says.
+    const stopping = /^\/api\/v1\/datasources\/([^/]+)\/sync\/stop$/.exec(path);
+    if (method === "POST" && stopping?.[1]) {
+      const detail = this.sources.get(stopping[1]);
+      if (!detail) return refuse(404, "not-found", "There is no such data source.");
+      if (!this.isAdmin) return adminOnly();
+      if (detail.copy === null) {
+        return refuse(
+          400,
+          "unsupported",
+          "Only the sync of a data source Novi copies can be stopped.",
+        );
+      }
+      if (detail.sync.status === "pending" || detail.sync.status === "running") {
+        this.syncSteps = [
+          {
+            ...detail.sync,
+            status: "incomplete",
+            progress: {
+              tables: 0,
+              schemas: 0,
+              through: null,
+              stoppedBy: "requested",
+              rows: detail.sync.progress?.rows ?? 0,
+            },
+            lastError: "Stopped. Questions read the copy before until it finishes.",
+          },
+        ];
+        this.sources.set(detail.id, { ...detail, copy: { ...detail.copy, stopping: true } });
+      }
+      return ok({ ok: true });
+    }
     const source = /^\/api\/v1\/datasources\/([^/]+)(\/[a-z]+)?$/.exec(path);
     if (source?.[1]) {
       const id = source[1];
@@ -213,6 +251,16 @@ export class FakeNovi {
   private create(body: Record<string, unknown>): Answer {
     const engine = this.engines.find((candidate) => candidate.id === body.engine);
     if (!engine) return refuse(400, "invalid-request", "No such engine.", { field: "engine" });
+    const least = engine.synced?.minIntervalMinutes;
+    if (
+      least !== undefined &&
+      typeof body.syncIntervalMinutes === "number" &&
+      body.syncIntervalMinutes < least
+    ) {
+      return refuse(400, "invalid-request", `Syncs at most every ${least} minutes.`, {
+        field: "syncIntervalMinutes",
+      });
+    }
     const settings = { ...(body.settings as FormValue) };
     const secrets: Record<string, { set: boolean }> = {};
     for (const key of secretKeys(engine.form)) {
@@ -238,15 +286,21 @@ export class FakeNovi {
       tableCount: 0,
       settings,
       settingsVersion: 1,
+      revision: 1,
       secrets,
       timeZone: typeof body.timeZone === "string" ? body.timeZone : null,
       syncIntervalMinutes:
-        typeof body.syncIntervalMinutes === "number" ? body.syncIntervalMinutes : 60,
+        typeof body.syncIntervalMinutes === "number"
+          ? body.syncIntervalMinutes
+          : (engine.synced?.defaultIntervalMinutes ?? 60),
       profiling: body.profiling !== false,
       schemas: Array.isArray(body.schemas) ? (body.schemas as string[]) : null,
       statementLimit: typeof body.statementLimit === "number" ? body.statementLimit : null,
       defaultStatementLimit: 16,
       cacheTtlSeconds: typeof body.cacheTtlSeconds === "number" ? body.cacheTtlSeconds : null,
+      copy: engine.synced
+        ? { asOf: null, bytes: null, lastRun: null, stopping: false, waitUntil: null }
+        : null,
       capabilities: engine.capabilities,
       createdAt: NOW,
       updatedAt: NOW,
@@ -277,10 +331,19 @@ export class FakeNovi {
             progress: step === "ok" || step === "failed" ? null : detail.sync.progress,
           }
         : step;
+    const ended = sync.status !== "pending" && sync.status !== "running";
     const next: DatasourceDetail = {
       ...detail,
       sync,
       tableCount: sync.status === "ok" ? Math.max(2, detail.tableCount ?? 0) : detail.tableCount,
+      copy:
+        detail.copy === null || !ended
+          ? detail.copy
+          : {
+              ...detail.copy,
+              stopping: false,
+              ...(sync.status === "ok" ? { asOf: NOW } : {}),
+            },
     };
     this.sources.set(detail.id, next);
     return { ...detail, sync: detail.sync };
@@ -329,6 +392,24 @@ export class FakeNovi {
         );
       }
     }
+    const changesProperties = DATASOURCE_PROPERTIES.some((key) => body[key] !== undefined);
+    if (changesProperties) {
+      if (body.revision === undefined) {
+        return refuse(
+          400,
+          "invalid-request",
+          "A change to a data source must say which revision of it it is based on (revision).",
+          { field: "revision" },
+        );
+      }
+      if (body.revision !== detail.revision) {
+        return refuse(
+          409,
+          "conflict",
+          "Someone changed this data source while you were editing. Reload it and make your changes again.",
+        );
+      }
+    }
     const schemasChanged =
       body.schemas !== undefined && JSON.stringify(body.schemas) !== JSON.stringify(detail.schemas);
     if (schemasChanged && body.schemas !== null && !engine.capabilities.schemas) {
@@ -368,6 +449,7 @@ export class FakeNovi {
       settings: stored,
       secrets,
       settingsVersion: changesConnection ? detail.settingsVersion + 1 : detail.settingsVersion,
+      revision: changesProperties ? detail.revision + 1 : detail.revision,
       // A new connection or other schemas start a sync.
       ...(changesConnection || schemasChanged
         ? { sync: { ...detail.sync, status: "pending" as const, progress: null } }
@@ -449,10 +531,22 @@ export class FakeNovi {
   }
 }
 
+/** A data source's properties under its `revision`, as the server has them: all but the connection. */
+const DATASOURCE_PROPERTIES = [
+  "name",
+  "description",
+  "syncIntervalMinutes",
+  "profiling",
+  "schemas",
+  "statementLimit",
+  "cacheTtlSeconds",
+] as const;
+
 function summary(detail: DatasourceDetail, isAdmin: boolean) {
   const {
     settings,
     settingsVersion,
+    revision,
     secrets,
     timeZone,
     syncIntervalMinutes,
@@ -486,6 +580,7 @@ export function savedSource(
     tableCount: 0,
     settings: {},
     settingsVersion: 1,
+    revision: 1,
     secrets: Object.fromEntries(secretKeys(engine.form).map((key) => [key, { set: false }])),
     timeZone: null,
     syncIntervalMinutes: 60,
@@ -494,6 +589,7 @@ export function savedSource(
     statementLimit: null,
     defaultStatementLimit: 16,
     cacheTtlSeconds: null,
+    copy: null,
     capabilities: engine.capabilities,
     createdAt: NOW,
     updatedAt: NOW,

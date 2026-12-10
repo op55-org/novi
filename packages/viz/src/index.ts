@@ -37,6 +37,7 @@ export {
   colorScale,
   emptyColor,
   isColor,
+  pairColors,
   seriesColors,
   seriesSlots,
 } from "./colors.ts";
@@ -79,12 +80,14 @@ export type {
   SeriesInfo,
   SettingIssue,
   SettingIssueReason,
+  SettingsUpgrade,
   SkeletonShape,
   StoredSettings,
   Suitability,
   TileDrawing,
   TrendTile,
   VisualizationDefinition,
+  VisualizationExample,
   VisualizationGroup,
   VisualizationIcon,
   VisualizationImplementation,
@@ -104,6 +107,7 @@ export {
   staleSettings,
   type VisualizationChoice,
 } from "./draw.ts";
+export { shopExample } from "./examples.ts";
 export {
   type ColumnSettings,
   type DisplayIssue,
@@ -116,6 +120,7 @@ export {
   valueWriter,
 } from "./fields.ts";
 export {
+  columnWidth,
   type GridCellAt,
   type GridColumnDescription,
   gridCellClick,
@@ -133,6 +138,7 @@ export {
   rowsMeeting,
 } from "./issues.ts";
 export { noticesOf, noticeTexts } from "./notices.ts";
+export { pairKey, pairLookup, pairOf } from "./pairs.ts";
 export type {
   BandsControl,
   ColorControl,
@@ -141,11 +147,34 @@ export type {
   FormatControl,
   PanelControl,
   PanelSection,
+  PanelVisibility,
   PerColumnControl,
   PerSeriesControl,
+  SectionPurpose,
   SettingsPanel,
 } from "./panel.ts";
-export { accepts } from "./panel.ts";
+export {
+  accepts,
+  apartKeys,
+  columnPickers,
+  offeredColumns,
+  orderedSections,
+  SECTION_ORDER,
+  sectionPurpose,
+  shownWhen,
+  storedColumns,
+} from "./panel.ts";
+export {
+  drawPicture,
+  drawsAsPicture,
+  escapeText,
+  estimateText,
+  type MeasureText,
+  PICTURE_SCALE,
+  PICTURE_SIZE,
+  type Picture,
+  type PictureOptions,
+} from "./picture.ts";
 export {
   createVisualizationRegistry,
   type RankedVisualization,
@@ -161,6 +190,7 @@ export {
   readAxes,
   readCommon,
   SettingsReader,
+  seriesSection,
   titleSection,
 } from "./settings.ts";
 export { type ColumnStats, DISTINCT_CAP, type ResultStats, resultStats } from "./stats.ts";
@@ -193,9 +223,18 @@ export {
   PALETTE_SIZE,
   paletteColor,
   SERIES_PALETTE,
+  STATIC_FONT,
   staticTheme,
   themeFor,
 } from "./theme.ts";
+export {
+  isNewerThan,
+  NEWER_SETTINGS,
+  newerSettings,
+  settingsVersionOf,
+  storedVersionOf,
+  upgradeSettings,
+} from "./versions.ts";
 export {
   english,
   type MessageValues,

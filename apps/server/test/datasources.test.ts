@@ -4,6 +4,7 @@ import {
   metadataRoutes,
   NoviError,
   permissionRoutes,
+  runRoutes,
   type TableMetadata,
 } from "@novi/core";
 import { eq } from "drizzle-orm";
@@ -11,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { dataSources } from "../src/db/schema.ts";
 import type { FakeTable } from "./support/fake-driver.ts";
 import { openGatedDatabase } from "./support/gate.ts";
+import { runError } from "./support/sample-world.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
 
 const PASSWORD = "s3cr3t-pässword";
@@ -82,7 +84,12 @@ const byName = (tables: TableMetadata[], name: string) => {
 
 describe("engines", () => {
   it("lists the registered drivers with their forms, for administrators", async () => {
-    const { engines } = await admin.ok(datasourceRoutes.engines, {});
+    const { engines, fileRoots } = await admin.ok(datasourceRoutes.engines, {});
+    // The folders file sources may open files from, as the operator set them, for the forms to show.
+    expect(fileRoots).toEqual([
+      server.services.config.filesDir,
+      ...server.services.config.fileRoots,
+    ]);
     expect(engines).toEqual([
       expect.objectContaining({
         id: "fake",
@@ -518,6 +525,7 @@ describe("changing a data source", () => {
         name: "Shop warehouse",
         timeZone: "Europe/Podgorica",
         settingsVersion: kept.settingsVersion,
+        revision: kept.revision,
       },
     });
     expect(renamed).toMatchObject({ name: "Shop warehouse", timeZone: "Europe/Podgorica" });
@@ -578,10 +586,11 @@ describe("changing a data source", () => {
       },
       "conflict",
     );
-    // A change that leaves the connection alone needs no revision, and keeps the new password.
+    // A change that leaves the connection alone needs only the source's own revision, and keeps
+    // the new password.
     const renamed = await admin.ok(datasourceRoutes.update, {
       params: { id: sourceId },
-      body: { name: "Shop warehouse 2", timeZone: changed.timeZone },
+      body: { name: "Shop warehouse 2", timeZone: changed.timeZone, revision: changed.revision },
     });
     expect(renamed.settingsVersion).toBe(changed.settingsVersion);
     await admin.ok(datasourceRoutes.testSaved, { params: { id: sourceId } }).catch(() => null);
@@ -592,6 +601,65 @@ describe("changing a data source", () => {
         settings: { host: before.settings.host ?? null, database: "shop", password: PASSWORD },
         settingsVersion: renamed.settingsVersion,
       },
+    });
+  });
+
+  it("needs the source's own revision to change its other properties, and refuses an older one", async () => {
+    const before = await read();
+    await admin.fails(
+      datasourceRoutes.update,
+      { params: { id: sourceId }, body: { description: "Orders and refunds" } },
+      "invalid-request",
+    );
+    // One administrator renames it; another, who read it before, changes its description.
+    const renamed = await admin.ok(datasourceRoutes.update, {
+      params: { id: sourceId },
+      body: { name: "Shop orders", revision: before.revision },
+    });
+    expect(renamed.revision).toBe(before.revision + 1);
+    for (const body of [
+      { description: "Orders and refunds" },
+      { syncIntervalMinutes: 30 },
+      { profiling: !before.profiling },
+      { schemas: ["public"] },
+      { statementLimit: 3 },
+      { cacheTtlSeconds: 60 },
+    ]) {
+      const refused = await admin.fails(
+        datasourceRoutes.update,
+        { params: { id: sourceId }, body: { ...body, revision: before.revision } },
+        "conflict",
+      );
+      expect(refused.message).toBe(
+        "Someone changed this data source while you were editing. Reload it and make your changes again.",
+      );
+    }
+    const after = await read();
+    expect(after).toMatchObject({
+      name: "Shop orders",
+      description: before.description,
+      syncIntervalMinutes: before.syncIntervalMinutes,
+      profiling: before.profiling,
+      schemas: before.schemas,
+      statementLimit: before.statementLimit,
+      cacheTtlSeconds: before.cacheTtlSeconds,
+    });
+    // A change to the connection is not one of them: a form read before it still saves them.
+    await admin.ok(datasourceRoutes.update, {
+      params: { id: sourceId },
+      body: {
+        settings: { host: before.settings.host ?? null, database: "shop" },
+        settingsVersion: after.settingsVersion,
+      },
+    });
+    const described = await admin.ok(datasourceRoutes.update, {
+      params: { id: sourceId },
+      body: { description: "Orders and refunds", revision: after.revision },
+    });
+    expect(described).toMatchObject({ name: "Shop orders", description: "Orders and refunds" });
+    await admin.ok(datasourceRoutes.update, {
+      params: { id: sourceId },
+      body: { name: before.name, description: before.description, revision: described.revision },
     });
   });
 
@@ -613,7 +681,7 @@ describe("changing a data source", () => {
       const held = gate.hold({ transaction: true });
       const renaming = owner.call(datasourceRoutes.update, {
         params: { id: created.id },
-        body: { name: "Shop warehouse" },
+        body: { name: "Shop warehouse", revision: created.revision },
       });
       await held.reached;
       await owner.ok(datasourceRoutes.update, {
@@ -745,5 +813,87 @@ describe("secrets", () => {
   it("never appear in a response or a log line", () => {
     expect(JSON.stringify(answers)).not.toContain(PASSWORD);
     expect(JSON.stringify(server.logs.lines)).not.toContain(PASSWORD);
+  });
+});
+
+describe("what a source that cannot be reached says, and to whom", () => {
+  const WHERE = "Nothing accepted the connection at db.internal:5432. Check the host and port.";
+
+  it("tells where it is, and what its driver said, only to those who administer it", async () => {
+    const own = await createTestServer();
+    try {
+      own.fake.password = "pw";
+      own.fake.tables = [ORDERS];
+      const owner = await own.setupAdmin();
+      const person = await own.addUser(owner, { email: "pat@example.com", name: "Pat" });
+      const source = await owner.ok(datasourceRoutes.create, {
+        body: {
+          name: "Warehouse",
+          engine: "fake",
+          settings: { host: "db.internal", database: "finance", password: "pw" },
+          access: "query",
+        },
+      });
+      await own.services.jobs.runDue();
+      own.fake.unreachable = WHERE;
+      await owner.ok(datasourceRoutes.sync, { params: { id: source.id } });
+      await own.services.jobs.runDue();
+      const query = {
+        type: "structured" as const,
+        version: 1 as const,
+        datasourceId: source.id,
+        source: { type: "table" as const, schema: "public", table: "orders" },
+        stages: [{}],
+      };
+
+      const listed = async (client: TestClient) =>
+        (await client.ok(datasourceRoutes.list, {})).datasources.find(
+          (each) => each.id === source.id,
+        )?.sync;
+      const ran = async (client: TestClient) =>
+        (await runError(client, runRoutes.adHoc, { body: { query } })).message;
+      // Who asks, what they ask, what they receive.
+      const table: [string, () => Promise<unknown>, unknown][] = [
+        [
+          "an administrator lists the sources",
+          () => listed(owner),
+          expect.objectContaining({ status: "failed", lastError: WHERE }),
+        ],
+        [
+          "a person who may query it lists the sources",
+          () => listed(person),
+          {
+            status: "failed",
+            startedAt: expect.any(String),
+            lastSyncedAt: expect.any(String),
+            lastError: null,
+            progress: null,
+          },
+        ],
+        [
+          "the person reads the source",
+          async () =>
+            (await person.call(datasourceRoutes.get, { params: { id: source.id } })).status,
+          403,
+        ],
+        [
+          "the person tests its connection",
+          async () =>
+            (await person.call(datasourceRoutes.testSaved, { params: { id: source.id } })).status,
+          403,
+        ],
+        ["an administrator runs a question on it", () => ran(owner), WHERE],
+        [
+          "the person runs a question on it",
+          () => ran(person),
+          "Novi could not reach this data source. Ask an administrator to check its connection.",
+        ],
+      ];
+      for (const [who, ask, receives] of table) {
+        expect({ who, received: await ask() }).toEqual({ who, received: receives });
+      }
+    } finally {
+      await own.stop();
+    }
   });
 });

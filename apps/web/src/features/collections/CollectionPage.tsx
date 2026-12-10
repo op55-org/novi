@@ -23,6 +23,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { apiQuery, call, useListParts, useMe } from "../../api/index.ts";
 import { useShell } from "../../app/shell/context.ts";
 import { Page } from "../../app/shell/Page.tsx";
+import { useCanWriteSql } from "../../app/sql.ts";
 import { formatRelative } from "../../i18n/format.ts";
 import { t } from "../../i18n/index.ts";
 import {
@@ -43,6 +44,7 @@ import {
   type TableSort,
   useToast,
 } from "../../ui/index.ts";
+import { audienceSubject } from "./audience.ts";
 import {
   invalidateContent,
   MoveDialog,
@@ -137,7 +139,7 @@ export function CollectionPage() {
     <Page title={name} crumbs={crumbs}>
       <CollectionHeader collection={data} name={name} />
       {data.archived ? <ArchivedNotice collection={data} /> : null}
-      {items.error ? (
+      {items.error && !items.moreFailed ? (
         <ErrorState
           title={t("Novi could not load what is in this collection")}
           error={items.error}
@@ -161,7 +163,12 @@ export function CollectionPage() {
               <ListSkeleton />
             </Loading>
           ) : (
-            <LoadMore hasMore={items.hasMore} onMore={items.loadMore} loading={items.loadingMore} />
+            <LoadMore
+              hasMore={items.hasMore}
+              onMore={items.loadMore}
+              loading={items.loadingMore}
+              failed={items.moreFailed}
+            />
           )}
         </>
       )}
@@ -183,7 +190,9 @@ function ListSkeleton() {
 }
 
 function CollectionHeader({ collection, name }: { collection: Collection; name: string }) {
+  const me = useMe();
   const shell = useShell();
+  const sql = useCanWriteSql();
   const navigate = useNavigate();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -234,7 +243,12 @@ function CollectionHeader({ collection, name }: { collection: Collection; name: 
     <>
       <PageHeader
         title={name}
-        description={collection.description}
+        description={
+          <span className="app-facts">
+            {collection.description ? <span>{collection.description}</span> : null}
+            <span>{t("{who} can open it", { who: audienceSubject(collection, me) })}</span>
+          </span>
+        }
         actions={
           <>
             {manage.length > 0 ? (
@@ -260,11 +274,16 @@ function CollectionHeader({ collection, name }: { collection: Collection; name: 
                     icon: <ChartColumnBig aria-hidden />,
                     onSelect: () => void navigate({ to: "/question/new", search: {} }),
                   },
-                  {
-                    label: t("SQL query"),
-                    icon: <SquareCode aria-hidden />,
-                    onSelect: () => void navigate({ to: "/question/new", search: { mode: "sql" } }),
-                  },
+                  ...(sql
+                    ? [
+                        {
+                          label: t("SQL query"),
+                          icon: <SquareCode aria-hidden />,
+                          onSelect: () =>
+                            void navigate({ to: "/question/new", search: { mode: "sql" } }),
+                        },
+                      ]
+                    : []),
                   {
                     label: t("Dashboard"),
                     icon: <LayoutDashboard aria-hidden />,

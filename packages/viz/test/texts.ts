@@ -1,0 +1,585 @@
+import type { ResultSet } from "@novi/core";
+import { renderToSVG } from "herceg";
+import {
+  type ChartDrawing,
+  columnNamed,
+  EMPTY,
+  isAdditive,
+  type StoredSettings,
+} from "../src/index.ts";
+import { fieldOf, fieldsOf, type Spec } from "./accounting.ts";
+import type { DrawingRead, Writing } from "./drawn.ts";
+import { decoded } from "./omissions.ts";
+import {
+  type DataMark,
+  keyOf,
+  type Naming,
+  pairedBy,
+  rowValue,
+  seriesField,
+  valueFields,
+} from "./placed.ts";
+
+/**
+ * The words a chart writes of its values and categories, read from what
+ * Herceg draws and held to the result through each column's display:
+ * every name a category axis writes is a place's, in the order the
+ * settings ask for (the result's, rising, falling); every number written
+ * on the marks (a bar's value, a slice's total, a stage's amount and
+ * share, a dial's reading) is a row's value, to the digits written; every
+ * name written on them is a part's; and each tooltip Herceg writes for a
+ * bar, a line's point, or a point names its row and says its value. A
+ * text that matches no row is a fault, never a reason to read the drawing
+ * another way.
+ */
+
+/** A number as a drawing writes it ("1.5M", "−3", "45%", "1,200"), and half its last digit. */
+export function writtenNumber(text: string): { value: number; half: number } | undefined {
+  const plain = text
+    .trim()
+    .replaceAll("−", "-")
+    .replace(/^-?[$€£¥]/, (sign) => sign.slice(0, -1));
+  const match = /^(-?)(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?\s?([KMBT%]?)$/.exec(plain);
+  if (!match) return undefined;
+  const scale = { "": 1, K: 1e3, M: 1e6, B: 1e9, T: 1e12, "%": 0.01 }[match[4] ?? ""] ?? 1;
+  const decimals = match[3]?.length ?? 0;
+  const digits = Number(`${match[2]?.replaceAll(",", "")}.${match[3] ?? "0"}`);
+  return {
+    value: (match[1] === "-" ? -1 : 1) * digits * scale,
+    half: 0.5 * 10 ** -decimals * scale,
+  };
+}
+
+/** Whether a number written stands for a value: within half its last digit, and a hair. */
+export function says(written: { value: number; half: number }, value: number): boolean {
+  return Math.abs(written.value - value) <= written.half * (1 + 1e-9) + Math.abs(value) * 1e-12;
+}
+
+/** A name written in full, or cut short with "…": whether it is `name`. */
+function names(text: string, name: string): boolean {
+  return text.endsWith("…") ? name.startsWith(text.slice(0, -1)) : text === name;
+}
+
+/** The category axes a mark stands on: each field, and whether its axis runs down the side. */
+function categoryAxes(mark: DataMark): { field: string; side: boolean }[] {
+  const { spec, table } = mark;
+  const categorical = (field: string | undefined) => {
+    if (field === undefined) return false;
+    try {
+      return table.kind(field) === "category";
+    } catch {
+      return false;
+    }
+  };
+  const out: { field: string; side: boolean }[] = [];
+  const type = String(spec.type);
+  if (["bar", "line", "area", "point"].includes(type)) {
+    const side = spec.orient === "y";
+    const field = fieldOf(spec, side ? "y" : "x");
+    if (field !== undefined && categorical(field)) out.push({ field, side });
+  } else if (type === "heatmap" || type === "boxplot") {
+    const x = fieldOf(spec, "x");
+    const y = fieldOf(spec, "y");
+    if (x !== undefined && categorical(x)) out.push({ field: x, side: false });
+    if (type === "heatmap" && y !== undefined && categorical(y)) out.push({ field: y, side: true });
+  }
+  return out;
+}
+
+/** The ticks an axis writes: beside the plot below it, or down its left side. */
+export function ticksOf(read: DrawingRead, side: boolean): Writing[] {
+  const plot = read.plots[0];
+  if (plot === undefined) return [];
+  // Ticks stand clear of the plot, beside the stretch of it they name.
+  return read.writings.filter(
+    (writing) =>
+      writing.axis &&
+      !writing.own &&
+      !writing.turned &&
+      (side
+        ? writing.x < plot.x0 - 1 && writing.y >= plot.y0 - 1 && writing.y <= plot.y1 + 1
+        : writing.y > plot.y1 + 1 && writing.x >= plot.x0 - 1 && writing.x <= plot.x1 + 1),
+  );
+}
+
+/** A category's keys in the result's order: as rows first hold them, the empty group last. */
+export function keysInOrder(result: ResultSet, field: string): string[] {
+  const keys: string[] = [];
+  for (let row = 0; row < result.rowCount; row++) {
+    const key = keyOf(rowValue(result, field, row));
+    if (!keys.includes(key)) keys.push(key);
+  }
+  const empty = keys.indexOf(EMPTY);
+  if (empty >= 0) keys.push(...keys.splice(empty, 1));
+  return keys;
+}
+
+/**
+ * A category's keys sorted by a measure: by each one's total where it adds
+ * up, else its largest value; those with no value last, ties in the
+ * result's order.
+ */
+function keysByValue(
+  result: ResultSet,
+  field: string,
+  measure: string,
+  falling: boolean,
+): string[] {
+  const column = columnNamed(result.columns, measure);
+  const adds = column !== undefined && isAdditive(column);
+  const totals = new Map<string, number>();
+  for (const key of keysInOrder(result, field)) totals.set(key, Number.NEGATIVE_INFINITY);
+  for (let row = 0; row < result.rowCount; row++) {
+    const key = keyOf(rowValue(result, field, row));
+    const value = rowValue(result, measure, row);
+    if (typeof value !== "number" || Number.isNaN(value)) continue;
+    const before = totals.get(key) ?? Number.NEGATIVE_INFINITY;
+    totals.set(
+      key,
+      before === Number.NEGATIVE_INFINITY ? value : adds ? before + value : Math.max(before, value),
+    );
+  }
+  return [...totals]
+    .sort((a, b) => {
+      if (a[1] === b[1]) return 0;
+      if (a[1] === Number.NEGATIVE_INFINITY) return 1;
+      if (b[1] === Number.NEGATIVE_INFINITY) return -1;
+      return falling ? b[1] - a[1] : a[1] - b[1];
+    })
+    .map(([key]) => key);
+}
+
+/** The orders a setting may ask a category axis for, by its value. */
+type Order = "data" | "descending" | "ascending";
+
+/**
+ * Faults of a chart's category axes: every name a tick writes is a place's
+ * of the mark's rows, and the places run in the order asked for (`order`,
+ * the settings' value; any of the three where it is not known).
+ */
+export function categoryFaults(
+  read: DrawingRead,
+  marks: readonly DataMark[],
+  result: ResultSet,
+  naming: Naming,
+  order: Order | undefined,
+): string[] {
+  const faults: string[] = [];
+  const seen = new Set<string>();
+  for (const mark of marks) {
+    for (const { field, side } of categoryAxes(mark)) {
+      if (seen.has(`${field}${side}`) || columnNamed(result.columns, field) === undefined) continue;
+      seen.add(`${field}${side}`);
+      const keys = keysInOrder(result, field);
+      const byName = new Map<string, string[]>();
+      for (const key of keys) {
+        const name = naming.value(field, key);
+        byName.set(name, [...(byName.get(name) ?? []), key]);
+      }
+      const column = columnNamed(result.columns, field)?.displayName ?? field;
+      const ticks = ticksOf(read, side)
+        .map((tick) => ({
+          tick,
+          keys: [...byName].flatMap(([name, own]) => (names(tick.text, name) ? own : [])),
+        }))
+        .sort((a, b) => (side ? a.tick.y - b.tick.y : a.tick.x - b.tick.x));
+      for (const { tick, keys: own } of ticks) {
+        if (own.length === 0) {
+          faults.push(`its axis writes “${tick.text}”, which names no ${column} of its rows`);
+        }
+      }
+      // The places named once, in the order the axis writes them.
+      const drawn = ticks.flatMap(({ keys: own }) => (own.length === 1 ? own : []));
+      if (new Set(drawn).size !== drawn.length || drawn.length < 2) continue;
+      const measure = valueFields(mark.spec)[0];
+      const orders: Order[] = order !== undefined ? [order] : ["data", "descending", "ascending"];
+      const expected = orders.map((one) =>
+        (one === "data" || measure === undefined
+          ? keys
+          : keysByValue(result, field, measure, one === "descending")
+        ).filter((key) => drawn.includes(key)),
+      );
+      if (!expected.some((list) => list.join("\u0000") === drawn.join("\u0000"))) {
+        const written = (list: readonly string[]) =>
+          list.map((key) => naming.value(field, key)).join(", ");
+        faults.push(
+          `its axis runs ${written(drawn)}; ${order === undefined || order === "data" ? "the results run" : `${order === "descending" ? "largest" : "smallest"} first is`} ${written(expected[0] ?? [])}`,
+        );
+      }
+    }
+  }
+  return faults;
+}
+
+/**
+ * The words a chart writes on its marks: inside a plot or with a halo over
+ * them, and not an axis' or the legend's.
+ */
+function onMarks(read: DrawingRead): Writing[] {
+  const legend = new Set(read.legend.map((entry) => `${entry.x},${entry.y}`));
+  return read.writings.filter(
+    (writing) =>
+      !writing.axis &&
+      !writing.muted &&
+      writing.text.trim() !== "" &&
+      (writing.plot !== undefined || writing.halo) &&
+      !legend.has(`${writing.x},${writing.y}`),
+  );
+}
+
+/** The finite values of fields over the result's rows, each row's once per field. */
+function valuesOf(result: ResultSet, fields: readonly string[]): number[] {
+  const out: number[] = [];
+  for (const field of fields) {
+    for (let row = 0; row < result.rowCount; row++) {
+      const value = rowValue(result, field, row);
+      if (typeof value === "number" && Number.isFinite(value)) out.push(value);
+    }
+  }
+  return out;
+}
+
+/**
+ * Faults of what a chart writes on its marks, against its result: each
+ * number is a value of a row of a field its marks draw (a share of its
+ * place's whole where it stacks to 100%; a whole of a part of a whole),
+ * each match taken once; each name is a part's, a measure's, or the
+ * settings' own words.
+ */
+export function markTextFaults(
+  read: DrawingRead,
+  marks: readonly DataMark[],
+  result: ResultSet,
+  naming: Naming,
+  stored: StoredSettings,
+): string[] {
+  const faults: string[] = [];
+  const amounts: number[] = [];
+  const shares: number[] = [];
+  // A value missing is written as its display's missing text.
+  const allowedNames = new Set<string>(["Other", "Goal", "–"]);
+  for (const value of Object.values(stored)) if (typeof value === "string") allowedNames.add(value);
+  // A title saved for a series, under whatever key the chart gives it (a
+  // Sankey's empty target is keyed apart from its empty source).
+  const series = stored.seriesSettings;
+  if (series !== null && typeof series === "object" && !Array.isArray(series)) {
+    for (const own of Object.values(series)) {
+      const title =
+        own !== null && typeof own === "object" && !Array.isArray(own) ? own.title : undefined;
+      if (typeof title === "string" && title.trim() !== "") allowedNames.add(title);
+    }
+  }
+  // The wholes of parts of a whole: the positive amounts each draws.
+  const wholes: number[] = [];
+  for (const { spec } of marks) {
+    const type = String(spec.type);
+    // The numbers it draws: along the value axis of marks along an axis, else its value channels.
+    const fields = [
+      ...(["bar", "line", "area", "point"].includes(type) ? valueFields(spec) : []),
+      ...["value", "size", "open", "high", "low", "close", "weight", "color"].flatMap((key) =>
+        fieldsOf(spec, key),
+      ),
+    ].filter((field) => {
+      const column = columnNamed(result.columns, field);
+      return column !== undefined && column.encoding === "f64";
+    });
+    amounts.push(...valuesOf(result, fields));
+    for (const field of fields) {
+      allowedNames.add(naming.measure(field));
+      allowedNames.add(naming.written(field, Number.NaN));
+    }
+    if (spec.stack === "fill") shares.push(...stackShares(spec, result));
+    if (["pie", "funnel", "treemap", "sunburst"].includes(type)) {
+      wholes.push(
+        valuesOf(result, fields)
+          .filter((value) => value > 0)
+          .reduce((sum, value) => sum + value, 0),
+      );
+    }
+    for (const field of namedFields(spec)) {
+      if (columnNamed(result.columns, field) === undefined) continue;
+      for (const key of keysInOrder(result, field)) {
+        allowedNames.add(naming.value(field, key));
+        allowedNames.add(naming.value(field, key, true));
+      }
+      // A part's whole: the amounts of its rows added (a node's flows, a group's leaves).
+      for (const measure of fields) amounts.push(...partTotals(result, field, measure));
+    }
+    if (type === "gauge") {
+      for (const end of [spec.min, spec.max]) if (typeof end === "number") amounts.push(end);
+    }
+  }
+  const positive = amounts.filter((value) => value > 0);
+  const whole = wholes.length > 0;
+  const left = [...amounts];
+  for (const writing of onMarks(read)) {
+    // A text of parts ("9,412 · 100%"), each a name, a number, or a name and its number.
+    const parts = writing.text.split(" · ").flatMap((part) => {
+      const named = /^(.*\S)\s+(\S+)$/.exec(part);
+      return writtenNumber(part) === undefined &&
+        named !== null &&
+        writtenNumber(named[2] ?? "") !== undefined &&
+        ![...allowedNames].some((name) => names(part, name))
+        ? [named[1] ?? "", named[2] ?? ""]
+        : [part];
+    });
+    for (const part of parts) {
+      // A name that looks like a number (a year's node) is a name.
+      if ([...allowedNames].some((name) => part === name)) continue;
+      const number = writtenNumber(part);
+      if (number === undefined) {
+        if (![...allowedNames].some((name) => names(part, name))) {
+          faults.push(`it writes “${part}” on its marks, which names nothing of its rows`);
+        }
+        continue;
+      }
+      const at = left.findIndex((value) => says(number, value));
+      if (at >= 0) {
+        left.splice(at, 1);
+        continue;
+      }
+      // A share: of a place's whole in a stack to 100%, of the whole, or of the first stage.
+      const share =
+        part.endsWith("%") &&
+        (shares.some((value) => says(number, value)) ||
+          (whole &&
+            (positive.some((value) => wholes.some((of) => of > 0 && says(number, value / of))) ||
+              positive.some((value) =>
+                positive.some((of) => of > 0 && says(number, value / of)),
+              ))));
+      const sum = wholes.some((of) => says(number, of));
+      if (!share && !sum && !amounts.some((value) => says(number, value))) {
+        faults.push(`it writes ${part} on its marks, which is no value of its rows`);
+      }
+    }
+  }
+  return faults;
+}
+
+/** The positive amounts of a measure added up by each value of a field. */
+function partTotals(result: ResultSet, field: string, measure: string): number[] {
+  const totals = new Map<string, number>();
+  for (let row = 0; row < result.rowCount; row++) {
+    const value = rowValue(result, measure, row);
+    if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) continue;
+    const key = keyOf(rowValue(result, field, row));
+    totals.set(key, (totals.get(key) ?? 0) + value);
+  }
+  return [...totals.values()];
+}
+
+/** The fields whose values a mark names: its places, series, slices, steps, levels, and nodes. */
+function namedFields(spec: Spec): string[] {
+  return [
+    ...["x", "y", "category", "source", "target", "path"].flatMap((key) => fieldsOf(spec, key)),
+    ...(seriesField(spec) === undefined ? [] : [seriesField(spec) ?? ""]),
+  ];
+}
+
+/** Each row's share of its place's positive whole, for a stack to 100%. */
+function stackShares(spec: Spec, result: ResultSet): number[] {
+  const position = fieldOf(spec, spec.orient === "y" ? "y" : "x");
+  const fields = valueFields(spec);
+  const wholes = new Map<string, number>();
+  const each: { at: string; value: number }[] = [];
+  for (let row = 0; row < result.rowCount; row++) {
+    const at = position === undefined ? "" : keyOf(rowValue(result, position, row));
+    for (const field of fields) {
+      const value = rowValue(result, field, row);
+      if (typeof value !== "number" || !Number.isFinite(value)) continue;
+      each.push({ at, value });
+      if (value > 0) wholes.set(at, (wholes.get(at) ?? 0) + value);
+    }
+  }
+  return each.map(({ at, value }) => value / (wholes.get(at) || 1));
+}
+
+/** The marks whose tooltips Herceg writes into an SVG: bars, lines, and points. */
+const TITLED = new Set(["bar", "line", "point"]);
+
+/**
+ * Faults of a chart's tooltips: each that Herceg writes for a bar, a
+ * line's point, or a point (`renderToSVG`'s `tooltip: "title"`) says a
+ * value of a row its mark draws, as the field's display writes it, under
+ * the name of its place where the place is a category; each row matched
+ * once. Marks of other kinds take Herceg's own tooltips, of their table's
+ * fields as the field rules write them: one given words of its own fails,
+ * since they cannot be read. `written` is the tooltips of a drawing of the
+ * whole chart, where Herceg wrote them (`reported`); without it, the
+ * chart's titled marks are drawn alone to write them.
+ */
+export function tooltipFaults(
+  drawing: ChartDrawing,
+  marks: readonly DataMark[],
+  result: ResultSet,
+  naming: Naming,
+  size: { width: number; height: number },
+  written?: readonly string[],
+): string[] {
+  const faults: string[] = [];
+  const titled = marks.filter(({ spec }) => TITLED.has(String(spec.type)));
+  for (const { spec } of marks) {
+    if (TITLED.has(String(spec.type))) continue;
+    const tooltip = spec.tooltip;
+    if (
+      tooltip !== null &&
+      typeof tooltip === "object" &&
+      ("content" in tooltip || "heading" in tooltip)
+    ) {
+      faults.push(`${String(spec.id)} gives its tooltips words the suite cannot read`);
+    }
+  }
+  if (titled.length === 0) return faults;
+  // Only bars, lines, and points take titles: in a chart of others too,
+  // they are drawn apart.
+  let titles: readonly string[];
+  if (written !== undefined) titles = written;
+  else {
+    const ids = new Set(titled.map(({ spec }) => spec.id));
+    const marksDrawn = drawing.options.marks.filter((mark) => {
+      const own = (mark as { spec?: { id?: unknown; type?: unknown } }).spec;
+      return own !== undefined && (ids.has(own.id) || own.type === "rule");
+    });
+    try {
+      const svg = renderToSVG(
+        { ...drawing.options, marks: marksDrawn, ...size },
+        { tooltip: "title" },
+      );
+      titles = [...svg.matchAll(/<title>([^<]*)<\/title>/g)].map((match) =>
+        decoded(match[1] ?? ""),
+      );
+    } catch (error) {
+      return [...faults, `its tooltips cannot be written: ${String(error)}`];
+    }
+  }
+  // What each row of each mark says: its series' name and its value
+  // written, and its place's name.
+  const rows: { label: string; value: string; place: string | undefined }[] = [];
+  for (const { spec, table, info } of titled) {
+    const position = fieldOf(spec, spec.orient === "y" ? "y" : "x");
+    let categorical = false;
+    try {
+      categorical = position !== undefined && table.kind(position) === "category";
+    } catch {
+      categorical = false;
+    }
+    // Series split by a column are named by its values; bars only colored
+    // by a column are one series, named by their measure, and that
+    // measure's own title holds only where no other column colors them.
+    const series = fieldOf(spec, "series");
+    const split = series !== undefined && columnNamed(result.columns, series) !== undefined;
+    // Several measures split by a grouping are pairs, each named by both.
+    const paired = split && pairedBy(spec) !== undefined;
+    const colors = seriesField(spec);
+    const measures = colors === undefined || colors === position;
+    const labelOf = (field: string, key: string) =>
+      paired && series !== undefined
+        ? `${naming.measure(field)}, ${naming.value(series, key, true)}`
+        : split && series !== undefined
+          ? naming.value(series, key, true)
+          : naming.measure(field, measures);
+    for (const field of valueFields(spec)) {
+      if (columnNamed(result.columns, field) === undefined) continue;
+      for (let row = 0; row < result.rowCount; row++) {
+        const value = rowValue(result, field, row);
+        if (typeof value !== "number" || !Number.isFinite(value)) continue;
+        rows.push({
+          label: labelOf(field, series === undefined ? "" : keyOf(rowValue(result, series, row))),
+          value: naming.written(field, value),
+          place:
+            categorical && position !== undefined
+              ? naming.value(position, keyOf(rowValue(result, position, row)))
+              : undefined,
+        });
+      }
+    }
+    // A row filled in is no row of the result: it says zero, under its series.
+    for (let row = 0; info.filled !== undefined && row < info.filled.length; row++) {
+      if (!info.filled[row]) continue;
+      for (const field of valueFields(spec)) {
+        const key = (at: string) => {
+          const value = table.value(at, row);
+          return typeof value === "string" ? value : keyOf(value);
+        };
+        rows.push({
+          label: labelOf(field, series === undefined ? "" : key(series)),
+          value: naming.written(field, 0),
+          place:
+            categorical && position !== undefined
+              ? naming.value(position, key(position))
+              : undefined,
+        });
+      }
+    }
+  }
+  // Rows by their label and value written, each list in the rows' order.
+  const byWords = new Map<string, number[]>();
+  rows.forEach((row, at) => {
+    const key = `${row.label}\u0000${row.value}`;
+    const list = byWords.get(key);
+    if (list === undefined) byWords.set(key, [at]);
+    else list.push(at);
+  });
+  const taken = new Set<number>();
+  let strays = 0;
+  let first: string | undefined;
+  for (const title of titles) {
+    // A heading (the place) first, then a line per series: its name, then
+    // its value (alone, before the fields a mark adds, or in brackets
+    // after a share). The first row so said, at the place the title
+    // names, is the title's.
+    const all = title.split("\n");
+    const lines = all.length > 1 ? all.slice(1) : all;
+    let at: number | undefined;
+    for (const line of lines) {
+      for (const [label, rest] of splits(line, ": ")) {
+        const values = new Set([rest, ...splits(rest, ", ").map(([value]) => value)]);
+        for (const [, after] of splits(rest, "(")) {
+          for (const [value] of splits(after, " ")) values.add(value);
+        }
+        for (const value of values) {
+          for (const candidate of byWords.get(`${label}\u0000${value}`) ?? []) {
+            if (taken.has(candidate) || (at !== undefined && candidate > at)) continue;
+            const place = rows[candidate]?.place;
+            if (place === undefined || all.some((text) => names(text, place))) {
+              at = candidate;
+              break;
+            }
+          }
+        }
+      }
+    }
+    if (at !== undefined) taken.add(at);
+    else {
+      strays++;
+      first ??= title.replaceAll("\n", " / ");
+    }
+  }
+  if (strays > 0) {
+    faults.push(`${strays} tooltips say what no row is (“${first}”)`);
+  }
+  return faults;
+}
+
+/** Each way of cutting a text in two at a separator: what is before it, and what is after. */
+function splits(text: string, separator: string): [string, string][] {
+  const cuts: [string, string][] = [];
+  for (let at = text.indexOf(separator); at >= 0; at = text.indexOf(separator, at + 1)) {
+    cuts.push([text.slice(0, at), text.slice(at + separator.length)]);
+  }
+  return cuts;
+}
+
+/** Faults of a tile's words: the number it writes is the value it shows, to the digits written. */
+export function tileTextFaults(text: string, value: number | null, what: string): string[] {
+  if (value === null) return [];
+  // An endless value is written as one.
+  if (!Number.isFinite(value)) {
+    return text === (value > 0 ? "∞" : "-∞") || text === (value > 0 ? "∞" : "−∞")
+      ? []
+      : [`${what} writes “${text}” for ${value}`];
+  }
+  const number = writtenNumber(text);
+  if (number === undefined) return [`${what} writes “${text}” for ${value}`];
+  return says(number, value) ? [] : [`${what} writes “${text}” for ${value}`];
+}

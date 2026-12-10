@@ -2,6 +2,7 @@ import { z } from "zod";
 import { dataLevelSchema } from "../access.ts";
 import { formSpecSchema, formValueSchema } from "../form.ts";
 import { idSchema } from "../ids.ts";
+import { JOIN_STRATEGIES, languageIdSchema, nativeSyntaxSchema } from "../query.ts";
 import { defineRoute } from "../route.ts";
 import { timeZoneSchema } from "../types.ts";
 import {
@@ -50,23 +51,68 @@ export const engineCapabilitiesSchema = z.strictObject({
   }),
   /** Whether the engine bills by the data a statement reads (profiling is then off by default). */
   billsByRead: z.boolean(),
+  /** Whether a sync that stopped can go on from where it stopped, rather than list from the start. */
+  resumesListing: z.boolean(),
 });
 export type EngineCapabilities = z.infer<typeof engineCapabilitiesSchema>;
+
+/**
+ * A language people may write an engine's questions in by hand: its id
+ * (`NativeQuery.language`) and the name people see.
+ */
+export const engineLanguageSchema = z.strictObject({
+  id: languageIdSchema,
+  displayName: z.string().min(1).max(64),
+});
+export type EngineLanguage = z.infer<typeof engineLanguageSchema>;
+
+/**
+ * A language a data source's questions may be written in, as the editor
+ * needs it: how its text is written, so tags are found where the server
+ * finds them, and whether it is the engine's SQL, whose questions alone
+ * take field filters and may be built on.
+ */
+export const sourceLanguageSchema = engineLanguageSchema.extend({
+  syntax: nativeSyntaxSchema,
+  sql: z.boolean(),
+});
+export type SourceLanguage = z.infer<typeof sourceLanguageSchema>;
 
 export const engineSchema = z.strictObject({
   id: z.string(),
   displayName: z.string(),
   form: formSpecSchema,
   capabilities: engineCapabilitiesSchema,
+  /**
+   * Present for a service Novi copies into a store of its own and queries
+   * there (a synced source): how often its sources sync, in minutes, unless
+   * an administrator says, and the shortest interval it allows.
+   */
+  synced: z
+    .strictObject({
+      defaultIntervalMinutes: z.number().int().min(1),
+      minIntervalMinutes: z.number().int().min(1),
+    })
+    .optional(),
 });
 export type Engine = z.infer<typeof engineSchema>;
 
 /**
  * Where a source's sync stands: waiting, running, finished (`ok`), stopped
  * before reading every table (`incomplete`: it continues on the next pass,
- * and what it has not read yet is kept as it was), or `failed`.
+ * and what it has not read yet is kept as it was), ended before reading
+ * every table (`unfinished`: a pass made no progress, or it went on too
+ * long; what it read is kept, and the next sync reads every table from the
+ * start), or `failed` (it could read nothing).
  */
-export const SYNC_STATUSES = ["pending", "running", "ok", "incomplete", "failed"] as const;
+export const SYNC_STATUSES = [
+  "pending",
+  "running",
+  "ok",
+  "incomplete",
+  "unfinished",
+  "failed",
+] as const;
 
 /**
  * What an unfinished sync has read so far. Tables are read schema by
@@ -79,8 +125,14 @@ export const syncProgressSchema = z.strictObject({
   schemas: z.number().int().min(0),
   /** The last table read; the next pass goes on after it. */
   through: z.strictObject({ schema: z.string().nullable(), name: z.string() }).nullable(),
-  /** Why the last pass stopped: its time ran out, it was stopped, or the database failed. */
-  stoppedBy: z.enum(["time-limit", "stopped", "error"]),
+  /**
+   * Why the last pass stopped: its time ran out, its server stopped it (both
+   * go on in the next pass), the database failed, or an administrator
+   * stopped it (it goes on with the next sync).
+   */
+  stoppedBy: z.enum(["time-limit", "stopped", "error", "requested"]),
+  /** For a synced source: rows written to its next copy so far. */
+  rows: z.number().int().min(0).optional(),
 });
 export type SyncProgress = z.infer<typeof syncProgressSchema>;
 
@@ -93,13 +145,48 @@ export const syncStateSchema = z.strictObject({
   lastSyncedAt: instantSchema.nullable(),
   /**
    * What went wrong the last time, or why an incomplete sync stopped,
-   * written for an administrator.
+   * written for an administrator; null for anyone else (a driver's words
+   * say where the source is).
    */
   lastError: z.string().nullable(),
-  /** While a sync has not read every table: what it has read. Null otherwise. */
+  /**
+   * While a sync has not read every table: what it has read. Null otherwise,
+   * and for anyone but an administrator (it names tables).
+   */
   progress: syncProgressSchema.nullable(),
 });
 export type SyncState = z.infer<typeof syncStateSchema>;
+
+/**
+ * A synced source's copy: the store of its service's data that its
+ * questions read, and the sync that writes the next one.
+ */
+export const copyStateSchema = z.strictObject({
+  /** When the copy questions read was taken from the service; null until the first is. */
+  asOf: instantSchema.nullable(),
+  /** Its size on disk, in bytes; null until the first. */
+  bytes: z.number().int().min(0).nullable(),
+  /** The last sync of the copy that ended: when, what it wrote, how many requests it sent, how. */
+  lastRun: z
+    .strictObject({
+      startedAt: instantSchema,
+      endedAt: instantSchema,
+      rows: z.number().int().min(0),
+      requests: z.number().int().min(0),
+      /**
+       * It made a new copy; it was stopped, or is waiting because the
+       * service asked Novi to wait (both go on from where they were); or it
+       * failed, and the copy before is kept.
+       */
+      outcome: z.enum(["published", "stopped", "waiting", "failed"]),
+    })
+    .nullable(),
+  /** Whether the sync under way was asked to stop and has not yet. */
+  stopping: z.boolean(),
+  /** While the service has asked Novi to wait: when the sync goes on. */
+  waitUntil: instantSchema.nullable(),
+});
+export type CopyState = z.infer<typeof copyStateSchema>;
 
 /** A schema an administrator limits a source to, by its name in the database. */
 const schemaNameSchema = z.string().min(1).max(255);
@@ -159,6 +246,18 @@ export const datasourceSummarySchema = z.strictObject({
    */
   functions: z.array(z.string()).optional(),
   /**
+   * The languages its questions may be written in by hand, the first the
+   * one a question without a language is in. Absent when its engine is not
+   * available on this server.
+   */
+  languages: z.array(sourceLanguageSchema).max(16).optional(),
+  /**
+   * Which rows of a join its engine can keep (`left`, `inner`, `right`,
+   * `full`): the builder offers only these. Absent when its engine is not
+   * available on this server or does not take SQL.
+   */
+  joinStrategies: z.array(z.enum(JOIN_STRATEGIES)).optional(),
+  /**
    * How many tables sync found that are still there. Sent to administrators
    * only: other people see the tables their grants allow, in the metadata.
    */
@@ -176,6 +275,13 @@ export const datasourceDetailSchema = datasourceSummarySchema.extend({
    * revision it was based on.
    */
   settingsVersion: z.number().int().min(1),
+  /**
+   * The revision of its other properties (name, description, sync
+   * interval, sampling, schemas, statement limit, result lifetime), raised
+   * by each change to them. A change to one sends back the revision it was
+   * based on.
+   */
+  revision: z.number().int().min(1),
   /** Whether each secret setting of the engine's form has a value. */
   secrets: z.record(z.string(), z.strictObject({ set: z.boolean() })),
   /** The zone dates and times without one are read in; null for UTC. */
@@ -195,6 +301,8 @@ export const datasourceDetailSchema = datasourceSummarySchema.extend({
   defaultStatementLimit: z.number().int().min(1),
   /** Seconds a result is kept and served again; null when its results are not kept. */
   cacheTtlSeconds: z.number().int().min(1).nullable(),
+  /** For a synced source, its copy; null for a database Novi queries where it is. */
+  copy: copyStateSchema.nullable(),
   createdAt: instantSchema,
   updatedAt: instantSchema,
 });
@@ -227,8 +335,17 @@ export const datasourceRoutes = {
     method: "GET",
     path: "/api/v1/engines",
     access: "admin",
-    response: z.strictObject({ engines: z.array(engineSchema) }),
-    summary: "The engines this server can connect to, with their connection forms.",
+    response: z.strictObject({
+      engines: z.array(engineSchema),
+      /**
+       * The folders on the server that file data sources may open files
+       * from, as its operator set them; what a form's `serverPath` control
+       * shows.
+       */
+      fileRoots: z.array(z.string()),
+    }),
+    summary:
+      "The engines this server can connect to, with their connection forms, and the folders file data sources may open files from.",
   }),
   list: defineRoute({
     method: "GET",
@@ -290,6 +407,12 @@ export const datasourceRoutes = {
        * based on an older revision is refused with `conflict`.
        */
       settingsVersion: z.number().int().min(1).optional(),
+      /**
+       * The revision of its other properties (`revision`) the change is
+       * based on: needed with any of them, and a change based on an older
+       * revision is refused with `conflict`.
+       */
+      revision: z.number().int().min(1).optional(),
       syncIntervalMinutes: syncIntervalSchema.optional(),
       /** Whether its tables are sampled for field profiles after each sync. */
       profiling: z.boolean().optional(),
@@ -305,7 +428,7 @@ export const datasourceRoutes = {
     }),
     response: datasourceDetailSchema,
     summary:
-      "Changes the fields it is given. Changing the connection needs the revision it was based on, and reopens its pool.",
+      "Changes the fields it is given. Each change names the revision it was based on: the connection's (`settingsVersion`), the other properties' (`revision`), or both. Changing the connection reopens its pool.",
   }),
   delete: defineRoute({
     method: "DELETE",
@@ -346,5 +469,14 @@ export const datasourceRoutes = {
     response: syncRequestSchema,
     summary:
       "Queues a sync of a data source's tables and fields now, or says which sync is already waiting or running.",
+  }),
+  stopSync: defineRoute({
+    method: "POST",
+    path: "/api/v1/datasources/:id/sync/stop",
+    access: "admin",
+    params: idParamsSchema,
+    response: okSchema,
+    summary:
+      "Stops a synced source's sync under way, within a batch: its copy stays as it was, and the next sync goes on from where this one stopped.",
   }),
 };

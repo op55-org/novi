@@ -64,171 +64,6 @@
   margin-left: auto;
 }
 
-/* -- The filter bar -------------------------------------------------------------------- */
-
-.dash-filters {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.dash-filter {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  max-width: min(360px, 100%);
-  height: var(--control-height);
-  padding: 0 var(--space-2) 0 var(--space-3);
-  background: var(--stone-1);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-control);
-  color: var(--ink);
-  font: var(--text-body);
-  cursor: pointer;
-}
-
-.dash-filter:hover {
-  border-color: var(--ink-3);
-}
-
-.dash-filter:focus-visible {
-  box-shadow: var(--focus-ring);
-  outline: none;
-}
-
-.dash-filter[data-state="open"] {
-  border-color: var(--bay);
-}
-
-.dash-filter[data-set] {
-  background: var(--bay-wash);
-  border-color: transparent;
-}
-
-.dash-filter[data-missing] {
-  border-color: var(--mimosa);
-  box-shadow: inset 0 0 0 1px var(--mimosa);
-}
-
-.dash-filter__name {
-  flex: none;
-  color: var(--ink-2);
-}
-
-.dash-filter[data-set] .dash-filter__name {
-  color: var(--ink);
-}
-
-.dash-filter__value {
-  min-width: 0;
-  overflow: hidden;
-  font-weight: 650;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.dash-filter__icon {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  color: var(--ink-2);
-}
-
-/* A filter's default, in its settings: the same button, as wide as the field. */
-.dash-filter--field {
-  width: 100%;
-  max-width: none;
-}
-
-.dash-filter--field .dash-filter__value {
-  font-weight: 400;
-}
-
-.dash-filter__popover {
-  width: min(340px, calc(100vw - var(--space-4)));
-}
-
-.dash-filter__form,
-.dash-filter__calendar {
-  display: grid;
-  gap: var(--space-3);
-}
-
-.dash-filter__calendar {
-  padding-top: var(--space-2);
-}
-
-.dash-filter__choices {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.dash-filter__choices--grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.dash-filter__choices--grid > button {
-  justify-content: flex-start;
-}
-
-.dash-filter__actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-2);
-}
-
-.dash-filter__error {
-  margin: 0;
-  color: var(--danger);
-}
-
-/* On a phone: the filters in a sheet. */
-.dash-sheet {
-  display: grid;
-  gap: var(--space-3);
-}
-
-.dash-sheet > button:first-child {
-  justify-self: start;
-}
-
-.dash-sheet__list {
-  display: grid;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.dash-sheet__item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  width: 100%;
-  min-height: 44px;
-  padding: 0 var(--space-1);
-  background: none;
-  border: 0;
-  border-bottom: 1px solid var(--line);
-  color: var(--ink);
-  font: var(--text-body);
-  text-align: left;
-}
-
-.dash-sheet__value {
-  overflow: hidden;
-  color: var(--ink-2);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* -- Tabs ------------------------------------------------------------------------------- */
 
 .dash-tabs {
@@ -696,4 +531,44 @@
   .dash-card__actions {
     transition: none;
   }
+}
+
+/* A card's answer at the window's size: its view, download, and question above, the answer filling the rest. */
+.dash-expanded {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+}
+
+.dash-expanded__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* How old a copied source's data is: a fact at the bar's end, not an action. */
+.dash-expanded__as-of {
+  margin-left: auto;
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
+.dash-expanded__answer {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.dash-expanded__answer > .viz {
+  flex: 1;
+  min-height: 0;
+}
+
+.dash-expanded__answer[data-stale] .viz__body {
+  opacity: 0.55;
 }

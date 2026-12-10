@@ -1,0 +1,105 @@
+import { AUTO_VISUALIZATION, draftQuestionInput, draftQuestionOutput } from "@novi/core";
+import { outputColumns } from "@novi/query";
+import { eq } from "drizzle-orm";
+import { draftingChecker } from "../../access/checker.ts";
+import { requireWritableCollection } from "../../content/collections.ts";
+import { checkQuestionSize, getQuestion } from "../../content/questions.ts";
+import { dataSources } from "../../db/schema.ts";
+import { authorizeOnly } from "../../pipeline/run.ts";
+import { scopeFor } from "../../pipeline/scope.ts";
+import { resolvedSentence, toolColumn } from "../answers.ts";
+import { saveDraft } from "../drafts.ts";
+import { defineTool, refuse } from "../registry.ts";
+
+/** Saves a draft of a question for the person to open and save. */
+export const draftQuestion = defineTool({
+  name: "draft_question",
+  title: "Draft a question",
+  description:
+    "Saves a draft of a question (a name, a query document as check_query takes it, built or in SQL, and optionally how it is drawn), new or replacing a saved one at the revision read, after checking it as saving it would. Nothing is saved for anyone to see: answer the person with the draft's link, which opens it in Novi as unsaved changes for them to look over and save. It expires in a week.",
+  scope: "drafts:write",
+  discloses: "metadata",
+  effects: { readOnly: false, idempotent: false },
+  input: draftQuestionInput,
+  output: draftQuestionOutput,
+  async handler(context, input) {
+    const { services, subject } = context;
+    // Judged as the person will save it, within this token's data sources and collections.
+    const checker = draftingChecker(services, context.checker);
+    const [source] = await services.db
+      .select({ id: dataSources.id })
+      .from(dataSources)
+      .where(eq(dataSources.id, input.query.datasourceId));
+    if (!source || !(await checker.hasAnyDataAccess(source.id))) {
+      throw refuse(
+        "not-found",
+        "There is no such data source, or the person this token acts for may not use it.",
+      );
+    }
+    const visualization = input.visualization ?? AUTO_VISUALIZATION;
+    checkQuestionSize(input.name, { query: input.query, visualization });
+    const graph = await authorizeOnly(
+      {
+        services,
+        subject: checker.subject,
+        scope: scopeFor(services, checker),
+        signal: context.signal,
+        now: context.now,
+      },
+      {
+        kind: "ad-hoc",
+        origin: "composed",
+        source: { type: "query", query: input.query },
+        replaces: input.replaces?.questionId,
+      },
+    );
+    if (input.replaces) {
+      const question = await getQuestion(services, checker, subject, input.replaces.questionId, {
+        remember: false,
+      });
+      if (question.query.type === "native") {
+        throw refuse(
+          "unsupported",
+          "That question is written in SQL, which a draft cannot replace yet. Draft a new question instead.",
+        );
+      }
+      if (question.dashboardId !== null) {
+        throw refuse(
+          "invalid-request",
+          "That question belongs to a dashboard and is saved with it. Draft the dashboard instead.",
+        );
+      }
+      if (!question.actions.edit || !question.canEditQuery) {
+        throw refuse(
+          "forbidden",
+          "The person this token acts for may not change that question, or this token may not write where it is.",
+        );
+      }
+    } else {
+      await requireWritableCollection(checker, input.collectionId ?? subject.personalCollectionId);
+    }
+    const draft = await saveDraft(
+      context,
+      {
+        kind: "question",
+        document: {
+          name: input.name,
+          description: input.description ?? null,
+          query: input.query,
+          visualization,
+        },
+      },
+      input.replaces ? { id: input.replaces.questionId, revision: input.replaces.revision } : null,
+      input.replaces ? null : (input.collectionId ?? null),
+    );
+    const resolved = graph.root.resolved;
+    return {
+      draft,
+      data: {
+        sentence: resolved ? resolvedSentence(resolved) : null,
+        columns: resolved ? outputColumns(resolved).map(toolColumn) : [],
+      },
+      note: "Saved as a draft for the person, and for no one else. Give them the link to open it.",
+    };
+  },
+});

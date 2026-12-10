@@ -5,6 +5,7 @@ import { newId } from "@novi/core";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { type Database, type Executor, rowsOf } from "../db/database.ts";
 import { dataSources, storedResultChunks, storedResults } from "../db/schema.ts";
+import { transaction } from "../db/transactions.ts";
 import type { Clock } from "../platform/clock.ts";
 import type { Logger } from "../platform/logger.ts";
 import type { SecretBox } from "../platform/secret-box.ts";
@@ -85,6 +86,7 @@ export async function decodeResult(bytes: Buffer): Promise<CachedResult | null> 
     typeof value !== "object" ||
     typeof value.durationMs !== "number" ||
     typeof value.computedAt !== "number" ||
+    (value.asOf !== undefined && typeof value.asOf !== "number") ||
     typeof value.collected !== "object" ||
     value.collected === null ||
     !Array.isArray(value.collected.columns)
@@ -308,7 +310,7 @@ export class DatabaseResultStore implements ResultStore {
       }
       // How long ago it was computed, on this server's clock: the database counts its life from then.
       const ageSeconds = Math.max(0, this.#clock.now().getTime() - result.computedAt) / 1000;
-      const leftMs = await this.#db.transaction(async (tx) => {
+      const leftMs = await transaction(this.#db, async (tx) => {
         // Only while its claim holds: a runner whose claim was taken over stores nothing.
         if (claim && !(await claim.holds(tx))) throw new ClaimLost();
         if (meta.kind === "cache") {

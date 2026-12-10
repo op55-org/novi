@@ -1,12 +1,16 @@
 import { datasourceRoutes, metadataRoutes, NoviError, type TableMetadata } from "@novi/core";
 import { postgres } from "@novi/sql";
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { queueDueSyncs, syncDatasource } from "../src/datasources/sync.ts";
-import { jobs, tables } from "../src/db/schema.ts";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { queueDueSyncs, SYNC_ROUND_MS, syncDatasource } from "../src/datasources/sync.ts";
+import { fields, jobs, tables } from "../src/db/schema.ts";
 import { createFakeDriver, type FakeTable, fakeState } from "./support/fake-driver.ts";
-import { openGatedDatabase } from "./support/gate.ts";
-import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
+import {
+  changeSource,
+  createTestServer,
+  type TestClient,
+  type TestServer,
+} from "./support/server.ts";
 
 /**
  * Sync in passes: a pass that stops early (out of time, stopped, or the
@@ -68,6 +72,19 @@ async function shown(id: string): Promise<string[]> {
 const sync = (id: string) => admin.ok(datasourceRoutes.get, { params: { id } }).then((s) => s.sync);
 /** One pass that stops after the first page it records. */
 const shortPass = (id: string) => syncDatasource(server.services, id, { limits: { budgetMs: 0 } });
+
+/** The active columns of one table of a source. */
+async function columnsOf(id: string, schema: string, name: string): Promise<string[]> {
+  const rows = await server.services.db
+    .select({ name: fields.name, active: fields.active, table: tables.name, schema: tables.schema })
+    .from(fields)
+    .innerJoin(tables, eq(tables.id, fields.tableId))
+    .where(eq(tables.datasourceId, id));
+  return rows
+    .filter((row) => row.active && row.schema === schema && row.table === name)
+    .map((row) => row.name)
+    .sort();
+}
 
 describe("a sync in passes", () => {
   it("keeps what a pass that ran out of time has not read, and later passes finish the round", async () => {
@@ -190,10 +207,7 @@ describe("choosing schemas", () => {
     await syncDatasource(server.services, id);
     const before = await admin.ok(datasourceRoutes.get, { params: { id } });
     expect(before.schemas).toBeNull();
-    const limited = await admin.ok(datasourceRoutes.update, {
-      params: { id },
-      body: { schemas: ["b"] },
-    });
+    const limited = await changeSource(admin, id, { schemas: ["b"] });
     expect(limited.schemas).toEqual(["b"]);
     expect(await server.services.db.select().from(jobs).where(eq(jobs.kind, "sync"))).toHaveLength(
       1,
@@ -209,7 +223,7 @@ describe("choosing schemas", () => {
       "b.t3",
     ]);
 
-    await admin.ok(datasourceRoutes.update, { params: { id }, body: { schemas: null } });
+    await changeSource(admin, id, { schemas: null });
     await syncDatasource(server.services, id);
     expect(server.fake.listings.at(-1)).toBeUndefined();
     expect(await shown(id)).toEqual(["a.t1", "a.t2", "a.t3", "b.t1", "b.t2", "b.t3"]);
@@ -370,7 +384,7 @@ describe("a round and the connection it reads", () => {
       server.fake.beforePage = async (page) => {
         if (page !== 1 || chosen) return;
         chosen = true;
-        await admin.ok(datasourceRoutes.update, { params: { id }, body: { schemas: ["b"] } });
+        await changeSource(admin, id, { schemas: ["b"] });
         await server.services.db.delete(jobs);
       };
       await syncDatasource(server.services, id);
@@ -433,54 +447,122 @@ describe("a round and the connection it reads", () => {
   });
 });
 
-describe("an administrator's edits during a sync", () => {
-  it("keeps both of two edits to one field made at once, so sync keeps the semantic type", async () => {
-    const { database, gate } = await openGatedDatabase();
-    const local = await createTestServer({ database });
+describe("a round that cannot finish", () => {
+  beforeEach(() => {
+    delete server.fake.introspectError;
+    delete server.fake.introspectFailAfter;
+    delete server.fake.introspectFailAt;
+  });
+  const withColumn = (each: FakeTable, column: string): FakeTable => ({
+    ...each,
+    columns: [...each.columns, { name: column, baseType: "string" }],
+  });
+
+  it("goes on from where its round stopped, rather than listing from the start", async () => {
+    server.fake.tables = [...SIX];
+    server.fake.pageSize = 2;
+    const id = await addSource("Resumes");
+    await syncDatasource(server.services, id);
+    server.fake.starts.length = 0;
+    await shortPass(id);
+    await shortPass(id);
+    await shortPass(id);
+    expect(await sync(id)).toMatchObject({ status: "ok" });
+    expect(server.fake.starts).toEqual([
+      undefined,
+      { schema: "a", name: "t2" },
+      { schema: "b", name: "t1" },
+    ]);
+  });
+
+  it("ends a round whose listing fails at the same place, and the next reads every table again", async () => {
+    // The reviewer's case: a table already read changes while a later part of the listing fails.
+    server.fake.tables = [...SIX];
+    server.fake.pageSize = 2;
+    const id = await addSource("Stuck");
+    await syncDatasource(server.services, id);
+    server.fake.introspectError = new NoviError(
+      "datasource-unavailable",
+      "The catalog could not be read past a.t2.",
+    );
+    server.fake.introspectFailAt = { schema: "b", name: "t1" };
+    await expect(syncDatasource(server.services, id)).rejects.toThrow("past a.t2");
+    expect(await sync(id)).toMatchObject({ status: "incomplete", progress: { tables: 2 } });
+
+    server.fake.tables = SIX.filter((each) => !(each.schema === "a" && each.name === "t2")).map(
+      (each) =>
+        each.schema === "a" && each.name === "t1" ? withColumn(each, "added_later") : each,
+    );
+    // Going on from where it stopped, the listing fails before giving a table: no progress.
+    await expect(syncDatasource(server.services, id)).rejects.toThrow("past a.t2");
+    const ended = await sync(id);
+    expect(ended).toMatchObject({ status: "unfinished", progress: null });
+    expect(ended.lastError).toMatch(
+      /^Its last pass read no table it had not read: The catalog could not be read past a\.t2\. The tables it read are kept as it read them, and the next sync reads every table from the start\.$/,
+    );
+
+    // The next round reads from the start: a.t1's new column arrives though the fault remains.
+    await expect(syncDatasource(server.services, id)).rejects.toThrow("past a.t2");
+    expect(await columnsOf(id, "a", "t1")).toEqual(["added_later", "id", "status"]);
+
+    // The fault clears: the round finishes, and ok means it read every table since it began.
+    delete server.fake.introspectError;
+    delete server.fake.introspectFailAt;
+    await syncDatasource(server.services, id);
+    expect(await sync(id)).toMatchObject({ status: "ok", progress: null });
+    expect(await shown(id)).toEqual(["a.t1", "a.t2 (gone)", "a.t3", "b.t1", "b.t2", "b.t3"]);
+    expect(await columnsOf(id, "a", "t1")).toEqual(["added_later", "id", "status"]);
+  });
+
+  it("ends a round of a driver that lists from the start once a pass makes no progress", async () => {
+    const own = await createTestServer();
     try {
-      local.fake.password = "pw";
-      local.fake.tables = [table("a", "orders")];
-      const owner = await local.setupAdmin();
+      own.fake.resumes = false;
+      own.fake.password = "pw";
+      own.fake.tables = [...SIX];
+      own.fake.pageSize = 1;
+      const owner = await own.setupAdmin();
       const source = await owner.ok(datasourceRoutes.create, {
         body: {
-          name: "Shop",
+          name: "Lists from the start",
           engine: "fake",
           settings: { host: "h", database: "d", password: "pw" },
           access: "query",
         },
       });
-      await local.services.jobs.runDue();
-      const fieldOf = async () => {
-        const answer = await owner.ok(metadataRoutes.tables, { params: { id: source.id } });
-        const orders = answer.tables.find((each: TableMetadata) => each.name === "orders");
-        const found = orders?.fields.find((each) => each.name === "status");
-        if (!found) throw new Error("No status field.");
-        return found;
-      };
-      const status = await fieldOf();
-
-      // One edit has read the field and waits to write; another is made meanwhile.
-      const held = gate.hold({ transaction: true });
-      const describing = owner.call(metadataRoutes.updateField, {
-        params: { id: status.id },
-        body: { description: "Where the order is" },
-      });
-      await held.reached;
-      await owner.ok(metadataRoutes.updateField, {
-        params: { id: status.id },
-        body: { semanticType: "name" },
-      });
-      held.release();
-      expect((await describing).status).toBe(200);
-
-      expect((await fieldOf()).edited).toEqual(["description", "semanticType"]);
-      await syncDatasource(local.services, source.id);
-      expect(await fieldOf()).toMatchObject({
-        semanticType: "name",
-        description: "Where the order is",
-      });
+      await own.services.db.delete(jobs);
+      own.fake.introspectError = new NoviError("datasource-unavailable", "Timed out at b.t1.");
+      own.fake.introspectFailAt = { schema: "b", name: "t1" };
+      await expect(syncDatasource(own.services, source.id)).rejects.toThrow("Timed out");
+      const state = () => owner.ok(datasourceRoutes.get, { params: { id: source.id } });
+      expect((await state()).sync).toMatchObject({ status: "incomplete", progress: { tables: 3 } });
+      // It lists from the start, every table it gives was read already, and then it fails.
+      await expect(syncDatasource(own.services, source.id)).rejects.toThrow("Timed out");
+      expect(own.fake.starts).toEqual([undefined, undefined]);
+      expect((await state()).sync).toMatchObject({ status: "unfinished", progress: null });
     } finally {
-      await local.stop();
+      await own.stop();
     }
+  });
+
+  it("ends a round that began more than a day ago, keeping what it read", async () => {
+    server.fake.tables = [...SIX];
+    server.fake.pageSize = 2;
+    const id = await addSource("Too long");
+    await syncDatasource(server.services, id);
+    await shortPass(id);
+    expect(await sync(id)).toMatchObject({ status: "incomplete" });
+    server.clock.advance(SYNC_ROUND_MS);
+    await shortPass(id);
+    const ended = await sync(id);
+    expect(ended).toMatchObject({ status: "unfinished", progress: null });
+    expect(ended.lastError).toMatch(
+      /^It was still reading after 24 hours\. The tables it read are kept/,
+    );
+    expect(await shown(id)).toEqual(["a.t1", "a.t2", "a.t3", "b.t1", "b.t2", "b.t3"]);
+    // The next pass begins a round from the start.
+    server.fake.starts.length = 0;
+    await shortPass(id);
+    expect(server.fake.starts).toEqual([undefined]);
   });
 });

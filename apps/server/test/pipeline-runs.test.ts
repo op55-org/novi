@@ -3,7 +3,6 @@ import {
   call,
   col,
   dashboardRoutes,
-  datasourceRoutes,
   formatDay,
   lit,
   metadataRoutes,
@@ -28,6 +27,7 @@ import {
   runResult,
   type SampleWorld,
 } from "./support/sample-world.ts";
+import { changeSource } from "./support/server.ts";
 
 /**
  * Runs through the real pipeline: dashboards, limits, cancellation, time
@@ -572,8 +572,13 @@ describe("with the server's own limits", () => {
         bytesBilled: null,
         readFinal: null,
       });
+      // A person's run: no token, client, or tool.
+      expect(row).toMatchObject({ agentTokenId: null, agentClient: null, agentTool: null });
       expect(Object.keys(row ?? {}).sort()).toEqual(
         [
+          "agentClient",
+          "agentTokenId",
+          "agentTool",
           "bytesBilled",
           "bytesRead",
           "readFinal",
@@ -856,10 +861,7 @@ describe("with low limits", () => {
         heartbeatMs: 50,
       },
     });
-    await world.clients.admin.ok(datasourceRoutes.update, {
-      params: { id: world.ids.source },
-      body: { statementLimit: 2 },
-    });
+    await changeSource(world.clients.admin, world.ids.source, { statementLimit: 2 });
   }, 120_000);
   afterAll(() => world?.stop());
 

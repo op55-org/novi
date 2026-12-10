@@ -1,10 +1,18 @@
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
-import type { ConnectContext, Connection, Driver } from "@novi/connectors";
+import {
+  type ConnectContext,
+  type Connection,
+  createServiceFetch,
+  type Driver,
+  parseDeclaration,
+  type SyncedContext,
+  type SyncedSourceContext,
+} from "@novi/connectors";
 import { type FormValue, NoviError, type SessionNeeds } from "@novi/core";
 import { eq } from "drizzle-orm";
 import type { Database } from "../db/database.ts";
-import { dataSources } from "../db/schema.ts";
+import { dataSources, syncedCopies } from "../db/schema.ts";
 import { type EngineDefinition, type EngineRegistry, sessionNeeds } from "../engines.ts";
 import type { Logger } from "../platform/logger.ts";
 import type { SecretBox } from "../platform/secret-box.ts";
@@ -28,17 +36,30 @@ import type { SecretBox } from "../platform/secret-box.ts";
  *   `retireAfterMs` after it was retired (the longest a run may take),
  *   which ends whatever still runs on it.
  * - **Deleting a source or stopping the server** closes its pools at once:
- *   their runs end.
+ *   their runs end. A lease that read the source before its delete and
+ *   comes back after `forget` is refused, so no pool opens for a source
+ *   that is gone.
  * - Each pool has a work folder of its own under the source's
  *   (`<workRoot>/<source>/<generation>`), so a new pool emptying its folder
  *   never touches one an old pool's runs still use; it is removed when the
  *   pool closes.
+ * - **A synced source's pool reads one copy.** Its pool belongs to the
+ *   generation of the copy it opened as well (`synced_copies.generation`):
+ *   a lease that finds a newer copy published opens a pool on it and
+ *   retires the old, whose runs finish on the copy they began on. A lease
+ *   says when its copy was taken (`asOf`). A copy that is not on this
+ *   server's disk is refused, saying the servers must share the folder.
  */
 
 /** A pool in use: given back with `release`. */
 export interface PoolLease {
   connection: Connection;
   driver: Driver;
+  /**
+   * For a synced source: when the copy this pool reads was taken from its
+   * service. Null for a database, and before a synced source's first copy.
+   */
+  asOf: Date | null;
   /** Gives the pool back. Safe to call more than once. */
   release(): void;
 }
@@ -72,8 +93,14 @@ export interface ConnectionManager {
    * next use to be replaced.
    */
   invalidate(datasourceId: string): Promise<void>;
-  /** Closes a deleted source's pools at once and removes its work folder. */
+  /** Closes a deleted source's pools at once and removes its work folder and copies. */
   forget(datasourceId: string): Promise<void>;
+  /**
+   * How a synced source's kind reaches its service for a sync: the
+   * operator's host rules, https only (or loopback http where allowed).
+   * `onRequest` is told of each request sent.
+   */
+  service(options?: { onRequest?: () => void }): SyncedContext;
   /** Closes every pool at once. */
   closeAll(): Promise<void>;
 }
@@ -84,6 +111,10 @@ export const datasourceSecret = (id: string, field: string) => ({
   id,
   field,
 });
+
+/** The folder a synced source keeps its copies in, under the sync folder. */
+export const copyFolder = (syncFolder: string, datasourceId: string) =>
+  join(syncFolder, datasourceId);
 
 /** The engine a data source names; refused when this build has none by that id. */
 export function engineOf(engines: EngineRegistry, id: string): EngineDefinition {
@@ -97,10 +128,13 @@ export function engineOf(engines: EngineRegistry, id: string): EngineDefinition 
   return engine;
 }
 
-/** One pool: a connection opened for one generation of a source's settings. */
+/** One pool: a connection opened for one generation of a source's settings (and copy). */
 interface Pool {
   datasourceId: string;
   generation: number;
+  /** For a synced source, the generation of the copy it reads; 0 otherwise. */
+  copyGeneration: number;
+  asOf: Date | null;
   driver: Driver;
   connection: Promise<Connection>;
   leases: number;
@@ -124,15 +158,31 @@ export function createConnectionManager(deps: {
   workRoot?: string | null | undefined;
   /** How long a retired pool may wait for its runs to end before it is closed. */
   retireAfterMs: number;
+  /**
+   * Where synced sources keep their copies (a folder per source, removed
+   * with the source), and whether their services may be reached over plain
+   * `http` at a loopback address. Without it, no synced source opens.
+   */
+  synced?: { folder: string; loopbackHttp: boolean } | null | undefined;
 }): ConnectionManager {
   /** Each source's current pool. */
   const current = new Map<string, Pool>();
   /** Pools that are no longer current and still open, by source. */
   const retiring = new Map<string, Set<Pool>>();
+  /** Sources deleted while this server ran (ids are never reused): no pool opens for them again. */
+  const forgotten = new Set<string>();
 
   const workRoot = deps.workRoot ?? null;
-  const workFolder = (pool: Pick<Pool, "datasourceId" | "generation">) =>
-    workRoot === null ? null : join(workRoot, pool.datasourceId, String(pool.generation));
+  const workFolder = (pool: Pick<Pool, "datasourceId" | "generation" | "copyGeneration">) =>
+    workRoot === null
+      ? null
+      : join(
+          workRoot,
+          pool.datasourceId,
+          pool.copyGeneration === 0
+            ? String(pool.generation)
+            : `${pool.generation}-${pool.copyGeneration}`,
+        );
 
   const contextFor = (
     engine: EngineDefinition,
@@ -153,9 +203,41 @@ export function createConnectionManager(deps: {
     };
   };
 
-  const open: ConnectionManager["open"] = (id, config, timeZone) => {
+  /** What a synced source's driver needs: its published copy, if any, and its service. */
+  const syncedContext = async (
+    context: ConnectContext,
+    datasourceId: string | null,
+    copy: { file: string | null } | null,
+  ): Promise<SyncedSourceContext> => {
+    const synced = deps.synced;
+    if (!synced) {
+      throw new NoviError("unsupported", "This server keeps no copies of synced data sources.");
+    }
+    const service = {
+      fetch: createServiceFetch(context, { loopbackHttp: synced.loopbackHttp }),
+    };
+    if (datasourceId === null || copy?.file == null) return { copy: null, service };
+    const file = join(copyFolder(synced.folder, datasourceId), copy.file);
+    let declaration: string;
+    try {
+      declaration = await readFile(`${file}.json`, "utf8");
+    } catch {
+      throw new NoviError(
+        "datasource-unavailable",
+        "This data source's copy is not on this server's disk. Every Novi server that shares the application database must share the folder synced data sources keep their copies in (NOVI_SYNC_DIR); ask whoever runs Novi.",
+      );
+    }
+    return { copy: { file, declaration: parseDeclaration(declaration) }, service };
+  };
+
+  const open: ConnectionManager["open"] = async (id, config, timeZone) => {
     const engine = engineOf(deps.engines, id);
-    return engine.driver.connect(config, contextFor(engine, timeZone, null));
+    const context = contextFor(engine, timeZone, null);
+    if (engine.synced === undefined) return engine.driver.connect(config, context);
+    return engine.driver.connect(config, {
+      ...context,
+      synced: await syncedContext(context, null, null),
+    });
   };
 
   /** Closes a pool once; resolves when it is closed and its work folder removed. */
@@ -214,24 +296,51 @@ export function createConnectionManager(deps: {
     async lease(id) {
       const [source] = await deps.db.select().from(dataSources).where(eq(dataSources.id, id));
       if (!source) throw new NoviError("not-found", "There is no such data source.");
+      const engine = engineOf(deps.engines, source.engine);
+      const [copy] =
+        engine.synced === undefined
+          ? []
+          : await deps.db
+              .select({
+                generation: syncedCopies.generation,
+                file: syncedCopies.file,
+                asOf: syncedCopies.asOf,
+              })
+              .from(syncedCopies)
+              .where(eq(syncedCopies.datasourceId, id));
+      const copyGeneration = copy?.generation ?? 0;
+      // Deleted while it was being read: no pool opens for a source that is gone.
+      if (forgotten.has(id)) throw new NoviError("not-found", "There is no such data source.");
       // From here to the lease being counted there is no await: deciding the current pool is one step.
       let pool = current.get(id);
-      if (pool === undefined || pool.generation < source.settingsVersion) {
+      if (
+        pool === undefined ||
+        pool.generation < source.settingsVersion ||
+        pool.copyGeneration < copyGeneration
+      ) {
         if (pool) retire(pool);
-        const engine = engineOf(deps.engines, source.engine);
         const config: FormValue = { ...source.settings };
         for (const [key, sealed] of Object.entries(source.secrets)) {
           config[key] = deps.secrets.open(sealed, datasourceSecret(id, key));
         }
         const generation = source.settingsVersion;
+        const context = contextFor(
+          engine,
+          source.timeZone,
+          workFolder({ datasourceId: id, generation, copyGeneration }),
+        );
         const opened: Pool = {
           datasourceId: id,
           generation,
+          copyGeneration,
+          asOf: copy?.asOf ?? null,
           driver: engine.driver,
-          connection: engine.driver.connect(
-            config,
-            contextFor(engine, source.timeZone, workFolder({ datasourceId: id, generation })),
-          ),
+          connection:
+            engine.synced === undefined
+              ? engine.driver.connect(config, context)
+              : syncedContext(context, id, copy ?? null).then((synced) =>
+                  engine.driver.connect(config, { ...context, synced }),
+                ),
           leases: 0,
           retired: false,
           closing: null,
@@ -254,7 +363,12 @@ export function createConnectionManager(deps: {
         if (leased.retired && leased.leases === 0) void close(leased);
       };
       try {
-        return { connection: await leased.connection, driver: leased.driver, release };
+        return {
+          connection: await leased.connection,
+          driver: leased.driver,
+          asOf: leased.asOf,
+          release,
+        };
       } catch (error) {
         release();
         throw error;
@@ -266,21 +380,47 @@ export function createConnectionManager(deps: {
         .select({ settingsVersion: dataSources.settingsVersion })
         .from(dataSources)
         .where(eq(dataSources.id, id));
+      const [copy] = await deps.db
+        .select({ generation: syncedCopies.generation })
+        .from(syncedCopies)
+        .where(eq(syncedCopies.datasourceId, id));
       // A use may have leased since the change was committed and opened the pool for the
       // settings as they now are: that one stays, or two pools of one generation would
       // share a work folder.
       const pool = current.get(id);
-      if (pool && (source === undefined || pool.generation < source.settingsVersion)) retire(pool);
+      if (
+        pool &&
+        (source === undefined ||
+          pool.generation < source.settingsVersion ||
+          pool.copyGeneration < (copy?.generation ?? 0))
+      ) {
+        retire(pool);
+      }
     },
     async forget(id) {
+      forgotten.add(id);
       await Promise.all(poolsOf(id).map((pool) => close(pool)));
-      if (workRoot === null) return;
-      await rm(join(workRoot, id), { recursive: true, force: true }).catch((error: unknown) =>
-        deps.logger.warn("Removing a deleted data source's work folder failed.", {
-          datasourceId: id,
-          error,
+      const folders = [
+        ...(workRoot === null ? [] : [join(workRoot, id)]),
+        // A synced source's copies are as private as its connection: they go with it.
+        ...(deps.synced ? [copyFolder(deps.synced.folder, id)] : []),
+      ];
+      for (const folder of folders) {
+        await rm(folder, { recursive: true, force: true }).catch((error: unknown) =>
+          deps.logger.warn("Removing a deleted data source's folder failed.", {
+            datasourceId: id,
+            error,
+          }),
+        );
+      }
+    },
+    service(options = {}) {
+      return {
+        fetch: createServiceFetch(deps.connectContext({ sourceTimeZone: "UTC", session: {} }), {
+          loopbackHttp: deps.synced?.loopbackHttp ?? false,
+          ...(options.onRequest ? { onRequest: options.onRequest } : {}),
         }),
-      );
+      };
     },
     async closeAll() {
       const ids = new Set([...current.keys(), ...retiring.keys()]);

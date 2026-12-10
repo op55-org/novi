@@ -34,20 +34,24 @@ import {
   type ResolveOptions,
   rawRole,
   resolveRelativeTimes,
+  templateTags,
 } from "@novi/query";
 import {
   compile,
   type Dialect,
   type NestedQuestion,
+  type RenderedSql,
   renderNative,
   type SqlParam,
-  templateTags,
+  templatePlace,
 } from "@novi/sql";
 import { and, eq } from "drizzle-orm";
 import { unseen } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
 import type { PoolLease } from "../datasources/connections.ts";
+import { momentaryFailure } from "../db/errors.ts";
 import { dataSources, queryExecutions, questions } from "../db/schema.ts";
+import { invocationRecord } from "../identity/invocation.ts";
 import type { Subject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
 import { type GraphAccess, inspectAccess, requireAccess, requireFound } from "./authorize.ts";
@@ -189,6 +193,11 @@ export interface RunDatasource {
 /** A statement ready for the driver, and how to read its rows. */
 export interface CompiledStatement {
   request: { kind: "sql"; text: string; params: SqlParam[]; kinds: ParamKind[] };
+  /**
+   * For a SQL question run on its own: where each piece of its text landed
+   * in `request.text`, to find in the text a place the engine names.
+   */
+  marks?: RenderedSql["marks"];
   /** For a structured query, the columns as `describe()` gives them; null for SQL. */
   columns: QueryColumn[] | null;
   decoding: ColumnDecoding[] | null;
@@ -257,6 +266,8 @@ export interface RunContext {
   /** Whether the run's record is written: a final read reported later updates it. */
   recorded: boolean;
   error: NoviError | null;
+  /** A check (`checkOnly`): it compiles its statement and runs nothing. */
+  checking?: boolean;
 }
 
 type PhaseName =
@@ -398,6 +409,22 @@ export async function compileOnly(
   }
 }
 
+/**
+ * Checks a query as running it would, and runs nothing: every phase up to
+ * `compile` (its authorization, row policies, and hooks to `afterCompile`
+ * included), so a refusal the compiler makes for the engine is told before
+ * anything runs. The statement is not given out, and nothing is recorded.
+ */
+export async function checkOnly(env: RunEnvironment, spec: RunSpec): Promise<SourceGraph> {
+  const context: RunContext = { ...newContext(env, spec), checking: true };
+  try {
+    await runPhases(context, "load", "compile");
+    return need(context.graph, "resolve");
+  } catch (error) {
+    throw await publicError(context, error);
+  }
+}
+
 /** One column of a download: its names, and how its values are written. */
 export interface DownloadColumn {
   /** As queries name it (structured), or as the engine reported it (SQL). */
@@ -416,6 +443,10 @@ export interface OpenDownload {
   maxRows: number;
   /** The rows, a batch at a time, as the driver hands them over, and how they ended. */
   batches: AsyncIterator<DriverValue[][], RunEnd>;
+  /** For a synced source: when the copy the file is read from was taken. Null otherwise. */
+  asOf: Date | null;
+  /** The zone the run reports times in (the instance's report zone). */
+  timeZone: string;
   /** Stops the statement. */
   stop(): void;
   /**
@@ -500,6 +531,8 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
     return {
       columns,
       maxRows: statement.maxRows,
+      asOf: (pool as PoolLease | null)?.asOf ?? null,
+      timeZone: need(context.zones, "load").report,
       batches: handle.batches[Symbol.asyncIterator](),
       stop: () => stopper.abort(),
       async finish(rows, error) {
@@ -615,7 +648,7 @@ async function load(context: RunContext): Promise<void> {
         "This data source's engine takes a query only as text, without values apart from it, so Novi cannot run questions built without SQL on it: they compare columns with values. Write the question in the engine's own language instead.",
       );
     }
-    if (templateTags(query.text, dialect).names.length > 0) {
+    if (templateTags(query.text, dialect.syntax).names.length > 0) {
       throw new NoviError(
         "unsupported",
         "This data source's engine takes a query only as text, without values apart from it, so the question's variables ({{…}}) cannot be filled in: Novi never writes a value into a query's text. Remove the variables, or write their values in the query.",
@@ -710,6 +743,9 @@ function invalidQuery(graph: SourceGraph, bound: Bound): NoviError | null {
 
 async function prepare(context: RunContext): Promise<void> {
   const { env, spec } = context;
+  // Everything prepared here is run, but for a check, which compiles and runs nothing: an agent
+  // reads rows only when its person allowed it.
+  if (!context.checking) env.scope.checker.requireRows();
   const access = need(context.access, "authorize");
   const graph = need(context.graph, "resolve");
   const bound = need(context.bound, "load");
@@ -792,6 +828,7 @@ async function compileStatement(context: RunContext): Promise<void> {
         params: rendered.params,
         kinds: rendered.kinds,
       },
+      ...(rendered.marks ? { marks: rendered.marks } : {}),
       columns: null,
       decoding: null,
       maxRows: prepared.maxRows,
@@ -1357,10 +1394,13 @@ async function executeStatement(
       deadline: context.deadline,
     });
     hold.shrink(collected.bytes);
+    const asOf = (pool as PoolLease | undefined)?.asOf ?? null;
     const result: CachedResult = {
       collected,
       durationMs: Math.round(performance.now() - started),
       computedAt: services.clock.now().getTime(),
+      // A property of the copy the statement read, whatever engine reads it.
+      ...(asOf === null ? {} : { asOf: asOf.getTime() }),
     };
     return { result, hold };
   } catch (error) {
@@ -1422,6 +1462,7 @@ async function normalize(context: RunContext): Promise<void> {
     truncated: collected.truncated,
     durationMs: executed.durationMs,
     cachedAt: context.cacheHit ? new Date(executed.computedAt).toISOString() : null,
+    ...(executed.asOf === undefined ? {} : { asOf: new Date(executed.asOf).toISOString() }),
   };
 }
 
@@ -1485,6 +1526,7 @@ async function record(context: RunContext): Promise<void> {
       cacheHit: context.cacheHit,
       errorCode: context.error?.code ?? null,
       ...readTotals(read),
+      ...invocationRecord(subject.type === "user" ? subject.invocation : null),
     });
     context.recorded = true;
     // Totals reported while the record was written.
@@ -1691,6 +1733,15 @@ const PUBLIC_DETAILS = new Set([
  * logged and becomes `internal`.
  */
 async function publicError(context: RunContext, error: unknown): Promise<NoviError> {
+  // A passing moment of the application database: "try again", not a fault.
+  const momentary = isNoviError(error) ? null : momentaryFailure(error);
+  if (momentary !== null) {
+    context.env.services.logger.warn(
+      "A query run could not finish: the application database was busy, or a connection to it was lost.",
+      { runId: context.runId, error },
+    );
+    return momentary;
+  }
   if (!isNoviError(error)) {
     context.env.services.logger.error("A query run failed unexpectedly.", {
       runId: context.runId,
@@ -1701,26 +1752,71 @@ async function publicError(context: RunContext, error: unknown): Promise<NoviErr
       `The query failed on the server. The error was logged with run id ${context.runId}.`,
     );
   }
+  const failure = placeInText(context, error);
   // Where a source is (its host, port, database, or file) is for administrators.
-  if (error.code === "datasource-unavailable" && !context.env.scope.checker.isAdmin) {
+  if (failure.code === "datasource-unavailable" && !context.env.scope.checker.isAdmin) {
     return new NoviError(
       "datasource-unavailable",
       "Novi could not reach this data source. Ask an administrator to check its connection.",
     );
   }
-  const details = error.details;
-  if (!details || Object.keys(details).every((key) => PUBLIC_DETAILS.has(key))) return error;
+  const details = failure.details;
+  if (!details || Object.keys(details).every((key) => PUBLIC_DETAILS.has(key))) return failure;
   const source = context.datasource;
   const native = source ? (await context.env.scope.checker.sourceAccess(source.id)).native : false;
-  if (native) return error;
+  if (native) return failure;
   const kept = Object.fromEntries(
     Object.entries(details).filter(([key]) => PUBLIC_DETAILS.has(key)),
   );
   return new NoviError(
-    error.code,
-    error.message,
+    failure.code,
+    failure.message,
     Object.keys(kept).length > 0 ? { details: kept } : undefined,
   );
+}
+
+/**
+ * A failure whose engine named a place in the statement
+ * (`databasePosition`), with the place in the SQL question's own text in
+ * its stead (`position`, the index from 0): the statement is the text with
+ * its tags rendered, so the two differ after the first tag. A place that
+ * cannot be found in the text, or in a statement that is not a SQL
+ * question run on its own, is left out. Like the database's own words, it
+ * reaches only people who may write SQL on the source.
+ */
+function placeInText(context: RunContext, error: NoviError): NoviError {
+  const details = error.details;
+  const at = details?.databasePosition;
+  if (!details || typeof at !== "number") return error;
+  const { databasePosition: _at, databasePositionUnit: unit, ...rest } = details;
+  const statement = context.statement;
+  const index =
+    statement?.marks === undefined
+      ? undefined
+      : indexOf(statement.request.text, at, unit === "byte" ? "byte" : "character");
+  const place = index === undefined ? undefined : templatePlace(statement?.marks, index);
+  return new NoviError(error.code, error.message, {
+    details: place === undefined ? rest : { ...rest, position: place },
+    cause: error,
+  });
+}
+
+/**
+ * The index in `text` of the place an engine counts from 1, in characters
+ * (code points) or bytes of its UTF-8; undefined past its end.
+ */
+function indexOf(text: string, at: number, unit: "character" | "byte"): number | undefined {
+  let counted = 1;
+  for (let index = 0; index < text.length; ) {
+    if (counted === at) return index;
+    const point = text.codePointAt(index) ?? 0;
+    counted +=
+      unit === "character" ? 1 : point < 0x80 ? 1 : point < 0x800 ? 2 : point < 0x10000 ? 3 : 4;
+    // A count of bytes that lands inside a character is that character.
+    if (counted > at) return index;
+    index += point > 0xffff ? 2 : 1;
+  }
+  return undefined;
 }
 
 const cancelled = (): NoviError => stoppedError("cancelled");

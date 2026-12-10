@@ -34,6 +34,12 @@ export type { ParamKind };
 export type Chunk =
   | { kind: "text"; text: string }
   | { kind: "ident"; name: string }
+  /**
+   * Renders nothing: where the text after it came from in a native
+   * template (`at`), and whether it is that text as written (`verbatim`) or
+   * what a tag became. Rendering lists where each landed (`RenderedSql.marks`).
+   */
+  | { kind: "mark"; at: number; verbatim: boolean }
   | {
       kind: "param";
       value: string | number | boolean | null;
@@ -76,6 +82,8 @@ export function chunkSize(chunk: Chunk): number {
       return chunk.name.length + 2;
     case "param":
       return PARAM_SIZE + (typeof chunk.value === "string" ? chunk.value.length : 0);
+    case "mark":
+      return 0;
   }
 }
 
@@ -104,6 +112,7 @@ function make(parts: readonly (Chunk | Sql)[]): Sql {
   let empty = true;
   for (const part of parts) {
     if (isChunk(part)) {
+      if (part.kind === "mark") continue;
       size += chunkSize(part);
       if (part.kind === "param") params += 1;
       empty = false;
@@ -146,6 +155,13 @@ export function word<K extends string>(table: Readonly<Record<K, string>>, key: 
 
 /** A real schema, table, or column name, quoted by the dialect exactly as given. */
 export const ident = (name: string): Sql => make([{ kind: "ident", name }]);
+
+/**
+ * `fragment`, marked as coming from `at` in a native template (see
+ * `Chunk`): as written there when `verbatim`, or what a tag became.
+ */
+export const marked = (at: number, verbatim: boolean, fragment: Sql): Sql =>
+  make([{ kind: "mark", at, verbatim }, fragment]);
 
 /** A value, bound as a parameter of the statement. */
 export const param = (value: string | number | boolean | null, type: ParamKind): Sql =>
@@ -275,6 +291,11 @@ export interface RenderedSql {
   params: SqlParam[];
   /** The kind of each parameter, by position, as the compiler knew it. */
   kinds: ParamKind[];
+  /**
+   * Where the fragment's marks landed, in order: the index in `text`, and
+   * the mark's place in its template. Absent when it had none.
+   */
+  marks?: readonly { rendered: number; at: number; verbatim: boolean }[];
 }
 
 /** Writes a fragment out: identifiers quoted, placeholders numbered in order of appearance. */
@@ -282,6 +303,12 @@ export function render(fragment: Sql, target: RenderTarget): RenderedSql {
   const texts: string[] = [];
   const params: SqlParam[] = [];
   const kinds: ParamKind[] = [];
+  const marks: { rendered: number; at: number; verbatim: boolean }[] = [];
+  let length = 0;
+  const write = (text: string) => {
+    texts.push(text);
+    length += text.length;
+  };
   // Each value's number, where the target can write one number twice.
   const numbered = new Map<string, number>();
   // Depth-first without recursion: shared fragments are written out at each use.
@@ -300,16 +327,18 @@ export function render(fragment: Sql, target: RenderTarget): RenderedSql {
       stack.push({ parts: part.parts, next: 0 });
       continue;
     }
-    if (part.kind === "text") texts.push(part.text);
-    else if (part.kind === "ident") texts.push(target.quoteIdentifier(part.name));
-    else {
+    if (part.kind === "text") write(part.text);
+    else if (part.kind === "ident") write(target.quoteIdentifier(part.name));
+    else if (part.kind === "mark") {
+      marks.push({ rendered: length, at: part.at, verbatim: part.verbatim });
+    } else {
       const key =
         target.namesParams === true
           ? paramKey(part.value, part.type, `${part.element ?? ""}:${part.elementType ?? ""}`)
           : undefined;
       const known = key === undefined ? undefined : numbered.get(key);
       if (known !== undefined) {
-        texts.push(target.bind(known, part.value, part.type, part.element, part.elementType).text);
+        write(target.bind(known, part.value, part.type, part.element, part.elementType).text);
         continue;
       }
       const bound = target.bind(
@@ -321,11 +350,13 @@ export function render(fragment: Sql, target: RenderTarget): RenderedSql {
       );
       params.push(bound.value);
       kinds.push(part.type);
-      texts.push(bound.text);
+      write(bound.text);
       if (key !== undefined) numbered.set(key, params.length);
     }
   }
-  return { text: texts.join(""), params, kinds };
+  return marks.length > 0
+    ? { text: texts.join(""), params, kinds, marks }
+    : { text: texts.join(""), params, kinds };
 }
 
 /**

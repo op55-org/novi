@@ -35,8 +35,8 @@
 //          goto=<path> (opens another page of the app),
 //          fill=<selector>::<text> (replaces what a field holds; \n is a new line),
 //          eval=<javascript> (runs in the page, awaited),
-//          drag-start=<selector> (presses the mouse in it, halfway across and
-//            near its top, and holds), drag-by=<dx>,<dy> (moves the held mouse by that many
+//          drag-start=<selector> (scrolls it into view, presses the mouse in it,
+//            halfway across and near its top, and holds), drag-by=<dx>,<dy> (moves the held mouse by that many
 //            pixels, in steps, so a shot can show a drag under way),
 //          drag-end (lets go),
 //          api-fail=<glob> (requests whose URL matches fail as if the server
@@ -48,7 +48,13 @@
 //            whose URL matches are expected until the route ends: a failure
 //            the walkthrough stages, such as a save someone else got ahead
 //            of; errors about requests api-fail= fails are expected too),
-//          sign-in=<email>::<password> (signs in as someone else from here on)
+//          sign-in=<email>::<password> (signs in as someone else from here on),
+//          download=<selector> (clicks it, saves the file the page hands the
+//            browser in the output directory under its own name, and checks
+//            it: an .svg is one SVG document that runs and loads nothing, a
+//            .png a PNG image, anything else not empty),
+//          download-has=<text> (the last file downloaded holds the text: an
+//            SVG's text, as a reader sees it)
 //
 // A script file holds routes and steps for long walkthroughs. A line that is
 // not indented starts a route (and may carry steps after `|`); the indented
@@ -72,10 +78,13 @@
 // shot; the link works once, so later runs leave it out.
 //
 // Console errors and page errors are printed, so a broken page is noticed.
+// A content security policy violation fails the run, with or without
+// --strict: each is printed with its directive and what the browser blocked,
+// recorded from before the page's own scripts run.
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
@@ -236,13 +245,65 @@ function pair(value, step) {
 }
 
 /**
+ * What is wrong with a file the page handed the browser, or null: an SVG
+ * must be one well-formed SVG document with nothing that runs or loads
+ * (read by the page's own parser), a PNG must be a PNG with a size.
+ */
+async function downloadFault(page, path) {
+  if (statSync(path).size === 0) return "it is empty";
+  if (path.endsWith(".png")) {
+    const bytes = readFileSync(path);
+    const signature = "89504e470d0a1a0a";
+    if (bytes.subarray(0, 8).toString("hex") !== signature) return "it is not a PNG";
+    const width = bytes.readUInt32BE(16);
+    const height = bytes.readUInt32BE(20);
+    console.log(`  ${path}: ${width} by ${height} pixels`);
+    return width > 0 && height > 0 ? null : "it has no size";
+  }
+  if (!path.endsWith(".svg")) return null;
+  return page.evaluate(
+    (text) => {
+      const document = new DOMParser().parseFromString(text, "image/svg+xml");
+      if (document.querySelector("parsererror")) return "it is not well-formed";
+      if (document.documentElement.localName !== "svg") return "it is not an SVG document";
+      if (document.querySelector("script, foreignObject, style")) return "it holds what runs";
+      for (const element of document.querySelectorAll("*")) {
+        for (const attribute of element.attributes) {
+          if (/^on/i.test(attribute.name)) return `it holds an event attribute (${attribute.name})`;
+          if (/href$/i.test(attribute.name) && !/^(#|data:image\/)/.test(attribute.value)) {
+            return `it links elsewhere (${attribute.value})`;
+          }
+        }
+      }
+      return null;
+    },
+    readFileSync(path, "utf8"),
+  );
+}
+
+/** The text of a file downloaded: an SVG's as a reader sees it, else the file as text. */
+async function downloadedText(page, path) {
+  const text = readFileSync(path, "utf8");
+  if (!path.endsWith(".svg")) return text;
+  return page.evaluate(
+    (svg) =>
+      [...new DOMParser().parseFromString(svg, "image/svg+xml").querySelectorAll("text")]
+        .map((element) => element.textContent)
+        .join(" "),
+    text,
+  );
+}
+
+/**
  * Runs a route's steps; returns the selector of the element to shoot, if a
  * step names one. `shoot(label)` takes a picture of the page as it is.
  */
-async function runSteps(page, steps, { base, shoot, expected }) {
+async function runSteps(page, steps, { base, shoot, expected, out }) {
   let element = null;
   /** Where the mouse is held, during a drag. */
   let pointer = null;
+  /** The last file downloaded. */
+  let downloaded = null;
   for (const step of steps) {
     const at = step.indexOf("=");
     const name = at === -1 ? step : step.slice(0, at);
@@ -275,11 +336,14 @@ async function runSteps(page, steps, { base, shoot, expected }) {
     else if (name === "expect")
       await page.locator(value).first().waitFor({ state: "attached", timeout: EXPECT_TIMEOUT });
     else if (name === "expect-none") await expectNone(page, value);
-    else if (name === "style") await page.addStyleTag({ content: value });
+    else if (name === "style") await addStyle(page, value);
     else if (name === "element") element = value;
     else if (name === "eval") await page.evaluate(value);
     else if (name === "drag-start") {
-      const box = await page.locator(value).first().boundingBox();
+      // In view first: a press outside the window reaches nothing, and nothing is dragged.
+      const target = page.locator(value).first();
+      await target.scrollIntoViewIfNeeded();
+      const box = await target.boundingBox();
       if (box === null) throw new Error(`${value} is not on the page.`);
       const at = { x: box.x + box.width / 2, y: box.y + Math.min(box.height / 2, 20) };
       await page.mouse.move(at.x, at.y);
@@ -301,10 +365,74 @@ async function runSteps(page, steps, { base, shoot, expected }) {
         await route.continue().catch(() => {});
       });
     } else if (name === "online") await page.unroute(value);
-    else if (name === "name") continue;
+    else if (name === "download") {
+      const [download] = await Promise.all([
+        page.waitForEvent("download", { timeout: EXPECT_TIMEOUT }),
+        page.locator(value).first().click(),
+      ]);
+      downloaded = join(out, download.suggestedFilename());
+      await download.saveAs(downloaded);
+      console.log(downloaded);
+      const fault = await downloadFault(page, downloaded);
+      if (fault) throw new Error(`The file downloaded, ${downloaded}: ${fault}.`);
+    } else if (name === "download-has") {
+      if (!downloaded) throw new Error("download-has needs a download before it.");
+      const text = await downloadedText(page, downloaded);
+      if (!text.includes(value)) throw new Error(`${downloaded} does not say "${value}".`);
+    } else if (name === "name") continue;
     else throw new Error(`Unknown step ${name}.`);
   }
   return element;
+}
+
+/**
+ * Adds a style sheet to the page, carrying the page's style nonce where it
+ * has one: the content security policy refuses a `<style>` element without it.
+ */
+async function addStyle(page, css) {
+  await page.evaluate((content) => {
+    const style = document.createElement("style");
+    const meta = document.querySelector('meta[name="novi-style-nonce"]');
+    const nonce = meta?.nonce || meta?.getAttribute("nonce");
+    if (nonce) style.nonce = nonce;
+    style.textContent = content;
+    document.head.append(style);
+  }, css);
+}
+
+/**
+ * Has every content security policy violation in a context's pages reported
+ * to `report`, from before the pages' own scripts run.
+ */
+async function watchPolicy(context, report) {
+  await context.exposeBinding("__noviPolicyViolation", (_source, violation) => report(violation));
+  await context.addInitScript(() => {
+    document.addEventListener(
+      "securitypolicyviolation",
+      (event) => {
+        window.__noviPolicyViolation({
+          directive: event.effectiveDirective,
+          blocked: event.blockedURI,
+          source: event.sourceFile,
+          line: event.lineNumber,
+          column: event.columnNumber,
+          sample: event.sample,
+          element: event.target instanceof Element ? event.target.outerHTML.slice(0, 200) : "",
+        });
+      },
+      true,
+    );
+  });
+}
+
+/** A policy violation as one line: what was refused, by which directive, and where. */
+function describeViolation(violation) {
+  const where = violation.source
+    ? ` at ${violation.source}:${violation.line}:${violation.column}`
+    : "";
+  const sample = violation.sample ? ` ("${violation.sample}")` : "";
+  const element = violation.element ? ` on ${violation.element}` : "";
+  return `${violation.directive} refused ${violation.blocked || "inline"}${sample}${where}${element}`;
 }
 
 /**
@@ -381,6 +509,10 @@ async function main() {
           colorScheme: theme,
           reducedMotion: "reduce",
         });
+        await watchPolicy(context, (violation) => {
+          failures++;
+          console.log(`  policy violation: ${describeViolation(violation)}`);
+        });
         await signIn(context, base);
         const page = await context.newPage();
         /** URL patterns of requests the route's steps fail on purpose. */
@@ -419,7 +551,12 @@ async function main() {
             await page.screenshot({ path, fullPage: options.fullPage });
             console.log(path);
           };
-          const element = await runSteps(page, steps, { base, shoot, expected });
+          const element = await runSteps(page, steps, {
+            base,
+            shoot,
+            expected,
+            out: options.out,
+          });
           await page.unrouteAll({ behavior: "ignoreErrors" });
           expected.length = 0;
           if (steps.some((step) => step.startsWith("shot=")) && !element) continue;

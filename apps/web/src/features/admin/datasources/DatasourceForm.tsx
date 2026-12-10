@@ -7,7 +7,7 @@ import {
   isNoviError,
   type RouteInput,
 } from "@novi/core";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { apiQuery, call } from "../../../api/index.ts";
@@ -33,7 +33,7 @@ import {
   useToast,
   validateForm,
 } from "../../../ui/index.ts";
-import { invalidateDatasources } from "./data.ts";
+import { enginesQuery, invalidateDatasources } from "./data.ts";
 import { accessChoices, type InitialAccess, syncIntervalChoices, timeZones } from "./words.ts";
 
 /**
@@ -108,7 +108,7 @@ function startDraft(engine: Engine, saved: DatasourceDetail | undefined): Draft 
     // the data read charges for: off by default there, as the server does.
     profiling: saved?.profiling ?? !engine.capabilities.billsByRead,
     timeZone: saved?.timeZone ?? null,
-    syncIntervalMinutes: saved?.syncIntervalMinutes ?? 60,
+    syncIntervalMinutes: saved?.syncIntervalMinutes ?? engine.synced?.defaultIntervalMinutes ?? 60,
     schemas: saved?.schemas ?? [],
     schemaTyping: "",
   };
@@ -139,9 +139,20 @@ function changesOf(engine: Engine, base: DatasourceDetail, draft: Draft): Update
   return out;
 }
 
-/** Whether a change touches the connection, which the server keeps a revision of. */
-const touchesConnection = (changes: Update) =>
-  changes.settings !== undefined || changes.timeZone !== undefined;
+/**
+ * `changes` with the revisions of what they touch, as read in `from`: the
+ * connection's (`settingsVersion`) and the other properties' (`revision`),
+ * so the server refuses a save over someone else's.
+ */
+function basedOn(changes: Update, from: DatasourceDetail): Update {
+  const connection = changes.settings !== undefined || changes.timeZone !== undefined;
+  const properties = Object.keys(changes).some((key) => key !== "settings" && key !== "timeZone");
+  return {
+    ...changes,
+    ...(connection ? { settingsVersion: from.settingsVersion } : {}),
+    ...(properties ? { revision: from.revision } : {}),
+  };
+}
 
 /**
  * `mine`, made from `from`, moved onto `to`: what was changed stays as
@@ -204,18 +215,6 @@ function changedBetween(engine: Engine, before: DatasourceDetail, after: Datasou
   return labels;
 }
 
-/** Whether `fresh` changed, since `base`, a property `changes` would set without a revision. */
-function crossedWithoutRevision(base: DatasourceDetail, fresh: DatasourceDetail, changes: Update) {
-  return (
-    (changes.name !== undefined && fresh.name !== base.name) ||
-    (changes.description !== undefined && fresh.description !== base.description) ||
-    (changes.syncIntervalMinutes !== undefined &&
-      fresh.syncIntervalMinutes !== base.syncIntervalMinutes) ||
-    (changes.profiling !== undefined && fresh.profiling !== base.profiling) ||
-    (changes.schemas !== undefined && !same(fresh.schemas, base.schemas))
-  );
-}
-
 /** Where the last test stands. */
 type Check =
   | { state: "idle" }
@@ -275,12 +274,14 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
   const navigate = useNavigate();
   const toast = useToast();
   const adding = saved === undefined;
+  // The folders file sources may read, which the engines' answer carries (cached by the page).
+  const engines = useQuery(enginesQuery());
   const [held, setHeld] = useState<Held>(() => ({ base: saved, draft: startDraft(engine, saved) }));
   const latest = useRef(held);
   latest.current = held;
   const attempts = useAttempts();
   const pending = useRef<Pending | null>(null);
-  const [busy, setBusy] = useState<"idle" | "checking" | "saving">("idle");
+  const [busy, setBusy] = useState<"idle" | "saving">("idle");
   const [tried, setTried] = useState(false);
   const [check, setCheck] = useState<Check>({ state: "idle" });
   const [server, setServer] = useState<ServerErrors>(NO_ERRORS);
@@ -426,14 +427,12 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
     });
 
   /** A save someone else got ahead of: read what they saved, and ask. */
-  const meetConflict = async (
-    attempt: Attempt,
-    from: DatasourceDetail,
-    fresh?: DatasourceDetail,
-  ) => {
-    const theirs =
-      fresh ??
-      (await call(datasourceRoutes.get, { params: { id: from.id } }, { signal: attempt.signal }));
+  const meetConflict = async (attempt: Attempt, from: DatasourceDetail) => {
+    const theirs = await call(
+      datasourceRoutes.get,
+      { params: { id: from.id } },
+      { signal: attempt.signal },
+    );
     if (!attempt.current()) return;
     queryClient.setQueryData(
       apiQuery(datasourceRoutes.get, { params: { id: from.id } }).queryKey,
@@ -466,21 +465,7 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
       let body: Update | null = null;
       if (from && sentChanges) {
         if (Object.keys(sentChanges).length === 0) return finish();
-        // Name, description, sampling and the interval carry no revision: compare a fresh read.
-        setBusy("checking");
-        const fresh = await call(
-          datasourceRoutes.get,
-          { params: { id: from.id } },
-          { signal: attempt.signal },
-        );
-        if (!attempt.current()) return finish();
-        if (crossedWithoutRevision(from, fresh, sentChanges)) {
-          await meetConflict(attempt, from, fresh);
-          return finish();
-        }
-        body = touchesConnection(sentChanges)
-          ? { ...sentChanges, settingsVersion: from.settingsVersion }
-          : sentChanges;
+        body = basedOn(sentChanges, from);
       }
 
       setBusy("saving");
@@ -597,6 +582,7 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
           <AdvancedSettings engine={engine} draft={draft} change={change} errors={server.fields} />
         }
         advancedInvalid={ADVANCED_FIELDS.some((key) => server.fields[key] !== undefined)}
+        serverFolders={engines.data?.fileRoots}
       >
         {adding ? (
           <RadioGroup
@@ -618,7 +604,7 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
         />
       </div>
 
-      <div className="ds-form__actions">
+      <div className="ds-form__actions" data-toast-clear="">
         {cancel}
         <Button
           onClick={testNow}
@@ -699,20 +685,29 @@ function AdvancedSettings({
       <Switch checked={draft.profiling} onCheckedChange={(profiling) => change({ profiling })}>
         {t("Sample tables after each sync")}
       </Switch>
-      <Field label={t("Database time zone")} error={errors.timeZone}>
-        <Combobox
-          value={draft.timeZone ?? ""}
-          onValueChange={(zone) => change({ timeZone: zone === "" ? null : zone })}
-          options={zones}
-          searchLabel={t("Search time zones")}
-          emptyText={t("No time zone matches.")}
-        />
-      </Field>
-      <Field label={t("Sync tables and fields")} error={errors.syncIntervalMinutes}>
+      {/* A source Novi copies keeps its times as instants: there is no zone to read them in. */}
+      {engine.synced ? null : (
+        <Field label={t("Database time zone")} error={errors.timeZone}>
+          <Combobox
+            value={draft.timeZone ?? ""}
+            onValueChange={(zone) => change({ timeZone: zone === "" ? null : zone })}
+            options={zones}
+            searchLabel={t("Search time zones")}
+            emptyText={t("No time zone matches.")}
+          />
+        </Field>
+      )}
+      <Field
+        label={engine.synced ? t("Sync its data") : t("Sync tables and fields")}
+        error={errors.syncIntervalMinutes}
+      >
         <Select
           value={String(draft.syncIntervalMinutes)}
           onValueChange={(value) => change({ syncIntervalMinutes: Number(value) })}
-          options={syncIntervalChoices(draft.syncIntervalMinutes)}
+          options={syncIntervalChoices(
+            draft.syncIntervalMinutes,
+            engine.synced?.minIntervalMinutes,
+          )}
         />
       </Field>
       {engine.capabilities.schemas ? (

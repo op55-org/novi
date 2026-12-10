@@ -1,6 +1,7 @@
+import { NoviError } from "@novi/core";
 import { type ChartConfig, type ChartMark, funnel, sunburst, treemap } from "herceg";
 import { colorScale } from "../colors.ts";
-import type { VizColumn } from "../columns.ts";
+import { isAdditive, isMeasure, isNumber, type VizColumn } from "../columns.ts";
 import type {
   BuildInput,
   ChartDrawing,
@@ -21,6 +22,9 @@ import {
   titleSection,
 } from "../settings.ts";
 import type { ResultStats } from "../stats.ts";
+import { ONE_ROW_PER_STEP } from "../suitability.ts";
+import { EMPTY, type HercegTable } from "../table.ts";
+import { paletteColor } from "../theme.ts";
 import {
   baseOptions,
   categoryValues,
@@ -73,14 +77,20 @@ export function hierarchyPanel(kind: HierarchyKind): SettingsPanel {
             accepts: { role: "dimension", families: ["string", "boolean"] },
             min: levels.min,
             max: levels.max,
-            // The outermost grouping's values are the series a tree colors.
-            ...(kind === "funnel" ? {} : { owns: ["seriesSettings"] }),
+            // The outermost grouping's values are what is colored and named:
+            // a funnel's steps, a tree's outermost groups.
+            owns: ["seriesSettings"],
           },
           {
             kind: "column",
             key: "value",
             label: "Sized by",
-            accepts: { role: "measure", families: ["number"], additive: true },
+            // A funnel compares its steps and adds none up; a tree's groups are sums.
+            accepts: {
+              role: "measure",
+              families: ["number"],
+              ...(kind === "funnel" ? {} : { additive: true }),
+            },
             min: 1,
             max: 1,
           },
@@ -109,7 +119,7 @@ export function hierarchyPanel(kind: HierarchyKind): SettingsPanel {
             : []),
         ],
       },
-      ...(kind === "funnel" ? [] : [seriesSection()]),
+      seriesSection(),
       titleSection(),
       columnsSection(),
     ],
@@ -122,7 +132,7 @@ export function resolveHierarchy(
   stats: ResultStats,
   stored: StoredSettings,
 ): Resolved<HierarchySettings> {
-  const reader = new SettingsReader(columns, stored);
+  const reader = new SettingsReader(columns, stored, hierarchyPanel(kind));
   const levels = LEVELS[kind];
   const path = reader.columnList(
     "path",
@@ -131,7 +141,16 @@ export function resolveHierarchy(
     levels.min,
     levels.max,
   );
-  const value = reader.column("value", isPartMeasure, () => defaultMeasure(columns));
+  // A funnel compares its steps with the first and adds none up: any
+  // measure, those that add up first.
+  const value =
+    kind === "funnel"
+      ? reader.column(
+          "value",
+          isStepMeasure,
+          () => defaultMeasure(columns) ?? columns.find(isStepMeasure)?.name ?? null,
+        )
+      : reader.column("value", isPartMeasure, () => defaultMeasure(columns));
   return {
     settings: {
       ...readCommon(reader),
@@ -155,8 +174,12 @@ export function buildHierarchy(
   );
   if (levels.length === 0) requireColumn(result.columns, null, "a grouping of names");
   const measure = requireColumn(result.columns, settings.value, "a number to size the parts");
-  requireAdditive(measure);
   const names = levels.map((column) => column.name);
+  if (kind !== "funnel") requireAdditive(measure);
+  else if (!isAdditive(measure) && repeats(input.table, names[0] ?? "")) {
+    // Herceg adds up a step's rows, which a measure that does not add up may not be.
+    throw new NoviError("unsupported", ONE_ROW_PER_STEP);
+  }
   // A missing grouping is the empty group, at any level; a missing or
   // negative amount has no size, and is counted.
   const issues = new IssueList(input);
@@ -164,6 +187,8 @@ export function buildHierarchy(
   const top = names[0] ?? "";
 
   // Colors follow the outermost grouping's values, as series do elsewhere.
+  // A funnel's steps are one measure: each takes the chart's accent (the
+  // empty step its neutral color) unless a person colors it.
   const keys = categoryValues(rows, top);
   const overrides: Record<string, string> = {};
   const titles: Record<string, string> = {};
@@ -173,12 +198,20 @@ export function buildHierarchy(
     if (own?.title) titles[key] = own.title;
   }
   const scale = colorScale(keys, context.theme, overrides);
+  if (kind === "funnel") {
+    for (const key of keys) {
+      if (key !== EMPTY && overrides[key] === undefined) {
+        scale.map[key] = paletteColor(0, context.theme);
+      }
+    }
+  }
   const fields = withSeriesTitles(input.fields, top, titles);
   const name = valueNames(fields, top);
-  const series: SeriesInfo[] =
-    kind === "funnel"
-      ? []
-      : keys.map((key) => ({ key, label: name(key), color: scale.map[key] ?? "" }));
+  const series: SeriesInfo[] = keys.map((key) => ({
+    key,
+    label: name(key),
+    color: scale.map[key] ?? "",
+  }));
 
   let mark: ChartMark;
   if (kind === "funnel") {
@@ -186,6 +219,7 @@ export function buildHierarchy(
       id: "funnel",
       category: top,
       value: measure.name,
+      color: top,
       labels: settings.labels,
       sort: settings.sort,
     });
@@ -208,7 +242,7 @@ export function buildHierarchy(
     ...baseOptions(input, settings),
     fields,
     marks: [mark],
-    ...(kind === "funnel" ? {} : { scales: { color: scale } }),
+    scales: { color: scale },
     // Funnels name their stages; trees name their groups in place.
     legend: false,
   };
@@ -220,4 +254,18 @@ export function buildHierarchy(
     truncated: result.truncated,
     issues: issues.issues,
   };
+}
+
+/** A number a funnel's steps are measured by: any measure. */
+const isStepMeasure = (column: VizColumn): boolean => isMeasure(column) && isNumber(column);
+
+/** Whether some value of a category field is on more than one row. */
+function repeats(table: HercegTable, field: string): boolean {
+  const { codes } = table.categories(field);
+  const seen = new Set<number>();
+  for (const code of codes) {
+    if (seen.has(code)) return true;
+    seen.add(code);
+  }
+  return false;
 }

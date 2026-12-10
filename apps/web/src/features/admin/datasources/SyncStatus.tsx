@@ -17,6 +17,8 @@ export interface SyncWords {
 function progressWords(sync: SyncState): string | null {
   const progress = sync.progress;
   if (!progress) return null;
+  // A source Novi copies counts the rows it has written.
+  if (progress.rows !== undefined) return t("{count} rows read so far", { count: progress.rows });
   return progress.schemas > 0
     ? t("{tables} tables and {schemas} schemas read so far", {
         tables: progress.tables,
@@ -71,11 +73,30 @@ export function syncWords(
       if (syncContinues(sync)) {
         return { tone: "neutral", running: true, title: t("Syncing"), detail: progressWords(sync) };
       }
+      // An administrator stopped it: the next sync goes on from where it stopped.
+      if (sync.progress?.stoppedBy === "requested") {
+        return { tone: "neutral", running: false, title: t("Sync stopped"), detail: null };
+      }
       return {
         tone: "danger",
         running: false,
         title: t("Sync stopped"),
         detail: sync.lastError ?? t("The server did not say why."),
+      };
+    case "unfinished":
+      // The round ended before it read every table; what it read is kept.
+      return {
+        tone: "danger",
+        running: false,
+        title: t("Sync did not finish"),
+        detail: [
+          sync.lastError ?? t("The server did not say why."),
+          sync.lastSyncedAt === null
+            ? null
+            : t("The last sync that finished was {when}.", { when: when(sync.lastSyncedAt) }),
+        ]
+          .filter(Boolean)
+          .join(" "),
       };
     case "failed":
       return {

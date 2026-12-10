@@ -143,3 +143,70 @@ describe("sentence", () => {
     });
   });
 });
+
+describe("the sentence of the rest of the builder", () => {
+  const people = (strategy: "left" | "inner" | "full" | "right") => ({
+    alias: "people",
+    source: { type: "table" as const, schema: "public", table: "people" },
+    strategy,
+    on: call("=", [col("user_id"), col("id", { join: "people" })]),
+  });
+
+  it("says which rows a join keeps in its words", () => {
+    expect(text(ordersQuery({ joins: [people("left")] }))).toBe("Orders with People");
+    expect(text(ordersQuery({ joins: [people("inner")] }))).toBe("Orders with matching People");
+    expect(text(ordersQuery({ joins: [people("full")] }))).toBe("Orders with all People");
+    expect(
+      text(ordersQuery({ joins: [people("left"), { ...people("inner"), alias: "buyers" }] })),
+    ).toBe("Orders with People and matching People");
+  });
+
+  it("adds columns of one's own, with a pause before what follows", () => {
+    const tax = { name: "tax", expr: call("*", [col("total"), lit(0.2)]), displayName: "Tax" };
+    expect(text(ordersQuery({ custom: [tax] }))).toBe("Orders , adding Tax");
+    expect(
+      text(
+        ordersQuery({
+          custom: [tax],
+          aggregations: [{ name: "sum_tax", expr: call("sum", [{ type: "custom", name: "tax" }]) }],
+          breakouts: [{ name: "status", expr: col("status") }],
+        }),
+      ),
+    ).toBe("Sum of Tax from Orders , adding Tax , by Status");
+  });
+
+  it("reads a filter on a summary's result as keeping its rows, by the unit of time it groups by", () => {
+    const monthly = {
+      breakouts: [
+        {
+          name: "created_at_month",
+          expr: call("time-bucket", [col("created_at")], { unit: "month" }),
+        },
+      ],
+      aggregations: [{ name: "sum_total", expr: call("sum", [col("total")]) }],
+    };
+    expect(
+      text(
+        ordersQuery(monthly, {
+          filters: [call(">", [col("sum_total"), lit(10_000)])],
+          orderBy: [{ by: col("sum_total"), direction: "desc" }],
+          limit: 3,
+        }),
+      ),
+    ).toBe(
+      "Sum of Total from Orders by Created at: Month , keeping months where Sum of Total is more than 10,000 , sorted by Sum of Total, largest first , first 3 rows",
+    );
+    // A step that only sorts reads on without "then".
+    expect(
+      text(ordersQuery(monthly, { orderBy: [{ by: col("sum_total"), direction: "desc" }] })),
+    ).toBe("Sum of Total from Orders by Created at: Month , sorted by Sum of Total, largest first");
+    // A step that summarizes again starts afresh.
+    expect(
+      text(
+        ordersQuery(monthly, {
+          aggregations: [{ name: "avg", expr: call("avg", [col("sum_total")]) }],
+        }),
+      ),
+    ).toBe("Sum of Total from Orders by Created at: Month , then Average of Sum of Total");
+  });
+});

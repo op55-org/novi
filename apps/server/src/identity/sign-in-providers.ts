@@ -18,6 +18,7 @@ import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { isUniqueViolation } from "../db/errors.ts";
 import { groups, identities, providedAttributes, signInProviders, users } from "../db/schema.ts";
+import { transaction } from "../db/transactions.ts";
 import { audit } from "../services/audit.ts";
 import { readSignInRequired } from "../services/settings.ts";
 import type { Actor, Services } from "../services.ts";
@@ -295,7 +296,7 @@ export async function createProvider(
 ): Promise<SignInProvider> {
   const implementation = implementationOf(services, input.type);
   const { settings, secrets } = await readForm(services, implementation, input.settings, {});
-  return services.db.transaction(async (tx) => {
+  return transaction(services.db, async (tx) => {
     await checkGroupMappings(tx, input.groupMappings ?? []);
     const now = services.clock.now();
     const id = newId(now.getTime());
@@ -349,7 +350,7 @@ export async function updateProvider(
     changes.settings === undefined
       ? null
       : await readForm(services, implementation, changes.settings, openSecrets(services, read));
-  return services.db.transaction(async (tx) => {
+  return transaction(services.db, async (tx) => {
     const [current] = await tx
       .select()
       .from(signInProviders)
@@ -418,7 +419,7 @@ export async function setProviderEnabled(
   id: string,
   enabled: boolean,
 ): Promise<SignInProvider> {
-  return services.db.transaction(async (tx) => {
+  return transaction(services.db, async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(${SIGN_IN_LOCK})`);
     const current = await loadProvider(tx, id);
     if (enabled) implementationOf(services, current.type);
@@ -444,7 +445,7 @@ export async function setProviderEnabled(
  * revisions are raised.
  */
 export async function deleteProvider(services: Services, actor: Actor, id: string): Promise<void> {
-  await services.db.transaction(async (tx) => {
+  await transaction(services.db, async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(${SIGN_IN_LOCK})`);
     const current = await loadProvider(tx, id);
     if (current.enabled) await assertNotLastRequired(tx, id, "deleted");

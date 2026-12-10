@@ -1,5 +1,6 @@
 import type {
   DownloadFormat,
+  Query,
   ResultSet,
   Visualization as StoredVisualization,
   StructuredQuery,
@@ -17,26 +18,31 @@ import {
 import type { StoredSettings } from "@novi/viz";
 import { ChartColumnBig, Download, RotateCw, SlidersHorizontal, Table2, X } from "lucide-react";
 import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
-import { formatRelative } from "../../../i18n/format.ts";
+import { formatAsOf, formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
 import {
   Button,
   EmptyState,
+  errorMessage,
   IconButton,
   LinkButton,
   Menu,
   NoAccess,
   SegmentedControl,
+  useToast,
 } from "../../../ui/index.ts";
 import { DrillMenu } from "../../drills/index.ts";
 import { DOWNLOAD_ROWS, formatDuration, RunStatus } from "../../runs/index.ts";
 import {
   type ColumnSort,
   type HeaderSort,
-  useVisualizationRegistry,
+  pictureEntries,
+  storedVisualization,
   Visualization,
   type VisualizationClickEvent,
   VisualizationPicker,
+  VisualizationPickerButton,
+  type VisualizationPicture,
   VisualizationSettings,
 } from "../../visualization/index.ts";
 import type { QuestionMetadata } from "../metadata.ts";
@@ -47,8 +53,19 @@ export interface ResultAreaProps {
   runner: QuestionRunner;
   /** What the page asks now; an answer to anything else is out of date. */
   request: RunRequest | null;
-  query: StructuredQuery;
-  metadata: QuestionMetadata;
+  query: Query;
+  /**
+   * What the query library knows of a built question's data, for its
+   * drills, header sorts, and the filters that left every row out. A
+   * question written in SQL has none: its answer offers nothing that needs
+   * to know which field a column came from.
+   */
+  metadata?: QuestionMetadata | undefined;
+  /**
+   * The table first, until a visualization is chosen: an answer to SQL,
+   * whose columns are what the query wrote.
+   */
+  tableFirst?: boolean | undefined;
   /** The stored visualization. */
   visualization: StoredVisualization;
   /** Stores a visualization; absent when the person may not change it. `merge` joins a run of settings changes into one step. */
@@ -96,11 +113,15 @@ export function ResultArea({
   onDrill,
   onDownload,
   notice,
+  tableFirst = false,
 }: ResultAreaProps) {
-  const registry = useVisualizationRegistry();
-  const [view, setView] = useState<"chart" | "table">("chart");
+  const [chosenView, setView] = useState<"chart" | "table" | null>(null);
+  const view = chosenView ?? (tableFirst && visualization.type === "auto" ? "table" : "chart");
   const [panel, setPanel] = useState<"picker" | "settings" | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
+  // The drawing on screen as a picture, while it can be one.
+  const [picture, setPicture] = useState<VisualizationPicture | null>(null);
+  const toast = useToast();
   const result = snapshot.result;
 
   // Callbacks read the latest values through refs, so the visualization keeps its props and does not draw again.
@@ -131,7 +152,7 @@ export function ResultArea({
   const onClick = useCallback((event: VisualizationClickEvent) => {
     const { metadata: known, onDrill: drill } = latest.current;
     const { query: asked, timeZone: zone } = latestAnswer.current;
-    if (!drill || !asked) return;
+    if (!drill || !known || asked?.type !== "structured") return;
     // A bucket is filtered as the zone the answer was cut in reads it.
     const found = drills(asked, event.values, known.provider, { timeZone: zone });
     const returnTo =
@@ -144,30 +165,40 @@ export function ResultArea({
   const downloadCsv = useCallback(() => latest.current.onDownload?.("csv"), []);
   const onTypeChange = useCallback((type: string) => {
     const { onVisualizationChange: change, visualization: current } = latest.current;
-    change?.({ type, settings: current.settings });
+    change?.(storedVisualization(type, current.settings, current.version));
   }, []);
-  const onSettings = useCallback((settings: StoredSettings) => {
+  // Settings come back at the version they are stored at, which is kept with them.
+  const onSettings = useCallback((settings: StoredSettings, version: number | undefined) => {
     const { onVisualizationChange: change, visualization: current } = latest.current;
-    change?.({ type: current.type, settings }, "settings");
+    change?.(storedVisualization(current.type, settings, version), "settings");
   }, []);
 
   // The table's headers show the order its rows arrived in: the question's, or while the answer
   // is out of date, that of the question it answers. A result cut short is sorted by the question.
+  // SQL says its own order, which the headers cannot change.
   const drawn = current || answered === undefined ? query : answered;
-  const sorted = useMemo(() => resultSort(drawn, metadata.provider), [drawn, metadata]);
+  const sorted = useMemo(
+    () => (drawn.type === "structured" && metadata ? resultSort(drawn, metadata.provider) : []),
+    [drawn, metadata],
+  );
   const truncated = result?.truncated === true;
-  const canSort = onEdit !== undefined;
+  const canSort = onEdit !== undefined && query.type === "structured";
   const headerSort = useMemo<HeaderSort>(() => {
     // An answer that is out of date takes no clicks: a header neither changes the question
-    // as it stands now nor sorts rows that answer another one.
-    if (!current) return { sorted, onSort: () => {} };
-    return truncated && canSort
+    // as it stands now nor sorts rows that answer another one. Rows cut short are sorted by
+    // the question or not at all, never on screen, where the rows left out would be missed.
+    if (!current || (truncated && !canSort)) return { sorted, onSort: () => {} };
+    return truncated
       ? {
           sorted,
-          onSort: (next: ColumnSort[]) =>
-            latest.current.onEdit?.((edited) =>
-              sortByColumns(edited, next, { metadata: latest.current.metadata.provider }),
-            ),
+          onSort: (next: ColumnSort[]) => {
+            const known = latest.current.metadata;
+            if (known) {
+              latest.current.onEdit?.((edited) =>
+                sortByColumns(edited, next, { metadata: known.provider }),
+              );
+            }
+          },
         }
       : { sorted };
   }, [sorted, truncated, canSort, current]);
@@ -175,6 +206,8 @@ export function ResultArea({
   // "No rows match", with the filters that left every row out; nothing more when there are none.
   const emptyDescription = useMemo(
     () =>
+      query.type === "structured" &&
+      metadata &&
       sentence(query, metadata.provider).some((part) => part.kind === "filter") ? (
         <EmptyFilters query={query} metadata={metadata} onEdit={onEdit} />
       ) : undefined,
@@ -224,6 +257,7 @@ export function ResultArea({
         run={run}
         type={visualization.type}
         settings={visualization.settings}
+        version={visualization.version}
         showTable={view === "table"}
         label={label}
         onClick={onDrill && current ? onClick : undefined}
@@ -233,6 +267,7 @@ export function ResultArea({
         onEditSettings={onVisualizationChange ? () => setPanel("settings") : undefined}
         headerSort={headerSort}
         emptyDescription={emptyDescription}
+        onPicture={setPicture}
       />
     );
   }
@@ -254,20 +289,12 @@ export function ResultArea({
         />
         {onVisualizationChange ? (
           <>
-            <Button
-              size="compact"
-              variant={panel === "picker" ? "secondary" : "quiet"}
-              aria-pressed={panel === "picker"}
-              aria-expanded={panel === "picker"}
+            <VisualizationPickerButton
+              value={visualization.type}
+              result={result ?? undefined}
+              pressed={panel === "picker"}
               onClick={() => setPanel(panel === "picker" ? null : "picker")}
-            >
-              {t("Visualization: {name}", {
-                name:
-                  visualization.type === "auto"
-                    ? t("Automatic")
-                    : t(registry.get(visualization.type)?.name ?? visualization.type),
-              })}
-            </Button>
+            />
             <Button
               size="compact"
               variant={panel === "settings" ? "secondary" : "quiet"}
@@ -300,6 +327,14 @@ export function ResultArea({
                 icon: <Download aria-hidden />,
                 onSelect: () => onDownload("jsonl"),
               },
+              // A picture of what is drawn, while it answers the question as it stands.
+              ...pictureEntries(current && !notice ? picture : null, (error) =>
+                toast({
+                  title: t("Novi could not make the picture"),
+                  description: errorMessage(error),
+                  tone: "error",
+                }),
+              ),
             ]}
           />
         ) : null}
@@ -340,6 +375,7 @@ export function ResultArea({
               result={result ?? undefined}
               type={visualization.type}
               settings={visualization.settings}
+              version={visualization.version}
               onChange={onSettings}
             />
           </aside>
@@ -426,9 +462,13 @@ function EmptyFilters({
   );
 }
 
+/** How long a run takes before the line under its answer says how long: a second. */
+const WORTH_SAYING_MS = 1000;
+
 /**
  * What the run of the answer shown came to: its rows (unless cut short,
- * which the drawing says), how long it took, and when it ran; and Refresh
+ * which the drawing says), how long it took when that was a second or
+ * more, and when it ran; and Refresh
  * for an answer from the cache. Shown only under an answer to the question
  * as it stands: one that is out of date says nothing of its own run.
  */
@@ -447,7 +487,14 @@ function ResultFooter({
     <p className="question-result__footer">
       {/* A result cut short says so under its drawing ("Showing the first 2,000 rows"), once. */}
       {result.truncated ? null : <span>{t("{count} rows", { count: result.rowCount })}</span>}
-      <span>{t("Took {duration}", { duration: formatDuration(result.durationMs) })}</span>
+      {/* How long it took is worth saying only when someone waited for it. */}
+      {result.durationMs >= WORTH_SAYING_MS ? (
+        <span>{t("Took {duration}", { duration: formatDuration(result.durationMs) })}</span>
+      ) : null}
+      {/* A source Novi copies: how old its copy is. */}
+      {result.asOf ? (
+        <span>{t("Data as of {when}", { when: formatAsOf(result.asOf) })}</span>
+      ) : null}
       {when ? (
         <span>
           {cached

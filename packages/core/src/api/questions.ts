@@ -4,7 +4,7 @@ import { querySchema } from "../query.ts";
 import { queryColumnSchema } from "../result.ts";
 import { defineRoute } from "../route.ts";
 import { jsonSchema } from "../types.ts";
-import { contentActionsSchema } from "./collections.ts";
+import { collectionAudienceSchema, contentActionsSchema } from "./collections.ts";
 import {
   descriptionSchema,
   entityNameSchema,
@@ -26,11 +26,15 @@ import {
 /**
  * How a question is drawn: a visualization id from `@novi/viz`, or `auto`
  * until someone picks one. Settings are stored sparse: only what someone
- * changed.
+ * changed. `version` is the version of the shape the visualization stores
+ * its settings in, as its implementation declares it; left out for 1, so
+ * settings saved before there were versions read as 1. A visualization
+ * brings older settings up to its own and does not draw newer ones.
  */
 export const visualizationSchema = z.strictObject({
   type: z.string().min(1).max(64),
   settings: z.record(z.string().max(128), jsonSchema),
+  version: z.number().int().min(1).max(1_000_000).optional(),
 });
 export type Visualization = z.infer<typeof visualizationSchema>;
 
@@ -73,6 +77,8 @@ export const questionSchema = z.strictObject({
    * it is in the trash, they do not run.
    */
   dependents: z.number().int().min(0),
+  /** Who can open it: who can open what is in its collection, or its dashboard's. */
+  audience: collectionAudienceSchema,
 });
 export type Question = z.infer<typeof questionSchema>;
 

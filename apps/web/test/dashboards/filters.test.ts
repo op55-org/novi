@@ -153,6 +153,7 @@ const question = (query: Question["query"]): Question => ({
   actions: { rename: true, edit: true, move: true, trash: true, restore: false },
   canEditQuery: true,
   dependents: 0,
+  audience: { kind: "everyone" },
 });
 
 describe("wiring a filter", () => {
@@ -182,6 +183,36 @@ describe("wiring a filter", () => {
     ]);
     expect(targetsFor(question(sql), undefined, "number").map((choice) => choice.label)).toEqual([
       "{{least}}",
+    ]);
+  });
+
+  it("wires a filter on a field to a SQL field filter on that field, as to its column", () => {
+    const created = { schema: null, table: "orders", column: "created_at" };
+    const sql: Question["query"] = {
+      type: "native",
+      version: ordersQuery().version,
+      datasourceId: DATASOURCE,
+      text: "select count(*) from orders where {{when}}",
+      tags: [{ name: "when", kind: "field-filter", type: "date-range", field: created }],
+    };
+    const choices = targetsFor(question(sql), undefined, "date-range");
+    expect(choices).toEqual([
+      { target: { type: "tag", name: "when" }, label: "{{when}}", field: created, rank: 1 },
+    ]);
+    const cards: CardTargets[] = [
+      {
+        cardId: "built",
+        targets: [
+          { target: columnTarget("created_at"), label: "Created at", field: created, rank: 1 },
+        ],
+      },
+      { cardId: "sql", targets: choices },
+    ];
+    const wired = autoWire(cards, "Date range");
+    expect(wired.name).toBe("Created at");
+    expect([...wired.wiring]).toEqual([
+      ["built", columnTarget("created_at")],
+      ["sql", { type: "tag", name: "when" }],
     ]);
   });
 

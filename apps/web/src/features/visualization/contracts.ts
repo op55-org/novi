@@ -52,6 +52,24 @@ export interface VisualizationClickEvent {
   cause: "pointer" | "keyboard";
 }
 
+/** A picture's file: SVG, or PNG drawn from it. */
+export type PictureFormat = "svg" | "png";
+
+/**
+ * The drawing on screen as a picture, which `Visualization` gives the page
+ * (`onPicture`) while it shows a drawing that can be one: a chart, a tile,
+ * or a self-drawn visualization whose renderer writes SVG. A table is not
+ * one; its rows are downloaded instead.
+ */
+export interface VisualizationPicture {
+  /**
+   * Writes the picture at a slide's size, in the mode on screen, with its
+   * title and what the drawing says of itself, and hands it to the browser
+   * to save under the drawing's name. Rejects with what went wrong.
+   */
+  save(format: PictureFormat): Promise<void>;
+}
+
 /** What a drawing became, once it is on screen. */
 export interface VisualizationRendered {
   /** The visualization drawn: the one chosen, or the one "auto" chose. */

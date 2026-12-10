@@ -14,6 +14,7 @@ modes and lists every setting.
 - [New versions](#new-versions)
 - [Backups](#backups)
 - [Locked out](#locked-out)
+- [When Novi does not start](#when-novi-does-not-start)
 - [On AWS](#on-aws)
 
 ## Try it
@@ -59,6 +60,10 @@ from the admin screens.
 
 - Whoever opens the link first becomes the administrator: until setup is
   done, treat the log as a secret.
+- A new installation lets everyone save in the shared collections: Everyone
+  may edit the root collection, so what one person saves there their
+  colleagues can open. Narrow it in Admin, Permissions, Collections. Seeing
+  a question still needs access to its data.
 - The link is not printed when `NOVI_LOG_LEVEL` is `error`.
 
 ## With PostgreSQL
@@ -86,7 +91,9 @@ docker compose -f deploy/compose.yaml logs novi   # the setup link
 - With your own PostgreSQL (15 or later), set `NOVI_DATABASE_URL` and
   `NOVI_SECRET_KEY` on the `novi` container and leave the `db` service out.
   Give Novi a database of its own; it creates its tables at startup.
-- Any number of Novi containers may share one database.
+- Any number of Novi containers may share one database. Give them one
+  shared folder for `NOVI_SYNC_DIR` (a shared volume) if they serve
+  [synced sources](#azure-devops-boards): each copy is a file there.
 
 **What several servers share.** Servers on one database share nothing but
 it, and through it they act as one installation:
@@ -212,7 +219,7 @@ limit has passed, which Novi sets a little above the question's.
 
 | Setting | Default | Means |
 | --- | --- | --- |
-| Database file | | The full path of the file on Novi's server, such as `/data/files/shop.db`. It must be in a folder [the operator allows](#what-data-sources-may-reach). |
+| File on the server that runs Novi | | The full path of the file on Novi's server, such as `/data/files/shop.db`. It must be in a folder [the operator allows](#what-data-sources-may-reach), which the form lists under it; a file on someone's own computer must be copied there, or mounted into Novi's container. |
 | Queries at once (advanced) | 2 | How many queries may read the file at the same time. Each runs in a background thread of its own. |
 
 Novi opens the file read-only, with extensions off.
@@ -224,8 +231,8 @@ read-only, and queries cannot read any other file.
 
 | Setting | Default | Means |
 | --- | --- | --- |
-| Database file | | The full path of a DuckDB file on Novi's server, such as `/data/files/analytics.duckdb`. Leave it empty to query only data files. |
-| Data files | | CSV, Parquet, or JSON files to query as tables, one full path per line. Each becomes a table named after its file: `/data/files/sales.csv` becomes `sales`. |
+| File on the server that runs Novi | | The full path of a DuckDB file on Novi's server, such as `/data/files/analytics.duckdb`. Leave it empty to query only data files. |
+| Data files on the server that runs Novi | | CSV, Parquet, or JSON files to query as tables, one full path per line. Each becomes a table named after its file: `/data/files/sales.csv` becomes `sales`. |
 | Queries at once (advanced) | 2 | How many queries may run at the same time. |
 | Memory limit (MB) (advanced) | 2048 | The most memory the source's queries may use together. A query that needs more fails instead of slowing the server. |
 | Use disk when memory runs out (advanced) | Off | Lets a query that needs more memory than the limit (a top 10 by a column with many values, an exact distinct count over a very large table) finish by writing its work to a folder Novi makes for this source in its data directory. The source's data is then on the server's disk while the query runs. The folder is emptied when the source opens and closes. |
@@ -570,6 +577,123 @@ a cluster shows:
   exact one;
 - external tables of the current database only.
 
+### Azure DevOps Boards
+
+Experimental: built against Microsoft's documentation and a stand-in
+serving its shapes, not yet against a real organization
+([Trying it against an organization](#trying-it-against-an-organization)).
+
+Novi copies work items, their history, and the boards' cumulative flow
+from Azure DevOps Analytics (its OData feed, version 2.0) into a store of
+its own, and asks questions there; nothing a dashboard shows spends the
+organization's allowance of requests. It is a
+[synced source](architecture.md#synced-sources): the copy is as old as
+its last sync, and every answer says so ("Data as of 14:05").
+
+| Setting | Default | Means |
+| --- | --- | --- |
+| Organization | | The name in `dev.azure.com/fabrikam`. |
+| Projects | Every project the account can read | Or chosen projects, by name, one per line. An account that cannot read every project must choose. |
+| Sign in with | Personal access token | Or a Microsoft Entra service principal. |
+| Token | | A personal access token with the **Analytics (Read)** scope (`vso.analytics`), and no other. |
+| Tenant ID, Client ID, Client secret | | A service principal's (below). |
+| Service (advanced) | Azure DevOps Services | Or Azure DevOps Server 2020 or later, with its collection address (`https://devops.example.com/tfs/DefaultCollection`). Server takes a personal access token only. |
+| Days of board history (advanced) | 365 | How far back `board_days` goes. Changing it reads `board_days` again. |
+| Sync (advanced) | Every hour | At most every 15 minutes. |
+
+**The account.** A personal access token acts as the person who made it,
+who needs Basic access or higher and the **View analytics** permission in
+each project read (members of a project's Contributors have it). Tokens
+expire; make one for as long as your organization allows and put a
+reminder where you keep such things. A service principal:
+
+1. Register an application in Microsoft Entra ID and make it a client
+   secret.
+2. In Azure DevOps, Organization settings, Users: add the application
+   with Basic access, and to each project's Readers group (or another
+   with View analytics).
+3. Put the directory (tenant) ID, the application (client) ID, and the
+   secret in the form. Novi asks Entra for a token for Azure DevOps
+   (`499b84ac-1321-427f-aa17-267ca6975798`) itself, and keeps it until
+   shortly before it expires.
+
+Azure DevOps' own OAuth apps are not offered: Microsoft is retiring them.
+
+**Who sees what.** Novi reads everything the token or service principal
+can read, and everyone Novi lets see this data source sees all of it.
+Azure DevOps' area path permissions do not carry over. Decide who sees
+what with Novi's grants and row policies: a row policy on `area_path`,
+for example.
+
+**The tables.**
+
+| Table | Holds | Key |
+| --- | --- | --- |
+| `work_items` | Each work item as it is now: the common fields by the names people know (`title`, `state`, `assigned_to`, `story_points`, `area_path`, `iteration_path`, `parent_id`), and every other field, custom ones included, under its display name (`Risk Level` is `risk_level`) | `id` |
+| `work_item_revisions` | Every revision: who changed what and when, `revised_date` (when the next replaced it), `is_current` | `work_item_id`, `revision` |
+| `work_item_links` | Links between work items as they are now, with their type | `link_key` |
+| `board_days` | How many work items were in each column and lane of each board at the end of each day, by type: a cumulative flow | `day`, `board_id`, `column`, `lane`, `done`, `work_item_type` |
+| `projects`, `teams`, `areas`, `team_areas`, `iterations`, `tags`, `users` | What work items refer to | Their `*_key` |
+
+Each table's keys and the columns that refer to other tables are
+declared, so the query builder offers the joins. A new custom field
+arrives as a column at the next sync; one removed goes.
+
+**Times and days.** Times are instants: Analytics writes them in the
+organization's time zone (Organization settings, Overview), with its
+offset, and Novi keeps the instant they stand for. Days (an iteration's
+`start_date` and `end_date`, `board_days.day`) are days in the
+organization's time zone.
+
+**What a sync reads.** The first reads everything; later ones read what
+Analytics changed since, from five minutes before the last change
+copied, and the IDs of every work item still there: an item deleted, or
+moved to a project not copied, is gone from the copy, with its revisions
+and links. Once a week each table is read in full again. Analytics takes
+in changes within a few minutes, so a copy is that much behind the
+service at least. When Azure DevOps asks Novi to wait, it waits; a long
+wait stops the sync, and the next starts when the wait is over. "Stop
+sync" on the data source's page stops one within a batch; the next goes
+on from there.
+
+**Reaching it.** Novi's server must reach `analytics.dev.azure.com`
+(and `login.microsoftonline.com` for a service principal) over HTTPS;
+add them to `NOVI_ALLOWED_HOSTS` where the operator limits hosts
+([What data sources may reach](#what-data-sources-may-reach)).
+
+**Memory.** A sync holds one page from Analytics at a time, of at most
+1,000 work items or revisions (Novi asks for pages that size), and its
+copy's writer uses at most 64 MB, spilling to the copy's folder beyond
+it. On an organization of 30,000 work items and 300,000 revisions, a
+first sync held about 250 MB more than the server holds otherwise; a
+sync of a day's changes, about 10 MB more. Should Analytics not take the
+preference for pages of 1,000, a sync holds more while it reads one of
+its own pages.
+
+**Its copy on disk.** Copies are kept in `NOVI_SYNC_DIR` (the data
+directory's `synced` folder by default), one folder per data source,
+removed with it. Several servers on one database must share that folder
+(a shared volume); a server that cannot find a copy refuses its
+questions and its syncs, saying so.
+
+#### Trying it against an organization
+
+With a read-only token (Analytics (Read)) of an organization you may
+read:
+
+```sh
+NOVI_TEST_AZURE_DEVOPS_ORG=fabrikam \
+NOVI_TEST_AZURE_DEVOPS_TOKEN=... \
+NOVI_TEST_AZURE_DEVOPS_PROJECTS="Fabrikam Fiber" \
+pnpm --filter @novi/connectors exec vitest run test/azure-devops.live.test.ts
+```
+
+`NOVI_TEST_AZURE_DEVOPS_PROJECTS` (optional, one per line or by commas)
+limits it to chosen projects. It signs in, copies every table into a
+temporary folder, syncs again to read only the changes, checks what it
+copied, and prints how long each took, how many requests it sent, and
+the copy's size. It changes nothing in the organization.
+
 ## Single sign-on
 
 People can sign in through an OpenID Connect provider (Okta, Microsoft
@@ -646,6 +770,65 @@ who could not sign in. Sessions already open go on until they end. If the
 provider breaks while it is required, the recovery command still works:
 see [Locked out](#locked-out).
 
+## Agents
+
+Agents (a chat app, an editor, a script) can use Novi through the Model
+Context Protocol at `<NOVI_SITE_URL>/mcp`, acting for one person with what
+that person may see and do, narrowed to what they allowed the token.
+[Architecture: Agents](architecture.md#agents) says what they can do and
+how it is decided.
+
+### Turning them on
+
+**Admin → Agents**. Off by default.
+
+| Setting | Means |
+| --- | --- |
+| Agents may connect | Off: `/mcp` answers as a path that does not exist, and no one can make tokens. Tokens already made are kept and work again when it is on. |
+| What agents may read | **Names and structure**: names, types, keys, and the shape of questions and dashboards; no rows, sample values, stored SQL, or descriptions. **Rows too**: query results as well, within the rows per answer and the budgets. What an agent reads leaves Novi. |
+| Rows per answer | The most rows one answer holds (100 by default, at most 2,000). |
+| Each token, per day; each person, per day | Tool calls, queries, rows, and data returned. A person's budget counts all their tokens together, on every server. |
+| Tokens last; at most | A new token's lifetime unless its maker chooses (30 days), and the longest they may choose (90). |
+
+The same page lists everyone's tokens, with whose each is and when it was
+last used, and revokes any of them.
+
+### Making a token
+
+**Account → New token**: a name, and what it may do beyond reading:
+
+| Choice | Scope |
+| --- | --- |
+| Run queries and see rows | `data:read` (offered where agents may read rows) |
+| Write SQL | `data:sql`, with the one before; only where the person may write SQL |
+| Save drafts for me to open | `drafts:write` |
+| Publish its drafts | `content:publish`, with the one before: into your own collection, or into the collection the token is limited to |
+
+Under **Advanced options**: one data source, one collection (and what it
+holds), and how long it lasts. The token is shown once, with the server's
+address; copy it then. **Revoke** ends it at the agent's next request.
+
+### Connecting a client
+
+Any client that speaks the protocol over Streamable HTTP and can send a
+header works: the address, and the token as a bearer token.
+
+```sh
+# Claude Code
+claude mcp add --transport http novi https://novi.example.com/mcp \
+  --header "Authorization: Bearer novi_pat_..."
+```
+
+| Need | Detail |
+| --- | --- |
+| Protocol revisions | 2026-07-28, 2025-11-25, 2025-06-18. |
+| Sessions | None: every request stands alone, so no proxy stickiness is needed. |
+| Origin | A request from a web page must come from the site's own origin; other clients send none. |
+| Drafts | An agent with **Save drafts** answers with a link; opening it shows the question or dashboard as unsaved changes, for the person to look over and save. A draft expires after a week. |
+
+Clients that only sign in with OAuth, and cannot send a header, cannot
+connect yet.
+
 ## Behind a proxy
 
 Novi serves plain HTTP on one port. Put a proxy or load balancer that
@@ -673,6 +856,11 @@ A server serves only a database at exactly the version it was built for.
 Moving to a new version is therefore a short pause, not a rolling change:
 once the database moves ahead, servers of the old version report not ready
 until they are replaced.
+
+| From the moment the new version's migration… | A server of the old version… |
+| --- | --- |
+| begins | finishes the changes it had begun; one it begins waits for the migration. |
+| commits | refuses every change it begins, and within 5 seconds answers every request but `/api/v1/health/*` (its API, `/mcp`, and sign-in callbacks) with 503: *This Novi server is older than its database, which Novi X has upgraded, so it does not serve it. Tell whoever runs Novi to replace this server with Novi X or later.* Its background work pauses: a job under way stops within 30 seconds, and a server of the new version takes it up once its lease runs out (2 minutes). |
 
 1. Back up ([Backups](#backups)).
 2. Start the new image in place of the old one. It brings its database up
@@ -731,6 +919,43 @@ docker stop -t 30 novi
 docker run --rm -v novi:/data novi recovery-link you@example.com
 docker start novi
 ```
+
+## When Novi does not start
+
+A server that cannot start logs one line at `error` level saying what it
+was doing and to what, what went wrong, what it left, and what to do, and
+exits with code 1, holding nothing (in embedded mode, the data directory
+is free again). The line never holds a password or the whole
+`NOVI_DATABASE_URL`: it names the database by host, port, and name.
+
+| The log says | Do |
+| --- | --- |
+| Another Novi process is using the data directory … | Embedded mode admits one process. Stop the other one (the line names its lock file, who wrote it, and when it last changed), then start this one again. |
+| … opening its data directory … failed: the user Novi runs as may not write there. | Give that user the directory, or set `NOVI_DATA_DIR` to one it may write. The line says the same of a full disk and a read-only file system. |
+| … connecting to the database at *host:port/name* failed: nothing is listening at that address and port. | Start PostgreSQL, or correct the host and port in `NOVI_DATABASE_URL`. |
+| … failed: the database refused the password. | Correct the user and password in `NOVI_DATABASE_URL`. |
+| … failed: there is no such database. | Create it, or correct its name in `NOVI_DATABASE_URL`. |
+| … failed: the user may not do this. | Give the user ownership of the database, or the rights to create and change tables in it. |
+| Migration *name* failed: … The database was left as it was | Nothing of the upgrade was kept. Fix what the line names and start again, or restore the backup and start the release that made it. |
+| The database was upgraded by Novi *X* … | This server is older than its database. Start Novi *X* or later ([New versions](#new-versions)). |
+| … listening on *host:port* failed: another process is listening on that port. | Stop that process, or set `NOVI_PORT` to a free port. |
+
+The same words name the other causes the line can give: no host by that
+name, a name that could not be looked up, no answer in time, a connection
+the database closed, a user not let in from this host (`pg_hba.conf`), no
+connections left, and a database starting up or shutting down. Readiness
+(`/api/v1/health/ready`) answers with the same words while the database
+does not answer, and says the schema is missing only when it is.
+
+**The data directory's lock.** An embedded server rewrites its lock file
+in the data directory every second. A server starting on a directory that
+has one watches it for 4 seconds: a lock that changes is held, whatever
+process or host it names, and the server is refused; a lock that does not
+change was left by a server that crashed or lost power, and is taken
+over. So a restart after a crash waits about 4 seconds; after a clean stop
+there is no lock, and none. A server stopped longer than that (a paused
+machine) finds its lock taken when it resumes and exits before it writes
+anything more.
 
 ## On AWS
 

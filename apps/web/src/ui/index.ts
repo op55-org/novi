@@ -22,7 +22,7 @@ export {
 } from "./Dialog.tsx";
 export { Entries, type EntriesProps, type Entry } from "./Entries.tsx";
 export { Field, FieldSet, useFieldControl } from "./Field.tsx";
-export { Form } from "./Form.tsx";
+export { AdvancedOptions, Form } from "./Form.tsx";
 export { FloatingContainer, useFloatingContainer } from "./floating.tsx";
 export {
   type FormErrors,

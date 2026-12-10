@@ -4,6 +4,7 @@ import {
   type CardQuestion,
   type CardWiring,
   type ChangedDashboard,
+  type CollectionAudience,
   type Dashboard,
   type DashboardDocument,
   MAX_DASHBOARD_BYTES,
@@ -42,6 +43,7 @@ import {
   checkQuestionSize,
   countDependents,
   kilobytes,
+  type WithinChange,
 } from "./questions.ts";
 import { writeDashboardRevision, writePlacedRevision, writeQuestionRevision } from "./revisions.ts";
 import { NEWER_QUESTION, newerVersion } from "./unreadable.ts";
@@ -207,7 +209,11 @@ function layoutOf(card: CardRow) {
 function describeCard(
   card: CardRow,
   dashboardId: string,
-  shown: CardQuestions & { dependents: Map<string, number> },
+  shown: CardQuestions & {
+    dependents: Map<string, number>;
+    /** Who can open each question shown, by its id. */
+    audiences: Map<string, CollectionAudience>;
+  },
   editing: "as-granted" | "read-only",
 ): Card {
   const layout = layoutOf(card);
@@ -254,10 +260,118 @@ function describeCard(
       canEdit: canEdit && editing === "as-granted",
       revision: row.revision,
       ...(owned ? { dependents: shown.dependents.get(row.id) ?? 0 } : {}),
+      audience: shown.audiences.get(row.id) ?? { kind: "groups", groups: [], more: 0 },
     },
     overrides: card.overrides,
     wiring: card.wiring,
   };
+}
+
+/**
+ * The cards of a dashboard that is not saved yet (an agent's draft), as
+ * the dashboard's page shows them to the subject: a saved question's card
+ * as `describeDashboard` would show it, and a card of one of `owned` (the
+ * draft's own questions) from the draft, with its columns where the
+ * subject may build its query; the page runs it either way, and is told
+ * then what it may not. Each says who can open it, as a saved card does:
+ * the draft's own questions by `place`, where the dashboard is or would go.
+ */
+export async function draftCards(
+  services: Services,
+  checker: AccessChecker,
+  dashboard: { id: string | null; place: string },
+  cards: readonly CardInput[],
+  owned: readonly OwnedQuestion[],
+): Promise<Card[]> {
+  const dashboardId = dashboard.id;
+  const mine = new Map(owned.map((question) => [question.id, question]));
+  const saved = cards.flatMap((card) =>
+    card.kind === "question" && !mine.has(card.questionId) ? [card.questionId] : [],
+  );
+  const shown = await cardQuestions(services, checker, saved);
+  const placeOf = (row: QuestionRow) =>
+    dashboardId !== null && row.dashboardId === dashboardId
+      ? dashboard.place
+      : (row.collectionId ?? null);
+  const places = [
+    dashboard.place,
+    ...[...shown.visible.values()].flatMap((each) => placeOf(each.row) ?? []),
+  ];
+  const byPlace = await checker.collectionAudiences([...new Set(places)]);
+  const nobody: CollectionAudience = { kind: "groups", groups: [], more: 0 };
+  const audienceOf = (place: string | null) =>
+    (place === null ? undefined : byPlace.get(place)) ?? nobody;
+  const columns = new Map<string, QueryColumn[]>();
+  for (const question of owned) {
+    const described = await authorizeQueryChange(services, checker, question.query).catch(
+      (error: unknown) => {
+        if (error instanceof NoviError) return { resultColumns: null };
+        throw error;
+      },
+    );
+    columns.set(question.id, described.resultColumns ?? []);
+  }
+  return cards.map((card): Card => {
+    if (card.kind !== "question") return card;
+    const layout = { id: card.id, tabId: card.tabId, x: card.x, y: card.y, w: card.w, h: card.h };
+    const draft = mine.get(card.questionId);
+    if (draft) {
+      return {
+        ...layout,
+        kind: "question",
+        questionId: card.questionId,
+        question: {
+          available: true,
+          name: draft.name,
+          description: draft.description,
+          queryType: draft.query.type,
+          datasourceId: draft.query.datasourceId,
+          visualization: draft.visualization,
+          resultColumns: columns.get(draft.id) ?? [],
+          ownedByDashboard: true,
+          canEdit: true,
+          // Not saved yet, it runs as its query, which no revision is asked of.
+          revision: draft.revision ?? 1,
+          audience: audienceOf(dashboard.place),
+        },
+        overrides: card.overrides ?? {},
+        wiring: card.wiring ?? [],
+      };
+    }
+    const seen = shown.visible.get(card.questionId);
+    if (!seen) {
+      const why = shown.unavailable.get(card.questionId);
+      return {
+        ...layout,
+        kind: "question",
+        questionId: card.questionId,
+        question: { available: false, ...(why ? { message: why } : {}) },
+        overrides: {},
+        wiring: [],
+      };
+    }
+    const { row, canEdit } = seen;
+    return {
+      ...layout,
+      kind: "question",
+      questionId: row.id,
+      question: {
+        available: true,
+        name: row.name,
+        description: row.description,
+        queryType: row.queryType,
+        datasourceId: row.query.datasourceId,
+        visualization: row.visualization,
+        resultColumns: row.resultColumns,
+        ownedByDashboard: dashboardId !== null && row.dashboardId === dashboardId,
+        canEdit,
+        revision: row.revision,
+        audience: audienceOf(placeOf(row)),
+      },
+      overrides: card.overrides ?? {},
+      wiring: card.wiring ?? [],
+    };
+  });
 }
 
 /** The dashboard document as the subject may see it. */
@@ -289,6 +403,22 @@ export async function describeDashboard(
     services.db,
     owned.map((each) => each.row.id),
   );
+  // Each question shown is opened by who can open what is in its collection; the dashboard's
+  // own, by who can open the dashboard.
+  const placeOf = (question: QuestionRow) =>
+    question.dashboardId === row.id ? row.collectionId : (question.collectionId ?? null);
+  const places = [
+    row.collectionId,
+    ...[...shown.visible.values()].flatMap((each) => placeOf(each.row) ?? []),
+  ];
+  const byPlace = await checker.collectionAudiences([...new Set(places)]);
+  const nobody: CollectionAudience = { kind: "groups", groups: [], more: 0 };
+  const audiences = new Map(
+    [...shown.visible.values()].map((each) => {
+      const place = placeOf(each.row);
+      return [each.row.id, (place === null ? undefined : byPlace.get(place)) ?? nobody] as const;
+    }),
+  );
   return {
     id: row.id,
     name: row.name,
@@ -301,7 +431,7 @@ export async function describeDashboard(
       describeCard(
         card,
         row.id,
-        { ...shown, dependents },
+        { ...shown, dependents, audiences },
         isTrashed(facts.trash) ? "read-only" : "as-granted",
       ),
     ),
@@ -313,6 +443,7 @@ export async function describeDashboard(
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     actions: actionsOf(facts),
+    audience: byPlace.get(row.collectionId) ?? nobody,
   };
 }
 
@@ -326,10 +457,14 @@ export async function getDashboard(
   checker: AccessChecker,
   subject: UserSubject,
   id: string,
+  /** `remember: false` reads it without adding it to the person's recent items (an agent's read). */
+  options: { remember?: boolean } = {},
 ): Promise<Dashboard> {
   const row = await loadDashboard(services.db, checker, id);
   await requireLevel(checker, row, "view");
-  await recordView(services, services.db, subject.userId, "dashboard", id);
+  if (options.remember !== false) {
+    await recordView(services, services.db, subject.userId, "dashboard", id);
+  }
   try {
     return await describeDashboard(services, checker, row);
   } catch (error) {
@@ -344,6 +479,7 @@ export async function createDashboard(
   checker: AccessChecker,
   actor: Actor & { subject: UserSubject },
   input: { name: string; description?: string | null; collectionId: string },
+  options: { within?: WithinChange } = {},
 ): Promise<Dashboard> {
   await requireWritableCollection(checker, input.collectionId);
   const now = services.clock.now();
@@ -374,6 +510,7 @@ export async function createDashboard(
       entityId: id,
       details: { collectionId: input.collectionId },
     });
+    await options.within?.(tx, { id, revision: 1 });
     return inserted!;
   });
   return describeDashboard(services, accessFor(services, actor.subject), row);
@@ -441,7 +578,7 @@ function checkWires(
 async function checkWiring(
   services: Services,
   checker: AccessChecker,
-  current: DashboardRow,
+  current: DashboardRow | null,
   document: DashboardDocument,
   rows: readonly (typeof dashboardCards.$inferInsert)[],
   visible: ReadonlyMap<string, { row: QuestionRow }>,
@@ -449,7 +586,7 @@ async function checkWiring(
 ): Promise<void> {
   const parameters = new Map(document.parameters.map((parameter) => [parameter.id, parameter]));
   const storedTypes = new Map(
-    current.parameters.map((parameter) => [parameter.id, parameter.type]),
+    (current?.parameters ?? []).map((parameter) => [parameter.id, parameter.type]),
   );
   for (const card of rows) {
     if (card.kind !== "question" || card.questionId === null || card.questionId === undefined)
@@ -590,42 +727,34 @@ function asSaved(dashboardId: string, change: OwnedChange, now: Date): QuestionR
   } as QuestionRow;
 }
 
+/** What a save writes, decided before its transaction. */
+interface PreparedSave {
+  rows: (typeof dashboardCards.$inferInsert)[];
+  owned: OwnedChange[];
+  storedCards: CardRow[];
+  now: Date;
+}
+
 /**
- * Saves the whole document. A question card whose stored question the
- * saver may not see keeps its question, overrides, and wiring; only its
- * place changes, or it is removed. A new or changed question card must
- * show a live question the saver may see, from a collection or belonging
- * to this dashboard.
- *
- * The questions that belong to the dashboard are part of its document:
- * the save makes, changes, and trashes them in its own transaction, so a
- * draft discarded is discarded whole. A question it makes or whose query
- * it changes is authorized as a query the saver composed; one listed with
- * a stale revision is refused with `conflict`. Only a question that
- * belonged to the dashboard at the revision read, and that the save takes
- * off every card, goes to the trash.
- *
- * Wiring is part of a query: each wire that is new or changed (another
- * question, filter, target, or filter type than stored) must fit the card's
- * question as it is now and is authorized as a query the saver composed
- * (`authorizeWire`). Wires kept as they were are not judged again; one
- * that no longer fits fails its card when its filter has a value.
+ * Decides everything a save of `document` decides before its transaction:
+ * the document holds together, the questions it makes or changes are
+ * authorized as queries the saver composed, its cards show questions the
+ * saver may see, and its new or changed wires are theirs to make.
+ * `current` is null for a dashboard not made yet, which has nothing stored.
  */
-export async function saveDashboard(
+async function prepareSave(
   services: Services,
   checker: AccessChecker,
-  actor: Actor & { subject: UserSubject },
   id: string,
+  current: DashboardRow | null,
   document: DashboardDocument,
-): Promise<Dashboard> {
-  const current = await loadDashboard(services.db, checker, id);
-  await requireCurrent(checker, current, document.revision, "edit");
+): Promise<PreparedSave> {
   checkDocument(document);
 
-  const storedCards = await services.db
-    .select()
-    .from(dashboardCards)
-    .where(eq(dashboardCards.dashboardId, id));
+  const storedCards =
+    current === null
+      ? []
+      : await services.db.select().from(dashboardCards).where(eq(dashboardCards.dashboardId, id));
   const storedById = new Map(storedCards.map((card) => [card.id, card]));
   const owned = await ownedChanges(services, checker, id, document);
   const now = services.clock.now();
@@ -695,6 +824,75 @@ export async function saveDashboard(
     rows.map((card) => card.wiring ?? []),
   );
   await checkWiring(services, checker, current, document, rows, visible, storedById);
+  return { rows, owned, storedCards, now };
+}
+
+/**
+ * Decides whether `document` could be saved, as saving it would, and saves
+ * nothing: over the dashboard `target.id` (which the subject must be able
+ * to change, at whatever revision), or as a new one in
+ * `target.collectionId`. An agent's dashboard draft is checked so.
+ */
+export async function checkDashboardSave(
+  services: Services,
+  checker: AccessChecker,
+  target: { id: string } | { collectionId: string },
+  document: Omit<DashboardDocument, "revision">,
+): Promise<void> {
+  if ("id" in target) {
+    const current = await loadDashboard(services.db, checker, target.id);
+    requireAction(await dashboardFacts(checker, current), "edit");
+    await prepareSave(services, checker, target.id, current, {
+      ...document,
+      revision: current.revision,
+    });
+    return;
+  }
+  await requireWritableCollection(checker, target.collectionId);
+  await prepareSave(services, checker, newId(services.clock.now().getTime()), null, {
+    ...document,
+    revision: 1,
+  });
+}
+
+/**
+ * Saves the whole document. A question card whose stored question the
+ * saver may not see keeps its question, overrides, and wiring; only its
+ * place changes, or it is removed. A new or changed question card must
+ * show a live question the saver may see, from a collection or belonging
+ * to this dashboard.
+ *
+ * The questions that belong to the dashboard are part of its document:
+ * the save makes, changes, and trashes them in its own transaction, so a
+ * draft discarded is discarded whole. A question it makes or whose query
+ * it changes is authorized as a query the saver composed; one listed with
+ * a stale revision is refused with `conflict`. Only a question that
+ * belonged to the dashboard at the revision read, and that the save takes
+ * off every card, goes to the trash.
+ *
+ * Wiring is part of a query: each wire that is new or changed (another
+ * question, filter, target, or filter type than stored) must fit the card's
+ * question as it is now and is authorized as a query the saver composed
+ * (`authorizeWire`). Wires kept as they were are not judged again; one
+ * that no longer fits fails its card when its filter has a value.
+ */
+export async function saveDashboard(
+  services: Services,
+  checker: AccessChecker,
+  actor: Actor & { subject: UserSubject },
+  id: string,
+  document: DashboardDocument,
+  options: { within?: WithinChange } = {},
+): Promise<Dashboard> {
+  const current = await loadDashboard(services.db, checker, id);
+  await requireCurrent(checker, current, document.revision, "edit");
+  const { rows, owned, storedCards, now } = await prepareSave(
+    services,
+    checker,
+    id,
+    current,
+    document,
+  );
 
   const row = await transaction(services.db, async (tx) => {
     // Decided again on the dashboard's place as this transaction sees it.
@@ -823,6 +1021,7 @@ export async function saveDashboard(
         questions: owned.map((change) => change.input.id),
       },
     });
+    await options.within?.(tx, { id, revision: updated.revision });
     return updated;
   });
   return describeDashboard(services, accessFor(services, actor.subject), row);

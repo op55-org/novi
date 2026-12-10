@@ -1,9 +1,11 @@
 import {
   type ChangedQuestion,
   isNoviError,
+  type QueryColumn,
   type Question,
   questionRoutes,
   runRoutes,
+  type SqlStatement,
   type StructuredQuery,
 } from "@novi/core";
 import { describe as describeQuery } from "@novi/query";
@@ -30,11 +32,26 @@ import { invalidateContent, withWhoCanChange } from "../collections/dialogs.tsx"
 import type { QuestionDraft } from "./draft.ts";
 import type { QuestionMetadata } from "./metadata.ts";
 
+/**
+ * The columns a save stores with a built question, as `describe()` gives
+ * them. A question written in SQL sends none: its columns are known only
+ * from running it, and the server stores them then.
+ */
+export function savedColumns(
+  draft: QuestionDraft,
+  metadata: QuestionMetadata | undefined,
+): { resultColumns?: QueryColumn[] } {
+  return draft.query.type === "structured" && metadata
+    ? { resultColumns: describeQuery(draft.query, metadata.provider) }
+    : {};
+}
+
 export interface SaveDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   draft: QuestionDraft;
-  metadata: QuestionMetadata;
+  /** What the query library knows of a built question's data; none for SQL. */
+  metadata: QuestionMetadata | undefined;
   /** The name it is offered under: the sentence. */
   suggestedName: string;
   /** Where it goes unless the person picks another collection. */
@@ -102,7 +119,7 @@ export function SaveDialog({
       collectionId: collection,
       query: sent.query,
       visualization: sent.visualization,
-      resultColumns: describeQuery(sent.query, metadata.provider),
+      ...savedColumns(sent, metadata),
     };
     // Held until the page has taken the answer: the reads that follow it are part of
     // the save, so the dialog cannot be closed between the answer and the page acting on it.
@@ -256,12 +273,16 @@ export function useSaveChanges(
 ) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (input: { draft: QuestionDraft; metadata: QuestionMetadata; revision: number }) => {
+    mutationFn: (input: {
+      draft: QuestionDraft;
+      metadata: QuestionMetadata | undefined;
+      revision: number;
+    }) => {
       if (!question) throw new Error("There is no saved question to change.");
       const body = {
         query: input.draft.query,
         visualization: input.draft.visualization,
-        resultColumns: describeQuery(input.draft.query, input.metadata.provider),
+        ...savedColumns(input.draft, input.metadata),
       };
       return send(
         input.revision,
@@ -290,15 +311,22 @@ export function saveFailure(error: unknown): string {
   return error instanceof Error ? error.message : t("Something went wrong. Try again.");
 }
 
-/** "View the SQL": the statement the question compiles to, read-only, from the server. */
+/**
+ * "View the SQL": the statement the question compiles to, read-only, from
+ * the server. "Edit as SQL" opens a new SQL query of it, which no longer
+ * follows the built question; the dialog says so beside the button.
+ */
 export function SqlDialog({
   open,
   onOpenChange,
   query,
+  onEditAsSql,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   query: StructuredQuery;
+  /** Opens a new SQL query of the statement; absent where it cannot be written there. */
+  onEditAsSql?: ((statement: SqlStatement) => void) | undefined;
 }) {
   const statement = useQuery({
     queryKey: ["question-sql", query],
@@ -335,6 +363,43 @@ export function SqlDialog({
           ) : null}
         </div>
       )}
+      <DialogFooter>
+        {onEditAsSql && statement.data ? (
+          <p className="question-sql__copy">
+            {t("A copy in SQL no longer follows this question.")}
+          </p>
+        ) : null}
+        <Button onClick={() => onOpenChange(false)}>{t("Close")}</Button>
+        {onEditAsSql && statement.data ? (
+          <Button
+            variant="primary"
+            onClick={() => {
+              if (statement.data) onEditAsSql(statement.data);
+            }}
+          >
+            {t("Edit as SQL")}
+          </Button>
+        ) : null}
+      </DialogFooter>
+    </Dialog>
+  );
+}
+
+/** A SQL question's text, read-only, for someone who sees its answer and may not change its SQL. */
+export function SqlTextDialog({
+  open,
+  onOpenChange,
+  text,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  text: string;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange} size="large" title={t("SQL")}>
+      <div className="question-sql">
+        <pre className="question-sql__text">{text}</pre>
+      </div>
       <DialogFooter>
         <Button onClick={() => onOpenChange(false)}>{t("Close")}</Button>
       </DialogFooter>

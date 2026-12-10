@@ -4,9 +4,11 @@ import {
   collectionRoutes,
   type DownloadFormat,
   isNoviError,
+  type NativeQuery,
   NoviError,
   newId,
   type OwnedQuestion,
+  type ParameterValues,
   type Question,
   questionRoutes,
   routeUrl,
@@ -15,17 +17,29 @@ import {
   type StructuredQuery,
 } from "@novi/core";
 import {
-  describe as describeQuery,
   type EditResult,
   hasErrors,
   requiredMetadata,
   resolve,
   sameExpr,
   sentence,
+  templateFromStatement,
+  templateTags,
 } from "@novi/query";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate, useSearch } from "@tanstack/react-router";
-import { ArrowLeft, Code, Ellipsis, FolderInput, Redo2, Trash2, Undo2, X } from "lucide-react";
+import {
+  ArrowLeft,
+  Code,
+  Ellipsis,
+  FolderInput,
+  LayoutDashboard,
+  Redo2,
+  Share2,
+  Trash2,
+  Undo2,
+  X,
+} from "lucide-react";
 import {
   type ReactNode,
   useCallback,
@@ -45,6 +59,7 @@ import { locale, t } from "../../i18n/index.ts";
 import {
   Button,
   ConfirmDialog,
+  EmptyState,
   ErrorState,
   errorMessage,
   IconButton,
@@ -59,6 +74,8 @@ import {
 } from "../../ui/index.ts";
 import { invalidateContent, MoveDialog } from "../collections/dialogs.tsx";
 import { CollectionCrumbLink, collectionName, collectionParam } from "../collections/items.tsx";
+import { ShareDialog } from "../collections/ShareDialog.tsx";
+import { AddToDashboardDialog } from "../dashboards/AddToDashboard.tsx";
 import { keepStashedEditForSignIn, returnQuestion, stashedEditKey } from "../dashboards/stash.ts";
 import { useReportZone } from "../filters/index.ts";
 import { downloadRun } from "../runs/index.ts";
@@ -69,14 +86,22 @@ import {
   DashboardQuestionDialog,
   SaveDialog,
   SqlDialog,
+  SqlTextDialog,
+  savedColumns,
   saveFailure,
   useSaveChanges,
 } from "./dialogs.tsx";
 import {
   draftAddress,
   draftOf,
+  keepAsking,
+  keepRename,
   keepSavedVersion,
+  keptAsking,
+  keptAskingKey,
   keptKeyOf,
+  keptRename,
+  keptRenameKey,
   keptSavedVersion,
   type QuestionDraft,
   readDraftAddress,
@@ -94,6 +119,10 @@ import { sentenceText } from "./naming.ts";
 import { ResultArea } from "./result/ResultArea.tsx";
 import { type RunRequest, useQuestionRun } from "./runs.ts";
 import { QuestionSentence } from "./sentence/QuestionSentence.tsx";
+import { SqlWorkspace } from "./sql/SqlWorkspace.tsx";
+import { useSqlSources } from "./sql/source.ts";
+import { inLanguage, languageOf, sqlOf } from "./sql/syntax.ts";
+import { valuesFor } from "./sql/tags.ts";
 import { type Renamed, TitleField } from "./TitleField.tsx";
 
 export interface QuestionEditorProps {
@@ -192,7 +221,22 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     question !== null && changed && savedVersionNow
       ? savedVersionKey(question.id, savedVersionNow.revision)
       : null;
-  useShownKept([baseKey]);
+  // A rename submitted and not saved, and a save waiting for the person's choice, are kept in the
+  // tab with the revision each was made on, so a reload brings them back as they were.
+  useShownKept([
+    baseKey,
+    question ? keptRenameKey(question.id) : null,
+    question ? keptAskingKey(question.id) : null,
+  ]);
+  const [resumedRename] = useState(() => {
+    if (!question) return null;
+    const kept = keptRename(keep, question.id);
+    // Saved by the time the page was loaded again, or not this question's history: nothing to send.
+    return kept && kept.from <= question.revision && kept.name !== question.name ? kept : null;
+  });
+  useEffect(() => {
+    if (question && !resumedRename) keep.remove(keptRenameKey(question.id));
+  }, []);
   useEffect(() => {
     if (question && savedVersionNow && baseKey && keep.where(baseKey) === undefined) {
       keepSavedVersion(keep, question.id, savedVersionNow);
@@ -214,12 +258,23 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     void preloadDrawing();
   }, []);
 
-  const { metadata, error: metadataError, retry: retryMetadata } = useQuestionMetadata(query);
-  const canQuery = metadata?.canQuery(query) ?? false;
+  // A built question reads what the query library needs of its data; a question written in SQL,
+  // its data source alone, whose tables the editor reads a part at a time as they are asked for.
+  const structured = query.type === "structured" ? query : null;
+  const native = query.type === "native" ? query : null;
+  const { metadata, error: metadataError, retry: retryMetadata } = useQuestionMetadata(structured);
+  const sql = useSqlSources(native?.datasourceId ?? null);
+  const ready = native ? sql.loaded : metadata !== undefined;
+  // The language a question written by hand is in, as its source declares it.
+  const language = native && sql.source ? languageOf(sql.source, native) : undefined;
+  // Writing one needs the native grant on its source, and a language whose rules the app reads.
+  const canQuery = native
+    ? sql.source?.access.canWriteNative === true && language !== undefined
+    : structured !== null && (metadata?.canQuery(structured) ?? false);
   // Someone who may build on this data source keeps the sentence's controls even on a draft
   // they may not run (a question opened with less access, or access that changed): they repair
   // it by removing parts, choosing other data, or Undo. What is offered is what they may run.
-  const mayBuild = metadata?.datasource?.access.canQuery ?? canQuery;
+  const mayBuild = native ? canQuery : (metadata?.datasource?.access.canQuery ?? canQuery);
   const canChangeChart = canQuery || question?.actions.edit === true;
 
   // -- The address follows the draft, and the draft follows the address (back, forward) --
@@ -279,11 +334,17 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     enableBeforeUnload: changed,
     withResolver: true,
   });
-  // The draft is in the tab's store already. When the session ends unasked, so is the dashboard's
-  // draft it is built for, for as long as the person takes to sign in again.
+  // The draft, and a rename sent and not saved, are in the tab's store already. When the session
+  // ends unasked, so is the dashboard's draft it is built for, for as long as the person takes to
+  // sign in again.
   useKeepOnEnd(() => {
     const forIt = forDashboard ? keepStashedEditForSignIn(keep, forDashboard) : false;
-    return forIt || changed || (question === null && keptKeyOf(keep, search.q) !== null);
+    return (
+      forIt ||
+      changed ||
+      (question === null && keptKeyOf(keep, search.q) !== null) ||
+      (question !== null && keptRename(keep, question.id) !== undefined)
+    );
   });
 
   // -- Editing --
@@ -298,6 +359,10 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     },
     [],
   );
+  const onSql = useCallback((next: NativeQuery, merge?: string) => {
+    replaceNext.current = merge !== undefined;
+    dispatch({ type: "sql", query: next, merge });
+  }, []);
   const undo = useCallback(() => dispatch({ type: "undo" }), []);
   const redo = useCallback(() => dispatch({ type: "redo" }), []);
   // While a dialog is open (one whose save is on its way included), the page beneath takes no edits.
@@ -331,12 +396,15 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   // -- Running --
   const problems = useMemo(
     () =>
-      metadata
-        ? resolve(query, metadata.provider, { supports: metadata.supports }).diagnostics
-        : [],
-    [query, metadata],
+      structured && metadata
+        ? resolve(structured, metadata.provider, { supports: metadata.supports }).diagnostics
+        : native && language
+          ? templateTags(native.text, language.syntax).diagnostics
+          : [],
+    [structured, native, metadata, language],
   );
-  const broken = hasErrors(problems);
+  // SQL without text has nothing to save; a template the server would not read is marked in it.
+  const broken = hasErrors(problems) || (native !== null && native.text.trim() === "");
   const problemId = useId();
   // The saved question runs by its route only as the page last read it: the route runs what the
   // server has now, which a draft of an older revision does not ask.
@@ -345,6 +413,8 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     saved !== undefined &&
     present.revision === question.revision &&
     sameExpr(query, saved.query);
+  // The values of a SQL question's tags: absent takes a tag's default, `null` clears it.
+  const [values, setValues] = useState<ParameterValues>({});
   const request = useMemo<RunRequest | null>(() => {
     if (question !== null && saved !== undefined && asSaved) {
       return {
@@ -352,11 +422,13 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
         questionId: question.id,
         revision: question.revision,
         query: saved.query,
+        ...(saved.query.type === "native" ? { parameters: valuesFor(saved.query, values) } : {}),
       };
     }
-    if (!metadata || broken || !canQuery) return null;
+    // SQL runs when the person asks, from its editor.
+    if (!metadata || broken || !canQuery || native) return null;
     return { kind: "query", query };
-  }, [question, saved, asSaved, metadata, broken, canQuery, query]);
+  }, [question, saved, asSaved, metadata, broken, canQuery, native, query, values]);
   // An answer for another revision than the page shows: the question is read again.
   const { runner, snapshot } = useQuestionRun(request, () => {
     if (question) {
@@ -373,25 +445,34 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
 
   // -- Names and saving --
   const parts = useMemo(
-    () => (metadata ? sentence(query, metadata.provider, { supports: metadata.supports }) : []),
-    [query, metadata],
+    () =>
+      structured && metadata
+        ? sentence(structured, metadata.provider, { supports: metadata.supports })
+        : [],
+    [structured, metadata],
   );
-  const suggestedName = sentenceText(parts);
-  const name = question?.name ?? (suggestedName || t("New question"));
-  // Every row of what the page runs: the saved question by its route, a draft as a query.
-  const onDownload = useCallback(
-    (format: DownloadFormat) => {
-      if (!request) return;
+  const suggestedName = present.proposed?.name ?? sentenceText(parts);
+  const newName = native
+    ? language
+      ? t("New {language} query", { language: language.displayName })
+      : t("New query")
+    : t("New question");
+  const name = question?.name ?? (suggestedName || newName);
+  // Every row of what a request runs: the saved question by its route, a draft as a query, with
+  // the values of a SQL question's tags.
+  const downloadRequest = useCallback(
+    (ran: RunRequest, format: DownloadFormat) => {
+      const values = ran.parameters === undefined ? {} : { parameters: ran.parameters };
       const download =
-        request.kind === "question"
+        ran.kind === "question"
           ? downloadRun(
-              routeUrl(runRoutes.downloadQuestion.path, { id: request.questionId }),
-              { format },
+              routeUrl(runRoutes.downloadQuestion.path, { id: ran.questionId }),
+              { format, ...values },
               name,
             )
           : downloadRun(
               routeUrl(runRoutes.downloadAdHoc.path),
-              { format, query: request.query },
+              { format, query: ran.query, ...values },
               name,
             );
       download.catch((error: unknown) =>
@@ -402,10 +483,24 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
         }),
       );
     },
-    [request, name, toast],
+    [name, toast],
+  );
+  const onDownload = useCallback(
+    (format: DownloadFormat) => {
+      if (request) downloadRequest(request, format);
+    },
+    [request, downloadRequest],
   );
   const [dialog, setDialog] = useState<
-    "save" | "save-as" | "dashboard" | "sql" | "move" | "trash" | null
+    | "save"
+    | "save-as"
+    | "dashboard"
+    | "sql"
+    | "move"
+    | "trash"
+    | "share"
+    | "add-to-dashboard"
+    | null
   >(null);
   covered.current = dialog !== null || blocker.status === "blocked";
   const leaving = useLeaveSignal();
@@ -414,10 +509,19 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   // from the revision it was sent at moves onto the revision it made, and what changed since it
   // was sent stays a change.
   const inTurn = useInTurn();
+  // The revision each refused save was sent at, which an earlier save of the page's in the same
+  // turn may have moved on from the one it was asked from: a choice carries the draft from there.
+  const refusedAt = useRef(new WeakMap<object, number>());
   const sendChange = useCallback(
     (from: number, change: (revision: number) => Promise<ChangedQuestion>, sent?: QuestionDraft) =>
       inTurn.run(from, async (revision) => {
-        const answer = await change(revision);
+        let answer: ChangedQuestion;
+        try {
+          answer = await change(revision);
+        } catch (error) {
+          if (typeof error === "object" && error !== null) refusedAt.current.set(error, revision);
+          throw error;
+        }
         const next = takeChangedQuestion(queryClient, answer);
         const version = next ? savedVersion(next) : null;
         if (next && version) {
@@ -439,8 +543,13 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   // -- Someone else saved first: the person chooses, and the page acts --
   // One choice at a time, in the order the refusals came: a save that waited behind a refused one
   // in turn may be refused too, and each keeps its own question until the person answers it.
-  const [conflicts, setConflicts] = useState<readonly PageConflict[]>([]);
-  const conflict = conflicts[0] ?? null;
+  // A refusal takes its place in line when it comes, while their version is read (`reading`), so
+  // the choices are asked in the order the refusals came, whichever read answers first.
+  const [conflicts, setConflicts] = useState<
+    readonly (PageConflict | { id: number; reading: true })[]
+  >([]);
+  const first = conflicts[0];
+  const conflict = first && !("reading" in first) ? first : null;
   const asking = useRef(0);
   /**
    * Reads the question as someone else saved it and asks the person, over
@@ -454,25 +563,30 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     choice: Omit<PageConflict, "id" | "theirs" | "changed" | "mine">,
   ): Promise<SavedVersion | null> => {
     if (!question) return null;
+    asking.current += 1;
+    const id = asking.current;
+    setConflicts((waiting) => [...waiting, { id, reading: true }]);
     const read = apiQuery(questionRoutes.get, { params: { id: question.id } });
     const theirs = await queryClient
       .invalidateQueries({ queryKey: read.queryKey })
       .then(() => queryClient.fetchQuery(read))
       .catch(() => null);
     const version = theirs ? savedVersion(theirs) : null;
-    if (!version) return null;
+    if (!version) {
+      setConflicts((waiting) => waiting.filter((each) => each.id !== id));
+      return null;
+    }
     known.current.set(version.revision, version);
-    asking.current += 1;
     const next: PageConflict = {
       ...choice,
-      id: asking.current,
+      id,
       theirs: version,
       changed: from
         ? changedParts(from, version).map((part) => partLabel(part, version))
         : undefined,
       mine: mine.map(partWords),
     };
-    setConflicts((waiting) => [...waiting, next]);
+    setConflicts((waiting) => waiting.map((each) => (each.id === id ? next : each)));
     return version;
   };
   /** The choice as the conflict dialog and the dialogs that take it in their place ask it. */
@@ -491,9 +605,16 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
       await asked.takeTheirs(asked.theirs);
     },
   });
-  /** A save of the draft someone else got ahead of: keep mine on top of theirs, or take theirs. */
-  const askAboutSave = async (sent: QuestionDraft) => {
-    const from = sent.revision === undefined ? undefined : versionAt(sent.revision);
+  /**
+   * A save of the draft someone else got ahead of: keep mine on top of theirs, or take theirs.
+   * `refusal` is the server's answer, which says the revision the save was sent at.
+   */
+  const askAboutSave = async (sent: QuestionDraft, refusal?: unknown) => {
+    const sentAt =
+      (typeof refusal === "object" && refusal !== null
+        ? refusedAt.current.get(refusal)
+        : undefined) ?? sent.revision;
+    const from = sentAt === undefined ? undefined : versionAt(sentAt);
     const base = from ? versionDraft(from) : undefined;
     // Without the version it was sent on, all of the draft counts as the person's.
     const mine: QuestionPart[] = base
@@ -507,7 +628,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
         replaceNext.current = false;
         dispatch({
           type: "carried",
-          from: sent.revision ?? theirs.revision,
+          from: sentAt ?? theirs.revision,
           sent: sentFrom,
           saved: onto,
         });
@@ -530,7 +651,15 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
         replaceNext.current = false;
         dispatch({ type: "replace", draft: versionDraft(theirs) });
       },
+      putAside: () => {
+        if (question) keep.remove(keptAskingKey(question.id));
+      },
     });
+    // Waiting for the person's choice: a reload asks it again.
+    if (asked && question && sentAt !== undefined) {
+      keepAsking(keep, question.id, sentAt);
+      if (from) keepSavedVersion(keep, question.id, from);
+    }
     if (!asked) {
       toast({
         title: t("Novi could not save your changes"),
@@ -542,6 +671,16 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   const saveChanges = useSaveChanges(question, sendChange, () =>
     toast({ title: t("Saved"), tone: "success" }),
   );
+  // A save that waited for the person's choice when the page was loaded again is asked again,
+  // while the draft is still the one on the revision it was sent from and someone else's is newer.
+  useEffect(() => {
+    if (!question) return;
+    const waiting = keptAsking(keep, question.id);
+    if (waiting === undefined) return;
+    if (present.revision === waiting && question.revision > waiting && dirty) {
+      void askAboutSave(present);
+    } else keep.remove(keptAskingKey(question.id));
+  }, []);
   const renameFrom = (from: number, name: string) => {
     if (!question) return Promise.reject(new Error("There is no saved question."));
     const id = question.id;
@@ -555,11 +694,19 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
    * theirs; taking theirs drops it; putting the choice aside leaves the
    * refusal on the field, with Retry.
    */
-  const rename = (name: string): Promise<Renamed> => {
+  const rename = (name: string, base: number): Promise<Renamed> => {
     if (!question) return Promise.reject(new Error("There is no saved question."));
-    const from = versionAt(question.revision);
-    return renameFrom(question.revision, name).then(
-      (): Renamed => "renamed",
+    const id = question.id;
+    const from = versionAt(base);
+    // Kept until it is saved or given up, with the version it was typed on.
+    keepRename(keep, id, { name, from: base });
+    if (from) keepSavedVersion(keep, id, from);
+    const forget = () => keep.remove(keptRenameKey(id));
+    return renameFrom(base, name).then(
+      (): Renamed => {
+        forget();
+        return "renamed";
+      },
       (error: unknown) => {
         if (!(isNoviError(error) && error.code === "conflict")) throw error;
         const refused = new NoviError(
@@ -570,10 +717,15 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
           void askAboutTheirs(from, ["name"], {
             at: "page",
             keepMine: async (theirs) => {
+              keepRename(keep, id, { name, from: theirs.revision });
               await renameFrom(theirs.revision, name);
+              forget();
               resolve("renamed");
             },
-            takeTheirs: (theirs) => resolve({ theirs: theirs.name }),
+            takeTheirs: (theirs) => {
+              forget();
+              resolve({ theirs: theirs.name });
+            },
             putAside: () => reject(refused),
           }).then((asked) => {
             if (!asked) reject(refused);
@@ -654,11 +806,28 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   const queryChanged = question !== null && !asSaved;
   const mayEditSaved = question?.actions.edit === true && (!queryChanged || question.canEditQuery);
   const canWriteNative = metadata?.datasource?.access.canWriteNative === true;
+  // The source's SQL, which a built question's copy is written in.
+  const sqlLanguage = metadata?.datasource ? sqlOf(metadata.datasource) : undefined;
 
+  // A saved question in a collection can be shared and put on a dashboard; one of a dashboard's
+  // own is shared with its dashboard.
+  const placed = question !== null && question.collectionId !== null && !forDashboard;
   const moreEntries: MenuEntry[] = [];
-  if (canWriteNative && metadata && !broken) {
+  if (placed && !question.archived) {
     moreEntries.push({
-      label: t("View the SQL"),
+      label: t("Add to dashboard"),
+      icon: <LayoutDashboard aria-hidden />,
+      onSelect: () => setDialog("add-to-dashboard"),
+    });
+  }
+  // A built question's SQL, for someone who may write SQL on its source; a SQL question's text,
+  // as the server gives it, for someone who sees its answer and may not change its SQL.
+  if ((structured && canWriteNative && metadata && !broken) || (native && !canQuery && ready)) {
+    moreEntries.push({
+      label:
+        native && language
+          ? t("View the {language}", { language: language.displayName })
+          : t("View the SQL"),
       icon: <Code aria-hidden />,
       onSelect: () => setDialog("sql"),
     });
@@ -715,6 +884,11 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
           />
         </>
       ) : null}
+      {placed && !question.archived ? (
+        <Button variant="quiet" icon={<Share2 aria-hidden />} onClick={() => setDialog("share")}>
+          {t("Share")}
+        </Button>
+      ) : null}
       {moreEntries.length > 0 ? (
         <Menu
           align="end"
@@ -723,9 +897,10 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
         />
       ) : null}
       {question === null ? (
-        canQuery && metadata ? (
+        canQuery && ready ? (
           <Button
-            variant="primary"
+            // On a SQL query, Run is the filled button: saving comes after.
+            variant={native ? "secondary" : "primary"}
             disabled={broken}
             onClick={() => setDialog(forDashboard ? "dashboard" : "save")}
           >
@@ -734,18 +909,18 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
         ) : null
       ) : changed ? (
         <>
-          {canQuery && metadata ? (
+          {canQuery && ready ? (
             <Button
-              variant={mayEditSaved ? "secondary" : "primary"}
+              variant={mayEditSaved || native ? "secondary" : "primary"}
               disabled={broken}
               onClick={() => setDialog("save-as")}
             >
               {t("Save as new")}
             </Button>
           ) : null}
-          {mayEditSaved && metadata ? (
+          {mayEditSaved && ready ? (
             <Button
-              variant="primary"
+              variant={native ? "secondary" : "primary"}
               disabled={broken}
               loading={saveChanges.isPending}
               onClick={() =>
@@ -754,7 +929,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
                   {
                     onError: (error, sent) => {
                       if (isNoviError(error) && error.code === "conflict") {
-                        void askAboutSave(sent.draft);
+                        void askAboutSave(sent.draft, error);
                         return;
                       }
                       toast({
@@ -778,22 +953,23 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
 
   const crumbs = useCrumbs(question, collection.data, name);
 
-  if (metadataError && !metadata) {
+  const loadError = native ? (sql.loaded ? null : sql.error) : metadataError;
+  if (loadError && !ready) {
     return (
       <Page title={name} crumbs={crumbs} width="full">
         <ErrorState
           title={t("Novi could not load this question's data")}
-          error={metadataError}
-          onRetry={retryMetadata}
+          error={loadError}
+          onRetry={native ? sql.retry : retryMetadata}
           headingLevel={1}
         />
       </Page>
     );
   }
 
-  const sentenceView = metadata ? (
+  const sentenceView = native ? null : metadata && structured ? (
     <QuestionSentence
-      query={query}
+      query={structured}
       metadata={metadata}
       timeZone={timeZone}
       problemId={broken ? problemId : undefined}
@@ -810,7 +986,9 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   // source cannot run (marked in the sentence, which takes this line as its description), or a
   // table the person may not build on, and who can change that.
   const blocked =
-    metadata && !broken && !canQuery && !asSaved ? blockedTable(query, metadata) : undefined;
+    structured && metadata && !broken && !canQuery && !asSaved
+      ? blockedTable(structured, metadata)
+      : undefined;
   let stageNotice: ReactNode;
   if (blocked !== undefined) {
     stageNotice = (
@@ -823,7 +1001,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
         )}
       </p>
     );
-  } else if (metadata && broken) {
+  } else if (structured && metadata && broken) {
     stageNotice = (
       <p className="question-problem" id={problemId}>
         {problems.find((problem) => problem.severity === "error")?.message ?? ""}
@@ -831,10 +1009,49 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     );
   }
 
+  const sqlBody =
+    native && sql.source ? (
+      <SqlWorkspace
+        query={native}
+        onQuery={onSql}
+        editable={canQuery}
+        source={sql.source}
+        writable={sql.writable}
+        runner={runner}
+        snapshot={snapshot}
+        savedRequest={request}
+        values={values}
+        onValues={setValues}
+        visualization={present.visualization}
+        onVisualizationChange={canChangeChart ? onVisualizationChange : undefined}
+        label={name}
+        onDownload={downloadRequest}
+        timeZone={timeZone}
+      />
+    ) : native && sql.loaded ? (
+      <EmptyState
+        size="compact"
+        title={t("This data source is not available")}
+        description={t("It does not exist, or you do not have access to it.")}
+        headingLevel={2}
+      />
+    ) : native ? (
+      <Loading label={t("Loading the question")}>
+        <Skeleton height={200} />
+      </Loading>
+    ) : null;
+
   return (
     <Page title={name} crumbs={crumbs} width="full">
       <div className="question-page">
-        {question === null ? (
+        {question === null && native ? (
+          <header className="question-page__header">
+            <div className="question-page__titles">
+              <h1 className="question-title">{newName}</h1>
+            </div>
+            <div className="question-page__actions">{actions}</div>
+          </header>
+        ) : question === null ? (
           <header className="question-page__header">
             <h1 className="visually-hidden">{t("New question")}</h1>
             {sentenceView}
@@ -845,7 +1062,12 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
             <header className="question-page__header">
               <div className="question-page__titles">
                 {question.actions.rename ? (
-                  <TitleField question={question} rename={rename} />
+                  <TitleField
+                    question={question}
+                    rename={rename}
+                    resumed={resumedRename}
+                    onDrop={() => keep.remove(keptRenameKey(question.id))}
+                  />
                 ) : (
                   <h1 className="question-title">{question.name}</h1>
                 )}
@@ -866,7 +1088,9 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
           onUndo={undo}
           onDismiss={() => dispatch({ type: "dismiss" })}
         />
-        {metadata ? (
+        {native ? (
+          sqlBody
+        ) : metadata ? (
           <ResultArea
             snapshot={snapshot}
             runner={runner}
@@ -884,7 +1108,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
         ) : null}
       </div>
 
-      {metadata ? (
+      {ready ? (
         <SaveDialog
           open={dialog === "save" || dialog === "save-as"}
           onOpenChange={(open) => setDialog(open ? dialog : null)}
@@ -895,7 +1119,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
               ? t("{name} (copy)", { name: question.name })
               : suggestedName
           }
-          collectionId={question?.collectionId ?? null}
+          collectionId={question?.collectionId ?? present.proposed?.collectionId ?? null}
           title={dialog === "save-as" ? t("Save as a new question") : t("Save question")}
           onSaved={(created, sent) => {
             toast({ title: t("Saved"), tone: "success" });
@@ -918,7 +1142,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
           }}
         />
       ) : null}
-      {forDashboard && metadata ? (
+      {forDashboard && ready ? (
         <DashboardQuestionDialog
           open={dialog === "dashboard"}
           onOpenChange={(open) => setDialog(open ? "dashboard" : null)}
@@ -935,7 +1159,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
                 query: sent.query,
                 visualization: sent.visualization,
               },
-              resultColumns: describeQuery(sent.query, metadata.provider),
+              resultColumns: savedColumns(sent, metadata).resultColumns ?? [],
             });
             if (kept === null) {
               toast({
@@ -954,8 +1178,50 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
           }}
         />
       ) : null}
-      {dialog === "sql" ? (
-        <SqlDialog open onOpenChange={(open) => setDialog(open ? "sql" : null)} query={query} />
+      {dialog === "sql" && structured ? (
+        <SqlDialog
+          open
+          onOpenChange={(open) => setDialog(open ? "sql" : null)}
+          query={structured}
+          onEditAsSql={
+            sqlLanguage && metadata?.datasource
+              ? (statement) => {
+                  const source = metadata.datasource;
+                  if (!source) return;
+                  const copy = templateFromStatement(statement, sqlLanguage.syntax);
+                  setDialog(null);
+                  void navigate({
+                    to: "/question/new",
+                    search: {
+                      mode: "sql",
+                      q: draftAddress(keep, {
+                        query: inLanguage(
+                          {
+                            type: "native",
+                            version: structured.version,
+                            datasourceId: structured.datasourceId,
+                            text: copy.text,
+                            tags: copy.tags,
+                          },
+                          source,
+                          sqlLanguage,
+                        ),
+                        visualization: present.visualization,
+                      }),
+                      dashboard: forDashboard,
+                    },
+                  });
+                }
+              : undefined
+          }
+        />
+      ) : null}
+      {dialog === "sql" && native ? (
+        <SqlTextDialog
+          open
+          onOpenChange={(open) => setDialog(open ? "sql" : null)}
+          text={native.text}
+        />
       ) : null}
       {question ? (
         <MoveDialog
@@ -974,6 +1240,27 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
             void queryClient.invalidateQueries({ queryKey: apiKey(questionRoutes.get) });
             toast({ title: t("Moved"), tone: "success" });
           }}
+        />
+      ) : null}
+      {question?.collectionId ? (
+        <ShareDialog
+          open={dialog === "share"}
+          onOpenChange={(open) => setDialog(open ? "share" : null)}
+          kind="question"
+          name={question.name}
+          collectionId={question.collectionId}
+          path={`/question/${question.id}`}
+          canMove={question.actions.move}
+          move={(to) => moveTo(to)}
+          conflict={conflict?.at === "move" ? choiceOf(conflict) : null}
+        />
+      ) : null}
+      {question ? (
+        <AddToDashboardDialog
+          open={dialog === "add-to-dashboard"}
+          onOpenChange={(open) => setDialog(open ? "add-to-dashboard" : null)}
+          questionId={question.id}
+          collectionId={question.collectionId}
         />
       ) : null}
       {question ? (

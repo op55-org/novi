@@ -29,6 +29,7 @@ const NEWCOMER: Engine = {
     binds: true,
     limits: { time: false, rows: false, bytes: false, read: false },
     billsByRead: false,
+    resumesListing: true,
   },
   form: {
     sections: [
@@ -162,10 +163,18 @@ describe.each([...ENGINES, NEWCOMER].map((each) => [each.displayName, each] as c
 
       const all = engine.form.sections.flatMap((section) => section.controls);
       const expected: Record<string, Json> = {};
+      /** What a control holds now: what was filled in, or its default. */
+      const holds = (key: string): Json | undefined => {
+        if (key in expected) return expected[key];
+        const control = all.find((each) => each.key === key);
+        return control && "default" in control ? control.default : undefined;
+      };
       for (const control of all) {
-        if (control.visibleWhen) {
-          // Shown only because the control it waits for was given its value.
-          expect(control.visibleWhen.in).toContain(expected[control.visibleWhen.key]);
+        const waitsFor = control.visibleWhen;
+        if (waitsFor && !waitsFor.in.some((value) => value === holds(waitsFor.key))) {
+          // It waits for another choice (the other way of signing in): hidden, and not sent.
+          expect(screen.queryByLabelText(labelled(control.label))).toBeNull();
+          continue;
         }
         expected[control.key] = await fill(user, control, all);
       }

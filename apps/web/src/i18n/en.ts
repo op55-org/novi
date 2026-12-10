@@ -13,7 +13,12 @@ export const en: Catalog = {
     one: "A question built on it will not run while it is in the trash.",
     other: "{count} questions built on it will not run while it is in the trash.",
   },
+  "{count} questions built on it will stop running when the dashboard is saved.": {
+    one: "A question built on it will stop running when the dashboard is saved.",
+    other: "{count} questions built on it will stop running when the dashboard is saved.",
+  },
   "{count} more": { one: "{count} more", other: "{count} more" },
+  "{count} days": { one: "{count} day", other: "{count} days" },
   "{count} items": { one: "{count} item", other: "{count} items" },
   "{count} selected": { one: "{count} selected", other: "{count} selected" },
   "Showing the first {count} rows": {
@@ -30,6 +35,8 @@ export const en: Catalog = {
     other: "Try again in {count} seconds.",
   },
   "{count} tables": { one: "{count} table", other: "{count} tables" },
+  "{count} requests": { one: "{count} request", other: "{count} requests" },
+  "{count} rows read so far": { one: "{count} row read so far", other: "{count} rows read so far" },
   "{count} fields": { one: "{count} field", other: "{count} fields" },
   "{count} of {total} tables match": {
     one: "{count} of {total} tables matches",

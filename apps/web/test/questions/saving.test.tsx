@@ -6,6 +6,7 @@ import { apiKey } from "../../src/api/index.ts";
 import { draftOf } from "../../src/features/questions/draft.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
 import { pickCollection } from "../pick.ts";
+import { toastSaying } from "../toast.ts";
 import { useBoxes } from "../visualization/harness.tsx";
 import { refuse } from "../wire.ts";
 import { ordersQuery } from "./fixtures.tsx";
@@ -151,12 +152,12 @@ describe("a question someone else saved since it was opened", () => {
     await user.type(title, "Ten orders{Enter}");
     await waitFor(() => expect(api.updates).toHaveLength(1));
     expect(api.updates[0]).toEqual({ revision: 1, name: "Ten orders" });
-    await screen.findByText("Renamed");
+    await screen.findByText(toastSaying("Renamed"));
 
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(api.updates).toHaveLength(2));
     expect(api.updates[1]).toMatchObject({ revision: 2 });
-    expect(await screen.findByText("Saved")).toBeDefined();
+    expect(await screen.findByText(toastSaying("Saved"))).toBeDefined();
     expect(api.questions.get(ID)).toMatchObject({ name: "Ten orders", revision: 3 });
   });
 });
@@ -191,7 +192,7 @@ describe("renaming a question in place, by the keyboard", () => {
     await user.clear(title);
     await user.keyboard("Orders counted{Enter}");
     await waitFor(() => expect(api.updates).toHaveLength(1));
-    await screen.findByText("Renamed");
+    await screen.findByText(toastSaying("Renamed"));
     await user.tab();
     expect(api.updates).toEqual([{ revision: 1, name: "Orders counted" }]);
 
@@ -218,7 +219,7 @@ describe("renaming a question in place, by the keyboard", () => {
     await new Promise((done) => setTimeout(done, 50));
     expect(api.updates).toEqual([{ revision: 1, name: "Renamed once" }]);
     renamed.end();
-    expect(await screen.findByText("Renamed")).toBeDefined();
+    expect(await screen.findByText(toastSaying("Renamed"))).toBeDefined();
     expect(screen.queryByText(/Someone/)).toBeNull();
   });
 
@@ -240,9 +241,174 @@ describe("renaming a question in place, by the keyboard", () => {
     expect(title.getAttribute("aria-invalid")).toBe("true");
 
     await user.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByText("Renamed")).toBeDefined();
+    expect(await screen.findByText(toastSaying("Renamed"))).toBeDefined();
     expect(api.questions.get(ID)?.name).toBe("Weekly orders");
     expect(screen.queryByText("Novi's server is restarting. Try again.")).toBeNull();
+  });
+});
+
+describe("a name typed in place while someone else saves", () => {
+  useBoxes(1200, 800);
+
+  const typeName = async (user: ReturnType<typeof userEvent.setup>, text: string) => {
+    const title = (await screen.findByRole("textbox", {
+      name: "Question name",
+    })) as HTMLInputElement;
+    await user.click(title);
+    await user.clear(title);
+    await user.keyboard(text);
+    return title;
+  };
+
+  it("is sent from the revision typing began on, whatever is read in the background, and asks", async () => {
+    const { api } = shop();
+    const app = openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    const title = await typeName(user, "Mine");
+    api.saveAsSomeoneElse(ID, { name: "Theirs" });
+    await reload(app, api);
+    expect(title.value).toBe("Mine");
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(api.updates).toHaveLength(1));
+    expect(api.updates[0]).toEqual({ revision: 1, name: "Mine" });
+    const choice = await screen.findByRole("dialog", { name: THEIRS_FIRST });
+    expect(api.questions.get(ID)?.name).toBe("Theirs");
+    await user.click(
+      within(choice).getByRole("button", { name: "Keep my changes on top of theirs" }),
+    );
+    await waitFor(() => expect(api.questions.get(ID)?.name).toBe("Mine"));
+    expect(api.updates.at(-1)).toEqual({ revision: 2, name: "Mine" });
+  });
+
+  it("is sent from a newer revision read before typing began", async () => {
+    const { api } = shop();
+    const app = openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await screen.findByRole("textbox", { name: "Question name" });
+    api.saveAsSomeoneElse(ID, { name: "Theirs" });
+    await reload(app, api);
+    await waitFor(() =>
+      expect(
+        (screen.getByRole("textbox", { name: "Question name" }) as HTMLInputElement).value,
+      ).toBe("Theirs"),
+    );
+    await typeName(user, "Mine{Enter}");
+    expect(await screen.findByText(toastSaying("Renamed"))).toBeDefined();
+    expect(api.updates).toEqual([{ revision: 2, name: "Mine" }]);
+  });
+
+  it("waits for the person's choice through a reload, and asks it again", async () => {
+    const { api } = shop();
+    const tab = openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await typeName(user, "Mine");
+    api.saveAsSomeoneElse(ID, { name: "Theirs" });
+    await user.keyboard("{Enter}");
+    await screen.findByRole("dialog", { name: THEIRS_FIRST });
+
+    tab.unmount();
+    const reloaded = openQuestion(api, `/question/${ID}`, { reload: true });
+    const again = await screen.findByRole("dialog", { name: THEIRS_FIRST });
+    expect(
+      (screen.getByRole("textbox", { name: "Question name", hidden: true }) as HTMLInputElement)
+        .value,
+    ).toBe("Mine");
+    // Sent again from the revision it was typed on: the server refuses it as before.
+    expect(api.updates).toEqual([
+      { revision: 1, name: "Mine" },
+      { revision: 1, name: "Mine" },
+    ]);
+    await user.click(
+      within(again).getByRole("button", { name: "Keep my changes on top of theirs" }),
+    );
+    await waitFor(() => expect(api.questions.get(ID)?.name).toBe("Mine"));
+    expect(api.updates.at(-1)).toEqual({ revision: 2, name: "Mine" });
+
+    // Saved: a reload has nothing more to send.
+    await screen.findByText(toastSaying("Renamed"));
+    const sent = api.updates.length;
+    reloaded.unmount();
+    openQuestion(api, `/question/${ID}`, { reload: true });
+    await screen.findByRole("textbox", { name: "Question name" });
+    await new Promise((done) => setTimeout(done, 50));
+    expect(api.updates).toHaveLength(sent);
+  });
+
+  it("taking theirs through a reload forgets mine", async () => {
+    const { api } = shop();
+    const tab = openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await typeName(user, "Mine");
+    api.saveAsSomeoneElse(ID, { name: "Theirs" });
+    await user.keyboard("{Enter}");
+    await screen.findByRole("dialog", { name: THEIRS_FIRST });
+    tab.unmount();
+    openQuestion(api, `/question/${ID}`, { reload: true });
+    const again = await screen.findByRole("dialog", { name: THEIRS_FIRST });
+    await user.click(within(again).getByRole("button", { name: "Discard my changes" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: THEIRS_FIRST })).toBeNull());
+    expect((screen.getByRole("textbox", { name: "Question name" }) as HTMLInputElement).value).toBe(
+      "Theirs",
+    );
+    expect(api.questions.get(ID)?.name).toBe("Theirs");
+  });
+
+  it("sends a rename that failed again after a reload, from where it was typed", async () => {
+    const { api } = shop();
+    const tab = openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    api.wire.interrupt("PATCH", new RegExp(`/api/v1/questions/${ID}$`), () =>
+      refuse(503, "unavailable", "Novi's server is restarting. Try again."),
+    );
+    await typeName(user, "Weekly orders{Enter}");
+    await screen.findByText("Novi's server is restarting. Try again.");
+    tab.unmount();
+    openQuestion(api, `/question/${ID}`, { reload: true });
+    expect(await screen.findByText(toastSaying("Renamed"))).toBeDefined();
+    expect(api.questions.get(ID)).toMatchObject({ name: "Weekly orders", revision: 2 });
+  });
+
+  it("ends a name still being typed with a reload, as Escape does", async () => {
+    const { api } = shop();
+    const tab = openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await typeName(user, "Half typed");
+    tab.unmount();
+    openQuestion(api, `/question/${ID}`, { reload: true });
+    const title = (await screen.findByRole("textbox", {
+      name: "Question name",
+    })) as HTMLInputElement;
+    expect(title.value).toBe("Order count");
+    await new Promise((done) => setTimeout(done, 50));
+    expect(api.updates).toEqual([]);
+  });
+});
+
+describe("a save of the draft waiting for the person's choice", () => {
+  useBoxes(1200, 800);
+
+  it("is asked again after a reload, and the choice made then is done", async () => {
+    const { api, counted } = shop();
+    const tab = openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await addLimit(user);
+    api.saveAsSomeoneElse(ID, { name: "Theirs", query: theirQuery(counted) });
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await screen.findByRole("dialog", { name: THEIRS_FIRST });
+
+    const address = tab.app.location().href;
+    tab.unmount();
+    openQuestion(api, address, { reload: true });
+    const again = await screen.findByRole("dialog", { name: THEIRS_FIRST });
+    // Asked without sending anything again.
+    expect(api.updates).toHaveLength(1);
+    await user.click(
+      within(again).getByRole("button", { name: "Keep my changes on top of theirs" }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(api.questions.get(ID)?.revision).toBe(3));
+    expect(api.updates.at(-1)).toMatchObject({ revision: 2 });
+    expect(api.questions.get(ID)?.name).toBe("Theirs");
   });
 });
 
@@ -270,7 +436,7 @@ describe("a rename and Save changes of one question", () => {
     await waitFor(() => expect(held.count()).toBe(1));
     expect(api.updates[1]).toMatchObject({ revision: 2, query: { stages: [{ limit: 10 }] } });
     held.end();
-    expect(await screen.findByText("Saved")).toBeDefined();
+    expect(await screen.findByText(toastSaying("Saved"))).toBeDefined();
     await waitFor(() => expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull());
     expect(screen.queryByText(/Someone/)).toBeNull();
     expect(api.questions.get(ID)).toMatchObject({
@@ -327,7 +493,7 @@ describe("a rename and Save changes of one question", () => {
     await waitFor(() => expect(held.count()).toBe(1));
     expect(api.updates[1]).toEqual({ revision: 2, name: "Ten orders" });
     held.end();
-    expect(await screen.findByText("Renamed")).toBeDefined();
+    expect(await screen.findByText(toastSaying("Renamed"))).toBeDefined();
     expect(screen.queryByText(/Someone/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
     expect(api.questions.get(ID)).toMatchObject({ name: "Ten orders", revision: 3 });
@@ -374,7 +540,7 @@ describe("a rename and Save changes of one question", () => {
     moved.end();
     await screen.findByText("Moved");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
-    expect(await screen.findByText("Saved")).toBeDefined();
+    expect(await screen.findByText(toastSaying("Saved"))).toBeDefined();
     expect(api.updates).toHaveLength(1);
     expect(api.updates[0]).toMatchObject({ revision: 2 });
     expect(api.questions.get(ID)).toMatchObject({ collectionId: OTHER_COLLECTION_ID, revision: 3 });

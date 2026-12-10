@@ -1,12 +1,15 @@
 import { type ResultSet, valueAt } from "@novi/core";
-import { type ChartDrawing, type HercegTable, isEmptyKey, type MarkInfo } from "../src/index.ts";
+import { type ChartDrawing, type HercegTable, isAdditive, isEmptyKey } from "../src/index.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
 import { fieldOf, type Spec, specOf } from "./accounting.ts";
+import { handed } from "./handed.ts";
 
 /**
  * What a chart hands Herceg, against its result, digit for digit: each row
- * of each data mark's table is a row of the result, every field the mark
- * reads holding that row's value exactly. Pixels cannot tell 100 from
+ * of each data mark's table, as Herceg was handed it (`handed.ts`), is a
+ * row of the result, every field the mark reads holding that row's value
+ * exactly. The table a drawing declares beside a mark (`MarkInfo.table`,
+ * which clicks are read against) is the one it hands Herceg. Pixels cannot tell 100 from
  * 100.4; this can, and it holds for every mark, those whose drawing the
  * suite does not read (a heatmap's cells, a box plot's boxes, a Sankey's
  * flows, a radar's points, a map's points) among them.
@@ -40,15 +43,18 @@ const CHANNELS = [
 
 /** A value as a key: digits for a number, the text, `true` or `false`, or none. */
 type Key = string;
-const NONE = "\u0000none";
+/** The key of no value. */
+export const NONE = "\u0000none";
 
-function resultKey(value: string | number | boolean | null): Key {
+/** A result's value as a key. */
+export function resultKey(value: string | number | boolean | null): Key {
   if (value === null) return NONE;
   if (typeof value === "number") return Number.isNaN(value) ? NONE : String(value);
   return String(value);
 }
 
-function tableKey(table: HercegTable, field: string, row: number): Key {
+/** A table's value at a row as a key, as `resultKey` writes the result's. */
+export function tableKey(table: HercegTable, field: string, row: number): Key {
   if (table.kind(field) === "category") {
     const { codes, dictionary } = table.categories(field);
     const label = dictionary[codes[row] ?? -1];
@@ -59,7 +65,7 @@ function tableKey(table: HercegTable, field: string, row: number): Key {
 }
 
 /** The fields a mark's spec reads, as channels name them: one, a list, or `{ field }`. */
-function channelFields(spec: Spec): string[] {
+export function channelFields(spec: Spec): string[] {
   const out = new Set<string>();
   for (const channel of CHANNELS) {
     const value = spec[channel];
@@ -88,13 +94,26 @@ export function preparedFaults(drawing: ChartDrawing, result: ResultSet): string
     const id = typeof spec?.id === "string" ? spec.id : undefined;
     const info = id === undefined ? undefined : drawing.marks[id];
     if (spec === undefined || info === undefined) continue;
-    faults.push(...markFaults(spec, info, result));
+    const own = handed(mark);
+    if (own === undefined) {
+      faults.push(
+        `${id} is declared as a mark of the result's rows, and Herceg was handed no table for it`,
+      );
+      continue;
+    }
+    if (own.table !== info.table) faults.push(`${id} declares one table and hands Herceg another`);
+    faults.push(...markFaults(spec, own.table, info.filled, result));
+    faults.push(...reduceFaults(spec, own.table, result));
   }
   return faults;
 }
 
-function markFaults(spec: Spec, info: MarkInfo, result: ResultSet): string[] {
-  const { table } = info;
+function markFaults(
+  spec: Spec,
+  table: HercegTable,
+  filled: Uint8Array | undefined,
+  result: ResultSet,
+): string[] {
   const id = String(spec.id);
   const names = new Set(result.columns.map((column) => column.name));
   const fields = channelFields(spec).filter((field) => names.has(field) && has(table, field));
@@ -134,7 +153,7 @@ function markFaults(spec: Spec, info: MarkInfo, result: ResultSet): string[] {
   const faults: string[] = [];
   const strays: string[] = [];
   for (let row = 0; row < table.length; row++) {
-    if (info.filled?.[row]) {
+    if (filled?.[row]) {
       // Filled in: no row of the result, so no amount.
       for (const field of fields) {
         if (table.kind(field) !== "number") continue;
@@ -160,6 +179,43 @@ function markFaults(spec: Spec, info: MarkInfo, result: ResultSet): string[] {
     );
   }
   return faults;
+}
+
+/**
+ * Faults of how a mark that draws one place of several rows combines
+ * them (a radar's spoke of a series, a heatmap's cell; Herceg's `reduce`,
+ * the last by default): a measure that adds up is shown as its rows' sum,
+ * and of any other only the last is drawn, the rest left out and counted
+ * (`account`).
+ */
+function reduceFaults(spec: Spec, table: HercegTable, result: ResultSet): string[] {
+  const type = String(spec.type);
+  const places =
+    type === "radar"
+      ? [fieldOf(spec, "category"), fieldOf(spec, "series")]
+      : type === "heatmap"
+        ? [fieldOf(spec, "x"), fieldOf(spec, "y")]
+        : undefined;
+  const value = fieldOf(spec, type === "heatmap" ? "color" : "value");
+  if (places === undefined || value === undefined) return [];
+  const fields = places.filter(
+    (field): field is string => field !== undefined && has(table, field),
+  );
+  const column = result.columns.find((one) => one.name === value);
+  if (column === undefined || !isAdditive(column)) return [];
+  const seen = new Set<string>();
+  let shared = 0;
+  for (let row = 0; row < table.length; row++) {
+    const key = JSON.stringify(fields.map((field) => tableKey(table, field, row)));
+    if (seen.has(key)) shared++;
+    seen.add(key);
+  }
+  const reduce = typeof spec.reduce === "string" ? spec.reduce : "last";
+  return shared > 0 && reduce !== "sum"
+    ? [
+        `${String(spec.id)} draws places of several rows of ${value} as their ${reduce}, not their sum`,
+      ]
+    : [];
 }
 
 /** Whether a field places a mark (a position), rather than sizing it. */

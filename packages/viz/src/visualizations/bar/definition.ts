@@ -6,6 +6,7 @@ import {
   type VisualizationDefinition,
   type VisualizationImplementation,
 } from "../../contracts.ts";
+import { shopExample } from "../../examples.ts";
 import type { ResultStats } from "../../stats.ts";
 import {
   axisGrouping,
@@ -13,9 +14,11 @@ import {
   covering,
   distinct,
   fit,
+  MAX_SERIES,
   misfit,
   NEEDS_GROUPING,
   NEEDS_NUMBER,
+  seriesCount,
   shapeOf,
 } from "../../suitability.ts";
 
@@ -31,6 +34,8 @@ function fits(columns: readonly VizColumn[], stats: ResultStats): Suitability {
   const covers = along && covering(columns, stats, along, true);
   if (covers) return misfit(covers);
   if (shape.dimensions.length > 2) return fit(0.15);
+  // Split into more series than read well: offered, ranked low.
+  if (along && seriesCount(columns, stats, along) > MAX_SERIES) return fit(0.2);
   const values = distinct(stats, x);
   if (isTemporal(x)) return fit(0.7);
   if (isBinned(x)) return fit(0.6);
@@ -55,4 +60,5 @@ export const bar: VisualizationDefinition = {
     preferring(fits(columns, stats), ["one-period", "few-numbers", "few-names"], columns, stats),
   load: async () =>
     (await import("./implementation.ts")).implementation as VisualizationImplementation,
+  example: shopExample((shop) => shop.ordersByStatus(), "Orders by status"),
 };

@@ -1,6 +1,6 @@
 import { columnNamed, isAdditive, isMeasure, isNumber, type VizColumn } from "../../columns.ts";
 import type { GridDrawing, VisualizationImplementation } from "../../contracts.ts";
-import type { GridColumnDescription } from "../../grid.ts";
+import { columnWidth, type GridColumnDescription } from "../../grid.ts";
 import {
   type CommonSettings,
   columnTitle,
@@ -133,8 +133,9 @@ export const implementation: VisualizationImplementation<TableSettings> = {
           title: settings.columns[name]?.title?.trim()
             ? columnTitle(result.columns, settings.columns, name)
             : undefined,
-          width: settings.widths[name] ?? defaultWidth(column),
+          width: settings.widths[name] ?? columnWidth(column),
           hidden: settings.hidden.includes(name),
+          measure: isMeasure(column),
           bar: settings.bars.includes(name),
           colored: hasColors(column, settings.columns[name]?.display),
         },
@@ -170,24 +171,6 @@ export const implementation: VisualizationImplementation<TableSettings> = {
     };
   },
 };
-
-/** A width that fits a column's kind of values. */
-function defaultWidth(column: VizColumn): number {
-  switch (column.baseType) {
-    case "boolean":
-      return 96;
-    case "date":
-      return 128;
-    case "datetime":
-      return 168;
-    case "integer":
-    case "float":
-    case "decimal":
-      return 120;
-    default:
-      return column.semanticType === "description" ? 320 : 180;
-  }
-}
 
 /** Whether a column's display colors its values (thresholds, or mappings with colors). */
 function hasColors(column: VizColumn, own: Record<string, unknown> | undefined): boolean {

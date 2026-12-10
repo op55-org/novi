@@ -118,15 +118,48 @@ function nameOf(groupings: readonly Grouping[], measures: readonly ColumnSpec[])
 
 /** The base results: each shape with each set of measures, as they are. */
 export function crossBases(): { name: string; result: ResultSet }[] {
-  return SHAPES.flatMap((groupings) =>
-    MEASURES.map((measures) => ({
-      name: nameOf(groupings, measures),
-      result: makeResult(
-        [...groupings.map((grouping) => grouping.spec), ...measures],
-        grid(groupings, measures),
-      ),
-    })),
-  );
+  return [
+    ...SHAPES.flatMap((groupings) =>
+      MEASURES.map((measures) => ({
+        name: nameOf(groupings, measures),
+        result: makeResult(
+          [...groupings.map((grouping) => grouping.spec), ...measures],
+          grid(groupings, measures),
+        ),
+      })),
+    ),
+    placed(),
+  ];
+}
+
+/**
+ * Places named two ways (a city, and its country), where each lies, and a
+ * count: what a map's pickers can choose among.
+ */
+function placed(): { name: string; result: ResultSet } {
+  return {
+    name: "count by city and country, placed",
+    result: makeResult(
+      [
+        { name: "city", displayName: "City", baseType: "string", semanticType: "city" },
+        { name: "country", displayName: "Country", baseType: "string" },
+        { name: "latitude", displayName: "Latitude", baseType: "float", semanticType: "latitude" },
+        {
+          name: "longitude",
+          displayName: "Longitude",
+          baseType: "float",
+          semanticType: "longitude",
+        },
+        COUNT,
+      ],
+      [
+        ["Podgorica", "Montenegro", 42.441, 19.263, 12],
+        ["Belgrade", "Serbia", 44.787, 20.457, 30],
+        ["Novi Sad", "Serbia", 45.267, 19.833, 7],
+        ["Sarajevo", "Bosnia and Herzegovina", 43.856, 18.413, 18],
+      ],
+    ),
+  };
 }
 
 /** Every result of the cross: the bases, and each with what can go wrong. */
@@ -196,5 +229,5 @@ export function crossResults(): { name: string; result: ResultSet }[] {
       });
       return out;
     }),
-  );
+  ).concat(placed());
 }

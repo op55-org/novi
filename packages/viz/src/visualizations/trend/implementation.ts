@@ -63,7 +63,7 @@ export const implementation: VisualizationImplementation<TrendSettings> = {
   },
 
   resolve(columns, _stats, stored) {
-    const reader = new SettingsReader(columns, stored);
+    const reader = new SettingsReader(columns, stored, implementation.panel);
     const single = readSingle(reader, columns);
     const x = reader.column(
       "x",

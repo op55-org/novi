@@ -31,6 +31,11 @@ import {
 import { metadata, ordersQuery } from "./fixtures.tsx";
 
 const context: EditContext = { metadata: metadata.provider };
+/** A draft's query, which these steps keep built. */
+const builtQuery = (draft: QuestionDraft): StructuredQuery => {
+  if (draft.query.type !== "structured") throw new Error("The draft is not a built question.");
+  return draft.query;
+};
 const run = (state: EditorState, ...actions: EditorAction[]) =>
   actions.reduce(editorReducer, state);
 const edit = (change: (query: StructuredQuery) => ReturnType<typeof addFilter>): EditorAction => ({
@@ -75,7 +80,7 @@ describe("the editor's reducer", () => {
       expect(state.past).toHaveLength(index + 1);
       expect(state.future).toEqual([]);
     });
-    const stage = state.present.query.stages[0];
+    const stage = builtQuery(state.present).stages[0];
     expect(stage?.aggregations?.[0]?.expr).toEqual(call("avg", [col("total")]));
     expect(stage?.filters).toBeUndefined();
     expect(stage?.limit).toBe(10);
@@ -88,10 +93,10 @@ describe("the editor's reducer", () => {
     const start = initialEditor(draftOf(ordersQuery()));
     const built = run(start, sumOfTotal, byMonth, completed);
     const undone = run(built, { type: "undo" }, { type: "undo" });
-    expect(undone.present.query.stages[0]?.breakouts).toBeUndefined();
+    expect(builtQuery(undone.present).stages[0]?.breakouts).toBeUndefined();
     expect(undone.future).toHaveLength(2);
     const redone = run(undone, { type: "redo" });
-    expect(redone.present.query.stages[0]?.breakouts).toHaveLength(1);
+    expect(builtQuery(redone.present).stages[0]?.breakouts).toHaveLength(1);
     expect(run(redone, { type: "redo" }).present).toEqual(built.present);
     // Undo past the start, or redo past the end, changes nothing.
     expect(run(start, { type: "undo" })).toBe(start);
@@ -126,7 +131,7 @@ describe("the editor's reducer", () => {
     expect(state.notice?.kind === "dropped" && state.notice.parts[0]?.displayName).toBe(
       "Status is Completed",
     );
-    expect(run(state, { type: "undo" }).present.query.stages[0]?.filters).toHaveLength(1);
+    expect(builtQuery(run(state, { type: "undo" }).present).stages[0]?.filters).toHaveLength(1);
   });
 
   it("makes changes of a visualization's settings in a row one step", () => {
@@ -168,7 +173,9 @@ describe("the editor's reducer", () => {
       draft: other,
     });
     expect(state.present).toBe(other);
-    expect(run(state, { type: "undo" }).present.query.stages[0]?.aggregations).toHaveLength(1);
+    expect(builtQuery(run(state, { type: "undo" }).present).stages[0]?.aggregations).toHaveLength(
+      1,
+    );
   });
 });
 
@@ -206,6 +213,25 @@ describe("an unsaved question kept in the tab", () => {
     ).toHaveProperty("error");
     expect(readDraftDocument("not a question")).toHaveProperty("error");
   });
+
+  it("keeps the name and place an agent proposed, apart from what it asks", () => {
+    const proposed = { name: "Orders, as an agent named them", collectionId: null };
+    const draft: QuestionDraft = { ...draftOf(ordersQuery()), proposed };
+    const store = keep();
+    const read = readDraftAddress(store, draftAddress(store, draft));
+    expect(read.kind === "draft" && read.draft.proposed).toEqual(proposed);
+    // What it is proposed to be called is not part of what it asks.
+    expect(sameContent(draft, draftOf(ordersQuery()))).toBe(true);
+    for (const broken of [
+      { name: "" },
+      { name: 3, collectionId: null },
+      { name: "x", collectionId: "no" },
+    ]) {
+      expect(
+        readDraftDocument({ version: 1, ...draftOf(ordersQuery()), proposed: broken }),
+      ).toHaveProperty("error");
+    }
+  });
 });
 
 describe("a draft and its revision", () => {
@@ -235,7 +261,7 @@ describe("a draft and its revision", () => {
     const after = run(state, { type: "carried", from: 2, sent, saved });
     expect(after.present.revision).toBe(3);
     expect(sameExprOfQuery(after.present, sent)).toBe(false);
-    expect(after.present.query.stages[0]?.filters).toHaveLength(1);
+    expect(builtQuery(after.present).stages[0]?.filters).toHaveLength(1);
     // The draft started from 1 keeps its revision.
     expect(after.past.some((draft) => draft.revision === 1)).toBe(false);
     expect(after.future.some((draft) => draft.revision === 1)).toBe(true);

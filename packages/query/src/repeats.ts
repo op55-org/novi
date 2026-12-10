@@ -140,8 +140,14 @@ function columnsRead(
   return found;
 }
 
-/** Whether every row of the stage's input matches at most one row of the join. */
-function matchesAtMostOne(join: ResolvedJoin): boolean {
+/**
+ * Whether every row of the stage's input matches at most one row of the
+ * join: its condition equates the joined table's single-column primary key
+ * (or a saved question's one grouping) with something, or the question
+ * returns one row. Otherwise a row may match several, and measures of the
+ * stage may count it more than once.
+ */
+export function matchesAtMostOne(join: ResolvedJoin): boolean {
   const source = join.source;
   let unique: ReadonlySet<string>;
   if (source.type === "table") {

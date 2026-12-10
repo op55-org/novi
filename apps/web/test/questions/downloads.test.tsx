@@ -101,6 +101,61 @@ describe("downloading a question's rows", () => {
   });
 });
 
+describe("a picture of the question's chart", () => {
+  useBoxes(1200, 800);
+
+  it("is offered while the chart is drawn, saved under the question's name, and not for the table", async () => {
+    const api = shop(
+      resultOf(
+        [
+          column("status", "Status", "breakout", "string"),
+          column("count", "Count", "aggregation", "integer"),
+        ],
+        [
+          ["Paid", 3],
+          ["Shipped", 2],
+        ],
+      ),
+    );
+    openQuestion(api, `/question/${ID}`);
+    const answer = await screen.findByRole("region", { name: "Answer" });
+    await waitFor(() => expect(answer.querySelector("[role=figure]")).not.toBeNull());
+    const saved: string[] = [];
+    const clicked = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      saved.push(this.download);
+    });
+    try {
+      const user = userEvent.setup();
+      await user.click(within(answer).getByRole("button", { name: "Download" }));
+      const menu = await screen.findByRole("menu");
+      expect(within(menu).getByText("Picture of the chart")).toBeDefined();
+      await user.click(within(menu).getByRole("menuitem", { name: "SVG" }));
+      await waitFor(() => expect(saved).toEqual(["Order count.svg"]));
+      const file = vi.mocked(URL.createObjectURL).mock.calls.at(-1)?.[0];
+      expect(file instanceof Blob ? file.type : undefined).toBe("image/svg+xml");
+      // Nothing was asked of the server: the picture is made in the browser.
+      expect(api.downloads).toEqual([]);
+
+      // This test's browser has no canvas: the PNG is not made, and the page says so.
+      await user.click(within(answer).getByRole("button", { name: "Download" }));
+      await user.click(await screen.findByRole("menuitem", { name: "PNG" }));
+      expect(await screen.findByText("Novi could not make the picture")).toBeDefined();
+      expect(saved).toEqual(["Order count.svg"]);
+
+      // A table is not a picture: its rows are downloaded instead.
+      await user.click(screen.getByRole("radio", { name: "Table" }));
+      await user.click(within(answer).getByRole("button", { name: "Download" }));
+      await screen.findByRole("menuitem", { name: "CSV" });
+      expect(screen.queryByRole("menuitem", { name: "SVG" })).toBeNull();
+      expect(screen.queryByText("Picture of the chart")).toBeNull();
+    } finally {
+      clicked.mockRestore();
+    }
+  });
+});
+
 describe("a run on the question page", () => {
   useBoxes(1200, 800);
 

@@ -58,7 +58,7 @@ exploration are outside its scope. One installation serves one organization.
 | Web app | React 19, Vite, TanStack Router and Query, Radix primitives | Herceg's React adapter; typed routes; cached server state; accessible controls. |
 | Charts and tables | `herceg`, `@herceg/react` | See [Visualizations](#visualizations). |
 | Dashboard layout | `react-grid-layout`, behind Novi's own layout schema | Drag and resize on a grid. |
-| SQL editor (planned) | CodeMirror 6, loaded on demand | Light, with schema-aware completion. |
+| SQL editor | CodeMirror 6 (`@codemirror/*`), loaded on demand | Light, accessible, works under the content security policy, and completes from the catalog a part at a time. See [The SQL editor](#the-sql-editor). |
 | Sign-in | Sessions in the application database; OpenID Connect through `openid-client` | See [Sign-in](#sign-in). |
 
 Herceg is consumed as packed tarballs in `vendor/` until it is published to
@@ -134,8 +134,12 @@ The application database holds:
   collection, a person, the instance settings (a counter kept with them), or
   grants,
   each of which writes only the properties it names; and a change to a
-  data source's connection (its `settingsVersion`); any other change to a
-  data source writes only the fields it names.
+  data source, which writes only the fields it names: its connection under
+  `settingsVersion` (raised only by a change to the connection, which also
+  reopens its pool), everything else (name, description, sync interval,
+  sampling, schemas, statement limit, result lifetime) under its
+  `revision`. A form sends the revisions of what it changes, so a change
+  to the connection does not refuse a rename read before it.
 - A change to a person is one request in one transaction: their details
   and the groups an administrator chose for them (replacing those, and
   leaving what a sign-in provider gives) succeed or fail together.
@@ -155,7 +159,10 @@ The application database holds:
   question's answer says how many questions not put in the trash are
   built directly on it (`dependents`), as does the card of a dashboard's
   own question, so trashing it, or removing its card, can say what stops
-  running.
+  running: the removal's toast, which offers Undo for that card, adds how
+  many stop running once the dashboard is saved, when any do (read through
+  `stopsRunning` in the dashboard's `questions.ts`, the one place that
+  changes when the count gets a route of its own).
 - Every change to a collection, question, or dashboard (a save, a rename,
   a move, the trash, a restore) sends the revision it read, raises it, and
   answers with the thing. It is decided inside its own transaction, on the
@@ -196,13 +203,33 @@ The application database holds:
   with the new place), so an administrator can still put it away, and
   answer its outline. Instance settings a release cannot read fall back
   to the defaults.
-- Content changes take their locks in one order (`db/transactions.ts`):
+- Changes take their locks in one order (`db/transactions.ts`). Content:
   the collection tree's lock, then a dashboard's row, then its questions'
-  rows, then collections' own rows. A transaction the database gives up
+  rows, then collections' own rows. A data source's metadata: the source's
+  row, then its tables, then their fields; a save of the source holds its
+  row. People: the person's row (several in order of id), then their
+  memberships, then the last administrator's lock. Rows whose keys do not
+  change are held `FOR NO KEY UPDATE`, which rows referring to them do not
+  wait for. A transaction the database gives up
   for another (a deadlock, `40P01`, or a serialization failure, `40001`)
   runs again from the start, up to four times in all, and is then
   answered `unavailable`, "Someone else was changing the same things at
-  the same moment. Try again."; it is never a failure of the server. A collection above one the
+  the same moment. Try again."; it is never a failure of the server.
+- A passing moment of the application database is answered `unavailable`
+  (which a page offers to try again), never as a failure of the server,
+  decided in one place (`db/errors.ts`, `momentaryFailure`):
+
+  | The database | The person reads |
+  | --- | --- |
+  | gave a transaction up for another (`40P01`, `40001`, after the tries above), ended a lock wait at `lock_timeout` (`55P03`), or cancelled a statement (`57014`) | Someone else was changing the same things at the same moment. Try again. |
+  | lost the connection the request ran on (ended by an administrator, a restart, a failover, a proxy, or the idle-in-transaction limit; class `08`; a reset socket) | The server lost its connection to its database for a moment, and nothing was changed. Try again. |
+  | lost it as the request's transaction committed, its work done | The server lost its connection to its database while saving, so it cannot tell whether your change was saved. Reload to see, and make it again if it was not. |
+
+  Every connection a pool opens listens for its own loss for its whole
+  life, idle or held, so a lost connection fails the work that held it
+  and nothing else: the process goes on, and the pool opens another. The
+  log says a connection was lost, without statements' values or rows.
+- A collection above one the
   person may see, but that they may not see themselves, is in its path
   without its name: the web app shows it as a restricted collection.
 
@@ -298,10 +325,15 @@ unique; a query whose output would repeat one is invalid.
 
 **Stages** make "filter on an aggregate", "average of daily sums", and
 "question built on a question" one mechanism. The compiler handles any
-number. The builder makes one stage (summaries, groupings, filters,
-sorting, a limit) and shows the parts of any query it is given; adding a
-second stage, a join, a custom column, or a saved question as the data is
-planned in the builder and exists in the query library.
+number. The builder makes a stage's summaries, groupings, filters,
+sorting, limit, joins, custom columns, and listed columns, and a second
+stage that only filters what a summary returns (a filter on the result);
+it shows and removes the parts of any query it is given. A saved question
+is offered as the data, or to join, beside the tables: `GET
+/api/v1/datasources/:id/questions` lists, a part at a time and by name,
+the source's questions the person may build on (`query` on every table
+each reads; for one in SQL, SQL on the source), and says of one in SQL
+whose columns are not known until it runs again (`columnsKnown: false`).
 
 **Defaults the compiler applies.** A stage that groups and has no sort is
 sorted by its groupings. A stage that neither groups nor sorts keeps the
@@ -686,9 +718,21 @@ Text in the data source's own language with template tags:
   case.
 - `[[ ... ]]` is a clause kept only when every tag inside it has a value.
 
-Templates are read by a lexer that knows the dialect's strings and
-comments. Values are never written into the text. A number tag given
-digits a double would change binds them exactly.
+Templates are read by one lexer (`lex` and `templateTags` in
+`@novi/query`), given the language's rules as data (`NativeSyntax`: its
+strings, quoted names, comments, regular expressions, and the engine's own
+placeholders, which the text may not hold). Each dialect declares them,
+and a data source's summary carries them for each of its languages, so
+the server's renderer and the browser's editor find the same tags. Values
+are never written into the text. A number tag given digits a double would
+change binds them exactly.
+
+An engine may take questions written by hand in more than one language
+(InfluxDB: SQL and InfluxQL). A native query names its language
+(`language`), absent for the engine's first, as every query saved
+without one reads. Only the engine's SQL takes field filters and may be
+built on; another language takes value tags only. A language the engine
+does not take is refused.
 
 A tag whose name is absent from the values takes its default; one given as
 missing (null, empty text, an empty list) has no value, so its clause or
@@ -763,10 +807,12 @@ every edit on generated queries broken in each of these ways.
 | Edits (`newQuery`, `addFilter`, `addJoin`, `replacePart`, `removePart`, `addField`, `useDefaultFields`, `sortByColumns`, ...) | An `EditResult`: the new query, with names assigned to the parts added and the parts the edit broke dropped and listed (the base of undo); or the query unchanged with `refused`, the reason in words. A stage or part index out of range, a value its clause cannot hold, and removing a stage's last column are refused, never thrown; with `buildableOnly`, so is an edit that would make the query read a table the person may not build on that it did not read before. Edits never change the query given, and their result always parses. |
 | `resultSort(query, metadata)` | The last stage's sorts as columns of the result, as a table's headers show them; `sortByColumns` sets them from a header click. |
 | `joinCondition(query, stage, source, context)` | The condition linking a stage's input to a table or question through the one foreign key between them, in either direction; nothing when there is no single key. `addJoin` uses it when given no condition, and passes the alias it allocates to a condition given as a function. |
+| `joinSides(query, stage, join, context)`, `joinPairs(on, alias)`, `pairsCondition(pairs)`, `joinRepeatsRows(query, stage, index, context)` | For a join added by pairing a column of each side: the columns each side may pair (the stage's input and its joins; the joined table's or question's), the pairs a condition is made of and back, and whether a row of the input can match several joined rows (`matchesAtMostOne`: the condition equates the joined table's single-column primary key, or a saved question's one grouping, or the question returns one row). |
+| `parseFormula(text, columns)`, `printFormula(expr, columns)`, `readFormula(query, target, text, context)`, `formulaOf(query, target, expr, context)`, `formulaCompletions(query, target, text, cursor, context)` | Formulas for a custom column or a summary: `[Column]`, numbers, `"text"`, operators, and functions by name (`coalesce([Discount], 0)`). The reader and the printer round-trip every expression the schema accepts, checked on generated ones. `readFormula` reads a formula in its place in the query and gives its type and each problem as a span of the text, from `resolve`'s diagnostics; completions are the columns at that point and the functions the engine has. |
 | `filterTargets(query, metadata)` | The columns a dashboard parameter can be wired to, with the field each comes from (custom columns that are a field included). |
 | `applyParameters(query, wiring, values)`, `parameterFilter(parameter, column, value)` | The query with parameter filters added, each made by `buildFilter`, and the values for a native question's tags. A value that does not fit, a required parameter without one, and a wiring to a target the query does not have are diagnostics, never dropped silently (see [Parameters](#parameters)). |
 | `resolveRelativeTimes(query, now, timeZone, weekStart)` | The query with relative periods turned into half-open ranges of instants, and an end a change of the clock crosses back into a comparison of the bucket (R3). It never turns an invalid constant into a valid one; comparisons of buckets and days with constants are left to the compiler (R3, R4). |
-| `drills(query, clicked, metadata)` | The questions a click on a result can lead to: filter by the value, see the rows, zoom into a time bucket, break out by a field. A click on a custom column that is a field filters the field. Only drills whose question has no errors are offered, so a partly broken question offers what still applies. |
+| `drills(query, clicked, metadata)` | The questions a click on a result can lead to: filter by the value, see the rows, zoom into a time bucket, split by a field. A click on a custom column that is a field filters the field. Only drills whose question has no errors are offered, so a partly broken question offers what still applies. Where the range a click adds and a fixed range the stage holds on the same column (`time-range` with fixed ends; a day read in the report's zone) are one inside the other, the narrower alone stays, in the wider one's place (`narrowedFilters`); ranges neither of which holds the other, relative periods, and a click written as the bucket itself rather than a range (a bucket that is not a span of instants, or, outside UTC, one reaching beyond the instants every engine reads in a zone), all stay. |
 
 **Errors and warnings.** A diagnostic is an error (the query cannot run)
 or a warning (it runs, and the answer may surprise). One warning exists: a
@@ -814,7 +860,9 @@ parameter casts (an `exact` number is bound as text and cast to an exact
 type); each registry function it supports (and a `supports` list the
 builder reads: a data source's description carries it as `functions`, and
 the builder offers and accepts only those, while a question that uses
-another says which function the data source cannot run); how it reads each way of storing time (R1), which of them
+another says which function the data source cannot run); the joins it
+can make (`joinStrategies`, carried the same way: MySQL and MariaDB have
+no full join, so the builder does not offer "Every row of both"); how it reads each way of storing time (R1), which of them
 sort as their times do (`time.ordered`), and time truncation and
 arithmetic in a zone (R2, R3); null ordering; true division; boolean
 results, and how a condition is made true or false for every row where
@@ -974,12 +1022,12 @@ written in, registered with the server as one entry
 | Member | Does |
 | --- | --- |
 | `id`, `displayName` | Names it; the id is stored on each data source. |
-| `form` | The connection form, as a `FormSpec`: controls, which are secrets, defaults, and the rare short help (labels and placeholders say the rest). The admin form is rendered from it, with every advanced control under one "Advanced options". |
+| `form` | The connection form, as a `FormSpec`: controls, which are secrets, defaults, and the rare short help (labels and placeholders say the rest). The admin form is rendered from it, with every advanced control under one "Advanced options". A text control that takes paths of files on the server says so (`serverPath`): the form lists under it the folders the server may open files from, which `GET /api/v1/engines` sends beside the engines (`fileRoots`), in place of an example path. |
 | `capabilities` | What it supports and how firmly (below). |
 | `defaultStatementLimit` | Optional: how many statements a source of the engine runs at once, all servers together, unless an administrator sets another number (16 when absent). |
 | `connect(config, context)` | Opens a pool and returns a connection with the members below. The context checks hosts and files, gives the source's time zone, what the dialect needs of every session (`session`: functions to register, settings to send), and a work folder of the source's own where the driver lets the engine write temporary files. |
 | `test()` | Checks reachability, credentials, and that the account allows what the dialect needs, with errors a person can act on. |
-| `introspect(options)` | Lists schemas, tables, columns, keys, and the columns each table is partitioned and sorted by, in pages, with schema filters. |
+| `introspect(options)` | Lists schemas, tables, columns, keys, and the columns each table is partitioned and sorted by, in pages, with schema filters; where it declares `resumesListing`, from after a given table (`after`), each page at the cost of a page. |
 | `run(request, options)` | Runs one statement and returns its columns, an async iterator of row batches, what the engine calls the statement, and what it read. |
 | `close()` | Releases the pool. |
 
@@ -992,6 +1040,7 @@ written in, registered with the server as one entry
 | `binds` | Whether the engine takes bound values. Without them only native queries without tags run: Novi never writes a value into a statement's text, so the pipeline refuses questions built without SQL and tags on such a source, saying why. |
 | `limits` | Which of a run's limits the engine itself enforces: time, rows, bytes of the result, and bytes a statement may read. |
 | `billsByRead` | Whether the engine bills by the data a statement reads; profiling is off by default for its sources. |
+| `resumesListing` | Whether a listing can begin after a given table, so a sync that stopped goes on from there. Every built-in driver does; a pass of a driver that cannot lists from the start. |
 
 - A request is `{ kind: "sql", text, params, kinds }` or a kind of the
   driver's own, so engines that are not SQL fit the same contract with
@@ -1159,11 +1208,20 @@ After a source is added, and on a schedule, Novi:
    humanized display name and an inferred semantic type. Tables and fields
    that disappear are marked inactive; one that returns under the same name
    is the same table, with its metadata and grants.
-   - There is no limit on how many tables a source has. A sync reads in
-     passes of at most 10 minutes, page by page, each page in a
+   - There is no limit on how many tables a source has. A sync (a round)
+     reads in passes of at most 10 minutes, page by page, each page in a
      transaction of its own; when a pass runs out of time, the next one
-     starts within a minute and goes on where it stopped. Each table
-     records the sync that last read it.
+     starts within a minute and goes on where it stopped: its listing
+     begins after the last table the round listed, so a pass costs what it
+     reads, not what came before. Each table records the round that last
+     read it.
+   - A round ends **unfinished** when a pass makes no progress (its
+     listing neither ended nor gave a table the round had not read, as
+     when it fails at the same place each time), or when it began more
+     than 24 hours ago. What it read stands; the next sync reads every
+     table from the start, so a round that ends `ok` has read every table
+     once since it began. The administrator sees "Sync did not finish" and
+     why.
    - Drivers list each schema's tables together, so once a listing moves
      past a schema, that schema was read in full. Only tables missing from
      a schema read in full are marked inactive; when the listing ends, so
@@ -1215,9 +1273,12 @@ After a source is added, and on a schedule, Novi:
 
 Admins can edit display names, descriptions, semantic types, visibility,
 displays, how a column stores times, and foreign keys the database does not
-declare. A sync never overwrites an edit: sync and edits each lock the rows
-they change and read them inside their transaction, so an edit committed
-at any moment is kept. Sync also records what it read
+declare. A sync never overwrites an edit: every change to a source's tables
+and fields (a sync's page, an edit, putting a property back) holds the
+source's row first and reads what it changes after, so a page and an edit
+wait for each other and an edit committed at any moment is kept. The lock
+is `FOR NO KEY UPDATE`, so a run recording an execution on the source does
+not wait for a page. Sync also records what it read
 from the database (comments, how times are stored, declared keys), so an
 edit can be put back to what sync found, one property at a time; sync then
 keeps that property current again. Administrators see which properties are
@@ -1226,6 +1287,80 @@ edits.
 Field visibility tidies what people see. It does not protect data: anyone
 who may query a table may read all of its fields. To keep columns from a
 group, give Novi a view without them.
+
+### Synced sources
+
+Some services hold data people want to chart but cannot answer Novi's
+questions: no joins, few functions, and an allowance of requests that
+every dashboard view would spend (Azure DevOps Boards; later DynamoDB).
+Novi copies such a service into a DuckDB file of the source's own and
+asks its questions there.
+
+- **A kind** (`packages/connectors/src/synced/types.ts`) declares its id,
+  connection form, how often it may sync, what its copy depends on
+  (`scope`: the account and what it reads, never the credentials), and
+  connects. A connection says which tables the service has now (columns,
+  types, key, relations, or `openColumns` for items of several shapes)
+  and pulls each one: batches of rows, keys that are gone, keys still
+  there (a sweep, for a service that does not say what it deleted), and a
+  mark to continue from. Each pull says what its rows replace: the whole
+  table, the rows of the keys it names, or every row from a value of one
+  column on. [Adding a synced source](extending.md#adding-a-synced-source)
+  walks through it.
+- **An engine like any other.** A kind is registered as an engine
+  (`syncedEngine` in `apps/server/src/engines.ts`): its driver is the
+  DuckDB driver over the copy, its dialect DuckDB's. Questions on it go
+  through the [pipeline](#running-a-query) unchanged: access rules, row
+  policies, limits, the cache, downloads. Its tables have no schema.
+- **The copy.** A sync writes a working copy (`work-*.duckdb`), never a
+  file a question reads. When it has read every table it publishes the
+  working copy under a new name (`copy-<generation>-*.duckdb`, with its
+  tables' declaration beside it) and, in one transaction, makes it the
+  copy questions read and raises the source's metadata generation, so no
+  result kept from the copy before is served as this one's. Pools open on
+  the new copy at their next lease; runs in flight finish on the one they
+  began on, which is kept until no run, download, or sync can still be
+  reading it (`tidy-copies`, every five minutes).
+- **Questions read only their copy.** The copy is opened read-only with
+  external access off and the configuration locked: another source's
+  file, a local file, an extension, or an attached database are refused
+  (`packages/connectors/test/synced.test.ts`). The folder is not served,
+  and is removed with the source.
+- **The sync.** The source's `sync` job reads the service into the
+  working copy, then, only when it published a copy, reads the copy's
+  tables as any sync does. A pass reads for at most 10 minutes and the
+  next goes on from the last batch written: each batch is written with
+  where its pull goes on from, in one transaction. Rows reach the file a
+  batch at a time, so a sync holds one batch whatever the size of the
+  service, and the working copy's writer uses at most 64 MB
+  (`WRITER_MEMORY_MB`), spilling to the copy's folder beyond it. A
+  failure keeps the copy before. A change of scope starts the copy over;
+  a new token does not.
+- **Columns change as the service's do.** A column a table newly declares
+  (a custom field) or declares with another type makes that table read in
+  full again; one it no longer declares is dropped. The metadata sync
+  then marks the field inactive, as for a database.
+- **Waiting.** Requests go through `SyncedContext.fetch`: the operator's
+  host rules on the address each name resolves to (no private address
+  unless allowed), `https` only, no redirects, bounded bodies. A
+  `Retry-After` delays the next request; a `429` or `503` is sent again
+  after the wait; a wait longer than a minute stops the pass, and the
+  next sync is not queued before the wait is over (`synced_copies.wait_until`).
+- **State** is in `synced_copies`: the published copy, its generation,
+  when its data was taken (`as_of`, the start of the sync that made it),
+  its size, the marks, the working copy, the last run (when, how long,
+  rows, requests, how it ended), and a stop asked for. An administrator's
+  stop names the sync job it stops, so it cannot stop a later one; the
+  pass stops within a batch, keeps what it wrote, and the next sync goes
+  on from there.
+- **How old an answer is.** A pool's lease carries its copy's `as_of`;
+  a result keeps it (`ResultSet.asOf`), the result's footer says "Data as
+  of 14:05", a dashboard card says it in its menu and when expanded, a
+  download's file name ends with it (`Orders (as of 2026-12-10 14.05).csv`,
+  on the report zone's clock), and `run_query` answers agents with it
+  (`asOf`). To agents' tools a synced source is a data source like any
+  other: they list it, describe its tables, and run queries on its copy;
+  nothing of its connection is in their answers.
 
 ## Running a query
 
@@ -1488,7 +1623,12 @@ it is.
 **Errors.** A failed run returns one of Novi's error codes and a message a
 person can act on, with the paths of any resolve problems. The database's
 own error text is shown only to people who may write native queries on
-that source. Why a source could not be reached (its host, port, database,
+that source, and with it, where the engine names one, the place in the
+question's text it failed at (`details.position`, an index into the text
+as written, found from the engine's place in the statement it ran:
+PostgreSQL's and Redshift's character, ClickHouse's byte; SQLite, DuckDB,
+and MySQL name none). A problem Novi finds in a template is placed the
+same way (`text[N]`). Why a source could not be reached (its host, port, database,
 or file) is shown only to administrators; everyone else reads that Novi
 could not reach the data source and to ask an administrator. Diagnostics
 are given only after every table that was found is authorized.
@@ -1506,6 +1646,7 @@ query work is rows in that database.
 | The statements it runs for everyone | `shared_executions`, one claim per statement | Its row is, and the claim's lease lasts (renewed after each heartbeat, never past the run's deadline and a lease; the deadline moves with the run's as it waits for a place) |
 | Its runs waiting on another server's statement | `execution_waiters` | Its row is |
 | Results for every server | `stored_results` and their chunks ([Cache](#running-a-query)) | Until they expire or are evicted |
+| Synced sources' copies | Files in `NOVI_SYNC_DIR`, which every server must share ([Synced sources](#synced-sources)) | The source is; a server that cannot find a copy refuses its questions and syncs, saying so |
 
 A server learns that something changed by `LISTEN`, on a connection of its
 own, and also looks on its own: every second while it waits, five times a
@@ -1649,6 +1790,9 @@ whether its values add up (sums and counts do, averages do not; only such
 columns get totals), the field it came from, and how its values are
 written.
 
+A result from a [synced source](#synced-sources) says when its copy was
+taken (`asOf`).
+
 Downloads do not go through this: they stream the database's own text for
 exact values.
 
@@ -1756,15 +1900,23 @@ says how.
 | Member | Does |
 | --- | --- |
 | `id`, `name`, `icon`, `group`, `skeleton` | Shown in the picker: the icon as its shapes, the group a built-in one or its own; the skeleton while it loads. |
+| `example()` | A result it draws and settings a person set, loaded only when asked for: the developer gallery and the web app's tests draw every registered visualization on its own. |
 | `suitability(columns, stats)` | How well it fits a result (its columns' roles, row count, distinct counts), with a reason when it does not. |
-| `panel` | The settings panel as sections of controls: column pickers, choices, toggles, numbers, colors, formats, and settings repeated per series or per column. |
+| `panel` | The settings panel as sections of controls: column pickers, choices, toggles, numbers, colors, formats, and settings repeated per series or per column. Every panel shows its sections in one order, read from what each holds (`orderedSections`): names and colors, then the data mapping (closed while the automatic mapping stands), then the rest. |
+| `settingsVersion`, `upgrades` | The version of the shape its settings are stored in (1 where left out), and a step from each older version, with settings stored at it for the tests. |
 | `resolve(columns, stats, stored)` | Complete settings: what the person set, filled in from the result, with an issue for each stored setting it could not keep and why (`gone`, `dropped`, `unfit`, `invalid`, `unmet`). |
 | `build(input)` | What to draw, and how to read a click on it. A chart names each mark drawn of the result's rows, with its table, and each other mark (a goal, values written on marks, a total) as an annotation. |
 | `variations(columns, stats)` | Settings worth drawing a result with besides the panel's choices and toggles, for the suite every visualization is held to. |
 
 - **Settings are stored sparse.** A question stores only what someone
   changed, and its chart type stays "automatic" until someone picks one, so
-  a chart adapts when its query changes instead of breaking. "Automatic"
+  a chart adapts when its query changes instead of breaking. They are
+  stored with the version of their shape (`Visualization.version`, left
+  out for 1, so settings saved before there were versions read as 1):
+  older ones are brought up through the implementation's steps before
+  they are drawn or edited (`upgradeSettings`); newer ones are not drawn,
+  and the chart says a newer version of Novi made them and offers its
+  table, which draws without them. "Automatic"
   is a ranking over the registry: the fitting visualization that asks most
   strongly to draw the result ([The automatic choice](extending.md#the-definition)).
 - **`build` returns a drawing**: Herceg chart options, a grid, a pivot, a
@@ -1782,15 +1934,18 @@ says how.
   that name (its title, its series' title, or the title written for it
   on the part that chose it alone), and by its name in the database
   ("sum_total") only where they do not.
-  A column in a table's lists (its order, hidden columns, bars) is
-  dropped and the rest kept. What is written for a column a picker chose
+  Where two pickers that may not share a column were both saved with one
+  (`ColumnControl.apartFrom`), the one read later is not drawn either:
+  "Split by and X axis cannot both be Team.". A column in a table's
+  lists (its order, hidden columns, bars) is dropped and the rest kept. What is written for a column a picker chose
   (a title, the settings of each series its values name) goes with that
   column and is read only for it (`ColumnControl.owns`,
   [How settings are stored](extending.md#how-settings-are-stored)). Any
   other setting drawn otherwise than set is said.
 - **What changes the reading is said wherever the drawing is read**: beside
   it, in its accessible description (a chart's own, which ends with
-  them), and in its exports, in the same words, from one list
+  them), and in its pictures and exports (as text a reader sees under
+  the drawing), in the same words, from one list
   (`Drawn.notices`, `noticesOf`): the rows cut short, rows not drawn, rows
   drawn otherwise (cut off, gathered as "Other"), then the
   settings not used as saved. A notice names a setting by its label in the
@@ -1803,30 +1958,76 @@ says how.
   control for a stored key, "A saved setting could not be used.". Several
   settings of the wrong kind are one line with their count ("3 saved
   settings could not be used.") that opens to each. The settings panel
-  lists them in the same words (`resolveSettings`).
+  lists them in the same words (`resolveSettings`). No stored value is set
+  aside in silence: a number outside its control's range is brought into
+  it and said ("Most slices could not be used as saved; it is 50."), and
+  a gauge's bands are put in order of their ends (which changes nothing a
+  band covers), those that cover no part of the dial and colors that
+  cannot be used said. `test/silence.test.ts` stores every setting of
+  every panel as a wrong value of its kind and holds that it is drawn or
+  said.
+- **A picker offers only what its chart takes there.** What a picker
+  needs of a column is its filter (`ColumnFilter`); which pickers may not
+  share a column is declared once, on either of a pair
+  (`ColumnControl.apartFrom`: a chart's X axis and Split by, a pivot's
+  Rows and Columns, a Sankey's From and To, a scatter's bubble size and
+  coordinates). The panel (`offeredColumns`) and `resolve`
+  (`SettingsReader`) read the same declaration: a picker does not offer a
+  column a picker apart from it stores, and an automatic choice moves off
+  a column a person chose. A map takes any number a person chooses for its
+  latitude and longitude; only its automatic choice looks for coordinates.
 - **The browser never combines rows of a measure that does not add up:
   no sum, share of a whole, stack, "Other", or total.** Comparing two
   values of one measure combines nothing and is allowed for any measure:
   the change between two periods, a value against a goal. Measures that
   add up are sums and counts (`isAdditive`). Stacks, shares (pie, funnel,
   treemap, sunburst, Sankey), a pie's "Other", a histogram's bins, a
-  pivot's totals and its cells of several rows, a table's totals, and a
-  sort by total take only those. A measure that does not add up (an
+  pivot's totals and its cells of several rows, a heatmap's cell and a
+  radar's vertex of several rows (`reduce: "sum"`), a table's totals, and
+  a sort by total take only those. A measure that does not add up (an
   average, a distinct count) is drawn side by side instead of stacked,
   sorted by its largest value, and a part of a whole does not fit it
-  ("Needs a number that adds up"). Under such a measure a table's totals
-  cell is empty and says nothing on screen; its accessible name says the
-  measure is not totalled ("Average is not totalled").
+  ("Needs a number that adds up"). A funnel compares its steps and adds
+  nothing up: it takes any measure, with one row for each step where the
+  measure does not add up. Under such a measure a table's totals cell is
+  empty; its accessible name says the measure is not totalled ("Average
+  is not totalled"). "Total" stands under the first shown column that is
+  not a measure, wherever columns are moved or hidden, and under no
+  measure; with none shown, the row alone is named "Total".
 - **No mark covers another.** A chart along an axis fits where each row
   has a place of its own along it, or one place and one more grouping (not
-  a time) that splits one number into series; otherwise it does not fit,
-  says why, and the automatic choice draws a pivot or a table. Lines and
+  a time) that splits its numbers into series; otherwise it does not fit,
+  says why, and the automatic choice draws a pivot or a table. Several
+  numbers split by a grouping draw a series for each pair of number and
+  value ("Revenue, North"); stacked, each number stacks apart. Lines and
   areas are drawn in the axis's order whatever the rows' order. Bars along
   times need times grouped by a unit: Herceg makes bars as wide as the two
-  closest times allow. A combo's bars on its right axis would cover those
-  on its left: they are drawn as a line, and the settings say so. Bars and
-  areas start at zero, which a logarithmic axis does not have: an axis
-  with either on it stays linear, and the settings say so.
+  closest times allow. A combo's bars on both axes stand side by side
+  along names; along times or numbers Herceg would draw them over each
+  other, so its right axis' bars are drawn as a line, and the settings say
+  so. Bars and areas start at zero, which a logarithmic axis does not
+  have: an axis with either on it stays linear, and the settings say so.
+- **A pair of a number and a value** is a series of its own: its key is
+  `pairKey(measure, value)` (`["sum_cost","North"]`), and it takes a color
+  and no name (Herceg names it by its parts). Up to the palette's eight
+  pairs each has its own color, the first number's pairs those of their
+  values; past it, each value's color, the numbers told apart by the
+  legend and their stacks (a color saved for a pair or a number, which
+  is not shown then, is said). A color saved for a value or for a number
+  still applies to its pairs, a pair's own first.
+  Past twenty series the picker ranks such a chart low.
+- **Every series is named, at every size.** On a phone and in the
+  smallest card the legend stays, above or below the plot, its names
+  wrapped or shortened (`isSmall`); axis titles, a pie's names in place,
+  and a scatter's key of sizes give way first. Charts that name their
+  parts where they draw them (funnel, treemap, sunburst, Sankey) need no
+  legend. `test/small.test.ts` holds it for every visualization.
+- **A time axis names each bucket so it can be read alone** ("Jan 2026",
+  not "2026" under a lone January): its ticks take the field's format.
+- **Lines and a combo's lines and areas** draw a dot at each value ("Dots
+  at each value") by default where a series has at most 24 values; an area
+  only where it has one series, or series of one value each (an area of one
+  value is its dot). The edges of several areas show their values.
 - **Tables and field displays are made once per result**, outside the
   definitions: `toHercegTable(result)` and `fieldRules(columns, settings)`.
   Formats are Herceg's field displays, stored as they are, so one setting
@@ -1841,7 +2042,9 @@ says how.
   free one, so the series present always differ (up to the palette's
   eight). A series keeps its color when a filter changes which series are
   present, unless it had stepped aside for a series the filter removed. A
-  color chosen in a chart's settings never moves.
+  color chosen in a chart's settings never moves. A Sankey's nodes take
+  colors so too, and a funnel's steps one color; each node and step takes
+  a color and a name of its own, as a series does.
 - Charts take Herceg's `auto` theme with tokens bound to Novi's CSS
   variables, so they follow light and dark mode.
 - **Words a drawing writes itself** ("(empty)", "Other", what it says of
@@ -1864,8 +2067,9 @@ worse than no chart.
 | A row with no place: no time on a time axis, no number on a number axis, no coordinates, no size | Not drawn. The drawing's `issues` count it ("3 rows have no Created at and are not shown"), the page shows them under the drawing, and the drawing's text alternative says them in the same words: a chart's description, and for every other drawing the notice itself. |
 | A missing measure | Never zero (below). |
 | A number that cannot be drawn: infinite; negative where only zero or more can be (a slice, a rectangle, a size); a flow of zero or less | Counted as missing places are. |
-| Rows sharing one place where a mark keeps one (a radar's spoke, a heatmap's cell); a flow closing a cycle | Counted, saying which is shown ("2 rows have the same Month and Team as a later row; the later one is shown"). |
+| Rows sharing one place where a mark keeps one (a radar's spoke, a heatmap's cell); a flow closing a cycle | Summed where the measure adds up (the cell's color and the key read the sum, a click stands for the cell's groupings). Otherwise counted, saying which is shown ("2 rows have the same Month and Team as a later row; the later one is shown"). |
 | Rows sharing a pivot's cell, of a measure that does not add up | The cell says "Several values" and is counted ("2 rows share a cell, and values of Average cannot be combined"). |
+| A latitude or a longitude that no place has (beyond 90° or 180°) | Not drawn, and counted ("1 row has a Latitude that no place has and is not shown"). |
 | Rows past an end a person set for a value axis (a chart's, a scatter's), or for a dial | Drawn to the edge and cut off, or not drawn where a mark has no length (a point), and counted in the same words everywhere ("go past the ends set for the axis"; a dial's ends are its own: "set for the dial"). An end left open comes from what is drawn: the stacks' extents for a stack, the values above zero on a logarithmic axis. An end the scale cannot have (zero or below on a logarithmic axis, ends that do not rise) is not used, and the chart says so beside it. |
 
 How each visualization draws a missing measure:
@@ -1880,17 +2084,22 @@ How each visualization draws a missing measure:
 | Scatter, map | No point (a missing size too), counted |
 | Heatmap | An empty cell |
 | Radar | No vertex: the outline breaks |
-| Histogram | A row with no number is in no bin, counted; a bin of the query with no height has no bar, counted. Bins start at the smallest bin's edge, aligned to the binning's origin |
+| Histogram | A row with no number is in no bin, counted; a bin of the query with no height has no bar, counted; a row's height, where a measure is chosen for rows binned here, of none or below zero is counted. Bins start at the smallest bin's edge, aligned to the binning's origin |
 | Box plot | Not in its box's spread, counted |
 | Candlestick | No candle without all four prices, or with an open or close outside its low and high, counted |
 | Number, progress, gauge | "–"; rows after the first, which is the one shown, are counted |
 | Trend | A gap in its line; a row with no period is counted. With its line off, the periods before the two it compares are counted |
 | Table | The column's missing text ("–") |
-| Pivot | An empty cell, where totals are shown (cells are sums) as where they are not; a total of no values is empty too. A cell of several rows of a measure that does not add up says "Several values", cell by cell: a cell of one row with no value beside it is blank. Herceg writes a measure's empty cells alike unless a cell has no rows, so such a row is left out of the pivot where its row and column keep other rows and it holds no other value; where it cannot be, the measure's empty cells say "Several values or none" |
+| Pivot | An empty cell, where totals are shown (cells are sums) as where they are not; a total of no values is empty too. A measure that does not add up, a text, or a time is written as its one value (Herceg's `only`): a cell of several values says "Several values", one of none the empty text |
 
 `chartTable(result)` is the result's table for charts, where a text or
 boolean column's missing value is the empty group's key (`EMPTY`); grids
 and pivots read `toHercegTable(result)`, which keeps it missing.
+What a chart leaves out it leaves out itself, before Herceg sees its
+rows: Herceg's own report of what a mark left out (`report: true`) is
+empty for every drawing, but for what Novi draws on purpose, a missing
+measure as a gap or an empty place and an infinite one beside the row's
+other measures (`test/report.test.ts`).
 `packages/viz/test/accounting.ts` reads what each mark hands Herceg by
 Herceg's own rules, `prepared.ts` that it holds the result's values
 exactly, and `read.ts` and `placed.ts` the SVG Herceg draws of it against
@@ -1908,9 +2117,37 @@ wrong, under every setting a person can set ([Tests](extending.md#tests)).
 | Distribution and relation | Scatter and bubble, histogram, box plot, heatmap |
 | Flow and other | Sankey, radar, candlestick, map of points |
 
-In Node, Herceg writes charts as SVG and PDF; that is what exports and
-scheduled reports will use. A drawing can be written as SVG
-(`drawingToSVG`); no screen offers a chart as a picture yet.
+**A chart as a picture.** "Download" on a question's answer, on a
+dashboard card, and on a card's expanded view offers the drawing on
+screen as SVG and PNG beside its rows, made in the browser from the same implementation, result, and
+settings, by the registry alone (`drawPicture`, `Visualization`'s
+`onPicture`):
+
+| Part | Is |
+| --- | --- |
+| Size | 960 by 540 CSS pixels, a 16:9 slide's size in points, so on a whole slide its text reads at the size it has on screen; taller where its words need room. PNG at twice that (1920 by 1080). |
+| Theme | The mode on screen, in literal colors on Novi's card surface. |
+| Title | The settings' title, else the question's or card's name; the settings' description under it. Wrapped to the width, three lines at most. |
+| Drawing | Drawn again at the room left, with no title of its own: a chart's Herceg static SVG (its legend among it), a tile written by Novi, or a self-drawn visualization's `toSVG`. |
+| Notices | Every notice the drawing says of itself (`Drawn.notices`), under it in its words, wrapped, in the quieter ink, which holds 4.5:1 on the surface in both modes. Herceg's own caption of what it left out (`omissionCaption`) is not drawn: Novi's notices say more. |
+| File | `<name>.svg` or `<name>.png`, the question's name without what file systems refuse. |
+
+The document says how it looks in presentation attributes alone: no
+style elements or attributes, no scripts, nothing that loads from
+elsewhere; text from a database or a person is escaped, and a picture
+that would run or load something is refused. The PNG is the SVG drawn
+as an image from a `blob:` address on a canvas, which the content
+security policy's `img-src` allows for this alone
+([Content security policy](#content-security-policy)); it is drawn in the fonts of the
+system it is made on, since an image cannot use the page's.
+
+Tables and pivot tables offer no picture: a picture holds the rows that
+fit in it, which for most results is a part of the answer that looks
+like the whole; their rows are downloaded as files instead. A
+self-drawn visualization without `toSVG` offers none either.
+
+In Node, Herceg writes charts as SVG and PDF; `drawPicture` runs there
+too, for scheduled reports.
 
 ## Dashboards
 
@@ -1992,7 +2229,12 @@ scheduled reports will use. A drawing can be written as SVG
   click and needs `query` on the data.
 - **Editing** works on the same page, on one draft of the dashboard, with
   undo, saved or discarded as a whole. Cards are moved and resized by
-  dragging or from the keyboard; the others move down to make room. A
+  dragging or from the keyboard; the others move down to make room. On a
+  phone the editor shows the phone's layout, cards in reading order, and a
+  card moves a step in that order from its menu (`step-card`): it trades
+  places with its neighbour, each keeping its size, or, where the sizes do
+  not allow that without reordering others, their whole boxes; a card
+  added there goes below every card. The grid library is not loaded there. A
   layout packed to the top stays packed, and one laid out with gaps keeps
   them. A save someone else got ahead of offers to keep the person's
   changes on top of theirs or to discard them. Keeping merges property by
@@ -2218,8 +2460,15 @@ and by the admin screens to explain):
 - The rows a person sees of a table are the union of what each group that
   gives the table shows: its policy's rows, or all rows if that grant has
   no policy. A policy therefore has no effect on someone another group
-  gives the same table unrestricted; the admin screen says so beside the
-  policy and shows each person's effective access.
+  gives the same table unrestricted.
+- What a change to one group's data grants does is worked out by `core`'s
+  `grantChangeEffect` over the grants before and after it: nothing, when
+  a wider grant in a group that holds every member (Everyone, or one the
+  server's data permissions answer lists in `overlaps`) gives the same;
+  nothing for some members, when such a group holds only some of them; or
+  a change. The data permissions screen says it on each change it
+  confirms and beside a standing exception or policy, naming the grant
+  that decides and going to it, and shows each person's effective access.
 - A user attribute a policy reads that the user lacks matches no rows.
   An attribute with several values matches any of them where the policy
   compares it with `=` (or none of them, with `!=`) or lists it in `in`;
@@ -2266,8 +2515,24 @@ and by the admin screens to explain):
 - Seeing content never gives data: both grants are always needed.
 - Queries run as the person asking, never as their author.
 - Personal collections are their owner's (and administrators').
+- **A new installation** starts with one content grant: Everyone `edit` on
+  the root collection, so the first people invited can save where their
+  colleagues will see it. It is made in the transaction that creates the
+  first administrator, shows in Permissions like any grant, and can be
+  narrowed there. An installation set up before keeps the grants it has:
+  no migration widens anyone's access.
+- **Who can open a collection** is part of every collection the API
+  returns (`audience`): its owner alone for a personal collection,
+  everyone when Everyone may see it, or the groups that may (the first
+  three by name, and how many more), each decided by `core`'s
+  `groupsThatCanSee` over every group's grants. Screens say it wherever a
+  collection is offered or shown.
 - New data sources ask who may use them: everyone may build questions,
   everyone may see saved questions, or administrators only.
+
+An agent is decided as its person is, then narrowed by its token's scopes
+and limits ([Who an agent is](#who-an-agent-is)): it never gets what its
+person would be refused.
 
 All decisions go through one module in the server. Routes never test
 groups themselves, and API responses carry what the person may do
@@ -2278,25 +2543,25 @@ app offers exactly those and never recomputes them.
 
 ## Agents
 
-Novi can be used by software agents as well as by people: an assistant
-inside the app, and outside agents (a chat app, an editor, a script)
-through the Model Context Protocol. Both use one set of tools over the same
-services and the same access rules as the web app. The parts marked
-planned are not built; the design below is what the rest of the app is
-kept ready for.
+Novi can be used by software agents as well as by people: outside agents
+(a chat app, an editor, a script) through the Model Context Protocol now,
+and an assistant inside the app later. Both use one set of tools over the
+same services and the same access rules as the web app. Running agents is
+in [running.md](running.md#agents); adding a tool, in
+[extending.md](extending.md#adding-a-tool-for-agents).
 
 | Part | Design | Status |
 | --- | --- | --- |
-| Typed documents | Queries, visualization settings, parameters, and dashboard layouts are JSON documents with schemas in `core`. Every edit function of the query library is total: it returns the new query, what it had to drop, or a refusal, and `resolve` returns problems with paths and messages, so a model can correct itself. `sentence()` shows a person what an agent built in the product's words. | Exists |
-| Typed routes | Every route is a contract in `core`. A JSON Schema of each (for tools and an OpenAPI description) is derived from it. | Contracts exist; the derived descriptions are planned |
-| Who an agent is | The person who authorized it is the ceiling: an agent can do nothing that person cannot, and their row policies apply. Under that ceiling the agent has an identity of its own: the client, the token, the scopes the person approved (read content, read data, save drafts, publish), the data sources and collections it was limited to, and its budgets. Access rules take that invocation context with the subject; audit events and query executions record it; a person or an administrator can revoke it. | Subjects exist; the invocation context is planned |
-| Tools | A registry. A tool is a name, a description, input and output schemas, the scope it needs, and a handler over the server's services: find content, list data sources and tables, describe a table, check a query, run a query, read a question or dashboard, draft a question or dashboard. | Planned |
-| Proposing and committing | Tools make drafts. A draft becomes a saved question or dashboard, or replaces one, only by an act of the person in the app, or, for an outside client, by a separate tool that needs the publish scope, the revision being replaced, and a description of the change that is recorded. Saving is idempotent, nothing is deleted by a tool, and a draft goes to the person's own collection unless they chose another. | Planned |
-| What leaves Novi | Disclosure is decided apart from access. For each model provider, and for outside clients, an administrator chooses what tool results may hold: metadata only, or rows as well, with limits per call and in total. "Metadata only" covers every path: no rows, sample values, value lists, stored SQL, descriptions marked sensitive, or database error text. Once a result has left for an outside client, Novi no longer controls it; the consent screen says so. | Planned |
-| Budgets | Per invocation and per person: tool calls, statements and their warehouse work, rows and bytes returned in total, and model usage. | Planned |
-| MCP server | An adapter over the tool registry at `/mcp`, built on a maintained implementation of the protocol, speaking JSON-RPC over streamable HTTP (not the app's own run stream), for named protocol revisions and tested against named clients. Bearer tokens only, checked apart from the browser's cookie and cross-site rules. Novi is the resource server and its own authorization server: discovery of both, authorization code with PKCE, tokens bound to this resource, a person, and scopes, with expiry and revocation; client metadata fetched under the same host rules as data sources. Personal access tokens for scripts. Off until an administrator turns it on. | Planned |
+| Typed documents | Queries, visualization settings, parameters, and dashboard layouts are JSON documents with schemas in `core`. Every edit function of the query library is total, and `resolve` returns problems with paths and messages, so a model can correct itself. `sentence()` shows a person what an agent built in the product's words. | Exists |
+| Typed routes | Every route is a contract in `core`; each tool's input and output are zod schemas in `core` (`agent-tools.ts`), from which their JSON Schemas are derived. | Exists; an OpenAPI description of the routes is planned |
+| Who an agent is | An invocation travels with the person's subject (below). | Exists |
+| Tools | A registry in the services (`apps/server/src/agents`), eleven tools. | Exists |
+| Proposing and committing | Drafts, and a publish tool that needs its own scope. | Exists |
+| What leaves Novi | One choice per installation for outside clients: metadata only, or rows as well. | Exists; a choice per model provider is planned |
+| Budgets | Per token and per person, per day. | Exists for calls, statements, rows, bytes returned, bytes read; model usage is planned |
+| MCP server | `/mcp`, with personal access tokens. | Exists; Novi as its own authorization server (discovery, authorization code with PKCE, tokens bound to this resource, registered clients) is planned |
 | Assistant | A panel in the app. The person asks; a model calls the same tools, in a loop Novi runs; what it makes appears as a draft the person reviews and saves. | Planned |
-| Model providers | A registry, like sign-in providers. A provider declares who owns its credentials (each person, as when they sign in with ChatGPT to use their own plan; or the installation, as with a key an administrator sets), where its calls run, which models and tool use it supports, how a connection is refreshed and revoked, and how usage is reported. Connecting a provider is separate from signing in to Novi. Per-person credentials are stored encrypted. Whether a provider allows a shared server to hold people's own subscriptions is the provider's decision: such a provider is offered only for deployments it supports. | Planned |
+| Model providers | A registry, like sign-in providers: who owns the credentials (each person, or the installation), where calls run, which models and tool use it supports, how a connection is refreshed and revoked, how usage is reported. Per-person credentials are stored encrypted. | Planned |
 | Other MCP servers | An administrator may give the assistant tools from other MCP servers. | Later |
 
 Rules for every agent, whatever it runs on:
@@ -2305,13 +2570,189 @@ Rules for every agent, whatever it runs on:
   [pipeline](#running-a-query): the same authorization, row policies,
   limits, and records.
 - What a database or a person wrote (rows, names, descriptions, SQL) is
-  data, never instructions, and tool results mark it as such. That does
-  not make a model immune to it: text in a result can ask for something
-  the person is allowed to do. The defences are therefore in the server,
-  not the model: drafts instead of saves, scopes, limits on where an agent
-  may read and write, disclosure rules, and budgets.
+  data, never instructions: a tool's result holds it under `data`, and
+  Novi's own words (`note`, a refusal's `message`) hold none of it. That
+  does not make a model immune: text in a result can ask for something
+  the person is allowed to do. The defences are therefore in the server:
+  drafts instead of saves, scopes, limits on where an agent may read and
+  write, disclosure, and budgets.
 - No tool reads secrets, changes grants or sign-in settings, or adds a data
   source. Administration stays with people.
+
+### Who an agent is
+
+The person is the ceiling, decided as they are at each call: their groups,
+their row policies, whether they may sign in. Under it, the invocation
+(`identity/invocation.ts`) is the agent's own identity: the token, its
+client (as the client names itself), the scopes the person allowed, the
+data sources and collections it is limited to, and the tool being called.
+It is a field of the person's subject, so every rule takes it; the access
+checker decides as for the person, then narrows:
+
+| Scope | Lets an agent | Narrowing in the checker |
+| --- | --- | --- |
+| `content:read` | Find and read collections, questions, dashboards; list data sources and tables; describe a table; check a query. Every token has it. | Content is at most `view`. |
+| `data:read` | Run queries and see rows. | No statement is prepared without it (`requireRows` in the pipeline's prepare phase). |
+| `data:sql` | Send SQL, where the person may write SQL. | `native` only with it. |
+| `drafts:write` | Save drafts. | Drafts are judged by `draftingChecker`, as the person would save them, within the token's limits. |
+| `content:publish` | Publish its own drafts. | Content up to `edit`. |
+
+- Who can open a collection, question, or dashboard (the groups' names,
+  or everyone), which people see in the app, is told to no agent, whatever
+  results may hold: it is how the organization is arranged, not content
+  or data, and no tool acts on it.
+- A limit to data sources hides every other source; a limit to
+  collections hides every other collection and what it holds. The
+  person's own collection is not implied: a token limited to Finance does
+  not write to it.
+- A person who is an administrator keeps their access to content and
+  data through an agent, but an agent is never an administrator for
+  administration (`isAdministrator` is false), and no tool offers any.
+- Each call is recorded: an audit event `agent.call` with how it ended
+  (never its input or output), and each statement's execution, both with
+  the token, client, and tool. A revision an agent published records the
+  change it described and its token.
+
+### Tools
+
+| Tool | Scope | Results hold | Does |
+| --- | --- | --- | --- |
+| `find_content` | `content:read` | metadata | Questions, dashboards, collections by words, a part at a time. With metadata only it searches names alone. |
+| `read_question` | `content:read` | metadata | One question: its query document, columns, sentence, revision. Stored SQL only where results may hold rows. |
+| `read_dashboard` | `content:read` | metadata | Filters, tabs, cards, and its own questions. A text card's text only where results may hold rows. |
+| `list_data_sources` | `content:read` | metadata | What the agent may read, and whether it may send SQL there. |
+| `list_tables` | `content:read` | metadata | Tables of a source, a part at a time. |
+| `describe_table` | `content:read` | metadata | Fields, keys, and what the engine supports. Profiles and value lists only where results may hold rows. |
+| `check_query` | `content:read` | metadata | Resolves and compiles a query document for its engine as running it would, and says what the query library or the compiler refuses, where, in their words. Runs nothing. |
+| `run_query` | `data:read` | rows | A query document, or a saved question, through the pipeline: at most the rows per answer and 64 KB, saying what was left out, and, from a [synced source](#synced-sources), when its copy was taken (`asOf`). |
+| `draft_question`, `draft_dashboard` | `drafts:write` | metadata | Saves a draft and answers with its link. |
+| `publish_draft` | `content:publish` | metadata | Saves one of the token's own drafts, into the person's own collection or the collections the token is limited to. |
+
+A tool that holds rows is not offered where results may hold metadata
+alone. A call goes through `callTool`: the call is counted against the
+budgets (one refused for its name or its input too), the tool must be one
+the token is offered, its input is parsed, the handler runs with a checker for the call, its answer is checked against
+its output schema (one that does not match is a refusal, logged), and what
+it used is charged. Refusals come back as answers, never as protocol
+errors: the code and Novi's words, with any text someone else wrote (a
+name in an error, a query's problems, a database's message where results
+may hold rows and the person may write SQL) under `data`.
+
+### Drafts and publishing
+
+- A draft is the person's alone, made by one token, and listed nowhere. Its
+  link (`/drafts/:id`) opens the page the person knows holding it as
+  unsaved changes: a question's on the question page (a new one suggests
+  the agent's name when saved; one written in SQL, which needs a token
+  with `data:sql` and a person who may write SQL there, opens in the SQL
+  editor; a saved SQL question is not replaced by a draft yet), a
+  dashboard's in its editor (a new
+  dashboard is made first, named as the draft says). The person saves it
+  as they save anything. A draft of a dashboard that changed since it was
+  made does not open over the change.
+- A draft that replaces something names the revision it was read at.
+  `publish_draft` refuses with `conflict` when the item moved on, and
+  only the token that made a draft may publish it.
+- `publish_draft` writes only into the person's own collection, or into
+  the collections its token is limited to, though the person may write
+  more widely: a place everyone sees (the root collection of a new
+  installation, where everyone may save) is chosen by the person, by
+  limiting a token to it or by saving the draft from its link.
+- Publishing is idempotent: the draft is marked published inside the
+  transaction of the save it makes, so a publish called twice, or twice
+  at once, saves once and answers the same. A new dashboard is made in two
+  steps (made empty, then its document saved) with the draft naming the
+  dashboard after the first, so a publish called again after a failed
+  second step finishes it rather than making another; an empty dashboard
+  can stay if it is never called again.
+- Nothing is deleted by a tool. Publishing a dashboard puts the dashboard's
+  own questions its draft no longer shows in the trash, as the editor's
+  save does; they can be restored.
+- A draft expires a week after it is made; the pruning job deletes it.
+
+### What results hold
+
+An administrator chooses what tool results for outside clients may hold.
+Off by default; when turned on, metadata only.
+
+| Results may hold | Left out |
+| --- | --- |
+| Metadata only | Rows, `run_query`, profiles and value lists, stored SQL, descriptions (of sources, tables, fields, questions, dashboards, collections), text cards' text, database error text. Search reads names only. Filters' saved values are kept: they are part of a question's query. |
+| Rows | Nothing more than the limits: rows per answer (100 by default, at most 2,000), 64 KB of rows per answer, and the budgets. |
+
+Once a result has left for an outside client, Novi no longer controls it;
+making a token says so.
+
+### Budgets
+
+Each token and each person has a day's budget of tool calls, statements,
+rows returned, bytes returned, and bytes the data sources read (where they
+say). They are counted in the application database (`agent_usage`), so
+every server counts the same; a key's day begins at its first call, and
+begins, ends, and says when it renews on the database's clock, never a
+server's.
+
+- A call is counted before it runs, in the statement that reads the
+  counters, and refused (`rate-limited`, with when to try again) when
+  either budget is spent; what it used is added when it ends. Calls
+  running at once when a budget runs out finish, so a budget can be passed
+  by what they return. The count is one statement on the counter's row,
+  so servers asking at once for a budget's last call pass it once.
+- A spent budget of statements or rows leaves an agent its metadata.
+- A server whose database a newer release has upgraded refuses `/mcp`
+  as it refuses the API ([New versions](running.md#new-versions)).
+
+### The endpoint
+
+`/mcp` serves the registry on the maintained TypeScript SDK
+(`@modelcontextprotocol/server`), over Streamable HTTP, statelessly: each
+request builds a server for its own caller, so any server of a deployment
+answers any request. In order:
+
+1. Agents turned off: the path, and its metadata, answer as paths that do
+   not exist (`404`).
+2. A body over 1 MB: `413`. An `Origin` that is not the site's own: `403`.
+3. A bearer token, read apart from sessions: the session cookie is never
+   read here, and a bearer token is never read on `/api`. None: `401`
+   with `WWW-Authenticate: Bearer resource_metadata="…"`. One that is not a
+   live token of a person who may sign in: `401` with
+   `error="invalid_token"`, the same whether it is not a token, revoked,
+   expired, or its person deactivated; these are limited per address.
+4. The SDK answers the protocol, offering only the tools the token's
+   scopes and the results' choice allow, each with its input and output
+   schemas, annotations, and an answer both as structured content and as
+   the same JSON in text.
+
+| Protocol revision | Served |
+| --- | --- |
+| 2026-07-28 | Statelessly, its own way. A client ending the request cancels the call. |
+| 2025-11-25, 2025-06-18 | Statelessly. `notifications/cancelled` aborts a running call of that token and request id on the same server; one that reaches another server finds nothing, and the call runs to its end or its time limit. |
+| Any other named in a request | `400`. An older client is offered 2025-11-25 at `initialize`. |
+
+Every answer, refusals included, carries the site's security headers
+and its content security policy, with no style nonce: `/mcp` serves JSON
+and event streams, never a page, so nothing there needs the policy
+loosened.
+
+The resource's metadata (RFC 9728) is at
+`/.well-known/oauth-protected-resource/mcp`. It names no authorization
+server: tokens are personal, made in the app, until the authorization
+flow is built.
+
+The request log names the person, as for a session; logs never hold a
+token's text, a statement's values, or rows, and what the SDK reports is
+logged by its kind alone.
+
+### Tokens
+
+| Property | Value |
+| --- | --- |
+| Text | `novi_pat_`, 43 characters of base62 (256 random bits), and a 6-character base62 CRC-32 of them, so a leaked token is recognisable and a scanner can tell one from a look-alike. |
+| Kept | Its SHA-256 alone. Shown once, when made. |
+| Belongs to | A person and a client: personal tokens to the one built-in `personal` client, so tokens a registered client is issued later fit the same rows. |
+| Lifetime | 30 days unless the person chooses (at most the administrator's longest, 90 by default). |
+| At most | 50 live tokens per person, counted under a lock on the person. |
+| Ends | Revoked by its person or an administrator, at once on every server; expired; or its person deactivated. Revoked and expired tokens are deleted 30 days later. |
 
 ## Security
 
@@ -2333,8 +2774,13 @@ Rules for every agent, whatever it runs on:
 | Script injection | Text from databases and users rendered as text; Markdown through a sanitizer; links limited to `http`, `https`, and `mailto`; a [content security policy](#content-security-policy). |
 | Password guessing | Limits by account and by address, kept in the database so replicas share them, each attempt counted in one statement before its password is hashed, so attempts made at once cannot pass the limit together; forwarded addresses trusted only from configured proxies. |
 | Runaway queries | Time, row, and byte limits; cancellation that reaches the engine; bounded pools and queues; limits per user and per source. See [Large data](#large-data). |
-| Leaks through logs and errors | No SQL parameters, rows, or secrets in logs: a failed statement is logged by its SQLSTATE, constraint, and operation, and a driver's error by its code, never by their text; database error text only for people with native access. |
+| Leaks through logs and errors | No SQL parameters, rows, or secrets in logs: a failed statement is logged by its SQLSTATE, constraint, and operation, and a driver's error by its code, never by their text; database error text only for people with native access. Where a source is, and what its driver said of reaching it (a sync's failure and progress, a run that could not reach it, a connection test), only for administrators: anyone else gets the state alone. |
 | Formulas in exported files | Cells that start a formula are escaped in CSV. |
+| An agent doing more than its person may | Decided as the person at each call, then narrowed by the token ([Who an agent is](#who-an-agent-is)); a test checks for every person and question of a sample that an agent's runs answer as the person's own or are refused. |
+| Text in data steering an agent | Others' text only under `data`; drafts instead of saves; publishing a separate scope, of the token's own drafts, at the revision read; scopes and limits; budgets; nothing that administers. |
+| Stolen tokens | Shown once, kept as hashes, with a recognisable prefix and checksum; lifetimes; revocation that holds at the next request on every server; tokens that are not valid answered alike and limited per address. |
+| Other sites' pages calling `/mcp` | A bearer token only, never a cookie; an `Origin` other than the site's refused. |
+| Data leaving through agents | Off by default; metadata only until an administrator lets rows out; rows per answer, bytes per answer, and budgets. |
 
 ### Content security policy
 
@@ -2342,28 +2788,41 @@ Every response carries one (`apps/server/src/http/security.ts`).
 
 | Directive | Allows | Why |
 | --- | --- | --- |
-| `script-src 'self'`, `script-src-attr 'none'` | Scripts from the site; no inline scripts or event attributes | The theme script that runs before the first paint is a file. |
-| `style-src 'self' 'nonce-…'` | Stylesheets from the site, and `<style>` elements carrying the page's nonce | Libraries add `<style>` elements as the app runs: the scroll lock of dialogs and menus, a select's list. |
-| `style-src-attr 'unsafe-inline'` | Inline `style` attributes | Herceg and the app place and size elements with them. |
-| `img-src`, `worker-src` | The site, plus `data:` and `blob:` (`data:` also for fonts) | Generated images and workers. |
-| `frame-ancestors 'none'`, `object-src 'none'`, `base-uri`, `form-action`, `connect-src` | Nothing, or the site | No framing, plugins, or requests elsewhere. |
+| `script-src 'self'`, `script-src-attr 'none'` | Scripts from the site; no inline scripts, event attributes, or `eval` | The theme script that runs before the first paint is a file. |
+| `style-src 'self' 'nonce-…'` | Stylesheets from the site, and `<style>` elements carrying the page's nonce | Libraries add `<style>` elements as the app runs (below). |
+| `style-src-attr 'none'` | No `style` attribute | The app and Herceg size and place elements through the CSSOM (`element.style`), which no policy governs; nothing writes a `style` attribute as markup. |
+| `img-src 'self' blob:` | Images from the site, and `blob:` addresses the page's own scripts made | A chart is saved as PNG by drawing its SVG picture, as an image from such an address, on a canvas ([A chart as a picture](#visualizations)). Nothing loads a `data:` URL. |
+| `font-src`, `worker-src`, `connect-src`, `base-uri`, `form-action` | The site | Fonts and icons are files of the build; nothing loads a `data:` or `blob:` URL, and the app starts no worker. |
+| `frame-ancestors 'none'`, `object-src 'none'` | Nothing | No framing or plugins. |
 
 - **The nonce.** The server makes 128 random bits for each response of
-  the page and writes them where the build left a placeholder (Vite's
-  `html.cspNonce`, on the page's tags and in
-  `<meta property="csp-nonce">`). The page is sent `Cache-Control:
-  no-store`. Other responses name no nonce; scripts never take one.
-- **In the app.** `ui/styleNonce.ts` reads the nonce once at start and
-  gives it to the scroll lock (`get-nonce`) and to each Radix part that
-  takes a `nonce`. A part that adds a `<style>` element takes it from there.
-- **Styles a script makes.** Herceg's grid adds `<style>` elements and
-  takes no nonce (it is on Herceg's roadmap), and without its stylesheet
-  a table is one column of values. So from the start of the app, every
-  `<style>` element made with the page's `createElement` carries the
-  nonce (`ui/styleNonce.ts`). Only scripts can make one that way, and
-  only the site's scripts run; a `<style>` that arrives as markup, which
-  is what the policy guards against, is still refused. When Herceg takes
-  a nonce or adopts its stylesheets without `<style>` elements, this goes.
+  the page and writes them in `<meta name="novi-style-nonce">`, where the
+  page holds a placeholder (`apps/web/index.html`): the nonce's only place
+  in the page, on no script or link. The policy names it in `style-src`
+  alone. The page is sent `Cache-Control: no-store`, and is never served
+  as a file, under any spelling of `index.html`; the build's other files
+  are served by their exact names. Other responses name no nonce.
+- **Who takes it.** `ui/styleNonce.ts` reads the nonce once at start and
+  gives it to each library that adds a `<style>` element as the app runs:
+
+  | Library | Its `<style>` | Given the nonce through |
+  | --- | --- | --- |
+  | `react-remove-scroll-bar` (the scroll lock of Radix dialogs, menus, popovers, and selects) | Keeps the page from scrolling under them | `get-nonce` (`setNonce`) |
+  | `@radix-ui/react-select` | Hides the list's scroll bar | `nonce` on `Select.Viewport` (`ui/Select.tsx`) |
+  | `react-draggable` (under `react-grid-layout` and `react-resizable` in the dashboard editor) | Keeps text from being selected while a card is dragged or resized | The global `__webpack_nonce__`, which it reads by webpack's convention; `react-grid-layout` passes no nonce of its own |
+  | CodeMirror (`@codemirror/view`, in the SQL editor) | The editor's base theme and layout | `EditorView.cspNonce` ([The SQL editor](#the-sql-editor)) |
+
+  A `<style>` element that arrives as markup, or that a script makes
+  without the nonce, is refused. Herceg adds none: its shared rules are
+  constructed stylesheets.
+- **No `eval`.** Zod tries `new Function` once, as it builds its first
+  object schema, to learn whether it may compile parsers; the policy
+  forbids it, so the app tells zod not to try (`noEval.ts`, imported
+  before anything else) and zod parses without compiling, as it would
+  anyway.
+- **Checked as it is served.** `pnpm walkthroughs` fails on any violation
+  of the policy, reported from before the page's own scripts run, with the
+  directive and what was refused.
 
 ## Web app
 
@@ -2372,9 +2831,9 @@ Every response carries one (`apps/server/src/http/security.ts`).
 | Home | `/` | Recent items; onboarding when empty. Pinning is planned. |
 | Browse data | `/browse` | Data sources and their tables; a table opens as a new question. |
 | Collections | `/collection/:id` | Folders of questions and dashboards. |
-| Question | `/question/new`, `/question/:id` | The question sentence, the result as a chart or a table with its settings, drills, and saving. Planned: a SQL question's editor and its own page (one made through the API runs on a dashboard; its page shows a placeholder). |
+| Question | `/question/new`, `/question/:id` | The question sentence, the result as a chart or a table with its settings, drills, and saving. A question written in SQL opens in the SQL editor for whoever may write SQL on its source (`/question/new?mode=sql` starts one); others see its answer and its variables' controls, and its text under More. |
 | Dashboard | `/dashboard/:id` | Viewing, filtering, and editing on one page. |
-| Admin | `/admin/*` | Data sources, data model, people, groups, permissions, sign-in, settings. |
+| Admin | `/admin/*` | Data sources, data model, people, groups, permissions, sign-in, settings. A data source whose tables are read offers "Ask a question" about it first (its tables on Browse data), then describing its tables. |
 | Sign-in | `/auth/*`, `/setup` | |
 
 - Features are folders (`features/questions`, `features/dashboards`, ...)
@@ -2469,9 +2928,32 @@ Every response carries one (`apps/server/src/http/security.ts`).
   started from is kept in the tab beside it (`question-saved.…`), so the
   page still knows what each side changed. Saves that waited in turn
   behind a refused one may be refused too: the page asks about each, one
-  at a time, in the order they came. On every screen, the choice opens
+  at a time, in the order they came.
+- An edit made in place (a question's name) is sent from the revision
+  shown when typing began, whatever the page reads in the background
+  since (`useEditBase`); only the page's own saves and the person's
+  choice move it. Once submitted and until it is saved or given up, it is
+  kept in the tab with that revision (`question-rename.…`), and a reload
+  sends it again from there. A save waiting for the person's choice is
+  kept too (`question-asking.…`; a dashboard's draft in
+  `dashboard-edit.…`, marked as sent or asked), and a reload, or the
+  person's sign-in after their session ended unasked, asks the choice
+  again; a rename sent and not saved counts as unsaved work the sign-in
+  page says is kept. A name still being typed ends with a reload, as with
+  Escape; a dialog's own edit ends with its dialog. On every screen, the choice opens
   with focus on keeping the person's changes, so Enter alone never
   discards them.
+- **Share**, on a saved question's page and in a dashboard's header,
+  says who can open it from the `audience` the server sends with it, and
+  copies its link. It never changes a grant: where only its owner can open
+  it, it moves it to a collection the person may add to and others can
+  open, through the routes Move uses; a dashboard's questions its new
+  readers could not open (each card's question carries its own
+  `audience`) move first, the dashboard last, so its readers never meet a
+  card left behind. The tree's answer says whether the person may add to
+  any shared collection (`canAddShared`), so Share can say whom to ask.
+  **Add to dashboard** on a saved question opens a dashboard the person
+  may edit, or a new one, in its editor with the question on a new card.
 - The browse, question, and dashboard pages, with the query library and
   the builder, load when first opened; they are not in the app's first
   bundle. So do the admin screens, area by area.
@@ -2558,16 +3040,23 @@ Every response carries one (`apps/server/src/http/security.ts`).
 - A table's headers sort the rows on screen when the result is complete.
   When it was cut short, a page may take header clicks itself
   (`headerSort`): the question page then changes the question's sort and
-  runs it again, since sorting the rows on screen would sort only some.
+  runs it again, since sorting the rows on screen would sort only some;
+  the arrows change when the answer, sorted, is shown, and while an answer
+  is out of date a header does nothing. A table's grid model sorts nothing
+  by itself (Herceg's `sortMode: "manual"`): a header click asks, and the
+  page or the table answers, so one model serves both through a change of
+  who decides, keeping its scroll. A pivot's headers sort its rows.
 - Development builds have galleries at `/dev/ui` (every component in every
   state) and `/dev/visualizations` (every visualization at card and page
   size, awkward results, every state, and timings of large results).
   `apps/web/scripts/screenshot.mjs` shoots them, a section at a time, in
   light and dark, at desktop and phone widths and in a window zoomed to
-  200% (`--sizes zoomed`), and `--strict` fails on console errors and
-  warnings. With `--script` it
+  200% (`--sizes zoomed`). It fails on page errors and on any violation
+  of the content security policy, and with `--strict` on console errors and
+  warnings too. With `--script` it
   walks through a flow against a running server: steps that click, fill
-  in, fail or hold requests, and shoot each state on the way.
+  in, fail or hold requests, save and check a file the page downloads, and
+  shoot each state on the way.
   `apps/web/scripts/walkthroughs/` holds the walkthroughs, with a script
   that prepares the server where one is needed, and a program one needs
   running beside it (the sign-in walkthrough's provider), started first
@@ -2577,6 +3066,74 @@ Every response carries one (`apps/server/src/http/security.ts`).
   last.
 - Every string goes through one translation function, and every control is
   a native element or an accessible primitive.
+
+### The SQL editor
+
+A question written by hand opens on the question page in an editor of its
+own (`features/questions/sql/`), offered to whoever may write SQL on a
+data source: "New" offers it only then, and a source is chosen among
+those.
+
+- **On demand.** CodeMirror 6 and what it needs are one chunk
+  (`CodeEditor.tsx`), loaded when such a question first opens; nobody
+  else downloads it.
+- **Under the policy.** CodeMirror's one `<style>` element takes the
+  page's nonce (`EditorView.cspNonce`, from `ui/styleNonce.ts`). Its
+  colours are this app's stylesheet, by `classHighlighter`'s class names,
+  so no text of anyone's reaches a style sheet; it sizes and places
+  through the CSSOM. Typing over a selection is put in by the editor
+  itself, since a browser replacing a selection in editable text writes a
+  `style` attribute to keep its look.
+- **One place reads the engine.** `sql/syntax.ts` reads what a source's
+  summary declares of its languages (their names, their lexical rules,
+  which is SQL): highlighting, quoting names, and finding tags go through
+  it, and tags are found by the server's own lexer (`@novi/query`). No
+  engine or language is named in the web app. Where a source takes more
+  than one language, a control beside the source offers them by name; a
+  language other than SQL takes value tags only.
+- **Completion** reads the catalog a part at a time: tables whose name
+  holds the word typed (one search), and the fields of a table named
+  before a dot or read by the statement. Names are inserted as the
+  engine quotes them. The tables are listed beside the editor, closed
+  until asked for (on a phone, in a sheet).
+- **Keys.** Run, or Ctrl or Cmd and Enter, runs the text, or the text
+  selected. Tab takes the completion offered, and otherwise indents;
+  Escape puts a completion list away, and Escape and then Tab leaves the
+  editor, which its description tells a screen reader. The editor is the
+  question's text, not an edit to drop: Undo takes changes back.
+- **Problems** Novi finds in the template (an unclosed clause, a malformed
+  tag) are marked in the text once typing rests and listed under the
+  editor, as the formula field marks and lists its own; the place a run's
+  error names is marked the same way. The list of completions and the
+  mark look as the formula field's do, though the two are separate code:
+  the formula field is the builder's own text field, and the editor is
+  CodeMirror.
+- **Tags** are found in the text as it is typed; each keeps its settings
+  (label, kind, type, field, condition, several values, required,
+  default) while its name stays in the text. Their controls are the
+  dashboard filter bar's, above the answer. A value is sent exactly: a
+  tag left alone takes its default on the server, and one cleared is sent
+  as cleared. A run refused for a tag's value opens its control.
+- **The draft** takes the text when typing rests (300 ms; the first
+  change after a rest at once, so the page shows it has changes before
+  anything is clicked), when it runs, and when focus leaves the editor;
+  Undo, the address, and saving follow it as they do for a built
+  question.
+- **Saving** opens the question as saved, which runs it with no values:
+  the run the server keeps a SQL question's columns from, so it is
+  offered as data and to join at once.
+- **The answer** is the question page's result area, a table first.
+  Nothing on it needs a column's field: no drills or sorting by header.
+  A failure shows Novi's words and, to someone who may write SQL, the
+  database's own, with a link to the place in the text it names.
+- **Someone who may see a SQL question and not write SQL** sees its
+  answer and its variables' controls; its text, which the server gives
+  anyone who may see the question, is under More.
+- **Edit as SQL**, beside a built question's SQL, opens a new SQL
+  question of it, whose values are tags, and which is its own from then
+  on: a change to the built question does not reach it.
+- **On a dashboard** a filter wires to a SQL question's variable of its
+  type, and to a field filter as to the column of its field.
 
 ## Deployment
 
@@ -2591,6 +3148,17 @@ startup.
 | Secret key | Created in the data directory on first start | `NOVI_SECRET_KEY`, required |
 | Backups | A copy of the data directory, taken while Novi is stopped | The database's own |
 
+- **The data directory's lock.** An embedded server holds its data
+  directory by a lock file it rewrites every second
+  (`platform/data-dir.ts`). Its holder is alive if, and only if, the lock
+  is seen to change: a server that finds one watches it on its monotonic
+  clock for 4 seconds, is refused if it changes, and takes it over (by a
+  hard link to the next number, which one of several taking it at once
+  gets) if it does not. The process id and host it names are for messages
+  only. A clean stop deletes the lock; the holder checks its lock is still
+  its own at each heartbeat, and before any statement once its last
+  heartbeat is older than one can be, so one stopped past the watch
+  writes nothing more and exits.
 - **One container.** The server serves the API and the built web app on
   one port. `docker run -p 3000:3000 -v novi:/data novi` starts in embedded
   mode.
@@ -2611,6 +3179,8 @@ startup.
 | `NOVI_TRUSTED_PROXIES` | | Comma-separated addresses or networks whose `X-Forwarded-For` is believed. |
 | `NOVI_SESSION_IDLE_DAYS`, `NOVI_SESSION_MAX_DAYS` | `7`, `30` | Session lifetimes. |
 | `NOVI_SIGN_IN_LOOPBACK_HTTP` | `false` | `true` lets a sign-in provider be reached over plain `http` at a loopback address (a provider on the same machine, for trying and testing). |
+| `NOVI_SYNC_DIR` | `<NOVI_DATA_DIR>/synced` | Where synced sources keep their copies. Several servers must share it. |
+| `NOVI_SYNC_LOOPBACK_HTTP` | `false` | `true` lets a synced source's service be reached at a loopback address, over plain `http` too (a stand-in, for trying and testing). Other private addresses still need `NOVI_ALLOWED_HOSTS`. |
 | `NOVI_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. Logs are JSON lines. |
 | `NOVI_QUERY_TIMEOUT_SECONDS` | `300` | The time limit of one run. |
 | `NOVI_QUERY_MAX_RESULT_MB` | `64` | The size limit of one result. |
@@ -2622,24 +3192,42 @@ startup.
 | `NOVI_QUERY_HELD_RESULTS_MB` | four times `NOVI_QUERY_MAX_RESULT_MB` | Results the server holds at once, across sources and requests; a run executes only when its result limit fits. |
 
 - **Migrations** run at startup under an advisory lock, or as a separate
-  `migrate` step; a server is ready only when the schema is exactly the
-  one it expects, so servers of an older release stop serving once the
-  database moves ahead of them, and their background work pauses. Each
-  migration records the release that made it, and a server of an older
-  release refuses to start on (or migrate) a newer database, naming the
-  release it needs, before it runs a job or accepts a request. The
-  server's commands are `serve` (the default), `migrate`, and
-  `recovery-link <email>`.
+  `migrate` step, all of them in one transaction: one that fails leaves
+  the database as it was, and the error names the migration. A server is
+  ready only when the schema is exactly the one it expects. Each
+  migration records the release that made it (`settings`,
+  `schema-release`), and a server of an older release refuses to start on
+  (or migrate) a newer database, naming the release it needs, before it
+  runs a job or accepts a request. The server's commands are `serve` (the
+  default), `migrate`, and `recovery-link <email>`.
+- **An older server stops writing when the database moves ahead.** A
+  migration holds the release record's row for update from its start;
+  every transaction that may write reads that row for share first and is
+  refused (`unavailable`) when it names a schema other than the server's.
+  So a transaction begun during a migration waits for it rather than
+  deadlocking it, and an older server's transactions are refused from the
+  migration's commit on. Each server also looks at the schema every 5
+  seconds (`SCHEMA_POLL_MS`) and, once a newer release has upgraded it,
+  answers every API request but health with 503 and a message naming the
+  release, and pauses its background work: it claims no job, and a job
+  under way stops at its next lease renewal (every 30 seconds) and renews
+  no more, so a newer server takes it once its lease runs out. A single
+  statement written
+  outside a transaction is not fenced: in those 5 seconds an older server
+  may still write one (a run's record, a sign-in's state, a sync's
+  status). A release whose migration changes what such a row means must
+  still read rows written in the older meaning.
 - **Query work is shared** by the servers on one database: each keeps a
   row there while it is up, and they divide each source's statement
   limit, run each statement once, and keep results for each other
   ([Several servers](#several-servers)).
 - **Scheduled work** is rows in a jobs table claimed by one server at a
   time, so replicas do not repeat a sync. A claim counts an attempt and
-  holds a lease its server renews while the job runs; a job whose lease
-  runs out (its server died or stalled) is queued again, or failed once
-  its attempts are used up, and only the claim that holds it may record
-  how it ended. Jobs therefore run at least once, and each kind has a
+  holds a lease its server renews while the job runs, written and judged
+  on the database's clock (`now()`), so servers whose clocks differ agree
+  on it; a job whose lease runs out (its server died or stalled) is
+  queued again, or failed once its attempts are used up, and only the
+  claim that holds it may record how it ended. Jobs therefore run at least once, and each kind has a
   deadline past which it is stopped.
 - `/api/v1/health/live` says the process is up; `/api/v1/health/ready`
   says it can serve. An unreachable data source does not make Novi unready.
@@ -2660,7 +3248,7 @@ proxy in front, new versions, backups, and AWS.
 | A sign-in method | A provider of one of the three shapes; a redirect kind brings its settings form and four operations ([Adding a sign-in provider](extending.md#adding-a-sign-in-provider)); a per-request shape's routes are planned | The provider registry: one entry in `builtinSignInProviders()` |
 | Work around a query run | A hook | The pipeline's named hooks |
 | An API area | A server module: routes over services | The server's module list |
-| A tool for agents (planned) | A name, schemas, a scope, and a handler | The tool registry |
+| A tool for agents | A name, schemas, a scope, what its results hold, and a handler ([Adding a tool for agents](extending.md#adding-a-tool-for-agents)) | The tool registry: one entry in `builtinTools()`, or `createApp({ tools })` for a build's own |
 | A model provider for the assistant (planned) | How it is connected and how its model is called | The model provider registry |
 
 Registries are objects passed to what needs them; built-in parts use the

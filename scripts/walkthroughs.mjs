@@ -3,7 +3,9 @@
 // on an empty data directory, and runs every walkthrough in
 // apps/web/scripts/walkthroughs with --strict on that new installation. The
 // dev server sends no content security policy and serves unbuilt code, so
-// this is the check that sees what people get.
+// this is the check that sees what people get. A walkthrough fails on a
+// console error or warning, a page error, or any violation of the content
+// security policy (screenshot.mjs reports each, with what was refused).
 //
 //   node scripts/walkthroughs.mjs [options]
 //
@@ -49,6 +51,8 @@ const START_TIMEOUT_MS = 60 * 1000;
 const WALKTHROUGHS = [
   { name: "foundation", script: "foundation.steps", sizes: "desktop", setsUp: true },
   { name: "question", script: "question.txt", sizes: "desktop", viewportOnly: true },
+  { name: "builder", script: "builder.steps", sizes: "desktop", viewportOnly: true },
+  { name: "builder-phone", script: "builder-phone.steps", sizes: "phone", viewportOnly: true },
   {
     name: "dashboard",
     script: "dashboard.steps",
@@ -71,11 +75,53 @@ const WALKTHROUGHS = [
     needs: ["dashboard"],
   },
   {
+    name: "dashboard-phone-edit",
+    script: "dashboard-phone-edit.steps",
+    sizes: "phone",
+    viewportOnly: true,
+    needs: ["dashboard"],
+  },
+  {
+    name: "sql",
+    script: "sql.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+    prepare: { script: "sql-prepare.mjs" },
+  },
+  {
+    name: "sql-phone",
+    script: "sql-phone.steps",
+    sizes: "phone",
+    viewportOnly: true,
+    needs: ["sql"],
+  },
+  {
     name: "content",
     script: "content.steps",
     sizes: "desktop",
     viewportOnly: true,
     prepare: { script: "content-prepare.mjs" },
+  },
+  {
+    name: "colleague",
+    script: "colleague.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+    prepare: { script: "colleague-prepare.mjs" },
+  },
+  {
+    name: "policy-nothing",
+    script: "policy-nothing.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+    prepare: { script: "policy-nothing-prepare.mjs" },
+  },
+  {
+    name: "pictures",
+    script: "pictures.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+    prepare: { script: "pictures-prepare.mjs" },
   },
   {
     name: "admin-data",
@@ -88,6 +134,26 @@ const WALKTHROUGHS = [
     script: "admin-people.steps",
     sizes: "desktop",
     prepare: { script: "admin-people-prepare.mjs" },
+  },
+  {
+    name: "synced-source",
+    script: "synced-source.steps",
+    sizes: "desktop,phone",
+    serve: { cwd: join(ROOT, "packages/connectors"), script: "test/support/analytics-serve.ts" },
+  },
+  {
+    name: "agents",
+    script: "agents.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+    prepare: { script: "agents-prepare.mjs" },
+  },
+  {
+    name: "agents-phone",
+    script: "agents-phone.steps",
+    sizes: "phone",
+    viewportOnly: true,
+    prepare: { script: "agents-prepare.mjs" },
   },
   {
     name: "sign-in",
@@ -218,6 +284,8 @@ async function startServer(dataDir, log) {
       NOVI_SITE_URL: base,
       // The sign-in walkthrough's test provider listens on a loopback address over plain http.
       NOVI_SIGN_IN_LOOPBACK_HTTP: "true",
+      // So does the synced-source walkthrough's stand-in for Azure DevOps.
+      NOVI_SYNC_LOOPBACK_HTTP: "true",
     },
     stdio: ["ignore", "pipe", "pipe"],
   });

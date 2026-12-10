@@ -32,6 +32,7 @@ import {
   signInProviders,
   users,
 } from "../db/schema.ts";
+import { transaction } from "../db/transactions.ts";
 import { audit } from "../services/audit.ts";
 import { readSignInRequired } from "../services/settings.ts";
 import type { Actor, Services } from "../services.ts";
@@ -288,7 +289,7 @@ export async function inviteUser(
   actor: Actor & { subject: { type: "user"; userId: string } },
   input: { email: string; name: string; groupIds?: string[]; attributes?: UserAttributes },
 ): Promise<{ user: UserDetail; invitation: OneTimeLink | null }> {
-  return services.db.transaction(async (tx) => {
+  return transaction(services.db, async (tx) => {
     // While single sign-on is required they need no link: a provider that joins their address does.
     const required = await readSignInRequired(tx);
     const { userId } = await insertUser(services, tx, {
@@ -330,6 +331,24 @@ export async function raisePersonRevision(
     .update(users)
     .set({ revision: sql`${users.revision} + 1` })
     .where(inIds(users.id, [...new Set(userIds)]));
+}
+
+/**
+ * Holds people's rows for the transaction, in order of id. Changes to
+ * people and their memberships take their locks in one order (the person,
+ * then their memberships, then the last administrator's lock), so that
+ * two of them made at once wait for each other instead of each holding
+ * what the other needs.
+ */
+export async function holdPeople(executor: Executor, userIds: readonly string[]): Promise<void> {
+  const ids = [...new Set(userIds)].sort();
+  if (ids.length === 0) return;
+  await executor
+    .select({ id: users.id })
+    .from(users)
+    .where(inIds(users.id, ids))
+    .orderBy(asc(users.id))
+    .for("no key update");
 }
 
 /**
@@ -426,8 +445,13 @@ export async function updateUser(
     groupIds?: string[];
   },
 ): Promise<UserDetail> {
-  return services.db.transaction(async (tx) => {
-    const [current] = await tx.select().from(users).where(eq(users.id, id)).for("update");
+  return transaction(services.db, async (tx) => {
+    // An email is a key others refer to: changing it takes the stronger lock.
+    const [current] = await tx
+      .select()
+      .from(users)
+      .where(eq(users.id, id))
+      .for(changes.email !== undefined ? "update" : "no key update");
     if (!current) throw new NoviError("not-found", "There is no such person.");
     if (current.revision !== changes.revision) {
       throw new NoviError(
@@ -521,7 +545,7 @@ export async function reinviteUser(
   actor: Actor & { subject: { type: "user"; userId: string } },
   id: string,
 ): Promise<OneTimeLink> {
-  return services.db.transaction(async (tx) => {
+  return transaction(services.db, async (tx) => {
     const [user] = await tx.select().from(users).where(eq(users.id, id));
     if (!user) throw new NoviError("not-found", "There is no such person.");
     if (user.passwordHash !== null) {
@@ -550,7 +574,7 @@ export async function passwordResetLink(
   actor: Actor & { subject: { type: "user"; userId: string } },
   id: string,
 ): Promise<OneTimeLink> {
-  return services.db.transaction(async (tx) => {
+  return transaction(services.db, async (tx) => {
     const [user] = await tx.select().from(users).where(eq(users.id, id));
     if (!user) throw new NoviError("not-found", "There is no such person.");
     if (!user.active) {
@@ -577,7 +601,7 @@ export async function signOutUserEverywhere(
   actor: Actor,
   id: string,
 ): Promise<void> {
-  await services.db.transaction(async (tx) => {
+  await transaction(services.db, async (tx) => {
     const [user] = await tx.select({ id: users.id }).from(users).where(eq(users.id, id));
     if (!user) throw new NoviError("not-found", "There is no such person.");
     await endUserSessions(tx, id);

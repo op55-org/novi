@@ -2,6 +2,7 @@ import {
   authRoutes,
   type CollectionNode,
   collectionRoutes,
+  datasourceRoutes,
   type ErrorBody,
   type ErrorCode,
   groupRoutes,
@@ -16,6 +17,7 @@ import {
 import { postgres } from "@novi/sql";
 import { eq } from "drizzle-orm";
 import { expect } from "vitest";
+import type { ToolRegistry } from "../../src/agents/registry.ts";
 import { createApp, type NoviApp } from "../../src/app.ts";
 import { loadConfig } from "../../src/config.ts";
 import { type DatabaseHandle, openEmbeddedDatabase } from "../../src/db/database.ts";
@@ -88,6 +90,10 @@ export interface TestServerOptions {
   passwords?: PasswordHasher;
   /** The sign-in providers; the built-in ones when absent. */
   signIn?: SignInRegistry;
+  /** The tools agents may call; Novi's own when absent. */
+  tools?: ToolRegistry;
+  /** The clock; one of its own, set by hand, when absent. */
+  clock?: ManualClock;
 }
 
 export async function createTestServer(options: TestServerOptions = {}): Promise<TestServer> {
@@ -98,7 +104,7 @@ export async function createTestServer(options: TestServerOptions = {}): Promise
     NOVI_SECRET_KEY: TEST_KEY.toString("base64"),
     ...options.env,
   });
-  const clock = manualClock();
+  const clock = options.clock ?? manualClock();
   const logs = memoryLogger("debug");
   const fake = fakeState();
   const novi = createApp({
@@ -115,6 +121,7 @@ export async function createTestServer(options: TestServerOptions = {}): Promise
     webDist: options.webDist ?? null,
     ...(options.runLimits ? { runLimits: options.runLimits } : {}),
     ...(options.signIn ? { signIn: options.signIn } : {}),
+    ...(options.tools ? { tools: options.tools } : {}),
   });
 
   const server: TestServer = {
@@ -269,6 +276,19 @@ export async function changePerson(
 ) {
   const { revision } = await admin.ok(userRoutes.get, { params: { id } });
   return admin.ok(userRoutes.update, { params: { id }, body: { revision, ...changes } });
+}
+
+/**
+ * Changes a data source's properties as an administrator's form does:
+ * reads it, then sends the changes with the revision read.
+ */
+export async function changeSource(
+  admin: Pick<TestClient, "ok">,
+  id: string,
+  changes: Omit<RouteInput<typeof datasourceRoutes.update>["body"], "revision">,
+) {
+  const { revision } = await admin.ok(datasourceRoutes.get, { params: { id } });
+  return admin.ok(datasourceRoutes.update, { params: { id }, body: { revision, ...changes } });
 }
 
 /** Makes a group as `admin` and returns its id. */

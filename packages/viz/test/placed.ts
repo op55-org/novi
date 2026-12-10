@@ -10,7 +10,9 @@ import {
   EMPTY,
   fieldKind,
   fieldRules,
+  type HercegTable,
   type MarkInfo,
+  pairOf,
   type StoredSettings,
 } from "../src/index.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
@@ -28,9 +30,14 @@ import { type AxisSide, axisMap, type DrawingRead, type Rect, readDrawing } from
  * same chart drawn with that axis shown.
  */
 
-/** A data mark of a chart: its spec, and what the drawing says it draws. */
+/**
+ * A data mark of a chart: its spec, the table Herceg was handed for it
+ * (`handed.ts`), and what the drawing says it draws (which rows it filled
+ * in, and what a click on it stands for).
+ */
 export interface DataMark {
   spec: Spec;
+  table: HercegTable;
   info: MarkInfo;
 }
 
@@ -89,7 +96,13 @@ function seriesTitle(stored: StoredSettings, key: string): string | undefined {
  */
 export interface Naming {
   value(field: string, key: string, series?: boolean): string;
-  measure(name: string): string;
+  /**
+   * A measure's name: its series' title where the series are measures
+   * (`series`, the default), its column's title, else its display name.
+   */
+  measure(name: string, series?: boolean): string;
+  /** A number of a field, as its display writes it in full (a tooltip's, a cell's). */
+  written(field: string, value: number): string;
 }
 
 export function namingOf(result: ResultSet, stored: StoredSettings): Naming {
@@ -110,13 +123,20 @@ export function namingOf(result: ResultSet, stored: StoredSettings): Naming {
       if (key === EMPTY) return missingText(rules, field) ?? "(empty)";
       return displayOf(rules, { field, kind }, where).text(Number(key));
     },
-    measure(name) {
+    measure(name, series = true) {
       const title = columns[name]?.title?.trim();
       return (
-        seriesTitle(stored, name) ??
+        (series ? seriesTitle(stored, name) : undefined) ??
         (title === undefined || title === "" ? undefined : title) ??
         columnNamed(result.columns, name)?.displayName ??
         name
+      );
+    },
+    written(field, value) {
+      const column = columnNamed(result.columns, field);
+      const kind = column === undefined ? "number" : fieldKind(column);
+      return displayOf(rules, { field, kind: kind === "time" ? "time" : "number" }, where).text(
+        value,
       );
     },
   };
@@ -167,7 +187,30 @@ export function colorOf(
   const { map } = colorScaleOf(options);
   const series = seriesField(spec);
   if (series !== undefined && !hasColumn(result, series)) return undefined;
-  return map[series === undefined ? field : keyOf(rowValue(result, series, row))];
+  if (series === undefined) return map[field];
+  const key = keyOf(rowValue(result, series, row));
+  // A pair of a value field and a series value is looked up by both
+  // ("revenue, North"), unless its colors follow its series value.
+  return map[pairedBy(spec) === "pair" ? `${field}, ${key}` : key];
+}
+
+/**
+ * What a mark's series stand for where it splits several value fields by
+ * a series field: each pair (`"pair"`), or, with `encode.color.seriesPart`,
+ * the part its colors follow; undefined for other marks.
+ */
+export function pairedBy(spec: Spec): "pair" | "field" | "series" | undefined {
+  if (fieldOf(spec, "series") === undefined || valueFields(spec).length < 2) return undefined;
+  const encode = spec.encode;
+  const color =
+    encode !== null && typeof encode === "object" && "color" in encode
+      ? (encode as Spec).color
+      : undefined;
+  const part =
+    color !== null && typeof color === "object" && "seriesPart" in color
+      ? (color as Spec).seriesPart
+      : undefined;
+  return part === "field" || part === "series" ? part : "pair";
 }
 
 /** A row's value of a field as a mark draws it: where along the value axis, and in what color. */
@@ -193,24 +236,30 @@ export interface Placed {
  * positive total.
  */
 export function placedOf(mark: DataMark, options: ChartConfig, result: ResultSet): Placed[] {
-  const { spec, info } = mark;
+  const { spec, table } = mark;
   const horizontal = spec.orient === "y";
   const position = fieldOf(spec, horizontal ? "y" : "x");
   const fields = valueFields(spec).filter((field) => hasColumn(result, field));
   const series = seriesField(spec);
-  const fill = spec.stack === "fill";
-  const stacked = spec.stack === true || fill;
+  // `{ offset, groupBy }` is a stack's object form. Pairs that stack stack
+  // each value field apart: the suite's own rule, whatever the mark asks.
+  const stackOptions =
+    spec.stack !== null && typeof spec.stack === "object" ? (spec.stack as Spec) : undefined;
+  const fill = spec.stack === "fill" || stackOptions?.offset === "fill";
+  const stacked = spec.stack === true || fill || stackOptions !== undefined;
+  const paired = pairedBy(spec);
+  const apart = stacked && paired !== undefined;
   const point = spec.type === "line" || spec.type === "point";
   const { order } = colorScaleOf(options);
   const kind = (field: string) => {
     try {
-      return info.table.kind(field);
+      return table.kind(field);
     } catch {
       return undefined;
     }
   };
   const along = position !== undefined && kind(position) !== "category";
-  const out: (Placed & { layer: number })[] = [];
+  const out: (Placed & { layer: number; stack: string })[] = [];
   for (let row = 0; row < result.rowCount; row++) {
     const place = position === undefined ? null : rowValue(result, position, row);
     if (along && !(typeof place === "number" && Number.isFinite(place))) continue;
@@ -221,11 +270,13 @@ export function placedOf(mark: DataMark, options: ChartConfig, result: ResultSet
         series !== undefined && hasColumn(result, series)
           ? keyOf(rowValue(result, series, row))
           : undefined;
-      const layer = key === undefined ? index : order.indexOf(key);
+      const layer =
+        key === undefined ? index : order.indexOf(paired === "pair" ? `${field}, ${key}` : key);
       out.push({
         row,
         field,
         at: position === undefined ? "" : keyOf(place),
+        stack: apart ? field : "",
         value,
         low: point ? value : Math.min(0, value),
         high: point ? value : Math.max(0, value),
@@ -235,17 +286,21 @@ export function placedOf(mark: DataMark, options: ChartConfig, result: ResultSet
     });
   }
   if (!stacked) return out;
+  // A stack per place, and per value field where each stacks apart.
+  const stackOf = (own: { at: string; stack: string }) => JSON.stringify([own.at, own.stack]);
   const wholes = new Map<string, number>();
   if (fill) {
-    for (const { at, value } of out) if (value > 0) wholes.set(at, (wholes.get(at) ?? 0) + value);
+    for (const own of out) {
+      if (own.value > 0) wholes.set(stackOf(own), (wholes.get(stackOf(own)) ?? 0) + own.value);
+    }
   }
   const up = new Map<string, number>();
   const down = new Map<string, number>();
   for (const own of [...out].sort((a, b) => a.layer - b.layer || a.row - b.row)) {
-    const value = own.value / (fill ? wholes.get(own.at) || 1 : 1);
+    const value = own.value / (fill ? wholes.get(stackOf(own)) || 1 : 1);
     const map = value >= 0 ? up : down;
-    const base = map.get(own.at) ?? 0;
-    map.set(own.at, base + value);
+    const base = map.get(stackOf(own)) ?? 0;
+    map.set(stackOf(own), base + value);
     own.low = Math.min(base, base + value);
     own.high = Math.max(base, base + value);
   }
@@ -259,8 +314,10 @@ export function placedOf(mark: DataMark, options: ChartConfig, result: ResultSet
  * leaves a series' slot empty where a place lacks it: a bar stands at the
  * name the axis writes nearest it where the axis names every place it
  * draws, else in the band whose middle is nearest it. Along a number or
- * time axis, the bars are split at the widest gaps (`bandsOf`), and take
- * their places in ascending order. Undefined where the bands cannot be
+ * time axis, a bar stands at the place nearest it where `pixels` says
+ * where each stands; else the bars are split at the widest gaps
+ * (`bandsOf`), and take their places in ascending order: rightward, and
+ * up the plot. Undefined where the bands cannot be
  * told apart.
  */
 export function barsByPlace<B extends Rect>(
@@ -270,10 +327,11 @@ export function barsByPlace<B extends Rect>(
   options: ChartConfig,
   keys: ReadonlySet<string>,
   naming: Naming,
+  pixels?: ReadonlyMap<string, number>,
 ): Map<string, B[]> | undefined {
   const horizontal = mark.spec.orient === "y";
   const position = fieldOf(mark.spec, horizontal ? "y" : "x") ?? "";
-  const table = mark.info.table;
+  const { table } = mark;
   const categorical = (() => {
     try {
       return table.kind(position) === "category";
@@ -290,9 +348,23 @@ export function barsByPlace<B extends Rect>(
     ).key;
   if (keys.size === 0) return out;
   if (!categorical) {
+    // Where the places stand is known, and they stand apart (wider than
+    // the least width of a place's bars twice): each bar stands at the
+    // nearest. Closer places share pixels, and are split by gaps.
+    const at = [...keys].map((key) => ({ key, at: pixels?.get(key) }));
+    const spots = at.flatMap((one) => (one.at === undefined ? [] : [one.at])).sort((a, b) => a - b);
+    const apart = spots.slice(1).every((spot, index) => spot - (spots[index] ?? 0) >= 4);
+    if (at.every((one) => one.at !== undefined) && at.length > 0 && apart) {
+      const centers = at.map(({ key, at: pixel }) => ({ key, at: pixel ?? 0 }));
+      for (const box of boxes) add(nearest(centers, box), box);
+      return out;
+    }
     const bands = bandsOf(boxes, horizontal, keys.size);
     if (bands === undefined) return undefined;
-    const ordered = [...keys].sort((a, b) => Number(a) - Number(b));
+    // Bands run down the page; a number or time axis runs up it.
+    const ordered = [...keys].sort((a, b) =>
+      horizontal ? Number(b) - Number(a) : Number(a) - Number(b),
+    );
     bands.forEach((band, index) => {
       for (const box of band) add(ordered[index] ?? "", box);
     });
@@ -427,12 +499,16 @@ export function legendFaults(
     const series = drawing.series.filter((each) => each.color.toLowerCase() === fill);
     if (series.length !== 1 || series[0] === undefined) continue;
     const { key } = series[0];
+    // A pair is named by its value field and its series value.
+    const pair = pairOf(key);
     const expected =
-      measures.has(key) && hasColumn(result, key)
-        ? naming.measure(key)
-        : field !== undefined && hasColumn(result, field)
-          ? naming.value(field, key, true)
-          : undefined;
+      pair !== undefined && field !== undefined && hasColumn(result, field)
+        ? `${naming.measure(pair.measure)}, ${naming.value(field, pair.value, true)}`
+        : measures.has(key) && hasColumn(result, key)
+          ? naming.measure(key)
+          : field !== undefined && hasColumn(result, field)
+            ? naming.value(field, key, true)
+            : undefined;
     if (expected === undefined) continue;
     const shown = entry.text;
     const fits = shown.endsWith("…") ? expected.startsWith(shown.slice(0, -1)) : shown === expected;

@@ -1,8 +1,7 @@
 import { call, col, lit, metadataFrom } from "@novi/core";
-import { resolve } from "@novi/query";
+import { lex, resolve } from "@novi/query";
 import { describe, expect, it } from "vitest";
 import { clickhouse, compile, param, render, sql } from "../src/index.ts";
-import { lex } from "../src/native/lexer.ts";
 import { relations, tableQuery } from "./fixtures.ts";
 
 /**

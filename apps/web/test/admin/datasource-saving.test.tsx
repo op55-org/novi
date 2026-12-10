@@ -93,8 +93,8 @@ describe("a change someone else saved first", () => {
     await act(() => app.queryClient.invalidateQueries());
     await waitFor(() => expect((name as HTMLInputElement).value).toBe("Main warehouse"));
 
-    // Both rename it; theirs was first. The server keeps no revision of a name,
-    // so the form reads it again before saving.
+    // Both rename it; theirs was first, so the server refuses mine, which was based on
+    // the revision before theirs.
     await user.clear(name);
     await user.type(name, "Shop");
     api.changeElsewhere(source.id, { name: "Old warehouse" });
@@ -103,7 +103,8 @@ describe("a change someone else saved first", () => {
       name: "Someone else changed this data source",
     });
     expect(within(dialog).getByText("Name")).toBeTruthy();
-    expect(patches(api)).toHaveLength(0);
+    expect(patches(api)).toHaveLength(1);
+    expect(api.sources.get(source.id)?.name).toBe("Old warehouse");
     await user.click(within(dialog).getByRole("button", { name: "Discard my changes" }));
     await waitFor(() =>
       expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe(
@@ -112,7 +113,7 @@ describe("a change someone else saved first", () => {
     );
   });
 
-  it("sends only what changed, so a change to one setting keeps another person's change to another", async () => {
+  it("sends only what changed, so keeping mine on top of theirs keeps another person's change to another setting", async () => {
     const user = userEvent.setup();
     const api = new FakeNovi();
     const source = warehouse(api);
@@ -122,8 +123,15 @@ describe("a change someone else saved first", () => {
     await user.type(name, "Shop");
     api.changeElsewhere(source.id, { syncIntervalMinutes: 15, profiling: false });
     await user.click(screen.getByRole("button", { name: "Save changes" }));
-    await waitFor(() => expect(patches(api)).toHaveLength(1));
-    expect(patches(api)[0]?.body).toEqual({ name: "Shop" });
+    const dialog = await screen.findByRole("dialog", {
+      name: "Someone else changed this data source",
+    });
+    await user.click(
+      within(dialog).getByRole("button", { name: "Keep my changes on top of theirs" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(patches(api)).toHaveLength(2));
+    expect(patches(api)[1]?.body).toEqual({ name: "Shop", revision: source.revision + 1 });
     expect(api.sources.get(source.id)).toMatchObject({
       name: "Shop",
       syncIntervalMinutes: 15,
@@ -139,7 +147,10 @@ describe("connecting", () => {
     const held = api.wire.hold("POST", /^\/api\/v1\/datasources\/test$/);
     const app = openApp("/admin/datasources/new?engine=sqlite", api);
     await user.type(await screen.findByRole("textbox", { name: "Name" }), "Shop");
-    await user.type(screen.getByRole("textbox", { name: /Database file/ }), "/data/shop.db");
+    await user.type(
+      screen.getByRole("textbox", { name: /File on the server that runs Novi/ }),
+      "/data/shop.db",
+    );
     await user.click(screen.getByRole("button", { name: "Connect" }));
     await waitFor(() => expect(tests(api)).toHaveLength(1));
 
@@ -162,7 +173,7 @@ describe("connecting", () => {
     const held = api.wire.hold("POST", /^\/api\/v1\/datasources\/test$/);
     openApp("/admin/datasources/new?engine=sqlite", api);
     await user.type(await screen.findByRole("textbox", { name: "Name" }), "Shop");
-    const file = screen.getByRole("textbox", { name: /Database file/ });
+    const file = screen.getByRole("textbox", { name: /File on the server that runs Novi/ });
     await user.type(file, "/data/a.db");
     await user.click(screen.getByRole("button", { name: "Connect" }));
     await waitFor(() => expect(tests(api)).toHaveLength(1));

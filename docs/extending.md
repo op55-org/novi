@@ -7,6 +7,7 @@ that prove it works.
 - [Adding a chart type](#adding-a-chart-type)
 - [Adding a data source engine](#adding-a-data-source-engine)
 - [Adding a sign-in provider](#adding-a-sign-in-provider)
+- [Adding a tool for agents](#adding-a-tool-for-agents)
 
 ## Adding a chart type
 
@@ -22,7 +23,7 @@ and one line in the list:
 
 | File | Holds |
 | --- | --- |
-| `visualizations/<id>/definition.ts` | What the picker needs at once: id, name, icon, group, skeleton, fit, and `load`. |
+| `visualizations/<id>/definition.ts` | What the picker needs at once: id, name, icon, group, skeleton, fit, `load`, and `example`. |
 | `visualizations/<id>/implementation.ts` | What is loaded when it is used: the settings panel, `resolve`, and `build`. |
 | `test/visualizations/<id>.test.ts` | Its case for the conformance tests (see [Tests](#tests)). |
 | `src/definitions.ts` | One import and one entry in `BUILTIN`, in the picker's order within its group. |
@@ -33,12 +34,12 @@ the fit helpers, `settings.ts` the settings reader and common sections.
 
 A visualization from outside the package (a build of Novi with its own
 charts, a test) writes the same two parts anywhere and registers the
-definition:
+definition, in the list a registry is made with or later with
+`registry.register(definition)`:
 
+<!-- held by apps/web/test/visualization/extending.test.tsx -->
 ```ts
-const registry = createVisualizationRegistry([...builtinVisualizations(), myChart]);
-// or, on a registry already made:
-registry.register(myChart);
+const registry = createVisualizationRegistry([...builtinVisualizations(), dotPlot, rankedList]);
 ```
 
 The web app takes its registry from `VisualizationRegistryProvider` at its
@@ -46,6 +47,11 @@ root (`apps/web/src/app/App.tsx`).
 
 ### The definition
 
+The examples in this section are files of the web app's tests, word for
+word: `apps/web/test/visualization/dot-plot/` and `extending.test.tsx`
+(see [The example](#the-example)). A test holds each block to its file.
+
+<!-- held by apps/web/test/visualization/dot-plot/definition.ts -->
 ```ts
 export const dotPlot: VisualizationDefinition = {
   id: "dot-plot",
@@ -55,7 +61,7 @@ export const dotPlot: VisualizationDefinition = {
     ["circle", { cx: "12", cy: "8", r: "2" }],
     ["circle", { cx: "18", cy: "12", r: "2" }],
   ],
-  group: GROUPS.distributionAndRelation,
+  group: EXPERIMENTS,
   skeleton: "bars",
   suitability(columns, stats) {
     const shape = shapeOf(columns, stats);
@@ -66,6 +72,7 @@ export const dotPlot: VisualizationDefinition = {
   },
   load: async () =>
     (await import("./implementation.ts")).implementation as VisualizationImplementation,
+  example: shopExample((shop) => shop.revenueByCategory(), "Revenue by category"),
 };
 ```
 
@@ -78,6 +85,7 @@ export const dotPlot: VisualizationDefinition = {
 | `skeleton` | The loading skeleton's shape: `"bars"` (the default), `"rows"`, `"number"`, `"round"`, or `"block"`. |
 | `suitability(columns, stats)` | `fit(score)` with a score in (0, 1], higher listed first, or `misfit(reason)` with what the result would need, in words a person can act on ("Needs a number to measure."). A fit may also ask to be the automatic choice (below). Light and synchronous: the picker calls every fit when a result arrives. Write it with `shapeOf` (the result's groupings, names, times, measures, numbers, and rows), `distinct`, `zeroOrMore`, `NEEDS_NUMBER`, and `NEEDS_GROUPING`; `isAdditiveMeasure` and `NEEDS_ADDITIVE` where it adds values up; `axisGrouping` and `covering` for a chart along an axis. It fits only what `build` draws: the [suite](#tests) draws every result each visualization says it fits. |
 | `load()` | A dynamic `import()` of the implementation, so its code (and Herceg's parts it uses) loads when the visualization is first drawn. |
+| `example()` | A result it draws, a name for it, and settings a person set, loaded only when asked for. The developer gallery and the web app's tests draw every registered visualization on its own example, so adding one changes no shared sample. `shopExample` makes one from the sample shop's results (`@novi/viz/fixtures`). |
 
 **The automatic choice.** A question draws as "automatic" until someone
 picks a visualization: the registry's `automatic(columns, stats)`, the
@@ -88,6 +96,7 @@ says what a result is as a person would draw it by hand (`rows`,
 `one-number`, `periods`, `few-names`, `many-names`, `crosstab`, `bins`,
 `places`, ...; `auto.ts` lists them), and `preferring` asks for kinds:
 
+<!-- held by apps/web/test/visualization/extending.test.tsx -->
 ```ts
 suitability: (columns, stats) =>
   preferring(fits(columns, stats), ["few-names"], columns, stats, 0.95),
@@ -101,32 +110,45 @@ drawing it now; asking less, it is offered in the picker by its fit.
 
 ### The implementation
 
+<!-- held by apps/web/test/visualization/dot-plot/implementation.ts -->
 ```ts
 export const implementation: VisualizationImplementation<DotSettings> = {
-  panel: { sections: [dataSection, displaySection, titleSection()] },
-  resolve(columns, stats, stored) {
+  panel,
+  resolve(columns, _stats, stored) {
     const reader = new SettingsReader(columns, stored);
+    const names = columns.find((column) => family(column) === "string");
+    const number = columns.find((column) => column.role === "measure" && isNumber(column));
     const settings: DotSettings = {
       ...readCommon(reader),
-      label: reader.column("label", (c) => family(c) === "string", () => firstNames(columns)),
-      value: reader.column("value", isNumber, () => firstMeasure(columns)),
+      label: reader.column(
+        "label",
+        (column) => family(column) === "string",
+        () => names?.name ?? null,
+      ),
+      value: reader.column(
+        "value",
+        (column) => column.role === "measure" && isNumber(column),
+        () => number?.name ?? null,
+      ),
       large: reader.boolean("large", false),
     };
     return { settings, issues: reader.issues };
   },
   build(input) {
     const { settings, table } = input;
+    const x = settings.label ?? "";
+    const y = settings.value ?? "";
     // Herceg leaves out a dot with no number: count those rows.
     const issues = new IssueList(input);
-    rowsMeeting(table, [{ column: settings.value, need: "value" }], issues);
+    rowsMeeting(table, [{ column: y, need: "value" }], issues);
     return {
       kind: "chart",
       options: {
         ...baseOptions(input, settings),
-        marks: [point(table, { id: "dots", x: settings.label, y: settings.value })],
+        marks: [point(table, { id: "dots", x, y, radius: settings.large ? 8 : 4 })],
       },
       series: [],
-      marks: { dots: { table, dimensions: [settings.label], measures: [settings.value] } },
+      marks: { dots: { table, dimensions: [x], measures: [y] } },
       issues: issues.issues,
       truncated: input.result.truncated,
     };
@@ -135,7 +157,38 @@ export const implementation: VisualizationImplementation<DotSettings> = {
 ```
 
 **`panel`** describes the settings panel as sections of controls; the web
-app renders it, so a visualization writes no UI for its settings.
+app renders it, so a visualization writes no UI for its settings:
+
+<!-- held by apps/web/test/visualization/dot-plot/implementation.ts -->
+```ts
+const panel: SettingsPanel = {
+  sections: [
+    {
+      title: "Data",
+      controls: [
+        {
+          kind: "column",
+          key: "label",
+          label: "Names",
+          accepts: { families: ["string"] },
+          min: 1,
+          max: 1,
+        },
+        {
+          kind: "column",
+          key: "value",
+          label: "Number",
+          accepts: { role: "measure", families: ["number"] },
+          min: 1,
+          max: 1,
+        },
+      ],
+    },
+    { title: "Display", controls: [{ kind: "toggle", key: "large", label: "Large dots" }] },
+    titleSection(),
+  ],
+};
+```
 
 | Control `kind` | Stores |
 | --- | --- |
@@ -147,12 +200,24 @@ app renders it, so a visualization writes no UI for its settings.
 | `per-series`, `per-column` | Settings by series key or column name, each with its own controls. |
 
 Any control can say `visibleWhen` (shown while another setting has one of
-some values), `advanced` (under "More options"), and `help`: a few words,
+some values, `{ key, in }`, or has any value, `{ key, set: true }`: a
+goal's label once there is a goal), `advanced` (under "More options"),
+and `help`: a few words,
 only where the format cannot be guessed or a wrong value does harm ("A
 share of the whole: 0.02 is 2%."). Name the control well instead of
 explaining it ([How much to say](design.md#how-much-to-say)). Shared
-sections: `titleSection()`, `axesSection()`, `columnsSection()`,
-`legendControl()`.
+sections: `titleSection()`, `axesSection()`, `seriesSection()`,
+`columnsSection()`, `legendControl()`.
+
+The panel shows its sections in one order for every visualization
+(`orderedSections`), read from what each holds: the names and colors of
+what is drawn (a section with settings per series) first, then the data
+mapping (a section more of column pickers than of anything else), which
+stays closed while the automatic mapping stands and opens where the chart
+needs a choice or someone changed it, then the rest in the order
+declared. Name a section for what a person does there ("Colors and
+names"). A section of one field shows that field alone, and a list under
+a heading is named by it, so a section never repeats its field's word.
 
 **`resolve(columns, stats, stored)`** returns complete settings: what was
 stored and still makes sense, the rest chosen from the result. It never
@@ -237,14 +302,21 @@ result's columns and a place on screen; the page turns them into drills.
 | `grid`, `pivot`, `tile` | Built in: a cell, or the cell a tile shows. |
 | `element` | The renderer calls `input.onClick({ values, at, cause })`. Values of columns the result does not have are dropped. |
 
+A mark's own `click(target)` and an element's clicks are read by no shared
+rule, so they need cases of their own: click each kind of mark the
+visualization draws, over results with an empty group, a missing value,
+and time buckets and bins, and check each click against the rows the mark
+was drawn from.
+
 ### A visualization that draws itself
 
 For what Herceg does not draw, `build` returns
 `{ kind: "element", renderer, truncated }`. The renderer is plain DOM, no
 framework:
 
+<!-- held by apps/web/test/visualization/extending.test.tsx -->
 ```ts
-const renderer: ElementRenderer<RankedSettings> = {
+const rankedRenderer: ElementRenderer<RankedSettings> = {
   mount(element: HTMLElement, input) {
     const list = document.createElement("ol");
     element.append(list);
@@ -253,7 +325,7 @@ const renderer: ElementRenderer<RankedSettings> = {
     return { update: draw, destroy: () => list.remove() };
   },
   toSVG(input) {
-    return svgOf(input); // optional: for exports
+    return svgOf(input); // optional: for pictures and exports
   },
 };
 ```
@@ -263,7 +335,7 @@ const renderer: ElementRenderer<RankedSettings> = {
 | `mount(element, input)` | Draw into `element`: empty, positioned, the size of the drawing. Return the view. |
 | `view.update(input)` | Draw again: the settings, result, size, or colors changed. The page keeps the view while the renderer object is the same, so return the same renderer from every `build`. |
 | `view.destroy()` | Take out what was drawn, with listeners and timers. |
-| `toSVG(input)` | Optional: a standalone SVG document for exports. Without it, `drawsAsImage` is false and exports say the visualization is drawn in a page only. |
+| `toSVG(input)` | Optional: a standalone SVG document for pictures and exports, with text written through `escapeText` and nothing that runs or loads (a picture holding a script, an event attribute, HTML, or a link elsewhere is refused). Without it, `drawsAsPicture` is false: the page offers no picture of it, and exports say it is drawn in a page only. |
 | `input` | `result`, the resolved `settings`, `width` and `height`, `colors` (text, muted, faint, line, background, accent, the series palette, and the font: the page's variables, which follow light and dark mode), `timeZone`, `locale`, and `onClick` where the page takes clicks. |
 
 The rules every drawing keeps hold here too:
@@ -271,6 +343,9 @@ The rules every drawing keeps hold here too:
 - Text from the database is set as text (`textContent`), never as HTML.
   Links are `http`, `https`, or `mailto` only.
 - Paint with `input.colors`, so it follows the theme.
+- Draw what the panel offers: a title or a description it offers is
+  written in its drawing, `toSVG` too. The suite fails a control that
+  changes nothing drawn.
 - Without `onClick`, nothing looks clickable. With it, clickable parts are
   buttons, reachable by the keyboard, and report `cause: "keyboard"` when
   activated from it.
@@ -279,9 +354,14 @@ The rules every drawing keeps hold here too:
 
 The web app gives a self-drawn visualization what it gives the others: the
 loading skeleton, the failed, no-rows, cut-short, and not-fitting states,
-the table view, the accessible name (on the element, a `figure`), and the
-click contract. An error thrown by the renderer shows "Novi could not draw
-this visualization" in its place.
+the table view, the accessible name (on the element, a `figure`), the
+click contract, and a picture where it writes SVG. An error thrown by the
+renderer shows "Novi could not draw this visualization" in its place.
+
+What the suite takes on trust from it: it cannot read a drawing it does
+not know, so it counts the rows shown as the result's rows less the
+element's own count of what it left out (its `issues`). Its own tests are
+what hold what it draws, and what each click stands for.
 
 ### How settings are stored
 
@@ -299,8 +379,29 @@ this visualization" in its place.
   chosen; and `resolveSettings` reads it only while the picker draws the
   column it stored. Settings saved with nothing stored for the picker
   belong to the column it chooses.
-- Changing what a stored key means breaks saved questions: add a key
-  instead.
+- Settings are stored with the version of their shape: an
+  implementation's `settingsVersion`, 1 where it says nothing, left out
+  of what is stored for 1. Changing what a stored key means raises it,
+  with a step from the version before in `upgrades` and settings stored
+  at that version for the tests:
+
+  <!-- held by apps/web/test/visualization/versions.test.tsx -->
+  ```ts
+  settingsVersion: 2,
+  upgrades: {
+    1: {
+      step: ({ valueTitle, ...rest }) =>
+        valueTitle === undefined ? rest : { ...rest, yTitle: valueTitle },
+      examples: [{ stored: { valueTitle: "Orders" }, upgraded: { yTitle: "Orders" } }],
+    },
+  },
+  ```
+
+  Older settings are brought up step by step before they are drawn or
+  edited, and the panel stores them at the new version. Settings of a
+  newer version than the implementation reads are not drawn: the chart
+  says a newer version of Novi made them and offers its table, which
+  draws without them; the panel offers nothing to change.
 
 Whose each setting keyed by a value or a name is:
 
@@ -321,102 +422,157 @@ Whose each setting keyed by a value or a name is:
 
 Every visualization in a registry is held to one suite without a test of
 its own: `describeEveryVisualization(registry)` in
-`packages/viz/test/every.ts`. Over the fixtures (`@novi/viz/fixtures`, the
-sample shop's results) and a cross of what goes wrong (`test/cross.ts`:
-names, times, numbers, and bins as groupings, alone and in pairs, two
-times among them; one or two measures, both adding up, one, or neither; a
-value missing in each column in turn; negative and zero values; both
-signs in every stack; a group on two rows; a row left out, so series do
-not cover the same positions; a period with no rows; a result cut short),
-for every result it says it fits, a visualization is drawn with no
-settings, with each option of its panel's choices and toggles, and with
-settings the suite makes from that drawing: text in every text setting; a
-title, a color of the suite's, and each option of each choice for every
-series; a title and a format for every column; every column it chose
-saved, with a title for each; for each picker it leaves empty, the first
-column the picker offers, and the settings for each series that choice
-draws. Then with each of its `variations`. Every control of its panel,
-those set for each series and column among them, is set by one of
-these, or the suite fails naming it. Drawn so, a visualization:
+`packages/viz/test/every.ts`. The built-in ones run in five parts
+(`PARTS`, one file each: `test/accounting*.test.ts`) so test workers
+share the run.
+
+**What is drawn.** Every result a visualization says it fits, of:
+
+- the fixtures (`@novi/viz/fixtures`, the sample shop's results);
+- a cross of what goes wrong (`test/cross.ts`): names, times, numbers,
+  and bins as groupings, alone and in pairs, two times among them; one or
+  two measures, both adding up, one, or neither; a value missing in each
+  column in turn; negative and zero values; both signs in every stack; a
+  group on two rows; a row left out, so series do not cover the same
+  positions; a period with no rows; a result cut short; and places named
+  two ways, with where each lies;
+- every registered visualization's own `example`, its own drawn with the
+  settings the example gives.
+
+Each is drawn with no settings, with each option of the panel's choices
+and toggles, with the visualization's `variations`, and with settings
+the suite makes from the drawing with none: text in every text setting;
+for every series a title, a color of the suite's, and each option of
+each choice; for every column a title and a format, and a format alone;
+every column it chose saved, with a title for each; each picker moved to
+another column it offers, a list reversed and grown by one, two pickers
+that offer each other's column traded, and a picker it leaves empty
+given its first column, with the settings for each series that draws.
+
+**Every control moves.** A control counts as tried only where a setting
+gives it a value other than the drawing it is seen against resolved, and
+the drawing then differs as that value says: a column chosen is read by
+a mark, a list's columns are each read, a text is shown or labels a
+field Herceg is handed, a color saved is drawn, and any other value
+changes what is drawn as the one value changed. A control no setting
+moves is tried again over a setting that held it less its value, then
+over each variation; one still left fails, naming it.
+
+**What a drawing holds.** Drawn so, a visualization:
 
 - draws, as Herceg's static renderer (or its renderer's `toSVG`) accepts;
 - draws every row or counts it in its issues (`test/accounting.ts`, by
   what each mark hands Herceg and Herceg's documented rules);
-- hands Herceg the result's values exactly (`test/prepared.ts`): every
-  row of every data mark's table is a row of the result, each field the
-  mark reads holding its value digit for digit (pixels cannot tell 100
-  from 100.4). A row the drawing declares filled in holds no amount, a
-  pie's "Other" holds the sum of what it gathers, and a bin the query
-  made may stand anywhere in its bin. This holds for every mark, those
-  whose drawing is not read among them;
+- leaves out nothing Herceg reports leaving out unless its issues count
+  it (`test/omissions.ts`, from `renderToSVG(options, { report: true })`).
+  Marks Herceg reports as `unreported` (histograms, box plots, treemaps,
+  sunbursts, gauges) are listed in `test/omissions.test.ts` with what
+  holds them instead;
+- hands Herceg the result's values exactly (`test/prepared.ts`), read
+  from what Herceg was given: `test/setup.ts` records each mark's table
+  and channels as Herceg's mark functions receive them (`test/handed.ts`).
+  Every row of every data mark's table is a row of the result, each field
+  holding its value digit for digit; a row filled in holds no amount; a
+  pie's "Other" holds the sum of what it gathers; a bin the query made
+  may stand anywhere in its bin; a place of several rows of a measure
+  that adds up (a radar's spoke, a heatmap's cell) is summed;
+- reads the columns its settings choose (`test/roles.ts`): which column
+  each picker holds is worked out by the suite from the result and the
+  stored settings, by the panel's own filters; a mark that reads a column
+  no setting chose fails, as does a choice nothing reads;
 - draws what the numbers are (`test/read.ts`): each mark is read back
   from the SVG Herceg draws (`test/drawn.ts`) and compared, row by row,
-  with the result's own values, never with what the visualization
-  computed. Each value not counted as left out has its mark with its
-  value (a bar's length, a point's place, an area's thickness, a slice's
-  share, a cell's text), nothing is drawn that stands for no value, no
-  bar covers another, a line follows its axis' order, every mark is
-  declared, and each issue is in the chart's description in the notice's
-  words;
+  with the result's own values. Each value not counted as left out has
+  its mark (a bar's length, a point's place in any of Herceg's symbols,
+  an area's thickness, a slice's share, a heatmap cell's place, size, and
+  color on its scale, a cell's text); nothing stands for no value; along
+  a number or time axis, bars of one place never cover each other and
+  only places closer than a bar's least width (2 pixels) share pixels;
+  no bar passes the plot's edge; a line follows its axis' order; every
+  mark is declared; each issue is in the chart's description;
 - draws each row where it belongs (`test/placed.ts`): a bar in the band
-  the axis names for its place (by the name written there, or Herceg's
-  order where none is), from its bottom to its top in a stack; each
-  series' marks (bars, lines, areas, points, slices) in that series'
-  color; each legend entry naming the series drawn in its swatch's
-  color. The names are the suite's own, from the result and the settings
-  stored (titles, formats, missing text), never the drawing's. A color
-  saved for a series is the one it is drawn in, or a notice says why not;
-- says what a set end cuts off, counted by the suite's own arithmetic
-  (each row's reach along the value axis, a stack's layers in legend
-  order) against the count its issues give. A row cut off is still read
-  as far as the plot shows it: a cut never switches a comparison off;
-- is read the same with its value axis hidden: the marks are read
-  against the same chart drawn with the axis shown;
-- says each of its notices in its export too, and nothing that the table
-  of notices (`test/notices.ts`) does not hold, each with a state that
-  says it: a new notice is read before it ships;
+  the axis names for its place, from its bottom to its top in a stack
+  (pairs that stack, each measure apart); each series' marks in that
+  series' color; each legend entry naming the series drawn in its
+  swatch's color; no two pairs Herceg would name alike;
+- writes what its rows are (`test/texts.ts`): value labels, the names
+  along a category axis and their order (the result's, rising, or
+  falling, as set), legend entries, a pie's and a funnel's labels, a
+  tile's number, and every tooltip Herceg writes for bars, lines, and
+  points, each held to the result through the column's display;
+- stands for its rows when clicked (`test/clicks.ts`): every item each
+  data mark draws is clicked as Herceg's guide says a clicked item is
+  made (its groups, its row, its rows), and read as the page reads it;
+  the values a click names select, among the rows the mark draws, exactly
+  the item's rows, and name a measure only of its one row. A table's
+  cells, a pivot's, and a tile are clicked too;
+- says what a set end cuts off, counted by the suite's own arithmetic,
+  and is read the same with its value axis hidden;
+- says each of its notices in its export and in its picture
+  (`drawPicture`, whose notices are its drawing's, no more and no fewer),
+  and nothing the table of notices (`test/notices.ts`) does not hold;
 - writes no key, such as the empty group's, as text;
 - is refused naming the column, or drawn without it in a list, when a
   column it was saved with is gone; never drawn with another, or under a
   title written for the one gone.
 
-And every result draws as its automatic choice. For that, a definition
-declares:
+And every result draws as its automatic choice. A visualization that
+takes series is also drawn at a phone's width and in the smallest card,
+240 by 160 (`test/sizes.ts`), where every series is named by the suite's
+own naming, no bar or point stands past the plot's edge, and no word is
+written over another.
+
+For all that, a definition declares:
 
 | Declare | So the suite can |
 | --- | --- |
 | Each Herceg mark's `id`, and in `marks[id]` its `table`, `dimensions`, and `measures`; other marks in `annotations` | Read what each mark draws, and of which rows; any other mark fails |
-| Rows left out, in `issues` (`IssueList`) | Count them, and find them in the description and the export |
+| Rows left out, in `issues` (`IssueList`) | Count them, and find them in the description, the export, and the picture |
 | `truncated` from the result | See a result cut short said |
-| Column pickers in `panel`, with what each `owns` | Save each chosen column with a title and each series with a name, then take the column away |
+| Column pickers in `panel`, with what each `owns` | Move each, save each chosen column with a title and each series with a name, then take the column away |
 | `variations` covering every number and band list of the panel, and a choice of a column that draws series where the suite's first choice cannot (a map colored by its one grouping) | Draw each result with the settings that change it |
 | An element's own count in `issues` | Account for it: the suite cannot read a drawing it does not know, so an element's own test checks what it draws |
 
 The suite reads Herceg's bars, histograms, lines, areas, points, pies,
-funnels, treemaps, sunbursts, gauges, and candles, and tiles, tables, and
-pivots.
-A visualization drawn with other marks is named, with why, in the
-`unread` list the suite is given (`UNREAD` for the built-in ones: a
-heatmap's cells are one raster image, a box plot's quartiles need
-Herceg's method, and so on); one named there whose marks are read fails,
-as does one not named whose marks are not. Its rows are still accounted
-for. A mark the accounting's rules do not cover fails until
-`accounting.ts` learns what it draws.
+funnels, treemaps, sunbursts, gauges, candles, and heatmaps of up to
+4,096 cells, and tiles, tables, and pivots. A visualization drawn with
+other marks is named, with why, in the `unread` list the suite is given
+(`UNREAD` for the built-in ones: a box plot's quartiles need Herceg's
+method, a Sankey's flows, a radar's spokes, and a map's projection are
+not measured); one named there whose marks are read fails, as does one
+not named whose marks are not. Its rows are still accounted for and its
+values held by what it hands Herceg.
 
-The checker is itself tested by charts made to be wrong
-(`test/mutants.test.ts`): one that scales its values, draws nothing,
-drops a row, covers a bar with another, draws its rows in another order,
-clips its bars unsaid, or draws a mark it does not declare; one whose
-axis names A's bar B, B's C, and C's A; one whose legend swaps two
+**Known faults.** A fault the suite finds that is not mended yet is
+listed in `test/known.ts` (and `KNOWN_SMALL` in `test/sizes.ts`) with
+why it is left and an example that shows it; `test/known.test.ts` keeps
+each as a skipped test under its name. A listed fault is left out of its
+visualization's failures, and a failure itself once nothing shows it.
+
+**The checker is tested** by charts made to be wrong
+(`test/mutants.test.ts`), each failing for its own reason: one that
+scales its values, draws nothing, drops a row, covers a bar with
+another, covers a month's bar with another, draws its rows in another
+order, clips its bars unsaid, or draws a mark it does not declare; one
+whose axis names A's bar B, B's C, and C's A; one whose legend swaps two
 series' names; one that hands Herceg 100 for 100.4; one that doubles its
-values and says a row is cut off; one that doubles them only with its
-value axis hidden; a heatmap, a box plot, a Sankey, a radar, and a map
-that double theirs; and a panel with a control no setting sets. Each must
-fail, for the reason it is wrong.
+values and says a row is cut off, or only with its value axis hidden; a
+heatmap, a box plot, a Sankey, a radar, and a map that double theirs;
+bars of Cost under Revenue; a heatmap colored by another column, or
+handing Herceg another table than it declares, or with a color scale
+past its values; value labels and tooltips of 999; an axis that names A,
+B, C as X, Y, Z; a line that runs A, C, B; a line whose issues blame
+the wrong column for the row Herceg leaves out; points drawn as diamonds
+and in every symbol; a table whose order and bars whose Show values
+change nothing; clicks that stand for nothing, or all for one team;
+pairs over each other, or in one stack; a heatmap that averages a cell
+and a radar that shows a spoke's last row of a sum; a pivot that adds up
+a measure that does not; and a line that drops its legend on a phone.
 
 A visualization registered from outside the package runs the suite in one
 line, as `test/extending.test.ts` does:
 
+<!-- held by packages/viz/test/extending.test.ts -->
 ```ts
 describeEveryVisualization(registry, {
   only: ["ranked-list"],
@@ -427,6 +583,7 @@ describeEveryVisualization(registry, {
 Each built-in visualization also has a case for the conformance tests
 (`test/conformance.ts`), which `definitions.test.ts` requires:
 
+<!-- held by packages/viz/test/visualizations/pie.test.ts -->
 ```ts
 import * as fixtures from "../../src/fixtures.ts";
 import { pie } from "../../src/visualizations/pie/definition.ts";
@@ -450,8 +607,12 @@ missing, infinite, negative, and zero values in each column in turn, and
 one row.
 
 The web app's tests draw every registered visualization in happy-dom
-without console errors or warnings, each on its gallery sample: the one
-`EVERY_VISUALIZATION` names, or else the sample it fits best.
+without console errors or warnings, each on its own example; save its
+picture where it draws one, holding its title and notices as text; and
+read every panel for the order and words above. `packages/viz`'s
+picture tests write every registered visualization as a picture in both
+modes, and its version tests hold each implementation's steps to the
+settings stored at each older version.
 
 ```sh
 pnpm --filter @novi/viz test     # the suite, the conformance tests, and the rest of viz
@@ -459,9 +620,9 @@ pnpm --filter @novi/web test     # every visualization drawn, clicks, panel, pic
 ```
 
 To see it, `pnpm dev` and open `/dev/visualizations`: every registered
-visualization at a card's size and a page's, the picker and the settings
-panel live, every state, the cases drawn exactly ("Drawn exactly"), and an
-added visualization. `apps/web/scripts/screenshot.mjs --strict` shoots the
+visualization on its example at a card's size and a page's, the picker
+and the settings panel live, every state, the cases drawn exactly
+("Drawn exactly"), and an added visualization. `apps/web/scripts/screenshot.mjs --strict` shoots the
 gallery a section at a time and fails on console errors and warnings.
 
 ### The example
@@ -471,7 +632,9 @@ public API, and registered:
 
 | Where | What it shows |
 | --- | --- |
-| `apps/web/test/visualization/extending.test.tsx` | A dot plot (Herceg options) and a ranked list (draws itself), in a group of their own: listed by the picker with their icons and reasons, a settings panel from their description with sparse storage and reset, drawing, the rows the dot plot leaves out said beside it, every state, the table view, and clicks. |
+| `apps/web/test/visualization/dot-plot/` | The dot plot of this guide: its definition and its implementation, each in its own file. |
+| `apps/web/test/visualization/extending.test.tsx` | The dot plot (Herceg options) and a ranked list (draws itself, asks to draw a few names automatically), in a group of their own: listed by the picker with their icons and reasons, a settings panel from their description with sparse storage and reset, drawing, the rows the dot plot leaves out said beside it, every state, the table view, and clicks. |
+| `apps/web/test/visualization/guide.test.ts` | Holds every block of code in this section to the file it names. |
 | `packages/viz/test/extending.test.ts` | The ranked list through the conformance tests and the suite, ranked and grouped by the registry, drawn as SVG for exports with a bar for each number it can draw and the other rows counted, and its clicks read. |
 | `apps/web/src/features/dev/rankedList.ts` | The ranked list in the developer gallery ("An added visualization"). |
 
@@ -927,7 +1090,7 @@ PGlite with stand-ins; its conformance suite is skipped without one.
 
 | Suite | File | Holds the engine to |
 | --- | --- | --- |
-| Driver conformance | `packages/connectors/test/support/conformance.ts`, called from `test/<id>.test.ts` with `describeConformance` | Types and nulls, binary values, batch sizes, bound values, introspection (with `declaresKeys`, keys the fixture declares are reported as declared), one statement, no writes, cancelling at every point, limits, what a run read, closing, connection failures. `checkCapabilities` checks the declaration. |
+| Driver conformance | `packages/connectors/test/support/conformance.ts`, called from `test/<id>.test.ts` with `describeConformance` | Types and nulls, binary values, batch sizes, bound values, introspection (with `declaresKeys`, keys the fixture declares are reported as declared; only the schemas asked for; and, where it declares `resumesListing`, a listing begun after any table it listed gives exactly the rest), one statement, no writes, cancelling at every point, limits, what a run read, closing, connection failures. `checkCapabilities` checks the declaration. |
 | Function vectors | `packages/sql/test/vectors.test.ts` | Each function's expected results. |
 | Typed-column vectors | `packages/sql/test/typed-vectors.test.ts` | Every number function over real columns of each engine's number types, at their extremes, around zero, and at halves: the expected value, a failure only past 64 bits, never another number. |
 | Missing values | `packages/sql/test/missing.test.ts` | Each function with a missing argument in each place, against its `missing` rule. |
@@ -966,6 +1129,149 @@ it shares with one that runs (MySQL, through MariaDB's), or on stand-ins
   version and ports, each setting of its form with its default and
   meaning, the exact statements that make an account that can only read,
   what the account's settings must allow, and how to store times in it.
+
+## Adding a synced source
+
+A synced source is a service Novi copies into a DuckDB file of the
+source's own and queries there: one that cannot answer Novi's questions
+itself (no joins, few functions, an allowance of requests).
+[Synced sources](architecture.md#synced-sources) says how the copy, the
+sync, and the questions work; a kind writes only how its service is read.
+Nothing outside its files names it.
+
+### The files to write
+
+| File | Holds |
+| --- | --- |
+| `packages/connectors/src/synced/kinds/<id>/` | The kind (`kind.ts`: id, display name, form, limits, `scope`, `connect`) and what reads the service, in as many files as it needs. Azure DevOps Boards has `odata.ts` (signing in, paging, refusals), `model.ts` (its tables), and `pulls.ts` (how each is read). |
+| `packages/connectors/src/synced/kinds/<id>/index.ts` | Its export. |
+| `packages/connectors/src/index.ts` | One export. |
+| `apps/server/src/engines.ts` | One entry in `builtinSyncedKinds()`. |
+| `packages/connectors/test/<id>.test.ts` | The kind against a stand-in for its service: a local HTTP server on port 0 serving the documented shapes. |
+| `packages/connectors/test/<id>.live.test.ts` | The same against the real service, skipped without its `NOVI_TEST_<ID>_*` variables. |
+| `apps/web/test/admin/engines.json` | Written by `pnpm fixtures`. |
+| `docs/running.md` | A section for administrators (see [What to document](#what-to-document-1)). |
+
+### The contract
+
+`packages/connectors/src/synced/types.ts` holds it, with the rules every
+kind keeps. In short:
+
+- `form`: the connection form. Controls of kind `secret` are encrypted,
+  never returned, never logged.
+- `limits`: the default interval between syncs, and the shortest an
+  administrator may choose (what the service's allowance bears).
+- `scope(config)`: what the copy's data depends on (the account and what
+  it reads, never credentials). When it changes, the copy starts over.
+- `connect(config, context)`: a connection. Every request goes through
+  `context.fetch`, which keeps the operator's host rules, `https`, no
+  redirects, bounded bodies, and the service's requests to wait. A kind
+  that reaches its service another way (an SDK) reports a wait by
+  throwing `throttled(seconds, message)`.
+- `connection.test(signal)`: signs in and says what it reached; failures
+  are `NoviError`s of code `datasource-unavailable` saying what to check.
+- `connection.tables(signal)`: the tables as the service has them now.
+  Names are lower case words joined by `_`; keys are declared; relations
+  name the table and key they refer to (`owner: true` when the row goes
+  with the one it refers to); a column may be a `lookup` the store fills
+  from a related table. `openColumns` for items of several shapes.
+- `connection.pull(table, request)`: what its rows replace, and batches.
+  Each batch carries `resume`, written with its rows: given it back, the
+  pull goes on from there with the same `replaces`. The pull ends with a
+  `mark`, given back to the next pull. Marks and resume points are the
+  kind's own JSON.
+
+| A service that | Pulls with |
+| --- | --- |
+| Says what changed and what was deleted | `{ kind: "rows" }`, `rows` and `deletes` |
+| Says what changed, not what was deleted | `{ kind: "rows", sweep: true }`, `rows`, and every key it still has in `keys` |
+| Has no change feed (a DynamoDB scan, a spreadsheet) | `{ kind: "table" }`: a full read each time |
+| Gives days (snapshots, counts by day) | `{ kind: "from", column: "day", value }`: the days from `value` on |
+
+Given no mark (a first pull, or one whose columns changed), a pull reads
+in full.
+
+### The example
+
+`apps/server/test/synced.test.ts` holds a kind made from this guide, a
+ledger in memory, and takes it the whole way: listed with its form, added,
+synced by the job queue, queried through the pipeline with the copy's age
+in the result, stopped, made to wait, and removed with its copies. Its
+core:
+
+```ts
+const ledgerKind = (ledger: Ledger): SyncedKind => ({
+  id: "ledger",
+  displayName: "Ledger",
+  form: {
+    sections: [
+      {
+        controls: [
+          { key: "book", kind: "text", label: "Book", required: true },
+          { key: "key", kind: "secret", label: "Key", required: true },
+        ],
+      },
+    ],
+  },
+  limits: { defaultIntervalMinutes: 30, minIntervalMinutes: 10 },
+  scope: (config) => ({ book: String(config.book ?? "") }),
+  async connect(config) {
+    return {
+      test: async () => ({ version: "ledger 1" }),
+      tables: async () => [ENTRIES],
+      async pull(_table, request) {
+        const since = typeof request.mark === "number" ? request.mark : null;
+        const changed = ledger.changedSince(since);
+        const version = ledger.version;
+        async function* batches() {
+          yield { rows: changed, resume: version };
+          return { mark: version };
+        }
+        return {
+          replaces: since === null ? { kind: "table" } : { kind: "rows" },
+          batches: batches(),
+        };
+      },
+      async close() {},
+    };
+  },
+});
+```
+
+A real kind yields a batch per page the service sends, never a whole
+table, and resumes from the page `request.resume` names.
+
+### How DynamoDB fits
+
+A DynamoDB kind would declare each table it reads with its key (the
+partition key, and the sort key if there is one) and `openColumns: true`,
+since items of one table have different attributes. A pull is a full read
+(`{ kind: "table" }`): a parallel `Scan` paged by `LastEvaluatedKey`,
+which is the `resume`; a batch names columns it finds that the table
+does not have yet (`columns`), and widens one whose values outgrow its
+type. A table larger than a scan can read in a pass is read over several
+passes, from the `resume` of the last page written. For tables with
+point-in-time recovery, an export to S3 could replace the scan, with the
+export's id as the `resume`. Throttling (`ProvisionedThroughputExceeded`)
+is reported with `throttled`.
+
+### Tests
+
+- The kind against a stand-in that answers as the documentation shows,
+  refuses what the service refuses, pages, and can ask Novi to wait or
+  fail; tests wait for events, not for clocks.
+- A first sync, a sync of changes, a sync after a stop, one asked to
+  wait, and the copy asked questions (`test/support/copy-harness.ts`).
+- Its refusals: a wrong token, a missing project, a link that leads away
+  from the service.
+
+### What to document
+
+In `docs/running.md`: what an administrator needs (the account, the
+scopes, where to find each value), what the token decides (Novi reads
+everything it can read; the service's own permissions do not carry over
+to Novi's grants), the zone times are in, and how to try the kind
+against the real service.
 
 ## Adding a sign-in provider
 
@@ -1045,3 +1351,100 @@ one that reads each request (a trusted proxy header) a
 - `docs/running.md`: under [Single sign-on](running.md#single-sign-on),
   each setting of its form, what to register at the provider, and where
   common providers put groups.
+
+## Adding a tool for agents
+
+A tool is one definition and one registration. The MCP endpoint, the
+budgets, the audit, refusals, and the scopes' and results' rules are
+shared and read what the tool declares; nothing outside the tool's file
+names it. Read [Agents](architecture.md#agents) first.
+
+### The files to write
+
+| File | Holds |
+| --- | --- |
+| `packages/core/src/agent-tools.ts` | Its input and output as zod schemas, beside the others. |
+| `apps/server/src/agents/tools/<name>.ts` | The definition: `defineTool({ ... })`. |
+| `apps/server/src/agents/builtin.ts` | One entry in `builtinTools()`. |
+| `apps/server/test/agents-*.test.ts` | Its rows in the access table, and its own tests. |
+
+A build of its own registers on the registry it passes to `createApp`
+(`tools`) instead; `agents-tools.test.ts` does so with `who_am_i`:
+
+```ts
+const whoAmI = defineTool({
+  name: "who_am_i",
+  title: "Who am I",
+  description: "Says whom this token acts for, and what it may do.",
+  scope: "content:read",
+  discloses: "metadata",
+  effects: { readOnly: true, idempotent: true },
+  input: z.strictObject({}),
+  output: z.strictObject({
+    data: z.strictObject({ name: z.string(), scopes: z.array(z.string()) }),
+  }),
+  async handler(context) {
+    return {
+      data: { name: context.subject.name, scopes: [...context.subject.invocation.scopes] },
+    };
+  },
+});
+
+const tools = createToolRegistry(builtinTools());
+tools.register(whoAmI);
+createApp({ ...deps, tools });
+```
+
+### The definition
+
+| Member | Says |
+| --- | --- |
+| `name` | Stable: clients and people name it. Lower-case words joined by underscores. |
+| `title`, `description` | A title for people; what it does and how to use it, for a model: what to call first, what to pass, what to do with the answer. |
+| `scope` | The scope a token needs to be offered it. |
+| `discloses` | `rows` when its answers hold rows or anything made from them (profiles, values, a database's text): it is offered only where results may hold rows. |
+| `effects` | Whether it changes nothing, and whether calling it twice does what once does; sent to clients as annotations. |
+| `input`, `output` | zod schemas. The input is parsed before the handler runs; the answer is checked against the output before it is sent, and one that does not match is a refusal and a log line. |
+| `handler(context, input)` | The work. |
+
+`context` holds the services, the subject (the person with the
+invocation), an `actor` for audit events, a `checker` that decides for this
+call, the call's `signal`, what results may hold (`results`), the rows per
+answer, the site's origin for links, one `now`, and `used()`, which tells
+the budgets what the call used beyond itself (statements, rows, bytes
+read).
+
+What every tool must hold to:
+
+- **Everything through the services and `context.checker`**: list, read,
+  and save with the functions routes use, passing the checker. A tool
+  tests no scope, role, or limit itself; the checker has narrowed by them.
+- **Every read of a data source through the pipeline**, with
+  `scopeFor(services, checker)` and `context.signal`, and `used()` told of
+  each statement and the rows returned.
+- **Others' words under `data`**: names, descriptions, queries, rows, and
+  values go in the answer's `data` (whose description is `DATA_FIELD`);
+  `note` and refusals are Novi's own words. Throw `refuse(code, message)`
+  for a refusal whose message holds nothing anyone else wrote; any other
+  error is answered in Novi's words, with its message under `data.reason`.
+- **Metadata only means metadata only**: where `context.results` is
+  `metadata`, leave out descriptions, stored SQL, values, and text people
+  wrote in content, as the built-in tools do.
+- **Changes are drafts**: a tool that makes or changes content saves a
+  draft (`saveDraft`) and answers with its link. Saving for the person is
+  `publish_draft`'s alone.
+- **Bounded answers**: a list a part at a time with a cursor, rows within
+  the rows per answer and `ROW_BYTES_PER_CALL`, saying what was left out.
+
+### Tests
+
+- Its rows in the access table of `agents-access.test.ts`, the refusals
+  included, and a case in the property that an agent never gets more than
+  its person, where it reads data or content.
+- `agents-disclosure.test.ts`: what it leaves out with metadata only, and
+  that the hostile text that test plants appears only under `data`.
+- `agents-mcp.test.ts`: offered to the scopes it needs and to no others.
+
+### What to document
+
+- `docs/architecture.md`: a row in [Tools](architecture.md#tools).

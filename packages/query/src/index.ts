@@ -7,6 +7,7 @@ export * from "./drills.ts";
 export * from "./edits.ts";
 export { sameExpr, sameField, sameTableColumn } from "./equal.ts";
 export * from "./filters.ts";
+export * from "./formula.ts";
 export * from "./functions/define.ts";
 export * from "./functions/index.ts";
 export * from "./functions/registry.ts";
@@ -17,13 +18,16 @@ export {
   relativeText,
   UNIT_WORDS,
 } from "./functions/time.ts";
+export * from "./joins.ts";
 export * from "./listing.ts";
 export * from "./names.ts";
 export * from "./parameters.ts";
+export * from "./ranges.ts";
 export * from "./relative-time.ts";
 export * from "./required.ts";
 export * from "./resolve.ts";
 export type * from "./resolved.ts";
 export * from "./scope.ts";
 export * from "./sentence.ts";
+export * from "./template.ts";
 export * from "./types.ts";
