@@ -24,6 +24,7 @@ import { hasErrors } from "./diagnostics.ts";
 import { humanize } from "./display.ts";
 import { UNIT_WORDS } from "./functions/time.ts";
 import { outputNames, suggestName, uniqueName } from "./names.ts";
+import { narrowedFilters } from "./ranges.ts";
 import { type ResolveOptions, resolve } from "./resolve.ts";
 import type { ResolvedQuery } from "./resolved.ts";
 import { scopeOf } from "./scope.ts";
@@ -156,7 +157,7 @@ export function drills(
         timeZone,
       ).filter((choice) => check(choice.query));
       if (choices.length > 0)
-        result.push({ kind: "breakout", label: "Break out by…", options: choices });
+        result.push({ kind: "breakout", label: "Split by…", options: choices });
     }
   }
   return result;
@@ -345,6 +346,17 @@ const withStage = (query: StructuredQuery, index: number, stage: Stage): Structu
 const addFilters = (stage: Stage, filters: readonly Expr[]): Stage =>
   filters.length === 0 ? stage : { ...stage, filters: [...(stage.filters ?? []), ...filters] };
 
+/**
+ * A stage with the conditions of a click put among its filters: where a
+ * click's range lies inside a range the stage holds on the same column, or
+ * holds it, the narrower one alone (`narrowedFilters`), so the question
+ * does not say the same thing twice.
+ */
+const narrowTo = (stage: Stage, filters: readonly Expr[], timeZone: string): Stage =>
+  filters.length === 0
+    ? stage
+    : { ...stage, filters: narrowedFilters(stage.filters ?? [], filters, timeZone) };
+
 function filterDrills(
   query: StructuredQuery,
   click: Click,
@@ -412,13 +424,14 @@ function underlyingRows(
           : undefined;
     if (when) filters.push(when);
   }
-  const rows: Stage = addFilters(
+  const rows: Stage = narrowTo(
     {
       ...(stage.joins ? { joins: stage.joins } : {}),
       ...(stage.custom ? { custom: stage.custom } : {}),
       ...(stage.filters ? { filters: stage.filters } : {}),
     },
     filters,
+    timeZone,
   );
   return { ...query, stages: [...query.stages.slice(0, grouping), rows] };
 }
@@ -457,9 +470,10 @@ function zoomDrill(
   if (!filter) return undefined;
   const replaced: NamedExpr = { ...named, expr: finer };
   if (replaced.displayName !== undefined) delete replaced.displayName;
-  const next: Stage = addFilters(
+  const next: Stage = narrowTo(
     { ...stage, breakouts: breakouts.map((part, index) => (index === position ? replaced : part)) },
     [filter],
+    timeZone,
   );
   return { kind: "zoom", label, query: withStage(query, grouping, next) };
 }
@@ -494,7 +508,7 @@ function breakoutChoices(
         : column.ref;
       const aggregations = stage.aggregations ?? [];
       const name = uniqueName(suggestName(expr), outputNames({ aggregations }));
-      const next: Stage = addFilters(
+      const next: Stage = narrowTo(
         {
           ...(stage.joins ? { joins: stage.joins } : {}),
           ...(stage.custom ? { custom: stage.custom } : {}),
@@ -503,6 +517,7 @@ function breakoutChoices(
           ...(stage.aggregations ? { aggregations: stage.aggregations } : {}),
         },
         filters,
+        timeZone,
       );
       choices.push({
         label: column.label,

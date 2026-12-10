@@ -249,8 +249,17 @@ export const datasourceRoutes = {
     method: "GET",
     path: "/api/v1/engines",
     access: "admin",
-    response: z.strictObject({ engines: z.array(engineSchema) }),
-    summary: "The engines this server can connect to, with their connection forms.",
+    response: z.strictObject({
+      engines: z.array(engineSchema),
+      /**
+       * The folders on the server that file data sources may open files
+       * from, as its operator set them; what a form's `serverPath` control
+       * shows.
+       */
+      fileRoots: z.array(z.string()),
+    }),
+    summary:
+      "The engines this server can connect to, with their connection forms, and the folders file data sources may open files from.",
   }),
   list: defineRoute({
     method: "GET",

@@ -1,15 +1,11 @@
 import {
-  type ColumnInput,
-  encodedCategory,
   type GroupAggregate,
-  max,
+  only,
   type RowView,
   rowTotals,
   rowView,
   type Schema,
   sum,
-  table,
-  time,
 } from "herceg";
 import { barCell, type GridColumn, type GridModelOptions } from "herceg/grid/model";
 import type { PivotGridModelOptions } from "herceg/grid/pivot";
@@ -27,6 +23,8 @@ export interface GridColumnDescription {
   /** CSS pixels. */
   width?: number | undefined;
   hidden: boolean;
+  /** Whether the column is a measure: the totals row's label never stands under one. */
+  measure: boolean;
   /** Draws a bar behind each number, from 0 within the column's values. */
   bar: boolean;
   /** Colors each cell by the thresholds and mappings of the column's display. */
@@ -39,8 +37,12 @@ export interface GridColumnDescription {
  * caller owns the view (to sort and filter) and makes the model with
  * `createGridModel` from `herceg/grid/model`. A page that keeps its model
  * as settings change passes the model's view, so the totals are of it and
- * the new columns and fields apply to the model (`setColumns`, `update`)
- * without losing its sort or scroll.
+ * the new columns, fields, totals, and totals label apply to the model
+ * (`setColumns`, `update`) without losing its sort or scroll.
+ *
+ * The totals row's label ("Total") stands under the first shown column
+ * that is not a measure, wherever columns are moved, hidden, or pinned;
+ * with none shown there is no label, and the row keeps its accessible name.
  */
 export function gridModelOptions(
   drawing: GridDrawing,
@@ -68,6 +70,12 @@ export function gridModelOptions(
     fields: drawing.fields,
     timeZone: drawing.timeZone,
     locale: drawing.locale,
+    // Column ids are their fields. Herceg takes the first of these that is shown.
+    totalsLabel: {
+      column: drawing.columns
+        .filter((description) => !description.measure)
+        .map((description) => description.column),
+    },
   };
   if (drawing.totals !== null && Object.keys(drawing.totals).length > 0) {
     const ops: Record<string, GroupAggregate> = {};
@@ -78,12 +86,14 @@ export function gridModelOptions(
 }
 
 /**
- * The options of a Herceg pivot grid model for a pivot drawing. Cells are
- * sums of their rows' values, and totals add the cells up, which is right
- * for the measures a pivot offers totals of; a drawing of one row per cell
- * without totals shows each cell's value as it is (`PivotDrawing.cells`).
- * A missing key of either grouping is a row or column of its own, written
- * as the rules write the empty group. `table` is `toHercegTable(result)`.
+ * The options of a Herceg pivot grid model for a pivot drawing. A cell of
+ * a measure that adds up is the sum of its rows' values, and totals add
+ * the cells up; a cell of one kept apart (`PivotDrawing.apart`) is the one
+ * value its rows hold (`only`), none, or several, written through the
+ * measure's display: its value, its missing text, or the drawing's words
+ * for several. A missing key of either grouping is a row or column of its
+ * own, written as the rules write the empty group. `table` is
+ * `toHercegTable(result)`.
  */
 export function pivotModelOptions(
   drawing: PivotDrawing,
@@ -93,22 +103,14 @@ export function pivotModelOptions(
   const aggregates: Record<string, { title: string }> = {};
   const apart = new Set((drawing.apart ?? []).map((entry) => entry.column));
   for (const measure of drawing.measures) {
-    // A measure kept apart is never added: its cells of one row show it.
-    ops[measure.column] =
-      drawing.cells === "value" || apart.has(measure.column)
-        ? max(measure.column)
-        : sum(measure.column);
+    ops[measure.column] = apart.has(measure.column) ? only(measure.column) : sum(measure.column);
     aggregates[measure.column] = { title: measure.title };
   }
-  const data =
-    apart.size > 0 || (drawing.leftOut?.length ?? 0) > 0
-      ? sharedCellsEmptied(table, drawing, apart)
-      : table;
   const fields = [
     ...drawing.fields,
-    ...(drawing.apart ?? []).map((entry) => ({ match: entry.column, missing: entry.several })),
+    ...(drawing.apart ?? []).map((entry) => ({ match: entry.column, several: entry.several })),
   ];
-  const pivot = pivotRows(rowView(data), {
+  const pivot = pivotRows(rowView(table), {
     rows: drawing.rows,
     pivot: drawing.pivot,
     ops,
@@ -121,50 +123,6 @@ export function pivotModelOptions(
     timeZone: drawing.timeZone,
     locale: drawing.locale,
   };
-}
-
-/**
- * The table with the measures kept apart emptied in every row that shares
- * its cell with another, so a cell of several of them shows none, and the
- * rows the drawing leaves out (`PivotDrawing.leftOut`) gone.
- */
-function sharedCellsEmptied(
-  source: HercegTable,
-  drawing: PivotDrawing,
-  apart: ReadonlySet<string>,
-): HercegTable {
-  const key = (row: number) =>
-    JSON.stringify([source.value(drawing.rows, row), source.value(drawing.pivot, row)]);
-  const counts = new Map<string, number>();
-  for (let row = 0; row < source.length; row++) {
-    counts.set(key(row), (counts.get(key(row)) ?? 0) + 1);
-  }
-  const out = new Set(drawing.leftOut ?? []);
-  const rows: number[] = [];
-  for (let row = 0; row < source.length; row++) if (!out.has(row)) rows.push(row);
-  const columns: Record<string, ColumnInput> = {};
-  for (const name of new Set([
-    drawing.rows,
-    drawing.pivot,
-    ...drawing.measures.map((m) => m.column),
-  ])) {
-    const kind = source.kind(name);
-    if (kind === "category") {
-      const own = source.categories(name);
-      columns[name] = encodedCategory(
-        Int32Array.from(rows, (row) => own.codes[row] ?? -1),
-        [...own.dictionary],
-      );
-      continue;
-    }
-    const values = source.numbers(name);
-    const shared = apart.has(name);
-    const kept = Float64Array.from(rows, (row) =>
-      shared && (counts.get(key(row)) ?? 0) > 1 ? Number.NaN : (values[row] ?? Number.NaN),
-    );
-    columns[name] = kind === "time" ? time(kept) : kept;
-  }
-  return table(columns, { origin: source });
 }
 
 /** A cell of a table drawing's grid, as Herceg's grid model and its click name it. */

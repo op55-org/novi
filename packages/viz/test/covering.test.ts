@@ -18,16 +18,18 @@ const fitOf = (type: string, result: ReturnType<typeof fixtures.makeResult>) =>
   registry.get(type)?.suitability(result.columns, resultStats(result));
 
 describe("charts along an axis", () => {
-  it("do not fit two groupings and two numbers, and the automatic choice is a pivot", () => {
+  it("fit two groupings and two numbers, a series for each number and value; the automatic choice is a pivot", async () => {
     const result = fixtures.twoCountsByTeamAndRegion();
     for (const type of AXIS_CHARTS) {
-      expect(fitOf(type, result), type).toEqual({
-        fits: false,
-        reason:
-          "Needs one number to split by a second grouping: its rows would be drawn over each other.",
-      });
+      expect(fitOf(type, result)?.fits, type).toBe(true);
     }
     expect(registry.automatic(result.columns, resultStats(result))).toBe("pivot");
+    const drawn = await draw("bar", result);
+    const boxes = readDrawing(render(drawn.drawing, result)).boxes;
+    expect(boxes).toHaveLength(8);
+    for (const [index, box] of boxes.entries()) {
+      for (const other of boxes.slice(index + 1)) expect(overlap(box, other)).toBeLessThan(1);
+    }
   });
 
   it("fit two groupings and one number, split by the second", async () => {

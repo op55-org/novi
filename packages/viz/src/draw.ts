@@ -11,8 +11,16 @@ import type {
   VizContext,
 } from "./contracts.ts";
 import { type ColumnSettings, fieldRules, fieldRulesWithIssues } from "./fields.ts";
-import { GONE, noticesOf, noticeTexts, savedName, UNFIT, writeSettingIssues } from "./notices.ts";
-import type { ColumnControl, SettingsPanel } from "./panel.ts";
+import {
+  GONE,
+  noticesOf,
+  noticeTexts,
+  SHARED,
+  savedName,
+  UNFIT,
+  writeSettingIssues,
+} from "./notices.ts";
+import { columnPickers, type SettingsPanel } from "./panel.ts";
 import type { VisualizationRegistry } from "./registry.ts";
 import { type ResultStats, resultStats } from "./stats.ts";
 import { chartTable } from "./table.ts";
@@ -155,7 +163,7 @@ export function resolveSettings(
 ): Resolved<unknown> {
   const first = implementation.resolve(columns, stats, stored);
   const strays = new Set<string>();
-  for (const picker of pickersOf(implementation.panel)) {
+  for (const picker of columnPickers(implementation.panel)) {
     const own = stored[picker.key];
     if (own === undefined || sameChoice(own, chosenOf(first.settings, picker.key))) continue;
     for (const key of picker.owns ?? []) if (stored[key] !== undefined) strays.add(key);
@@ -182,13 +190,6 @@ export function resolveSettings(
     settings,
     issues: writeSettingIssues(issues, { panel: implementation.panel, columns, stored, say }),
   };
-}
-
-/** The column pickers of a panel, by their keys. */
-function pickersOf(panel: SettingsPanel): ColumnControl[] {
-  return panel.sections.flatMap((section) =>
-    section.controls.filter((control): control is ColumnControl => control.kind === "column"),
-  );
 }
 
 /** What resolved settings hold for a key, as a column picker would store it. */
@@ -224,6 +225,8 @@ export interface StaleSetting {
    */
   savedName?: string | undefined;
   reason: "gone" | "unfit";
+  /** Where `unfit` because another picker that may not share a column holds it: that picker's label, in English. */
+  otherLabel?: string | undefined;
 }
 
 /** The settings of the panel's column pickers left out as gone or unfit. */
@@ -233,13 +236,14 @@ function staleOf(
   result: ResultSet,
   stored: StoredSettings,
 ): StaleSetting[] {
-  const pickers = new Map(pickersOf(panel).map((picker) => [picker.key, picker]));
+  const pickers = new Map(columnPickers(panel).map((picker) => [picker.key, picker]));
   return issues.flatMap((issue) => {
     const picker = pickers.get(issue.key);
     if (picker === undefined || issue.column === undefined) return [];
     if (issue.reason !== "gone" && issue.reason !== "unfit") return [];
     const column = columnNamed(result.columns, issue.column);
     const saved = savedName({ stored }, issue.column, picker);
+    const other = issue.heldBy === undefined ? undefined : pickers.get(issue.heldBy);
     return [
       {
         key: issue.key,
@@ -248,6 +252,7 @@ function staleOf(
         ...(column ? { columnLabel: column.displayName } : {}),
         ...(saved !== undefined ? { savedName: saved } : {}),
         reason: issue.reason,
+        ...(other !== undefined ? { otherLabel: other.label } : {}),
       },
     ];
   });
@@ -260,8 +265,9 @@ function staleMessage(stale: readonly StaleSetting[], context: VizContext): stri
     .map((entry) =>
       entry.reason === "gone"
         ? say(GONE, { setting: say(entry.label), column: entry.savedName ?? entry.column })
-        : say(UNFIT, {
+        : say(entry.otherLabel === undefined ? UNFIT : SHARED, {
             setting: say(entry.label),
+            ...(entry.otherLabel !== undefined ? { other: say(entry.otherLabel) } : {}),
             column: entry.savedName ?? entry.columnLabel ?? entry.column,
           }),
     )
@@ -280,7 +286,7 @@ export function staleSettings(error: unknown): StaleSetting[] | undefined {
   const out: StaleSetting[] = [];
   for (const entry of stale) {
     if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return undefined;
-    const { key, label, column, columnLabel, savedName, reason } = entry;
+    const { key, label, column, columnLabel, savedName, reason, otherLabel } = entry;
     if (typeof key !== "string" || typeof label !== "string" || typeof column !== "string") {
       return undefined;
     }
@@ -292,6 +298,7 @@ export function staleSettings(error: unknown): StaleSetting[] | undefined {
       ...(typeof columnLabel === "string" ? { columnLabel } : {}),
       ...(typeof savedName === "string" ? { savedName } : {}),
       reason,
+      ...(typeof otherLabel === "string" ? { otherLabel } : {}),
     });
   }
   return out;

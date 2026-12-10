@@ -194,6 +194,55 @@ export function keptSavedVersion(
   };
 }
 
+/** Where a question's rename, submitted and not saved yet, is kept in the tab. */
+export const keptRenameKey = (questionId: string) => `question-rename.${questionId}`;
+
+/** A rename submitted and not saved yet: the name, and the revision it was typed on. */
+export interface KeptRename {
+  name: string;
+  from: number;
+}
+
+/**
+ * Keeps a rename the person submitted until it is saved or given up, with
+ * the revision it was typed on, so that a reload sends it again from there
+ * and someone else's save in between is asked about, not overwritten.
+ */
+export function keepRename(keep: KeptWork, questionId: string, rename: KeptRename): void {
+  keep.put(keptRenameKey(questionId), { version: VERSION_DOCUMENT, ...rename });
+}
+
+/** The rename kept for a question, read as outside input; undefined when none is, or it does not read. */
+export function keptRename(keep: KeptWork, questionId: string): KeptRename | undefined {
+  const json = keep.get(keptRenameKey(questionId));
+  if (typeof json !== "object" || json === null) return undefined;
+  const { version, name, from } = json as Record<string, unknown>;
+  if (version !== VERSION_DOCUMENT || typeof name !== "string" || name.trim() === "") {
+    return undefined;
+  }
+  if (typeof from !== "number" || !Number.isSafeInteger(from) || from < 1) return undefined;
+  return { name, from };
+}
+
+/** Where the revision of a save waiting for the person's choice is kept in the tab. */
+export const keptAskingKey = (questionId: string) => `question-asking.${questionId}`;
+
+/**
+ * Keeps that a save of the draft started from `revision` was refused and
+ * waits for the person's choice, so that a reload asks it again.
+ */
+export function keepAsking(keep: KeptWork, questionId: string, revision: number): void {
+  keep.put(keptAskingKey(questionId), { version: VERSION_DOCUMENT, revision });
+}
+
+/** The revision of the save kept as waiting for the person's choice; undefined when none is. */
+export function keptAsking(keep: KeptWork, questionId: string): number | undefined {
+  const json = keep.get(keptAskingKey(questionId));
+  if (typeof json !== "object" || json === null) return undefined;
+  const { version, revision } = json as Record<string, unknown>;
+  return version === VERSION_DOCUMENT && typeof revision === "number" ? revision : undefined;
+}
+
 /** What starts a `q` that names a draft kept in the tab. */
 const KEPT = "~";
 /** What starts a `q` that names the table a new question starts from. */

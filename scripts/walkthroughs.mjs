@@ -3,7 +3,9 @@
 // on an empty data directory, and runs every walkthrough in
 // apps/web/scripts/walkthroughs with --strict on that new installation. The
 // dev server sends no content security policy and serves unbuilt code, so
-// this is the check that sees what people get.
+// this is the check that sees what people get. A walkthrough fails on a
+// console error or warning, a page error, or any violation of the content
+// security policy (screenshot.mjs reports each, with what was refused).
 //
 //   node scripts/walkthroughs.mjs [options]
 //
@@ -71,11 +73,32 @@ const WALKTHROUGHS = [
     needs: ["dashboard"],
   },
   {
+    name: "dashboard-phone-edit",
+    script: "dashboard-phone-edit.steps",
+    sizes: "phone",
+    viewportOnly: true,
+    needs: ["dashboard"],
+  },
+  {
     name: "content",
     script: "content.steps",
     sizes: "desktop",
     viewportOnly: true,
     prepare: { script: "content-prepare.mjs" },
+  },
+  {
+    name: "colleague",
+    script: "colleague.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+    prepare: { script: "colleague-prepare.mjs" },
+  },
+  {
+    name: "policy-nothing",
+    script: "policy-nothing.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+    prepare: { script: "policy-nothing-prepare.mjs" },
   },
   {
     name: "admin-data",

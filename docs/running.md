@@ -59,6 +59,10 @@ from the admin screens.
 
 - Whoever opens the link first becomes the administrator: until setup is
   done, treat the log as a secret.
+- A new installation lets everyone save in the shared collections: Everyone
+  may edit the root collection, so what one person saves there their
+  colleagues can open. Narrow it in Admin, Permissions, Collections. Seeing
+  a question still needs access to its data.
 - The link is not printed when `NOVI_LOG_LEVEL` is `error`.
 
 ## With PostgreSQL
@@ -213,7 +217,7 @@ limit has passed, which Novi sets a little above the question's.
 
 | Setting | Default | Means |
 | --- | --- | --- |
-| Database file | | The full path of the file on Novi's server, such as `/data/files/shop.db`. It must be in a folder [the operator allows](#what-data-sources-may-reach). |
+| File on the server that runs Novi | | The full path of the file on Novi's server, such as `/data/files/shop.db`. It must be in a folder [the operator allows](#what-data-sources-may-reach), which the form lists under it; a file on someone's own computer must be copied there, or mounted into Novi's container. |
 | Queries at once (advanced) | 2 | How many queries may read the file at the same time. Each runs in a background thread of its own. |
 
 Novi opens the file read-only, with extensions off.
@@ -225,8 +229,8 @@ read-only, and queries cannot read any other file.
 
 | Setting | Default | Means |
 | --- | --- | --- |
-| Database file | | The full path of a DuckDB file on Novi's server, such as `/data/files/analytics.duckdb`. Leave it empty to query only data files. |
-| Data files | | CSV, Parquet, or JSON files to query as tables, one full path per line. Each becomes a table named after its file: `/data/files/sales.csv` becomes `sales`. |
+| File on the server that runs Novi | | The full path of a DuckDB file on Novi's server, such as `/data/files/analytics.duckdb`. Leave it empty to query only data files. |
+| Data files on the server that runs Novi | | CSV, Parquet, or JSON files to query as tables, one full path per line. Each becomes a table named after its file: `/data/files/sales.csv` becomes `sales`. |
 | Queries at once (advanced) | 2 | How many queries may run at the same time. |
 | Memory limit (MB) (advanced) | 2048 | The most memory the source's queries may use together. A query that needs more fails instead of slowing the server. |
 | Use disk when memory runs out (advanced) | Off | Lets a query that needs more memory than the limit (a top 10 by a column with many values, an exact distinct count over a very large table) finish by writing its work to a folder Novi makes for this source in its data directory. The source's data is then on the server's disk while the query runs. The folder is emptied when the source opens and closes. |
