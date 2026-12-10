@@ -2413,6 +2413,17 @@ startup.
 | Secret key | Created in the data directory on first start | `NOVI_SECRET_KEY`, required |
 | Backups | A copy of the data directory, taken while Novi is stopped | The database's own |
 
+- **The data directory's lock.** An embedded server holds its data
+  directory by a lock file it rewrites every second
+  (`platform/data-dir.ts`). Its holder is alive if, and only if, the lock
+  is seen to change: a server that finds one watches it on its monotonic
+  clock for 4 seconds, is refused if it changes, and takes it over (by a
+  hard link to the next number, which one of several taking it at once
+  gets) if it does not. The process id and host it names are for messages
+  only. A clean stop deletes the lock; the holder checks its lock is still
+  its own at each heartbeat, and before any statement once its last
+  heartbeat is older than one can be, so one stopped past the watch
+  writes nothing more and exits.
 - **One container.** The server serves the API and the built web app on
   one port. `docker run -p 3000:3000 -v novi:/data novi` starts in embedded
   mode.

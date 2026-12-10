@@ -14,6 +14,7 @@ modes and lists every setting.
 - [New versions](#new-versions)
 - [Backups](#backups)
 - [Locked out](#locked-out)
+- [When Novi does not start](#when-novi-does-not-start)
 - [On AWS](#on-aws)
 
 ## Try it
@@ -719,6 +720,26 @@ docker stop -t 30 novi
 docker run --rm -v novi:/data novi recovery-link you@example.com
 docker start novi
 ```
+
+## When Novi does not start
+
+A server that cannot start logs one line at `error` level saying what it
+was doing, what went wrong, what it left as it was, and what to do, and
+exits with code 1.
+
+| The log says | Do |
+| --- | --- |
+| Another Novi process is using the data directory … | Embedded mode admits one process. Stop the other one (the line names its lock file, who wrote it, and when it last changed), then start this one again. |
+
+**The data directory's lock.** An embedded server rewrites its lock file
+in the data directory every second. A server starting on a directory that
+has one watches it for 4 seconds: a lock that changes is held, whatever
+process or host it names, and the server is refused; a lock that does not
+change was left by a server that crashed or lost power, and is taken
+over. So a restart after a crash waits about 4 seconds; after a clean stop
+there is no lock, and none. A server stopped longer than that (a paused
+machine) finds its lock taken when it resumes and exits before it writes
+anything more.
 
 ## On AWS
 

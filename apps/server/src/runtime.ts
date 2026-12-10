@@ -39,7 +39,7 @@ export async function openRuntime(config: Config, logger: Logger): Promise<Runti
   }
   const directory = await openDataDirectory(config.dataDir, config.secretKeys, logger);
   try {
-    const database = await openEmbeddedDatabase(directory.databasePath);
+    const database = await openEmbeddedDatabase(directory.databasePath, { held: directory.held });
     return {
       database,
       secretKeys: directory.secretKeys,
