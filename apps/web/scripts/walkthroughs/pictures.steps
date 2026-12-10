@@ -1,8 +1,9 @@
-# A chart as a picture: downloaded from a saved question's Download menu
-# and from a dashboard card's, as SVG and as PNG, each file checked (an SVG
-# is one document that runs and loads nothing and says the chart's name
-# and its notice; a PNG is an image with a size); and the drawing kept in
-# its box while the settings panel opens beside it. Prepare first with
+# A chart as a picture: downloaded from a saved question's Download menu,
+# a dashboard card's, and the card's expanded view's, as SVG and as PNG,
+# each file checked (an SVG is one document that runs and loads nothing
+# and says the chart's name and its notice; a PNG is an image with a
+# size); the drawing kept in its box while the settings panel opens beside
+# it, and nothing closed in the panel taking room. Prepare first with
 # pictures-prepare.mjs, which prints the variables these steps read:
 #
 #   node scripts/screenshot.mjs --base <url> --viewport-only \
@@ -42,3 +43,13 @@
   download-has=Title could not be used as saved
   click=role=button[name="Options for Orders on the dashboard"]
   download=role=menuitem[name="PNG"]
+  # The card's expanded view offers the same picture from its own Download menu.
+  click=role=button[name="Options for Orders on the dashboard"]
+  click=role=menuitem[name="Expand"]
+  expect=role=dialog[name="Orders on the dashboard"] >> css=.viz-chart
+  wait=1000
+  click=role=dialog >> role=button[name="Download"]
+  expect=role=menuitem[name="SVG"]
+  shot=06-expanded-menu
+  download=role=menuitem[name="SVG"]
+  download-has=Orders on the dashboard
