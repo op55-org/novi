@@ -9,7 +9,7 @@ import { FakeDashboardApi, openDashboard, QUESTIONS, shownOf } from "./harness.t
  * A card's "Expand": the answer on screen, with the dashboard's filters, at
  * the window's size inside the dashboard, with its table view, download,
  * picture, and drills, built from the same reading and answer as the card; closed
- * by Escape and by Back. "Open the question" goes to the question as saved.
+ * by Escape and by Back. "Open saved question" goes to the question as saved.
  */
 
 afterEach(() => {
@@ -50,8 +50,8 @@ async function expand(user: ReturnType<typeof userEvent.setup>) {
   const items = within(menu)
     .getAllByRole("menuitem")
     .map((item) => item.textContent);
-  // Expand comes first; "Open the question" stays.
-  expect(items.slice(0, 2)).toEqual(["Expand", "Open the question"]);
+  // Expand comes first; "Open saved question" stays.
+  expect(items.slice(0, 2)).toEqual(["Expand", "Open saved question"]);
   await user.click(within(menu).getByRole("menuitem", { name: "Expand" }));
   return screen.findByRole("dialog", { name: "Orders by status" });
 }
@@ -66,8 +66,10 @@ describe("expanding a card", () => {
     const dialog = await expand(user);
     // The dashboard's filter, said; the card's answer, not another run.
     expect(within(dialog).getByText("Status: Paid")).toBeDefined();
+    // What opens the question says it opens it as saved, without these filters.
+    expect(within(dialog).getByRole("button", { name: "Open saved question" })).toBeDefined();
     const runs = api.runs.length;
-    expect(tab.router.state.location.search).toMatchObject({ expand: CARD, status: "Paid" });
+    expect(tab.router.state.location.search).toMatchObject({ "~expand": CARD, status: "Paid" });
     const figure = await waitFor(() => {
       const found = dialog.querySelector<HTMLElement>("[role=figure]");
       if (!found) throw new Error("Not drawn yet.");
@@ -146,12 +148,45 @@ describe("expanding a card", () => {
 
   it("opens from an address, and closes in place", async () => {
     const api = shop();
-    const tab = openDashboard(api, `/dashboard/${DASHBOARD_ID}?expand=${CARD}`);
+    const tab = openDashboard(api, `/dashboard/${DASHBOARD_ID}?~expand=${CARD}`);
     const user = userEvent.setup();
     const dialog = await screen.findByRole("dialog", { name: "Orders by status" });
     await user.click(within(dialog).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(tab.router.state.location.pathname).toBe(`/dashboard/${DASHBOARD_ID}`);
+  });
+
+  it("keeps a filter whatever it is called apart from the card it expands", async () => {
+    // A filter whose slug is "expand", as the API or an agent may make one, set to Paid.
+    const named = { ...status, name: "Expand", slug: "expand" };
+    const api = shop();
+    api.board = { ...api.board, parameters: [named] };
+    const tab = openDashboard(api, `/dashboard/${DASHBOARD_ID}?expand=Paid`);
+    const user = userEvent.setup();
+    const dialog = await expand(user);
+    expect(within(dialog).getByText("Expand: Paid")).toBeDefined();
+    expect(tab.router.state.location.search).toMatchObject({ expand: "Paid", "~expand": CARD });
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(tab.router.state.location.search).toEqual({ expand: "Paid" });
+  });
+
+  it("closes when its question goes out of the person's sight, and leaves the address", async () => {
+    const api = shop();
+    const tab = openDashboard(api, `/dashboard/${DASHBOARD_ID}?~expand=${CARD}`);
+    await screen.findByRole("dialog", { name: "Orders by status" });
+    api.board = {
+      ...api.board,
+      cards: api.board.cards.map((card) =>
+        card.kind === "question" ? { ...card, question: { available: false as const } } : card,
+      ),
+    };
+    await act(() => tab.queryClient.invalidateQueries());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(tab.router.state.location.search).toEqual({}));
+    expect(
+      await screen.findByRole("region", { name: "A question you don't have access to" }),
+    ).toBeDefined();
   });
 
   it("is not offered while editing", async () => {

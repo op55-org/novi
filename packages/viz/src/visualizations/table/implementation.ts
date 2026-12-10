@@ -1,13 +1,7 @@
 import { columnNamed, isAdditive, isMeasure, isNumber, type VizColumn } from "../../columns.ts";
 import type { GridDrawing, VisualizationImplementation } from "../../contracts.ts";
 import { columnWidth, type GridColumnDescription } from "../../grid.ts";
-import {
-  type CommonSettings,
-  columnTitle,
-  readCommon,
-  SettingsReader,
-  titleSection,
-} from "../../settings.ts";
+import { type CommonSettings, columnTitle, readCommon, SettingsReader } from "../../settings.ts";
 import { wordsOf } from "../../words.ts";
 
 /**
@@ -76,7 +70,9 @@ export const implementation: VisualizationImplementation<TableSettings> = {
         title: "Totals",
         controls: [{ kind: "toggle", key: "totals", label: "Totals row" }],
       },
-      titleSection(),
+      // No title or description: the question's name and the card's title
+      // say it, and a table has no drawing to write one in. One stored is
+      // kept and read as every visualization's, and drawn nowhere.
     ],
   },
 

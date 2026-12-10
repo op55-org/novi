@@ -17,6 +17,7 @@
 // | takeover-kill   | The same when that server is killed (SIGKILL): the taker waits out the lease. The dead server's statement ends within seconds where PostgreSQL checks for dead clients (14 and later), so never two at once there. |
 // | suspension      | A server stopped (SIGSTOP) for 15 s with statements running survives, joins again, and answers; the limit is passed only by the stopped server's own statements, which the others no longer count (the stated exception). |
 // | lifetime        | Changing a source's cache lifetime again and again while two servers replace its cached results: every change and every run is answered. |
+// | synced          | A synced source on two servers sharing a folder of copies: the server syncing it is suspended (SIGSTOP) just before publishing, the other takes the sync over when its lease runs out, and the first, resumed, publishes nothing and leaves the published copy as it was; questions on both servers are answered. About three minutes: a job's lease is two. |
 //
 // PostgreSQL is the server NOVI_TEST_POSTGRES_URL names (an administrator
 // who may create databases), else one started from the programs
@@ -25,8 +26,8 @@
 // 1 when a check fails, after running the rest.
 
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
-import { mkdirSync, openSync, readFileSync, rmSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { loadavg } from "node:os";
@@ -97,12 +98,14 @@ async function installation(url, name) {
   const self = {
     servers,
     sourceName: source,
-    async start(index) {
+    dir,
+    /** Starts server `index`, with `env` added and `nodeArgs` before its program. */
+    async start(index, { env = {}, nodeArgs = [] } = {}) {
       ports[index] ??= await freePort();
       state.site ||= `http://127.0.0.1:${ports[0] ?? ports[index]}`;
       const log = join(dir, `server-${index}-${Date.now()}.log`);
       const out = openSync(log, "a");
-      const child = spawn(process.execPath, [join(SERVER, "src/main.ts")], {
+      const child = spawn(process.execPath, [...nodeArgs, join(SERVER, "src/main.ts")], {
         cwd: SERVER,
         env: {
           ...process.env,
@@ -114,6 +117,7 @@ async function installation(url, name) {
           NOVI_SECRET_KEY: key,
           NOVI_LOG_LEVEL: "info",
           NOVI_STOP_NOT_READY_SECONDS: "0",
+          ...env,
         },
         stdio: ["ignore", out, out],
       });
@@ -157,8 +161,10 @@ async function installation(url, name) {
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
     },
-    /** Sets up the first administrator, and adds the data source with these settings. */
-    async setUp(settings) {
+    /** The application database, for a check that reads what the servers keep. */
+    db,
+    /** Sets up the first administrator. */
+    async setUpAdmin() {
       const token = /setup#token=([A-Za-z0-9_-]+)/.exec(self.logOf(0))?.[1];
       if (!token) throw new Error("No setup link in the first server's log.");
       const setUp = await self.request(0, "POST", "/api/v1/setup", { token, ...ADMIN });
@@ -168,6 +174,23 @@ async function installation(url, name) {
         .getSetCookie()
         .map((cookie) => cookie.split(";")[0])
         .join("; ");
+    },
+    /** Adds a data source with `body` as the first administrator; it is the one checks run on. */
+    async addSource(body) {
+      const created = await self.request(0, "POST", "/api/v1/datasources", body);
+      const answer = await created.json();
+      if (created.status !== 200) {
+        throw new Error(
+          `Adding the data source answered ${created.status}: ${JSON.stringify(answer)}`,
+        );
+      }
+      state.source = answer.id;
+      state.revision = answer.revision;
+      return answer.id;
+    },
+    /** Sets up the first administrator, and adds the data source with these settings. */
+    async setUp(settings) {
+      await self.setUpAdmin();
       const created = await self.request(0, "POST", "/api/v1/datasources", {
         name: "Counting source",
         engine: "postgres",
@@ -425,6 +448,8 @@ const CHECKS = {
     }
   },
 
+  synced,
+
   async lifetime(url, keep) {
     const on = await installation(url, "lifetime");
     try {
@@ -467,6 +492,183 @@ const CHECKS = {
     }
   },
 };
+
+/** Waits until `ready()` answers something truthy, for at most `ms`; throws `said` past it. */
+async function until(ready, ms, said) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const value = await ready();
+    if (value) return value;
+    if (Date.now() > end) throw new Error(said);
+    await sleep(250);
+  }
+}
+
+/**
+ * A synced source (Azure DevOps Boards, from the Analytics stand-in on a
+ * loopback port from 3241 to 3249) on two servers sharing the folder of
+ * copies. Server 0 makes the first copy alone; on the next sync it is held
+ * just before publishing (`several-servers/hold-publish.mjs`) and suspended
+ * there. Server 1 takes the sync over once server 0's job lease has run out
+ * and reads the service slowly; server 0 is resumed meanwhile. It must
+ * publish nothing and leave the published copy as it was; server 1 then
+ * publishes, and both answer questions from its copy.
+ */
+async function synced(url, keep) {
+  const { AnalyticsStandIn, Organization } = await import(
+    "../packages/connectors/test/support/analytics-standin.ts"
+  );
+  const DAY = 86_400_000;
+  const now = Date.now();
+  const organization = new Organization({
+    projects: 2,
+    itemsPerProject: 40,
+    revisionsPerItem: 3,
+    users: 6,
+    start: now - 60 * DAY,
+    now,
+    boardDays: 30,
+  });
+  let standIn = null;
+  for (let port = 3241; port <= 3249 && standIn === null; port++) {
+    const candidate = new AnalyticsStandIn(organization, {
+      collection: ["tfs", "DefaultCollection"],
+      pageSize: 50,
+    });
+    standIn = await candidate.start(port).catch(() => null);
+  }
+  if (standIn === null) {
+    return { ok: false, lines: ["No port from 3241 to 3249 was free for the Analytics stand-in."] };
+  }
+  const on = await installation(url, "synced");
+  const hold = join(on.dir, "hold");
+  mkdirSync(hold, { recursive: true });
+  const loopback = { NOVI_SYNC_LOOPBACK_HTTP: `127.0.0.1:${new URL(standIn.origin).port}` };
+  const lines = [];
+  try {
+    await on.start(0, {
+      env: { ...loopback, NOVI_SEVERAL_SERVERS_HOLD: hold },
+      nodeArgs: ["--import", join(ROOT, "scripts/several-servers/hold-publish.mjs")],
+    });
+    await on.setUpAdmin();
+    const id = await on.addSource({
+      name: "Boards",
+      engine: "azure-devops-boards",
+      settings: {
+        where: "server",
+        serverUrl: `${standIn.origin}/tfs/DefaultCollection`,
+        projects: "all",
+        signIn: "pat",
+        token: standIn.options.token,
+      },
+      profiling: false,
+      access: "query",
+    });
+    const copyRow = async () =>
+      (
+        await on.db.query(
+          "select generation, file, claim from synced_copies where datasource_id = $1",
+          [id],
+        )
+      ).rows[0] ?? null;
+    const status = async () => {
+      const answer = await on.request(0, "GET", `/api/v1/datasources/${id}`);
+      return (await answer.json()).sync?.status;
+    };
+    const publishedBy = (index) =>
+      on
+        .logOf(index)
+        .split("\n")
+        .filter((line) => line.includes("Published a synced source's copy.")).length;
+    const copyFile = (file) => join(on.dir, "data", "synced", id, file);
+    const digest = (file) =>
+      createHash("sha256")
+        .update(readFileSync(copyFile(file)))
+        .digest("hex");
+    const count = async (index) => {
+      const answer = await on.run(index, "SELECT count(*) AS n FROM work_items");
+      return answer.error === null ? Number(answer.running) : describeError(answer.error);
+    };
+
+    // The first copy, by server 0 alone, and its tables read.
+    await until(async () => (await copyRow())?.file, 120_000, "The first sync did not publish.");
+    await until(async () => (await status()) === "ok", 120_000, "The first sync did not end.");
+    const first = await copyRow();
+    const firstDigest = digest(first.file);
+
+    // The next sync: server 0 finishes its working copy and is suspended before publishing it.
+    writeFileSync(join(hold, "hold"), "");
+    await on.request(0, "POST", `/api/v1/datasources/${id}/sync`);
+    const held = join(hold, `held-${on.servers[0].pid}`);
+    await until(() => existsSync(held), 120_000, "Server 0 never came to publish.");
+    await on.signal(0, "SIGSTOP");
+    const stoppedAt = Date.now();
+
+    // Server 1 takes the sync over when server 0's lease has run out, and reads slowly.
+    standIn.options.delayMs = 500;
+    await on.start(1, { env: loopback });
+    await until(
+      async () =>
+        (
+          await on.db.query(
+            "select 1 from jobs where kind = 'sync' and status = 'running' and locked_by like $1",
+            [`%:${on.servers[1].pid}:%`],
+          )
+        ).rows.length > 0,
+      240_000,
+      "Server 1 never took the sync over.",
+    );
+    const tookOverAfter = Math.round((Date.now() - stoppedAt) / 1000);
+    const sentBefore = standIn.requests.length;
+    await until(() => standIn.requests.length >= sentBefore + 3, 60_000, "Server 1 read nothing.");
+
+    // Server 0 wakes while server 1 reads: it publishes nothing, and the copy stays as it was.
+    rmSync(join(hold, "hold"));
+    await on.signal(0, "SIGCONT");
+    await sleep(8_000);
+    const zeroPublished = publishedBy(0);
+    const untouched = digest(first.file) === firstDigest;
+
+    // Server 1 publishes the next copy, and both servers answer from it.
+    standIn.options.delayMs = 0;
+    const next = await until(
+      async () => {
+        const row = await copyRow();
+        return row && row.generation === first.generation + 1 ? row : null;
+      },
+      180_000,
+      "Server 1 did not publish the next copy.",
+    );
+    const counts = [await count(0), await count(1)];
+    const items = organization.items.size;
+    // One copy published after the first, server 1's: had server 0 published too, there would be two.
+    await sleep(2_000);
+    const last = await copyRow();
+    const ok =
+      zeroPublished === 1 &&
+      untouched &&
+      publishedBy(1) === 1 &&
+      last.generation === first.generation + 1 &&
+      last.file === next.file &&
+      next.file !== first.file &&
+      counts.every((n) => n === items) &&
+      on.servers[0].exited === null;
+    lines.push(
+      `server 0 held before publishing and suspended; server 1 took the sync over after ${tookOverAfter} s (load ${load()})`,
+    );
+    lines.push(
+      `  server 0, resumed while server 1 read: published ${zeroPublished - 1} more copies; the copy it would have replaced ${untouched ? "is unchanged" : "CHANGED"}`,
+    );
+    lines.push(
+      `  server 1 published ${publishedBy(1)} copy, generation ${next.generation}; the copy questions read is generation ${last.generation}; work items counted on servers 0 and 1: ${counts.join(", ")} (the service has ${items})`,
+    );
+    lines.push(`  server 0 logged: ${JSON.stringify(on.warnings(0))}`);
+    return { ok, lines };
+  } finally {
+    await on.close(keep);
+    await standIn.stop();
+  }
+}
 
 /**
  * Server 0 runs a statement of 30 s and server 1 waits on it; 20 s in,

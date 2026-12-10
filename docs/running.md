@@ -161,6 +161,29 @@ in the app cannot widen it.
 Cloud metadata addresses and link-local ranges are never connected to,
 whatever is allowed.
 
+### Who may reach what
+
+The server reaches three kinds of place for people, each held to the
+same host rules, checked on the address a name resolves to, and sent to
+that address only:
+
+| Who | By default | Private networks | This machine | Plain `http` |
+| --- | --- | --- | --- | --- |
+| A database data source | Any host | Yes | Yes | (not HTTP) |
+| A synced source's service (Azure DevOps, DynamoDB) | Public addresses | Only hosts and networks named in `NOVI_ALLOWED_HOSTS` | Only the places named in `NOVI_SYNC_LOOPBACK_HTTP`, or in `NOVI_ALLOWED_HOSTS` | Only to the places named in `NOVI_SYNC_LOOPBACK_HTTP` |
+| A sign-in provider | Any host | Yes (a provider is often internal) | Yes | Only to this machine, with `NOVI_SIGN_IN_LOOPBACK_HTTP=true` |
+
+`NOVI_ALLOWED_HOSTS`, when set, narrows every row to its list. A
+service or a provider reaches this machine only by `localhost` or a
+loopback address written as such: a name that resolves to a loopback
+address is refused. No redirect is followed, and a refusal names the host
+as it was given, never the address a name resolved to.
+
+| Setting | Effect |
+| --- | --- |
+| `NOVI_SYNC_LOOPBACK_HTTP` | Places on this machine a synced source's service may be at, reached there over plain `http` too: `127.0.0.1:3241`, `localhost:8080`, `[::1]:9000`, separated by commas. It is for trying Novi against a stand-in for the service, never for use: the server warns at every start that it is set, and a synced source's form says which places it opens. Unset, it opens none. |
+| `NOVI_SYNC_SERVER_CREDENTIALS` | `true` lets a synced source sign in as the server itself: with the cloud role it runs under (an EC2 instance profile, an ECS task role, a web identity) or the credentials in its environment, chosen in the source's form ("This server's AWS role"). Anyone who may add a data source can then read whatever those credentials can, so the server warns at every start that it is set. Only the SDK's credential chain reaches the metadata service for it; nothing a form holds does. Unset, a form that chooses it is refused. |
+
 - Give each data source a database user that can only read.
 - Set `NOVI_ALLOWED_HOSTS` to the databases people analyze. Left empty, it
   also allows Novi's own application database; never give that database's
@@ -779,6 +802,7 @@ its last sync, and every answer says so ("Data as of 14:05").
 | Service (advanced) | Azure DevOps Services | Or Azure DevOps Server 2020 or later, with its collection address (`https://devops.example.com/tfs/DefaultCollection`). Server takes a personal access token only. |
 | Days of board history (advanced) | 365 | How far back `board_days` goes. Changing it reads `board_days` again. |
 | Sync (advanced) | Every hour | At most every 15 minutes. |
+| Largest copy (GB) (advanced) | 20 | A sync whose copy would grow past it stops, saying so; the copy before is kept. |
 
 **The account.** A personal access token acts as the person who made it,
 who needs Basic access or higher and the **View analytics** permission in
@@ -831,9 +855,16 @@ moved to a project not copied, is gone from the copy, with its revisions
 and links. Once a week each table is read in full again. Analytics takes
 in changes within a few minutes, so a copy is that much behind the
 service at least. When Azure DevOps asks Novi to wait, it waits; a long
-wait stops the sync, and the next starts when the wait is over. "Stop
-sync" on the data source's page stops one within a batch; the next goes
-on from there.
+wait stops the sync, and the next starts when the wait is over (at most
+a day later). "Stop sync" on the data source's page stops one within a
+batch; the next goes on from there.
+
+**When a sync cannot finish.** One that has not finished a day after it
+began, or that reads nothing in a pass, ends "Sync did not finish", and
+the next begins again; questions read the copy before meanwhile. "Start
+the copy over", in the data source's menu, makes the copy again from the
+service whatever became of it (missing, damaged, written by another
+release of Novi); its questions wait until the new copy is made.
 
 **Reaching it.** Novi's server must reach `analytics.dev.azure.com`
 (and `login.microsoftonline.com` for a service principal) over HTTPS;
@@ -841,19 +872,30 @@ add them to `NOVI_ALLOWED_HOSTS` where the operator limits hosts
 ([What data sources may reach](#what-data-sources-may-reach)).
 
 **Memory.** A sync holds one page from Analytics at a time, of at most
-1,000 work items or revisions (Novi asks for pages that size), and its
-copy's writer uses at most 64 MB, spilling to the copy's folder beyond
+1,000 work items or revisions (Novi asks for pages that size, fewer for a
+table of many custom fields), and its copy's writer uses at most 64 MB
+(more for a table of many columns), spilling to the copy's folder beyond
 it. On an organization of 30,000 work items and 300,000 revisions, a
-first sync held about 250 MB more than the server holds otherwise; a
+first sync held about 260 MB more than the server holds otherwise; a
 sync of a day's changes, about 10 MB more. Should Analytics not take the
-preference for pages of 1,000, a sync holds more while it reads one of
-its own pages.
+preference, a page is of at most 10,000 items, Analytics' own size, which
+Novi writes a thousand at a time; a page of more items than that, or than
+Novi asked for, is counted before it is read and refused.
+
+**Its limits.** A table of more than 2,000 columns (work items with that
+many custom fields) is refused, naming it; so is a page of more than
+32 MB, or a description of Analytics' data of more than 32 MB.
 
 **Its copy on disk.** Copies are kept in `NOVI_SYNC_DIR` (the data
 directory's `synced` folder by default), one folder per data source,
 removed with it. Several servers on one database must share that folder
 (a shared volume); a server that cannot find a copy refuses its
-questions and its syncs, saying so.
+questions and its syncs, saying so. The folder belongs to the
+installation that first used it (`.novi-installation.json` in it names
+it): a server of another installation, on another database, refuses to
+start on it. A sync stops, saying so, when the copy it makes would grow
+past the source's largest copy, or when the disk holding it is nearly
+full (less than 2 GB or 5% of the disk free, whichever is more).
 
 #### Trying it against an organization
 
@@ -872,6 +914,171 @@ limits it to chosen projects. It signs in, copies every table into a
 temporary folder, syncs again to read only the changes, checks what it
 copied, and prints how long each took, how many requests it sent, and
 the copy's size. It changes nothing in the organization.
+
+### Amazon DynamoDB
+
+Experimental: built against AWS's documentation and a stand-in that
+checks each request's signature, not yet against the real service
+([Trying it against a table](#trying-it-against-a-table)).
+
+Novi copies DynamoDB tables into a store of its own and asks questions
+there, so no dashboard spends the tables' read capacity. It is a
+[synced source](architecture.md#synced-sources): the copy is as old as
+its last sync, and every answer says so.
+
+| Setting | Default | Means |
+| --- | --- | --- |
+| Region | | The tables' region: `eu-west-1`. |
+| Sign in with | Access key | Or this server's AWS role, when the operator allows it (below). |
+| Access key ID, Secret access key | | An IAM user's, with the policy below and nothing more. |
+| Role to assume | | With the server's role: optionally, a role (`arn:aws:iam::123456789012:role/novi-reader`) that Novi assumes through STS, to read as that role. |
+| External ID | | The one the role's trust policy asks for, if any. |
+| Tables | Every table in the region | Or chosen tables, typed one per line as DynamoDB names them. At most 500. Testing the connection (and so connecting, or saving a change) refuses a name DynamoDB cannot describe, beside the field. |
+| Split tables | | A table and the attribute that tells its kinds of item apart, one per line: `AppData: type` (below). |
+| Read units a second (advanced) | Automatic | The most a sync reads each second: a fifth of a provisioned table's read capacity, at most 100; 100 for an on-demand table. At most 40,000. |
+| Endpoint (advanced) | The region's | Only for a VPC endpoint, or DynamoDB Local. It is held to the same host rules as any other. |
+| Sync (advanced) | Every hour | At most every 15 minutes. |
+| Largest copy (GB) (advanced) | 20 | A sync whose copy would grow past it stops, saying so; the copy before is kept. |
+
+**The account.** Novi lists tables, describes them, and scans them, and
+nothing else. Give the IAM user (or the role) this policy, with your
+region and account:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["dynamodb:DescribeTable", "dynamodb:Scan"],
+      "Resource": "arn:aws:dynamodb:eu-west-1:123456789012:table/*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "dynamodb:ListTables",
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+Name chosen tables in place of `table/*` to keep it to them;
+`ListTables` is needed only to read every table. To assume a role, the
+server's role needs `sts:AssumeRole` on it, and the role's trust policy
+must name the server's role. Novi keeps the assumed role's credentials
+for an hour, asking again five minutes before they expire.
+
+**The server's own role.** With `NOVI_SYNC_SERVER_CREDENTIALS=true`
+([Who may reach what](#who-may-reach-what)), a source may sign in as the
+server: with the role it runs under or the credentials in its
+environment, as the AWS SDK finds them, and through it any role it may
+assume. Whoever may add a data source can then read whatever those roles
+can read, so leave it off unless they may read only what everyone adding
+sources may. Off, a form that
+chooses it is refused. An access key left empty never falls back to the
+server's credentials.
+
+**Who sees what.** Novi reads every item of every table read, and
+everyone Novi lets see this data source sees all of it. IAM's
+fine-grained conditions (`dynamodb:LeadingKeys`) do not carry over.
+Decide who sees what with Novi's grants and row policies.
+
+**The tables.** Each table becomes a table of the copy, under its
+DynamoDB name (made one SQL can use, with DynamoDB's kept as its label),
+keyed by its partition and sort keys. Its columns are the attributes its
+items hold, found anew at each sync: a new attribute arrives as a
+column, and one no item holds any more goes.
+
+| An attribute holding | Becomes |
+| --- | --- |
+| Strings | Text |
+| Numbers | A whole number when every value is whole and has at most 18 digits; a decimal when they fit 38 digits together; otherwise text, each number as DynamoDB wrote it |
+| Booleans | True or false |
+| Lists, maps, and sets | JSON |
+| Binary | Text saying its size (`<512 bytes>`): Novi does not copy binary data. A binary key is written in base64. |
+| Several of these, in different items | Text, each value as it reads |
+
+**JSON.** A list or a map is kept as JSON. The query builder shows it as
+text and offers no filter on what is inside it; a native question can
+read into it with DuckDB's JSON functions:
+`SELECT lines->>'$[0].sku' FROM orders`.
+
+**Splitting a table.** A table that holds several kinds of item (a
+single-table design: customers, orders, and their lines, told apart by
+an attribute such as `type`) can be split by that attribute: `AppData:
+type` makes a table of each of its values (`AppData customer`,
+`AppData order`), each with the items of that kind and the attributes
+they hold, and `AppData without type` for items without one. A table
+splits into at most 100; a sync that would make more stops, saying so.
+It cannot be split by its key. A column takes the type the whole table
+gives it: an attribute that is a number in one kind of item and text in
+another is text in both.
+
+**What a sync reads.** Every sync reads each table whole, by a parallel
+`Scan` (up to 8 segments, for a large table), and replaces the table's
+copy when the read ends: an item deleted is gone. A scan is not a
+snapshot: an item changed while it runs may be read before or after the
+change. Reads are eventually consistent, half the cost of strongly
+consistent ones.
+
+**What it costs.** A scan spends a read unit for each 8 KB it reads. A
+table of 1 GB costs about 131,000 read units a sync, about 3.1 million a
+day at hourly syncs, and takes about 22 minutes at 100 read units a
+second. Testing the connection says what a sync of the tables chosen
+costs and how long it takes, by DynamoDB's own count of their size,
+which it updates about every six hours. A sync that has not finished a
+day after it began ends "Sync did not finish", so a table read at 100 a
+second should be under about 60 GB; raise the read units a second, or
+sync less often, for more.
+
+**When DynamoDB asks Novi to wait.** When DynamoDB refuses a read for
+throughput (`ProvisionedThroughputExceededException`,
+`ThrottlingException`, `RequestLimitExceeded`) or fails inside
+(`InternalServerError`), Novi waits and asks again; a long wait stops
+the sync, and the next goes on from the last page written. The AWS SDK's
+own retries are off, so the two never multiply. The automatic read
+units keep a provisioned table's applications four fifths of its
+capacity.
+
+**Reaching it.** Novi's server must reach `dynamodb.<region>.amazonaws.com`
+(`amazonaws.com.cn` in China), and `sts.<region>.amazonaws.com` to
+assume a role, over HTTPS; add them to `NOVI_ALLOWED_HOSTS` where the
+operator limits hosts. A VPC endpoint is a private address, so it must
+be named there too. Only the SDK's credential chain reaches the
+metadata service, and only with the server's own role.
+
+**Memory.** A sync holds at most a page of each segment (DynamoDB's
+pages are at most 1 MB), and its copy's writer uses at most 64 MB, more
+for a table of many attributes. Against the stand-in, a sync of a table
+of a million small items (20 MB) and one of 50,000 items of 100
+attributes in four shapes (58 MB, 296 columns) took 14 seconds with
+Node's heap held to 96 MB, and the server held 226 MB more than before.
+
+**Its limits.** A table of more than 2,000 attributes is refused, naming
+it; so is a page of more items than Novi asked for, or of more than
+16 MB, and a scan that leads back to where it was. Copies are kept, and
+held to the disk, as Azure DevOps Boards' are.
+
+#### Trying it against a table
+
+With the SDK's credentials in the environment, of an identity that may
+describe and scan a table you may read:
+
+```sh
+NOVI_TEST_DYNAMODB_REGION=eu-west-1 \
+NOVI_TEST_DYNAMODB_TABLE=Orders \
+AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... \
+pnpm --filter @novi/connectors exec vitest run test/dynamodb.live.test.ts
+```
+
+`AWS_SESSION_TOKEN` too, for temporary credentials.
+`NOVI_TEST_DYNAMODB_SPLIT` names an attribute to split the table by;
+`NOVI_TEST_DYNAMODB_CEILING`, the read units a second (100 by default).
+It tests the connection, copies the table into a temporary folder,
+stops after two batches and goes on, syncs again, checks every key is
+copied once, and prints how long each took, the requests sent, the read
+units spent, and the copy's size. It changes nothing in the account, and
+a sync of a large table spends read units: choose a small one first.
 
 ## Single sign-on
 
@@ -944,7 +1151,7 @@ its keys, and its token and user information endpoints.
 | Setting | Effect |
 | --- | --- |
 | `NOVI_ALLOWED_HOSTS` | When set, list the provider's hosts too (the issuer's, and its token endpoint's when it is elsewhere). **Check** names a host the rules refuse. |
-| `NOVI_SIGN_IN_LOOPBACK_HTTP` | `true` allows a provider at a loopback address over plain `http`, for trying a provider on the same machine. Anywhere else the issuer is `https`. |
+| `NOVI_SIGN_IN_LOOPBACK_HTTP` | `true` allows a provider at `localhost` or a loopback address over plain `http`, for trying a provider on the same machine; a name that resolves to a loopback address is refused. Anywhere else the issuer is `https`. |
 
 A provider that redirects its discovery document elsewhere is refused:
 enter the issuer it names in that document.

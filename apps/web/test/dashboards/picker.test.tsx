@@ -125,6 +125,6 @@ describe("the question picker", () => {
     expect(scrolled).not.toHaveBeenCalled();
     expect(list.scrollTop).toBe(1624);
     expect(document.activeElement).toBe(field);
-    expect(options()[1]?.getAttribute("aria-selected")).toBe("true");
+    expect(field.getAttribute("aria-activedescendant")).toBe(options()[1]?.id);
   });
 });

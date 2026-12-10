@@ -62,6 +62,7 @@ describe("a dashboard on a phone", () => {
     await user.click(screen.getByRole("button", { name: "Add a question" }));
     const picker = await screen.findByRole("dialog", { name: "Add a question" });
     await user.click(await within(picker).findByRole("option", { name: /^Orders by status/ }));
+    await user.click(within(picker).getByRole("button", { name: "Add 1" }));
     await screen.findByRole("region", { name: "Orders by status" });
     // No grid library on a phone: the cards stand in one column.
     expect(document.querySelector(".react-grid-layout")).toBeNull();
@@ -70,6 +71,7 @@ describe("a dashboard on a phone", () => {
     await user.click(await screen.findByRole("menuitem", { name: "Saved question" }));
     const again = await screen.findByRole("dialog", { name: "Add a question" });
     await user.click(await within(again).findByRole("option", { name: /^Customers/ }));
+    await user.click(within(again).getByRole("button", { name: "Add 1" }));
     await screen.findByRole("region", { name: "Customers" });
     await user.click(screen.getByRole("button", { name: "Add" }));
     await user.click(await screen.findByRole("menuitem", { name: "Heading" }));

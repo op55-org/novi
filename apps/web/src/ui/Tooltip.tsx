@@ -1,8 +1,55 @@
 import "./floating.css";
 import "./Tooltip.css";
 import { Tooltip as Primitive } from "radix-ui";
-import type { ComponentProps, ReactElement, ReactNode } from "react";
+import {
+  type ComponentProps,
+  type ReactElement,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { useFloatingContainer } from "./floating.tsx";
+
+/** The keys that move focus, as against those that act (Enter, Space, Escape). */
+const MOVING_KEYS = new Set([
+  "Tab",
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+]);
+
+/**
+ * Whether the person's last act was a key that moves focus. Focus a closing
+ * menu or dialog hands back follows a choice, Escape, or a click, never one
+ * of these, so it opens no tooltip.
+ */
+let movedByKeys = false;
+
+if (typeof document !== "undefined") {
+  document.addEventListener(
+    "keydown",
+    (event) => {
+      movedByKeys = MOVING_KEYS.has(event.key);
+    },
+    true,
+  );
+  document.addEventListener(
+    "pointerdown",
+    () => {
+      movedByKeys = false;
+    },
+    true,
+  );
+}
+
+/** Layers that take focus when they open, over what is under them. */
+const LAYERS = '[role="dialog"], [role="alertdialog"], [role="menu"]';
 
 export interface TooltipProps
   extends Omit<ComponentProps<typeof Primitive.Trigger>, "content" | "children"> {
@@ -18,9 +65,11 @@ export interface TooltipProps
 }
 
 /**
- * A short label shown on hover and on keyboard focus. It repeats what the
- * element's accessible name says (an icon button's label), so nothing is
- * known only from a tooltip.
+ * A short label shown on hover and on focus the keyboard moved there (Tab,
+ * an arrow), never on focus a closing menu or dialog hands back. It closes
+ * when a menu or dialog opens over it. It repeats what the element's
+ * accessible name says (an icon button's label), so nothing is known only
+ * from a tooltip.
  *
  * Props it does not use pass to its child, so a tooltip can sit inside
  * another trigger (a menu's button).
@@ -30,13 +79,40 @@ export function Tooltip({
   shortcut,
   side = "top",
   children,
-  open,
+  open: held,
+  ref,
+  onFocus,
   ...rest
 }: TooltipProps) {
   const container = useFloatingContainer();
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: FocusEvent) => {
+      const layer = event.target instanceof Element ? event.target.closest(LAYERS) : null;
+      if (layer && !layer.contains(trigger.current)) setOpen(false);
+    };
+    document.addEventListener("focusin", close, true);
+    return () => document.removeEventListener("focusin", close, true);
+  }, [open]);
   return (
-    <Primitive.Root open={open}>
-      <Primitive.Trigger asChild {...rest}>
+    <Primitive.Root open={held ?? open} onOpenChange={setOpen}>
+      <Primitive.Trigger
+        asChild
+        {...rest}
+        ref={(node) => {
+          trigger.current = node;
+          if (typeof ref === "function") ref(node);
+          else if (ref) ref.current = node;
+        }}
+        onFocus={(event) => {
+          onFocus?.(event);
+          // Keeps the primitive from opening it on focus the keyboard did not move here.
+          if (!movedByKeys || !event.currentTarget.matches(":focus-visible"))
+            event.preventDefault();
+        }}
+      >
         {children}
       </Primitive.Trigger>
       <Primitive.Portal container={container}>

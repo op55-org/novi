@@ -21,17 +21,17 @@
   expect=text=Nothing here yet.
   wait=400
   shot=01-empty
-  # Add a question: the editor, and the questions to choose from.
+  # Add a question: the editor, and the questions to choose from, two checked at once.
   click=role=button[name="Add a question"]
   expect=role=option[name="Orders" s]
-  wait=300
-  shot=02-add-question
   click=role=option[name="Orders" s]
-  expect=role=region[name="Orders" s]
-  click=role=button[name="Add" s]
-  click=role=menuitem[name="Saved question"]
   fill=role=combobox[name="Search questions"]::Revenue
   click=role=option[name="Revenue" s]
+  wait=300
+  shot=02-add-question
+  click=role=dialog >> role=button[name="Add 2"]
+  expect=role=region[name="Orders" s]
+  expect=role=region[name="Revenue" s]
   click=role=button[name="Add" s]
   click=role=menuitem[name="Text"]
   fill=role=textbox[name="Text, in Markdown"]::**Revenue** is after discounts. Refunds show as *Returned*.\n\n- [Pricing guide](https://example.com/pricing)\n- Updated every morning
@@ -44,10 +44,10 @@
   click=role=menuitem[name="Saved question"]
   fill=role=combobox[name="Search questions"]::Orders by month
   click=role=option[name="Orders by month" s]
-  click=role=button[name="Add" s]
-  click=role=menuitem[name="Saved question"]
   fill=role=combobox[name="Search questions"]::Revenue by channel
   click=role=option[name="Revenue by channel" s]
+  click=role=dialog >> role=button[name="Add 2"]
+  expect=role=region[name="Revenue by channel" s]
   click=role=button[name="Add" s]
   click=role=menuitem[name="Heading"]
   expect=role=textbox[name="Heading"]
@@ -55,26 +55,18 @@
   type=Products and customers
   click=role=button[name="Add" s]
   click=role=menuitem[name="Saved question"]
-  fill=role=combobox[name="Search questions"]::Orders by status
   click=role=option[name="Orders by status" s]
-  click=role=button[name="Add" s]
-  click=role=menuitem[name="Saved question"]
-  fill=role=combobox[name="Search questions"]::Items sold
   click=role=option[name="Items sold by category" s]
-  click=role=button[name="Add" s]
-  click=role=menuitem[name="Saved question"]
-  fill=role=combobox[name="Search questions"]::Customers by country
   click=role=option[name="Customers by country" s]
-  click=role=button[name="Add" s]
-  click=role=menuitem[name="Saved question"]
-  fill=role=combobox[name="Search questions"]::Average rating
   click=role=option[name="Average rating by category" s]
-  click=role=button[name="Add" s]
-  click=role=menuitem[name="Saved question"]
-  fill=role=combobox[name="Search questions"]::Latest orders
   click=role=option[name="Latest orders" s]
+  click=role=dialog >> role=button[name="Add 5"]
   expect=role=region[name="Latest orders" s]
   wait=1500
+  # While editing, Add, Discard, and Save stay in the window below the top bar, the page scrolled to its end.
+  eval=window.scrollTo(0, document.documentElement.scrollHeight)
+  wait=300
+  eval=(() => { if (scrollY < 60) throw new Error("The page did not scroll, so the editing bar was not tried."); const below = document.querySelector(".app-header").getBoundingClientRect().bottom; for (const name of ["Add", "Discard", "Save"]) { const button = [...document.querySelectorAll(".dash__actions button")].find((each) => each.textContent.trim() === name); if (!button) throw new Error(`There is no ${name} while editing.`); const box = button.getBoundingClientRect(); if ([box.top < below - 1, box.bottom > innerHeight + 1].includes(true)) throw new Error(`${name} is out of view while editing: ${box.top} to ${box.bottom}, under a top bar ending at ${below}.`); } })()
   eval=window.scrollTo(0, 0)
   shot=04-editor
   # Drag a card by its header: the guide shows where it lands; the others make room.

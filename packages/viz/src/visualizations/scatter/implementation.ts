@@ -1,6 +1,7 @@
 import { type ChartConfig, type ChartMark, point, rule } from "herceg";
 import { boundedDomain, passes, usableBounds } from "../../charts/bounds.ts";
 import {
+  axisFormats,
   axisTitle,
   baseOptions,
   categoryValues,
@@ -48,8 +49,9 @@ import { endsToTry, spanOf } from "../../variations.ts";
 
 /**
  * Scatter and bubble: a point per row at two numbers, sized by a third
- * (bubbles) and colored by a grouping. Points of a summary are named by its
- * groupings, so a click says which group a point is.
+ * (bubbles) and colored by a grouping. A point stands for its row: a click
+ * names every grouping of it, so it says which group, or which row, a
+ * point is.
  */
 export interface ScatterSettings extends CommonSettings, AxesSettings, GoalSettings {
   x: string | null;
@@ -265,12 +267,21 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
       { column: y.name, need: "value" },
     ];
     if (size) needs.push({ column: size.name, need: "zero-or-more" });
+    // A point stands for its row: every grouping of the result (of a
+    // summary, its groups; of rows, each row's own values), then the
+    // numbers it is placed and sized by that measure.
+    const groupings = result.columns
+      .filter((column) => column.role === "dimension")
+      .map((column) => column.name);
     const rows = keptRows(table, rowsMeeting(table, needs, issues), [
-      x.name,
-      y.name,
-      ...(size ? [size.name] : []),
-      ...(color ? [color.name] : []),
-      ...names.map((column) => column.name),
+      ...new Set([
+        x.name,
+        y.name,
+        ...(size ? [size.name] : []),
+        ...(color ? [color.name] : []),
+        ...names.map((column) => column.name),
+        ...groupings,
+      ]),
     ]);
 
     const marks: ChartMark[] = [
@@ -325,31 +336,39 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
       }
       issues.add("cut-off", y.name, cut);
     }
-    const xFormat = valueAxisFormat([x], settings.columns, stats);
-    const yFormat = valueAxisFormat([y], settings.columns, stats);
+    const xFormats = axisFormats(valueAxisFormat([x], settings.columns, stats), [x], fields);
+    const yFormats = axisFormats(valueAxisFormat([y], settings.columns, stats), [y], fields);
     const options: ChartConfig = {
       ...baseOptions(input, settings),
-      fields,
+      fields: [...fields, ...xFormats.fields, ...yFormats.fields],
       marks,
       scales: { color: scale },
-      legend: smallKey(legendOption(settings.legend, keys.length, context), size, context),
+      legend: smallKey(
+        legendOption(
+          settings.legend,
+          series.length > 0 ? series.map((one) => one.label) : keys,
+          context,
+        ),
+        size,
+        context,
+      ),
       x: {
         show: settings.showXAxis,
         zero: false,
         ...axisTitle(settings.xTitle, context),
         ...(settings.xScale === "log" ? { type: "log" as const } : wholeTicks(x, stats)),
-        ...(xFormat ? { format: xFormat } : {}),
+        ...xFormats.axis,
       },
       y: {
         show: settings.showYAxis,
         zero: false,
         ...axisTitle(settings.yTitle, context),
         ...(settings.yScale === "log" ? { type: "log" as const } : wholeTicks(y, stats)),
-        ...(yFormat ? { format: yFormat } : {}),
+        ...yFormats.axis,
         ...(yDomain ? { domain: yDomain } : {}),
       },
     };
-    const dimensions = [...names.map((column) => column.name)];
+    const dimensions = groupings;
     return {
       kind: "chart",
       options,

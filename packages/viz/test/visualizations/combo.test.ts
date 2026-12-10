@@ -1,6 +1,7 @@
+import type { ResultSet } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../../src/fixtures.ts";
-import type { StoredSettings } from "../../src/index.ts";
+import type { Drawing, StoredSettings } from "../../src/index.ts";
 import { combo } from "../../src/visualizations/combo/definition.ts";
 import { describeVisualization, GONE } from "../conformance.ts";
 import { readDrawing } from "../drawn.ts";
@@ -26,21 +27,58 @@ describe("a combo's axes", () => {
       expect(() => render(drawn.drawing, result)).not.toThrow();
     }
   });
+});
 
-  it("draws bars on the right as a line where bars are on the left, and says so", async () => {
+/** Each pair of a left bar and a right bar stands side by side, the gap between less than a bar. */
+function besideEachOther(drawing: Drawing, result: ResultSet, places: number): void {
+  if (drawing.kind !== "chart") throw new Error("not a chart");
+  expect(Object.keys(drawing.marks).filter((id) => id.startsWith("bar-"))).toEqual([
+    "bar-left",
+    "bar-right",
+  ]);
+  const colors = drawing.series.map((one) => one.color.toLowerCase());
+  const read = readDrawing(render(drawing, result));
+  const of = (color: string | undefined) =>
+    read.boxes.filter((box) => box.fill.toLowerCase() === color).sort((a, b) => a.x0 - b.x0);
+  const lefts = of(colors[0]);
+  const rights = of(colors[1]);
+  expect(lefts).toHaveLength(places);
+  expect(rights).toHaveLength(places);
+  lefts.forEach((bar, index) => {
+    const beside = rights[index];
+    if (beside === undefined) throw new Error("no bar beside");
+    expect(bar.x1).toBeLessThanOrEqual(beside.x0 + 0.5);
+    expect(beside.x0 - bar.x1).toBeLessThan(bar.x1 - bar.x0);
+  });
+}
+
+describe("a combo's bars on both axes, along times and numbers", () => {
+  it("stand side by side at each month, each against its own axis, and nothing is said", async () => {
     const result = fixtures.revenueByMonth();
+    const drawn = await draw("combo", result, { seriesSettings: { count: { display: "bar" } } });
+    expect(drawn.changed).toEqual([]);
+    besideEachOther(drawn.drawing, result, result.rowCount);
+  });
+
+  it("stand side by side at each year that is a number", async () => {
+    const result = fixtures.makeResult(
+      [
+        { name: "year", displayName: "Year", baseType: "integer" },
+        { name: "count", displayName: "Count", baseType: "integer", kind: "aggregation" },
+        { name: "average", displayName: "Average", baseType: "float", kind: "aggregation" },
+      ],
+      [
+        [2024, 3, 300],
+        [2025, 4, 410],
+        [2026, 5, 520],
+      ],
+    );
     const drawn = await draw("combo", result, {
-      seriesSettings: { count: { display: "bar" } },
+      x: "year",
+      seriesSettings: { average: { display: "bar", axis: "right" } },
     });
-    expect(drawn.changed.map((issue) => issue.message)).toEqual([
-      "Bars on both axes would cover each other along times; Count is drawn as a line.",
-    ]);
-    const marks = drawn.drawing.kind === "chart" ? drawn.drawing.options.marks : [];
-    expect(marks.map((mark) => ("spec" in mark ? mark.spec.type : undefined))).toEqual([
-      "bar",
-      "line",
-      "line",
-    ]);
+    expect(drawn.changed).toEqual([]);
+    besideEachOther(drawn.drawing, result, 3);
   });
 });
 

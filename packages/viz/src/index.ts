@@ -138,7 +138,7 @@ export {
   rowsMeeting,
 } from "./issues.ts";
 export { noticesOf, noticeTexts } from "./notices.ts";
-export { pairKey, pairLookup, pairOf } from "./pairs.ts";
+export { PAIR_LABEL, pairKey, pairName, pairOf, seriesPair } from "./pairs.ts";
 export type {
   BandsControl,
   ColorControl,
@@ -147,6 +147,7 @@ export type {
   FormatControl,
   PanelControl,
   PanelSection,
+  PanelState,
   PanelVisibility,
   PerColumnControl,
   PerSeriesControl,
@@ -168,8 +169,6 @@ export {
   drawPicture,
   drawsAsPicture,
   escapeText,
-  estimateText,
-  type MeasureText,
   PICTURE_SCALE,
   PICTURE_SIZE,
   type Picture,

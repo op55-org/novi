@@ -301,7 +301,7 @@ describe("one of the dashboard's own questions", () => {
       router.navigate({
         to: "/dashboard/$id",
         params: { id: DASHBOARD_ID },
-        search: { add: OWNED },
+        search: { "~add": OWNED },
       }),
     );
     await waitFor(() => expect(api.queryRuns).toEqual([changed]));
@@ -374,7 +374,7 @@ describe("a card that runs without the dashboard's filters until it is saved", (
       app.router.navigate({
         to: "/dashboard/$id",
         params: { id: DASHBOARD_ID },
-        search: { status: "Paid", add: OWNED },
+        search: { status: "Paid", "~add": OWNED },
       }),
     );
     await waitFor(() => expect(api.queryRuns).toEqual([changed]));

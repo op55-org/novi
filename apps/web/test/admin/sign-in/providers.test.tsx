@@ -5,6 +5,7 @@ import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createNoviApp, NoviApp } from "../../../src/app/create.tsx";
 import { goAway } from "../../../src/features/auth/away.ts";
+import { changedRows } from "../../conflict.ts";
 import { openApp } from "../harness.tsx";
 import { ADMIN_ID, FakeSignInNovi, SALES_ID } from "./fake.ts";
 
@@ -137,7 +138,8 @@ describe("a provider's page", () => {
     const dialog = await screen.findByRole("dialog", {
       name: "Someone else changed this provider",
     });
-    expect(within(dialog).getByText("Name")).toBeTruthy();
+    // Their name beside the person's, which the person did not change.
+    expect(changedRows(dialog)).toEqual([{ label: "Name", yours: "Okta", theirs: "Okta (main)" }]);
     expect(patches(api).at(-1)?.body).toMatchObject({ revision: 1 });
 
     await user.click(

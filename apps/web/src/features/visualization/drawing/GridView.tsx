@@ -19,15 +19,7 @@ import {
   type GridSortRequest,
 } from "herceg/grid";
 import { createPivotGridModel } from "herceg/grid/pivot";
-import {
-  type PointerEvent,
-  type RefObject,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-} from "react";
+import { type PointerEvent, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { t } from "../../../i18n/index.ts";
 import type { ColumnSort, HeaderSort, ScreenRect, VisualizationClickEvent } from "../contracts.ts";
 import { focusedRect, pointAt } from "./anchor.ts";
@@ -50,51 +42,6 @@ interface GridViewProps<D> {
 }
 
 type TableModel = ReturnType<typeof createGridModel>;
-
-/**
- * Names the totals row's cells under measures that do not add up
- * (`GridDrawing.untotalled`, "Average is not totalled") for assistive
- * technology. Herceg leaves such a cell empty and names only the row, with
- * no way to name one of its cells.
- *
- * The cells are Herceg's, and it uses one again for another column as
- * columns scroll, move, and hide; it writes every change in a frame that
- * ends with its render. So after each render, the cell drawn for such a
- * measure is named, and a cell this named that is now drawn for another
- * column loses the name. Nothing else of a cell is touched. Returns the
- * naming, to run after each of the grid's renders. The totals row is the
- * last of the grid's row groups.
- */
-function useUntotalledNames(
-  box: RefObject<HTMLDivElement | null>,
-  model: TableModel,
-  untotalled: GridDrawing["untotalled"],
-): () => void {
-  /** The cells this has named, so that only those are ever unnamed. */
-  const named = useRef(new WeakSet<Element>());
-  const naming = useCallback(() => {
-    const element = box.current;
-    if (!element) return;
-    const names = new Map((untotalled ?? []).map(({ column, name }) => [column, name]));
-    const groups = element.querySelectorAll("[role=rowgroup]");
-    const cells = groups[groups.length - 1]?.querySelectorAll("[role=gridcell]") ?? [];
-    for (const cell of cells) {
-      const index = Number(cell.getAttribute("aria-colindex")) - 1;
-      const name =
-        model.totalsRow === null ? undefined : names.get(model.columnLayout[index]?.field ?? "");
-      if (name !== undefined) {
-        if (cell.getAttribute("aria-label") !== name) cell.setAttribute("aria-label", name);
-        named.current.add(cell);
-      } else if (named.current.has(cell)) {
-        cell.removeAttribute("aria-label");
-        named.current.delete(cell);
-      }
-    }
-  }, [box, model, untotalled]);
-  // New names without a new frame (a measure's title changed) apply at once.
-  useLayoutEffect(naming, [naming]);
-  return naming;
-}
 
 /**
  * Where a grid's click happened: the pointer's last press in the grid, or
@@ -175,7 +122,6 @@ export function GridView({
   };
 
   const { box, onPointerDownCapture, place } = useClickPlace();
-  const nameUntotalled = useUntotalledNames(box, model, drawing.untotalled);
   const handleCellClick = (event: GridEvents["cellClick"]) => {
     if (onClick === undefined) return;
     const click = gridCellClick(model, event);
@@ -200,10 +146,7 @@ export function GridView({
         style={{ width: "100%", height: "100%" }}
         onSortRequest={onSortRequest}
         onCellClick={onClick ? handleCellClick : undefined}
-        onRender={() => {
-          nameUntotalled();
-          onRender?.();
-        }}
+        onRender={onRender}
       />
     </div>
   );

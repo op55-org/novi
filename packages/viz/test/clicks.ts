@@ -372,15 +372,24 @@ function heldRows(
   const read = readFields(spec).filter(
     (field) => has(table, field) && columnOf(result, field) !== undefined,
   );
+  // A position of the table is the result's rows holding its values of
+  // every column the two share: its own row where the table carries
+  // what tells rows apart (a point is its row, whatever else is there).
+  const shared = [
+    ...new Set([
+      ...read,
+      ...result.columns.map((column) => column.name).filter((field) => has(table, field)),
+    ]),
+  ];
   const index = new Map<string, number[]>();
   for (let row = 0; row < result.rowCount; row++) {
-    const key = JSON.stringify(read.map((field) => resultKey(valueIn(result, field, row))));
+    const key = JSON.stringify(shared.map((field) => resultKey(valueIn(result, field, row))));
     index.set(key, [...(index.get(key) ?? []), row]);
   }
   const rows = (position: number) =>
     info.filled?.[position] === 1
       ? []
-      : (index.get(JSON.stringify(read.map((field) => tableKey(table, field, position)))) ?? []);
+      : (index.get(JSON.stringify(shared.map((field) => tableKey(table, field, position)))) ?? []);
   // The rows drawn of each value field a mark draws apart, or of all.
   const drawn = new Map<string | undefined, Set<number>>();
   const x = fieldOf(spec, "x");

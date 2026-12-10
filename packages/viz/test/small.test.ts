@@ -2,18 +2,25 @@ import { describe, expect, it } from "vitest";
 import { chartToSVG, drawWith, resultStats } from "../src/index.ts";
 import { readDrawing } from "./drawn.ts";
 import { fixtureResults, registry, staticContext } from "./helpers.ts";
+import { legendRoom } from "./sizes.ts";
 
 /**
- * A chart of several series names them at every size: on a phone and in
- * the smallest card its legend stays, above or below the plot, its names wrapped
- * or shortened. Charts that name their parts in place are named here with
- * how they do.
+ * A chart of several series names them: in a card on a phone and in the
+ * smallest card its legend stays, above or below the plot, its names
+ * wrapped or shortened, unless a legend would take more than a third of
+ * the drawing's height (the suite draws one to see); expanded on a phone,
+ * always. Charts that name their parts in place are named here with how
+ * they do.
  */
 
-/** A phone's width less the page's gutters, and the smallest dashboard card's drawing. */
+/**
+ * A card on a phone (its width less the page's gutters), the smallest
+ * dashboard card's drawing, and a card expanded on a phone.
+ */
 const SIZES = [
-  { name: "a phone", width: 343, height: 260 },
-  { name: "the smallest card", width: 240, height: 160 },
+  { name: "a phone", width: 343, height: 260, always: false },
+  { name: "the smallest card", width: 240, height: 160, always: false },
+  { name: "a card expanded on a phone", width: 358, height: 540, always: true },
 ] as const;
 
 /** Visualizations whose parts are named where they are drawn, not in a legend. */
@@ -56,7 +63,7 @@ describe("a chart of several series, small", () => {
           const unnamed = drawing.series.filter(
             (series) => !entries.some((entry) => names(entry, series.label)),
           );
-          if (unnamed.length > 0) {
+          if (unnamed.length > 0 && (size.always || legendRoom(drawing, size) <= size.height / 3)) {
             faults.push(
               `${name} on ${size.name}: ${unnamed.map((series) => series.label).join(", ")} unnamed`,
             );

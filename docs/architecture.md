@@ -883,7 +883,7 @@ every edit on generated queries broken in each of these ways.
 | `buildFilter(column, operator, input)`, `readFilter(query, ref, metadata)` | The filter "this column, this operator, these values" for every operator offered, and the column, operator, and values a filter was built from (or "custom" when it has no such shape); building what was read gives the same expression. A date and time compared with a date is compared by its day in the report time zone. |
 | `editFilter(original, column, operator, input)` | `buildFilter` for a filter being changed: it starts from the filter it replaces, keeping each option the new operator takes that the input does not set (a "contains" that matches case still does). The builder changes filters only through it. |
 | `exprText(expr)`, `filterText(expr)` | The words for a resolved expression and for a filter. |
-| `sentence(query, metadata)` | The question as an ordered list of parts: phrases (measures, the source, joins, custom columns, listed columns, groupings, filters, sorts, the limit) and the plain words between them. Each phrase carries its stage, its `PartRef` when it is one of a clause's parts, and the errors and warnings at or under its path in words for the person. A missing piece reads `…`, so a broken phrase stays in place to be fixed. |
+| `sentence(query, metadata)` | The question as an ordered list of parts: phrases (measures, the source, joins, custom columns, listed columns, groupings, filters, sorts, the limit) and the plain words between them. Each phrase carries its stage, its `PartRef` when it is one of a clause's parts, and the errors and warnings at or under its path in words for the person. A missing piece reads `…`, so a broken phrase stays in place to be fixed. Given the report's zone (`timeZone`), a range of times whose ends start days there reads as those days, or the whole months or years they make ("is in January 2026", "is from March 5, 2026 through March 11, 2026"; `timeRangeText`); any other range reads as its times. |
 | Edits (`newQuery`, `addFilter`, `addJoin`, `replacePart`, `removePart`, `addField`, `useDefaultFields`, `sortByColumns`, ...) | An `EditResult`: the new query, with names assigned to the parts added and the parts the edit broke dropped and listed (the base of undo); or the query unchanged with `refused`, the reason in words. A stage or part index out of range, a value its clause cannot hold, and removing a stage's last column are refused, never thrown; with `buildableOnly`, so is an edit that would make the query read a table the person may not build on that it did not read before. Edits never change the query given, and their result always parses. |
 | `resultSort(query, metadata)` | The last stage's sorts as columns of the result, as a table's headers show them; `sortByColumns` sets them from a header click. |
 | `joinCondition(query, stage, source, context)` | The condition linking a stage's input to a table or question through the one foreign key between them, in either direction; nothing when there is no single key. `addJoin` uses it when given no condition, and passes the alias it allocates to a condition given as a function. |
@@ -1115,6 +1115,7 @@ written in, registered with the server as one entry
 | `form` | The connection form, as a `FormSpec`: controls, which are secrets, defaults, and the rare short help (labels and placeholders say the rest). The admin form is rendered from it, with every advanced control under one "Advanced options". A text control that takes paths of files on the server says so (`serverPath`): the form lists under it the folders the server may open files from, which `GET /api/v1/engines` sends beside the engines (`fileRoots`), in place of an example path. |
 | `capabilities` | What it supports and how firmly (below). |
 | `defaultStatementLimit` | Optional: how many statements a source of the engine runs at once, all servers together, unless an administrator sets another number (16 when absent). |
+| `statementLimitPerServer` | Optional: each server reads its own copy of a source's data (a synced source's copy on that server's disk), so the limit holds on each server instead of being divided among them. |
 | `connect(config, context)` | Opens a pool and returns a connection with the members below. The context checks hosts and files, gives the source's time zone, what the dialect needs of every session (`session`: functions to register, settings to send), and a work folder of the source's own where the driver lets the engine write temporary files. |
 | `test()` | Checks reachability, credentials, and that the account allows what the dialect needs, with errors a person can act on. |
 | `introspect(options)` | Lists schemas, tables, columns, keys, and the columns each table is partitioned and sorted by, in pages, with schema filters; where it declares `resumesListing`, from after a given table (`after`), each page at the cost of a page. |
@@ -1285,13 +1286,43 @@ folder of the data directory and under directories the operator lists
 (`NOVI_FILE_ROOTS`), resolved through symlinks, and never the rest of
 Novi's own data directory. SQLite is opened read-only with extensions off.
 DuckDB is opened read-only with external access disabled except for the
-source's own data files, extension installation and loading off, and its
-configuration locked; only `SELECT` statements run.
+source's own data files, extension installation and loading off, its
+home and secret directories set to a path that names nothing
+(`/nonexistent`), secrets never stored in a file, and its configuration
+locked; only `SELECT` statements run.
+
+**What SQL on a DuckDB source can still read.** DuckDB has no switch to
+turn off a function, and checking the statement's plan does not catch
+what it folds to a constant (`current_setting`), so someone with native
+SQL on a DuckDB source or a synced source's copy can read, besides its
+data:
+
+| What | Through |
+| --- | --- |
+| The full path of the source's database and data files, and of their `.wal` files | `duckdb_databases()`, `duckdb_settings()` (`allowed_paths`), `current_setting` |
+| The folder a source spills to, where the operator turned spilling on | `duckdb_settings()` (`temp_directory`) |
+| The platform, DuckDB's version, the memory limit, the thread count, and the database's size and storage blocks | `pragma_platform()`, `version()`, `pragma_database_size()`, `pragma_metadata_info()`, `duckdb_settings()` |
+| The functions, keywords, and types DuckDB has | `duckdb_functions()`, `sql_auto_complete()`, and the like |
+
+None of it is a secret, a file's contents, or another source's data:
+`query()` and `query_table()` run text made at run time, but within the
+same source and the same limits. A synced source's copy is a file named
+by a random token (`copy-<token>.duckdb`) in a folder named by the data
+source's id under the sync folder (`NOVI_SYNC_DIR`), so its path says
+where the operator keeps the sync folder and nothing more. Native SQL is
+for people who may read the whole source; the operator chooses the sync
+folder's path knowing that it shows.
 
 **Hosts.** Connections, tests, sync, and provider discovery refuse
 link-local and cloud metadata addresses, checked on the resolved address.
 An operator may list the hosts and networks sources may use
-(`NOVI_ALLOWED_HOSTS`).
+(`NOVI_ALLOWED_HOSTS`). Requests over HTTP (a sign-in provider's, a synced
+source's service's) go through one module, `packages/connectors/src/outbound.ts`,
+which states each caller's rules in one table: what it reaches by default,
+what the operator adds, where plain `http` may go, and whether answers are
+decompressed and waits honoured. Each reaches this machine only by
+`localhost` or a loopback address as written, never by a name that
+resolves to one ([running.md](running.md#who-may-reach-what)).
 
 **Sample data.** A new installation starts with one data source, "Sample
 data": a SQLite database of a made-up online shop, written to the data
@@ -1395,7 +1426,7 @@ group, give Novi a view without them.
 
 Some services hold data people want to chart but cannot answer Novi's
 questions: no joins, few functions, and an allowance of requests that
-every dashboard view would spend (Azure DevOps Boards; later DynamoDB).
+every dashboard view would spend (Azure DevOps Boards, Amazon DynamoDB).
 Novi copies such a service into a DuckDB file of the source's own and
 asks its questions there.
 
@@ -1415,15 +1446,42 @@ asks its questions there.
   DuckDB driver over the copy, its dialect DuckDB's. Questions on it go
   through the [pipeline](#running-a-query) unchanged: access rules, row
   policies, limits, the cache, downloads. Its tables have no schema.
-- **The copy.** A sync writes a working copy (`work-*.duckdb`), never a
-  file a question reads. When it has read every table it publishes the
-  working copy under a new name (`copy-<generation>-*.duckdb`, with its
-  tables' declaration beside it) and, in one transaction, makes it the
-  copy questions read and raises the source's metadata generation, so no
-  result kept from the copy before is served as this one's. Pools open on
-  the new copy at their next lease; runs in flight finish on the one they
-  began on, which is kept until no run, download, or sync can still be
-  reading it (`tidy-copies`, every five minutes).
+- **The copy.** A sync writes a working copy (`work-<claim>.duckdb`),
+  never a file a question reads: only files named `work-` are ever opened
+  for writing. When it has read every table it publishes the working copy
+  under a new name (`copy-<token>.duckdb`, with its tables' declaration
+  beside it) and, in one transaction, makes it the copy questions read and
+  raises the source's metadata generation, so no result kept from the copy
+  before is served as this one's. Pools open on the new copy at their next
+  lease; runs in flight finish on the one they began on, which is kept
+  until no run, download, or sync can still be reading it (`tidy-copies`,
+  every five minutes).
+- **A sync owns what it writes by a claim.** The job's key keeps one sync
+  of a source queued or running, but a server that only stalled may wake
+  and run on after its lease passed. So a sync writes a token on the
+  copy's row when it begins (`synced_copies.claim`), and every write it
+  makes there and to the source's sync state (progress, publishing, a
+  failure, a stop, the status) is made in a transaction that holds the
+  row only while the claim is still its own. Its working copy is named for
+  the claim; it goes on with the one before only when that sync let its
+  claim go (having closed the file), and otherwise begins its own from
+  the published copy, leaving the abandoned file to `tidy-copies`.
+  Publishing renames the working copy while the row is held, after
+  checking the claim, the job's signal, and the generation. A sync that
+  lost its claim, or whose job was stopped, publishes nothing and starts
+  no metadata sync. `pnpm several-servers` checks it with real processes,
+  one of them suspended in the middle of a sync.
+- **The folder of copies belongs to one installation**: a marker in it
+  (`.novi-installation.json`) names the installation (its id is in the
+  application database's settings). A server of another installation
+  refuses to start on it, and tidying touches nothing in a folder that is
+  not its own.
+- **Starting over.** "Start the copy over" (an administrator's, `POST
+  /api/v1/datasources/:id/copy/start-over`) lets go of the copy and any
+  sync under way, whatever state the copy is in (missing, damaged, written
+  by another release, its working copy of another version), and queues a
+  sync that reads the service from the beginning. Until it publishes,
+  questions are refused with words saying the copy is being made.
 - **Questions read only their copy.** The copy is opened read-only with
   external access off and the configuration locked: another source's
   file, a local file, an extension, or an attached database are refused
@@ -1436,23 +1494,65 @@ asks its questions there.
   where its pull goes on from, in one transaction. Rows reach the file a
   batch at a time, so a sync holds one batch whatever the size of the
   service, and the working copy's writer uses at most 64 MB
-  (`WRITER_MEMORY_MB`), spilling to the copy's folder beyond it. A
-  failure keeps the copy before. A change of scope starts the copy over;
-  a new token does not.
+  (`WRITER_MEMORY_MB`; 256 KiB a column for a table of more than 256
+  columns, so 500 MB for the widest), spilling to the copy's folder beyond
+  it. It writes row groups of 8,192 rows, since writing one holds a block
+  of each of its columns. A failure keeps the copy before. A change of
+  scope starts the copy over; a new token does not. A copy's declaration
+  this release cannot build on (damaged, or written by an older release)
+  starts it over too, saying so in the last run; one a newer release wrote
+  is refused, naming that release.
+- **Bounds every kind is held to**, by the store and the sync whatever the
+  kind (`packages/connectors/src/synced/store.ts`):
+
+  | What | Bound |
+  | --- | --- |
+  | A batch | 1,000,000 values given (a column a row leaves out is none), 16,000,000 places (rows × the table's columns), and 32 MB of text |
+  | A split table | 100 parts |
+  | A table | 2,000 columns |
+  | Where a pull goes on from, and its mark | 64 KB, 32 levels deep, characters PostgreSQL can keep, finite numbers; a place given twice in one pull is refused, so a service cannot lead a sync in circles |
+  | Names | A name SQL can use, distinct in its table ignoring case, never the store's own (`__novi`): the service's name is kept as the label where the two differ (`names.ts`) |
+  | A round | A day by the application database's clock, or a pass that wrote nothing and ended no pull: it ends "Sync did not finish", its working copy is discarded, and the next sync begins again |
+  | The working copy | The source's largest copy (`copy_limit_gb`, 20 GB unless an administrator sets another) and the disk's free space (stops when less than 2 GB or 5% of the disk is free, whichever is more), checked between batches |
+  | A wait the service asks for | At most a day; a wait Novi cannot read is a minute |
+  | An error kept or shown | The form's secrets taken out (as sent, URL-encoded, and in Basic authentication's base64), at most 1,000 characters |
+
+  A kind's own reading is bounded too: Azure DevOps Boards asks for pages
+  of at most 1,000 items, counts a page's items before reading it, and
+  reads its metadata with a scanner whose work is linear in the
+  document's length (`synced/xml.ts`), refusing a document type
+  declaration. Amazon DynamoDB asks for pages of at most 5,000 items,
+  refuses one of more than it asked for or of more than 16 MB, has at
+  most one request in flight for each of at most 8 segments of a scan,
+  and reads at most 500 tables.
 - **Columns change as the service's do.** A column a table newly declares
   (a custom field) or declares with another type makes that table read in
   full again; one it no longer declares is dropped. The metadata sync
-  then marks the field inactive, as for a database.
-- **Waiting.** Requests go through `SyncedContext.fetch`: the operator's
-  host rules on the address each name resolves to (no private address
-  unless allowed), `https` only, no redirects, bounded bodies. A
+  then marks the field inactive, as for a database. A table of items of
+  several shapes (`openColumns`, DynamoDB's) finds its columns in its
+  rows: a batch adds the ones it brings and widens a column to a type
+  that holds both (never narrower), and a full read keeps the columns it
+  found holding a value, with the types it found them with.
+- **A table of several kinds of row** can be kept as several
+  (`splitBy`: one read of a DynamoDB table of customers and orders told
+  apart by `type`): when its full read ends, each value of the column
+  becomes a table, `<table> <value>`, with the rows of that value and only
+  the columns they hold, and a part a read no longer makes is dropped. At
+  most 100 parts; more fail the sync, naming the column.
+- **Waiting.** Requests go through `SyncedContext.fetch`, built on the
+  outbound module every request over HTTP uses
+  (`packages/connectors/src/outbound.ts`): the operator's host rules on
+  the address each name resolves to (no private address unless allowed),
+  `https` only, no redirects, bounded bodies. A
   `Retry-After` delays the next request; a `429` or `503` is sent again
   after the wait; a wait longer than a minute stops the pass, and the
   next sync is not queued before the wait is over (`synced_copies.wait_until`).
 - **State** is in `synced_copies`: the published copy, its generation,
   when its data was taken (`as_of`, the start of the sync that made it),
-  its size, the marks, the working copy, the last run (when, how long,
-  rows, requests, how it ended), and a stop asked for. An administrator's
+  its size, the marks, the working copy, the claim, the last run (when,
+  how long, rows, requests, how it ended, and a note when it made the
+  copy again), and a stop asked for. Its statement limit holds on each
+  server, which reads the copy on its own disk. An administrator's
   stop names the sync job it stops, so it cannot stop a later one; the
   pass stops within a batch, keeps what it wrote, and the next sync goes
   on from there.
@@ -1689,7 +1789,10 @@ server; it is authorized as any run.
 A data source's **statement limit** is how many statements Novi runs on it
 at once, all servers together: set by an administrator per source
 (`statementLimit`, 1 to 1,000), or its engine's default
-(`defaultStatementLimit`, 16 when the engine declares none). Work has
+(`defaultStatementLimit`, 16 when the engine declares none). Where each
+server reads its own copy of the data (a synced source: its engine
+declares `statementLimitPerServer`), the limit holds on each server
+instead, since dividing it would protect nothing they share. Work has
 classes, and each takes places within the limit:
 
 | Class | Runs | May hold, all servers together |
@@ -2172,7 +2275,13 @@ says how.
   every panel as a wrong value of its kind and holds that it is drawn or
   said.
 - **A picker offers only what its chart takes there.** What a picker
-  needs of a column is its filter (`ColumnFilter`); which pickers may not
+  needs of a column is its filter (`ColumnFilter`), read against the
+  result's values: a column its chart would refuse for this result is not
+  offered (bars along single times, a radar of fewer than three spokes, a
+  funnel summing steps of a number that does not add up, an axis along
+  which rows would be drawn over each other); a column stored before is
+  still drawn or refused in place of the drawing, saying what to change.
+  Which pickers may not
   share a column is declared once, on either of a pair
   (`ColumnControl.apartFrom`: a chart's X axis and Split by, a pivot's
   Rows and Columns, a Sankey's From and To, a scatter's bubble size and
@@ -2196,7 +2305,7 @@ says how.
   nothing up: it takes any measure, with one row for each step where the
   measure does not add up. Under such a measure a table's totals cell is
   empty; its accessible name says the measure is not totalled ("Average
-  is not totalled"). "Total" stands under the first shown column that is
+  is not totalled", Herceg's `noTotalName`). "Total" stands under the first shown column that is
   not a measure, wherever columns are moved or hidden, and under no
   measure; with none shown, the row alone is named "Total".
 - **No mark covers another.** A chart along an axis fits where each row
@@ -2207,28 +2316,52 @@ says how.
   value ("Revenue, North"); stacked, each number stacks apart. Lines and
   areas are drawn in the axis's order whatever the rows' order. Bars along
   times need times grouped by a unit: Herceg makes bars as wide as the two
-  closest times allow. A combo's bars on both axes stand side by side
-  along names; along times or numbers Herceg would draw them over each
-  other, so its right axis' bars are drawn as a line, and the settings say
-  so. Bars and areas start at zero, which a logarithmic axis does not
-  have: an axis with either on it stays linear, and the settings say so.
+  closest times allow. A combo's bars on both axes stand side by side,
+  along names, times, and numbers alike. Bars and areas start at zero,
+  which a logarithmic axis does not have: an axis with either on it stays
+  linear, and the settings say so.
 - **A pair of a number and a value** is a series of its own: its key is
-  `pairKey(measure, value)` (`["sum_cost","North"]`), and it takes a color
-  and no name (Herceg names it by its parts). Up to the palette's eight
+  `pairKey(measure, value)` (`["sum_cost","North"]`), and it takes a name
+  and a color of its own. Herceg's scale and names take it by its parts
+  (`seriesPair`: `{ field, value }`), never by its written name, which two
+  pairs may share. Unnamed, it is its number's name and its value's,
+  number first ("Revenue, North", `pairName`): pairs are listed, colored,
+  and stacked number by number, so a legend reads in runs of one number.
+  Up to the palette's eight
   pairs each has its own color, the first number's pairs those of their
   values; past it, each value's color, the numbers told apart by the
   legend and their stacks (a color saved for a pair or a number, which
   is not shown then, is said). A color saved for a value or for a number
   still applies to its pairs, a pair's own first.
   Past twenty series the picker ranks such a chart low.
-- **Every series is named, at every size.** On a phone and in the
-  smallest card the legend stays, above or below the plot, its names
+- **Every series is named where there is room to name it.** On a phone
+  and in a small card the legend goes above or below the plot, its names
   wrapped or shortened (`isSmall`); axis titles, a pie's names in place,
-  and a scatter's key of sizes give way first. Charts that name their
-  parts where they draw them (funnel, treemap, sunburst, Sankey) need no
-  legend. `test/small.test.ts` holds it for every visualization.
-- **A time axis names each bucket so it can be read alone** ("Jan 2026",
-  not "2026" under a lone January): its ticks take the field's format.
+  and a scatter's key of sizes give way first. A legend that would take
+  more than a third of the drawing's height (or beside the plot, of its
+  width) is left out of a card, so the marks keep their room; a drawing
+  as tall as an expanded card, on a phone too, always has it
+  (`legendOption`). The legend's room is estimated with Herceg's text
+  estimate, as Herceg exports no measure of a legend. Charts that name
+  their parts where they draw them (funnel, treemap, sunburst, Sankey)
+  need no legend. `test/small.test.ts` and `test/sizes.ts` hold it for
+  every visualization, measuring a legend by drawing one.
+- **An axis may shorten; nothing that names one value does.** A value
+  axis of large numbers writes its ticks short ("20K", "1.5M"); a
+  tooltip, the keyboard, a value label a person turned on, a table, and a
+  download write each value as its column does, in full (`axisFormats`).
+- **A time axis says its year once, and each bucket reads with it**
+  (`timeAxisFormat`). Minutes, hours, days, and months take Herceg's
+  calendar labels: the first written whole, the others to the unit, a
+  boundary as the larger unit ("Feb 2024 · Mar · Apr", "Mar 10, 2024,
+  09:00 · 10:00"), and a lone bucket as finely as it needs ("Jan 2026",
+  not "2026" under a lone January), ticked by the buckets' count so no
+  tick is finer than the unit. Years ("2026"), quarters ("Q1 2024"),
+  weeks (by their first day), and a format a person chose are written as
+  the column writes them, whole at each tick.
+- **A combined chart writes no values** and offers no "Show values": a
+  bar's values and a line's do not keep off one another, so they would be
+  written over each other wherever a line meets its bars.
 - **Lines and a combo's lines and areas** draw a dot at each value ("Dots
   at each value") by default where a series has at most 24 values; an area
   only where it has one series, or series of one value each (an area of one
@@ -2241,7 +2374,10 @@ says how.
 - **Clicks** are read from Herceg's events by one resolver, which gives the
   column values an item stands for (a value, a range for a time bucket
   or a bin, or null for the empty group); `drills` in `@novi/query` turns
-  them into actions.
+  them into actions. A scatter's point stands for its row: every grouping
+  of a summary, or of rows each row's own values, so a click offers what
+  the library offers for that row (see these rows, or filters by its
+  values).
 - **Series colors are assigned by value**: each value hashes to a color of
   Herceg's palette, and values that land on the same color take the next
   free one, so the series present always differ (up to the palette's
@@ -2292,6 +2428,7 @@ How each visualization draws a missing measure:
 | Histogram | A row with no number is in no bin, counted; a bin of the query with no height has no bar, counted; a row's height, where a measure is chosen for rows binned here, of none or below zero is counted. Bins start at the smallest bin's edge, aligned to the binning's origin |
 | Box plot | Not in its box's spread, counted |
 | Candlestick | No candle without all four prices, or with an open or close outside its low and high, counted |
+| Waterfall | No step, counted; the total is carried past it. A step with no time or number is counted too; one with no name is the empty group's step. The last step as the closing total needs no amount: it draws the total so far |
 | Number, progress, gauge | "–"; rows after the first, which is the one shown, are counted |
 | Trend | A gap in its line; a row with no period is counted. With its line off, the periods before the two it compares are counted |
 | Table | The column's missing text ("–") |
@@ -2304,7 +2441,12 @@ What a chart leaves out it leaves out itself, before Herceg sees its
 rows: Herceg's own report of what a mark left out (`report: true`) is
 empty for every drawing, but for what Novi draws on purpose, a missing
 measure as a gap or an empty place and an infinite one beside the row's
-other measures (`test/report.test.ts`).
+other measures (`test/report.test.ts`). A line or an area of one measure
+hands Herceg its missing values as gaps (`continuity.defined`), which
+Herceg neither counts nor names in its description; a bar's, a heatmap
+cell's, a radar vertex's, and a line's of several measures Herceg counts,
+and its description says "Not drawn: 1 row missing Count." where the
+notices say nothing, as Herceg has no option to leave them out.
 `packages/viz/test/accounting.ts` reads what each mark hands Herceg by
 Herceg's own rules, `prepared.ts` that it holds the result's values
 exactly, and `read.ts` and `placed.ts` the SVG Herceg draws of it against
@@ -2317,10 +2459,21 @@ wrong, under every setting a person can set ([Tests](extending.md#tests)).
 | --- | --- |
 | Tables | Table (Herceg grid), pivot table (one grouping down by one across, with totals when every measure adds up) |
 | Numbers | Number, trend, gauge, progress |
-| Time and comparison | Line, area, bar, row, combo (bars and lines, two axes) |
+| Time and comparison | Line, area, bar, row, combo (bars and lines, two axes), waterfall |
 | Part of a whole | Pie and donut, funnel, treemap, sunburst |
 | Distribution and relation | Scatter and bubble, histogram, box plot, heatmap |
 | Flow and other | Sankey, radar, candlestick, map of points |
+
+**A waterfall** carries a running total along the steps of one grouping
+in the result's order (a time or a number named as its column writes
+it), for a number that adds up, one row a step. It is offered for one
+grouping and one number and never chosen of itself. Settings: the first
+step as a starting balance (the total is set to it); the total at the end
+added by Novi ("Total", which a click names nothing of), taken from the
+result's last step (its amount ignored: Herceg draws the total so far),
+or none; values at each step, the running total, or both; lines between
+steps; and colors for increase, decrease, and total, the theme's unless
+chosen. A click on a step stands for its row.
 
 **A chart as a picture.** "Download" on a question's answer, on a
 dashboard card, and on a card's expanded view offers the drawing on
@@ -2332,8 +2485,8 @@ settings, by the registry alone (`drawPicture`, `Visualization`'s
 | --- | --- |
 | Size | 960 by 540 CSS pixels, a 16:9 slide's size in points, so on a whole slide its text reads at the size it has on screen; taller where its words need room. PNG at twice that (1920 by 1080). |
 | Theme | The mode on screen, in literal colors on Novi's card surface. |
-| Title | The settings' title, else the question's or card's name; the settings' description under it. Wrapped to the width, three lines at most. |
-| Drawing | Drawn again at the room left, with no title of its own: a chart's Herceg static SVG (its legend among it), a tile written by Novi, or a self-drawn visualization's `toSVG`. |
+| Title | The settings' title, else the question's or card's name; the settings' description under it. Novi's text over the drawing, as a card's or a question page's title is the page's own on screen, not Herceg's title in the chart. Wrapped to the width, three lines at most, measured as Herceg measures: in a page, the page's fonts (`measurer(document)`), and Herceg's estimate without one; the chart in it lays out its words with the same measure. |
+| Drawing | Drawn again at the room left, with no title of its own: a chart's Herceg static SVG (its legend among it), a tile written by Novi, or a self-drawn visualization's `toSVG`. Its values are not written as titles a browser shows on hover (Herceg's `tooltip: "title"`): they would make the file two to four times as large (a line of 175 points from 6 KB to 27 KB, a scatter of 400 from 19 KB to 78 KB) for a hover only a browser opening the SVG gives, and past 5,000 items Herceg writes none. |
 | Notices | Every notice the drawing says of itself (`Drawn.notices`), under it in its words, wrapped, in the quieter ink, which holds 4.5:1 on the surface in both modes. Herceg's own caption of what it left out (`omissionCaption`) is not drawn: Novi's notices say more. |
 | File | `<name>.svg` or `<name>.png`, the question's name without what file systems refuse. |
 
@@ -2509,6 +2662,13 @@ too, for scheduled reports.
   rehashed at sign-in when parameters change. Administrators invite people
   with a one-time link; no email server is needed. A command on the server
   makes a recovery link for a locked-out administrator.
+  - Inviting says what the person will be able to do in the shared root
+    collection before any group gives them more: Everyone's level there,
+    worked out by the rule that will decide their own reads
+    (`GET /api/v1/invitations/access`, `access/invitations.ts`;
+    administrators only). The dialog says "They will be able to open and
+    change what is in Our analytics." for edit, "…open what is in…" for
+    view, nothing for none, with a link to the permissions on collections.
   - A sign-in starts its session, and writes a rehash, only if the password
     it checked is still the person's and they are still active, read under
     a lock on their row; a password change is written only over the one it
@@ -2773,6 +2933,12 @@ and by the admin screens to explain):
   a change. The data permissions screen says it on each change it
   confirms and beside a standing exception or policy, naming the grant
   that decides and going to it, and shows each person's effective access.
+  A change that changes nothing for anyone in the group is confirmed by
+  that alone, first ("Changes nothing for Sales: Everyone can build
+  questions on Shop, and everyone in Sales is in Everyone."), never by the
+  effect it will not have; one that changes nothing for some says what it
+  does, then for whom it does not (`changeLine`, one rule for every kind
+  of change).
 - A user attribute a policy reads that the user lacks matches no rows.
   An attribute with several values matches any of them where the policy
   compares it with `=` (or none of them, with `!=`) or lists it in `in`;
@@ -2853,7 +3019,22 @@ person would be refused.
 whether the person may make it, in the words the move would be refused
 with, decided by running the move itself as far as its decisions
 (`content/moves.ts`); whether the destination is their own items, and who
-can open it there. For a dashboard it lists the questions its cards show
+can open it there; for a question or a dashboard, which of those can also
+see its data there (`access/readers.ts`); and, for a thing in someone
+else's own items, whose they are and whether that person can open the
+destination. Share asks for the account of where a thing is as well as
+where it would go. Who can see the data is decided by the rules of a run
+as saved (`view` on every table read, through joins and the questions it
+is built on, and where each of those questions is; on the whole source
+for SQL), for each group as a member of it alone (its grants and
+Everyone's); a row policy is not counted. Groups are named only where the
+person may otherwise know them by name (theirs, those named as who can
+open the collection, any for an administrator); more are said as others.
+Only data the person may see is spoken of: of a question whose data they
+may not see themselves, as a run of it as saved would decide, nothing is
+said, as for one on a data source that does not exist, and a dashboard's
+account counts only the cards whose data they may see.
+For a dashboard it lists the questions its cards show
 that are in someone's own items and that the person may see, each with
 whose items it is in, whether it is offered checked (only the person's
 own are), whether that person can open the destination, and whether the
@@ -3340,7 +3521,11 @@ Every response carries one (`apps/server/src/http/security.ts`).
   changes stay, as the dashboard and collections do (`ConflictDialog`, or
   in the place of the move dialog): what they changed, by the page's
   labels (name, description, what it asks, how it is drawn, where it is,
-  the trash), and what the person changed, said before they choose.
+  the trash), and what the person changed, said before they choose. Under
+  a label whose two values are short text (a name, a description's first
+  line, a setting other than a secret), the choice shows "Yours" and
+  "Theirs" (`shortValues` in `app/saving.tsx`, the one rule every conflict
+  uses); a query or a chart is named alone.
   Keeping mine puts a draft's changes on top of theirs (what I changed
   replaces theirs, what only they changed stays theirs, and a line says
   where mine replaced theirs) to look over and save again; a rename, a
@@ -3416,8 +3601,12 @@ Every response carries one (`apps/server/src/http/security.ts`).
   `features/dashboards/grid`) loads when Edit is pointed at or focused.
 - A dashboard's filters are in its address, under each filter's slug:
   absent is the default, empty is cleared, and a date range is written
-  `last-30-day` or `2026-01-01~2026-01-31`. The page's own keys (`tab`,
-  `refresh`, `add`) are never a filter's slug. A number a double would
+  `last-30-day` or `2026-01-01~2026-01-31`. The page's own keys (`~tab`,
+  `~refresh`, `~add`, `~expand`) begin with `~`, which a slug
+  (`[a-z0-9_-]`) never holds, so they never meet a filter whatever it is
+  called; an older address's `tab` and `refresh` are read where no filter
+  has that slug, and no new filter is given one. An expanded card that
+  cannot be shown closes and leaves the address. A number a double would
   change (`9007199254740993`) is kept as the text it was written as, from
   the address (which reads such a number as its digits), the controls,
   and clicks, to the server.
@@ -3436,7 +3625,7 @@ Every response carries one (`apps/server/src/http/security.ts`).
   question (or, when its reading is newer, the dashboard) again, and the
   menu fills in when it comes. The table view is the answer itself; a
   download runs the card as the server has it then, so it is offered only
-  while the answer is current; Open the question opens the question, which
+  while the answer is current; Open saved question opens the question, which
   its page reads anew. A card whose run is refused, or whose question is
   not found, has the page read the dashboard again, so a question moved
   out of the person's sight or into the trash since the page read it
@@ -3603,7 +3792,8 @@ startup.
 | `NOVI_SESSION_IDLE_DAYS`, `NOVI_SESSION_MAX_DAYS` | `7`, `30` | Session lifetimes. |
 | `NOVI_SIGN_IN_LOOPBACK_HTTP` | `false` | `true` lets a sign-in provider be reached over plain `http` at a loopback address (a provider on the same machine, for trying and testing). |
 | `NOVI_SYNC_DIR` | `<NOVI_DATA_DIR>/synced` | Where synced sources keep their copies. Several servers must share it. |
-| `NOVI_SYNC_LOOPBACK_HTTP` | `false` | `true` lets a synced source's service be reached at a loopback address, over plain `http` too (a stand-in, for trying and testing). Other private addresses still need `NOVI_ALLOWED_HOSTS`. |
+| `NOVI_SYNC_LOOPBACK_HTTP` | none | The places on this machine (`127.0.0.1:3241`, separated by commas) a synced source's service may be at, over plain `http` too (a stand-in, for trying and testing); the server warns at every start that it is set. Other private addresses still need `NOVI_ALLOWED_HOSTS`. See [running.md](running.md#who-may-reach-what). |
+| `NOVI_SYNC_SERVER_CREDENTIALS` | `false` | `true` lets a synced source's form choose to sign in as the server itself (its cloud role, or its environment's credentials); the server warns at every start that it is set. See [running.md](running.md#who-may-reach-what). |
 | `NOVI_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. Logs are JSON lines. |
 | `NOVI_QUERY_TIMEOUT_SECONDS` | `300` | The time limit of one run. |
 | `NOVI_QUERY_MAX_RESULT_MB` | `64` | The size limit of one result. |

@@ -61,6 +61,8 @@ class Ledger {
   /** The next pull asks Novi to wait this many seconds. */
   throttleNext: number | null = null;
   pulls = 0;
+  /** Whether each connection was told the operator lets a source sign in as the server. */
+  serverCredentials: (boolean | undefined)[] = [];
 
   put(...rows: SyncedRow[]): void {
     for (const row of rows) this.rows.set(Number(row.id), { row, version: ++this.version });
@@ -91,8 +93,13 @@ function ledgerKind(ledger: Ledger): SyncedKind {
     },
     limits: { defaultIntervalMinutes: 30, minIntervalMinutes: 10 },
     // Two keys, out of order: the copy's scope is read back from jsonb, which orders them its own way.
-    scope: (config) => ({ zone: "eu", book: String(config.book ?? "") }),
-    async connect(config) {
+    scope: (config) => ({
+      zone: "eu",
+      book: String(config.book ?? ""),
+      address: String(config.address ?? ""),
+    }),
+    async connect(config, context) {
+      ledger.serverCredentials.push(context.serverCredentials);
       return {
         async test() {
           if (config.key !== LEDGER_KEY) throw new Error("wrong key");
@@ -141,7 +148,7 @@ let admin: TestClient;
 beforeAll(async () => {
   server = await createTestServer({
     engines: [syncedEngine(ledgerKind(ledger))],
-    env: { NOVI_SYNC_DIR: syncDir },
+    env: { NOVI_SYNC_DIR: syncDir, NOVI_SYNC_LOOPBACK_HTTP: "127.0.0.1:3241, [::1]:3242" },
   });
   admin = await server.setupAdmin();
 });
@@ -192,7 +199,9 @@ const detail = (id: string) => admin.ok(datasourceRoutes.get, { params: { id } }
 
 describe("a synced source", () => {
   it("offers its kind as an engine, with its form and how often it may sync", async () => {
-    const { engines } = await admin.ok(datasourceRoutes.engines, {});
+    const { engines, syncLoopback } = await admin.ok(datasourceRoutes.engines, {});
+    // The places on this machine the operator opened, which the data source's page shows.
+    expect(syncLoopback).toEqual(["127.0.0.1:3241", "[::1]:3242"]);
     expect(engines.find((engine) => engine.id === "ledger")).toMatchObject({
       displayName: "Ledger",
       synced: { defaultIntervalMinutes: 30, minIntervalMinutes: 10 },
@@ -213,7 +222,7 @@ describe("a synced source", () => {
     const early = await runError(admin, runRoutes.adHoc, {
       body: { query: native(id, "SELECT * FROM entries") },
     });
-    expect(early.message).toContain("has not finished its first sync");
+    expect(early.message).toContain("making this data source's copy");
 
     const syncedAt = server.clock.now();
     await runJobs();
@@ -366,6 +375,42 @@ describe("a synced source", () => {
     });
     expect(after.copy?.asOf).toBe(before);
     expect(existsSync(join(syncDir, id))).toBe(false);
+  });
+
+  it("tells its kind whether the operator lets a source sign in as the server, off unless set", async () => {
+    ledger.serverCredentials = [];
+    const id = await addLedger("Own role");
+    await admin.ok(datasourceRoutes.testSaved, { params: { id } });
+    await runJobs();
+    expect(ledger.serverCredentials.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(ledger.serverCredentials)).toEqual(new Set([false]));
+
+    const folder = mkdtempSync(join(tmpdir(), "novi-synced-own-"));
+    const allowing = await createTestServer({
+      engines: [syncedEngine(ledgerKind(ledger))],
+      env: { NOVI_SYNC_DIR: folder, NOVI_SYNC_SERVER_CREDENTIALS: "true" },
+    });
+    try {
+      const its = await allowing.setupAdmin();
+      ledger.serverCredentials = [];
+      const source = await its.ok(datasourceRoutes.create, {
+        body: {
+          name: "Own role",
+          engine: "ledger",
+          settings: { book: "own", key: LEDGER_KEY },
+          access: "query",
+        },
+      });
+      await its.ok(datasourceRoutes.testSaved, { params: { id: source.id } });
+      while (await allowing.services.jobs.runNext()) {
+        // Next.
+      }
+      expect(ledger.serverCredentials.length).toBeGreaterThanOrEqual(2);
+      expect(new Set(ledger.serverCredentials)).toEqual(new Set([true]));
+    } finally {
+      await allowing.stop();
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 
   it("removes the copies with the source, and the copies no run reads any more", async () => {

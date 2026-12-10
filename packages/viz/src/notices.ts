@@ -2,7 +2,7 @@ import type { Json, ResultSet } from "@novi/core";
 import { columnNamed, type VizColumn } from "./columns.ts";
 import type { Drawing, DrawingIssue, Notice, SettingIssue, StoredSettings } from "./contracts.ts";
 import { DRAWN_OTHERWISE } from "./issues.ts";
-import { pairOf } from "./pairs.ts";
+import { pairName, pairOf } from "./pairs.ts";
 import type { ColumnControl, PanelControl, SettingsPanel } from "./panel.ts";
 import { EMPTY } from "./table.ts";
 import type { MessageValues, Translate } from "./words.ts";
@@ -189,7 +189,7 @@ function controlOf(panel: SettingsPanel, key: string, inner?: string): PanelCont
 function entryName(context: IssueContext, name: string): string {
   const pair = pairOf(name);
   if (pair !== undefined) {
-    return `${entryName(context, pair.measure)}, ${entryName(context, pair.value)}`;
+    return pairName(entryName(context, pair.measure), entryName(context, pair.value));
   }
   if (name === EMPTY) return context.say("(empty)");
   return columnNamed(context.columns, name) === undefined ? name : nameOf(context, name);

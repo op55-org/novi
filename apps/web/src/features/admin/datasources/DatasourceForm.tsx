@@ -1,5 +1,7 @@
 import {
+  COPY_LIMIT_GB_RANGE,
   type DatasourceDetail,
+  DEFAULT_COPY_LIMIT_GB,
   datasourceRoutes,
   type Engine,
   type FormSpec,
@@ -11,7 +13,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { apiQuery, call } from "../../../api/index.ts";
-import { type Attempt, ConflictDialog, isAbort, useAttempts } from "../../../app/saving.tsx";
+import {
+  type Attempt,
+  type ConflictChange,
+  ConflictDialog,
+  isAbort,
+  shortValues,
+  useAttempts,
+} from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import { formControls } from "../../../ui/formValue.ts";
 import {
@@ -80,6 +89,8 @@ interface Draft {
   profiling: boolean;
   timeZone: string | null;
   syncIntervalMinutes: number;
+  /** A synced source's largest copy, in gigabytes, as typed; empty for the default. */
+  copyLimitGb: string;
   /** The schemas to read, each name exactly as it is; none for all of them. */
   schemas: string[];
   /** A schema's name typed and not entered yet; it counts as one. */
@@ -90,6 +101,25 @@ interface Draft {
 function schemasOf(draft: Pick<Draft, "schemas" | "schemaTyping">): string[] | null {
   const names = draft.schemaTyping === "" ? draft.schemas : [...draft.schemas, draft.schemaTyping];
   return names.length === 0 ? null : names;
+}
+
+/**
+ * The largest copy a draft names: a whole number of gigabytes in range,
+ * null for the default, or the words saying what is wrong with it.
+ */
+function copyLimitOf(draft: Pick<Draft, "copyLimitGb">): number | null | { problem: string } {
+  const text = draft.copyLimitGb.trim();
+  if (text === "") return null;
+  const value = /^\d{1,6}$/.test(text) ? Number(text) : Number.NaN;
+  if (!(value >= COPY_LIMIT_GB_RANGE.min && value <= COPY_LIMIT_GB_RANGE.max)) {
+    return {
+      problem: t("Enter a whole number of gigabytes from {min} to {max}.", {
+        min: COPY_LIMIT_GB_RANGE.min,
+        max: COPY_LIMIT_GB_RANGE.max.toLocaleString(),
+      }),
+    };
+  }
+  return value;
 }
 
 /** The draft and the read it was started from (none when adding). */
@@ -109,6 +139,7 @@ function startDraft(engine: Engine, saved: DatasourceDetail | undefined): Draft 
     profiling: saved?.profiling ?? !engine.capabilities.billsByRead,
     timeZone: saved?.timeZone ?? null,
     syncIntervalMinutes: saved?.syncIntervalMinutes ?? engine.synced?.defaultIntervalMinutes ?? 60,
+    copyLimitGb: saved?.copyLimitGb == null ? "" : String(saved.copyLimitGb),
     schemas: saved?.schemas ?? [],
     schemaTyping: "",
   };
@@ -130,6 +161,11 @@ function changesOf(engine: Engine, base: DatasourceDetail, draft: Draft): Update
     out.syncIntervalMinutes = draft.syncIntervalMinutes;
   }
   if (draft.profiling !== base.profiling) out.profiling = draft.profiling;
+  const limit = engine.synced ? copyLimitOf(draft) : null;
+  // Empty is the default: sent as null only where another number was set.
+  if (engine.synced && (limit === null || typeof limit === "number")) {
+    if ((limit ?? DEFAULT_COPY_LIMIT_GB) !== base.copyLimitGb) out.copyLimitGb = limit;
+  }
   const schemas = schemasOf(draft);
   if (engine.capabilities.schemas && !same(schemas, base.schemas)) out.schemas = schemas;
   const settings = formValueToSubmit(engine.form, draft.settings);
@@ -176,16 +212,33 @@ function rebaseDraft(from: Draft, mine: Draft, to: Draft): Draft {
     profiling: pick("profiling"),
     timeZone: pick("timeZone"),
     syncIntervalMinutes: pick("syncIntervalMinutes"),
+    copyLimitGb: pick("copyLimitGb"),
     schemas: pick("schemas"),
     schemaTyping: mine.schemaTyping,
   };
 }
 
-/** What differs between two reads of a source, by the labels the form shows. */
-function changedBetween(engine: Engine, before: DatasourceDetail, after: DatasourceDetail) {
-  const labels: string[] = [];
-  if (before.name !== after.name) labels.push(t("Name"));
-  if (before.description !== after.description) labels.push(t("Description"));
+/**
+ * What differs between two reads of a source, by the labels the form shows;
+ * the name, the description, and each setting but a secret with the
+ * person's value (`yours`) and theirs where they are short text.
+ */
+function changedBetween(
+  engine: Engine,
+  before: DatasourceDetail,
+  after: DatasourceDetail,
+  yours: Pick<Draft, "name" | "description" | "settings">,
+) {
+  const labels: (string | ConflictChange)[] = [];
+  if (before.name !== after.name) {
+    labels.push({ label: t("Name"), values: shortValues(yours.name, after.name) });
+  }
+  if (before.description !== after.description) {
+    labels.push({
+      label: t("Description"),
+      values: shortValues(yours.description, after.description),
+    });
+  }
   let connection = false;
   for (const control of formControls(engine.form)) {
     // A secret is never sent back: only whether one is stored can differ.
@@ -194,7 +247,14 @@ function changedBetween(engine: Engine, before: DatasourceDetail, after: Datasou
         ? before.secrets[control.key]?.set !== after.secrets[control.key]?.set
         : !same(before.settings[control.key], after.settings[control.key]);
     if (changed) {
-      labels.push(control.label);
+      labels.push(
+        control.kind === "secret"
+          ? control.label
+          : {
+              label: control.label,
+              values: shortValues(yours.settings[control.key], after.settings[control.key]),
+            },
+      );
       connection = true;
     }
   }
@@ -211,6 +271,7 @@ function changedBetween(engine: Engine, before: DatasourceDetail, after: Datasou
     labels.push(t("Sync tables and fields"));
   }
   if (before.profiling !== after.profiling) labels.push(t("Sample tables after each sync"));
+  if (before.copyLimitGb !== after.copyLimitGb) labels.push(t("Largest copy (GB)"));
   if (!same(before.schemas, after.schemas)) labels.push(t("Schemas"));
   return labels;
 }
@@ -231,7 +292,13 @@ interface ServerErrors {
 const NO_ERRORS: ServerErrors = { fields: {}, settings: {} };
 
 /** The source's own settings under "Advanced options", which an error about one of them opens. */
-const ADVANCED_FIELDS = ["profiling", "timeZone", "syncIntervalMinutes", "schemas"] as const;
+const ADVANCED_FIELDS = [
+  "profiling",
+  "timeZone",
+  "syncIntervalMinutes",
+  "copyLimitGb",
+  "schemas",
+] as const;
 
 /**
  * What a failure says about particular controls: the setting a driver
@@ -286,9 +353,10 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
   const [check, setCheck] = useState<Check>({ state: "idle" });
   const [server, setServer] = useState<ServerErrors>(NO_ERRORS);
   const [saveError, setSaveError] = useState<unknown>(null);
-  const [conflict, setConflict] = useState<{ theirs: DatasourceDetail; changed: string[] } | null>(
-    null,
-  );
+  const [conflict, setConflict] = useState<{
+    theirs: DatasourceDetail;
+    changed: (string | ConflictChange)[];
+  } | null>(null);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -302,8 +370,14 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
 
   const { base, draft } = held;
   const changes = base ? changesOf(engine, base, draft) : null;
+  // A largest copy typed that cannot be sent is a change too: it is kept, and saving says why not.
+  const limitTyped =
+    base !== undefined &&
+    typeof copyLimitOf(draft) === "object" &&
+    copyLimitOf(draft) !== null &&
+    draft.copyLimitGb !== startDraft(engine, base).copyLimitGb;
   const dirty = changes
-    ? Object.keys(changes).length > 0
+    ? Object.keys(changes).length > 0 || limitTyped
     : !same(draft, startDraft(engine, undefined));
 
   // Without changes, a newer read of the source is taken; with changes, the
@@ -317,6 +391,11 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
   const settingErrors = { ...server.settings, ...clientSettingErrors };
   const nameError =
     tried && draft.name.trim() === "" ? t("Give the data source a name.") : server.fields.name;
+  const typedLimit = engine.synced ? copyLimitOf(draft) : null;
+  const fieldErrors: Record<string, string> =
+    tried && typedLimit !== null && typeof typedLimit !== "number"
+      ? { ...server.fields, copyLimitGb: typedLimit.problem }
+      : server.fields;
 
   /**
    * A change to the form ends a save that was not sent yet, since what it
@@ -391,8 +470,10 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
   /** Checks what is typed, marking what is missing; focuses the first problem. */
   const ready = (): boolean => {
     setTried(true);
+    const limit = engine.synced ? copyLimitOf(draft) : null;
     const missing =
       draft.name.trim() === "" ||
+      (limit !== null && typeof limit !== "number") ||
       Object.keys(validateForm(engine.form, draft.settings, secrets)).length > 0;
     if (missing) {
       // After React draws the marks, take the person to the first one.
@@ -438,7 +519,7 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
       apiQuery(datasourceRoutes.get, { params: { id: from.id } }).queryKey,
       theirs,
     );
-    setConflict({ theirs, changed: changedBetween(engine, from, theirs) });
+    setConflict({ theirs, changed: changedBetween(engine, from, theirs, draft) });
   };
 
   const submit = async (event?: FormEvent, anyway = false) => {
@@ -486,6 +567,9 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
                   settings,
                   timeZone: snapshot.draft.timeZone,
                   syncIntervalMinutes: snapshot.draft.syncIntervalMinutes,
+                  ...(engine.synced && typeof copyLimitOf(snapshot.draft) === "number"
+                    ? { copyLimitGb: copyLimitOf(snapshot.draft) as number }
+                    : {}),
                   profiling: snapshot.draft.profiling,
                   access: snapshot.draft.access,
                   // Every schema unless some are chosen.
@@ -566,6 +650,16 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
         </Field>
       </div>
 
+      {engine.synced && (engines.data?.syncLoopback.length ?? 0) > 0 ? (
+        // The operator opened places on the server's own machine: whoever adds a source should know.
+        <p className="ds-form__caution">
+          {t(
+            "This installation lets synced sources reach {places} on its own machine over plain http, for trying Novi against a stand-in.",
+            { places: engines.data?.syncLoopback.join(", ") ?? "" },
+          )}
+        </p>
+      ) : null}
+
       {engine.capabilities.readOnly === "none" ? (
         // This engine cannot be held to reading, so the account is what keeps the data safe.
         <p className="ds-form__caution">{t("Give Novi an account that can only read.")}</p>
@@ -579,9 +673,9 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
         errors={settingErrors}
         disabled={busy === "saving"}
         advanced={
-          <AdvancedSettings engine={engine} draft={draft} change={change} errors={server.fields} />
+          <AdvancedSettings engine={engine} draft={draft} change={change} errors={fieldErrors} />
         }
-        advancedInvalid={ADVANCED_FIELDS.some((key) => server.fields[key] !== undefined)}
+        advancedInvalid={ADVANCED_FIELDS.some((key) => fieldErrors[key] !== undefined)}
         serverFolders={engines.data?.fileRoots}
       >
         {adding ? (
@@ -710,6 +804,17 @@ function AdvancedSettings({
           )}
         />
       </Field>
+      {engine.synced ? (
+        <Field label={t("Largest copy (GB)")} error={errors.copyLimitGb}>
+          <TextField
+            value={draft.copyLimitGb}
+            onChange={(event) => change({ copyLimitGb: event.target.value })}
+            inputMode="numeric"
+            autoComplete="off"
+            placeholder={String(DEFAULT_COPY_LIMIT_GB)}
+          />
+        </Field>
+      ) : null}
       {engine.capabilities.schemas ? (
         <Field label={t("Schemas")} help={t("Enter adds another schema.")} error={errors.schemas}>
           <Entries

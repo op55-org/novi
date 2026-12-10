@@ -22,12 +22,14 @@
   click=role=option[name="Channel"]
   fill=role=dialog >> role=combobox[name="Attribute"]::channel
   click=role=dialog >> role=button[name="Limit rows"]
-  expect=text=Changes nothing: Everyone can build questions on Sample data, and everyone in Sales is in Everyone.
+  expect=text=Changes nothing for Sales: Everyone can build questions on Sample data, and everyone in Sales is in Everyone.
   wait=300
   shot=01-beside-the-policy
   click=role=button[name="Save changes"]
   expect=role=dialog[name=/^Save \d+ change/]
-  expect=role=dialog >> text=Changes nothing: Everyone can build questions on Sample data, and everyone in Sales is in Everyone.
+  expect=role=dialog >> text=Changes nothing for Sales: Everyone can build questions on Sample data, and everyone in Sales is in Everyone.
+  # The confirmation leads with what the change does not do, and says no effect it will not have.
+  eval=(() => { const item = document.querySelector('[role="dialog"] li'); const said = item?.textContent ?? ""; if (!said.startsWith("Changes nothing for Sales:")) throw new Error(`The confirmation does not lead with what it changes: ${said}`); if (said.includes("sees only some rows")) throw new Error(`The confirmation says an effect the change will not have: ${said}`); })()
   wait=300
   shot=02-confirmation
   click=role=dialog >> role=button[name="Go to Everyone"]

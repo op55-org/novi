@@ -10,6 +10,7 @@ import {
   fieldKind,
   gridModelOptions,
   isAdditive,
+  pairKey,
   pivotModelOptions,
   type StoredSettings,
   toHercegTable,
@@ -36,6 +37,8 @@ import { omissionFaults, reported } from "./omissions.ts";
 import {
   barsByPlace,
   colorOf,
+  colorScaleOf,
+  crowdedColumn,
   cutFaults,
   type DataMark,
   keyOf,
@@ -46,7 +49,10 @@ import {
   placedOf,
   rowValue,
   seriesField,
+  slotsOf,
+  stacks,
   valueFields,
+  waterfallRoles,
   withHiddenAxesRead,
 } from "./placed.ts";
 import { preparedFaults } from "./prepared.ts";
@@ -87,6 +93,7 @@ import {
  * | Gauges | The arc's share of the dial, as the value between the dial's ends |
  * | Heatmaps of up to 4,096 cells | Each cell in the bands its axes name for its row's places, a band in size, in the color its value takes on the legend's scale, whose ends are the values' lowest and highest |
  * | Candles, price bars | Each candle in time order: its reach the low and the high, its level edges (a body's top and bottom, a bar's ticks) the open and the close |
+ * | Waterfalls | Each step's body, left to right, from the total before it to the total after it, by the suite's own running total along the result's rows |
  * | Tiles | The number, the period compared, and a trend's line as a line |
  * | Tables, pivots | Each cell's text, as the result's value written |
  */
@@ -105,6 +112,7 @@ export const MARKS_READ: ReadonlySet<string> = new Set([
   "sunburst",
   "gauge",
   "candlestick",
+  "waterfall",
 ]);
 
 /** The size drawings are read at. */
@@ -114,9 +122,11 @@ export const SIZE = { width: 640, height: 360 };
 const TOUCHING = 1;
 
 /**
- * The least thickness, in pixels, Herceg gives the bars of one position
- * along a number or time axis together (its guide "Marks", Bars): positions
- * closer than that overlap their neighbours rather than vanish.
+ * The least thickness, in pixels, Herceg gives a stack at one position
+ * along a number or time axis (its guide "Marks", Bars: stacks): stacks
+ * are not drawn in columns, so positions closer than that overlap their
+ * neighbours rather than vanish. Unstacked bars never cover a neighbour:
+ * crowded, they stand in columns (`crowdedColumn`).
  */
 const LEAST_BAR = 2;
 
@@ -371,7 +381,7 @@ function chartFaults(
   const read = withHiddenAxesRead(drawing, readDrawing(svg), SIZE);
   const naming = namingOf(result, stored);
   faults.push(...legendFaults(read, drawing, marks, result, naming));
-  faults.push(...pairNameFaults(marks, result));
+  faults.push(...pairScaleFaults(marks, drawing.options, result));
   faults.push(...categoryFaults(read, marks, result, naming, order));
   faults.push(...markTextFaults(read, marks, result, naming, stored));
   faults.push(...tooltipFaults(drawing, marks, result, naming, SIZE, titles));
@@ -416,6 +426,8 @@ function chartFaults(
   if (heatmaps.length > 0) faults.push(...cellFaults(read, heatmaps, result, naming));
   const candles = of("candlestick");
   if (candles.length > 0) faults.push(...candleFaults(read, candles, result));
+  const waterfalls = of("waterfall");
+  if (waterfalls.length > 0) faults.push(...waterfallFaults(read, waterfalls, result, stored));
   return faults;
 }
 
@@ -423,9 +435,13 @@ function chartFaults(
 function colorsOf({ spec }: DataMark, options: ChartConfig): Set<string> {
   const own = spec.color;
   if (typeof own === "string") return new Set([own.toLowerCase()]);
-  const scale = options.scales?.color;
-  const map = scale && "map" in scale && scale.map ? Object.values(scale.map) : [];
-  return new Set(map.map((color) => String(color).toLowerCase()));
+  const { map } = colorScaleOf(options);
+  // Fields drawn as series of their own are colored by their names.
+  if (seriesField(spec) === undefined) {
+    const fields = valueFields(spec).flatMap((field) => map.get(field) ?? []);
+    if (fields.length > 0) return new Set(fields);
+  }
+  return new Set(map.values());
 }
 
 /** The colors a mark draws in, where it names any: undefined where every shape may be its. */
@@ -452,10 +468,10 @@ function barFaults(
 ): string[] {
   const faults: string[] = [];
   const boxes = read.boxes.filter((box) => box.x1 - box.x0 > 0.05 && box.y1 - box.y0 > 0.05);
-  // Along a number or time axis, each position's bars stand in a group at
-  // least LEAST_BAR pixels across, so positions closer than that overlap
-  // their neighbours. Bars of one position never cover each other; bars of
-  // two positions may, only where those positions are that close.
+  // No bar covers another, but along a number or time axis a stack stands
+  // in a group at least LEAST_BAR pixels across, so stacks of positions
+  // closer than that overlap their neighbours, and only those.
+  const stacked = marks.some(({ spec }) => spec.type === "bar" && stacks(spec));
   const along = marks.some(({ spec }) => spec.orient === "y") ? "y" : "x";
   const numbered = marks.flatMap(({ spec, table }) => {
     const position = fieldOf(spec, along);
@@ -503,13 +519,15 @@ function barFaults(
       const { places, where } = placed();
       const own = where[index] ?? [];
       const theirs = where[index + 1 + offset] ?? [];
-      // Allowed where they stand for two places closer than a group's least
-      // width: neighbours, in Herceg's words, however many lie between.
-      const neighbours = own.some((a) =>
-        theirs.some(
-          (b) => a !== b && Math.abs((places[a] ?? 0) - (places[b] ?? 0)) < LEAST_BAR + ROUNDING,
-        ),
-      );
+      // Allowed where stacks stand for two places closer than a group's
+      // least width: neighbours, in Herceg's words, however many lie between.
+      const neighbours =
+        stacked &&
+        own.some((a) =>
+          theirs.some(
+            (b) => a !== b && Math.abs((places[a] ?? 0) - (places[b] ?? 0)) < LEAST_BAR + ROUNDING,
+          ),
+        );
       if (neighbours) continue;
       faults.push(
         own.some((a) => theirs.includes(a))
@@ -586,7 +604,8 @@ function barPlaces(
   const position = fieldOf(first.spec, along);
   const numbered = position !== undefined && !categorical(first.table, position);
   const pixels = numbered ? placePixels(options, result, position, along) : undefined;
-  const byPlace = barsByPlace(boxes, read, first, options, keys, naming, pixels);
+  const slots = marks.reduce((sum, mark) => sum + slotsOf(mark), 0);
+  const byPlace = barsByPlace(boxes, read, first, options, keys, naming, pixels, slots);
   // Bands that cannot be told apart are counted by the lengths above.
   if (byPlace === undefined) return [];
   // A bar is read as far as the plot shows it: past its edges, where an
@@ -671,6 +690,111 @@ function barLengths(
   return { lengths, summed };
 }
 
+/**
+ * Places' pixels on a linear axis past the tenth of a pixel SVG writes a
+ * rule's: the line through every place read, where each lies within that
+ * rounding of it; else the pixels as read. A column's edge a place's pixel
+ * reads at is then on the side Herceg's arithmetic puts it.
+ */
+function exactPixels(read: ReadonlyMap<string, number>): Map<string, number> {
+  const points = [...read].map(([key, pixel]) => ({ key, value: Number(key), pixel }));
+  if (points.length < 3 || points.some((point) => !Number.isFinite(point.value))) {
+    return new Map(read);
+  }
+  const n = points.length;
+  const meanValue = points.reduce((sum, point) => sum + point.value, 0) / n;
+  const meanPixel = points.reduce((sum, point) => sum + point.pixel, 0) / n;
+  let spread = 0;
+  let together = 0;
+  for (const point of points) {
+    spread += (point.value - meanValue) ** 2;
+    together += (point.value - meanValue) * (point.pixel - meanPixel);
+  }
+  if (spread === 0) return new Map(read);
+  const slope = together / spread;
+  const fitted = points.map((point) => ({
+    ...point,
+    at: meanPixel + slope * (point.value - meanValue),
+  }));
+  // Each read is within a twentieth of a pixel of the true place, and the
+  // line a little more of it: a curve (a logarithmic axis) is far more.
+  return fitted.every((point) => Math.abs(point.at - point.pixel) <= 0.075)
+    ? new Map(fitted.map((point) => [point.key, point.at]))
+    : new Map(read);
+}
+
+/**
+ * What unstacked bars along a number or time axis draw where places crowd
+ * (`crowdedColumn`): in each column, each series' lane reaches from zero
+ * to the nearest end of its rows there, then, lighter, on to the farthest,
+ * on each side of zero (Herceg's guide, "Marks", Bars); a place standing
+ * apart, its own bar. Undefined where no column holds two places.
+ */
+function laneSpans(
+  read: DrawingRead,
+  marks: readonly DataMark[],
+  options: ChartConfig,
+  result: ResultSet,
+  horizontal: boolean,
+): { low: number; high: number }[] | undefined {
+  const first = marks[0];
+  const plot = read.plots[0];
+  if (first === undefined || plot === undefined || marks.some(({ spec }) => stacks(spec))) {
+    return undefined;
+  }
+  const along = horizontal ? "y" : "x";
+  const position = fieldOf(first.spec, along);
+  if (position === undefined || categorical(first.table, position)) return undefined;
+  const probed = placePixels(options, result, position, along);
+  if (probed === undefined) return undefined;
+  const pixels = exactPixels(probed);
+  const slots = marks.reduce((sum, mark) => sum + slotsOf(mark), 0);
+  const columnOf = crowdedColumn(
+    [...pixels.values()],
+    slots,
+    horizontal ? plot.y0 : plot.x0,
+    horizontal ? plot.y1 : plot.x1,
+  );
+  // Bars rise from zero, also where an end set for the value axis leaves
+  // zero out of view: a lane's ends are measured from there.
+  const root = 0;
+  const lanes = new Map<string, { near: number; far: number; sign: number }>();
+  const out: { low: number; high: number }[] = [];
+  let shared = false;
+  marks.forEach((mark, index) => {
+    const series = seriesField(mark.spec);
+    for (const own of placedOf(mark, options, result)) {
+      const pixel = pixels.get(own.at);
+      const column = pixel === undefined ? undefined : columnOf(pixel)?.column;
+      if (column === undefined) {
+        out.push(own);
+        continue;
+      }
+      const key = series === undefined ? "" : keyOf(rowValue(result, series, own.row));
+      // A bar at its root is on the side its tip does not pass the root in
+      // pixels: with the values up a page, those that run right of it.
+      const sign = own.value > root || (own.value === root && !horizontal) ? 1 : -1;
+      const lane = JSON.stringify([column, index, own.field, key, sign]);
+      const size = Math.abs(own.value - root);
+      const found = lanes.get(lane);
+      if (found === undefined) lanes.set(lane, { near: size, far: size, sign });
+      else {
+        shared = true;
+        found.near = Math.min(found.near, size);
+        found.far = Math.max(found.far, size);
+      }
+    }
+  });
+  if (!shared) return undefined;
+  for (const { near, far, sign } of lanes.values()) {
+    const span = (from: number, to: number) =>
+      sign > 0 ? { low: root + from, high: root + to } : { low: root - to, high: root - from };
+    out.push(span(0, near));
+    if (far > near) out.push(span(near, far));
+  }
+  return out;
+}
+
 function barValues(
   read: DrawingRead,
   boxes: readonly { x0: number; y0: number; x1: number; y1: number; plot: Rect }[],
@@ -705,14 +829,15 @@ function barValues(
     horizontal
       ? Math.abs(seen(map(box.x1)) - seen(map(box.x0)))
       : Math.abs(seen(map(box.y0)) - seen(map(box.y1)));
-  const expected = [
-    ...binned,
-    ...marks
-      .filter(({ spec }) => spec.type === "bar")
-      .flatMap((mark) => placedOf(mark, options, result))
-      .map((own) => seen(own.high) - seen(own.low)),
-  ].filter((value) => value > 0);
   const unit = Math.abs(map(ROUNDING) - map(0));
+  const lengthsOf = (spans: readonly { low: number; high: number }[]) =>
+    [...binned, ...spans.map((own) => seen(own.high) - seen(own.low))].filter((value) => value > 0);
+  const bars = marks.filter(({ spec }) => spec.type === "bar");
+  // Crowded places sharing a column are drawn as one lane a series.
+  const expected = lengthsOf(
+    laneSpans(read, bars, options, result, horizontal) ??
+      bars.flatMap((mark) => placedOf(mark, options, result)),
+  );
   // Bars shorter than Herceg's rounding may or may not show.
   const visible = expected.filter((value) => value >= unit);
   const doubtful = expected.length - visible.length;
@@ -878,19 +1003,17 @@ function filledPoints(
 ): { value: number; color: string | undefined }[] {
   if (!info.filled) return [];
   const series = fieldOf(spec, "series");
-  const scale = options.scales?.color;
-  const map: Record<string, unknown> = scale && "map" in scale && scale.map ? scale.map : {};
-  const colorFor = (key: string) => {
-    if (typeof spec.color === "string") return spec.color.toLowerCase();
-    const color = map[key];
-    return typeof color === "string" ? color.toLowerCase() : undefined;
-  };
+  const { map } = colorScaleOf(options);
+  const colorFor = (key: string) =>
+    typeof spec.color === "string" ? spec.color.toLowerCase() : map.get(key);
+  const paired = pairedBy(spec) === "pair";
   const out: { value: number; color: string | undefined }[] = [];
   const names = series === undefined ? undefined : table.categories(series);
   for (let row = 0; row < info.filled.length; row++) {
     if (!info.filled[row]) continue;
     for (const field of alongOf(spec).values) {
-      const key = names ? (names.dictionary[names.codes[row] ?? -1] ?? "") : field;
+      const value = names ? (names.dictionary[names.codes[row] ?? -1] ?? "") : field;
+      const key = names && paired ? pairKey(field, value) : value;
       out.push({ value: 0, color: colorFor(key) });
     }
   }
@@ -914,31 +1037,30 @@ function lineOrder(mark: DataMark, result: ResultSet): number[] | undefined {
 }
 
 /**
- * Faults of pairs Herceg cannot tell apart: it looks a pair's color up by
- * its measure and its series value joined by a comma ("revenue, North"),
- * so two pairs whose joined names are one ("a" and "b, c"; "a, b" and
- * "c") are drawn in one color. The suite names each pair by its measure
- * and its value as the result holds them, and fails a chart with two
- * pairs of one name.
+ * Faults of pairs a color scale does not name by their parts: Herceg
+ * colors a pair by its measure and its series value (`{ field, value }`),
+ * and text there is a category, which colors no pair, so two pairs whose
+ * written names are one ("a" with "b, c") stay apart. Each pair the
+ * result holds is in the scale by its parts.
  */
-function pairNameFaults(marks: readonly DataMark[], result: ResultSet): string[] {
+function pairScaleFaults(
+  marks: readonly DataMark[],
+  options: ChartConfig,
+  result: ResultSet,
+): string[] {
+  const { map } = colorScaleOf(options);
   const faults: string[] = [];
   for (const { spec } of marks) {
     const series = seriesField(spec);
-    if (pairedBy(spec) === undefined || series === undefined) continue;
-    const named = new Map<string, string>();
-    for (const field of valueFields(spec)) {
-      for (const key of keysInOrder(result, series)) {
-        const name = `${field}, ${key}`;
-        const pair = JSON.stringify([field, key]);
-        const other = named.get(name);
-        if (other !== undefined && other !== pair) {
-          faults.push(
-            `two pairs of ${String(spec.id)} are both named “${name}” where Herceg colors them`,
-          );
-        }
-        named.set(name, pair);
-      }
+    if (pairedBy(spec) !== "pair" || series === undefined) continue;
+    const pairs = valueFields(spec).flatMap((field) =>
+      keysInOrder(result, series).map((key) => pairKey(field, key)),
+    );
+    const unnamed = pairs.filter((pair) => !map.has(pair));
+    if (unnamed.length > 0) {
+      faults.push(
+        `${unnamed.length} pairs of ${String(spec.id)} are not in its color scale by their parts`,
+      );
     }
   }
   return faults;
@@ -961,17 +1083,10 @@ function stacksApart(
   const stacked = spec.stack !== undefined && spec.stack !== false && spec.stack !== null;
   const series = seriesField(spec);
   if (!stacked || pairedBy(spec) === undefined || series === undefined) return undefined;
-  const scale = options.scales?.color;
-  const map: Record<string, unknown> = scale && "map" in scale && scale.map ? scale.map : {};
+  const { map } = colorScaleOf(options);
   const keys = keysInOrder(result, series);
   return valueFields(spec).map(
-    (field) =>
-      new Set(
-        keys.flatMap((key) => {
-          const color = map[`${field}, ${key}`];
-          return typeof color === "string" ? [color.toLowerCase()] : [];
-        }),
-      ),
+    (field) => new Set(keys.flatMap((key) => map.get(pairKey(field, key)) ?? [])),
   );
 }
 
@@ -1164,6 +1279,75 @@ function edgesOf(points: readonly [number, number][]): [number, number, number][
  * level edges are a filled body's top and bottom, a hollow body's level
  * sides, or a bar's ticks, left at the open and right at the close.
  */
+/**
+ * Each step of a waterfall, left to right, against the suite's own running
+ * total (Herceg's guide, "Marks", Waterfalls) along the result's rows in
+ * their order, each of the role the suite reads for it (`waterfallRoles`):
+ * a relative step's body from the total before it to the total after it,
+ * an absolute one's from zero to its amount, a total's from zero to the
+ * total so far. A step with no amount is not drawn, and its total is
+ * carried past it; a step that changes nothing is a pixel thick.
+ */
+function waterfallFaults(
+  read: DrawingRead,
+  marks: readonly DataMark[],
+  result: ResultSet,
+  stored: StoredSettings,
+): string[] {
+  const map = axisMap(read, "left");
+  const plot = read.plots[0];
+  if (map === undefined || plot === undefined) return [];
+  const faults: string[] = [];
+  for (const { spec } of marks) {
+    const x = fieldOf(spec, "x");
+    const y = fieldOf(spec, "y");
+    if (x === undefined || y === undefined) continue;
+    const { roles, added } = waterfallRoles(spec, result, stored);
+    const expected: { low: number; high: number }[] = [];
+    let total = 0;
+    for (let row = 0; row < result.rowCount; row++) {
+      const role = roles[row];
+      const amount = rowValue(result, y, row);
+      if (role === "total") {
+        expected.push({ low: Math.min(0, total), high: Math.max(0, total) });
+        continue;
+      }
+      if (typeof amount !== "number" || !Number.isFinite(amount) || role === undefined) continue;
+      const before = role === "absolute" ? 0 : total;
+      total = role === "absolute" ? amount : total + amount;
+      expected.push({ low: Math.min(before, total), high: Math.max(before, total) });
+    }
+    if (added) expected.push({ low: Math.min(0, total), high: Math.max(0, total) });
+    const bodies = read.boxes
+      .filter((box) => box.x0 >= plot.x0 - ROUNDING && box.x1 <= plot.x1 + ROUNDING)
+      .sort((a, b) => a.x0 - b.x0);
+    if (bodies.length !== expected.length) {
+      faults.push(`${bodies.length} steps are drawn for ${expected.length} steps of the rows`);
+      continue;
+    }
+    const unit = Math.abs(map(ROUNDING) - map(0));
+    // A step that changes nothing is drawn a pixel thick.
+    const pixel = Math.abs(map(1) - map(0));
+    const tolerance = (value: number) => unit * 2 + Math.abs(value) * 0.005;
+    const astray = bodies.filter((box, index) => {
+      const own = expected[index];
+      if (own === undefined) return true;
+      const low = Math.min(map(box.y0), map(box.y1));
+      const high = Math.max(map(box.y0), map(box.y1));
+      return own.high - own.low < pixel
+        ? Math.abs((low + high) / 2 - own.low) > pixel + tolerance(own.low)
+        : Math.abs(low - own.low) > tolerance(own.low) ||
+            Math.abs(high - own.high) > tolerance(own.high);
+    });
+    if (astray.length > 0) {
+      faults.push(
+        `${astray.length} of ${bodies.length} steps do not reach from the total before them to the total after them`,
+      );
+    }
+  }
+  return faults;
+}
+
 function candleFaults(read: DrawingRead, marks: readonly DataMark[], result: ResultSet): string[] {
   const map = axisMap(read, "left");
   if (map === undefined) return [];
@@ -1433,12 +1617,8 @@ function slicesByColor(
   options: ChartConfig,
   result: ResultSet,
 ): string[] | undefined {
-  const scale = options.scales?.color;
-  const map: Record<string, unknown> = scale && "map" in scale && scale.map ? scale.map : {};
-  const colorAt = (key: string) => {
-    const color = map[key];
-    return typeof color === "string" ? color.toLowerCase() : undefined;
-  };
+  const { map } = colorScaleOf(options);
+  const colorAt = (key: string) => map.get(key);
   const sectors = read.sectors.filter((sector) => sector.to - sector.from > 0.01);
   const fills = sectors.map((sector) => sector.fill.toLowerCase());
   if (new Set(fills).size !== fills.length) return undefined;

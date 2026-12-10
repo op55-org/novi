@@ -84,6 +84,13 @@ const WALKTHROUGHS = [
     needs: ["dashboard"],
   },
   {
+    name: "dashboard-address",
+    script: "dashboard-address.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+    needs: ["dashboard"],
+  },
+  {
     name: "sql",
     script: "sql.steps",
     sizes: "desktop",
@@ -97,6 +104,7 @@ const WALKTHROUGHS = [
     viewportOnly: true,
     needs: ["sql"],
   },
+  { name: "waterfall", script: "waterfall.steps", sizes: "desktop", viewportOnly: true },
   {
     name: "content",
     script: "content.steps",
@@ -110,6 +118,27 @@ const WALKTHROUGHS = [
     sizes: "desktop",
     viewportOnly: true,
     prepare: { script: "colleague-prepare.mjs" },
+  },
+  {
+    name: "several",
+    script: "several.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+    prepare: { script: "several-prepare.mjs" },
+  },
+  {
+    name: "several-phone",
+    script: "several.steps",
+    sizes: "phone",
+    viewportOnly: true,
+    prepare: { script: "several-prepare.mjs" },
+  },
+  {
+    name: "sharing",
+    script: "sharing.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+    prepare: { script: "sharing-prepare.mjs" },
   },
   {
     name: "policy-nothing",
@@ -156,6 +185,12 @@ const WALKTHROUGHS = [
     script: "synced-source.steps",
     sizes: "desktop,phone",
     serve: { cwd: join(ROOT, "packages/connectors"), script: "test/support/analytics-serve.ts" },
+  },
+  {
+    name: "dynamodb-source",
+    script: "dynamodb-source.steps",
+    sizes: "desktop,phone",
+    serve: { cwd: join(ROOT, "packages/connectors"), script: "test/support/dynamodb-serve.ts" },
   },
   {
     name: "agents",
@@ -300,8 +335,11 @@ async function startServer(dataDir, log) {
       NOVI_SITE_URL: base,
       // The sign-in walkthrough's test provider listens on a loopback address over plain http.
       NOVI_SIGN_IN_LOOPBACK_HTTP: "true",
-      // So does the synced-source walkthrough's stand-in for Azure DevOps.
-      NOVI_SYNC_LOOPBACK_HTTP: "true",
+      // So do the synced-source walkthroughs' stand-ins (Azure DevOps, DynamoDB), on ports from 3241 to 3249.
+      NOVI_SYNC_LOOPBACK_HTTP: Array.from(
+        { length: 9 },
+        (_, index) => `127.0.0.1:${3241 + index}`,
+      ).join(","),
     },
     stdio: ["ignore", "pipe", "pipe"],
   });

@@ -10,6 +10,7 @@ import {
   listDatasources,
   listEngines,
   requestSync,
+  startOver,
   stopSync,
   testSaved,
   testSettings,
@@ -29,6 +30,9 @@ export function registerDatasourceRoutes(router: Router, services: Services): vo
   router.route(datasourceRoutes.engines, async () => ({
     engines: listEngines(services),
     fileRoots: [services.config.filesDir, ...services.config.fileRoots],
+    syncLoopback: services.config.syncLoopbackHttp.map((place) =>
+      place.host.includes(":") ? `[${place.host}]:${place.port}` : `${place.host}:${place.port}`,
+    ),
   }));
   router.route(datasourceRoutes.list, async ({ subject }) => ({
     datasources: await listDatasources(services, accessFor(services, subject)),
@@ -53,6 +57,10 @@ export function registerDatasourceRoutes(router: Router, services: Services): vo
   );
   router.route(datasourceRoutes.stopSync, async ({ actor, params }) => {
     await stopSync(services, actor, params.id);
+    return { ok: true as const };
+  });
+  router.route(datasourceRoutes.startCopyOver, async ({ actor, params }) => {
+    await startOver(services, actor, params.id);
     return { ok: true as const };
   });
 

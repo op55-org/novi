@@ -210,9 +210,14 @@ export function ResultArea({
       query.type === "structured" &&
       metadata &&
       sentence(query, metadata.provider).some((part) => part.kind === "filter") ? (
-        <EmptyFilters query={query} metadata={metadata} onEdit={onEdit} />
+        <EmptyFilters
+          query={query}
+          metadata={metadata}
+          onEdit={onEdit}
+          timeZone={result?.timeZone}
+        />
       ) : undefined,
-    [query, metadata, onEdit],
+    [query, metadata, onEdit, result?.timeZone],
   );
 
   const run = snapshot.run;
@@ -427,12 +432,17 @@ function EmptyFilters({
   query,
   metadata,
   onEdit,
+  timeZone,
 }: {
   query: StructuredQuery;
   metadata: QuestionMetadata;
   onEdit: ResultAreaProps["onEdit"];
+  /** The zone the answer was given in: the report's, where its days start. */
+  timeZone: string | undefined;
 }) {
-  const filters = sentence(query, metadata.provider).filter((part) => part.kind === "filter");
+  const filters = sentence(query, metadata.provider, { timeZone }).filter(
+    (part) => part.kind === "filter",
+  );
   return (
     <>
       {t("These filters leave every row out:")}{" "}
@@ -492,9 +502,13 @@ function ResultFooter({
       {result.durationMs >= WORTH_SAYING_MS ? (
         <span>{t("Took {duration}", { duration: formatDuration(result.durationMs) })}</span>
       ) : null}
-      {/* A source Novi copies: how old its copy is. */}
+      {/* A source Novi copies: how old its copy is, in the zone the result's times are in. */}
       {result.asOf ? (
-        <span>{t("Data as of {when}", { when: formatAsOf(result.asOf) })}</span>
+        <span>
+          {t("Data as of {when}", {
+            when: formatAsOf(result.asOf, { timeZone: result.timeZone }),
+          })}
+        </span>
       ) : null}
       {when ? (
         <span>

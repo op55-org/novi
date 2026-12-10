@@ -5,6 +5,9 @@ packages:
 # Versions every package shares. Herceg is not on npm yet: its tarballs are
 # in vendor/ (see scripts/vendor-herceg.mjs).
 catalog:
+  "@aws-sdk/client-dynamodb": 3.1177.0
+  "@aws-sdk/client-sts": 3.1177.0
+  "@aws-sdk/credential-provider-node": 3.972.99
   "@herceg/react": file:./vendor/herceg-react-0.1.0.tgz
   herceg: file:./vendor/herceg-0.1.0.tgz
   "@types/node": ^22.20.7

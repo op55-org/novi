@@ -193,13 +193,17 @@ const panel: SettingsPanel = {
 | Control `kind` | Stores |
 | --- | --- |
 | `text`, `number`, `toggle`, `choice` | A string, a number, a boolean, or one of the options' values. A `choice` of up to three short options shows side by side. |
-| `column` | A column's name (`max: 1`), or a list of names. `accepts` filters by role, family, semantic type (those it takes, and with `exceptSemanticTypes` those it never takes, such as keys), and `additive` (numbers that add up); it offers only what `resolve` takes. `owns` names the settings written for the column it chooses (an axis title, a number's label, `seriesSettings` where its values are the series), which go with that column ([How settings are stored](#how-settings-are-stored)). |
+| `column` | A column's name (`max: 1`), or a list of names. `accepts` filters by role, family, semantic type (those it takes, and with `exceptSemanticTypes` those it never takes, such as keys), and `additive` (numbers that add up), and by what the result's values allow: `grouped` (times grouped by a unit, not single times), `minValues` (a grouping of at least that many values), `rowsPlaced` (a place of its own for each row, `"alone"` or within a split), and `summedAt` (a number that does not add up only where each place of another picker has one row). It offers only what `resolve` takes and the chart draws for this result (`offeredColumns`). `owns` names the settings written for the column it chooses (an axis title, a number's label, `seriesSettings` where its values are the series), which go with that column ([How settings are stored](#how-settings-are-stored)). |
 | `color` | A hex color, or nothing for the palette's. |
 | `format` | A Herceg field display: number or time format, missing text, thresholds. |
 | `bands` | A list of `{ to, color }`: a gauge's bands. |
 | `per-series`, `per-column` | Settings by series key or column name, each with its own controls. |
 
-Any control can say `visibleWhen` (shown while another setting has one of
+Whether a control shows is one rule, `shownWhen`: its `visibleWhen`, and
+for a column picker a choice to make over the result (it takes more than
+one column, may be left empty, or holds a column stored that is gone); a
+picker that can only ever hold the column it holds is not shown. Any
+control can say `visibleWhen` (shown while another setting has one of
 some values, `{ key, in }`, or has any value, `{ key, set: true }`: a
 goal's label once there is a goal), `advanced` (under "More options"),
 and `help`: a few words,
@@ -465,12 +469,11 @@ over each variation; one still left fails, naming it.
   what each mark hands Herceg and Herceg's documented rules);
 - leaves out nothing Herceg reports leaving out unless its issues count
   it (`test/omissions.ts`, from `renderToSVG(options, { report: true })`).
-  Marks Herceg reports as `unreported` (histograms, box plots, treemaps,
-  sunbursts, gauges) are listed in `test/omissions.test.ts` with what
-  holds them instead;
+  Marks Herceg reports as `unreported` (gauges) are listed in
+  `test/omissions.test.ts` with what holds them instead;
 - hands Herceg the result's values exactly (`test/prepared.ts`), read
-  from what Herceg was given: `test/setup.ts` records each mark's table
-  and channels as Herceg's mark functions receive them (`test/handed.ts`).
+  from what Herceg was given: each mark's own table and channels, which a
+  built mark gives (`mark.table`, `mark.spec`; `test/handed.ts`).
   Every row of every data mark's table is a row of the result, each field
   holding its value digit for digit; a row filled in holds no amount; a
   pie's "Other" holds the sum of what it gathers; a bin the query made
@@ -486,20 +489,25 @@ over each variation; one still left fails, naming it.
   its mark (a bar's length, a point's place in any of Herceg's symbols,
   an area's thickness, a slice's share, a heatmap cell's place, size, and
   color on its scale, a cell's text); nothing stands for no value; along
-  a number or time axis, bars of one place never cover each other and
-  only places closer than a bar's least width (2 pixels) share pixels;
+  a number or time axis, no bar covers another, crowded places are read
+  in the pixel columns Herceg draws them in (each series' lane from zero
+  to the nearest end of its rows there, then on to the farthest), and only
+  stacks of places closer than a stack's least width (2 pixels) share
+  pixels;
   no bar passes the plot's edge; a line follows its axis' order; every
   mark is declared; each issue is in the chart's description;
 - draws each row where it belongs (`test/placed.ts`): a bar in the band
   the axis names for its place, from its bottom to its top in a stack
   (pairs that stack, each measure apart); each series' marks in that
   series' color; each legend entry naming the series drawn in its
-  swatch's color; no two pairs Herceg would name alike;
+  swatch's color; every pair in its mark's color scale by its parts;
 - writes what its rows are (`test/texts.ts`): value labels, the names
   along a category axis and their order (the result's, rising, or
   falling, as set), legend entries, a pie's and a funnel's labels, a
-  tile's number, and every tooltip Herceg writes for bars, lines, and
-  points, each held to the result through the column's display;
+  tile's number, and every tooltip Herceg writes for bars, lines,
+  points, areas, heatmap cells, sectors, and funnel stages (up to the
+  5,000 Herceg writes in one SVG), each held to the result through the
+  column's display;
 - stands for its rows when clicked (`test/clicks.ts`): every item each
   data mark draws is clicked as Herceg's guide says a clicked item is
   made (its groups, its row, its rows), and read as the page reads it;
@@ -1260,12 +1268,14 @@ Nothing outside its files names it.
 
 | File | Holds |
 | --- | --- |
-| `packages/connectors/src/synced/kinds/<id>/` | The kind (`kind.ts`: id, display name, form, limits, `scope`, `connect`) and what reads the service, in as many files as it needs. Azure DevOps Boards has `odata.ts` (signing in, paging, refusals), `model.ts` (its tables), and `pulls.ts` (how each is read). |
+| `packages/connectors/src/synced/kinds/<id>/` | The kind (`kind.ts`: id, display name, form, limits, `scope`, `connect`) and what reads the service, in as many files as it needs. Azure DevOps Boards has `odata.ts` (signing in, paging, refusals), `model.ts` (its tables), and `pulls.ts` (how each is read); Amazon DynamoDB has `aws.ts` (the SDK over `context.fetch`, credentials, refusals), `scan.ts` (a parallel scan under a read ceiling), and `items.ts` (items to rows and typed columns). |
 | `packages/connectors/src/synced/kinds/<id>/index.ts` | Its export. |
 | `packages/connectors/src/index.ts` | One export. |
 | `apps/server/src/engines.ts` | One entry in `builtinSyncedKinds()`. |
 | `packages/connectors/test/<id>.test.ts` | The kind against a stand-in for its service: a local HTTP server on port 0 serving the documented shapes. |
 | `packages/connectors/test/<id>.live.test.ts` | The same against the real service, skipped without its `NOVI_TEST_<ID>_*` variables. |
+| `packages/connectors/test/support/<id>-serve.ts` | The stand-in served on its own, for a walkthrough: it prints the `export` lines the server needs (`NOVI_SYNC_LOOPBACK_HTTP`), then `ready`. |
+| `apps/web/scripts/walkthroughs/<id>-source.steps` | A walkthrough that adds the source against that stand-in, syncs, and asks a question; one line in `scripts/walkthroughs.mjs`. |
 | `apps/web/test/admin/engines.json` | Written by `pnpm fixtures`. |
 | `docs/running.md` | A section for administrators (see [What to document](#what-to-document-1)). |
 
@@ -1280,18 +1290,31 @@ kind keeps. In short:
   administrator may choose (what the service's allowance bears).
 - `scope(config)`: what the copy's data depends on (the account and what
   it reads, never credentials). When it changes, the copy starts over.
+- `unscoped`: the controls (not secrets) that change nothing of what is
+  read, or whose change the kind handles in its marks (Azure DevOps'
+  sign-in, and its days of board history, kept in the board's mark).
 - `connect(config, context)`: a connection. Every request goes through
   `context.fetch`, which keeps the operator's host rules, `https`, no
   redirects, bounded bodies, and the service's requests to wait. A kind
-  that reaches its service another way (an SDK) reports a wait by
-  throwing `throttled(seconds, message)`.
+  built on a service's SDK gives the SDK a request handler that sends
+  through `context.fetch` (the AWS SDK for JavaScript v3 takes one as
+  `requestHandler`); nothing else of a kind opens a connection. A
+  service that says "wait" in an answer's body rather than its status
+  (DynamoDB's `400 ThrottlingException`) says how to read it with the
+  request's `waitFor`, and the fetch waits as for a `429`. A wait
+  learned another way is reported by throwing `throttled(seconds,
+  message)`. `context.serverCredentials` says whether the operator lets
+  a source sign in as the server (`NOVI_SYNC_SERVER_CREDENTIALS`).
 - `connection.test(signal)`: signs in and says what it reached; failures
   are `NoviError`s of code `datasource-unavailable` saying what to check.
 - `connection.tables(signal)`: the tables as the service has them now.
   Names are lower case words joined by `_`; keys are declared; relations
   name the table and key they refer to (`owner: true` when the row goes
   with the one it refers to); a column may be a `lookup` the store fills
-  from a related table. `openColumns` for items of several shapes.
+  from a related table. `openColumns` for items of several shapes: a
+  full read keeps the columns it found holding a value. `splitBy` keeps
+  a table of several kinds of row as one table of the copy per value of
+  a column, made by the store when a full read ends.
 - `connection.pull(table, request)`: what its rows replace, and batches.
   Each batch carries `resume`, written with its rows: given it back, the
   pull goes on from there with the same `replaces`. The pull ends with a
@@ -1307,6 +1330,26 @@ kind keeps. In short:
 
 Given no mark (a first pull, or one whose columns changed), a pull reads
 in full.
+
+### What the machinery holds every kind to
+
+Each of these is done by the machinery around a kind, not by the kind,
+and a test holds it (`packages/connectors/test/synced-contract.test.ts`,
+`synced-bounds.test.ts`, and the server's `synced-*.test.ts`):
+
+| Rule | Where | What a kind must do |
+| --- | --- | --- |
+| The network only through `context.fetch` | Every kind's tests run with TCP connections refused outside it (`test/support/no-network.ts`: `closeNetwork()` in the file, `throughFetch(context)` around the fetch the kind is given) | Nothing else; an SDK gets a request handler over `context.fetch` |
+| Credentials from the form only | The kind's own code; its tests give every credential in the form, and one has the server's own credentials in the environment and an empty form refused | Never fall back to the server's environment, its instance role, or an SDK's default credential chain because a field was left empty; using the server's role is a choice the form names, refused unless `context.serverCredentials` |
+| The scope follows the form | `checkScope`, run by `syncedDriver` and the registry: a kind whose scope does not change with a control that is not a secret (tried where the form shows it), and is not named in `unscoped`, or that changes with a secret, is refused when registered | Put every setting that changes what is read in `scope` |
+| Batches, tables, and places bounded | The store (`MAX_BATCH_VALUES` given, `MAX_BATCH_CELLS`, `MAX_BATCH_BYTES`, `MAX_COLUMNS`, `MAX_PARTS`, `checkPlace`), naming the table | Ask the service for pages of a size of its own, and treat an answer with more as the service's failure |
+| Columns never narrow | The store widens a column a batch gives with another type to one that holds both (`widerType`), and keeps it wider when a pull that went on from a `resume` gives it narrower | Give each value in the form of the type the batch gives, or as text |
+| A pull that goes in circles stops | The store refuses a `resume` given twice in one pull | Make each batch's `resume` say where the next one starts |
+| Names people's SQL can use | The store maps every table and column name (`names.ts`) and keeps the service's as the label | Give the service's names as they are |
+| Waits at most a day | `throttled` and the shared fetch clamp them; a wait that is not a number is a minute | Nothing |
+| No secret in what is kept or shown | Every error of a connection test and a sync has the form's secrets taken out, and is at most 1,000 characters (`errorWithoutSecrets`) | Write errors a person can act on; never put a token in one on purpose |
+| A round ends | After a day, or a pass that wrote nothing; and when the copy outgrows its largest size or the disk is nearly full | Nothing |
+| Publishing is the sync's that holds the claim | The server (`apps/server/src/datasources/synced.ts`) | Nothing |
 
 ### The example
 
@@ -1360,23 +1403,50 @@ table, and resumes from the page `request.resume` names.
 
 ### How DynamoDB fits
 
-A DynamoDB kind would declare each table it reads with its key (the
-partition key, and the sort key if there is one) and `openColumns: true`,
-since items of one table have different attributes. A pull is a full read
-(`{ kind: "table" }`): a parallel `Scan` paged by `LastEvaluatedKey`,
-which is the `resume`; a batch names columns it finds that the table
-does not have yet (`columns`), and widens one whose values outgrow its
-type. A table larger than a scan can read in a pass is read over several
-passes, from the `resume` of the last page written. For tables with
-point-in-time recovery, an export to S3 could replace the scan, with the
-export's id as the `resume`. Throttling (`ProvisionedThroughputExceeded`)
-is reported with `throttled`.
+Amazon DynamoDB is the second kind, and shows what a service without a
+change feed needs:
+
+- **Tables.** Each table is declared with its partition and sort keys
+  and `openColumns`, with no other columns: they are found from the
+  items, a batch at a time (`columns`), and a full read keeps those it
+  found holding a value. A batch gives each attribute in the type its
+  values share; values of another kind in a later batch widen it.
+- **A full read each time.** A pull is `{ kind: "table" }`: a parallel
+  `Scan` of up to 8 segments, one request in flight for each, under a
+  ceiling of read units a second that the pages' consumed capacity is
+  paid against. The `resume` is each segment's `LastEvaluatedKey`, so a
+  table larger than a pass reads goes on in the next.
+- **Several kinds of item in one table.** `splitBy` names the attribute
+  that tells them apart; the store makes the parts when the read ends,
+  so the kind reads the table once.
+- **The SDK.** The AWS SDK's clients get a request handler over
+  `context.fetch`, and every setting they would read from the
+  environment is given: the endpoint, one attempt (the fetch waits),
+  and a credential provider that refuses. Credentials are the form's
+  access key, or the server's own through the SDK's chain when the form
+  chooses it and the operator allows it; a role named in the form is
+  assumed through STS, by the same fetch.
+- **Throttling.** DynamoDB says "wait" in a `400` answer's body, so the
+  scan's requests carry a `waitFor` that reads it.
+
+An export to S3 would replace the scan for a table too large to read
+whole at each sync: it needs point-in-time recovery on the table,
+`dynamodb:ExportTableToPointInTime` and the S3 bucket's read and write
+for the account, a pull that starts an export and resumes on its id
+across passes, and a reader of the export's gzipped DynamoDB JSON from
+S3, through the same fetch.
 
 ### Tests
 
 - The kind against a stand-in that answers as the documentation shows,
   refuses what the service refuses, pages, and can ask Novi to wait or
-  fail; tests wait for events, not for clocks.
+  fail; tests wait for events, not for clocks. The test file closes the
+  network (`afterAll(closeNetwork())`) and gives the kind its fetch
+  through `throughFetch`.
+- A hostile service: a page larger than asked for, a link back to the
+  page it is on, names of every odd kind, a description of its data that
+  never ends; each fails in words, in work and memory bounded by what was
+  asked for.
 - A first sync, a sync of changes, a sync after a stop, one asked to
   wait, and the copy asked questions (`test/support/copy-harness.ts`).
 - Its refusals: a wrong token, a missing project, a link that leads away

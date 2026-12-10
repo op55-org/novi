@@ -3,7 +3,7 @@ import { isNoviError, type OneTimeLink, type UserDetail, userRoutes } from "@nov
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Search, UserPlus, X } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
-import { call } from "../../../api/index.ts";
+import { apiQuery, call } from "../../../api/index.ts";
 import { isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
 import { formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
@@ -252,6 +252,38 @@ function PeopleTable({ people }: { people: UserDetail[] }) {
 }
 
 /**
+ * What anyone invited may do in the shared collection before any group
+ * gives them more, as the server says it, with the way to change it.
+ * Nothing when Everyone has no access there.
+ */
+function InvitationLine() {
+  // Asked afresh each time the form shows and forgotten when it goes: an
+  // answer from an earlier opening may be out of date, so none is shown.
+  const query = useQuery({ ...apiQuery(userRoutes.invitationAccess), staleTime: 0, gcTime: 0 });
+  const access = query.data;
+  if (!access) return null;
+  const name = access.collection.name;
+  const said =
+    access.level === "edit"
+      ? t("They will be able to open and change what is in {name}.", { name })
+      : access.level === "view"
+        ? t("They will be able to open what is in {name}.", { name })
+        : null;
+  if (said === null) return null;
+  return (
+    <p className="people-invite-access">
+      {said}{" "}
+      <Link
+        to="/admin/permissions/collections"
+        aria-label={t("Change what everyone may do in {name}", { name })}
+      >
+        {t("Change")}
+      </Link>
+    </p>
+  );
+}
+
+/**
  * Inviting someone: their name, email, and groups, then the link to pass
  * on, shown once. Nobody is emailed: the administrator sends the link. The
  * link is held only while it is shown: closing the dialog forgets it, and
@@ -366,6 +398,7 @@ function InviteDialog({
           {groups.data ? (
             <GroupsField groups={groups.data.groups} chosen={chosen} onChange={setChosen} />
           ) : null}
+          <InvitationLine />
           <DialogError error={error !== null && !fieldError ? error : null} />
           <DialogFooter>
             <Button onClick={() => onOpenChange(false)} disabled={inviting}>

@@ -20,9 +20,10 @@ import { opening, run, waitFor } from "./support/cluster-runs.ts";
 /**
  * A synced source on servers that share the application database and the
  * folder of copies: one server syncs, every server reads the copy it
- * published. Its statements share the source's limit as any source's do,
- * and a result read from one copy is never kept or served as the next
- * copy's, on the server that synced or another.
+ * published. Each server reads the copy on its own disk, so the source's
+ * statement limit holds on each server rather than being divided among
+ * them; and a result read from one copy is never kept or served as the
+ * next copy's, on the server that synced or another.
  */
 
 const ENTRIES: SyncedTable = {
@@ -180,25 +181,28 @@ async function withLedger(options: {
 
 for (const database of CLUSTER_DATABASES) {
   describe(`a synced source on two servers sharing its copies, on ${database}`, () => {
-    it("keeps its statement limit across the servers, as any source does", {
+    it("holds its statement limit on each server, which reads the copy on its own disk", {
       timeout: 120_000,
     }, async () => {
       const LIMIT = 2;
-      const { on, ask } = await withLedger({ database, statementLimit: LIMIT });
+      const { on, id, ask } = await withLedger({ database, statementLimit: LIMIT });
       const gate = opening();
       statements.hold = gate.promise;
       const asked = Array.from({ length: 8 }, (_, index) =>
         ask(index % 2, `SELECT count(*) + ${index} AS n FROM entries`),
       );
-      await waitFor(() => statements.running === LIMIT, 60_000);
-      const runningThen = statements.running;
+      // Each server runs its limit at once: nothing they share is divided.
+      await waitFor(() => statements.running === 2 * LIMIT, 60_000);
+      const eachThen = on.servers.map((server) =>
+        server.novi.services.pipeline.gate.running(`source:${id}`),
+      );
       gate.open();
       const answers = await Promise.all(asked);
-      expect(runningThen).toBe(LIMIT);
+      expect(eachThen).toEqual([LIMIT, LIMIT]);
       expect(answers.map((answer) => answer.rows)).toEqual(
         Array.from({ length: 8 }, (_, index) => [{ n: 2 + index }]),
       );
-      expect(statements.peak).toBeLessThanOrEqual(LIMIT);
+      expect(statements.peak).toBeLessThanOrEqual(2 * LIMIT);
       expect(on.servers.every((server) => !server.dead)).toBe(true);
     });
 

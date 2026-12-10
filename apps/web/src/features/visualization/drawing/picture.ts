@@ -1,14 +1,13 @@
 import { NoviError, type ResultSet } from "@novi/core";
 import {
   drawPicture,
-  type MeasureText,
   PICTURE_SCALE,
   type Picture,
   type ResultStats,
-  STATIC_FONT,
   type StoredSettings,
   type VisualizationImplementation,
 } from "@novi/viz";
+import { measurer } from "herceg";
 import { locale, t } from "../../../i18n/index.ts";
 import type { PictureFormat } from "../contracts.ts";
 
@@ -40,7 +39,8 @@ export async function savePicture(
       theme: shownTheme(),
       locale: locale(),
       translate: t,
-      measure: measurer(),
+      // The page's fonts, as its charts measure them.
+      measure: measurer(document),
     },
     drawing.stats,
   );
@@ -54,21 +54,6 @@ function shownTheme(): "light" | "dark" {
   const chosen = document.documentElement.dataset.theme;
   if (chosen === "light" || chosen === "dark") return chosen;
   return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-}
-
-/**
- * Text measured on a canvas in the picture's font, a little wide: the
- * page has the font a canvas measures with, and a picture opened
- * elsewhere may draw in one it falls back to. An estimate where the
- * browser gives no canvas.
- */
-function measurer(): MeasureText | undefined {
-  const context = document.createElement("canvas").getContext("2d");
-  if (!context) return undefined;
-  return (text, size, weight) => {
-    context.font = `${weight} ${size}px ${STATIC_FONT}`;
-    return context.measureText(text).width * 1.04;
-  };
 }
 
 /**

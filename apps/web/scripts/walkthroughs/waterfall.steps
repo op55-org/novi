@@ -1,0 +1,33 @@
+# A waterfall on a new installation, as an administrator: a profit bridge
+# written in SQL, one row a step, run and drawn as a waterfall from the
+# chart types, its total at the end added; then a result with a total row
+# of its own, whose last row the settings take as the total.
+#
+#   node scripts/screenshot.mjs --base <url> --viewport-only --strict \
+#     --sizes desktop --script scripts/walkthroughs/waterfall.steps
+
+/question/new?mode=sql
+  expect=css=.cm-content
+  click=css=.cm-content
+  fill=css=.cm-content::SELECT 'Revenue' AS step, 48210 AS amount UNION ALL SELECT 'Cost of goods', -21640 UNION ALL SELECT 'Shipping', -4380 UNION ALL SELECT 'Refunds', -2150 UNION ALL SELECT 'Marketing', -6900 UNION ALL SELECT 'Other income', 1260
+  press=Escape
+  click=role=button[name="Run" s]
+  expect=role=grid
+  expect-none=role=alert
+  click=role=radio[name="Chart"]
+  click=role=button[name=/^Chart type:/]
+  click=role=complementary[name="Visualizations"] >> role=button[name="Waterfall" s]
+  click=role=button[name="Close Visualization"]
+  expect=css=.viz-chart
+  wait=800
+  shot=01-added-total
+  # A result with its own total: its last row taken as the total.
+  fill=css=.cm-content::SELECT 'Revenue' AS step, 48210 AS amount UNION ALL SELECT 'Cost of goods', -21640 UNION ALL SELECT 'Shipping', -4380 UNION ALL SELECT 'Refunds', -2150 UNION ALL SELECT 'Marketing', -6900 UNION ALL SELECT 'Other income', 1260 UNION ALL SELECT 'Net profit', 14400
+  press=Escape
+  click=role=button[name="Run" s]
+  expect=css=.viz-chart
+  click=role=button[name="Settings" s]
+  click=role=radio[name="The last step"]
+  expect=css=.viz-chart
+  wait=800
+  shot=02-last-step

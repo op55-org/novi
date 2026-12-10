@@ -39,19 +39,29 @@ export function formatDateTime(iso: string): string {
 
 /**
  * When data was taken, as briefly as it is clear: the time alone on the
- * same day ("14:05"), the date and time otherwise ("9 Dec, 14:05").
+ * same day ("14:05"), the date and time otherwise ("9 Dec, 14:05"). In
+ * `timeZone` when given (a result's, the report's), so it reads as the
+ * times beside it do; in the browser's otherwise.
  */
-export function formatAsOf(iso: string, now: Date = new Date()): string {
+export function formatAsOf(
+  iso: string,
+  options: { timeZone?: string | undefined; now?: Date | undefined } = {},
+): string {
   const then = new Date(iso);
-  const sameDay = then.toDateString() === now.toDateString();
+  const now = options.now ?? new Date();
+  const zone = options.timeZone === undefined ? {} : { timeZone: options.timeZone };
+  const day = new Intl.DateTimeFormat("en-CA", { ...zone, dateStyle: "short" });
+  const year = new Intl.DateTimeFormat("en-CA", { ...zone, year: "numeric" });
+  const sameDay = day.format(then) === day.format(now);
   return new Intl.DateTimeFormat(
     locale(),
     sameDay
-      ? { timeStyle: "short" }
+      ? { ...zone, timeStyle: "short" }
       : {
+          ...zone,
           day: "numeric",
           month: "short",
-          ...(then.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+          ...(year.format(then) === year.format(now) ? {} : { year: "numeric" }),
           hour: "numeric",
           minute: "2-digit",
         },

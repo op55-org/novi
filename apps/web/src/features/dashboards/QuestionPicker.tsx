@@ -1,30 +1,48 @@
 import { type Item, searchRoutes } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
-import { ChartColumnBig, Search } from "lucide-react";
+import { ChartColumnBig, Check, Search } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
 import { apiQuery, useListParts } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
-import { Dialog, ErrorState, LoadMore, SkeletonText, useListNavigation } from "../../ui/index.ts";
+import {
+  Button,
+  Dialog,
+  DialogFooter,
+  ErrorState,
+  LoadMore,
+  SkeletonText,
+  useListNavigation,
+} from "../../ui/index.ts";
 import { VisualizationIcon } from "../visualization/icons.tsx";
 import { useVisualizationRegistry } from "../visualization/index.ts";
 
 /**
- * Choosing a saved question for a card: the ones opened recently first,
+ * What choosing does: `one` takes the question clicked or entered at once
+ * (replacing a card's question); `several` checks and unchecks questions,
+ * then adds the ones checked, in the order they were checked.
+ */
+export type QuestionChoice =
+  | { one: (item: Item) => void }
+  | { several: (items: readonly Item[]) => void };
+
+/**
+ * Choosing saved questions for cards: the ones opened recently first,
  * then the rest the person may see, the most recently changed first, each
  * with the icon of how it is drawn. Typing searches by name, arrow keys
- * move through the list, Enter chooses.
+ * move through the list, Enter chooses one, or checks one when several
+ * are taken. What is checked stays checked across searches.
  */
 export function QuestionPicker({
   open,
   onOpenChange,
   title,
-  onChoose,
+  choice,
   exclude,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
-  onChoose: (item: Item) => void;
+  choice: QuestionChoice;
   /** A question not to offer: the one a card shows already. */
   exclude?: string | undefined;
 }) {
@@ -35,12 +53,24 @@ export function QuestionPicker({
     const timer = window.setTimeout(() => setSearch(text.trim()), 200);
     return () => window.clearTimeout(timer);
   }, [text]);
+  // Checked, in the order checked.
+  const [checked, setChecked] = useState<readonly Item[]>([]);
   useEffect(() => {
     if (!open) {
       setText("");
       setSearch("");
+      setChecked([]);
     }
   }, [open]);
+  const several = "several" in choice;
+  const isChecked = (item: Item) => checked.some((each) => each.id === item.id);
+  const toggle = (item: Item) =>
+    setChecked((current) =>
+      current.some((each) => each.id === item.id)
+        ? current.filter((each) => each.id !== item.id)
+        : [...current, item],
+    );
+  const choose = (item: Item) => ("one" in choice ? choice.one(item) : toggle(item));
 
   const recents = useQuery({ ...apiQuery(searchRoutes.recents), enabled: open && search === "" });
   const found = useListParts(
@@ -61,7 +91,11 @@ export function QuestionPicker({
     return [...first, ...listed.filter((item) => !seen.has(item.id))];
   }, [found.items, recents.data, search, exclude]);
   // The list scrolls only when the keyboard moves the choice: a part arriving leaves it be.
-  const nav = useListNavigation({ items, onChoose, optionId: (index) => `${listId}-${index}` });
+  const nav = useListNavigation({
+    items,
+    onChoose: choose,
+    optionId: (index) => `${listId}-${index}`,
+  });
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title={title} size="medium">
@@ -94,6 +128,7 @@ export function QuestionPicker({
             role="listbox"
             id={listId}
             aria-label={search === "" ? t("Questions") : t("Questions found")}
+            aria-multiselectable={several ? true : undefined}
           >
             {items.map((item, index) => (
               <PickerRow
@@ -101,7 +136,11 @@ export function QuestionPicker({
                 id={`${listId}-${index}`}
                 item={item}
                 active={index === nav.active}
-                onChoose={() => onChoose(item)}
+                checked={several ? isChecked(item) : undefined}
+                onChoose={() => {
+                  nav.setActive(index);
+                  choose(item);
+                }}
               />
             ))}
             <LoadMore
@@ -127,19 +166,38 @@ export function QuestionPicker({
           </div>
         )}
       </div>
+      {"several" in choice ? (
+        <DialogFooter>
+          <Button onClick={() => onOpenChange(false)}>{t("Cancel")}</Button>
+          <Button
+            variant="primary"
+            disabled={checked.length === 0}
+            onClick={() => choice.several(checked)}
+          >
+            {checked.length === 0 ? t("Add") : t("Add {count}", { count: checked.length })}
+          </Button>
+        </DialogFooter>
+      ) : null}
     </Dialog>
   );
 }
 
+/**
+ * One question offered. `checked` is given when several are taken: the
+ * option is selected when checked, and shows a checkbox; otherwise it is
+ * selected while active.
+ */
 function PickerRow({
   id,
   item,
   active,
+  checked,
   onChoose,
 }: {
   id: string;
   item: Item;
   active: boolean;
+  checked: boolean | undefined;
   onChoose: () => void;
 }) {
   const registry = useVisualizationRegistry();
@@ -150,12 +208,18 @@ function PickerRow({
     <div
       id={id}
       role="option"
-      aria-selected={active}
+      aria-selected={checked ?? active}
       className="ui-item dash-picker__row"
       data-active={active ? "true" : undefined}
+      data-checked={checked ? "" : undefined}
       onMouseDown={(event) => event.preventDefault()}
       onClick={onChoose}
     >
+      {checked === undefined ? null : (
+        <span className="ui-checkbox__box dash-picker__check" aria-hidden>
+          <Check className="ui-checkbox__check" />
+        </span>
+      )}
       <span className="dash-picker__icon" aria-hidden>
         {definition ? <VisualizationIcon icon={definition.icon} /> : <ChartColumnBig />}
       </span>

@@ -311,6 +311,11 @@
 
 /* -- Header ------------------------------------------------------------------ */
 
+/* What is scrolled into view, or focused, comes to rest below the top bar, not under it. */
+:root:has(.app-header) {
+  scroll-padding-top: var(--header-height);
+}
+
 .app-main {
   display: flex;
   flex-direction: column;
@@ -324,7 +329,7 @@
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  height: 56px;
+  height: var(--header-height);
   padding: 0 var(--space-5);
   background: var(--stone-0);
   border-bottom: 1px solid var(--line);
@@ -578,4 +583,22 @@
   margin: 0 0 var(--space-3);
   padding-left: var(--space-5);
   color: var(--ink);
+}
+
+/* The person's value and theirs, under the label they differ in. */
+.app-conflict__values {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0 var(--space-2);
+  margin: var(--space-1) 0 var(--space-2);
+  color: var(--ink-2);
+}
+
+.app-conflict__values dt {
+  color: var(--ink-3);
+}
+
+.app-conflict__values dd {
+  margin: 0;
+  overflow-wrap: anywhere;
 }

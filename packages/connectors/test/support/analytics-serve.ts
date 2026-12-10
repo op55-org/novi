@@ -11,7 +11,8 @@
  * free port answering each request a second and a half late, for a sync
  * slow enough to stop. Once it listens it prints the variables
  * the walkthrough reads, as `export NAME=value` lines, and then `ready`.
- * Novi must be allowed a service on this machine (`NOVI_SYNC_LOOPBACK_HTTP=true`).
+ * Novi must open the port to synced sources' services
+ * (`NOVI_SYNC_LOOPBACK_HTTP=127.0.0.1:3241,127.0.0.1:3242`, and so on).
  */
 
 import { AnalyticsStandIn, Organization } from "./analytics-standin.ts";

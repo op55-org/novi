@@ -1,5 +1,6 @@
 import { isIP } from "node:net";
 import { join, resolve } from "node:path";
+import { type LoopbackPlace, parseLoopbackPlaces } from "@novi/connectors";
 import { z } from "zod";
 import { DEFAULT_RUN_LIMITS } from "./pipeline/limits.ts";
 
@@ -57,12 +58,20 @@ export interface Config {
    */
   syncDir: string;
   /**
-   * Whether a synced source's service may be at a loopback address, and
+   * The loopback addresses and ports a synced source's service may be at,
    * reached there over plain `http` too (`NOVI_SYNC_LOOPBACK_HTTP`), for
-   * trying one against a stand-in on this machine. Every other service is
-   * reached over `https`, at an address the host rules allow.
+   * trying one against a stand-in on this machine. Empty when not set.
+   * Every other service is reached over `https`, at an address the host
+   * rules allow.
    */
-  syncLoopbackHttp: boolean;
+  syncLoopbackHttp: LoopbackPlace[];
+  /**
+   * Whether a synced source may sign in as the server itself
+   * (`NOVI_SYNC_SERVER_CREDENTIALS`): with the cloud role the server runs
+   * under, or the credentials its environment holds. Anyone who may add a
+   * data source can then read whatever those can. Off unless set.
+   */
+  syncServerCredentials: boolean;
   /**
    * The only hosts and networks data sources may connect to. Empty means any
    * host, except the addresses drivers never connect to (cloud metadata
@@ -259,13 +268,21 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
     "false",
     "it must be true or false.",
   );
-  const syncLoopbackHttp = read(
-    "NOVI_SYNC_LOOPBACK_HTTP",
+  let syncLoopbackHttp: LoopbackPlace[] = [];
+  try {
+    syncLoopbackHttp = parseLoopbackPlaces(env.NOVI_SYNC_LOOPBACK_HTTP ?? "");
+  } catch (error) {
+    problems.push(
+      `NOVI_SYNC_LOOPBACK_HTTP: ${(error as Error).message} It names each place on this machine it opens, separated by commas.`,
+    );
+  }
+  const syncDir = resolve(cwd, env.NOVI_SYNC_DIR?.trim() || join(dataDir, "synced"));
+  const syncServerCredentials = read(
+    "NOVI_SYNC_SERVER_CREDENTIALS",
     z.enum(["true", "false"]),
     "false",
     "it must be true or false.",
   );
-  const syncDir = resolve(cwd, env.NOVI_SYNC_DIR?.trim() || join(dataDir, "synced"));
 
   const idleDays = read(
     "NOVI_SESSION_IDLE_DAYS",
@@ -369,7 +386,8 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
     filesDir: join(dataDir, "files"),
     fileRoots,
     syncDir,
-    syncLoopbackHttp: syncLoopbackHttp === "true",
+    syncLoopbackHttp,
+    syncServerCredentials: syncServerCredentials === "true",
     allowedHosts,
     trustedProxies,
     signInLoopbackHttp: signInLoopbackHttp === "true",

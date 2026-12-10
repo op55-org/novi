@@ -30,6 +30,7 @@ function copied(api: FakeNovi, overrides: Parameters<typeof savedSource>[1] = {}
         rows: 18_250,
         requests: 42,
         outcome: "published",
+        note: null,
       },
       stopping: false,
       waitUntil: null,
@@ -101,5 +102,99 @@ describe("a data source Novi copies", () => {
       expect(options.map((option) => option.textContent)).not.toContain("Every 15 minutes"),
     );
     expect(options.map((option) => option.textContent)).toContain("Every hour");
+  });
+
+  it("starts the copy over once, after asking, and follows the sync that makes it again", async () => {
+    const user = userEvent.setup();
+    const api = new FakeNovi();
+    const source = copied(api);
+    openApp(`/admin/datasources/${source.id}`, api);
+    await screen.findByRole("heading", { name: "Boards", level: 1 });
+    await user.click(screen.getByRole("button", { name: "More" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Start the copy over" }));
+    const dialog = await screen.findByRole("dialog", { name: "Start the copy of “Boards” over?" });
+    // Cancelled: nothing is sent.
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(api.callsTo("POST", /\/copy\/start-over$/)).toHaveLength(0);
+
+    await user.click(screen.getByRole("button", { name: "More" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Start the copy over" }));
+    const asked = await screen.findByRole("dialog", { name: "Start the copy of “Boards” over?" });
+    const confirm = within(asked).getByRole("button", { name: "Start the copy over" });
+    await user.dblClick(confirm);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api.callsTo("POST", /\/copy\/start-over$/)).toHaveLength(1);
+    expect(await screen.findByText("Making the copy of “Boards” again")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /Stop sync|Syncing/ })).toBeTruthy();
+  }, 15_000);
+
+  it("is not offered a copy to start over when it is a database", async () => {
+    const user = userEvent.setup();
+    const api = new FakeNovi();
+    const database = ENGINES.find((each) => each.synced === undefined);
+    if (!database) throw new Error("The fixture has no database engine.");
+    const source = savedSource(database, { name: "Ledger" });
+    api.seed(source);
+    openApp(`/admin/datasources/${source.id}`, api);
+    await screen.findByRole("heading", { name: "Ledger", level: 1 });
+    await user.click(screen.getByRole("button", { name: "More" }));
+    await screen.findByRole("menuitem", { name: "Remove data source" });
+    expect(screen.queryByRole("menuitem", { name: "Start the copy over" })).toBeNull();
+  });
+
+  it("keeps its largest copy as typed, and refuses one it cannot take before sending it", async () => {
+    const user = userEvent.setup();
+    const api = new FakeNovi();
+    const source = copied(api, {
+      copyLimitGb: 20,
+      settings: { organization: "fabrikam", signIn: "pat", projects: "all" },
+      secrets: { token: { set: true }, clientSecret: { set: false } },
+    });
+    openApp(`/admin/datasources/${source.id}`, api);
+    await user.click(await screen.findByRole("button", { name: "Advanced options" }));
+    const limit = screen.getByRole("textbox", { name: "Largest copy (GB)" });
+    expect((limit as HTMLInputElement).value).toBe("20");
+    await user.clear(limit);
+    await user.type(limit, "0");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(
+      await screen.findByText("Enter a whole number of gigabytes from 1 to 100,000."),
+    ).toBeTruthy();
+    expect(api.callsTo("PATCH", /^\/api\/v1\/datasources\//)).toHaveLength(0);
+
+    await user.clear(limit);
+    await user.type(limit, "50");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(api.sources.get(source.id)?.copyLimitGb).toBe(50));
+    expect(api.callsTo("PATCH", /^\/api\/v1\/datasources\//).at(-1)?.body).toEqual({
+      copyLimitGb: 50,
+      revision: source.revision,
+    });
+  });
+
+  it("says when the installation opens places on its own machine to synced sources", async () => {
+    const api = new FakeNovi();
+    api.syncLoopback = ["127.0.0.1:3241"];
+    const source = copied(api);
+    openApp(`/admin/datasources/${source.id}`, api);
+    expect(
+      await screen.findByText(
+        "This installation lets synced sources reach 127.0.0.1:3241 on its own machine over plain http, for trying Novi against a stand-in.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("says why its last sync made the copy again", async () => {
+    const api = new FakeNovi();
+    const source = copied(api);
+    const note = "The copy was written by an older release of Novi, so this sync made it again.";
+    api.seed({
+      ...source,
+      copy: source.copy?.lastRun
+        ? { ...source.copy, lastRun: { ...source.copy.lastRun, note } }
+        : source.copy,
+    });
+    openApp(`/admin/datasources/${source.id}`, api);
+    expect(await screen.findByText(note)).toBeTruthy();
   });
 });

@@ -13,6 +13,7 @@ import {
   nameSortKey,
   normalizeEmail,
   ROOT_COLLECTION_ID,
+  resolveContentLevel,
   resolveSourceAccess,
   type TableMetadata,
 } from "@novi/core";
@@ -573,6 +574,18 @@ export class FakePeopleNovi {
       return ok({ names: [...names].sort() });
     }
     if (route === "POST /api/v1/users") return this.createPerson(body);
+    if (route === "GET /api/v1/invitations/access") {
+      if (!this.isAdmin(ME_ID))
+        return refuse(403, "forbidden", "Only administrators invite people.");
+      const root = this.collections.find((node) => node.id === ROOT_COLLECTION_ID);
+      if (!root) return refuse(404, "not-found", "There is no shared collection.");
+      return ok({
+        collection: { id: root.id, name: root.name },
+        level: resolveContentLevel(this.content.grants, new Set([EVERYONE_GROUP_ID]), [
+          ROOT_COLLECTION_ID,
+        ]),
+      });
+    }
     const identity = /^\/api\/v1\/users\/([^/]+)\/identities\/([^/]+)$/.exec(path);
     if (method === "DELETE" && identity?.[1] && identity[2]) {
       const person = this.people.get(identity[1]);

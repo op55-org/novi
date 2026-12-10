@@ -86,7 +86,9 @@ describe("defaults people would choose", () => {
     expect(large.yRight).toHaveProperty("title", "Count");
     const cities = fixtures.customersByCity();
     const sized = { x: "count", y: "sum_total", size: "count_2", color: "city" };
-    const onCard = chart((await draw("scatter", cities, sized, card)).drawing);
+    // On a phone's card, where the colors' legend takes less than a third.
+    const phone = { ...interactiveContext(), width: 343, height: 260 };
+    const onCard = chart((await draw("scatter", cities, sized, phone)).drawing);
     const onPage = chart((await draw("scatter", cities, sized, page)).drawing);
     expect(onCard.options.legend).toMatchObject({
       include: [{ mark: "points", channel: "series" }],
@@ -98,7 +100,9 @@ describe("defaults people would choose", () => {
     const orders = fixtures.rawOrders(400);
     const settings = { x: "quantity", y: "total" };
     const { options } = chart((await draw("scatter", orders, settings)).drawing);
-    expect(options.x).toHaveProperty("ticks", { every: 1 });
+    // Quantities 1 to 5: no more ticks than whole numbers between them,
+    // so every round step the axis chooses is whole.
+    expect(options.x).toHaveProperty("ticks", { count: 4 });
     // Totals span hundreds: the axis chooses its own ticks.
     expect(options.y).not.toHaveProperty("ticks");
   });

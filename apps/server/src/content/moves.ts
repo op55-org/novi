@@ -1,6 +1,7 @@
-import { isNoviError, type MovePreview } from "@novi/core";
+import { isNoviError, type MovePreview, type Query } from "@novi/core";
 import { and, eq, isNotNull } from "drizzle-orm";
 import { type AccessChecker, accessFor, contentAllows, unseen } from "../access/checker.ts";
+import { dataAudience } from "../access/readers.ts";
 import { inIds } from "../db/arrays.ts";
 import { collections, dashboardCards, dashboards, questions, users } from "../db/schema.ts";
 import { loadUserSubject, type UserSubject } from "../identity/subject.ts";
@@ -113,8 +114,69 @@ export async function previewMove(
       theirOwn: (await intoOf(checker, to)).theirOwn,
       audience: seesDestination ? await checker.collectionAudience(to) : null,
     },
+    data:
+      seesDestination && kind !== "collection"
+        ? await dataAudience(services, checker, to, await queriesOf(services, kind, id))
+        : null,
+    owner: await ownerOf(services, checker, actor, place, to),
     questions: kind === "dashboard" ? await alongWith(services, checker, actor, id, to) : [],
   };
+}
+
+/**
+ * Whose own items a thing in `place` is in, when someone's other than the
+ * person's, with whether they can open `to`, as their own access decides.
+ */
+async function ownerOf(
+  services: Services,
+  checker: AccessChecker,
+  actor: Actor & { subject: UserSubject },
+  place: string,
+  to: string,
+): Promise<MovePreview["owner"]> {
+  const ownerId = await checker.personalOwner(place);
+  if (ownerId === null || ownerId === actor.subject.userId) return null;
+  const [owner] = await services.db
+    .select({ id: users.id, name: users.name })
+    .from(users)
+    .where(eq(users.id, ownerId));
+  if (!owner) return null;
+  return { ...owner, canOpen: await ownerCanOpen(services, owner.id, to) };
+}
+
+/** Whether a person can open what is in collection `to`, as their own access decides. */
+async function ownerCanOpen(services: Services, ownerId: string, to: string): Promise<boolean> {
+  const subject = await loadUserSubject(services.db, ownerId, null);
+  return (
+    subject !== null &&
+    contentAllows(await accessFor(services, subject).collectionLevel(to), "view")
+  );
+}
+
+/** What a question reads, or what each question a dashboard's cards show reads. */
+async function queriesOf(
+  services: Pick<Services, "db">,
+  kind: "dashboard" | "question",
+  id: string,
+): Promise<Query[]> {
+  if (kind === "question") {
+    const [row] = await services.db
+      .select({ query: questions.query })
+      .from(questions)
+      .where(eq(questions.id, id));
+    return row ? [row.query] : [];
+  }
+  const shown = await services.db
+    .selectDistinct({ id: dashboardCards.questionId })
+    .from(dashboardCards)
+    .where(and(eq(dashboardCards.dashboardId, id), isNotNull(dashboardCards.questionId)));
+  const ids = shown.flatMap((card) => (card.id ? [card.id] : []));
+  if (ids.length === 0) return [];
+  const rows = await services.db
+    .select({ query: questions.query })
+    .from(questions)
+    .where(inIds(questions.id, ids));
+  return rows.map((row) => row.query);
 }
 
 /** The questions a dashboard's cards show that are in someone's own items and that the person may see. */
@@ -162,17 +224,13 @@ async function alongWith(
     if (!owner) continue;
     const [whole] = await services.db.select().from(questions).where(eq(questions.id, row.id));
     if (!whole || !(await canSeeQuestion(services, checker, whole))) continue;
-    const ownerSubject = await loadUserSubject(services.db, owner.id, null);
-    const ownerCanOpen =
-      ownerSubject !== null &&
-      contentAllows(await accessFor(services, ownerSubject).collectionLevel(to), "view");
     out.push({
       id: row.id,
       name: row.name,
       revision: row.revision,
       owner: { id: owner.id, name: owner.name },
       offered: owner.id === me,
-      ownerCanOpen,
+      ownerCanOpen: await ownerCanOpen(services, owner.id, to),
       allowed: (await decided(services, checker, actor, "question", row.id, to)) === null,
     });
   }

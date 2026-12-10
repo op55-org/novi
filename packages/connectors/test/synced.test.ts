@@ -11,6 +11,7 @@ import {
   createConnectContext,
   type DriverValue,
   type IntrospectedTable,
+  MAX_PARTS,
   parseDeclaration,
   runPass,
   type SyncedTable,
@@ -18,7 +19,11 @@ import {
   WorkingCopy,
 } from "../src/index.ts";
 import { Feed, feedKind } from "./support/feed-kind.ts";
+import { closeNetwork } from "./support/no-network.ts";
 import { TEST_RUN } from "./support/run-id.ts";
+
+// The feed has no network; nothing of a kind's may open a connection.
+afterAll(closeNetwork());
 
 const root = mkdtempSync(join(tmpdir(), "novi-synced-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -438,6 +443,204 @@ describe("a sync after the first", () => {
   });
 });
 
+describe("a full read of items of several shapes", () => {
+  const THINGS: SyncedTable = {
+    name: "things",
+    key: ["pk"],
+    columns: [{ name: "pk", type: "text" }],
+    openColumns: true,
+  };
+
+  it("keeps what it finds each time: a column no row holds goes, and types follow the rows read", async () => {
+    feed.declare(THINGS, "full");
+    feed.put("things", { pk: "a", size: 1, note: "x" }, { pk: "b", size: "large" });
+    await pass();
+    expect(await query("SELECT pk, size, note FROM things ORDER BY pk")).toEqual([
+      ["a", "1", "x"],
+      ["b", "large", null],
+    ]);
+    // The note is gone from every item, and every size is a number again.
+    feed.put("things", { pk: "a", size: 1 }, { pk: "b", size: 3 });
+    await pass();
+    expect(await query("SELECT pk, size FROM things ORDER BY pk")).toEqual([
+      ["a", 1n],
+      ["b", 3n],
+    ]);
+    expect(published?.declaration.tables[0]?.columns.map((column) => column.name)).toEqual([
+      "pk",
+      "size",
+    ]);
+  });
+
+  it("never narrows a column its rows widened, when a pull goes on knowing less", async () => {
+    feed.declare(THINGS, "full");
+    feed.put(
+      "things",
+      { pk: "a", v: "one" },
+      { pk: "b", v: "two" },
+      { pk: "c", v: 3 },
+      { pk: "d", v: 4 },
+    );
+    // The first pass writes a page of text, and stops; the next meets only numbers.
+    let clock = 0;
+    const first = await pass({ until: 1, now: () => (clock++ > 0 ? 10 : 0) });
+    expect(first).toMatchObject({ finished: false, stoppedBy: "time-limit" });
+    expect(await pass()).toMatchObject({ finished: true });
+    expect(await query("SELECT pk, v FROM things ORDER BY pk")).toEqual([
+      ["a", "one"],
+      ["b", "two"],
+      ["c", "3"],
+      ["d", "4"],
+    ]);
+  });
+
+  it("splits a table into one for each value of a column, each with the columns its rows hold", async () => {
+    feed.declare({ ...THINGS, splitBy: "kind" }, "full");
+    feed.pageSize = 10;
+    feed.put(
+      "things",
+      { pk: "a", kind: "cat", lives: 9 },
+      { pk: "b", kind: "dog", barks: true },
+      { pk: "c", kind: "cat", lives: 7, name: "Tom" },
+      { pk: "d", colour: "red" },
+    );
+    await pass();
+    const tables = published?.declaration.tables ?? [];
+    expect(
+      tables.map((table) => [table.name, table.partOf, table.columns.map((column) => column.name)]),
+    ).toEqual([
+      ["things cat", "things", ["pk", "lives", "name"]],
+      ["things dog", "things", ["pk", "barks"]],
+      ["things without kind", "things", ["pk", "colour"]],
+    ]);
+    expect(tables[0]?.description).toBe("The rows of things whose kind is cat.");
+    expect(await query('SELECT pk, lives, name FROM "things cat" ORDER BY pk')).toEqual([
+      ["a", 9n, null],
+      ["c", 7n, "Tom"],
+    ]);
+    expect(await query('SELECT pk, barks FROM "things dog"')).toEqual([["b", true]]);
+    // The table itself is kept only as its parts.
+    await expect(query("SELECT * FROM things")).rejects.toThrow();
+
+    // The dogs are gone and a bird came: its part is made, theirs dropped, the cats' kept.
+    feed.remove("things", { pk: "b" });
+    feed.put("things", { pk: "e", kind: "bird", wings: 2 });
+    await pass();
+    expect(published?.declaration.tables.map((table) => table.name).sort()).toEqual([
+      "things bird",
+      "things cat",
+      "things without kind",
+    ]);
+    expect(await query('SELECT pk, wings FROM "things bird"')).toEqual([["e", 2n]]);
+    await expect(query('SELECT * FROM "things dog"')).rejects.toThrow();
+
+    // Split no longer: one table with every column, and no parts.
+    feed.declare(THINGS, "full");
+    await pass();
+    expect(published?.declaration.tables.map((table) => table.name)).toEqual(["things"]);
+    expect(await query("SELECT count(*), count(kind), count(lives) FROM things")).toEqual([
+      [4n, 3n, 2n],
+    ]);
+  });
+
+  it("keeps a split table's parts from one pass to the next, and goes on with its read", async () => {
+    feed.declare({ ...THINGS, splitBy: "kind" }, "full");
+    feed.declare(TEAMS);
+    feed.put(
+      "things",
+      { pk: "a", kind: "cat", lives: 9 },
+      { pk: "b", kind: "dog", barks: true },
+      { pk: "c", kind: "cat", lives: 7 },
+    );
+    feed.put("teams", { id: 1, name: "Ops" }, { id: 2, name: "Sales" }, { id: 3, name: "Hr" });
+    // Passes that each end after a batch: the split read goes on, ends, and its parts stay while
+    // the next table is read.
+    let ended = { finished: false } as Awaited<ReturnType<typeof pass>>;
+    for (let passes = 0; passes < 10 && !ended.finished; passes++) {
+      let clock = 0;
+      ended = await pass({ until: 1, now: () => (clock++ > 1 ? 10 : 0) });
+    }
+    expect(ended).toMatchObject({ finished: true });
+    expect(published?.declaration.tables.map((table) => table.name).sort()).toEqual([
+      "teams",
+      "things cat",
+      "things dog",
+    ]);
+    expect(await query('SELECT count(*) FROM "things cat"')).toEqual([[2n]]);
+  });
+
+  it("refuses to split a table into more parts than it keeps, naming the table and the column", async () => {
+    feed.declare({ ...THINGS, splitBy: "serial" }, "full");
+    feed.pageSize = 50;
+    feed.put(
+      "things",
+      ...Array.from({ length: MAX_PARTS + 1 }, (_, index) => ({ pk: `p${index}`, serial: index })),
+    );
+    await expect(pass()).rejects.toThrow(
+      /Splitting things by serial would make more than 100 tables, so the sync stopped/,
+    );
+  });
+
+  it("is refused a split by its key, as a kind's mistake", async () => {
+    feed.declare({ ...THINGS, splitBy: "pk" }, "full");
+    feed.put("things", { pk: "a" });
+    await expect(pass()).rejects.toThrow(/is split by "pk", which is part of its key/);
+  });
+
+  it("keeps a decimal widened to text as the service gave it, without its scale's zeros", async () => {
+    const copy = await WorkingCopy.open({ file: workingFile(), base: null, tempDirectory: folder });
+    try {
+      await copy.declare([THINGS]);
+      await copy.start(THINGS);
+      await copy.begin("things", { kind: "rows" });
+      await copy.write("things", {
+        rows: [
+          { pk: "a", amount: "12.5" },
+          { pk: "b", amount: "3.25" },
+          { pk: "c", amount: "40" },
+        ],
+        columns: [{ name: "amount", type: "decimal", scale: 2 }],
+        resume: 1,
+      });
+      await copy.write("things", {
+        rows: [{ pk: "d", amount: "lots" }],
+        columns: [{ name: "amount", type: "text" }],
+        resume: 2,
+      });
+      // Told of a narrower type later, it keeps the wider.
+      await copy.write("things", {
+        rows: [{ pk: "e", amount: "7" }],
+        columns: [{ name: "amount", type: "integer" }],
+        resume: 3,
+      });
+      await copy.end("things", { mark: null });
+      const declaration = await copy.finish();
+      expect(declaration.tables[0]?.columns).toEqual([
+        { name: "pk", type: "text" },
+        { name: "amount", type: "text" },
+      ]);
+    } finally {
+      copy.close();
+    }
+    const instance = await DuckDBInstance.create(workingFile(), { access_mode: "READ_ONLY" });
+    const connection = await instance.connect();
+    try {
+      expect(
+        (await connection.runAndReadAll("SELECT pk, amount FROM things ORDER BY pk")).getRowsJson(),
+      ).toEqual([
+        ["a", "12.5"],
+        ["b", "3.25"],
+        ["c", "40"],
+        ["d", "lots"],
+        ["e", "7"],
+      ]);
+    } finally {
+      connection.closeSync();
+      instance.closeSync();
+    }
+  });
+});
+
 describe("a sync that stops", () => {
   it("goes on from the last batch written after it was stopped", async () => {
     seed();
@@ -500,10 +703,49 @@ describe("a sync that stops", () => {
     await expect(pass()).rejects.toThrow("The feed broke.");
     expect(published).toBe(before);
     expect(await query("SELECT count(*) FROM people")).toEqual([[3n]]);
+    // What SQL can read of the server's settings names nothing of its user's home.
+    expect(
+      await query(
+        "SELECT current_setting('home_directory'), current_setting('secret_directory'), current_setting('allow_persistent_secrets')",
+      ),
+    ).toEqual([["/nonexistent", "/nonexistent/secrets", false]]);
   });
 });
 
 describe("questions on a copy", () => {
+  it("say to start the copy over when the copy is missing or damaged, never to check a path", async () => {
+    seed();
+    await pass();
+    const copy = published;
+    if (copy === null) throw new Error("no copy");
+    const said = async () => {
+      const connection = await open(copy);
+      try {
+        return await rows(connection, "SELECT count(*) FROM people").then(
+          () => "ran",
+          (error: unknown) => (isNoviError(error) ? `${error.code}: ${error.message}` : "failed"),
+        );
+      } finally {
+        await connection.close();
+      }
+    };
+    const whole = readFileSync(copy.file);
+    writeFileSync(copy.file, whole.subarray(0, 100));
+    expect(await said()).toMatch(
+      /^datasource-unavailable: This data source's copy is (damaged|missing or cannot be read)\. An administrator can start the copy over/,
+    );
+    writeFileSync(copy.file, Buffer.alloc(whole.length, 7));
+    expect(await said()).toMatch(
+      /^datasource-unavailable: This data source's copy is (damaged|missing)/,
+    );
+    rmSync(copy.file);
+    const missing = await said();
+    expect(missing).toMatch(
+      /^datasource-unavailable: This data source's copy is missing or cannot be read/,
+    );
+    expect(missing).not.toMatch(/path|DuckDB file/);
+  });
+
   it("read its own tables and nothing else on the server's disk", async () => {
     seed();
     await pass();
@@ -535,5 +777,11 @@ describe("questions on a copy", () => {
       expect([text, outcome]).toEqual([text, "invalid-query"]);
     }
     expect(await query("SELECT count(*) FROM people")).toEqual([[3n]]);
+    // What SQL can read of the server's settings names nothing of its user's home.
+    expect(
+      await query(
+        "SELECT current_setting('home_directory'), current_setting('secret_directory'), current_setting('allow_persistent_secrets')",
+      ),
+    ).toEqual([["/nonexistent", "/nonexistent/secrets", false]]);
   });
 });

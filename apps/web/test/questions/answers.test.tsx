@@ -257,6 +257,25 @@ describe("an answer and the question that produced it", () => {
     expect(await within(again).findByText(/^Took 2\.4/)).toBeDefined();
   });
 
+  it("says how old a copy's data is in the zone of the answer's times", async () => {
+    const api = shop();
+    const answered = api.answer;
+    // The copy was taken at 23:30 UTC on 9 December: 13:30 on the 10th in Kiritimati.
+    api.answer = (run) => {
+      const result = answered(run);
+      return "code" in result
+        ? result
+        : { ...result, timeZone: "Pacific/Kiritimati", asOf: "2026-12-09T23:30:00.000Z" };
+    };
+    openQuestion(api, `/question/${ID}`);
+    await chart();
+    const answer = screen.getByRole("region", { name: "Answer" });
+    // The date is said when it is not today there, and the year when it is not this year.
+    expect(
+      await within(answer).findByText(/^Data as of (Dec 10(, 2026)?, )?1:30\sPM$/),
+    ).toBeDefined();
+  });
+
   it("says nothing of the run of an answer that is out of date: rows, time taken, when", async () => {
     const api = shop();
     const answered = api.answer;
