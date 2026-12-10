@@ -686,3 +686,25 @@ describe("a panel made to be untried", () => {
     expect(untriedControls(panel, tried)).toEqual(["seriesSettings.width", "untried"]);
   });
 });
+
+describe("drawings the reader once misread", () => {
+  it("reads a ring of one whole slice as one slice, its hole as none", async () => {
+    const found = crossResults().find(
+      (one) => one.name === "count and total by team, total negative and zero",
+    );
+    if (found === undefined) throw new Error("no such result");
+    const own = await registry.load("pie");
+    const drawing = chart(
+      drawWith(own, "pie", found.result, { value: "total" }, staticContext()).drawing,
+    );
+    const svg = renderToSVG({ ...drawing.options, width: 640, height: 360 });
+    expect(readDrawing(svg).sectors).toHaveLength(1);
+    expect(faultsOf(own, "pie", found.result, { value: "total" })).toEqual([]);
+  });
+
+  it("reads bars along a number axis up the plot, as the axis runs", async () => {
+    const settings = { x: "created_at_hour_of_day", series: "created_at_day_of_week" };
+    const result = fixtures.ordersByWeekdayAndHour();
+    expect(faultsOf(await registry.load("row"), "row", result, settings)).toEqual([]);
+  });
+});

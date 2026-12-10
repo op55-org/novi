@@ -346,6 +346,9 @@ export function readDrawing(svg: string): DrawingRead {
     } else if (tag === "path") {
       const d = attribute(own, "d") ?? "";
       const stroke = attribute(own, "stroke");
+      // Whole circles of the path: a ring's hole is a smaller one about the
+      // same center, wound the other way.
+      const circles: { cx: number; cy: number; r: number; sweep: boolean }[] = [];
       for (const subpath of subpaths(d)) {
         if (fill !== "none") {
           const glyph = glyphOf(subpath);
@@ -357,7 +360,19 @@ export function readDrawing(svg: string): DrawingRead {
           }
         } else if (subpath.arc) {
           const sector = sectorOf(subpath);
-          if (sector) read.sectors.push({ ...sector, fill, plot });
+          const sweep = subpath.arcs[0]?.sweep ?? true;
+          const whole = sector !== undefined && sector.to - sector.from >= 359.9;
+          const hole =
+            whole &&
+            circles.some(
+              (circle) =>
+                circle.sweep !== sweep &&
+                circle.r > sector.r &&
+                Math.abs(circle.cx - sector.cx) <= SKEW &&
+                Math.abs(circle.cy - sector.cy) <= SKEW,
+            );
+          if (sector && whole) circles.push({ cx: sector.cx, cy: sector.cy, r: sector.r, sweep });
+          if (sector && !hole) read.sectors.push({ ...sector, fill, plot });
         } else if (subpath.level && (subpath.curved || corners(subpath.points) <= 4)) {
           const xs = subpath.points.map(([x]) => x);
           const ys = subpath.points.map(([, y]) => y);

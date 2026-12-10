@@ -279,7 +279,7 @@ export function placedOf(mark: DataMark, options: ChartConfig, result: ResultSet
  * name the axis writes nearest it where the axis names every place it
  * draws, else in the band whose middle is nearest it. Along a number or
  * time axis, the bars are split at the widest gaps (`bandsOf`), and take
- * their places in ascending order. Undefined where the bands cannot be
+ * their places in ascending order: rightward, and up the plot. Undefined where the bands cannot be
  * told apart.
  */
 export function barsByPlace<B extends Rect>(
@@ -311,7 +311,10 @@ export function barsByPlace<B extends Rect>(
   if (!categorical) {
     const bands = bandsOf(boxes, horizontal, keys.size);
     if (bands === undefined) return undefined;
-    const ordered = [...keys].sort((a, b) => Number(a) - Number(b));
+    // Bands run down the page; a number or time axis runs up it.
+    const ordered = [...keys].sort((a, b) =>
+      horizontal ? Number(b) - Number(a) : Number(a) - Number(b),
+    );
     bands.forEach((band, index) => {
       for (const box of band) add(ordered[index] ?? "", box);
     });
