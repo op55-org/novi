@@ -332,6 +332,21 @@ export const NOTICES: readonly NoticeCase[] = [
     settings: { seriesSettings: { average: { display: "bar", axis: "right" } } },
   },
   {
+    source: "{setting} could not be used as saved; it is named by its number and its value.",
+    where: "beside",
+    type: "bar",
+    result: () => fixtures.revenueAndCostByMonthAndRegion(),
+    settings: { seriesSettings: { '["sum_cost","North"]': { title: "Northern costs" } } },
+  },
+  {
+    source:
+      "{setting} could not be used as saved; with this many series, each value's color is shown.",
+    where: "beside",
+    type: "line",
+    result: () => fixtures.revenueAndOrdersByMonthAndCategory(),
+    settings: { seriesSettings: { '["count","Books"]': { color: "#2b8a3e" } } },
+  },
+  {
     source: "Totals are left out: some values do not add up (averages, distinct counts).",
     where: "beside",
     type: "pivot",

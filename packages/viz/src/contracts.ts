@@ -255,10 +255,19 @@ export interface Notice {
 
 /** A series a chart draws, as its legend and its per-series settings name it. */
 export interface SeriesInfo {
-  /** Its key in per-series settings: the series value, or the measure's column name. */
+  /**
+   * Its key in per-series settings: the series value, the measure's column
+   * name, or a pair's key (`pairKey`).
+   */
   key: string;
   label: string;
   color: string;
+  /**
+   * The keys of the settings set for each series (`PerSeriesControl`) it
+   * takes; every one where left out. A pair of a measure and a value is
+   * named by its parts, and takes no name of its own.
+   */
+  controls?: readonly string[] | undefined;
 }
 
 /** What a chart's mark draws, so a click on one of its items can be read. */

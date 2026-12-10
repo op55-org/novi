@@ -194,9 +194,6 @@ export function onePerPlace(stats: ResultStats, x: VizColumn): boolean {
   );
 }
 
-/** Why a chart along an axis would draw two groupings and several numbers over each other. */
-export const SPLIT_DRAWS_ONE =
-  "Needs one number to split by a second grouping: its rows would be drawn over each other.";
 /** Why a chart along an axis would draw three groupings over each other. */
 export const TWO_GROUPINGS =
   "Needs two groupings at most, one along the axis and one to split by: its rows would be drawn over each other.";
@@ -211,8 +208,9 @@ export const ONE_ROW_PER_PLACE =
  * Why a chart along `x` would draw rows over each other (bars covering
  * bars, a line doubling back), or undefined where it would not: each row
  * has a place of its own along `x`, or each has one along `x` and one
- * more grouping (not a time), which splits one number into series
- * (`split`: the chart splits; a combo does not).
+ * more grouping (not a time), which splits its numbers into series, a
+ * series for each number and value (`split`: the chart splits; a combo
+ * does not).
  */
 export function covering(
   columns: readonly VizColumn[],
@@ -227,10 +225,29 @@ export function covering(
   const other = shape.dimensions.find((column) => column !== x);
   if (!split || other === undefined) return ONE_ROW_PER_PLACE;
   if (isTemporal(other)) return SPLIT_BY_NAMES;
-  const measures = shape.measures.length > 0 ? shape.measures : shape.numbers;
-  if (measures.length > 1) return SPLIT_DRAWS_ONE;
   return undefined;
 }
+
+/**
+ * How many series a chart along `x` split by the result's other grouping
+ * draws: a series for each of its numbers and that grouping's values.
+ * Past `MAX_SERIES` such a chart reads badly, and fits less well.
+ */
+export function seriesCount(
+  columns: readonly VizColumn[],
+  stats: ResultStats,
+  x: VizColumn,
+): number {
+  const shape = shapeOf(columns, stats);
+  const split = shape.dimensions.find((column) => column !== x);
+  if (split === undefined) return shape.measures.length;
+  const own = statsOf(stats, split.name);
+  const values = own.distinct + (own.missing > 0 ? 1 : 0);
+  return values * Math.max(1, shape.measures.length);
+}
+
+/** A chart of more series than this reads badly: the picker ranks it low. */
+export const MAX_SERIES = 20;
 
 /** Line and area: best over time. */
 export function lineFit(
@@ -251,9 +268,8 @@ export function lineFit(
   const covers = covering(columns, stats, x, true);
   if (covers) return misfit(covers);
   const others = shape.dimensions.filter((column) => column !== x);
-  const split = others[0];
   if (others.length > 1) return fit(0.15);
-  if (split && distinct(stats, split) > 20) return fit(0.2);
+  if (seriesCount(columns, stats, x) > MAX_SERIES) return fit(0.2);
   const penalty = area ? 0.15 : 0;
   if (isTemporal(x)) return fit(0.95 - penalty);
   if (isNumber(x)) return fit(0.5 - penalty);

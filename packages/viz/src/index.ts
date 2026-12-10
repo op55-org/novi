@@ -37,6 +37,7 @@ export {
   colorScale,
   emptyColor,
   isColor,
+  pairColors,
   seriesColors,
   seriesSlots,
 } from "./colors.ts";
@@ -133,6 +134,7 @@ export {
   rowsMeeting,
 } from "./issues.ts";
 export { noticesOf, noticeTexts } from "./notices.ts";
+export { pairKey, pairLookup, pairOf } from "./pairs.ts";
 export type {
   BandsControl,
   ColorControl,

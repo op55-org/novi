@@ -182,6 +182,61 @@ export function revenueByMonthAndCategory(timeZone = "UTC"): ResultSet {
   return makeResult([MONTH, CATEGORY, REVENUE], rows, { timeZone });
 }
 
+/**
+ * Revenue and orders by month and product category: two measures split by
+ * five categories, ten series, more than the palette has colors for.
+ */
+export function revenueAndOrdersByMonthAndCategory(): ResultSet {
+  const source = revenueByMonthAndCategory();
+  const next = random(29);
+  const rows: Value[][] = [];
+  const [months, categories, revenue] = source.data;
+  for (let row = 0; row < 30; row++) {
+    const total = (revenue as (number | null)[])[row] ?? 0;
+    rows.push([
+      (months as (number | null)[])[row] ?? null,
+      (categories as { codes: number[]; dictionary: string[] }).dictionary[
+        (categories as { codes: number[] }).codes[row] ?? -1
+      ] ?? null,
+      total,
+      Math.round(total / (38 + next() * 8)),
+    ]);
+  }
+  return makeResult([MONTH, CATEGORY, REVENUE, ORDERS], rows);
+}
+
+/** Revenue and cost by month and region: two measures split by a grouping, six months of two regions. */
+export function revenueAndCostByMonthAndRegion(): ResultSet {
+  const months = periods({ year: 2026, month: 1 }, 6, "month");
+  const next = random(23);
+  const rows: Value[][] = [];
+  months.forEach((month, index) => {
+    for (const [region, size] of [
+      ["North", 1],
+      ["South", 0.7],
+    ] as const) {
+      const revenue = round((40_000 + index * 2_500 + next() * 6_000) * size);
+      rows.push([month, region, revenue, round(revenue * (0.55 + next() * 0.2))]);
+    }
+  });
+  return makeResult(
+    [
+      MONTH,
+      { name: "region", displayName: "Region", baseType: "string" },
+      { ...REVENUE, displayName: "Revenue" },
+      {
+        name: "sum_cost",
+        displayName: "Cost",
+        baseType: "float",
+        kind: "aggregation",
+        semanticType: "currency",
+        additive: true,
+      },
+    ],
+    rows,
+  );
+}
+
 /** Revenue, orders, and average order value by month. */
 export function revenueByMonth(timeZone = "UTC"): ResultSet {
   const next = random(11);
