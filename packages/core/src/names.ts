@@ -92,22 +92,36 @@ export function nameCharacterProblem(name: string): string | null {
   return `A name cannot hold line breaks, tabs, or characters that are not shown or that change the direction of text. Remove ${list}.`;
 }
 
-/**
- * `text` without the characters a name cannot hold, each line break or
- * tab a blank: for a name made from what someone else wrote (a sign-in
- * provider's), when nobody is there to ask.
- */
-export function withoutHiddenCharacters(text: string): string {
+/** `text` with each character a name cannot hold given by `instead` (flags kept whole). */
+function replaceHidden(text: string, instead: (character: string) => string): string {
   return text
     .split(AROUND_FLAGS)
     .map((part, index) => {
       if (index % 2 === 1) return part;
       let kept = "";
       for (const character of part) {
-        if (!HIDDEN.test(character) || JOINERS.has(character)) kept += character;
-        else if (BREAKS.test(character)) kept += " ";
+        kept += !HIDDEN.test(character) || JOINERS.has(character) ? character : instead(character);
       }
       return kept;
     })
     .join("");
+}
+
+/**
+ * `text` without the characters a name cannot hold, each line break or
+ * tab a blank: for a name made from what someone else wrote (a sign-in
+ * provider's), when nobody is there to ask.
+ */
+export function withoutHiddenCharacters(text: string): string {
+  return replaceHidden(text, (character) => (BREAKS.test(character) ? " " : ""));
+}
+
+/**
+ * `text` with each character a name cannot hold as `by`: for a name a
+ * machine gives (a synced source's service names its tables and columns),
+ * where each was stays to be seen and two names that differ only by
+ * one stay apart.
+ */
+export function withHiddenCharactersAs(text: string, by: string): string {
+  return replaceHidden(text, () => by);
 }

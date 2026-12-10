@@ -618,9 +618,10 @@ export function amazonDynamoDb(options: DynamoDbOptions = {}): SyncedKind {
     form: FORM,
     // Every sync reads each table whole, spending read units: hourly by default, at most every 15 minutes.
     limits: { defaultIntervalMinutes: 60, minIntervalMinutes: 15 },
-    // How one signs in reads the same tables, and every sync reads them whole: credentials and
-    // the ceiling change nothing of what the copy holds.
-    unscoped: ["signIn", "accessKeyId", "roleArn", "externalId", "readCeiling"],
+    // How one signs in may name another account: a change ends the round in progress, and the next
+    // round reads every table whole with the new one. The ceiling changes nothing read.
+    endsRound: ["signIn", "accessKeyId", "roleArn", "externalId"],
+    readsAlike: ["readCeiling"],
     scope(config) {
       const endpoint = text(config.endpoint).toLowerCase().replace(/\/+$/, "");
       return {

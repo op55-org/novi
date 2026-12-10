@@ -1,7 +1,6 @@
 import { useNavigate } from "@tanstack/react-router";
 import { ChartColumnBig, Download, ExternalLink, Table2 } from "lucide-react";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
-import { formatAsOf } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
 import {
   Button,
@@ -80,7 +79,7 @@ export function ExpandedCard({
   }, [runner, card.id]);
   const answer = cardAnswer(card, state, planned, registry);
   if (!answer) return null;
-  const { title, visualization, run, type, outOfDate, refused, asOf } = answer;
+  const { title, visualization, run, type, outOfDate, refused, dataAsOf } = answer;
   const downloads = saved && !outOfDate;
   const running = state.startedAt !== null && run.status === "running";
   const offers: MenuEntry[] = [
@@ -150,10 +149,8 @@ export function ExpandedCard({
             <RunStatus startedAt={state.startedAt} phase={state.phase} />
           ) : null}
           {/* A card on a source Novi copies: how old its copy is, as the card's menu says. */}
-          {asOf !== null && !running ? (
-            <span className="dash-expanded__as-of">
-              {t("Data as of {when}", { when: formatAsOf(asOf) })}
-            </span>
+          {dataAsOf !== null && !running ? (
+            <span className="dash-expanded__as-of">{dataAsOf}</span>
           ) : null}
         </div>
         <div className="dash-expanded__answer" data-stale={outOfDate ? "" : undefined}>

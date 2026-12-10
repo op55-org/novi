@@ -17,6 +17,7 @@ import { dataSources, syncedCopies } from "../db/schema.ts";
 import { type EngineDefinition, type EngineRegistry, sessionNeeds } from "../engines.ts";
 import type { Logger } from "../platform/logger.ts";
 import type { SecretBox } from "../platform/secret-box.ts";
+import { copyNotFound } from "./sync-folder.ts";
 
 /**
  * Open connections to data sources: one pool per source, opened on first
@@ -213,7 +214,7 @@ export function createConnectionManager(deps: {
   const syncedContext = async (
     context: ConnectContext,
     datasourceId: string | null,
-    copy: { file: string | null } | null,
+    copy: { file: string | null; folder: string | null } | null,
   ): Promise<SyncedSourceContext> => {
     const synced = deps.synced;
     if (!synced) {
@@ -229,10 +230,7 @@ export function createConnectionManager(deps: {
     try {
       declaration = await readFile(`${file}.json`, "utf8");
     } catch {
-      throw new NoviError(
-        "datasource-unavailable",
-        "This data source's copy is not on this server's disk. Every Novi server that shares the application database must share the folder synced data sources keep their copies in (NOVI_SYNC_DIR); ask whoever runs Novi.",
-      );
+      throw await copyNotFound(synced.folder, copy.folder);
     }
     return { copy: { file, declaration: parseDeclaration(declaration) }, service };
   };
@@ -311,6 +309,7 @@ export function createConnectionManager(deps: {
               .select({
                 generation: syncedCopies.generation,
                 file: syncedCopies.file,
+                folder: syncedCopies.folder,
                 asOf: syncedCopies.asOf,
               })
               .from(syncedCopies)

@@ -33,10 +33,14 @@ export function registerJobs(services: Services): void {
         .from(dataSources)
         .where(eq(dataSources.id, id));
       if (source && services.syncedKinds.get(source.engine)) {
-        // The tables are read again only from a copy just published.
-        const outcome = await syncCopy(services, id, { jobId: run.id, signal: run.signal });
-        // A run whose job was taken from it, or that was stopped, reads no tables.
-        if (outcome !== "published" || run.signal.aborted) return;
+        // The tables are read again only from a copy just published, by the sync that still holds
+        // its claim: one whose job was taken from it, or that was stopped, reads and writes none.
+        await syncCopy(services, id, {
+          jobId: run.id,
+          signal: run.signal,
+          afterPublish: (hold) => syncDatasource(services, id, { signal: run.signal, hold }),
+        });
+        return;
       }
       await syncDatasource(services, id, { signal: run.signal });
     },

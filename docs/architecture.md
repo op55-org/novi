@@ -1475,20 +1475,73 @@ asks its questions there.
   copy's row when it begins (`synced_copies.claim`), and every write it
   makes there and to the source's sync state (progress, publishing, a
   failure, a stop, the status) is made in a transaction that holds the
-  row only while the claim is still its own. Its working copy is named for
-  the claim; it goes on with the one before only when that sync let its
-  claim go (having closed the file), and otherwise begins its own from
-  the published copy, leaving the abandoned file to `tidy-copies`.
-  Publishing renames the working copy while the row is held, after
-  checking the claim, the job's signal, and the generation. A sync that
-  lost its claim, or whose job was stopped, publishes nothing and starts
-  no metadata sync. `pnpm several-servers` checks it with real processes,
-  one of them suspended in the middle of a sync.
+  row only while the claim is still its own. What follows a publish is
+  too: the job reads the copy's tables under the claim (each transaction
+  of that sync holds the copy's row shared first, then the source's), and
+  lets the claim go after. Its working copy is named for the claim; it
+  goes on with the one before only when that sync let its claim go
+  (having closed the file), and otherwise begins its own from the
+  published copy, leaving the abandoned file to `tidy-copies`. Publishing
+  renames the working copy and writes its declaration while the row is
+  held, after checking the claim, the job's signal, and the generation,
+  and only then names it in the row. A sync that lost its claim, or whose
+  job was stopped, publishes nothing and reads no tables. `pnpm
+  several-servers` checks it with real processes, one server suspended
+  before publishing and one after.
+- **Who may write the copy's row and its files.** Every write to the row
+  is made holding it and is conditional on what its writer read there:
+  a sync's on its claim; an administrator's stop and start over, and
+  tidying's list of superseded copies, on the row read under the hold. A
+  file is removed only by tidying, deciding while it holds the row, after
+  it listed the folder: a file the row names (published, working, or
+  superseded within the time a run may still read it) stays; a working
+  copy of the claim the row holds stays; anything else goes once it, its
+  log, its declaration, and its temporary files have not changed for that
+  time (a rename keeps a file's time, and DuckDB writes to the log until
+  it folds it in).
+- **A publish that cannot say whether it was made.** When the publishing
+  transaction throws, the row decides: one that names the new copy was
+  published (the COMMIT was made and its answer lost), and the sync
+  finishes it as one; one that does not gets the file back under its
+  working name, and the failure is recorded; one that cannot be read is
+  left alone. Every state a crash or a lost answer leaves is one the next
+  sync to take the claim begins from: nothing renamed, or the copy renamed
+  with or without its declaration beside it, and the row naming neither
+  (it begins a working copy of its own; what no row names is tidied); or
+  the row naming both (published). `synced-writers.test.ts` walks each,
+  on PGlite and on PostgreSQL.
+- **A pass that stops its server is not handed on and on.** A server
+  that dies part way through a pass (out of memory on what a service
+  sends, or killed) records nothing, and the queue hands its job to the
+  next server when its lease runs out on the database's clock. So taking
+  the claim counts a pass begun (`synced_copies.unended_passes`), and
+  recording how it ended, or letting the claim go after what follows a
+  publish, counts none. A pass that finds two before it (one that died,
+  and one more, which may have died for another reason) runs nothing: the
+  round ends, its working copy is let go, the source's last sync says the
+  sync stopped the server running it twice and that questions read the
+  copy before, and no schedule reads it again until an administrator
+  syncs it now or starts the copy over.
+- **A failure the next pass would meet again** (one the store marks
+  `discardWorking`: a value its column cannot hold, the copy's largest
+  size, a full disk, a statement of its own that DuckDB refuses) ends the
+  round and is not tried again by the queue; the source waits for its
+  interval or an administrator. Any other failure (the service
+  unreachable or refusing) keeps the working copy and is tried again
+  after 30 seconds and 2 minutes. The table of every way a pass ends, the
+  source's status, and what the queue does is in `datasources/synced.ts`.
 - **The folder of copies belongs to one installation**: a marker in it
-  (`.novi-installation.json`) names the installation (its id is in the
-  application database's settings). A server of another installation
-  refuses to start on it, and tidying touches nothing in a folder that is
-  not its own.
+  (`.novi-installation.json`, written whole and linked into place) names
+  the installation (its id is in the application database's settings)
+  and the folder itself (an id of its own). A server of another
+  installation refuses to start on it, and tidying touches nothing in a
+  folder that is not its own. A marker Novi cannot read (empty, damaged,
+  of a newer release, a link to nothing, a folder, unreadable) is refused
+  too, with words saying which. Each copy records the folder it was
+  published in (`synced_copies.folder`), so a server that cannot find a
+  copy says whether its folder is not the one the copy was made in (the
+  servers do not share it) or the copy is gone from the folder they
+  share.
 - **Starting over.** "Start the copy over" (an administrator's, `POST
   /api/v1/datasources/:id/copy/start-over`) lets go of the copy and any
   sync under way, whatever state the copy is in (missing, damaged, written
@@ -1515,8 +1568,14 @@ asks its questions there.
   of the store's own that DuckDB refuses, a split that would leave rows
   out) ends the round: its words name the table and the column, the
   working copy is discarded (`discardWorking`), and the next sync reads
-  the service again from the start. A change of
-  scope starts the copy over; a new token does not. A copy's declaration
+  the service again from the start. A change of scope starts the copy
+  over; a new token does not. A round goes on only with what it was begun
+  with: every setting and secret of the source but those its kind
+  declares as reading alike, kept with the working copy as a digest under
+  the server's secret key (`working.settings`). Any other change (another
+  sign-in, a replaced secret) ends the round: its working copy goes,
+  questions read the published copy, and the next round begins from it,
+  so no copy holds what two sign-ins read. A copy's declaration
   this release cannot build on (damaged, or written by an older release)
   starts it over too, saying so in the last run; one a newer release wrote
   is refused, naming that release.
@@ -1529,17 +1588,21 @@ asks its questions there.
   | A split table | 100 parts |
   | A table | 2,000 columns: a batch that would take it past them is refused before any is added |
   | Where a pull goes on from, and its mark | 64 KB, 32 levels deep, characters PostgreSQL can keep, finite numbers; a place given twice in one pull is refused, so a service cannot lead a sync in circles |
-  | Names | A name SQL can use, distinct in its table ignoring case, never the store's own (`__novi`): the service's name is kept as the label where the two differ (`names.ts`) |
+  | Names | A name SQL can use, holding none of the characters a name people type cannot hold (the one rule in core: each such character becomes `_`), distinct in its table ignoring case, never the store's own (`__novi`): the service's name is kept as the label where the two differ (`names.ts`) |
   | A round | A day by the application database's clock, or a pass that wrote nothing and ended no pull: it ends "Sync did not finish", its working copy is discarded, and the next sync begins again |
   | The working copy | The source's largest copy (`copy_limit_gb`, 20 GB unless an administrator sets another) and the disk's free space (stops when less than 2 GB or 5% of the disk is free, whichever is more), checked between batches |
   | A wait the service asks for | At most a day; a wait Novi cannot read is a minute |
-  | An error kept or shown | The form's secrets taken out (as sent, URL-encoded, and in Basic authentication's base64), at most 1,000 characters |
+  | An error kept, logged, or shown | The form's secrets, and the values the kind holds as secret (`heldSecret`), taken out as an honest echo writes them: as sent, URL-encoded once or twice or as a form field, escaped for JSON by any writer, and in base64 whole or inside a longer text; at most 1,000 characters. A secret shorter than 8 characters cannot be found safely: for that source none of the service's words are kept, and errors say what Novi did and the last status it got |
 
   A kind's own reading is bounded too: Azure DevOps Boards asks for pages
   of at most 1,000 items, counts a page's items before reading it, and
   reads its metadata with a scanner whose work is linear in the
   document's length (`synced/xml.ts`), refusing a document type
-  declaration. Amazon DynamoDB asks for pages of at most 5,000 items,
+  declaration. What the scanner gives, it reads as XML does or refuses:
+  one root element, each attribute once and by its name as written (a
+  prefixed `x:Name` is not `Name`), no `<` in a value, only references
+  to characters XML allows, and names and comments as XML writes them.
+  Amazon DynamoDB asks for pages of at most 5,000 items,
   refuses one of more than it asked for or of more than 16 MB, has at
   most one request in flight for each of at most 8 segments of a scan,
   and reads at most 500 tables.
@@ -1604,8 +1667,9 @@ asks its questions there.
   on from there.
 - **How old an answer is.** A pool's lease carries its copy's `as_of`;
   a result keeps it (`ResultSet.asOf`), the result's footer says "Data as
-  of 14:05", a dashboard card says it in its menu and when expanded, a
-  download's file name ends with it (`Orders (as of 2026-12-10 14.05).csv`,
+  of 14:05", a dashboard card says it in its menu and when expanded (one
+  function writes all three, `dataAsOf`, in the report's zone, the zone
+  of the times beside it, wherever the person is), a download's file name ends with it (`Orders (as of 2026-12-10 14.05).csv`,
   on the report zone's clock), and `run_query` answers agents with it
   (`asOf`). To agents' tools a synced source is a data source like any
   other: they list it, describe its tables, and run queries on its copy;
@@ -3888,7 +3952,11 @@ startup.
   on it; a job whose lease runs out (its server died or stalled) is
   queued again, or failed once its attempts are used up, and only the
   claim that holds it may record how it ended. Jobs therefore run at least once, and each kind has a
-  deadline past which it is stopped.
+  deadline past which it is stopped. A failed job is tried again after 30
+  seconds and 2 minutes, unless its handler says another attempt would
+  meet the same failure (`WouldRepeat`): it then fails at once. How each
+  way a run ends is handled is stated once, in `jobs/queue.ts`; for a
+  synced source's sync, in `datasources/synced.ts`.
 - `/api/v1/health/live` says the process is up; `/api/v1/health/ready`
   says it can serve. An unreachable data source does not make Novi unready.
 - **AWS.** `deploy/aws` describes ECS on Fargate behind an Application Load

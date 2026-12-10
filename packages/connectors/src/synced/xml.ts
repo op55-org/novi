@@ -12,14 +12,22 @@ import { NoviError } from "@novi/core";
  * anything not well formed, it stops and the kind fails, saying the
  * service sent what Novi cannot read.
  *
- * It does not check that the document is valid XML beyond what it needs:
- * elements, their attributes, and their ends, in order.
+ * What it gives, it reads as XML 1.0 does or refuses: one root element and
+ * nothing but space, comments, and instructions outside it; names made of
+ * the characters XML allows in names; each attribute once, its value
+ * quoted, holding no `<`, its references XML's own and naming characters
+ * XML allows, its line ends and tabs read as spaces; comments without
+ * `--`. Text between elements is passed over: no kind reads it, so it is
+ * not checked. Namespaces are not resolved: an element is given by its
+ * name without a prefix, and an attribute by its name as written, prefix
+ * and all (`x:Name` is not `Name`).
  */
 
 /** An element's start tag, as the scanner gives it. */
 export interface XmlStart {
   /** Its name without a namespace prefix (`EntityType` for `edm:EntityType`). */
   name: string;
+  /** Its attributes by name as written: a prefixed one keeps its prefix (`x:Name`). */
   attributes: ReadonlyMap<string, string>;
   /** `<x/>`: no end follows. */
   empty: boolean;
@@ -46,64 +54,139 @@ export interface XmlScanOptions {
 
 /** The most attributes one element may have. */
 const MAX_ATTRIBUTES = 64;
-/** The longest a name may be. */
+/** The longest a name may be, in UTF-16 code units. */
 const MAX_NAME = 256;
 /** The longest an attribute's value may be. */
 const MAX_VALUE = 64 * 1024;
+/** The longest a reference may be between `&` and `;` (`#x10FFFF` and room to spare). */
+const MAX_REFERENCE = 12;
 
 const isSpace = (code: number) => code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d;
 const isNameEnd = (code: number) =>
   isSpace(code) || code === 0x3e || code === 0x2f || code === 0x3d || Number.isNaN(code);
 
+/** XML 1.0's `Char`: what a document may hold, written or referred to. */
+const isXmlCharacter = (code: number) =>
+  code === 0x09 ||
+  code === 0x0a ||
+  code === 0x0d ||
+  (code >= 0x20 && code <= 0xd7ff) ||
+  (code >= 0xe000 && code <= 0xfffd) ||
+  (code >= 0x10000 && code <= 0x10ffff);
+
+/** XML 1.0's `NameStartChar`. */
+const isNameStart = (code: number) =>
+  (code >= 0x61 && code <= 0x7a) ||
+  (code >= 0x41 && code <= 0x5a) ||
+  code === 0x3a ||
+  code === 0x5f ||
+  (code >= 0xc0 && code <= 0xd6) ||
+  (code >= 0xd8 && code <= 0xf6) ||
+  (code >= 0xf8 && code <= 0x2ff) ||
+  (code >= 0x370 && code <= 0x37d) ||
+  (code >= 0x37f && code <= 0x1fff) ||
+  code === 0x200c ||
+  code === 0x200d ||
+  (code >= 0x2070 && code <= 0x218f) ||
+  (code >= 0x2c00 && code <= 0x2fef) ||
+  (code >= 0x3001 && code <= 0xd7ff) ||
+  (code >= 0xf900 && code <= 0xfdcf) ||
+  (code >= 0xfdf0 && code <= 0xfffd) ||
+  (code >= 0x10000 && code <= 0xeffff);
+
+/** XML 1.0's `NameChar`. */
+const isNameCharacter = (code: number) =>
+  isNameStart(code) ||
+  code === 0x2d ||
+  code === 0x2e ||
+  (code >= 0x30 && code <= 0x39) ||
+  code === 0xb7 ||
+  (code >= 0x300 && code <= 0x36f) ||
+  code === 0x203f ||
+  code === 0x2040;
+
+/** The code point at `index`, or -1 for half a surrogate pair standing alone. */
+function codePointAt(text: string, index: number): number {
+  const code = text.charCodeAt(index);
+  if (code < 0xd800 || code > 0xdfff) return code;
+  const low = text.charCodeAt(index + 1);
+  if (code <= 0xdbff && low >= 0xdc00 && low <= 0xdfff)
+    return (code - 0xd800) * 0x400 + low - 0xdc00 + 0x10000;
+  return -1;
+}
+
+const isDigits = (text: string, hex: boolean) => {
+  if (text === "") return false;
+  for (let index = 0; index < text.length; index++) {
+    const code = text.charCodeAt(index);
+    const digit = code >= 0x30 && code <= 0x39;
+    const letter = hex && ((code >= 0x41 && code <= 0x46) || (code >= 0x61 && code <= 0x66));
+    if (!digit && !letter) return false;
+  }
+  return true;
+};
+
+const NAMED: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+
+/**
+ * An attribute's value as XML reads it: references replaced, and each line
+ * end (`\r\n`, `\r`, or `\n`) and tab written in it read as one space. Gives
+ * why it cannot be read instead, when it holds a `<`, a character XML does
+ * not allow, or a reference that is not XML's own.
+ */
+function attributeValue(text: string): { value: string } | { refused: string } {
+  let out = "";
+  let from = 0;
+  let index = 0;
+  while (index < text.length) {
+    const code = codePointAt(text, index);
+    if (code === 0x3c) return { refused: "an attribute's value holds a <" };
+    if (code < 0 || !isXmlCharacter(code)) {
+      return { refused: "a value holds a character XML does not allow" };
+    }
+    if (code === 0x09 || code === 0x0a || code === 0x0d) {
+      out += `${text.slice(from, index)} `;
+      index += code === 0x0d && text.charCodeAt(index + 1) === 0x0a ? 2 : 1;
+      from = index;
+      continue;
+    }
+    if (code !== 0x26) {
+      index += code > 0xffff ? 2 : 1;
+      continue;
+    }
+    let semi = index + 1;
+    while (semi < text.length && semi - index <= MAX_REFERENCE && text.charCodeAt(semi) !== 0x3b) {
+      semi++;
+    }
+    if (semi >= text.length || text.charCodeAt(semi) !== 0x3b) {
+      return { refused: "an attribute's value holds an unknown reference" };
+    }
+    const name = text.slice(index + 1, semi);
+    let replaced = NAMED[name];
+    if (replaced === undefined) {
+      // `&#` and decimal digits, or `&#x` and hexadecimal ones: nothing else (XML's `CharRef`).
+      const hex = name.startsWith("#x");
+      const digits = hex ? name.slice(2) : name.startsWith("#") ? name.slice(1) : "";
+      if (!isDigits(digits, hex)) {
+        return { refused: "an attribute's value holds an unknown reference" };
+      }
+      const referred = Number.parseInt(digits, hex ? 16 : 10);
+      if (!isXmlCharacter(referred)) {
+        return { refused: "a value refers to a character XML does not allow" };
+      }
+      replaced = String.fromCodePoint(referred);
+    }
+    out += text.slice(from, index) + replaced;
+    index = semi + 1;
+    from = index;
+  }
+  return { value: from === 0 ? text : out + text.slice(from) };
+}
+
 const localName = (name: string) => {
   const colon = name.lastIndexOf(":");
   return colon < 0 ? name : name.slice(colon + 1);
 };
-
-/** An attribute's text with XML's references replaced; null if a reference is not one XML defines. */
-function decode(text: string): string | null {
-  if (!text.includes("&")) return text;
-  let out = "";
-  let index = 0;
-  while (index < text.length) {
-    const amp = text.indexOf("&", index);
-    if (amp < 0) {
-      out += text.slice(index);
-      break;
-    }
-    out += text.slice(index, amp);
-    const semi = text.indexOf(";", amp);
-    if (semi < 0 || semi - amp > 12) return null;
-    const name = text.slice(amp + 1, semi);
-    switch (name) {
-      case "amp":
-        out += "&";
-        break;
-      case "lt":
-        out += "<";
-        break;
-      case "gt":
-        out += ">";
-        break;
-      case "quot":
-        out += '"';
-        break;
-      case "apos":
-        out += "'";
-        break;
-      default: {
-        const hex = name.startsWith("#x") || name.startsWith("#X");
-        const digits = hex ? name.slice(2) : name.startsWith("#") ? name.slice(1) : null;
-        if (digits === null || digits === "") return null;
-        const code = Number.parseInt(digits, hex ? 16 : 10);
-        if (!Number.isInteger(code) || code < 1 || code > 0x10ffff) return null;
-        out += String.fromCodePoint(code);
-      }
-    }
-    index = semi + 1;
-  }
-  return out;
-}
 
 /**
  * Reads `text` front to back, telling `options` of each element's start
@@ -124,7 +207,6 @@ export function scanXml(text: string, what: string, options: XmlScanOptions): nu
   };
   if (text.length > options.maxLength) throw refuse("it is too large");
   const stack: string[] = [];
-  let index = 0;
   /** Where `token` begins, looking on from `from`; -1 when it is not there. */
   const find = (token: string, from: number) => {
     const found = text.indexOf(token, from);
@@ -140,7 +222,12 @@ export function scanXml(text: string, what: string, options: XmlScanOptions): nu
   const readName = (from: number): { name: string; end: number } => {
     let end = from;
     while (end < text.length && !isNameEnd(text.charCodeAt(end))) {
-      end++;
+      const code = codePointAt(text, end);
+      if (end === from ? !isNameStart(code) : !isNameCharacter(code)) {
+        looked(end - from + 1);
+        throw refuse("a name holds a character XML does not allow in names");
+      }
+      end += code > 0xffff ? 2 : 1;
       if (end - from > MAX_NAME) {
         looked(end - from);
         throw refuse("a name is too long");
@@ -157,7 +244,16 @@ export function scanXml(text: string, what: string, options: XmlScanOptions): nu
     return at;
   };
 
+  // A byte-order mark a decoder left in place is not text.
+  let index = text.charCodeAt(0) === 0xfeff ? 1 : 0;
+  let rooted = false;
   while (index < text.length) {
+    if (stack.length === 0) {
+      // Outside the root element: only space, comments, and instructions.
+      index = skipSpace(index);
+      if (index >= text.length) break;
+      if (text.charCodeAt(index) !== 0x3c) throw refuse("it has text outside its root element");
+    }
     const open = find("<", index);
     if (open < 0) break;
     index = open;
@@ -166,10 +262,16 @@ export function scanXml(text: string, what: string, options: XmlScanOptions): nu
       continue;
     }
     if (text.startsWith("<!--", index)) {
-      index = past("-->", index + 4, "a comment is never closed");
+      // `--` stands only at a comment's end (XML's `Comment`).
+      const dashes = find("--", index + 4);
+      if (dashes < 0) throw refuse("a comment is never closed");
+      looked(1);
+      if (text.charCodeAt(dashes + 2) !== 0x3e) throw refuse("a comment holds --");
+      index = dashes + 3;
       continue;
     }
     if (text.startsWith("<![CDATA[", index)) {
+      if (stack.length === 0) throw refuse("it has text outside its root element");
       index = past("]]>", index + 9, "a section is never closed");
       continue;
     }
@@ -184,6 +286,8 @@ export function scanXml(text: string, what: string, options: XmlScanOptions): nu
       options.onEnd(localName(name), stack.length);
       continue;
     }
+    if (stack.length === 0 && rooted) throw refuse("it has more than one root element");
+    rooted = true;
     // A start tag: its name, then attributes until `>` or `/>`.
     const { name, end } = readName(index + 1);
     const attributes = new Map<string, string>();
@@ -213,11 +317,16 @@ export function scanXml(text: string, what: string, options: XmlScanOptions): nu
       if (close < 0) throw refuse("an attribute's value is never closed");
       if (close - at > MAX_VALUE) throw refuse("an attribute's value is too long");
       looked(close - at);
-      const value = decode(text.slice(at + 1, close));
-      if (value === null) throw refuse("an attribute's value holds an unknown reference");
+      const read = attributeValue(text.slice(at + 1, close));
+      if ("refused" in read) throw refuse(read.refused);
+      if (attributes.has(attribute.name)) throw refuse("an element has the same attribute twice");
       if (attributes.size >= MAX_ATTRIBUTES) throw refuse("an element has too many attributes");
-      attributes.set(localName(attribute.name), value);
+      attributes.set(attribute.name, read.value);
       at = close + 1;
+      const next = text.charCodeAt(at);
+      if (at < text.length && !isSpace(next) && next !== 0x3e && next !== 0x2f) {
+        throw refuse("an attribute is not followed by space");
+      }
     }
     if (stack.length + 1 > options.maxDepth) throw refuse("its elements nest too deep");
     index = at;
@@ -226,5 +335,6 @@ export function scanXml(text: string, what: string, options: XmlScanOptions): nu
     else stack.push(name);
   }
   if (stack.length > 0) throw refuse("it ends before its elements are closed");
+  if (!rooted) throw refuse("it has no root element");
   return work.characters;
 }

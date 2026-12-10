@@ -82,6 +82,67 @@ describe("resolveHost without an allow list", () => {
   });
 });
 
+describe("resolveHost for a service, which reaches public addresses", () => {
+  const context = createConnectContext({ lookup });
+  const forService = (host: string) => context.resolveHost(host, 443, { privateAllowed: false });
+
+  it.each([
+    ["93.184.0.10", "93.184.0.10", 4],
+    ["2606:4700::1111", "2606:4700:0:0:0:0:0:1111", 6],
+    // 6to4 of a public address: connected to as itself, judged as both.
+    ["2002:5db8:d822::1", "2002:5db8:d822:0:0:0:0:1", 6],
+    // The well-known NAT64 prefix stands for the IPv4 address, which Novi connects to.
+    ["64:ff9b::5db8:d822", "93.184.216.34", 4],
+  ])("reaches %s, at %s", async (host, address, family) => {
+    await expect(forService(host)).resolves.toEqual({ address, family });
+  });
+
+  it.each([
+    // IANA's special-purpose registries: not globally reachable.
+    "192.0.0.8",
+    "192.0.2.1",
+    "192.88.99.1",
+    "198.18.0.1",
+    "198.51.100.7",
+    "203.0.113.7",
+    "240.0.0.1",
+    "2001:db8::1",
+    "3fff::1",
+    "2001:2::1",
+    "64:ff9b:1::a00:1",
+    // Outside IPv6's global unicast space.
+    "fec0::1",
+    "100::1",
+    "5f00::1",
+    "fd12:3456::1",
+    // 6to4 and Teredo carrying private addresses (10.0.0.1; Teredo inverts its bits).
+    "2002:a00:1::1",
+    "2001:0:4136:e378:8000:63bf:f5ff:fffe",
+  ])("treats %s as not public: reached only where the operator names it", async (host) => {
+    const error = await refusal(forService(host));
+    expect(error.code).toBe("forbidden");
+    expect(error.message).toMatch(/private network or this machine/);
+  });
+
+  it.each([
+    ["168.63.129.16", /cloud metadata service/],
+    ["::ffff:168.63.129.16", /cloud metadata service/],
+    ["2002:a83f:8110::1", /cloud metadata service/],
+    ["2002:a9fe:a9fe::1", /link-local/],
+    ["2001:0:4136:e378:8000:63bf:5601:5601", /link-local/],
+  ])("never reaches %s, whatever is allowed", async (host, why) => {
+    const allowing = createConnectContext({
+      allowedHosts: ["168.63.0.0/16", "2002::/16", "2001::/32", "::/0"],
+      lookup,
+    });
+    for (const privateAllowed of [true, false]) {
+      const error = await refusal(allowing.resolveHost(host, 80, { privateAllowed }));
+      expect(error.code).toBe("forbidden");
+      expect(error.message).toMatch(why);
+    }
+  });
+});
+
 describe("resolveHost with an allow list", () => {
   const context = createConnectContext({
     lookup,

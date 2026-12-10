@@ -181,7 +181,8 @@ These hold on every screen; each was a real defect found in review.
   limit across three processes, taking over a statement from a server
   stopped and one killed, a server suspended for 15 seconds, cache
   lifetime changes against replaced results, and a synced source's sync
-  taken over from a server suspended just before publishing. Run it after
+  taken over from a server suspended just before publishing, and from one
+  suspended after publishing, before reading the copy's tables. Run it after
   a change to how servers share a source's limit, statements, results, or
   a synced source's copy.
 - The web app is checked as it is served, not only in the dev server, which

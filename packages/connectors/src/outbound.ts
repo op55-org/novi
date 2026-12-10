@@ -3,7 +3,7 @@ import { request as httpsRequest } from "node:https";
 import type { LookupFunction } from "node:net";
 import { createGunzip } from "node:zlib";
 import { isNoviError } from "@novi/core";
-import { parseAddress, unwrapAddress } from "./addresses.ts";
+import { formatAddress, parseAddress, unwrapAddress } from "./addresses.ts";
 import type { ConnectContext } from "./types.ts";
 
 /**
@@ -58,7 +58,10 @@ export const SERVICE_CALLER: OutboundCaller = {
   honorsWaits: true,
 };
 
-/** A place on this machine the operator opens to plain `http`: `localhost` or a loopback address, and a port. */
+/**
+ * A place on this machine the operator opens to plain `http`: `localhost`
+ * or a loopback address (as a URL writes it, without brackets), and a port.
+ */
 export interface LoopbackPlace {
   host: string;
   port: number;
@@ -71,6 +74,19 @@ export interface LoopbackPlace {
 export type LoopbackHttp = "any" | readonly LoopbackPlace[];
 
 /**
+ * A host as loopback places are compared: read as a URL reads it (`127.1`
+ * is `127.0.0.1`, `[0:0:0:0:0:0:0:1]` is `[::1]`), and an address then as
+ * the one Novi connects to (`::ffff:127.0.0.1` is `127.0.0.1`). The
+ * operator's list and a request's address are both read this way, so a
+ * place matches every way of writing it.
+ */
+function placeHost(hostname: string): string {
+  const name = hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  const bytes = parseAddress(name);
+  return bytes === null ? name : formatAddress(unwrapAddress(bytes));
+}
+
+/**
  * Reads a list of loopback places (`NOVI_SYNC_LOOPBACK_HTTP`):
  * `127.0.0.1:3241, localhost:8080, [::1]:9000`, separated by commas.
  * Throws an `Error` saying which entry it cannot read.
@@ -79,10 +95,15 @@ export function parseLoopbackPlaces(text: string): LoopbackPlace[] {
   const places: LoopbackPlace[] = [];
   for (const entry of text.split(",").map((each) => each.trim())) {
     if (entry === "") continue;
-    const found = /^(\[[^\]]+\]|[^:[\]]+):(\d{1,5})$/.exec(entry);
-    const host = found?.[1]?.replace(/^\[|\]$/g, "").toLowerCase() ?? "";
+    const found = /^(\[[^\]]+\]|[^:[\]/@?#\\]+):(\d{1,5})$/.exec(entry);
+    let host = "";
+    try {
+      host = found?.[1] ? new URL(`http://${found[1]}/`).hostname.replace(/^\[|\]$/g, "") : "";
+    } catch {
+      // Not a host a URL can hold: refused below.
+    }
     const port = Number(found?.[2]);
-    if (!found || !isLoopbackName(host) || !Number.isInteger(port) || port < 1 || port > 65_535) {
+    if (!isLoopbackName(host) || !Number.isInteger(port) || port < 1 || port > 65_535) {
       throw new Error(
         `"${entry}" is not a loopback address or localhost with a port, such as 127.0.0.1:3241.`,
       );
@@ -193,7 +214,9 @@ export async function prepareOutbound(
   const opened =
     onThisMachine &&
     (rules.loopbackHttp === "any" ||
-      rules.loopbackHttp.some((place) => place.port === port && place.host === host));
+      rules.loopbackHttp.some(
+        (place) => place.port === port && placeHost(place.host) === placeHost(host),
+      ));
   let checked: { address: string; family: 4 | 6 };
   try {
     checked = await rules.resolveHost(host, port, {

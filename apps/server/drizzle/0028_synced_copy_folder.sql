@@ -1,0 +1,1 @@
+ALTER TABLE "synced_copies" ADD COLUMN "folder" text;

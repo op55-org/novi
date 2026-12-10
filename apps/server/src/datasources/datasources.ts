@@ -28,7 +28,7 @@ import type { Actor, Services } from "../services.ts";
 import { datasourceSecret } from "./connections.ts";
 import { checkFormValue, secretControlKeys, splitSecrets } from "./forms.ts";
 import { queueSync, syncKey } from "./sync.ts";
-import { copyState, startCopyOver, stopCopySync } from "./synced.ts";
+import { copyState, startCopyOver, stopCopySync, syncAgain } from "./synced.ts";
 
 /**
  * Data sources: adding, changing, and removing them (administrators), and
@@ -706,6 +706,8 @@ export async function requestSync(
 ): Promise<SyncRequest> {
   await loadSource(services, id);
   return transaction(services.db, async (tx) => {
+    // A source whose passes stopped their servers is read again when an administrator asks.
+    await syncAgain(tx, id);
     // The job already waiting can finish between the enqueue and the look: then enqueue again.
     for (let tries = 0; tries < 3; tries++) {
       const queued = await queueSync(services, tx, id);

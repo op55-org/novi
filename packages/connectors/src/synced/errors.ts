@@ -6,6 +6,7 @@ import {
   NoviError,
   secretKeys,
 } from "@novi/core";
+import type { SyncedContext } from "./types.ts";
 
 /**
  * The longest a service may make a sync wait, in seconds: a day. A wait
@@ -54,35 +55,177 @@ export function throttledFor(error: unknown): number | null {
 export const MAX_SERVICE_TEXT = 1000;
 
 /**
+ * The shortest secret Novi finds in a service's words and takes out, in
+ * characters. A shorter one could be any word or number in them, so for a
+ * source with one Novi keeps none of the service's words: its errors say,
+ * in Novi's words, what Novi did and what it got (`errorWithoutSecrets`).
+ * At this length every form `withoutSecrets` looks for is at least ten
+ * characters but the secret itself.
+ */
+export const MIN_REMOVED_SECRET = 8;
+
+/** Whether a service's words can be kept with `secrets` taken out: not with one too short to find. */
+export function keepsServiceWords(secrets: readonly (string | null | undefined)[]): boolean {
+  return secrets.every(
+    (secret) => typeof secret !== "string" || secret === "" || secret.length >= MIN_REMOVED_SECRET,
+  );
+}
+
+/** What is kept in place of a service's words when a secret is too short to take out of them. */
+const NOT_KEPT = `Novi keeps none of the service's own words for this source: one of its secrets is shorter than ${MIN_REMOVED_SECRET} characters, too short to find and take out of them.`;
+
+/**
+ * The forms of `secret` a service's honest echo takes as it is, each long
+ * enough to find without mangling ordinary words: as sent; encoded for a
+ * URL, once, twice, and as a form field (a blank as `+`); and in base64
+ * (standard and for URLs), whole, and at each of the three places it can
+ * begin inside a longer text, as in Basic authentication's `user:secret`:
+ * the characters that hold only the secret's bits. Escaped for JSON, it is
+ * found by `jsonEchoOf`.
+ */
+function echoesOf(secret: string): string[] {
+  const forms = new Set<string>([secret]);
+  const url = encodeURIComponent(secret);
+  forms.add(url);
+  forms.add(url.replaceAll("%20", "+"));
+  forms.add(encodeURIComponent(url));
+  const bytes = Buffer.from(secret, "utf8");
+  // Alone, whole with its padding; inside a longer text, the characters only its bits make.
+  forms.add(bytes.toString("base64"));
+  forms.add(bytes.toString("base64url"));
+  for (const before of [0, 1, 2]) {
+    const encoded = Buffer.concat([Buffer.alloc(before), bytes]).toString("base64");
+    // The first characters hold bits of what comes before; past `end`, of what comes after.
+    const start = [0, 2, 3][before] ?? 0;
+    const end = Math.floor(((before + bytes.length) * 8) / 6);
+    const core = encoded.slice(start, end);
+    forms.add(core);
+    forms.add(core.replaceAll("+", "-").replaceAll("/", "_"));
+  }
+  return [...forms].filter((form) => form.length >= MIN_REMOVED_SECRET);
+}
+
+/** JSON's short escapes, by the character each stands for. */
+const SHORT_ESCAPES: Readonly<Record<string, string>> = {
+  '"': '\\"',
+  "\\": "\\\\",
+  "/": "\\/",
+  "\b": "\\b",
+  "\f": "\\f",
+  "\n": "\\n",
+  "\r": "\\r",
+  "\t": "\\t",
+};
+
+/** `text` matched as it is by a regular expression. */
+const literally = (text: string) => text.replace(/[\\^$.*+?()[\]{}|/-]/g, "\\$&");
+
+/**
+ * `secret` escaped for JSON, as any writer escapes it: each character as it
+ * is, as `\uXXXX` (in either case), or by its short escape (`\/`, `\"`),
+ * whichever each writer chose for it (one escapes `+`, another `/`, another
+ * all but letters and digits). Each step offers a few alternatives that
+ * begin differently, so its work is at most the text's length times the
+ * secret's, on a text cut to what is kept.
+ */
+function jsonEchoOf(secret: string): RegExp {
+  let pattern = "";
+  for (let at = 0; at < secret.length; at++) {
+    const unit = secret.charAt(at);
+    const hex = secret
+      .charCodeAt(at)
+      .toString(16)
+      .padStart(4, "0")
+      .replace(/[a-f]/g, (digit) => `[${digit}${digit.toUpperCase()}]`);
+    const short = SHORT_ESCAPES[unit];
+    pattern += `(?:${literally(unit)}|\\\\u${hex}${short === undefined ? "" : `|${literally(short)}`})`;
+  }
+  return new RegExp(pattern, "g");
+}
+
+/**
  * Words a service had a part in (an error's message, which may quote the
  * service or name its projects), as Novi keeps or shows them: with every
- * secret of the form taken out (`secrets`, the values of its `secret`
- * controls) and at most `MAX_SERVICE_TEXT` characters. Used wherever a
- * sync's or a test's words are stored or answered, whatever the kind.
+ * secret taken out in each form an honest echo of it takes (`jsonEchoOf`,
+ * then `echoesOf`),
+ * and at most `MAX_SERVICE_TEXT` characters. With a secret shorter than
+ * `MIN_REMOVED_SECRET`, none of the words are kept. Used wherever a sync's
+ * or a test's words are stored, logged, or answered, whatever the kind.
+ * `secrets` are the form's (`secretsOf`) and those the kind holds
+ * (`SyncedContext.heldSecret`).
  */
 export function withoutSecrets(
   text: string,
   secrets: readonly (string | null | undefined)[],
 ): string {
-  let out = text;
-  // Longest first, so a secret that holds another is taken out whole.
+  if (!keepsServiceWords(secrets)) return NOT_KEPT;
   const known = secrets
-    .filter((secret): secret is string => typeof secret === "string" && secret.length >= 4)
+    .filter((secret): secret is string => typeof secret === "string" && secret !== "")
     .sort((a, b) => b.length - a.length);
-  for (const secret of known) {
-    out = out.split(secret).join("[hidden]");
-    // As a service may echo it: encoded for a URL, or in Basic authentication's base64.
-    for (const form of [
-      encodeURIComponent(secret),
-      Buffer.from(`:${secret}`, "utf8").toString("base64"),
-    ]) {
-      if (form !== secret && form.length >= 4) out = out.split(form).join("[hidden]");
-    }
-  }
+  // Longest first, so a form that holds another is taken out whole.
+  const forms = [...new Set(known.flatMap(echoesOf))].sort((a, b) => b.length - a.length);
+  // Only what may be kept is looked at: enough past it that a secret begun inside is found whole,
+  // escaped for JSON (six characters for each of its own) or in any other form.
+  const longest = Math.max(forms[0]?.length ?? 0, 6 * (known[0]?.length ?? 0));
+  let out = text.slice(0, 2 * (MAX_SERVICE_TEXT + longest));
+  for (const secret of known) out = out.replace(jsonEchoOf(secret), "[hidden]");
+  for (const form of forms) out = out.split(form).join("[hidden]");
   const chars = Array.from(out);
   return chars.length <= MAX_SERVICE_TEXT
     ? out
     : `${chars.slice(0, MAX_SERVICE_TEXT - 1).join("")}…`;
+}
+
+/**
+ * What a connection did on the network, for words that hold nothing of the
+ * service's: how many answers it got, and the last one's host and status.
+ */
+export interface ServiceTrace {
+  answered: number;
+  last: { host: string; status: number } | null;
+}
+
+/**
+ * A sync's or a connection test's view of its service: `context` as the
+ * kind is given it, recording each answer in `trace` and each value the
+ * kind tells of with `heldSecret` in `held`, so its errors can be cleaned
+ * of those values and, where none of the service's words are kept, told in
+ * Novi's words.
+ */
+export function watchService(context: SyncedContext): {
+  context: SyncedContext;
+  trace: ServiceTrace;
+  held: string[];
+} {
+  const trace: ServiceTrace = { answered: 0, last: null };
+  const held: string[] = [];
+  return {
+    trace,
+    held,
+    context: {
+      ...context,
+      async fetch(url, request) {
+        const response = await context.fetch(url, request);
+        trace.answered++;
+        trace.last = { host: new URL(url).host, status: response.status };
+        return response;
+      },
+      heldSecret(value) {
+        // Each value once: a kind may name the same credentials before every request.
+        if (typeof value === "string" && value !== "" && !held.includes(value)) held.push(value);
+        context.heldSecret?.(value);
+      },
+    },
+  };
+}
+
+/** What a failure was, in Novi's words only: what was being done, and the last answer it got. */
+function inNovisWords(doing: string, trace: ServiceTrace | null): string {
+  const got =
+    trace === null || trace.last === null
+      ? "Novi had no answer from the service."
+      : `Novi's last request went to ${trace.last.host}, which answered ${trace.last.status}.`;
+  return `${doing} ${got} ${NOT_KEPT}`;
 }
 
 /** The values of a form's secrets in `config`: what `withoutSecrets` takes out. */
@@ -107,13 +250,32 @@ function jsonWithoutSecrets(value: Json, secrets: readonly string[]): Json {
 
 /**
  * An error a kind threw, as the server may show or log it: a `NoviError`
- * keeps its code, with the form's secrets taken out of its message and
- * details (`withoutSecrets`); anything else becomes an `Error` whose
- * message has them taken out, and nothing more of it (no cause, whose
- * text could hold one). Used on every error of a connection test and a
- * sync, whatever the kind.
+ * keeps its code, with `secrets` taken out of its message and details
+ * (`withoutSecrets`); anything else becomes an `Error` whose message has
+ * them taken out, and nothing more of it (no cause, whose text could hold
+ * one). Where a secret is too short to take out (`keepsServiceWords`), the
+ * message is Novi's words only: `doing` (what failed, as a sentence) and
+ * the last answer `trace` saw, and only numbers of the details are kept.
+ * Used on every error of a connection test and a sync, whatever the kind.
  */
-export function errorWithoutSecrets(error: unknown, secrets: readonly string[]): Error {
+export function errorWithoutSecrets(
+  error: unknown,
+  secrets: readonly string[],
+  told: { doing: string; trace: ServiceTrace | null } = { doing: "It failed.", trace: null },
+): Error {
+  if (!keepsServiceWords(secrets)) {
+    const numbers =
+      isNoviError(error) && error.details !== undefined
+        ? Object.fromEntries(
+            Object.entries(error.details).filter(([, value]) => typeof value === "number"),
+          )
+        : {};
+    return new NoviError(
+      isNoviError(error) ? error.code : "datasource-unavailable",
+      inNovisWords(told.doing, told.trace),
+      Object.keys(numbers).length > 0 ? { details: numbers } : {},
+    );
+  }
   if (isNoviError(error)) {
     return new NoviError(error.code, withoutSecrets(error.message, secrets), {
       ...(error.details === undefined
