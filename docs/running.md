@@ -576,7 +576,7 @@ terminates TLS in front of it.
 | Path | Answers |
 | --- | --- |
 | `/api/v1/health/live` | The process is up. |
-| `/api/v1/health/ready` | Novi can serve: its database is reachable and its schema is current. Use this one for load balancers. |
+| `/api/v1/health/ready` | Novi can serve: its database answers within 2 seconds (not while every connection of its pool is held) and its schema is current. Use this one for load balancers. |
 
 ## New versions
 

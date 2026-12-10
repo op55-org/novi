@@ -27,3 +27,25 @@ export const isTransientConflict = (error: unknown): boolean => {
   const state = sqlState(error);
   return state === "40P01" || state === "40001";
 };
+
+/**
+ * No connection to the application database could be had in time, or the
+ * one in use was lost or ended by the database: the request may succeed
+ * when it is made again.
+ */
+export function isUnreachable(error: unknown): boolean {
+  const state = sqlState(error);
+  if (state !== undefined && (state.startsWith("08") || /^57P0[1-3]$/.test(state))) return true;
+  for (let current = error, depth = 0; current && depth < 4; depth++) {
+    const message = current instanceof Error ? current.message : "";
+    if (
+      /timeout exceeded when trying to connect|Connection terminated|connection timeout|ECONNREFUSED|ECONNRESET/i.test(
+        message,
+      )
+    ) {
+      return true;
+    }
+    current = typeof current === "object" && "cause" in current ? current.cause : undefined;
+  }
+  return false;
+}

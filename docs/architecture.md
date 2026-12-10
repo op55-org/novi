@@ -1350,6 +1350,17 @@ the rows of servers that died) runs on the pool, on its own.
   holds nothing at any source (its rows went with the old one) before it
   counts as current; the rebalance after the heartbeat writes what it
   holds.
+- **A server whose pool cannot serve gives up what it holds.** Its
+  heartbeat goes on while every connection of its pool is held, so the
+  heartbeat alone does not show the server can keep what it holds. When
+  the database has answered none of the statements that follow its
+  heartbeats for a lease (10 seconds), the heartbeat deletes the server's
+  own row instead of renewing it: its places and claims go to the others,
+  as a dead server's would, and it is not current. Once its pool is
+  answered again it rejoins. Meanwhile readiness answers not ready (it
+  waits 2 seconds for the database), and a request that cannot have a
+  connection is answered `unavailable`, "try again", not as a failure of
+  the server.
 
 **Stopping.** On `SIGTERM` or `SIGINT` a server, in this order:
 
@@ -1399,7 +1410,8 @@ that waits longer is given up and tried again a poll interval later.
 - **The gate** is told whenever what any class may use changes.
 - **The guarantee:** the statements Novi runs on a source at once never
   exceed its limit, except (a) statements of a server whose row lapsed
-  (it died, was suspended, or lost the database for 10 seconds), which are
+  (it died, was suspended, lost the database, or could not use its pool,
+  for 10 seconds), which are
   no longer counted and may run on in the engine until it notices; and
   (b) after an administrator lowers the limit, statements already running.
   A server starts nothing once its last good heartbeat was sent 6 seconds

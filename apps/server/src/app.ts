@@ -8,6 +8,7 @@ import type { Config } from "./config.ts";
 import { type ConnectContextFactory, createConnectionManager } from "./datasources/connections.ts";
 import { SYNC_JOB_TIMEOUT_MS } from "./datasources/sync.ts";
 import type { Database } from "./db/database.ts";
+import { isUnreachable } from "./db/errors.ts";
 import type { Signals } from "./db/signals.ts";
 import { createEngineRegistry, type EngineDefinition } from "./engines.ts";
 import { createAddressResolver, peerAddress } from "./http/client-address.ts";
@@ -215,6 +216,16 @@ export function createApp(deps: AppDependencies): NoviApp {
       failure = error;
     } else if (error instanceof HTTPException && error.status < 500) {
       failure = new NoviError("invalid-request", "The request could not be read.");
+    } else if (isUnreachable(error)) {
+      // Its connections are all busy, or the database is gone for now: asking again may work.
+      services.logger.warn("A request could not reach the application database.", {
+        requestId: c.get("request")?.requestId,
+        path: c.req.path,
+      });
+      failure = new NoviError(
+        "unavailable",
+        "This server cannot reach the application database at the moment. Try again in a moment.",
+      );
     } else {
       const requestId = c.get("request")?.requestId;
       services.logger.error("A request failed.", { requestId, path: c.req.path, error });

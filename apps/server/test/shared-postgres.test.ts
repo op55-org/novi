@@ -1,12 +1,16 @@
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { sql } from "drizzle-orm";
+import { healthRoutes, runRoutes } from "@novi/core";
+import { eq, sql } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
+import type { NoviApp } from "../src/app.ts";
 import { rowsOf } from "../src/db/database.ts";
 import { DATABASE_LIMITS } from "../src/db/limits.ts";
+import { servers } from "../src/db/schema.ts";
 import { SHARES_LOCK_TIMEOUT_MS } from "../src/pipeline/shares.ts";
 import { type Cluster, ON_POSTGRES, POSTGRES_URL, startCluster } from "./support/cluster.ts";
-import { run, sleep, waitFor } from "./support/cluster-runs.ts";
+import { opening, run, sleep, waitFor } from "./support/cluster-runs.ts";
+import { TestClient } from "./support/server.ts";
 
 /**
  * What only a PostgreSQL server shows: each server with pools of its own,
@@ -20,6 +24,36 @@ afterEach(async () => {
   await cluster?.stop();
   cluster = null;
 });
+
+/**
+ * Holds every connection of `server`'s pool (four in the cluster) in a
+ * statement for `seconds`. Resolves once the database runs all four, with
+ * what resolves when they are given back.
+ */
+async function holdPool(
+  on: Cluster,
+  server: number,
+  seconds: number,
+): Promise<{ released: Promise<unknown> }> {
+  const db = on.servers[server]?.database.db;
+  const name = on.servers[server]?.name;
+  if (!db || !name) throw new Error("No such server.");
+  const released = Promise.all(
+    Array.from({ length: 4 }, () =>
+      db.transaction((tx) => tx.execute(sql`select pg_sleep(${seconds})`)).catch(() => null),
+    ),
+  );
+  await waitFor(async () => {
+    const rows = rowsOf(
+      await on.db.execute(
+        sql`select count(*)::int as n from pg_stat_activity
+            where application_name = ${name} and query like 'select pg_sleep%'`,
+      ),
+    );
+    return Number(rows[0]?.n) === 4;
+  });
+  return { released };
+}
 
 /** How many servers have a current row, by the database's clock. */
 async function live(on: Cluster): Promise<number> {
@@ -121,5 +155,91 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
     } finally {
       child.kill("SIGKILL");
     }
+  });
+
+  it("gives up what a server holds while its pool cannot serve, and takes it again after", {
+    timeout: 90_000,
+  }, async () => {
+    const timing = { heartbeatMs: 200, leaseMs: 2_000, pollMs: 100, fastPollMs: 50 };
+    cluster = await startCluster({
+      database: "postgres",
+      servers: 2,
+      statementLimit: 1,
+      delayMs: 10,
+      timing,
+      runLimits: { perUser: 50, queueWaitMs: 60_000 },
+    });
+    const on = cluster;
+    const gate = opening();
+    on.source.hold = (text) => (text.includes("'a'") ? gate.promise : null);
+    // Server 0 runs 'a' on the only place.
+    const a = run(on, 0, "analyst", on.native("select 'a' as n"));
+    await waitFor(() => on.source.running === 1);
+    const membership = on.servers[0]?.novi.services.membership;
+    try {
+      const heldFrom = Date.now();
+      const held = await holdPool(on, 0, 20);
+      // It cannot serve: not ready, within the bound readiness waits (asked as a load balancer
+      // asks, without a session).
+      const ready = await new TestClient(on.servers[0]?.novi as NoviApp).call(
+        healthRoutes.ready,
+        {},
+      );
+      expect(ready.status).toBe(503);
+      // Within about a lease it gives up its places: server 1's run gets the place.
+      const c = run(on, 1, "analyst", on.native("select 'c' as n"));
+      await waitFor(() => on.source.received.some((s) => s.text.includes("'c'")), 20_000);
+      const tookMs = Date.now() - heldFrom;
+      console.info(
+        `A server whose pool was held: another server's run had its place ${tookMs} ms later (a lease is ${timing.leaseMs} ms).`,
+      );
+      expect(membership?.current).toBe(false);
+      expect((await c).error).toBeNull();
+      // A run asked of it meanwhile is told to try again, not that the server failed.
+      const asked = await on
+        .client(0, "analyst")
+        .call(runRoutes.adHoc, { body: { query: on.native("select 'b' as n") } });
+      expect(Date.now() - heldFrom).toBeLessThan(20_000);
+      expect(asked.status).toBe(503);
+      expect(asked.body).toMatchObject({
+        error: { code: "unavailable", message: expect.stringContaining("Try again") },
+      });
+      await held.released;
+      // Its pool answers again: it rejoins, is ready, and its run ends.
+      await waitFor(() => membership?.current === true, 20_000);
+      expect((await on.client(0, "admin").call(healthRoutes.ready, {})).status).toBe(200);
+      gate.open();
+      expect((await a).error).toBeNull();
+    } finally {
+      gate.open();
+    }
+  });
+
+  it("keeps a server current while its pool is busy, by a heartbeat on a connection of its own", {
+    timeout: 60_000,
+  }, async () => {
+    cluster = await startCluster({
+      database: "postgres",
+      servers: 2,
+      statementLimit: 2,
+      delayMs: 10,
+      timing: { heartbeatMs: 200, leaseMs: 5_000, pollMs: 100, fastPollMs: 50 },
+    });
+    const on = cluster;
+    const id = on.servers[0]?.novi.services.membership?.id as string;
+    const seen = async () =>
+      (
+        await on.db.select({ at: servers.seenAt }).from(servers).where(eq(servers.id, id))
+      )[0]?.at.getTime() ?? 0;
+    // Its pool is busy for two seconds, less than a lease.
+    const held = await holdPool(on, 0, 2);
+    await sleep(300);
+    const early = await seen();
+    await sleep(1_200);
+    const late = await seen();
+    await held.released;
+    // Its heartbeat renewed its row meanwhile, and it stayed current.
+    expect(late).toBeGreaterThan(early);
+    expect(on.servers[0]?.novi.services.membership?.current).toBe(true);
   });
 });
