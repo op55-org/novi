@@ -552,6 +552,15 @@ export const syncedCopies = pgTable("synced_copies", {
    * may then be gone on with by the next.
    */
   claim: text("claim"),
+  /**
+   * Passes in a row that took the claim and left no outcome: their server
+   * died or stalled before it recorded how the pass ended (a pass is ended
+   * by what it records, and by letting the claim go after what follows a
+   * publish). Taking the claim counts one; recording an outcome sets it to
+   * none. A pass that finds `MAX_UNENDED_PASSES` is not run: the round
+   * ends, and the source is not read again until an administrator asks.
+   */
+  unendedPasses: integer("unended_passes").notNull().default(0),
   /** While the service has asked Novi to wait: when its sync may go on. */
   waitUntil: at("wait_until"),
   updatedAt: updatedAt(),

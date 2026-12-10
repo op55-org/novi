@@ -3,7 +3,7 @@ import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Database, Readiness } from "../src/db/database.ts";
 import { jobs } from "../src/db/schema.ts";
-import { createJobQueue, type JobHandler } from "../src/jobs/queue.ts";
+import { createJobQueue, type JobHandler, WouldRepeat } from "../src/jobs/queue.ts";
 import type { Clock } from "../src/platform/clock.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
 import { freshDatabase, hasPostgres, ON_REAL_SESSIONS } from "./support/postgres.ts";
@@ -353,6 +353,39 @@ describe.skipIf(!hasPostgres)(`claims ${ON_REAL_SESSIONS}`, () => {
 });
 
 describe("deadlines", () => {
+  it("tries a failed job again later, and fails at once one whose failure would repeat", async () => {
+    const name = kind();
+    const runner = queue();
+    const failures = [
+      new NoviError("datasource-unavailable", "The service did not answer."),
+      new WouldRepeat(new NoviError("datasource-unavailable", "A value does not fit its column.")),
+    ];
+    runner.register(name, async () => {
+      throw failures.shift();
+    });
+    const id = await server.services.jobs.enqueue(server.services.db, { kind: name });
+    const before = server.clock.now().getTime();
+    expect(await runner.runNext()).toBe(true);
+    const retried = await row(id);
+    expect(retried).toMatchObject({
+      status: "queued",
+      attempts: 1,
+      lastError: "The service did not answer.",
+    });
+    expect(retried?.runAt.getTime()).toBe(before + 30_000);
+
+    server.clock.advance(30_000);
+    expect(await runner.runNext()).toBe(true);
+    // Its third attempt is left unused: another would meet the same failure.
+    expect(await row(id)).toMatchObject({
+      status: "failed",
+      attempts: 2,
+      maxAttempts: 3,
+      lastError: "A value does not fit its column.",
+    });
+    expect(await runner.runNext()).toBe(false);
+  });
+
   it("stops a handler at its deadline, and the job fails saying so", async () => {
     const name = kind();
     const runner = queue();

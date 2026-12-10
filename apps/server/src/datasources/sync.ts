@@ -67,6 +67,16 @@ export const SYNC_PASS_MS = 10 * 60_000;
 export const SYNC_ROUND_MS = 24 * 60 * 60_000;
 
 /**
+ * How many passes of a synced source's copy in a row may take its claim and
+ * leave no outcome (their server died or stalled) before the next is not
+ * run: one that died, and one more, which may have died for another reason.
+ * A pass that kills its server (it runs out of memory on what the service
+ * sends) would otherwise be handed from server to server, killing each.
+ * See `synced_copies.unended_passes`.
+ */
+export const MAX_UNENDED_PASSES = 2;
+
+/**
  * A condition a pass's writes are made under, besides its round: checked
  * first in each transaction that writes the source's sync state or its
  * tables, holding what it checked until that transaction ends; false, and
@@ -659,7 +669,8 @@ class RoundTooOld extends Error {}
  * another, and for one that has not begun a sync since it was added or its
  * connection or schemas changed. A synced source whose service asked Novi
  * to wait is not queued until the wait is over; one an administrator
- * stopped waits for its interval.
+ * stopped waits for its interval; one whose passes stopped their servers
+ * (`MAX_UNENDED_PASSES`) waits for an administrator to sync it.
  */
 export async function queueDueSyncs(services: Services): Promise<void> {
   const now = services.clock.now().getTime();
@@ -670,11 +681,17 @@ export async function queueDueSyncs(services: Services): Promise<void> {
       startedAt: dataSources.syncStartedAt,
       progress: dataSources.syncProgress,
       waitUntil: syncedCopies.waitUntil,
+      claim: syncedCopies.claim,
+      unendedPasses: syncedCopies.unendedPasses,
     })
     .from(dataSources)
     .leftJoin(syncedCopies, eq(syncedCopies.datasourceId, dataSources.id));
   for (const source of sources) {
     if (source.waitUntil !== null && source.waitUntil.getTime() > now) continue;
+    // Its passes stopped their servers: it waits for an administrator (`syncAgain`). One whose
+    // last pass still holds the claim is queued, so the next pass ends its round in words.
+    const held = (source.unendedPasses ?? 0) >= MAX_UNENDED_PASSES && source.claim === null;
+    if (held) continue;
     const continuing =
       source.progress?.stoppedBy === "time-limit" || source.progress?.stoppedBy === "stopped";
     const due =

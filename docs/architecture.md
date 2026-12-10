@@ -1510,6 +1510,26 @@ asks its questions there.
   (it begins a working copy of its own; what no row names is tidied); or
   the row naming both (published). `synced-writers.test.ts` walks each,
   on PGlite and on PostgreSQL.
+- **A pass that stops its server is not handed on and on.** A server
+  that dies part way through a pass (out of memory on what a service
+  sends, or killed) records nothing, and the queue hands its job to the
+  next server when its lease runs out on the database's clock. So taking
+  the claim counts a pass begun (`synced_copies.unended_passes`), and
+  recording how it ended, or letting the claim go after what follows a
+  publish, counts none. A pass that finds two before it (one that died,
+  and one more, which may have died for another reason) runs nothing: the
+  round ends, its working copy is let go, the source's last sync says the
+  sync stopped the server running it twice and that questions read the
+  copy before, and no schedule reads it again until an administrator
+  syncs it now or starts the copy over.
+- **A failure the next pass would meet again** (one the store marks
+  `discardWorking`: a value its column cannot hold, the copy's largest
+  size, a full disk, a statement of its own that DuckDB refuses) ends the
+  round and is not tried again by the queue; the source waits for its
+  interval or an administrator. Any other failure (the service
+  unreachable or refusing) keeps the working copy and is tried again
+  after 30 seconds and 2 minutes. The table of every way a pass ends, the
+  source's status, and what the queue does is in `datasources/synced.ts`.
 - **The folder of copies belongs to one installation**: a marker in it
   (`.novi-installation.json`, written whole and linked into place) names
   the installation (its id is in the application database's settings)
@@ -3932,7 +3952,11 @@ startup.
   on it; a job whose lease runs out (its server died or stalled) is
   queued again, or failed once its attempts are used up, and only the
   claim that holds it may record how it ended. Jobs therefore run at least once, and each kind has a
-  deadline past which it is stopped.
+  deadline past which it is stopped. A failed job is tried again after 30
+  seconds and 2 minutes, unless its handler says another attempt would
+  meet the same failure (`WouldRepeat`): it then fails at once. How each
+  way a run ends is handled is stated once, in `jobs/queue.ts`; for a
+  synced source's sync, in `datasources/synced.ts`.
 - `/api/v1/health/live` says the process is up; `/api/v1/health/ready`
   says it can serve. An unreachable data source does not make Novi unready.
 - **AWS.** `deploy/aws` describes ECS on Fargate behind an Application Load

@@ -31,7 +31,34 @@ import type { Logger } from "../platform/logger.ts";
  * **Every handler has a deadline** (`timeoutMs` when registered). At the
  * deadline its signal aborts; the job fails (and is retried while it has
  * attempts) once the handler stops, or after a short grace if it does not.
+ *
+ * **How a run ends, and what the queue does then:**
+ *
+ * | The run | The job |
+ * | --- | --- |
+ * | Its handler returns | Done |
+ * | Its handler throws `WouldRepeat` (a failure another attempt would meet again) | Failed at once, its attempts left unused: what runs it next is whatever queues it (a schedule, a person) |
+ * | Its handler throws anything else, or passes its deadline | Queued again after 30 s, then 2 minutes (the square of the attempt, in half minutes); failed once its attempts (3 unless enqueued with others) are used up |
+ * | Its server dies or stalls past the lease (2 minutes, the database's clock) | Queued again at once by the next server to look, or failed once its attempts are used up |
+ * | It lost its lease while it ran | Nothing: the run that has the job records how it ends |
  */
+
+/**
+ * A failure another attempt would meet again, thrown by a handler that has
+ * recorded it where people read it: the job fails at once instead of being
+ * retried. Its message is the failure's, in words for an administrator.
+ */
+export class WouldRepeat extends Error {
+  constructor(failure: unknown) {
+    super(
+      failure instanceof NoviError
+        ? failure.message
+        : "The job failed; the server log has details.",
+      { cause: failure },
+    );
+    this.name = "WouldRepeat";
+  }
+}
 
 /** What a handler is given about the run. */
 export interface JobRun {
@@ -352,10 +379,10 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
     }
 
     const message =
-      failure instanceof RunEnded || failure instanceof NoviError
+      failure instanceof RunEnded || failure instanceof NoviError || failure instanceof WouldRepeat
         ? failure.message
         : "The job failed; the server log has details.";
-    const retry = attempt < job.maxAttempts;
+    const retry = attempt < job.maxAttempts && !(failure instanceof WouldRepeat);
     logger.warn("A background job failed.", {
       jobId: job.id,
       kind: job.kind,

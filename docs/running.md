@@ -920,7 +920,11 @@ another database, refuses to start on it, and so does one that cannot
 read the marker, saying what is wrong with it. A sync stops, saying so,
 when the copy it makes would grow past the source's largest copy, or when
 the disk holding it is nearly full (less than 2 GB or 5% of the disk
-free, whichever is more).
+free, whichever is more); such a failure is not tried again until the
+source's next sync. A sync that stopped the server running it twice in a
+row (the server ran out of memory, or was killed) is not run again until
+an administrator chooses "Sync now" or starts the copy over: its last
+sync says so, and questions read the copy before.
 
 #### Trying it against an organization
 

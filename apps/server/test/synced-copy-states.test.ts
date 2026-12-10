@@ -26,6 +26,7 @@ import {
 import { datasourceRoutes, type Json, NoviError, type Query, runRoutes } from "@novi/core";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { queueDueSyncs, syncKey } from "../src/datasources/sync.ts";
 import {
   claimSyncFolder,
   installationId,
@@ -35,6 +36,7 @@ import {
 import { syncCopy, tidyCopies } from "../src/datasources/synced.ts";
 import { dataSources, jobs, syncedCopies } from "../src/db/schema.ts";
 import { syncedEngine } from "../src/engines.ts";
+import { WouldRepeat } from "../src/jobs/queue.ts";
 import { createHttpServer } from "../src/start.ts";
 import { runError, runResult } from "./support/sample-world.ts";
 import { createTestServer, ORIGIN, type TestClient, type TestServer } from "./support/server.ts";
@@ -556,7 +558,7 @@ describe("a working copy's bounds", () => {
       .update(dataSources)
       .set({ copyLimitGb: 0 })
       .where(eq(dataSources.id, id));
-    expect(await pass(id)).toBeInstanceOf(NoviError);
+    expect(await pass(id)).toBeInstanceOf(WouldRepeat);
     const after = await detail(id);
     expect(after.sync.status).toBe("failed");
     expect(after.sync.lastError).toMatch(/grew past this data source's largest copy/);
@@ -569,7 +571,7 @@ describe("a working copy's bounds", () => {
     const id = await addLedger();
     await runJobs();
     disk.free = 1024 ** 3;
-    expect(await pass(id)).toBeInstanceOf(NoviError);
+    expect(await pass(id)).toBeInstanceOf(WouldRepeat);
     expect((await detail(id)).sync.lastError).toMatch(/disk Novi keeps copies on is nearly full/);
     disk.free = null;
     expect(await pass(id)).toBe("published");
@@ -798,6 +800,163 @@ describe("a service that echoes a secret", () => {
     expect(text).not.toContain("Login failed");
     expect(text).not.toContain("password=abc");
     service.refuse = null;
+  });
+});
+
+describe("a pass whose server dies", () => {
+  const JOB = "0193b000-0000-7000-8000-0000000000c2";
+  /**
+   * A pass that takes the claim and never says how it ended, as one whose
+   * server died mid-write: its pull waits until the pass is told it lost
+   * the claim, and then it writes nothing. Given in an object, so awaiting
+   * this does not wait for the pass.
+   */
+  async function dies(id: string): Promise<{ running: Promise<unknown> }> {
+    const reached = new Promise<void>((resolve) => {
+      service.holding = resolve;
+    });
+    service.hold = new Promise<void>(() => {});
+    const running = pass(id);
+    await Promise.race([
+      reached,
+      running.then((ended) => {
+        throw new Error(`The pass ended instead of dying: ${String(ended)}`);
+      }),
+    ]);
+    return { running };
+  }
+
+  async function job(jobId: string) {
+    const [found] = await server.services.db.select().from(jobs).where(eq(jobs.id, jobId));
+    return found;
+  }
+
+  it("is run once more; after two, the round ends in words and the source waits for an administrator", async () => {
+    const id = await addLedger();
+    await runJobs();
+    expect(await total(id)).toBe(30);
+    const first = await dies(id);
+    expect((await copyRow(id)).unendedPasses).toBe(1);
+    // Once more: it may have died for another reason.
+    const second = await dies(id);
+    expect((await copyRow(id)).unendedPasses).toBe(2);
+    service.hold = null;
+    const pulls = service.resumes.length;
+
+    // The next runs nothing: it ends the round, and its job is done, not tried again.
+    const asked = await admin.ok(datasourceRoutes.sync, { params: { id } });
+    await runJobs();
+    expect(service.resumes.length).toBe(pulls);
+    expect(await job(asked.jobId)).toMatchObject({ status: "done", attempts: 1 });
+    const after = await detail(id);
+    expect(after.sync.status).toBe("failed");
+    expect(after.sync.lastError).toBe(
+      "The sync stopped the server running it twice in a row before it could say how it ended (the server ran out of memory, or something stopped it), so Novi does not read this source again until an administrator asks. Questions read the copy before. Sync now to try again, or start the copy over.",
+    );
+    expect(await copyRow(id)).toMatchObject({
+      claim: null,
+      working: null,
+      unendedPasses: 2,
+      lastRun: { outcome: "failed" },
+    });
+    expect(await total(id)).toBe(30);
+    // The passes that died write nothing when they come to.
+    await Promise.all([first.running, second.running]);
+    expect((await detail(id)).sync.lastError).toMatch(/^The sync stopped the server/);
+
+    // The schedule leaves it to an administrator, however long it waits.
+    server.clock.advance(24 * 60 * 60_000);
+    await queueDueSyncs(server.services);
+    expect(await server.services.jobs.pending(server.services.db, syncKey(id))).toBeNull();
+
+    // An administrator's "Sync now" reads it again.
+    service.rows = [...service.rows, { id: 3, amount: 5 }];
+    await admin.ok(datasourceRoutes.sync, { params: { id } });
+    await runJobs();
+    expect((await detail(id)).sync.status).toBe("ok");
+    expect((await copyRow(id)).unendedPasses).toBe(0);
+    expect(await total(id)).toBe(35);
+  });
+
+  it("counts a pass that dies after publishing, before what follows has let the claim go", async () => {
+    const id = await addLedger();
+    await runJobs();
+    const before = (await copyRow(id)).file;
+    // Published, and then its server died reading the copy's tables.
+    let followed!: () => void;
+    const following = new Promise<void>((resolve) => {
+      followed = resolve;
+    });
+    const publishing = syncCopy(server.services, id, {
+      jobId: JOB,
+      signal: new AbortController().signal,
+      afterPublish: async () => {
+        followed();
+        await new Promise<void>(() => {});
+      },
+    }).catch((error: unknown) => error);
+    await following;
+    const published = await copyRow(id);
+    expect(published.file).not.toBe(before);
+    expect(published).toMatchObject({ unendedPasses: 1, lastRun: { outcome: "published" } });
+    expect(published.claim).not.toBeNull();
+    // The next pass goes on, and its outcome counts none again.
+    expect(await pass(id)).toBe("published");
+    expect((await copyRow(id)).unendedPasses).toBe(0);
+    void publishing;
+  });
+
+  it("counts none for a pass that ends in any way it records", async () => {
+    const id = await addLedger();
+    await runJobs();
+    await dies(id);
+    service.hold = null;
+    service.wait = 30;
+    expect(await pass(id)).toBe("unfinished");
+    expect(await copyRow(id)).toMatchObject({ unendedPasses: 0, claim: null });
+    server.clock.advance(60_000);
+    await dies(id);
+    service.hold = null;
+    service.refuse = new NoviError("datasource-unavailable", "The ledger is closed today.");
+    expect(await pass(id)).toBeInstanceOf(NoviError);
+    expect(await copyRow(id)).toMatchObject({ unendedPasses: 0, claim: null });
+    service.refuse = null;
+    await dies(id);
+    service.hold = null;
+    expect(await pass(id)).toBe("published");
+    expect(await copyRow(id)).toMatchObject({ unendedPasses: 0, claim: null });
+  });
+});
+
+describe("what the job queue does with a failed pass", () => {
+  it("tries one again after a failure that may pass, and not one the next pass would meet again", async () => {
+    const id = await addLedger();
+    await runJobs();
+    const jobOf = async (jobId: string) => {
+      const [found] = await server.services.db.select().from(jobs).where(eq(jobs.id, jobId));
+      return found;
+    };
+    service.refuse = new NoviError("datasource-unavailable", "The ledger is closed today.");
+    const closed = await admin.ok(datasourceRoutes.sync, { params: { id } });
+    expect(await server.services.jobs.runNext()).toBe(true);
+    expect(await jobOf(closed.jobId)).toMatchObject({ status: "queued", attempts: 1 });
+    service.refuse = null;
+    server.clock.advance(30_000);
+    await runJobs();
+    expect(await jobOf(closed.jobId)).toMatchObject({ status: "done", attempts: 2 });
+
+    disk.free = 1024 ** 3;
+    const full = await admin.ok(datasourceRoutes.sync, { params: { id } });
+    await runJobs();
+    expect(await jobOf(full.jobId)).toMatchObject({
+      status: "failed",
+      attempts: 1,
+      lastError: expect.stringMatching(/disk Novi keeps copies on is nearly full/),
+    });
+    expect((await detail(id)).sync.status).toBe("failed");
+    expect((await copyRow(id)).working).toBeNull();
+    disk.free = null;
+    expect(await pass(id)).toBe("published");
   });
 });
 
