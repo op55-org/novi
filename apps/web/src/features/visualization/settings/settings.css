@@ -107,6 +107,12 @@
   padding: var(--space-2) 0 0;
 }
 
+/* A closed section or entry keeps its controls' element, hidden: it takes no room. */
+.viz-panel__controls[hidden],
+.viz-entry__controls[hidden] {
+  display: none;
+}
+
 /* One setting: its name with a mark once changed, a way back, the control, help. */
 .viz-setting {
   display: grid;
