@@ -1,15 +1,24 @@
 import { ADMIN_GROUP_ID, NoviError } from "@novi/core";
 import { type SQL, sql } from "drizzle-orm";
+import { inIds, notInIds } from "../db/arrays.ts";
 import { type Executor, rowsOf } from "../db/database.ts";
+import { MANUAL_ORIGIN } from "../db/schema.ts";
 import { readSignInRequired } from "../services/settings.ts";
-import { ADMIN_LOCK } from "./people.ts";
+
+/** Serializes changes that could leave no administrator; an arbitrary constant. */
+export const ADMIN_LOCK = 7_366_840_113;
 
 /**
- * Whether Novi keeps an administrator who can sign in. A change that ends
- * a provider's ways in or the memberships it gave (deleting it, turning it
- * off, mapping nothing to Administrators any more, disconnecting someone)
- * is refused when it would leave none, under the lock every change that
- * can remove an administrator takes.
+ * Whether Novi keeps an administrator who can sign in: the one rule every
+ * change that can take away an administrator, a way in, or a membership of
+ * Administrators asks, under the administrators' lock (`ADMIN_LOCK`), so
+ * two changes at once cannot each count on the administrator the other
+ * takes away. Deactivating someone, taking them out of Administrators,
+ * requiring single sign-on, and what ends a provider's ways in or the
+ * memberships it gave (deleting it, turning it off, mapping nothing to
+ * Administrators any more, disconnecting someone, a sign-in whose claims
+ * no longer give Administrators) each describe what they take away as a
+ * `Change`, counted before it is written.
  *
  * An administrator who can sign in is active, in Administrators, and has a
  * way in: a password while single sign-on is not required, or an identity
@@ -28,9 +37,21 @@ export interface Ending {
   memberships: boolean;
 }
 
+/** What a change takes away, as the rule counts it. Each part is optional. */
+export interface Change {
+  /** What it ends at one provider. */
+  provider?: Ending;
+  /** The people it deactivates. */
+  deactivates?: readonly string[];
+  /** The people whose membership of Administrators that an administrator gave it removes. */
+  removesChosenAdministrators?: readonly string[];
+  /** Whether it requires single sign-on, so that no password is a way in. */
+  requiresSingleSignOn?: boolean;
+}
+
 /** `true` when a row is among what `ending` ends; `false` when nothing ends. */
-function ends(ending: Ending | null, part: "signIn" | "memberships", alias: "m" | "i"): SQL {
-  if (ending === null || !ending[part]) return sql`false`;
+function ends(ending: Ending | undefined, part: "signIn" | "memberships", alias: "m" | "i"): SQL {
+  if (ending === undefined || !ending[part]) return sql`false`;
   const column = alias === "m" ? sql.raw(`"m"."provider_id"`) : sql.raw(`"i"."provider_id"`);
   const user = alias === "m" ? sql.raw(`"m"."user_id"`) : sql.raw(`"i"."user_id"`);
   return ending.userId === undefined
@@ -38,61 +59,73 @@ function ends(ending: Ending | null, part: "signIn" | "memberships", alias: "m" 
     : sql`(${column} = ${ending.providerId} and ${user} = ${ending.userId})`;
 }
 
-/** How many active administrators can sign in once `ending` is done (now, when null). */
+/**
+ * The active administrators who can sign in once `change` is done (now,
+ * when null), by id, in no order.
+ */
 export async function administratorsWhoCanSignIn(
   executor: Executor,
-  ending: Ending | null,
-): Promise<number> {
+  change: Change | null,
+): Promise<string[]> {
+  const { provider, deactivates = [], removesChosenAdministrators = [] } = change ?? {};
+  const required = change?.requiresSingleSignOn === true || (await readSignInRequired(executor));
   // A password is a way in only while single sign-on is not required.
-  const password = (await readSignInRequired(executor))
-    ? sql`false`
-    : sql`"u"."password_hash" is not null`;
+  const password = required ? sql`false` : sql`"u"."password_hash" is not null`;
   const result = await executor.execute(sql`
-    select count(*)::int as n from "users" "u"
+    select "u"."id" from "users" "u"
     where "u"."active"
+      and ${notInIds(sql.raw(`"u"."id"`), deactivates)}
       and exists (
         select 1 from "memberships" "m"
         where "m"."user_id" = "u"."id" and "m"."group_id" = ${ADMIN_GROUP_ID}
-          and not coalesce(${ends(ending, "memberships", "m")}, false))
+          and not coalesce(${ends(provider, "memberships", "m")}, false)
+          and not ("m"."origin" = ${MANUAL_ORIGIN}
+            and ${inIds(sql.raw(`"m"."user_id"`), removesChosenAdministrators)}))
       and (
         ${password}
         or exists (
           select 1 from "identities" "i"
           join "sign_in_providers" "p" on "p"."id" = "i"."provider_id"
           where "i"."user_id" = "u"."id" and "p"."enabled"
-            and not coalesce(${ends(ending, "signIn", "i")}, false)))`);
-  const [row] = rowsOf(result);
-  return Number(row?.n ?? 0);
+            and not coalesce(${ends(provider, "signIn", "i")}, false)))`);
+  return rowsOf(result).map((row) => String(row.id));
 }
 
 /**
- * Whether `ending` would leave no active administrator who can sign in
+ * Whether `change` would leave no active administrator who can sign in
  * where one can now. Takes the administrators' lock first, so two changes
  * at once cannot each count on the other's administrator; the caller holds
- * the rows it will change before calling, as every such change does.
+ * the rows it will change before calling, as every such change does. Where
+ * none can sign in already, nothing more is lost, and the recovery command
+ * is the way back.
  */
 export async function wouldStrandAdministrators(
   executor: Executor,
-  ending: Ending,
+  change: Change,
 ): Promise<boolean> {
   await executor.execute(sql`select pg_advisory_xact_lock(${ADMIN_LOCK})`);
-  if ((await administratorsWhoCanSignIn(executor, ending)) > 0) return false;
-  return (await administratorsWhoCanSignIn(executor, null)) > 0;
+  if ((await administratorsWhoCanSignIn(executor, change)).length > 0) return false;
+  return (await administratorsWhoCanSignIn(executor, null)).length > 0;
 }
 
 /**
- * Refuses `ending` when it would leave no active administrator who can
- * sign in. `doing` names the change for the message: "Deleting Acme".
+ * Refuses `change` when it would leave no active administrator who can
+ * sign in. `doing` names the change for the message ("Deleting Acme"),
+ * and `first` what to do before it.
  */
 export async function assertAdministratorRemains(
   executor: Executor,
-  ending: Ending,
+  change: Change,
   doing: string,
+  first = "make someone who signs in another way (with a password, or through another provider) an administrator",
 ): Promise<void> {
-  if (await wouldStrandAdministrators(executor, ending)) {
+  if (await wouldStrandAdministrators(executor, change)) {
     throw new NoviError(
       "conflict",
-      `${doing} would leave Novi with no administrator who can sign in. First make someone who signs in another way (with a password, or through another provider) an administrator.`,
+      `${doing} would leave Novi with no administrator who can sign in. First ${first}.`,
     );
   }
 }
+
+/** What to do first before taking a person away from Administrators. */
+export const ANOTHER_ADMINISTRATOR = "make someone else who can sign in an administrator";

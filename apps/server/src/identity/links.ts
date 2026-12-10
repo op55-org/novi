@@ -1,6 +1,7 @@
 import { NoviError, newId } from "@novi/core";
-import { and, eq, gt, inArray, lt } from "drizzle-orm";
+import { and, eq, gt, inArray, lt, sql } from "drizzle-orm";
 import type { Executor } from "../db/database.ts";
+import { DB_NOW, interval } from "../db/now.ts";
 import { type UserTokenKind, users, userTokens } from "../db/schema.ts";
 import { hashToken, newToken } from "../platform/tokens.ts";
 import type { Services } from "../services.ts";
@@ -48,24 +49,29 @@ export async function issueLink(
     lifetimeMs?: number;
   },
 ): Promise<{ token: string; url: string; expiresAt: Date }> {
-  const now = services.clock.now();
   if (input.userId !== null) {
     await executor
       .delete(userTokens)
       .where(and(eq(userTokens.userId, input.userId), eq(userTokens.kind, input.kind)));
   }
   const token = newToken();
-  const expiresAt = new Date(now.getTime() + (input.lifetimeMs ?? LINK_LIFETIMES[input.kind]));
-  await executor.insert(userTokens).values({
-    id: newId(now.getTime()),
-    kind: input.kind,
-    tokenHash: hashToken(token),
-    userId: input.userId,
-    createdBy: input.createdBy,
-    createdAt: now,
-    expiresAt,
-  });
-  return { token, url: linkUrl(services.config.site.origin, input.kind, token), expiresAt };
+  const lifetime = input.lifetimeMs ?? LINK_LIFETIMES[input.kind];
+  // On the database's clock, as its use is judged.
+  const [issued] = await executor
+    .insert(userTokens)
+    .values({
+      id: newId(services.clock.now().getTime()),
+      kind: input.kind,
+      tokenHash: hashToken(token),
+      userId: input.userId,
+      createdBy: input.createdBy,
+      createdAt: DB_NOW,
+      expiresAt: sql`${DB_NOW} + ${interval(lifetime)}`,
+    })
+    .returning({ expiresAt: userTokens.expiresAt });
+  if (!issued) throw new Error("A link was not written.");
+  const url = linkUrl(services.config.site.origin, input.kind, token);
+  return { token, url, expiresAt: issued.expiresAt };
 }
 
 const EXPIRED = "This link has expired or was already used. Ask an administrator for a new one.";
@@ -96,12 +102,7 @@ export async function findPersonLink(
     })
     .from(userTokens)
     .innerJoin(users, eq(users.id, userTokens.userId))
-    .where(
-      and(
-        eq(userTokens.tokenHash, hashToken(token)),
-        gt(userTokens.expiresAt, services.clock.now()),
-      ),
-    );
+    .where(and(eq(userTokens.tokenHash, hashToken(token)), gt(userTokens.expiresAt, DB_NOW)));
   if (!row || row.kind === "setup") throw new NoviError("not-found", EXPIRED);
   return { ...row, kind: row.kind };
 }
@@ -112,7 +113,6 @@ export async function findPersonLink(
  * so two requests with one link cannot both succeed.
  */
 export async function consumeLink(
-  services: Pick<Services, "clock">,
   executor: Executor,
   token: string,
   kinds: readonly UserTokenKind[],
@@ -123,7 +123,7 @@ export async function consumeLink(
       and(
         eq(userTokens.tokenHash, hashToken(token)),
         inArray(userTokens.kind, [...kinds]),
-        gt(userTokens.expiresAt, services.clock.now()),
+        gt(userTokens.expiresAt, DB_NOW),
       ),
     )
     .returning({ kind: userTokens.kind, userId: userTokens.userId });
@@ -154,7 +154,7 @@ export async function isLiveLink(
       and(
         eq(userTokens.tokenHash, hashToken(token)),
         inArray(userTokens.kind, [...kinds]),
-        gt(userTokens.expiresAt, services.clock.now()),
+        gt(userTokens.expiresAt, DB_NOW),
       ),
     );
   return row !== undefined;
@@ -178,5 +178,5 @@ export async function revokePersonLinks(executor: Executor, userId: string): Pro
 
 /** Deletes links that have expired. Run by the pruning job. */
 export async function pruneLinks(services: Pick<Services, "clock" | "db">): Promise<void> {
-  await services.db.delete(userTokens).where(lt(userTokens.expiresAt, services.clock.now()));
+  await services.db.delete(userTokens).where(lt(userTokens.expiresAt, DB_NOW));
 }

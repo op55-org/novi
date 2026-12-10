@@ -9,9 +9,9 @@ import {
   newId,
   userRoutes,
 } from "@novi/core";
-import { sql } from "drizzle-orm";
+import { desc, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { memberships, signInProviders } from "../src/db/schema.ts";
+import { memberships, sessions, signInProviders, userTokens } from "../src/db/schema.ts";
 import { ensureSetupLink, recoveryLink } from "../src/identity/accounts.ts";
 import { countSessions } from "../src/identity/sessions.ts";
 import {
@@ -21,6 +21,7 @@ import {
   type TestClient,
   type TestServer,
 } from "./support/server.ts";
+import { elapse } from "./support/time.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -182,22 +183,54 @@ describe("sign-in and sessions", () => {
   it("ends a session after its idle lifetime", async () => {
     const client = server.client();
     await client.ok(authRoutes.signIn, { body: { email: first, password: "correct horse" } });
-    server.clock.advance(6 * DAY);
+    await elapse(server, 6 * DAY);
     await client.ok(meRoutes.get, {});
-    server.clock.advance(6 * DAY);
+    await elapse(server, 6 * DAY);
     await client.ok(meRoutes.get, {});
-    server.clock.advance(7 * DAY + 1000);
+    await elapse(server, 7 * DAY + 1000);
     await client.fails(meRoutes.get, {}, "unauthenticated");
+  });
+
+  it("times sessions and links on the database's clock, whatever a server's own clock says", async () => {
+    // The tests before let the administrator's session go idle.
+    await admin.ok(authRoutes.signIn, { body: { email: first, password: "correct horse" } });
+    const client = server.client();
+    await client.ok(authRoutes.signIn, { body: { email: first, password: "correct horse" } });
+    const invited = await admin.ok(userRoutes.create, {
+      body: { email: "skew@example.com", name: "Skew" },
+    });
+    const token = invited.invitation?.url.split("#token=")[1] ?? "";
+    // This server's clock runs a month fast: nothing timed on the database's ends early.
+    server.clock.advance(31 * DAY);
+    const me = await client.ok(meRoutes.get, {});
+    await server.client().ok(authRoutes.inspectLink, { body: { token } });
+    // Nor does a session begun now last longer: thirty days from the database's now.
+    const later = server.client();
+    await later.ok(authRoutes.signIn, { body: { email: first, password: "correct horse" } });
+    const [newest] = await server.services.db
+      .select({ at: sessions.createdAt })
+      .from(sessions)
+      .orderBy(desc(sessions.createdAt))
+      .limit(1);
+    const expires = Date.parse((await later.ok(meRoutes.get, {})).sessionExpiresAt);
+    expect(expires - (newest?.at.getTime() ?? 0)).toBe(30 * DAY);
+    // Their time comes on the database's clock.
+    await elapse(server, 7 * DAY + 1000);
+    expect((await client.call(meRoutes.get, {})).status).toBe(401);
+    expect((await server.client().call(authRoutes.inspectLink, { body: { token } })).status).toBe(
+      404,
+    );
+    expect(me.user.id).toBeTruthy();
   });
 
   it("ends a session after its absolute lifetime, however active", async () => {
     const client = server.client();
     await client.ok(authRoutes.signIn, { body: { email: first, password: "correct horse" } });
     for (let day = 0; day < 29; day++) {
-      server.clock.advance(DAY);
+      await elapse(server, DAY);
       await client.ok(meRoutes.get, {});
     }
-    server.clock.advance(DAY + 1000);
+    await elapse(server, DAY + 1000);
     await client.fails(meRoutes.get, {}, "unauthenticated");
     await admin.ok(authRoutes.signIn, { body: { email: first, password: "correct horse" } });
   });
@@ -464,7 +497,12 @@ describe("people", () => {
   it("makes a recovery link from the command line", async () => {
     const link = await recoveryLink(server.services, (await admin.me()).user.email);
     expect(link.url).toMatch(/\/auth\/reset-password#token=/);
-    expect(link.expiresAt.getTime() - server.clock.now().getTime()).toBe(60 * 60 * 1000);
+    // An hour from when the database made it, on its clock.
+    const [made] = await server.services.db
+      .select({ at: userTokens.createdAt })
+      .from(userTokens)
+      .where(eq(userTokens.kind, "recovery"));
+    expect(link.expiresAt.getTime() - (made?.at.getTime() ?? 0)).toBe(60 * 60 * 1000);
   });
 });
 

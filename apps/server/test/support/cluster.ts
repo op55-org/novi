@@ -618,6 +618,7 @@ export async function startCluster(options: ClusterOptions): Promise<Cluster> {
     client(server, person) {
       const client = new TestClient((servers[server] as ClusterServer).novi);
       client.cookie = cookies.get(person) ?? null;
+      client.password = person === "admin" ? "correct horse" : "a good password";
       return client;
     },
     native: (text) => ({

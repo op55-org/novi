@@ -8,7 +8,7 @@ import {
   type UserAttributes,
   type UserDetail,
 } from "@novi/core";
-import { and, asc, eq, ilike, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, ilike, or, sql } from "drizzle-orm";
 import { renamePersonalCollection } from "../content/personal.ts";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
@@ -38,6 +38,11 @@ import { readSignInRequired } from "../services/settings.ts";
 import type { Actor, Services } from "../services.ts";
 import { revokePersonTokens } from "./access-tokens.ts";
 import { insertUser } from "./accounts.ts";
+import {
+  ANOTHER_ADMINISTRATOR,
+  administratorsWhoCanSignIn,
+  assertAdministratorRemains,
+} from "./administrators.ts";
 import { issueLink, revokePersonLinks } from "./links.ts";
 import { originColumns, originOf, providerOfMembership, sortOrigins } from "./memberships.ts";
 import { endUserSessions, noteSessionsEnded } from "./sessions.ts";
@@ -47,50 +52,6 @@ import type { Subject } from "./subject.ts";
  * People, for administrators: invite, change, deactivate and reactivate,
  * and make one-time links. Routes reach these only as administrators.
  */
-
-/** Serializes changes that could leave no administrator; an arbitrary constant. */
-export const ADMIN_LOCK = 7_366_840_113;
-
-/**
- * Refuses when, after `userId` stops being an active administrator, none
- * would be left. Takes a transaction-scoped lock first, so two such
- * changes at once cannot each see the other's administrator.
- */
-export async function assertAnotherAdmin(executor: Executor, userId: string): Promise<void> {
-  if (!(await anotherAdminExists(executor, userId))) {
-    throw new NoviError(
-      "conflict",
-      "Novi needs at least one active administrator. Make someone else an administrator first.",
-    );
-  }
-}
-
-/**
- * Whether an active administrator other than `userId` exists, under the
- * same transaction-scoped lock as `assertAnotherAdmin`: a sign-in that
- * would take Administrators from the last one keeps it instead.
- */
-export async function anotherAdminExists(executor: Executor, userId: string): Promise<boolean> {
-  await executor.execute(sql`select pg_advisory_xact_lock(${ADMIN_LOCK})`);
-  const [row] = await executor
-    .select({ count: sql<number>`count(distinct ${users.id})::int` })
-    .from(memberships)
-    .innerJoin(users, eq(users.id, memberships.userId))
-    .where(
-      and(eq(memberships.groupId, ADMIN_GROUP_ID), eq(users.active, true), ne(users.id, userId)),
-    );
-  return (row?.count ?? 0) > 0;
-}
-
-/** Active administrators other than nobody: who cannot be removed or deactivated alone. */
-async function activeAdminIds(executor: Executor): Promise<Set<string>> {
-  const rows = await executor
-    .select({ id: users.id })
-    .from(memberships)
-    .innerJoin(users, eq(users.id, memberships.userId))
-    .where(and(eq(memberships.groupId, ADMIN_GROUP_ID), eq(users.active, true)));
-  return new Set(rows.map((row) => row.id));
-}
 
 async function describeUsers(executor: Executor, ids?: readonly string[]): Promise<UserDetail[]> {
   const rows = await executor
@@ -159,7 +120,8 @@ async function describeUsers(executor: Executor, ids?: readonly string[]): Promi
           .from(providedAttributes)
           .innerJoin(signInProviders, eq(signInProviders.id, providedAttributes.providerId))
           .where(inIds(providedAttributes.userId, userIds));
-  const admins = await activeAdminIds(executor);
+  // Counted without the administrators' lock: deactivating counts again under it.
+  const admins = await administratorsWhoCanSignIn(executor, null);
   return rows.map((row) => {
     const own = groupRows.filter((group) => group.userId === row.id);
     const isAdmin = own.some((group) => group.id === ADMIN_GROUP_ID);
@@ -186,7 +148,7 @@ async function describeUsers(executor: Executor, ids?: readonly string[]): Promi
       personalCollectionId: row.personalCollectionId,
       createdAt: row.createdAt.toISOString(),
       lastSignInAt: row.lastSignInAt?.toISOString() ?? null,
-      canDeactivate: !(row.active && isAdmin && admins.size <= 1),
+      canDeactivate: !(admins.length === 1 && admins[0] === row.id),
       identities: identityRows
         .filter((identity) => identity.userId === row.id)
         .map((identity) => ({
@@ -361,18 +323,22 @@ export async function holdPeople(executor: Executor, userIds: readonly string[])
     .for("no key update");
 }
 
+/** The memberships an administrator gave a person that a change of their groups adds and removes. */
+interface ChosenGroups {
+  add: string[];
+  remove: string[];
+}
+
 /**
- * Replaces the memberships an administrator gave a person with `groupIds`,
- * leaving those a sign-in provider gives. Leaving Administrators altogether
- * needs another active administrator.
+ * What replacing the memberships an administrator gave a person with
+ * `groupIds` adds and removes, leaving those a sign-in provider gives.
+ * Locks the person's memberships.
  */
-async function setChosenGroups(
-  services: Services,
+async function planChosenGroups(
   tx: Executor,
-  actor: Actor & { subject: { type: "user"; userId: string } },
   userId: string,
   groupIds: readonly string[],
-): Promise<void> {
+): Promise<ChosenGroups> {
   const wanted = [...new Set(groupIds)];
   if (wanted.includes(EVERYONE_GROUP_ID)) {
     throw new NoviError("invalid-request", "Everyone already holds every person; leave it out.");
@@ -391,12 +357,20 @@ async function setChosenGroups(
   const chosen = new Set(
     held.filter((row) => row.origin === MANUAL_ORIGIN).map((row) => row.groupId),
   );
-  const add = wanted.filter((id) => !chosen.has(id));
-  const remove = [...chosen].filter((id) => !wanted.includes(id));
-  const keptAdmin = held.some(
-    (row) => row.groupId === ADMIN_GROUP_ID && row.origin !== MANUAL_ORIGIN,
-  );
-  if (remove.includes(ADMIN_GROUP_ID) && !keptAdmin) await assertAnotherAdmin(tx, userId);
+  return {
+    add: wanted.filter((id) => !chosen.has(id)),
+    remove: [...chosen].filter((id) => !wanted.includes(id)),
+  };
+}
+
+/** Writes what `planChosenGroups` found, auditing each membership. */
+async function applyChosenGroups(
+  services: Services,
+  tx: Executor,
+  actor: Actor & { subject: { type: "user"; userId: string } },
+  userId: string,
+  { add, remove }: ChosenGroups,
+): Promise<void> {
   const now = services.clock.now();
   if (add.length > 0) {
     await tx.insert(memberships).values(
@@ -475,7 +449,19 @@ export async function updateUser(
     const now = services.clock.now();
     const deactivating = changes.active === false && current.active;
     const reactivating = changes.active === true && !current.active;
-    if (deactivating) await assertAnotherAdmin(tx, id);
+    const chosen =
+      changes.groupIds === undefined ? null : await planChosenGroups(tx, id, changes.groupIds);
+    const leaving = chosen?.remove.includes(ADMIN_GROUP_ID) ?? false;
+    if (deactivating || leaving) {
+      await assertAdministratorRemains(
+        tx,
+        { deactivates: deactivating ? [id] : [], removesChosenAdministrators: leaving ? [id] : [] },
+        deactivating
+          ? `Deactivating ${current.name}`
+          : `Taking ${current.name} out of Administrators`,
+        ANOTHER_ADMINISTRATOR,
+      );
+    }
     try {
       await tx
         .update(users)
@@ -499,9 +485,7 @@ export async function updateUser(
       }
       throw error;
     }
-    if (changes.groupIds !== undefined) {
-      await setChosenGroups(services, tx, actor, id, changes.groupIds);
-    }
+    if (chosen !== null) await applyChosenGroups(services, tx, actor, id, chosen);
     if (changes.name !== undefined && changes.name !== current.name) {
       await renamePersonalCollection(tx, now, { id, name: changes.name });
     }
@@ -628,7 +612,7 @@ export async function signOutUserEverywhere(
     const [user] = await tx.select({ id: users.id }).from(users).where(eq(users.id, id));
     if (!user) throw new NoviError("not-found", "There is no such person.");
     await endUserSessions(tx, id);
-    await noteSessionsEnded(tx, [id], services.clock.now());
+    await noteSessionsEnded(tx, [id]);
     await audit(services, tx, actor, {
       action: "user.sign-out-everywhere",
       entityType: "user",

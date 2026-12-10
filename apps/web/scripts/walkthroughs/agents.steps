@@ -30,6 +30,7 @@
   fill=role=dialog >> role=textbox[name=/^Name/]::Desk assistant
   click=role=dialog >> label:has-text("Run queries and see rows")
   click=role=dialog >> label:has-text("Save drafts for me to open")
+  fill=role=dialog >> input[autocomplete="current-password"]::${NOVI_SCREENSHOT_PASSWORD}
   shot=04-new-token
   click=role=dialog >> role=button[name="Advanced options"]
   expect=role=dialog >> text=Expires after

@@ -99,7 +99,7 @@ export function AccessPage() {
 }
 
 /** Finds a person by name or email. */
-function PersonChooser({ onChoose }: { onChoose: (person: UserDetail) => void }) {
+export function PersonChooser({ onChoose }: { onChoose: (person: UserDetail) => void }) {
   const [search, setSearch] = useState("");
   const settled = useSettled(search);
   const people = usePeople(settled);

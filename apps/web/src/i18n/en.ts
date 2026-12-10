@@ -22,6 +22,10 @@ export const en: Catalog = {
     other: "{count} questions built on it will stop running when the dashboard is saved.",
   },
   "{count} more": { one: "{count} more", other: "{count} more" },
+  "Revoke your {count} tokens for agents too": {
+    one: "Revoke your token for agents too",
+    other: "Revoke your {count} tokens for agents too",
+  },
   "There, only {groups} could see the data of {count} of its cards.": {
     one: "There, only {groups} could see the data of 1 of its cards.",
     other: "There, only {groups} could see the data of {count} of its cards.",

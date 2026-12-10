@@ -1,0 +1,433 @@
+import { type ActivityEvent, type AuditAction, withHiddenCharactersAs } from "@novi/core";
+import { t } from "../../../i18n/index.ts";
+
+/**
+ * What each kind of audit event says, in a sentence of who did what to
+ * whom, and its name in the kind filter. Every kind the server writes
+ * (`AUDIT_ACTIONS`) has both; one this page does not know is shown by its
+ * name. Names are text people typed, shown through core's
+ * `withHiddenCharactersAs`, so a character that hides or reorders text is
+ * seen where it is and cannot make one name pass for another.
+ */
+
+/** What stands for a character a name cannot hold. */
+const HIDDEN_MARK = "�";
+
+/** A name as the page writes it. */
+export function shownName(name: string): string {
+  return withHiddenCharactersAs(name, HIDDEN_MARK);
+}
+
+/** Who did it: their name, Novi for itself, or that they are gone. */
+function who(event: ActivityEvent): string {
+  if (event.actor === null) return t("Novi");
+  return event.actor.name === null ? t("Someone no longer here") : shownName(event.actor.name);
+}
+
+/** What it was done to, by name, or `gone` when it is no longer there. */
+function what(event: ActivityEvent, gone: () => string): string {
+  const name = event.entity?.name;
+  return name === null || name === undefined ? gone() : shownName(name);
+}
+
+/** The person it was about besides. */
+function person(event: ActivityEvent): string {
+  const name = event.person?.name;
+  return name === null || name === undefined ? t("someone no longer here") : shownName(name);
+}
+
+/** The sign-in provider it names. */
+function provider(event: ActivityEvent): string {
+  const name = event.provider?.name;
+  return name === null || name === undefined ? t("a deleted provider") : shownName(name);
+}
+
+/** Whether the person who did it is the one it was done to. */
+const themselves = (event: ActivityEvent) =>
+  event.actor !== null && event.entity !== null && event.actor.id === event.entity.id;
+
+const number = (event: ActivityEvent, key: string): number => {
+  const value = event.details[key];
+  return typeof value === "number" ? value : 0;
+};
+
+const someone = () => t("someone no longer here");
+const question = (e: ActivityEvent) => what(e, () => t("a deleted question"));
+const dashboard = (e: ActivityEvent) => what(e, () => t("a deleted dashboard"));
+const collection = (e: ActivityEvent) => what(e, () => t("a deleted collection"));
+const source = (e: ActivityEvent) => what(e, () => t("a deleted data source"));
+const group = (e: ActivityEvent) => what(e, () => t("a deleted group"));
+const signInProvider = (e: ActivityEvent) => what(e, () => t("a deleted provider"));
+const token = (e: ActivityEvent) => what(e, () => t("a deleted token"));
+const user = (e: ActivityEvent) => what(e, someone);
+
+interface Kind {
+  /** Its name in the kind filter. */
+  label: () => string;
+  sentence: (event: ActivityEvent) => string;
+}
+
+const KINDS: Record<AuditAction, Kind> = {
+  "agent.call": {
+    label: () => t("Agent used a tool"),
+    sentence: (e) => {
+      const tool = shownName(e.agent?.tool ?? t("a tool"));
+      return e.details.outcome === "ok"
+        ? t("{who}’s agent used {tool}", { who: who(e), tool })
+        : t("{who}’s agent was refused {tool}", { who: who(e), tool });
+    },
+  },
+  "agents.settings": {
+    label: () => t("Agents’ settings changed"),
+    sentence: (e) => t("{who} changed the settings for agents", { who: who(e) }),
+  },
+  "collection.create": {
+    label: () => t("Collection made"),
+    sentence: (e) => t("{who} made the collection {name}", { who: who(e), name: collection(e) }),
+  },
+  "collection.move": {
+    label: () => t("Collection moved"),
+    sentence: (e) => t("{who} moved the collection {name}", { who: who(e), name: collection(e) }),
+  },
+  "collection.restore": {
+    label: () => t("Collection restored"),
+    sentence: (e) =>
+      t("{who} restored the collection {name} from the trash", {
+        who: who(e),
+        name: collection(e),
+      }),
+  },
+  "collection.trash": {
+    label: () => t("Collection moved to the trash"),
+    sentence: (e) =>
+      t("{who} moved the collection {name} to the trash", { who: who(e), name: collection(e) }),
+  },
+  "collection.update": {
+    label: () => t("Collection changed"),
+    sentence: (e) => t("{who} changed the collection {name}", { who: who(e), name: collection(e) }),
+  },
+  "dashboard.create": {
+    label: () => t("Dashboard made"),
+    sentence: (e) => t("{who} made the dashboard {name}", { who: who(e), name: dashboard(e) }),
+  },
+  "dashboard.move": {
+    label: () => t("Dashboard moved"),
+    sentence: (e) => t("{who} moved the dashboard {name}", { who: who(e), name: dashboard(e) }),
+  },
+  "dashboard.restore": {
+    label: () => t("Dashboard restored"),
+    sentence: (e) =>
+      t("{who} restored the dashboard {name} from the trash", { who: who(e), name: dashboard(e) }),
+  },
+  "dashboard.trash": {
+    label: () => t("Dashboard moved to the trash"),
+    sentence: (e) =>
+      t("{who} moved the dashboard {name} to the trash", { who: who(e), name: dashboard(e) }),
+  },
+  "dashboard.update": {
+    label: () => t("Dashboard changed"),
+    sentence: (e) => t("{who} changed the dashboard {name}", { who: who(e), name: dashboard(e) }),
+  },
+  "datasource.copy.start-over": {
+    label: () => t("Copy started over"),
+    sentence: (e) => t("{who} started the copy of {name} over", { who: who(e), name: source(e) }),
+  },
+  "datasource.create": {
+    label: () => t("Data source added"),
+    sentence: (e) => t("{who} added the data source {name}", { who: who(e), name: source(e) }),
+  },
+  "datasource.delete": {
+    label: () => t("Data source deleted"),
+    sentence: (e) => t("{who} deleted the data source {name}", { who: who(e), name: source(e) }),
+  },
+  "datasource.sync": {
+    label: () => t("Data source synced"),
+    sentence: (e) => t("{who} synced {name}", { who: who(e), name: source(e) }),
+  },
+  "datasource.sync.stop": {
+    label: () => t("Sync stopped"),
+    sentence: (e) => t("{who} stopped the sync of {name}", { who: who(e), name: source(e) }),
+  },
+  "datasource.update": {
+    label: () => t("Data source changed"),
+    sentence: (e) => t("{who} changed the data source {name}", { who: who(e), name: source(e) }),
+  },
+  "field.update": {
+    label: () => t("Field changed"),
+    sentence: (e) =>
+      t("{who} changed the field {name}", {
+        who: who(e),
+        name: what(e, () => t("a deleted field")),
+      }),
+  },
+  "group.add-member": {
+    label: () => t("Added to a group"),
+    sentence: (e) =>
+      e.details.reason === "recovery"
+        ? t("The recovery command made {person} an administrator", { person: person(e) })
+        : t("{who} added {person} to {group}", { who: who(e), person: person(e), group: group(e) }),
+  },
+  "group.create": {
+    label: () => t("Group made"),
+    sentence: (e) => t("{who} made the group {name}", { who: who(e), name: group(e) }),
+  },
+  "group.delete": {
+    label: () => t("Group deleted"),
+    sentence: (e) => t("{who} deleted the group {name}", { who: who(e), name: group(e) }),
+  },
+  "group.remove-member": {
+    label: () => t("Taken out of a group"),
+    sentence: (e) =>
+      t("{who} took {person} out of {group}", { who: who(e), person: person(e), group: group(e) }),
+  },
+  "group.update": {
+    label: () => t("Group changed"),
+    sentence: (e) => t("{who} changed the group {name}", { who: who(e), name: group(e) }),
+  },
+  "identity.disconnect": {
+    label: () => t("Disconnected from a provider"),
+    sentence: (e) =>
+      t("{who} disconnected {name} from {provider}", {
+        who: who(e),
+        name: user(e),
+        provider: provider(e),
+      }),
+  },
+  "identity.join": {
+    label: () => t("Joined through a provider"),
+    sentence: (e) =>
+      t("{name} signed in through {provider} for the first time, joining their account", {
+        name: user(e),
+        provider: provider(e),
+      }),
+  },
+  "instance.setup": {
+    label: () => t("Novi set up"),
+    sentence: (e) => t("{who} set Novi up", { who: who(e) }),
+  },
+  "permissions.replace-content": {
+    label: () => t("Collection permissions changed"),
+    sentence: (e) => t("{who} changed the permissions on collections", { who: who(e) }),
+  },
+  "permissions.replace-data": {
+    label: () => t("Data permissions changed"),
+    sentence: (e) => t("{who} changed the permissions on {name}", { who: who(e), name: source(e) }),
+  },
+  "question.create": {
+    label: () => t("Question made"),
+    sentence: (e) => t("{who} made the question {name}", { who: who(e), name: question(e) }),
+  },
+  "question.move": {
+    label: () => t("Question moved"),
+    sentence: (e) => t("{who} moved the question {name}", { who: who(e), name: question(e) }),
+  },
+  "question.restore": {
+    label: () => t("Question restored"),
+    sentence: (e) =>
+      t("{who} restored the question {name} from the trash", { who: who(e), name: question(e) }),
+  },
+  "question.trash": {
+    label: () => t("Question moved to the trash"),
+    sentence: (e) =>
+      t("{who} moved the question {name} to the trash", { who: who(e), name: question(e) }),
+  },
+  "question.update": {
+    label: () => t("Question changed"),
+    sentence: (e) => t("{who} changed the question {name}", { who: who(e), name: question(e) }),
+  },
+  "session.oldest-ended": {
+    label: () => t("Oldest session ended"),
+    sentence: (e) =>
+      t("{name} signed in once more than the sessions one person may hold, ending their oldest", {
+        name: user(e),
+      }),
+  },
+  "session.sign-in": {
+    label: () => t("Signed in"),
+    sentence: (e) =>
+      e.provider === null
+        ? t("{name} signed in", { name: user(e) })
+        : t("{name} signed in through {provider}", { name: user(e), provider: provider(e) }),
+  },
+  "session.sign-out": {
+    label: () => t("Signed out"),
+    sentence: (e) => t("{name} signed out", { name: user(e) }),
+  },
+  "settings.update": {
+    label: () => t("Settings changed"),
+    sentence: (e) => t("{who} changed the settings", { who: who(e) }),
+  },
+  "sign-in-provider.create": {
+    label: () => t("Sign-in provider added"),
+    sentence: (e) =>
+      t("{who} added the sign-in provider {name}", { who: who(e), name: signInProvider(e) }),
+  },
+  "sign-in-provider.delete": {
+    label: () => t("Sign-in provider deleted"),
+    sentence: (e) =>
+      t("{who} deleted the sign-in provider {name}", { who: who(e), name: signInProvider(e) }),
+  },
+  "sign-in-provider.disable": {
+    label: () => t("Sign-in provider turned off"),
+    sentence: (e) => t("{who} turned {name} off", { who: who(e), name: signInProvider(e) }),
+  },
+  "sign-in-provider.enable": {
+    label: () => t("Sign-in provider turned on"),
+    sentence: (e) => t("{who} turned {name} on", { who: who(e), name: signInProvider(e) }),
+  },
+  "sign-in-provider.try": {
+    label: () => t("Sign-in provider tried"),
+    sentence: (e) =>
+      t("{who} tried signing in through {name}", { who: who(e), name: signInProvider(e) }),
+  },
+  "sign-in-provider.update": {
+    label: () => t("Sign-in provider changed"),
+    sentence: (e) =>
+      t("{who} changed the sign-in provider {name}", { who: who(e), name: signInProvider(e) }),
+  },
+  "sign-in.require": {
+    label: () => t("Single sign-on required"),
+    sentence: (e) => t("{who} required single sign-on", { who: who(e) }),
+  },
+  "sign-in.stop-requiring": {
+    label: () => t("Single sign-on no longer required"),
+    sentence: (e) => t("{who} stopped requiring single sign-on", { who: who(e) }),
+  },
+  "table.update": {
+    label: () => t("Table changed"),
+    sentence: (e) =>
+      t("{who} changed the table {name}", {
+        who: who(e),
+        name: what(e, () => t("a deleted table")),
+      }),
+  },
+  "token.create": {
+    label: () => t("Token made"),
+    sentence: (e) => t("{who} made the token {name}", { who: who(e), name: token(e) }),
+  },
+  "token.revoke": {
+    label: () => t("Token revoked"),
+    sentence: (e) =>
+      e.person === null || e.person.id === e.actor?.id
+        ? t("{who} revoked the token {name}", { who: who(e), name: token(e) })
+        : t("{who} revoked {person}’s token {name}", {
+            who: who(e),
+            person: person(e),
+            name: token(e),
+          }),
+  },
+  "user.accept-invitation": {
+    label: () => t("Invitation accepted"),
+    sentence: (e) => t("{name} accepted their invitation", { name: user(e) }),
+  },
+  "user.admit": {
+    label: () => t("Came in through a provider"),
+    sentence: (e) =>
+      t("{name} came in through {provider}, which made their account", {
+        name: user(e),
+        provider: provider(e),
+      }),
+  },
+  "user.change-password": {
+    label: () => t("Password changed"),
+    sentence: (e) =>
+      number(e, "tokensRevoked") > 0
+        ? t("{name} changed their password and revoked their tokens", { name: user(e) })
+        : t("{name} changed their password", { name: user(e) }),
+  },
+  "user.deactivate": {
+    label: () => t("Deactivated"),
+    sentence: (e) => t("{who} deactivated {name}", { who: who(e), name: user(e) }),
+  },
+  "user.invite": {
+    label: () => t("Invited"),
+    sentence: (e) => t("{who} invited {name}", { who: who(e), name: user(e) }),
+  },
+  "user.password-reset-link": {
+    label: () => t("Password reset link made"),
+    sentence: (e) =>
+      t("{who} made a password reset link for {name}", { who: who(e), name: user(e) }),
+  },
+  "user.provider-attributes": {
+    label: () => t("Attributes given by a provider"),
+    sentence: (e) =>
+      t("{provider} changed {name}’s attributes", { provider: provider(e), name: user(e) }),
+  },
+  "user.provider-groups": {
+    label: () => t("Groups given by a provider"),
+    sentence: (e) =>
+      t("{provider} changed {name}’s groups", { provider: provider(e), name: user(e) }),
+  },
+  "user.reactivate": {
+    label: () => t("Reactivated"),
+    sentence: (e) => t("{who} reactivated {name}", { who: who(e), name: user(e) }),
+  },
+  "user.recover": {
+    label: () => t("Recovered"),
+    sentence: (e) => t("{name} set a password with a recovery link", { name: user(e) }),
+  },
+  "user.recovery-link": {
+    label: () => t("Recovery link made"),
+    sentence: (e) =>
+      e.details.madeAdministrator === true
+        ? t("The recovery command made a link for {name}, and made them an administrator", {
+            name: user(e),
+          })
+        : t("The recovery command made a link for {name}", { name: user(e) }),
+  },
+  "user.reset-password": {
+    label: () => t("Password reset"),
+    sentence: (e) => t("{name} set a new password with a reset link", { name: user(e) }),
+  },
+  "user.sign-in-limited": {
+    label: () => t("Sign-ins paused"),
+    sentence: (e) => {
+      const address = e.details.address;
+      return typeof address === "string"
+        ? t(
+            "Sign-ins to {name} were paused after too many wrong passwords, the last from {address}",
+            {
+              name: user(e),
+              address,
+            },
+          )
+        : t("Sign-ins to {name} were paused after too many wrong passwords", { name: user(e) });
+    },
+  },
+  "user.sign-out-everywhere": {
+    label: () => t("Signed out everywhere"),
+    sentence: (e) =>
+      themselves(e)
+        ? number(e, "tokensRevoked") > 0
+          ? t("{name} signed out everywhere and revoked their tokens", { name: user(e) })
+          : t("{name} signed out everywhere", { name: user(e) })
+        : t("{who} signed {name} out everywhere", { who: who(e), name: user(e) }),
+  },
+  "user.update": {
+    label: () => t("Person changed"),
+    sentence: (e) =>
+      themselves(e)
+        ? t("{name} changed their own details", { name: user(e) })
+        : t("{who} changed {name}", { who: who(e), name: user(e) }),
+  },
+  "user.verify-email": {
+    label: () => t("Address verified by a provider"),
+    sentence: (e) =>
+      t("{provider} vouched for {name}’s address", { provider: provider(e), name: user(e) }),
+  },
+};
+
+/** Whether the page has words for a kind. */
+export function isKnownKind(action: string): action is AuditAction {
+  return Object.hasOwn(KINDS, action);
+}
+
+/** What an event says; a kind the page does not know, by its name. */
+export function sentenceOf(event: ActivityEvent): string {
+  return isKnownKind(event.action) ? KINDS[event.action].sentence(event) : event.action;
+}
+
+/** A kind's name in the kind filter. */
+export function kindLabel(action: AuditAction): string {
+  return KINDS[action].label();
+}

@@ -181,6 +181,11 @@ export interface CallResult {
 /** Calls routes by their contracts, keeping the session cookie like a browser. */
 export class TestClient {
   cookie: string | null = null;
+  /**
+   * The password its person last set up, signed in, or changed to through
+   * this client, when there was one: what making a token asks for again.
+   */
+  password: string | null = null;
   readonly #novi: Pick<NoviApp, "app">;
   readonly #options: ClientOptions;
 
@@ -219,6 +224,16 @@ export class TestClient {
       const [pair] = setCookie.split(";");
       const [name, value] = (pair ?? "").split("=");
       this.cookie = value && !/max-age=0/i.test(setCookie) ? `${name}=${value}` : null;
+    }
+    const sent = input.body as Record<string, unknown> | undefined;
+    if (response.status === 200 && sent !== undefined) {
+      const password = route.path === "/api/v1/me/password" ? sent.newPassword : sent.password;
+      const signsIn =
+        route.path === "/api/v1/me/password" ||
+        ["/api/v1/setup", "/api/v1/auth/sign-in", "/api/v1/auth/link/complete"].includes(
+          route.path,
+        );
+      if (signsIn && typeof password === "string") this.password = password;
     }
     const text = await response.text();
     let body: unknown = text;

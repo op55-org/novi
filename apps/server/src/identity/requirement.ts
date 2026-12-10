@@ -11,6 +11,7 @@ import {
   writeSignInRequired,
 } from "../services/settings.ts";
 import type { Actor, Services } from "../services.ts";
+import { assertAdministratorRemains } from "./administrators.ts";
 import { SIGN_IN_LOCK } from "./sign-in-providers.ts";
 import type { UserSubject } from "./subject.ts";
 
@@ -131,6 +132,13 @@ export async function updateSignInSettings(
           "Sign in through an enabled provider first, so you know it works, then require single sign-on.",
         );
       }
+      // No password is a way in once it is required: counted with whatever else changes at once.
+      await assertAdministratorRemains(
+        tx,
+        { requiresSingleSignOn: true },
+        "Requiring single sign-on",
+        "make someone who signs in through an enabled provider an administrator",
+      );
     }
     await writeSignInRequired(tx, input, {
       userId: actor.subject.userId,

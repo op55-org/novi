@@ -7,11 +7,12 @@ import {
   type TrialAnswer,
   type TrialProblem,
 } from "@novi/core";
-import { and, eq, gt, isNotNull, isNull } from "drizzle-orm";
+import { and, eq, gt, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Context, Hono } from "hono";
 import { getCookie } from "hono/cookie";
 import { olderServerMessage } from "../db/database.ts";
 import { isUniqueViolation } from "../db/errors.ts";
+import { DB_NOW, interval } from "../db/now.ts";
 import { type SignInPurpose, signInProviders, signInTransactions } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import type { AppEnv } from "../http/router.ts";
@@ -119,8 +120,7 @@ export async function beginAttempt(
   // 43 characters of the unreserved set: a PKCE verifier as RFC 7636 asks.
   const verifier = newToken();
   const binding = newToken();
-  const now = services.clock.now();
-  const id = newId(now.getTime());
+  const id = newId(services.clock.now().getTime());
   let redirectUrl: string;
   try {
     ({ redirectUrl } = await implementation.begin(services, configOf(services, row), {
@@ -154,8 +154,9 @@ export async function beginAttempt(
     verifier: services.secrets.seal(verifier, sealedVerifier(id)),
     returnTo: safeReturnPath(input.next) ?? "/",
     bindingHash: hashToken(binding),
-    createdAt: now,
-    expiresAt: new Date(now.getTime() + ATTEMPT_LIFETIME_MS),
+    // On the database's clock, as the callback judges it.
+    createdAt: DB_NOW,
+    expiresAt: sql`${DB_NOW} + ${interval(ATTEMPT_LIFETIME_MS)}`,
   });
   return { redirectUrl, state, binding };
 }
@@ -184,31 +185,34 @@ async function consume(
   state: string,
   binding: string | undefined,
 ): Promise<TransactionRow | SignInFailure> {
-  const now = services.clock.now();
   const stateHash = hashToken(state);
   if (binding !== undefined && binding.length <= 128) {
     const [row] = await services.db
       .update(signInTransactions)
-      .set({ consumedAt: now })
+      .set({ consumedAt: DB_NOW })
       .where(
         and(
           eq(signInTransactions.stateHash, stateHash),
           eq(signInTransactions.providerId, providerId),
           eq(signInTransactions.bindingHash, hashToken(binding)),
           isNull(signInTransactions.consumedAt),
-          gt(signInTransactions.expiresAt, now),
+          gt(signInTransactions.expiresAt, DB_NOW),
         ),
       )
       .returning();
     if (row) return row;
   }
   const [found] = await services.db
-    .select()
+    .select({
+      providerId: signInTransactions.providerId,
+      consumedAt: signInTransactions.consumedAt,
+      expired: sql<boolean>`${signInTransactions.expiresAt} <= ${DB_NOW}`,
+    })
     .from(signInTransactions)
     .where(eq(signInTransactions.stateHash, stateHash));
   if (!found || found.providerId !== providerId) return "expired";
   if (found.consumedAt !== null) return "used";
-  if (found.expiresAt.getTime() <= now.getTime()) return "expired";
+  if (found.expired) return "expired";
   return "other-browser";
 }
 
@@ -487,7 +491,7 @@ export async function completeTrial(
         eq(signInTransactions.purpose, "trial"),
         eq(signInTransactions.userId, actor.subject.userId),
         isNotNull(signInTransactions.consumedAt),
-        gt(signInTransactions.expiresAt, services.clock.now()),
+        gt(signInTransactions.expiresAt, DB_NOW),
       ),
     )
     .returning();

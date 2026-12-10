@@ -1,9 +1,11 @@
 import { newId } from "@novi/core";
-import { and, eq, lt, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, lt, ne, notInArray, or, sql } from "drizzle-orm";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
+import { DB_NOW, interval } from "../db/now.ts";
 import { sessions, users } from "../db/schema.ts";
 import { hashToken, newToken } from "../platform/tokens.ts";
+import { audit } from "../services/audit.ts";
 import type { RequestInfo, Services } from "../services.ts";
 
 /**
@@ -16,6 +18,15 @@ import type { RequestInfo, Services } from "../services.ts";
 /** `last_seen_at` is written at most this often, so reads do not each write. */
 const TOUCH_INTERVAL_MS = 60_000;
 
+/**
+ * The most sessions one person holds at once; a sign-in past it ends their
+ * oldest. Sessions idle out after a week by default, so someone signing in
+ * four times a day on three devices, never signing out (private windows,
+ * cleared cookies), holds at most 84. It bounds what signing in without
+ * end can store.
+ */
+export const MAX_SESSIONS_PER_PERSON = 100;
+
 export interface SessionInfo {
   id: string;
   userId: string;
@@ -26,6 +37,14 @@ export interface SessionInfo {
  * Starts a session and returns its token, which only the cookie holds. It
  * ends at the absolute lifetime, or at `lifetimeMs` when that is shorter
  * (a provider's own, after which the person signs in through it again).
+ * Its times, and the person's last sign-in, are on the database's clock
+ * (`DB_NOW`). When it would pass `MAX_SESSIONS_PER_PERSON`, the person's
+ * oldest session ends, and an audit event (`session.oldest-ended`) says
+ * so. `executor` must be a transaction: the person's row is locked before
+ * the oldest are counted (every sign-in locks it to check the person, and
+ * writing their last sign-in here locks it too), so two sign-ins of one
+ * person at once, on any servers, take turns and the ceiling holds.
+ * `lifetimeMs` in the answer is how long it lasts from now, for the cookie.
  */
 export async function createSession(
   services: Pick<Services, "clock" | "config">,
@@ -34,56 +53,107 @@ export async function createSession(
   method: string,
   request: RequestInfo | null,
   lifetimeMs?: number,
-): Promise<{ token: string; session: SessionInfo }> {
-  const now = services.clock.now();
+): Promise<{ token: string; session: SessionInfo; lifetimeMs: number }> {
   const token = newToken();
   const lifetime = Math.min(services.config.sessions.absoluteMs, lifetimeMs ?? Infinity);
-  const expiresAt = new Date(now.getTime() + lifetime);
-  const id = newId(now.getTime());
-  await executor.insert(sessions).values({
-    id,
-    tokenHash: hashToken(token),
-    userId,
-    method,
-    createdAt: now,
-    lastSeenAt: now,
-    expiresAt,
-    ipAddress: request?.ipAddress ?? null,
-    userAgent: request?.userAgent?.slice(0, 500) ?? null,
-  });
-  await executor.update(users).set({ lastSignInAt: now }).where(eq(users.id, userId));
-  return { token, session: { id, userId, expiresAt } };
+  const id = newId(services.clock.now().getTime());
+  await executor.update(users).set({ lastSignInAt: DB_NOW }).where(eq(users.id, userId));
+  const [started] = await executor
+    .insert(sessions)
+    .values({
+      id,
+      tokenHash: hashToken(token),
+      userId,
+      method,
+      createdAt: DB_NOW,
+      lastSeenAt: DB_NOW,
+      expiresAt: sql`${DB_NOW} + ${interval(lifetime)}`,
+      ipAddress: request?.ipAddress ?? null,
+      userAgent: request?.userAgent?.slice(0, 500) ?? null,
+    })
+    .returning({ expiresAt: sessions.expiresAt });
+  if (!started) throw new Error("A session was not written.");
+  const ended = await executor
+    .delete(sessions)
+    .where(
+      and(
+        eq(sessions.userId, userId),
+        notInArray(
+          sessions.id,
+          executor
+            .select({ id: sessions.id })
+            .from(sessions)
+            .where(eq(sessions.userId, userId))
+            .orderBy(desc(sessions.createdAt), desc(sessions.id))
+            .limit(MAX_SESSIONS_PER_PERSON),
+        ),
+      ),
+    )
+    .returning({ id: sessions.id });
+  if (ended.length > 0) {
+    // Said nowhere else: only the audit log tells of a session the ceiling ended.
+    await audit(
+      services,
+      executor,
+      { subject: { type: "user", userId }, request },
+      {
+        action: "session.oldest-ended",
+        entityType: "user",
+        entityId: userId,
+        details: { ended: ended.length },
+      },
+    );
+  }
+  return { token, session: { id, userId, expiresAt: started.expiresAt }, lifetimeMs: lifetime };
+}
+
+/**
+ * Whether a session began within the last `ms`, on the database's clock: a
+ * sign-in recent enough to vouch for its person.
+ */
+export async function sessionBeganWithin(
+  executor: Executor,
+  sessionId: string,
+  ms: number,
+): Promise<boolean> {
+  const [row] = await executor
+    .select({ id: sessions.id })
+    .from(sessions)
+    .where(
+      and(eq(sessions.id, sessionId), sql`${sessions.createdAt} > ${DB_NOW} - ${interval(ms)}`),
+    );
+  return row !== undefined;
 }
 
 /**
  * The live session a token belongs to, or null. A session past either
- * lifetime, or of a deactivated person, is deleted and not returned.
+ * lifetime on the database's clock, or of a deactivated person, is deleted
+ * and not returned.
  */
 export async function resolveSession(
-  services: Pick<Services, "clock" | "config" | "db">,
+  services: Pick<Services, "config" | "db">,
   token: string,
 ): Promise<SessionInfo | null> {
   if (token.length < 16 || token.length > 128) return null;
-  const now = services.clock.now();
   const [row] = await services.db
     .select({
       id: sessions.id,
       userId: sessions.userId,
-      lastSeenAt: sessions.lastSeenAt,
       expiresAt: sessions.expiresAt,
       active: users.active,
+      ended: sql<boolean>`(${sessions.expiresAt} <= ${DB_NOW} or ${sessions.lastSeenAt} <= ${DB_NOW} - ${interval(services.config.sessions.idleMs)})`,
+      stale: sql<boolean>`${sessions.lastSeenAt} <= ${DB_NOW} - ${interval(TOUCH_INTERVAL_MS)}`,
     })
     .from(sessions)
     .innerJoin(users, eq(users.id, sessions.userId))
     .where(eq(sessions.tokenHash, hashToken(token)));
   if (!row) return null;
-  const idleEnd = row.lastSeenAt.getTime() + services.config.sessions.idleMs;
-  if (!row.active || now.getTime() >= row.expiresAt.getTime() || now.getTime() >= idleEnd) {
+  if (!row.active || row.ended) {
     await services.db.delete(sessions).where(eq(sessions.id, row.id));
     return null;
   }
-  if (now.getTime() - row.lastSeenAt.getTime() >= TOUCH_INTERVAL_MS) {
-    await services.db.update(sessions).set({ lastSeenAt: now }).where(eq(sessions.id, row.id));
+  if (row.stale) {
+    await services.db.update(sessions).set({ lastSeenAt: DB_NOW }).where(eq(sessions.id, row.id));
   }
   return { id: row.id, userId: row.userId, expiresAt: row.expiresAt };
 }
@@ -129,18 +199,17 @@ export async function endProviderSessions(
 }
 
 /**
- * Records that an administrator ended these people's sessions at `at`.
- * Their tokens for agents act again only once they sign in after it: what
- * ended a session ends a token's use too, until the person shows they can
- * still sign in.
+ * Records that an administrator ended these people's sessions, on the
+ * database's clock, as their last sign-in is. Their tokens for agents act
+ * again only once they sign in after it: what ended a session ends a
+ * token's use too, until the person shows they can still sign in.
  */
 export async function noteSessionsEnded(
   executor: Executor,
   userIds: readonly string[],
-  at: Date,
 ): Promise<void> {
   if (userIds.length === 0) return;
-  await executor.update(users).set({ sessionsEndedAt: at }).where(inIds(users.id, userIds));
+  await executor.update(users).set({ sessionsEndedAt: DB_NOW }).where(inIds(users.id, userIds));
 }
 
 /** How many people have a session begun through a provider. */
@@ -187,14 +256,15 @@ export async function capProviderSessions(
 }
 
 /** Deletes sessions past their absolute or idle lifetime. Run by the pruning job. */
-export async function pruneSessions(
-  services: Pick<Services, "clock" | "config" | "db">,
-): Promise<number> {
-  const now = services.clock.now();
-  const idleCutoff = new Date(now.getTime() - services.config.sessions.idleMs);
+export async function pruneSessions(services: Pick<Services, "config" | "db">): Promise<number> {
   const deleted = await services.db
     .delete(sessions)
-    .where(or(lt(sessions.expiresAt, now), lt(sessions.lastSeenAt, idleCutoff)))
+    .where(
+      or(
+        lt(sessions.expiresAt, DB_NOW),
+        lt(sessions.lastSeenAt, sql`${DB_NOW} - ${interval(services.config.sessions.idleMs)}`),
+      ),
+    )
     .returning({ id: sessions.id });
   return deleted.length;
 }

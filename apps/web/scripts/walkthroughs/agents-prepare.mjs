@@ -100,7 +100,9 @@ async function main() {
     revision: read.revision,
     settings: { ...read.settings, enabled: true },
   });
+  // Making a token asks for the person's password again.
   const made = await api("POST", "/api/v1/me/tokens", {
+    password,
     name: "Walkthrough agent",
     // SQL is sent only by a token that may send it (data:sql, which needs data:read).
     scopes: ["drafts:write", "data:read", "data:sql"],

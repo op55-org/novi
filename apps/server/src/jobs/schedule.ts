@@ -3,6 +3,7 @@ import { HISTORY_JOB, pruneHistoryOf, pruneOldHistory } from "../content/history
 import { queueDueReads, READS_JOB, refreshQuestionReads } from "../content/reads.ts";
 import { queueDueSyncs, SYNC_JOB_TIMEOUT_MS, syncDatasource } from "../datasources/sync.ts";
 import { syncCopy, tidyCopies } from "../datasources/synced.ts";
+import { DB_NOW } from "../db/now.ts";
 import { dataSources, recentViews, sharedExecutions, signInTransactions } from "../db/schema.ts";
 import { pruneLinks } from "../identity/links.ts";
 import { pruneRateLimits } from "../identity/rate-limit.ts";
@@ -75,7 +76,7 @@ export function registerJobs(services: Services): void {
       await pruneLinks(services);
       await pruneRateLimits(services);
       await pruneJobs(services.db, now);
-      await services.db.delete(signInTransactions).where(lt(signInTransactions.expiresAt, now));
+      await services.db.delete(signInTransactions).where(lt(signInTransactions.expiresAt, DB_NOW));
       await services.db
         .delete(recentViews)
         .where(lt(recentViews.viewedAt, new Date(now.getTime() - 90 * 24 * 60 * 60_000)));

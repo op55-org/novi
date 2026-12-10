@@ -1,0 +1,200 @@
+import { type ActivityEvent, type AuditAction, type Json, NoviError } from "@novi/core";
+import { and, eq, or, type SQL, sql } from "drizzle-orm";
+import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
+import { inIds } from "../db/arrays.ts";
+import type { Executor } from "../db/database.ts";
+import { cursorSeal, decodeCursor, encodeCursor, type KeyPart, readKeyed } from "../db/pages.ts";
+import {
+  accessTokens,
+  auditEvents,
+  collections,
+  dashboards,
+  dataSources,
+  fields,
+  groups,
+  questions,
+  signInProviders,
+  tables,
+  users,
+} from "../db/schema.ts";
+import { isAdministrator } from "../identity/subject.ts";
+import type { Services } from "../services.ts";
+import type { AccessChecker } from "./checker.ts";
+
+/**
+ * What was done in Novi, for administrators: the audit events, newest
+ * first, a part at a time, each with the names of what it names as they
+ * are now. Refused to anyone else, who would learn from it what everyone
+ * did. Names are text as people typed them; the page writes them through
+ * core's `withHiddenCharactersAs`.
+ */
+
+/** Where each kind of thing an event names keeps its name. */
+const NAMES: Readonly<Record<string, { table: PgTable; id: PgColumn; name: PgColumn }>> = {
+  user: { table: users, id: users.id, name: users.name },
+  group: { table: groups, id: groups.id, name: groups.name },
+  collection: { table: collections, id: collections.id, name: collections.name },
+  question: { table: questions, id: questions.id, name: questions.name },
+  dashboard: { table: dashboards, id: dashboards.id, name: dashboards.name },
+  datasource: { table: dataSources, id: dataSources.id, name: dataSources.name },
+  "sign-in-provider": {
+    table: signInProviders,
+    id: signInProviders.id,
+    name: signInProviders.name,
+  },
+  "access-token": { table: accessTokens, id: accessTokens.id, name: accessTokens.name },
+  table: { table: tables, id: tables.id, name: tables.displayName },
+  field: { table: fields, id: fields.id, name: fields.displayName },
+};
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** A text value of an event's details, where it is one. */
+function text(details: Record<string, Json>, key: string): string | null {
+  const value = details[key];
+  return typeof value === "string" ? value : null;
+}
+
+interface Row {
+  id: string;
+  at: Date;
+  action: string;
+  actorId: string | null;
+  entityType: string;
+  entityId: string | null;
+  details: Record<string, Json>;
+  agentTokenId: string | null;
+  agentClient: string | null;
+  agentTool: string | null;
+}
+
+/**
+ * The person an event is about besides what it was done to: a membership's
+ * (`userId`), or a token's owner when someone else revoked it.
+ */
+function personOf(row: Row): string | null {
+  return text(row.details, "userId") ?? text(row.details, "owner");
+}
+
+/** The sign-in provider an event names: the one it was done through. */
+function providerOf(row: Row): string | null {
+  const named = text(row.details, "providerId") ?? text(row.details, "method");
+  return named !== null && UUID.test(named) ? named : null;
+}
+
+/** The names of things of one kind, by id; those gone have none. */
+async function namesOf(
+  executor: Executor,
+  kind: string,
+  ids: ReadonlySet<string>,
+): Promise<Map<string, string>> {
+  const where = NAMES[kind];
+  const valid = [...ids].filter((id) => UUID.test(id));
+  if (!where || valid.length === 0) return new Map();
+  const rows = await executor
+    .select({ id: where.id, name: where.name })
+    .from(where.table)
+    .where(inIds(where.id, valid));
+  return new Map(rows.map((row) => [String(row.id), String(row.name)]));
+}
+
+/** Only an administrator's events, or those about them; only one kind's. */
+function filterOf(input: { person?: string | undefined; kind?: AuditAction | undefined }) {
+  const person = input.person;
+  const conditions: (SQL | undefined)[] = [
+    input.kind === undefined ? undefined : eq(auditEvents.action, input.kind),
+    person === undefined
+      ? undefined
+      : or(
+          eq(auditEvents.actorId, person),
+          and(eq(auditEvents.entityType, "user"), eq(auditEvents.entityId, person)),
+          sql`${auditEvents.details}->>'userId' = ${person}`,
+          sql`${auditEvents.details}->>'owner' = ${person}`,
+        ),
+  ];
+  return and(...conditions);
+}
+
+/**
+ * A part of what was done, newest first (by when, then by id), from
+ * `cursor`. Administrators only, decided here.
+ */
+export async function listActivity(
+  services: Pick<Services, "db" | "secrets">,
+  checker: AccessChecker,
+  input: {
+    person?: string | undefined;
+    kind?: AuditAction | undefined;
+    cursor?: string | undefined;
+    limit?: number | undefined;
+  },
+): Promise<{ events: ActivityEvent[]; nextCursor: string | null }> {
+  if (!isAdministrator(checker.subject)) {
+    throw new NoviError("forbidden", "Only administrators can see what was done in Novi.");
+  }
+  const seal = cursorSeal(services.secrets, checker.subject, "activity");
+  const parts: KeyPart[] = [
+    { expr: sql`${auditEvents.at}`, kind: "instant", direction: "desc" },
+    { expr: sql`${auditEvents.id}::text`, kind: "text", direction: "desc" },
+  ];
+  const limit = input.limit ?? 50;
+  // One more than the part, to know whether another follows.
+  const read = await readKeyed<Row>(
+    services.db,
+    auditEvents,
+    {
+      id: auditEvents.id,
+      at: auditEvents.at,
+      action: auditEvents.action,
+      actorId: auditEvents.actorId,
+      entityType: auditEvents.entityType,
+      entityId: auditEvents.entityId,
+      details: auditEvents.details,
+      agentTokenId: auditEvents.agentTokenId,
+      agentClient: auditEvents.agentClient,
+      agentTool: auditEvents.agentTool,
+    },
+    parts,
+    filterOf(input),
+    decodeCursor(parts, input.cursor, seal),
+    limit + 1,
+  );
+  const part = read.slice(0, limit).map((entry) => entry.row);
+
+  // Every id the part names, by the kind of thing it is, each kind read once.
+  const wanted = new Map<string, Set<string>>();
+  const want = (kind: string, id: string | null) => {
+    if (id === null) return;
+    const set = wanted.get(kind) ?? new Set<string>();
+    set.add(id);
+    wanted.set(kind, set);
+  };
+  for (const row of part) {
+    want("user", row.actorId);
+    want(row.entityType, row.entityId);
+    want("user", personOf(row));
+    want("sign-in-provider", providerOf(row));
+  }
+  const names = new Map<string, Map<string, string>>();
+  for (const [kind, ids] of wanted) names.set(kind, await namesOf(services.db, kind, ids));
+  const named = (kind: string, id: string | null, gone: string | null = null) =>
+    id === null ? null : { id, name: names.get(kind)?.get(id) ?? gone };
+
+  const last = read[limit - 1];
+  return {
+    events: part.map((row) => ({
+      id: row.id,
+      at: row.at.toISOString(),
+      action: row.action,
+      actor: named("user", row.actorId),
+      entityType: row.entityType,
+      // What was deleted kept its name in the event.
+      entity: named(row.entityType, row.entityId, text(row.details, "name")),
+      person: named("user", personOf(row)),
+      provider: named("sign-in-provider", providerOf(row)),
+      agent: row.agentTokenId === null ? null : { client: row.agentClient, tool: row.agentTool },
+      details: row.details,
+    })),
+    nextCursor: read.length > limit && last ? encodeCursor(last.key, seal) : null,
+  };
+}

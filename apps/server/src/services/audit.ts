@@ -1,4 +1,4 @@
-import { type Json, newId } from "@novi/core";
+import { type AuditAction, type Json, newId } from "@novi/core";
 import type { Executor } from "../db/database.ts";
 import { auditEvents } from "../db/schema.ts";
 import { type Invocation, invocationRecord } from "../identity/invocation.ts";
@@ -11,8 +11,12 @@ import type { RequestInfo, Services } from "../services.ts";
  * tokens, or data from a data source.
  */
 export interface AuditEntry {
-  /** What happened, as `<entity>.<verb>`: `question.update`, `user.deactivate`. */
-  action: string;
+  /**
+   * What happened, as `<entity>.<verb>`: `question.update`,
+   * `user.deactivate`. One of core's `AUDIT_ACTIONS`, each of which the
+   * Activity page has a sentence for: a new kind is added there.
+   */
+  action: AuditAction;
   entityType: string;
   entityId: string | null;
   details?: Record<string, Json>;
