@@ -236,9 +236,9 @@ export interface CallOptions {
 }
 
 /**
- * Calls one tool for an agent: it must be one the invocation may call where
- * results may hold what the settings say; its input is parsed; the call is
- * counted against the budgets; the handler runs with a checker for the
+ * Calls one tool for an agent: the call is counted against the budgets; the
+ * tool must be one the invocation may call where results may hold what the
+ * settings say; its input is parsed; the handler runs with a checker for the
  * call; its output is checked against its schema; what it used is charged;
  * and one audit event records the call (the tool and how it ended, never
  * its input or output). Refusals come back as outcomes, never as throws.
@@ -261,26 +261,12 @@ export async function callTool(
   const actor: Actor & { subject: UserSubject } = { subject: caller, request: options.request };
   let code: ErrorCode | "ok" = "ok";
   try {
-    if (!tool || !available) {
-      throw refuse(
-        "not-found",
-        `There is no tool named “${name.slice(0, 64)}” for this token. List the tools to see those it may call.`,
-      );
-    }
-    const parsed: z.ZodSafeParseResult<unknown> = tool.input.safeParse(input);
-    if (!parsed.success) {
-      throw refuse("invalid-request", "The input is not valid. data.problems says where.", {
-        issues: parsed.error.issues.slice(0, 20).map((issue) => ({
-          path: issue.path.map(String).join(".") || "(input)",
-          message: issue.message,
-        })),
-      });
-    }
+    // Every call counts, one refused for its name or its input too: none goes unseen by the budgets.
     const counted = await takeCall(
       services,
       settings,
       { tokenId: invocation.tokenId, userId: subject.userId },
-      tool.discloses === "rows",
+      available && tool.discloses === "rows",
     ).catch((error: unknown) => {
       // A spent budget is told in Novi's own words, with when to try again.
       if (!isNoviError(error)) throw error;
@@ -289,6 +275,21 @@ export async function callTool(
     const usage: Usage = { ...NO_USAGE };
     let answer: { output: Json; text: string };
     try {
+      if (!tool || !available) {
+        throw refuse(
+          "not-found",
+          `There is no tool named “${name.slice(0, 64)}” for this token. List the tools to see those it may call.`,
+        );
+      }
+      const parsed: z.ZodSafeParseResult<unknown> = tool.input.safeParse(input);
+      if (!parsed.success) {
+        throw refuse("invalid-request", "The input is not valid. data.problems says where.", {
+          issues: parsed.error.issues.slice(0, 20).map((issue) => ({
+            path: issue.path.map(String).join(".") || "(input)",
+            message: issue.message,
+          })),
+        });
+      }
       const output = await tool.handler(
         {
           services,

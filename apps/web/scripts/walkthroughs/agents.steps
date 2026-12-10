@@ -12,7 +12,9 @@
   click=role=radio[name="Rows too"]
   expect=text=Rows per answer
   click=role=button[name="Save changes"]
+  expect=text=Saved
   expect=role=button[name="Save changes"][disabled]
+  wait=400
   shot=02-rows
 
 # The account's tokens: the agent's, last used by the client that named

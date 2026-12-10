@@ -4,8 +4,10 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { builtinTools } from "../src/agents/builtin.ts";
-import { createToolRegistry, defineTool } from "../src/agents/registry.ts";
+import { callTool, createToolRegistry, defineTool } from "../src/agents/registry.ts";
+import { readAgentSettings } from "../src/agents/settings.ts";
 import { auditEvents } from "../src/db/schema.ts";
+import { verifyAccessToken } from "../src/identity/access-tokens.ts";
 import {
   connect,
   initializeMessage,
@@ -121,6 +123,35 @@ describe("a tool added by a build", () => {
     const tools = createToolRegistry(builtinTools());
     expect(() => tools.register({ ...whoAmI, name: "find_content" })).toThrow(/already/);
     expect(() => tools.register({ ...whoAmI, name: "Who Am I" })).toThrow(/lower-case/);
+  });
+});
+
+describe("a call through the registry", () => {
+  it("counts against the budgets even when refused for its name or its input", async () => {
+    const token = await makeToken(admin, []);
+    const verified = await verifyAccessToken(server.services, token.secret);
+    const invocation = verified?.subject.invocation;
+    if (!verified || !invocation) throw new Error("The token was not verified.");
+    const subject = { ...verified.subject, invocation };
+    const settings = {
+      ...(await readAgentSettings(server.services.db)),
+      tokenBudget: { calls: 2, statements: 10, rows: 100, bytes: 1_000_000, bytesRead: null },
+    };
+    const options = { settings, signal: new AbortController().signal, request: null };
+    const call = (name: string, input: unknown) =>
+      callTool(server.services, subject, name, input, options);
+    expect(await call("no_such_tool", {})).toMatchObject({
+      ok: false,
+      refusal: { error: { code: "not-found" } },
+    });
+    expect(await call("read_question", { questionId: "nope" })).toMatchObject({
+      ok: false,
+      refusal: { error: { code: "invalid-request" } },
+    });
+    expect(await call("who_am_i", {})).toMatchObject({
+      ok: false,
+      refusal: { error: { code: "rate-limited", retryAfterSeconds: expect.any(Number) } },
+    });
   });
 });
 

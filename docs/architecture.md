@@ -2186,9 +2186,9 @@ checker decides as for the person, then narrows:
 | `publish_draft` | `content:publish` | metadata | Saves one of the token's own drafts. |
 
 A tool that holds rows is not offered where results may hold metadata
-alone. A call goes through `callTool`: the tool must be one the token is
-offered, its input is parsed, the call is counted against the budgets, the
-handler runs with a checker for the call, its answer is checked against
+alone. A call goes through `callTool`: the call is counted against the
+budgets (one refused for its name or its input too), the tool must be one
+the token is offered, its input is parsed, the handler runs with a checker for the call, its answer is checked against
 its output schema (one that does not match is a refusal, logged), and what
 it used is charged. Refusals come back as answers, never as protocol
 errors: the code and Novi's words, with any text someone else wrote (a
