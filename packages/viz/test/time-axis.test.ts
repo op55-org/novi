@@ -7,8 +7,10 @@ import { draw, render } from "./helpers.ts";
 /**
  * A time axis names a lone bucket so it reads by itself, as the bucket's
  * column writes it in a tooltip or a table (`timeAxisFormat`): a month with
- * its year, a day as its date, a year as the year. Herceg left to itself
- * writes "2026" under a lone January and "Mar" under a lone March.
+ * its year, a day as its date, a year as the year. Along several buckets of
+ * a calendar unit it says the year (and an hour's day) once, at its first
+ * label, and not on every tick; a quarter, which no calendar label names,
+ * is written whole.
  */
 
 const cases: { unit: TimeUnit; at: number; reads: string; not: string[] }[] = [
@@ -42,4 +44,53 @@ describe("a time axis of one bucket", () => {
       });
     }
   }
+});
+
+/** Labels of a bar chart of one count at each of `at`, by `unit`. */
+async function labelsOf(unit: TimeUnit, at: readonly number[]): Promise<string[]> {
+  const result = fixtures.makeResult(
+    [
+      { name: "at", displayName: "At", baseType: "datetime", unit },
+      {
+        name: "count",
+        displayName: "Count",
+        baseType: "integer",
+        kind: "aggregation",
+        additive: true,
+      },
+    ],
+    at.map((value, index) => [value, index + 1]),
+  );
+  const drawn = await draw("bar", result);
+  return readDrawing(render(drawn.drawing, result)).labels.map((label) => label.text);
+}
+
+describe("a time axis of several buckets", () => {
+  it("says the year of a few months inside one year once", async () => {
+    const labels = await labelsOf(
+      "month",
+      [1, 2, 3, 4].map((month) => Date.UTC(2024, month, 1)),
+    );
+    expect(labels).toContain("Feb 2024");
+    expect(labels).toContain("Mar");
+    expect(labels.filter((label) => label.includes("2024"))).toEqual(["Feb 2024"]);
+  });
+
+  it("says the day of hours inside one day once", async () => {
+    const labels = await labelsOf(
+      "hour",
+      [9, 10, 11, 12, 13].map((hour) => Date.UTC(2024, 2, 10, hour)),
+    );
+    expect(labels.filter((label) => label.includes("Mar 10"))).toEqual(["Mar 10, 2024, 09:00"]);
+    expect(labels).toContain("10:00");
+  });
+
+  it("writes each quarter whole, as its column does", async () => {
+    const labels = await labelsOf(
+      "quarter",
+      [0, 3, 6, 9].map((month) => Date.UTC(2024, month, 1)),
+    );
+    expect(labels).toContain("Q1 2024");
+    expect(labels).toContain("Q3 2024");
+  });
 });

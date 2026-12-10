@@ -12,7 +12,7 @@ import type { FieldRule, ValueMapping } from "herceg/fields";
 import { displayOf } from "herceg/fields";
 import { columnNamed, family, type VizColumn } from "../columns.ts";
 import type { BuildInput, VizContext } from "../contracts.ts";
-import { formatOf, missingText, valueWriter } from "../fields.ts";
+import { formatOf, missingText, timeFormat, valueWriter } from "../fields.ts";
 import type { ResultStats } from "../stats.ts";
 import { statsOf } from "../stats.ts";
 import { EMPTY, type HercegTable } from "../table.ts";
@@ -198,11 +198,24 @@ export function withMeasureTitles(
 export const isTimeAxis = (column: VizColumn): boolean => family(column) === "temporal";
 
 /**
- * How a time axis writes its ticks: as its column's values are written
- * (its unit's own format, "Jan 2026", or the one a person chose), so each
- * label reads by itself, a lone month as "Jan 2026" and not "2026". Herceg
- * thins the ticks to fit such labels. Nothing for a column whose display
- * gives no time format (instants of no unit): the axis writes its own.
+ * Units whose buckets Herceg's calendar labels name as their own column
+ * does: a tick of each is the start of its bucket, written to the unit,
+ * and a lone one as finely as its value needs. A year's lone tick would
+ * read as its January ("Jan 2026"), so years keep their own "2026".
+ */
+const CALENDAR_UNITS: ReadonlySet<string> = new Set(["minute", "hour", "day", "month"]);
+
+/**
+ * How a time axis writes its ticks. Buckets of a calendar unit (a minute,
+ * an hour, a day, a month) and instants of none take Herceg's calendar
+ * labels: the first written whole, with its year and a time's day, the
+ * others to the unit, a boundary as the larger unit ("Feb 2024 · Mar ·
+ * Apr", "Mar 10, 2024, 09:00 · 10:00"), and a lone tick as finely as it
+ * needs ("Jan 2026", not "2026"). So the year is said once, and again
+ * where a year starts, never on every tick. Years ("2026"), quarters and
+ * weeks, which no calendar label names ("Q1 2024", a week by its first
+ * day), and a format a person chose, are written as the column writes
+ * them, whole at each tick, which Herceg thins to fit.
  */
 export function timeAxisFormat(
   rules: readonly FieldRule[],
@@ -210,7 +223,16 @@ export function timeAxisFormat(
 ): { format?: Format } {
   if (!isTimeAxis(column)) return {};
   const format = formatOf(rules, column.name);
-  return format === undefined ? {} : { format };
+  if (format === undefined) return {};
+  const own = timeFormat(column);
+  const unit = column.unit ?? (column.baseType === "date" ? "day" : undefined);
+  const byUnit =
+    own !== undefined &&
+    typeof format === "object" &&
+    "time" in format &&
+    format.time === own &&
+    Object.keys(format).length === 1;
+  return byUnit && unit !== undefined && CALENDAR_UNITS.has(unit) ? {} : { format };
 }
 
 /**

@@ -152,8 +152,8 @@ describe("a time axis", () => {
     expect(await names(1)).toEqual(["Jan 2026"]);
   });
 
-  it("names each period it labels as its column writes it", async () => {
-    expect(await names(3)).toEqual(["Jan 2026", "Feb 2026", "Mar 2026"]);
+  it("names its first period whole and the others by their month", async () => {
+    expect(await names(3)).toEqual(["Jan 2026", "Feb", "Mar"]);
   });
 
   it("names periods in the format a person chose for the column", async () => {

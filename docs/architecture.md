@@ -2301,8 +2301,14 @@ says how.
   axis of large numbers writes its ticks short ("20K", "1.5M"); a
   tooltip, the keyboard, a value label a person turned on, a table, and a
   download write each value as its column does, in full (`axisFormats`).
-- **A time axis names each bucket so it can be read alone** ("Jan 2026",
-  not "2026" under a lone January): its ticks take the field's format.
+- **A time axis says its year once, and each bucket reads with it**
+  (`timeAxisFormat`). Minutes, hours, days, and months take Herceg's
+  calendar labels: the first written whole, the others to the unit, a
+  boundary as the larger unit ("Feb 2024 · Mar · Apr", "Mar 10, 2024,
+  09:00 · 10:00"), and a lone bucket as finely as it needs ("Jan 2026",
+  not "2026" under a lone January). Years ("2026"), quarters ("Q1 2024"),
+  weeks (by their first day), and a format a person chose are written as
+  the column writes them, whole at each tick.
 - **A combined chart writes no values** and offers no "Show values": a
   bar's values and a line's do not keep off one another, so they would be
   written over each other wherever a line meets its bars.
