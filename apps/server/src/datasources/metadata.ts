@@ -15,7 +15,7 @@ import {
   temporalStorageSchema,
 } from "@novi/core";
 import { and, asc, eq, getTableColumns, ilike, or, sql } from "drizzle-orm";
-import { type AccessChecker, dataAllows } from "../access/checker.ts";
+import { type AccessChecker, dataAllows, unseenSource } from "../access/checker.ts";
 import { tableAllows } from "../access/statements.ts";
 import { inIds, inTexts } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
@@ -70,6 +70,12 @@ export function describeFieldForAdmin(row: FieldRow): Field {
   return { ...describeField(row), edited: knownEdits(row.edited, fieldEditSchema.options) };
 }
 
+/**
+ * A table as `access` lets it be told. What is learnt from all its rows
+ * (how many there are, and each field's profile of values) is told only to
+ * someone who sees all its rows: under a row policy, neither, whatever the
+ * list or tool asking. The one place a table's metadata is given out from.
+ */
 function describeTable(
   row: TableRow,
   fieldRows: FieldRow[],
@@ -77,6 +83,7 @@ function describeTable(
   forAdmin: boolean,
 ): TableMetadata {
   const describe = forAdmin ? describeFieldForAdmin : describeField;
+  const limited = access.rowsLimited;
   return {
     id: row.id,
     datasourceId: row.datasourceId,
@@ -87,10 +94,12 @@ function describeTable(
     kind: row.kind,
     visible: row.visible,
     active: row.active,
-    rowEstimate: row.rowEstimate,
+    rowEstimate: limited ? null : row.rowEstimate,
     partitionKey: row.partitionKey,
     sortKey: row.sortKey,
-    fields: fieldRows.sort((a, b) => a.position - b.position).map((field) => describe(field)),
+    fields: fieldRows
+      .sort((a, b) => a.position - b.position)
+      .map((field) => ({ ...describe(field), ...(limited ? { fingerprint: null } : {}) })),
     access,
     ...(forAdmin ? { edited: knownEdits(row.edited, tableEditSchema.options) } : {}),
   };
@@ -112,20 +121,16 @@ async function fieldsOf(executor: Executor, tableIds: string[]): Promise<Map<str
   return byTable;
 }
 
+/** The one answer for a table that does not exist and for one the subject may not see. */
+const unseenTable = () => new NoviError("not-found", "There is no such table.");
+
 /** The tables of a source the subject may see, with their fields and the subject's access. */
 export async function sourceMetadata(
   services: Pick<Services, "db">,
   checker: AccessChecker,
   datasourceId: string,
 ): Promise<TableMetadata[]> {
-  const [source] = await services.db
-    .select({ id: dataSources.id })
-    .from(dataSources)
-    .where(eq(dataSources.id, datasourceId));
-  if (!source) throw new NoviError("not-found", "There is no such data source.");
-  if (!(await checker.hasAnyDataAccess(datasourceId))) {
-    throw new NoviError("forbidden", "You do not have access to this data source.");
-  }
+  await requireSource(services, checker, datasourceId);
   const tableRows = await services.db
     .select()
     .from(tables)
@@ -147,20 +152,22 @@ export async function sourceMetadata(
   );
 }
 
-/** Refuses a source that does not exist, or one the subject has no data access to. */
+/**
+ * Refuses a source that does not exist, or one the subject has no data
+ * access to, alike (`unseenSource`): access is decided before the source is
+ * looked for.
+ */
 async function requireSource(
   services: Pick<Services, "db">,
   checker: AccessChecker,
   datasourceId: string,
 ): Promise<void> {
+  if (!(await checker.hasAnyDataAccess(datasourceId))) throw unseenSource();
   const [source] = await services.db
     .select({ id: dataSources.id })
     .from(dataSources)
     .where(eq(dataSources.id, datasourceId));
-  if (!source) throw new NoviError("not-found", "There is no such data source.");
-  if (!(await checker.hasAnyDataAccess(datasourceId))) {
-    throw new NoviError("forbidden", "You do not have access to this data source.");
-  }
+  if (!source) throw unseenSource();
 }
 
 /** The subject's access to a table, when they may see it. */
@@ -316,18 +323,18 @@ export async function tableWithFields(
     .select({ datasourceId: tables.datasourceId })
     .from(tables)
     .where(and(eq(tables.id, tableId), eq(tables.active, true)));
-  if (!row) throw new NoviError("not-found", "There is no such table.");
+  // A table of a source the person may not use, or one they may not see, is refused as one that
+  // does not exist.
+  if (!row || !(await checker.hasAnyDataAccess(row.datasourceId))) throw unseenTable();
   const [table] = await tablesWithFields(services, checker, row.datasourceId, [tableId]);
-  // A table the person may not see is refused as one that does not exist.
-  if (!table) throw new NoviError("not-found", "There is no such table.");
+  if (!table) throw unseenTable();
   return table;
 }
 
 /**
- * A table as a person may see it. Its fields' profiles are made from all
- * rows, so someone whose rows of it are limited gets none (no smallest,
- * largest, or distinct values); a foreign key to a table they may not see
- * is left out, so it does not name that table.
+ * A table as a person may see it: a foreign key to a table they may not
+ * see is left out, so it does not name that table. (What all its rows tell
+ * is left out where their rows are limited, by `describeTable`.)
  */
 function shownTo(table: TableMetadata, visible: ReadonlySet<string>): TableMetadata {
   return {
@@ -336,11 +343,7 @@ function shownTo(table: TableMetadata, visible: ReadonlySet<string>): TableMetad
       const reference = field.foreignKey;
       const hidden =
         reference !== null && !visible.has(JSON.stringify([reference.schema, reference.table]));
-      return {
-        ...field,
-        ...(table.access.rowsLimited ? { fingerprint: null } : {}),
-        ...(hidden ? { foreignKey: null } : {}),
-      };
+      return hidden ? { ...field, foreignKey: null } : field;
     }),
   };
 }
@@ -429,10 +432,10 @@ export async function updateTable(
       .from(tables)
       .where(eq(tables.id, id));
     if (!owner || !(await holdSource(tx, owner.datasourceId))) {
-      throw new NoviError("not-found", "There is no such table.");
+      throw unseenTable();
     }
     const [current] = await tx.select().from(tables).where(eq(tables.id, id));
-    if (!current) throw new NoviError("not-found", "There is no such table.");
+    if (!current) throw unseenTable();
     const edited = nextEdits(current.edited, changed, reset);
     const [updated] = await tx
       .update(tables)

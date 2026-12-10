@@ -975,9 +975,10 @@ how it is decided.
 | Setting | Means |
 | --- | --- |
 | Agents may connect | Off: `/mcp` answers as a path that does not exist, and no one can make tokens. Tokens already made are kept and work again when it is on. |
-| What agents may read | **Names and structure**: names, types, keys, and the shape of questions and dashboards; no rows, sample values, stored SQL, or descriptions. **Rows too**: query results as well, within the rows per answer and the budgets. What an agent reads leaves Novi. |
+| What agents may read | **Names and structure**: names, types, keys, and the shape of questions and dashboards; no rows, sample values, stored SQL, values questions filter by, text people wrote on dashboards, or descriptions. **Rows too**: query results as well, within the rows per answer and the budgets. What an agent reads leaves Novi. |
 | Rows per answer | The most rows one answer holds (100 by default, at most 2,000). |
-| Each token, per day; each person, per day | Tool calls, queries, rows, and data returned. A person's budget counts all their tokens together, on every server. |
+| Each token, per day; each person, per day | Tool calls, queries, rows, and data returned or kept in drafts. A person's budget counts all their tokens together, on every server. |
+| Requests a minute | Each token's (300 by default) and each person's (600): whatever an agent sends counts, before anything else is done for it. Past either, it is told to wait. |
 | Tokens last; at most | A new token's lifetime unless its maker chooses (30 days), and the longest they may choose (90). |
 
 The same page lists everyone's tokens, with whose each is and when it was
@@ -1027,7 +1028,7 @@ claude mcp add --transport http novi https://novi.example.com/mcp \
 | Protocol revisions | 2026-07-28, 2025-11-25, 2025-06-18. |
 | Sessions | None: every request stands alone, so no proxy stickiness is needed. |
 | Origin | A request from a web page must come from the site's own origin; other clients send none. |
-| Drafts | An agent with **Save drafts** answers with a link; opening it shows the question or dashboard as unsaved changes, for the person to look over and save. A draft expires after a week. |
+| Drafts | An agent with **Save drafts** answers with a link; opening it shows the question or dashboard as unsaved changes, for the person to look over and save. A person may have 100 drafts they have not opened; a draft nobody opens for 30 days is removed. |
 
 Clients that only sign in with OAuth, and cannot send a header, cannot
 connect yet.

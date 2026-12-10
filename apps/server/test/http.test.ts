@@ -56,6 +56,21 @@ describe("serving the web app", () => {
     }
   });
 
+  it("never answers with the page where no page is: discovery, the agents' endpoint, the API", async () => {
+    for (const path of [
+      "/.well-known/oauth-protected-resource",
+      "/.well-known/oauth-authorization-server",
+      "/.well-known/openid-configuration",
+      "/.well-known/anything/at/all",
+      "/mcp/tools",
+      "/api/v1/nothing-here",
+    ]) {
+      const response = await server.app.request(path);
+      expect(response.status, path).toBe(404);
+      expect(await response.text(), path).not.toContain("<div id=app>");
+    }
+  });
+
   it("gives each page a style nonce of its own, which its policy names", async () => {
     const nonces = [];
     for (const path of ["/", "/question/new"]) {

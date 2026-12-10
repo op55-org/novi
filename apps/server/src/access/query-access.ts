@@ -11,6 +11,7 @@ import {
   type QueryColumn,
 } from "@novi/core";
 import { filterTargets, outputColumns, parameterFits } from "@novi/query";
+import type { Executor } from "../db/database.ts";
 import { inspectAccess, lowestLevel } from "../pipeline/authorize.ts";
 import { targetKey } from "../pipeline/parameters.ts";
 import { authorizeOnly, type RunEnvironment } from "../pipeline/run.ts";
@@ -47,7 +48,7 @@ const NONE: QueryAccess = { level: "none", native: false, readsNative: false };
 
 /** The subject's access to what a saved query reads. */
 export async function queryAccess(
-  services: Pick<Services, "db">,
+  services: { db: Executor },
   checker: AccessChecker,
   query: Query,
 ): Promise<QueryAccess> {

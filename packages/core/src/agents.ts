@@ -88,6 +88,19 @@ export const agentBudgetSchema = z.strictObject({
 export type AgentBudget = z.infer<typeof agentBudgetSchema>;
 
 /**
+ * Requests to the endpoint a minute, whatever they ask, for each token and
+ * for each person across their tokens: counted before any other work is
+ * done, as the first line in front of the budgets.
+ */
+export const agentRequestLimitSchema = z.strictObject({
+  /** For each token. */
+  token: z.number().int().min(1).max(100_000),
+  /** For each person, their tokens together. */
+  person: z.number().int().min(1).max(1_000_000),
+});
+export type AgentRequestLimit = z.infer<typeof agentRequestLimitSchema>;
+
+/**
  * What tool results for outside clients may hold. `metadata`: names,
  * types, keys, and the shape of things; no rows, sample values, value
  * lists, stored SQL, descriptions, or database error text. `rows`: rows as
@@ -110,6 +123,8 @@ export const agentSettingsSchema = z
     tokenBudget: agentBudgetSchema,
     /** Each person's budget per day, their tokens together. */
     personBudget: agentBudgetSchema,
+    /** Requests to the endpoint a minute, for each token and each person. */
+    requestsPerMinute: agentRequestLimitSchema,
     /** How long a new token lives when its maker does not say, in days. */
     tokenDefaultDays: z.number().int().min(1).max(365),
     /** The longest a token may live, in days. */
@@ -140,6 +155,8 @@ export const DEFAULT_AGENT_SETTINGS: AgentSettings = {
     bytes: 100_000_000,
     bytesRead: null,
   },
+  // An agent waits on its model between calls: a few a second at its busiest.
+  requestsPerMinute: { token: 300, person: 600 },
   tokenDefaultDays: 30,
   tokenMaxDays: 90,
 };

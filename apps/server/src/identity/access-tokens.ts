@@ -4,6 +4,7 @@ import {
   AGENT_SCOPES,
   type AgentScope,
   completeScopes,
+  isNoviError,
   MAX_TOKENS_PER_PERSON,
   NoviError,
   newId,
@@ -19,6 +20,7 @@ import { hashToken } from "../platform/tokens.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import type { Invocation } from "./invocation.ts";
+import { type Attempt, type RateLimit, takeAttempt } from "./rate-limit.ts";
 import { loadUserSubject, type UserSubject } from "./subject.ts";
 
 /**
@@ -128,6 +130,7 @@ export async function createAccessToken(
       { details: { issues: [{ path: "body.scopes", message: "A scope needs another." }] } },
     );
   }
+  const made = await takeTokenMade(services, actor.subject.userId);
   const now = services.clock.now();
   const secret = newPersonalToken();
   const row = await transaction(services.db, async (tx) => {
@@ -181,8 +184,40 @@ export async function createAccessToken(
       },
     });
     return inserted;
+  }).catch(async (error: unknown) => {
+    // Only a token made counts against the day's.
+    await made.giveBack();
+    throw error;
   });
   return { row, secret };
+}
+
+/**
+ * Tokens a person may make in a day. Revoking one makes room under
+ * `MAX_TOKENS_PER_PERSON`, and a revoked token is kept 30 days with its
+ * audit events for good, so this is what bounds the rows a person can make
+ * by making and revoking tokens in a loop.
+ */
+export const TOKENS_MADE_PER_PERSON: RateLimit = {
+  name: "agent-tokens-made",
+  max: 100,
+  windowMs: DAY_MS,
+};
+
+/** Counts a token about to be made against its person's day, or refuses it. */
+async function takeTokenMade(services: Pick<Services, "db">, userId: string): Promise<Attempt> {
+  try {
+    return await takeAttempt(services, TOKENS_MADE_PER_PERSON, userId);
+  } catch (error) {
+    if (!isNoviError(error) || error.code !== "rate-limited") throw error;
+    const retry = error.details?.retryAfterSeconds;
+    const hours = typeof retry === "number" ? Math.max(1, Math.ceil(retry / 3600)) : 24;
+    throw new NoviError(
+      "rate-limited",
+      `You have made ${TOKENS_MADE_PER_PERSON.max} tokens today, the most in a day. Try again in ${hours === 1 ? "an hour" : `${hours} hours`}.`,
+      { details: { retryAfterSeconds: typeof retry === "number" ? retry : DAY_MS / 1000 } },
+    );
+  }
 }
 
 /** A person's tokens, newest first. */
@@ -250,6 +285,21 @@ export async function verifyAccessToken(
   services: Pick<Services, "db" | "clock">,
   text: string,
 ): Promise<VerifiedToken | null> {
+  const row = await findLiveToken(services, text);
+  return row ? actingThrough(services, row) : null;
+}
+
+/**
+ * The first half of `verifyAccessToken`, one read: the token a bearer
+ * token's text is, when it exists and has been neither revoked nor let
+ * expire, or null. Whether its person may act through it now is not
+ * decided: `actingThrough` decides that. Lets a caller count the request
+ * against the token's limits before the rest of the work.
+ */
+export async function findLiveToken(
+  services: Pick<Services, "db" | "clock">,
+  text: string,
+): Promise<TokenRow | null> {
   if (!looksLikePersonalToken(text)) return null;
   const now = services.clock.now();
   const [row] = await services.db
@@ -257,6 +307,18 @@ export async function verifyAccessToken(
     .from(accessTokens)
     .where(eq(accessTokens.tokenHash, hashToken(text)));
   if (!row || row.revokedAt !== null || row.expiresAt.getTime() <= now.getTime()) return null;
+  return row;
+}
+
+/**
+ * The second half of `verifyAccessToken`: a live token with the person it
+ * acts for as they are now, or null when they may not act through it
+ * (`mayActThroughToken`).
+ */
+export async function actingThrough(
+  services: Pick<Services, "db">,
+  row: TokenRow,
+): Promise<VerifiedToken | null> {
   if (!(await mayActThroughToken(services.db, row.userId))) return null;
   const person = await loadUserSubject(services.db, row.userId, null);
   if (!person) return null;
@@ -324,13 +386,21 @@ export function invocationOf(row: TokenRow): Invocation {
   };
 }
 
-/** How often a token's last use is written; a client that names itself anew is written at once. */
+/** How often a token's last use is written. */
 const TOUCH_INTERVAL_MS = 60_000;
+
+/**
+ * How soon a client that names itself anew is written: soon, but not for
+ * every request, so a client changing its name each time cannot make each
+ * request a write.
+ */
+const RENAME_INTERVAL_MS = 5_000;
 
 /**
  * Notes that a token was used, and by which client as it names itself (a
  * printable name of at most 120 characters, or nothing). Written at most
- * once a minute unless the client changed; a failure is not the request's.
+ * once a minute, or once in five seconds when the client changed; a
+ * failure is not the request's.
  */
 export async function touchAccessToken(
   services: Pick<Services, "db" | "clock">,
@@ -339,10 +409,10 @@ export async function touchAccessToken(
 ): Promise<void> {
   const now = services.clock.now();
   const named = client ?? row.lastClient;
+  const since =
+    row.lastUsedAt === null ? Number.POSITIVE_INFINITY : now.getTime() - row.lastUsedAt.getTime();
   const due =
-    row.lastUsedAt === null ||
-    now.getTime() - row.lastUsedAt.getTime() >= TOUCH_INTERVAL_MS ||
-    named !== row.lastClient;
+    since >= TOUCH_INTERVAL_MS || (named !== row.lastClient && since >= RENAME_INTERVAL_MS);
   if (!due) return;
   await services.db
     .update(accessTokens)

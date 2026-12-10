@@ -25,7 +25,10 @@ import { fields, tables } from "../db/schema.ts";
  * Each table is loaded with the subject's access to it. A provider offers
  * either every active table of the source (to expand saved questions,
  * whose author chose what they read) or only those the subject may see
- * (to resolve what the client sent, so it cannot learn of others).
+ * (to resolve what the client sent, so it cannot learn of others). The
+ * latter gives the query library nothing the subject may not see: a key to
+ * a table they may not see is no key in it, so no problem it reports can
+ * tell such a key from a column that is none.
  */
 
 /** A table's row and its fields' as the relation the query library resolves against. */
@@ -238,11 +241,32 @@ export class SourceMetadata {
           return undefined;
         }
         if (entry === null) return undefined;
-        if (scope === "visible" && entry.access.level === "none") return undefined;
-        return entry.relation;
+        if (scope === "all") return entry.relation;
+        if (entry.access.level === "none") return undefined;
+        return this.#seen(entry.relation, misses);
       },
       question: (id) => questions.get(id),
     };
+  }
+
+  /**
+   * A relation as the subject may see it: each foreign key to a table they
+   * may not see, or that is not there, left out. A key whose table was not
+   * looked up yet is left out this time, and the table is added to
+   * `misses`, so the next round of resolving decides it.
+   */
+  #seen(relation: RelationInfo, misses: TableRef[] | undefined): RelationInfo {
+    let changed = false;
+    const columns = relation.columns.map((column) => {
+      const key = column.foreignKey;
+      if (key === null) return column;
+      const target = this.#tables.get(tableKey({ schema: key.schema, table: key.table }));
+      if (target === undefined) misses?.push({ schema: key.schema, table: key.table });
+      if (target && target.access.level !== "none") return column;
+      changed = true;
+      return { ...column, foreignKey: null };
+    });
+    return changed ? { ...relation, columns } : relation;
   }
 
   /**
