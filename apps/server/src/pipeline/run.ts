@@ -223,9 +223,11 @@ export interface RunContext {
   deadline: number;
   /**
    * When the run's wait for its turn ends, as `performance.now()`:
-   * `queueWaitMs` from when it began, for every wait together (a place, room
-   * in memory, its server current), including one it waits as the run an
-   * execution passed to.
+   * `queueWaitMs` from when it began, for every wait of its own together (a
+   * place, room in memory, its server current). Time it spends waiting on
+   * another run's execution, on this server or another, moves it later: a
+   * run an execution passes to, or that claims a statement whose runner
+   * stopped, has what is left of its own time.
    */
   turnBy: number;
   question: QuestionRow | null;
@@ -959,7 +961,12 @@ async function execute(context: RunContext): Promise<void> {
       if (!(error instanceof StoredGone)) throw error;
     }
   }
-  const joined = await executions.join(key, waiter, (control) => obtain(context, key, control));
+  const joinedAt = performance.now();
+  const joined = await executions.join(key, waiter, (control) => {
+    // Started now, or passed on to this run by the one that started it.
+    context.turnBy += performance.now() - joinedAt;
+    return obtain(context, key, control);
+  });
   context.executed = joined.result;
   context.release = joined.release;
   context.cacheHit = joined.joined || joined.fromCache;
@@ -1016,11 +1023,14 @@ async function obtain(
       }
       return runClaimed(context, key, control, claim);
     }
+    const waitedFrom = performance.now();
     const outcome = await claims.wait(key, {
       signal: control.signal,
       deadline: context.deadline,
       onState: (state) => control.setState(state),
     });
+    // Waiting on another server's execution is not this run's wait for its turn.
+    context.turnBy += performance.now() - waitedFrom;
     if (outcome.type === "failed") throw outcome.error;
     if (outcome.type === "free") continue;
     const entry = await cache.handed(outcome.entryId, key);

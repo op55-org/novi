@@ -1188,8 +1188,9 @@ up). The statement is cancelled when no run waits on it on any server
 within that run's time. A refusal of that run's own (its person's limit,
 the server's memory, the server not current, its wait for a turn running
 out) ends that run alone: the execution passes to the next run waiting on
-it, which starts it as itself and waits only what is left of its own time
-for a turn. Only what the statement did (it failed, its source refused it)
+it, which starts it as itself and waits what is left of its own time for a
+turn: the time it spent waiting on another run's execution, on this server
+or another, is not counted against it. Only what the statement did (it failed, its source refused it)
 reaches every run sharing it. A finished execution is not kept: later runs
 read the cache, if there is one.
 
@@ -1256,7 +1257,7 @@ server; it is authorized as any run.
 | Bytes of a result, as sent: each value's JSON text in UTF-8, counted in full (held in memory, at most about twice that) | 64 MB (`NOVI_QUERY_MAX_RESULT_MB`) |
 | Time of a run, from when it starts: loading, resolving, compiling, executing, and reading rows (waiting for a place at the source does not count; it has its own limit) | 5 minutes (`NOVI_QUERY_TIMEOUT_SECONDS`) |
 | Runs at once | 4 per person on each server, so 4 × N with N servers; a data source's statement limit, all servers together (below) |
-| Waiting for a turn | Up to 15 seconds from when the run began, for every wait together (a place, room in memory, its server current), then `rate-limited` with the reason. A run waits only on the limit that is full: for its person's place in that person's queue (20), then for the source's place in the source's queue (50). A run in a source's queue holds its person's place, so one person holds at most 4 of a source's 50 places in each server's queue. |
+| Waiting for a turn | Up to 15 seconds for all of a run's own waits together (a place, room in memory, its server current), then `rate-limited` with the reason. Time it waits on another run's execution of its statement does not count, so a run that takes over a statement whose runner stopped has its own time to wait. A run waits only on the limit that is full: for its person's place in that person's queue (20), then for the source's place in the source's queue (50). A run in a source's queue holds its person's place, so one person holds at most 4 of a source's 50 places in each server's queue. |
 
 A data source's **statement limit** is how many statements Novi runs on it
 at once, all servers together: set by an administrator per source

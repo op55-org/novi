@@ -323,3 +323,45 @@ describe("a statement a server claims again", () => {
     expect(await on.db.select().from(sharedExecutions)).toEqual([]);
   });
 });
+
+describe("a run that waited on another server's statement longer than a run waits for its turn", () => {
+  it.each([{ how: "stops" as const }, { how: "dies" as const }])(
+    "takes the statement over when its runner $how",
+    { timeout: 120_000 },
+    async ({ how }) => {
+      const QUEUE_WAIT = 1_500;
+      cluster = await startCluster({
+        servers: 2,
+        statementLimit: 5,
+        delayMs: 10,
+        signals: "bus",
+        timing: { heartbeatMs: 200, leaseMs: 1_000, pollMs: 100, fastPollMs: 50 },
+        runLimits: { perUser: 50, queueWaitMs: QUEUE_WAIT },
+      });
+      const on = cluster;
+      let opened = false;
+      const gates: (() => void)[] = [];
+      on.source.hold = () =>
+        opened ? null : new Promise<void>((resolve) => void gates.push(resolve));
+      const query = on.native("select 'a long report' as n");
+      const runner = run(on, 0, "analyst", query).catch(() => null);
+      await waitFor(() => on.source.running === 1);
+      const waiter = run(on, 1, "admin", query);
+      // It waits on server 0's execution longer than a run may wait for its turn.
+      await sleep(QUEUE_WAIT + 1_000);
+      if (how === "stops") await on.retire(0);
+      else await on.kill(0);
+      // It claims the statement and runs it itself, or is answered first if it was refused.
+      const first = await Promise.race([
+        waitFor(() => on.source.received.length === 2, 60_000).then(() => "ran" as const),
+        waiter.then(() => "answered" as const),
+      ]);
+      opened = true;
+      for (const open of gates) open();
+      const answer = await waiter;
+      await runner;
+      expect(answer.error).toBeNull();
+      expect(first).toBe("ran");
+    },
+  );
+});
