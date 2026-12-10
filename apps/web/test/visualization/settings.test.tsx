@@ -220,6 +220,8 @@ describe("pickers that may not share a column", () => {
     renderWithRegistry(<Page result={teamsAndRegions()} type="bar" />);
     const user = userEvent.setup();
     const panel = within(screen.getByTestId("panel"));
+    // The data mapping is closed while the automatic mapping stands.
+    await user.click(await panel.findByRole("button", { name: "Data" }));
     await waitFor(() => expect(panel.getByLabelText("X axis").textContent).toContain("Team"));
     await user.click(await panel.findByLabelText(/^Split by/));
     await user.click(await screen.findByRole("option", { name: "Team" }));
