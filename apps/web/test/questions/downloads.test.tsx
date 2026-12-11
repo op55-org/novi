@@ -64,7 +64,7 @@ describe("downloading a question's rows", () => {
     // A change makes a draft: its rows are the query's as it stands.
     await user.click(screen.getByRole("button", { name: "Limit the rows" }));
     const editor = await screen.findByRole("dialog", { name: "Row limit" });
-    await user.click(within(editor).getByRole("button", { name: "First 10 rows" }));
+    await user.click(within(editor).getByRole("button", { name: "10 rows" }));
     await screen.findByRole("button", { name: "Save changes" });
     await waitFor(() => expect(api.runs.at(-1)?.query?.stages[0]?.limit).toBe(10));
     await download(user, "JSON lines");

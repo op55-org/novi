@@ -18,7 +18,7 @@ import {
 import type { StoredSettings } from "@novi/viz";
 import { ChartColumnBig, Download, RotateCw, SlidersHorizontal, Table2, X } from "lucide-react";
 import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
-import { dataAsOf, formatRelative } from "../../../i18n/format.ts";
+import { dataAsOf, formatRelative, someRowsText } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
 import {
   Button,
@@ -494,10 +494,16 @@ function ResultFooter({
 }) {
   const cached = result.cachedAt;
   const when = cached ?? (finishedAt === null ? null : new Date(finishedAt).toISOString());
+  const someRows = someRowsText(result);
   return (
     <p className="question-result__footer">
-      {/* A result cut short says so under its drawing ("Showing the first 2,000 rows"), once. */}
-      {result.truncated ? null : <span>{t("{count} rows", { count: result.rowCount })}</span>}
+      {/* A result cut short says so under its drawing ("Showing the first 2,000 rows"), once;
+          rows in no particular order say here which they are. */}
+      {someRows !== null ? (
+        <span>{someRows}</span>
+      ) : result.truncated ? null : (
+        <span>{t("{count} rows", { count: result.rowCount })}</span>
+      )}
       {/* How long it took is worth saying only when someone waited for it. */}
       {result.durationMs >= WORTH_SAYING_MS ? (
         <span>{t("Took {duration}", { duration: formatDuration(result.durationMs) })}</span>

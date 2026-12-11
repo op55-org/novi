@@ -83,3 +83,31 @@ export function dataAsOf(
     when: formatAsOf(result.asOf, { timeZone: result.timeZone, now }),
   });
 }
+
+/**
+ * What a result's rows are where they come in no particular order and a
+ * limit cut them (`ResultSet.someRows`): "2,000 of about 1.2 billion
+ * rows, in no particular order" where the table's count is known from the
+ * engine's statistics, else "The first 2,000 rows the database returned".
+ * Null for rows in an order or not cut, which say so otherwise.
+ */
+export function someRowsText(result: {
+  someRows?: { of: number | null } | undefined;
+  truncated: boolean;
+  rowCount: number;
+}): string | null {
+  if (result.someRows === undefined || !result.truncated) return null;
+  const of = result.someRows.of;
+  if (of === null || !Number.isFinite(of) || of <= result.rowCount) {
+    return t("The first {count} rows the database returned", { count: result.rowCount });
+  }
+  const amount = new Intl.NumberFormat(locale(), {
+    notation: "compact",
+    compactDisplay: "long",
+    maximumSignificantDigits: 2,
+  }).format(of);
+  return t("{count} of about {amount} rows, in no particular order", {
+    count: result.rowCount,
+    amount,
+  });
+}
