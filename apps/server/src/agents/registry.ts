@@ -205,6 +205,8 @@ const SAID: Record<ErrorCode, string> = {
   "invalid-query":
     "The query is not valid. data.problems says where and what; correct the query and check it again with check_query.",
   "query-failed": "The data source could not run the query. Check the query, then try again.",
+  "query-too-large":
+    "The query combines more values from its data sources than this installation allows. data.reason says which and how many; summarize or filter the largest in a question of its own first.",
   "query-timeout":
     "The query took longer than this installation allows. Ask for less, or narrow it.",
   "query-cancelled": "The call was cancelled.",

@@ -245,19 +245,61 @@ export type RelationInfo = z.infer<typeof relationInfoSchema>;
 export interface MetadataProvider {
   /** A table of the query's data source; undefined when unknown or not visible to the user. */
   table(ref: { schema: string | null; table: string }): RelationInfo | undefined;
-  /** A saved question read as a source: its name and the columns it returns. */
-  question(id: string): { name: string; columns: QueryColumn[] } | undefined;
+  /**
+   * A saved question read as a source or joined: its name, the columns it
+   * returns, and its data source where that is not the query's (absent: the
+   * query's own).
+   */
+  question(id: string): QuestionInfo | undefined;
+  /**
+   * Another data source a query may join tables of: its name and its
+   * tables, as the person may see them. Undefined when unknown, or not one
+   * the person may use. A provider without it knows no other data source,
+   * so a join of one does not resolve.
+   */
+  source?(datasourceId: string): SourceInfo | undefined;
 }
 
-/** A `MetadataProvider` over tables and questions already in hand. */
+/** What the query library knows of a saved question. */
+export interface QuestionInfo {
+  name: string;
+  columns: QueryColumn[];
+  /** Its data source, where that is not the query's; absent for the query's own. */
+  datasourceId?: string | undefined;
+}
+
+/** What the query library knows of another data source: its name, and its tables. */
+export interface SourceInfo {
+  /** As people read it ("joined with Campaigns from Marketing"). */
+  name: string;
+  /** One of its tables; undefined when unknown or not visible to the user. */
+  table(ref: { schema: string | null; table: string }): RelationInfo | undefined;
+}
+
+/**
+ * A `MetadataProvider` over tables and questions already in hand, and the
+ * tables of other data sources by their id.
+ */
 export function metadataFrom(
   tables: readonly RelationInfo[],
-  questions: Readonly<Record<string, { name: string; columns: QueryColumn[] }>> = {},
+  questions: Readonly<Record<string, QuestionInfo>> = {},
+  sources: Readonly<Record<string, { name: string; tables: readonly RelationInfo[] }>> = {},
 ): MetadataProvider {
-  const key = (schema: string | null, table: string) => `${schema ?? ""}\u0000${table}`;
-  const byName = new Map(tables.map((table) => [key(table.schema, table.name), table]));
+  const lookup = (list: readonly RelationInfo[]) => {
+    const key = (schema: string | null, table: string) => `${schema ?? ""}\u0000${table}`;
+    const byName = new Map(list.map((table) => [key(table.schema, table.name), table]));
+    return (ref: { schema: string | null; table: string }) =>
+      byName.get(key(ref.schema, ref.table));
+  };
+  const others = new Map(
+    Object.entries(sources).map(([id, source]): [string, SourceInfo] => [
+      id,
+      { name: source.name, table: lookup(source.tables) },
+    ]),
+  );
   return {
-    table: (ref) => byName.get(key(ref.schema, ref.table)),
+    table: lookup(tables),
     question: (id) => questions[id],
+    source: (id) => others.get(id),
   };
 }

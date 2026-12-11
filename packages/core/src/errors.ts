@@ -21,6 +21,12 @@ export const ERROR_CODES = [
   "invalid-query",
   /** The data source refused or failed the statement. */
   "query-failed",
+  /**
+   * A question over several data sources hands more values to the step
+   * that combines them than the server allows: `details` is
+   * `combinedTooLargeSchema`. Refused, never cut.
+   */
+  "query-too-large",
   /** The statement ran longer than allowed, or was cancelled. */
   "query-timeout",
   "query-cancelled",
@@ -44,6 +50,7 @@ const STATUS: Record<ErrorCode, number> = {
   "rate-limited": 429,
   "invalid-query": 422,
   "query-failed": 422,
+  "query-too-large": 422,
   "query-timeout": 504,
   "query-cancelled": 499,
   "datasource-unavailable": 502,

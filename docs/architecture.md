@@ -337,7 +337,7 @@ back as written; MySQL holds 30 digits after the point, MariaDB 38).
 | Reference | Means |
 | --- | --- |
 | `{ type: "column", name }` | A column of the stage's input: the source in the first stage, the previous stage's output after. |
-| `{ type: "column", name, join }` | A column of the explicit join with that alias. |
+| `{ type: "column", name, join }` | A column of the explicit join with that alias. A join may read a table or saved question of another data source, which is planned ([Questions over several data sources](#questions-over-several-data-sources)). |
 | `{ type: "column", name, via: [fk, …] }` | A column of the table reached by following foreign keys from the source. The compiler adds the left joins, one per distinct path. This is what makes "Orders by product category" one click, and what lets a dashboard filter reach a card through a key. |
 | `{ type: "custom", name }` | A custom column of the same stage. |
 | `{ type: "output", name }` | In `orderBy` of a stage that groups: one of its groupings or aggregations. |
@@ -2248,6 +2248,234 @@ their unit's boundaries, computed from the request's one "now", so two
 people asking a moment apart get the same statement, and share an
 execution and an entry, until the unit turns. A time a person gave, and
 `now()`, are kept exact.
+
+### Questions over several data sources
+
+Planned, in the order the [roadmap](roadmap.md) gives. Until it is built,
+the tables a question reads and the questions it is built on are of one
+data source, and a run refuses any other.
+
+**What a person can do.** In the builder, join a table or a saved
+question of another data source they may query, exactly as they join one
+of the same source; then filter, summarize, sort, limit, chart, save, and
+put the question on a dashboard. Nothing on the page is new but the data
+source's name where it is not the question's ("joined with Campaigns from
+Marketing"), and, when the inputs are too large to combine, one sentence
+that says which, how large, and what to do. Grafana joins the results of
+several queries on its server under a cap on what goes in; Novi does the
+same, in an embedded engine, with every access rule of each source intact.
+
+**In the query model.**
+
+```jsonc
+{
+  "type": "structured",
+  "version": 1,
+  "datasourceId": "0193…shop",
+  "source": { "type": "table", "schema": "public", "table": "orders" },
+  "stages": [{
+    "joins": [{
+      "alias": "campaigns",
+      "source": { "type": "table", "datasourceId": "0193…marketing", "schema": "ads", "table": "campaigns" },
+      "strategy": "left",
+      "on": { "type": "call", "fn": "=", "args": [
+        { "type": "column", "name": "campaign_id" },
+        { "type": "column", "name": "id", "join": "campaigns" }] }
+    }],
+    "breakouts": [{ "name": "name", "expr": { "type": "column", "name": "name", "join": "campaigns" } }],
+    "aggregations": [{ "name": "sum_total", "expr": { "type": "call", "fn": "sum", "args": [{ "type": "column", "name": "total" }] } }]
+  }]
+}
+```
+
+- A join's table names its data source (`datasourceId`) when it is not
+  the question's, and only then: naming the question's own is refused, so
+  a question has one way to be written, and a question of one data source
+  is the document it is today (`core`'s `joinSourceSchema`).
+- The question's own `source` never names one: a question's data source
+  is that of what it reads first. A question whose source is a saved
+  question is of that question's data source; one whose `datasourceId`
+  says otherwise is refused.
+- A saved question that is joined names no data source: it is of its
+  own, which the server reads from the question when it runs, so a
+  question built on another follows it wherever it reads.
+- The version stays 1. A release that does not know `datasourceId` on a
+  join's table refuses a query that has it, as one saved by a newer
+  version (the schema is strict), as it does `language` on a native
+  query; every query saved before is unchanged.
+- The library learns of other data sources from its metadata:
+  `MetadataProvider.source(id)` gives another data source's name and its
+  tables as the person may see them, and `question(id)` says which data
+  source a saved question is of. A provider without them knows no other
+  data source, and a join of one does not resolve.
+- Everything else reads as it does: a joined column is
+  `{ "type": "column", "name", "join": alias }`, and foreign keys are
+  followed from the first stage's source (`via`), which is of the
+  question's data source.
+
+**How a question is planned.** `plan(graph)` in `@novi/query` takes the
+question resolved with the saved questions it is built on, and says how it
+runs. The server runs what it says; neither the server nor the web app
+plans.
+
+- **One data source.** Where every table the question reads, and every
+  question it is built on at any depth, is of one data source, the plan
+  is "one source, as it is": the one statement it compiles to today, byte
+  for byte. A test holds this for every query of the compiler's corpus.
+- **Combined.** Otherwise the plan is a list of *inputs*, each an ordinary
+  structured query on its own data source, and *the rest* of the question
+  over their answers.
+
+| Input | Its query |
+| --- | --- |
+| The first | The question's source, with the stages before the first stage that joins another data source, and in that stage the joins before its first join of another data source (all of the question's own) |
+| Each other join | Its table or saved question |
+| A saved question that is itself combined | None of its own: its inputs are inputs, and its body is part of the rest |
+
+Each input's query holds only the columns the rest reads of it (every
+visible column, where a stage lists none) and the filters of the question
+that may move into it without changing the answer. Two inputs that are the
+same query of the same data source are one. The rest is the question from
+the first stage that joins another data source on, each input read as a
+table. A filter moves whole, and only as follows:
+
+| A filter that reads | Moves into | Only where |
+| --- | --- | --- |
+| Columns of the first input alone (its own, and those reached through its keys) | The first input | Every join of the stage is `inner` or `left`: a `right` or `full` join adds rows whose first-input columns are missing, which the filter judges after the join |
+| Columns of one joined input alone | That input | Its join is `inner` or `right`, and every join after it in the stage is `inner` or `left`: under a `left` join, an input row whose matches the filter drops is kept with missing columns instead of dropped |
+| Columns of several inputs, a custom column, or a function the input's engine does not run | Nowhere | It stays in the rest |
+
+Each rule's tests hold a case where moving the filter would change the
+answer, and show that it is not moved.
+
+- **Functions.** The stages that run at a data source are checked against
+  its engine's functions, as today; the rest against the combining
+  engine's. In a stage that joins another data source, the builder offers
+  what the combining engine runs.
+- **Time.** Every input runs in the question's report zone and week
+  start, each reading times stored without a zone in its own source's
+  zone, as a question built on another does today. The rest reads such
+  times in one zone, so where it computes with such times of inputs whose
+  sources' zones differ, the question is refused, naming them.
+- **Order.** Where the rest keeps the order of a stage moved into the
+  first input (the stage after it neither groups nor sorts), the input
+  carries each row's position as it arrived, and the rest sorts by it.
+- **Names.** The rest is written over the compiler's names alone: inputs
+  `i1`, `i2`, …, their columns `c1`, `c2`, …, and every join, custom
+  column, grouping, and summary renamed the same way, with a map back. The
+  answer's columns are the question's own, as `describe()` gives them, by
+  position. No name a database or a person wrote reaches the combining
+  statement, and every value in it is bound.
+- **The sentence** names the data source of each join that is not the
+  question's. **Drills** are questions: each the library offers of a
+  combined question is planned as it is, and the tests hold that each
+  plans. The **`join-repeats-rows` warning** reads the joined table's key
+  from its own source's metadata.
+
+**Where each part runs.**
+
+| Part | Runs at | As |
+| --- | --- | --- |
+| Each input | Its data source, through the pipeline | The person: authorized with the question, its row policies in its own statement, a place at its source's limit and at the person's while its statement runs, the cache and shared executions under its own key, within the run's time. Inputs run at once where places allow; one that fails fails the question, naming it. |
+| The rest | The combining engine, in an in-memory database made for the run | Nothing else is in it, and nothing outside is reachable from it: no file, no network, no extension installed or loaded, its settings locked once it is open. Its memory and threads are bounded, and its memory is held among the server's held results (`memory.ts`) before it opens. It is dropped when the run ends, fails, or is stopped. |
+
+The pipeline gains one phase, **plan**, between prepare and compile. Load
+decides, for each data source the question reads, whether the person may
+use it before it is looked for; resolve reads every saved question by id
+from the database, whatever its source; authorize decides the whole graph
+at once, before anything runs; compile writes each input in its source's
+dialect and the rest in the combining engine's; cache, execute, normalize,
+and record follow, as below. What combines is the DuckDB engine's own
+declaration (`EngineDefinition.combines`, from its driver's folder, beside
+the dialect the rest is written in), registered once: the server reads
+"the engine that combines" and names none. A build without one refuses a
+combined question: "This server cannot combine data sources."
+
+Each input's values are kept as its driver handed them over, never
+through a result's encodings, and loaded column by column, in chunks, in
+the combining engine's types:
+
+| An input's column | Loaded as | Refused |
+| --- | --- | --- |
+| Whole number | `HUGEINT` (128 bits) | Past 128 bits |
+| Decimal | `DECIMAL(38, s)`, `s` the most places its values have | Past 38 digits |
+| Double | `DOUBLE`; one that is not finite is missing, as everywhere | |
+| Text | `VARCHAR` as given, blanks and case kept | |
+| True or false | `BOOLEAN` | |
+| Date | `DATE` | |
+| Date and time, an instant | `TIMESTAMPTZ` | Digits finer than a microsecond, where the rest compares or groups by it |
+| Date and time without a zone | `TIMESTAMP`, its wall clock | |
+| Time of day | `TIME` | |
+| Anything else (JSON, an identifier, a list) | Its text, passed through, never compared | |
+
+Two columns the rest compares whose types do not compare are refused in
+the library's words when the question is checked, never cast.
+
+**The cap.** Grafana bounds the cells that go into a join of query
+results, 100,000 by default, and refuses past it. Here:
+
+| Limit | |
+| --- | --- |
+| What goes in | The values (rows times columns, a carried position counted as a column) all inputs of one run hand to the rest, together, each input once: 100,000 by default (`NOVI_COMBINE_MAX_VALUES`), at most a ceiling the server holds when it starts (10,000,000, set from measured times and memory), shown with the limits the settings page shows (`limits.combineValues`). |
+| Past it | The run is refused, never cut: a join over part of an input is a wrong answer shown as a right one. Each input asks its source for at most ⌊cap ÷ its columns⌋ + 1 rows, so its statement ends at the cap; rows are counted across inputs as they arrive, and when the total passes the cap the run leaves every input's execution, whose statement is stopped at its source once no other run waits on it. Nothing of a refused run is kept: an input stopped or cut is not cached, nor is a combined answer, and every hold is given back. |
+| The refusal | `query-too-large`, in core's words (`combinedTooLargeMessage`): "Orders has more than 100,000 values to combine. Filter or summarize it in a question of its own first, or ask an administrator to raise the limit." Inputs that pass it only together: "Orders and Campaigns have more than 100,000 values to combine together (62,000 and 41,000 at least). Filter or summarize one of them in a question of its own first, or ask an administrator to raise the limit." Its `details` hold the limit and, for each input, its name, its data source's where it is not the question's, the values counted, and whether it ended. |
+| What comes out | A result like any other: the row limit, the size limit, and "in no particular order" hold as for every question. No second cap. |
+| Time | The run's one time limit covers its inputs and the combining. Waits for a place (at an input's source, at the person's limit, for a combining step) are waits for a turn, as for one source: while every unfinished input waits, the run's time is not counted. No second timer. |
+| Combining steps at once | At most `NOVI_COMBINE_AT_ONCE` on each server, each within `NOVI_COMBINE_MEMORY_MB` and two threads, set from the same measures. A run waits for one within its wait for a turn, then is refused with `rate-limited`. |
+
+**Cache and shared executions.**
+
+- An input is a statement like any: its key holds its source, the
+  source's settings version and metadata generation, its text and bound
+  values, each row policy as applied, the zones, its row bound, and that
+  its values are kept for combining. It is kept only when it ended within
+  its bound, for its source's lifetime, and shared by every run whose
+  input is the same statement, whichever question it is for.
+- The combined answer's key holds the rest's statement and values, the
+  combining engine's version, and each input's key in order, so one
+  person's combined answer goes to another only where every input's
+  statement and bound values are the same for both, row policies
+  included. It lives no longer than its shortest-lived input's source
+  allows, is not kept where any input's source keeps nothing, and goes
+  when any of its sources' connection, metadata, or lifetime changes.
+- Identical combined runs share one execution, on one server or several,
+  claimed as a statement is. A server stopped while an input runs loses
+  that input's claim when its lease lapses, and a run waiting on another
+  server takes it over; stopped while the combining runs, likewise for
+  the combined claim, whose new runner reads back the inputs kept and
+  runs the others. `pnpm several-servers` holds both.
+- The run is recorded once, with what its inputs' statements read added
+  together.
+
+**What access asks.** A combined question reads every table of every
+input, and every place that asks what a question reads asks it of each:
+
+| Where | Asks |
+| --- | --- |
+| A run | The whole graph at once, before anything runs: a saved question run as saved needs `view` on every table of every source it reads; a query composed (the builder, a drill, an agent) `query` on each; a question in SQL anywhere in it, that question's whole source. A data source the person may not use answers as one that is not there, whichever input it is. |
+| Row policies | Each in its own input's statement, with the person's attributes. |
+| Lists | `questions.read_tables` names each table's data source where it is not the question's, `reads_basis` holds each source's metadata generation, and a question belongs to each source it reads (`questions.read_sources`), so the job that works its tables out again runs for each; a list's statement judges each table at its own source, and a question built on one of another source is no longer unread for that alone. |
+| Dependents, "what reads this table", the access a person is shown | Every source a question reads. |
+| Moving, copying, the trash | As for one source: decided on every table the question reads. |
+| "View the SQL" | `native` on every source it reads; it shows each input's statement and the combining statement. |
+| Downloads | Inputs under the cap, as any run; the answer written from the combining engine within the download's limits. |
+
+A person who may not read one input is answered exactly as for a question
+of one source whose table they may not read.
+
+**Agents.** `check_query`, `run_query`, and `draft_question` take a
+combined question as they take any, within their budgets, and their
+descriptions say so; `describe_table` says a table may be joined with
+tables of other data sources the person may query.
+
+**Not in this piece.**
+
+- SQL written by hand over several sources: it needs an engine locked
+  down for people's own text, and a review of its own.
+- A dashboard's filters reaching inside a saved question used as an
+  input, as for a question built on a question today.
+- Inputs appended one under another.
+- Metrics over several sources, which follow with the semantic layer.
 
 ## Results
 

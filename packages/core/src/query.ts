@@ -29,15 +29,48 @@ export const tableSourceSchema = z.strictObject({
 });
 export type TableSource = z.infer<typeof tableSourceSchema>;
 
-/** A saved question of the same data source, read as if it were a table. */
+/**
+ * A saved question, read as if it were a table. A question names no data
+ * source: it is of its own, which the server reads from the question. As a
+ * query's `source` it is of the query's data source; joined, it may be of
+ * another.
+ */
 export const questionSourceSchema = z.strictObject({
   type: z.literal("question"),
   questionId: idSchema,
 });
 export type QuestionSource = z.infer<typeof questionSourceSchema>;
 
+/**
+ * What a query reads first: a table of the query's data source, or a saved
+ * question of it. A query's data source is always that of its source.
+ */
 export const sourceSchema = z.discriminatedUnion("type", [tableSourceSchema, questionSourceSchema]);
 export type Source = z.infer<typeof sourceSchema>;
+
+/**
+ * A table a join reads. It names its data source when that is not the
+ * query's, and only then (`structuredQuerySchema` refuses naming the
+ * query's own), so a query of one data source is written one way. A query
+ * whose joins read another data source is combined on the server
+ * (`docs/architecture.md`, "Questions over several data sources").
+ *
+ * The query's version does not step for it: the schema is strict, so a
+ * release that does not know `datasourceId` refuses a query that has it,
+ * as one saved by a newer version, and every query written before reads
+ * as it did.
+ */
+export const joinTableSourceSchema = tableSourceSchema.extend({
+  datasourceId: idSchema.optional(),
+});
+export type JoinTableSource = z.infer<typeof joinTableSourceSchema>;
+
+/** What a join reads: a table of any data source, or a saved question. */
+export const joinSourceSchema = z.discriminatedUnion("type", [
+  joinTableSourceSchema,
+  questionSourceSchema,
+]);
+export type JoinSource = z.infer<typeof joinSourceSchema>;
 
 export const JOIN_STRATEGIES = ["left", "inner", "right", "full"] as const;
 
@@ -52,13 +85,13 @@ export const JOIN_STRATEGIES = ["left", "inner", "right", "full"] as const;
  */
 export const joinSchema = z.strictObject({
   alias: nameSchema,
-  source: sourceSchema,
+  source: joinSourceSchema,
   strategy: z.enum(JOIN_STRATEGIES),
   on: exprSchema,
 });
 export interface Join {
   alias: string;
-  source: Source;
+  source: JoinSource;
   strategy: (typeof JOIN_STRATEGIES)[number];
   on: Expr;
 }
@@ -141,18 +174,36 @@ export const stageSchema: z.ZodType<Stage> = z.strictObject({
   limit: z.number().int().min(1).max(1_000_000).optional(),
 });
 
-/** What the question builder edits: stages over a table or a saved question. */
-export const structuredQuerySchema = z.strictObject({
-  type: z.literal("structured"),
-  version: z.literal(QUERY_VERSION),
-  datasourceId: idSchema,
-  source: sourceSchema,
-  stages: z.array(stageSchema).min(1).max(16),
-  /** Overrides of the data source's and the instance's settings, for this query. */
-  options: z
-    .strictObject({ timeZone: timeZoneSchema.optional(), weekStart: weekStartSchema.optional() })
-    .optional(),
-});
+/**
+ * What the question builder edits: stages over a table or a saved question.
+ * `datasourceId` is the data source of `source`; a join names another one
+ * only for a table of it (`joinTableSourceSchema`).
+ */
+export const structuredQuerySchema = z
+  .strictObject({
+    type: z.literal("structured"),
+    version: z.literal(QUERY_VERSION),
+    datasourceId: idSchema,
+    source: sourceSchema,
+    stages: z.array(stageSchema).min(1).max(16),
+    /** Overrides of the data source's and the instance's settings, for this query. */
+    options: z
+      .strictObject({ timeZone: timeZoneSchema.optional(), weekStart: weekStartSchema.optional() })
+      .optional(),
+  })
+  .superRefine((query, context) => {
+    query.stages.forEach((stage, index) => {
+      stage.joins?.forEach((join, position) => {
+        if (join.source.type === "table" && join.source.datasourceId === query.datasourceId) {
+          context.addIssue({
+            code: "custom",
+            path: ["stages", index, "joins", position, "source", "datasourceId"],
+            message: "A join names its table's data source only when it is not the question's own.",
+          });
+        }
+      });
+    });
+  });
 export type StructuredQuery = z.infer<typeof structuredQuerySchema>;
 
 // ---------------------------------------------------------------------------
