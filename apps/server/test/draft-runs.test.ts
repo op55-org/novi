@@ -436,6 +436,63 @@ describe("each wire the draft holds that is not the stored card's own", () => {
     expect(missing).toEqual(refused);
   });
 
+  it("a question of the dashboard's own whose query the draft changes: each of its wires is judged with the new query, by the run and the save alike", async () => {
+    const analyst = world.clients.analyst;
+    const ownId = newId();
+    const byStatus: Query = {
+      ...world.table("orders"),
+      stages: [
+        {
+          breakouts: [{ name: "status", expr: col("status") }],
+          aggregations: [{ name: "count", expr: call("count", []) }],
+        },
+      ],
+    };
+    const own: OwnedQuestion = {
+      id: ownId,
+      name: "Own orders",
+      description: null,
+      query: byStatus,
+      visualization: AUTO_VISUALIZATION,
+    };
+    const cardId = newId();
+    const parameters = [text("status", "Status")];
+    const id = await dashboardWith(
+      analyst,
+      world.ids.shared,
+      parameters,
+      [{ id: cardId, questionId: ownId, wiring: [statusWire] }],
+      [own],
+    );
+    // The draft makes it a question of customers, which have no status: the stored wire no
+    // longer fits what the card runs, and is not kept unjudged by either.
+    const byPlan: Query = {
+      ...world.table("customers"),
+      stages: [
+        {
+          breakouts: [{ name: "plan", expr: col("plan") }],
+          aggregations: [{ name: "count", expr: call("count", []) }],
+        },
+      ],
+    };
+    const draft: DraftCard[] = [
+      { id: cardId, questionId: ownId, query: byPlan, wiring: [statusWire] },
+    ];
+    const refused = outcome(await draftRun(analyst, id, parameters, draft), cardId);
+    expect(refused).toMatchObject({
+      error: { code: "invalid-query", details: { parameterId: "status" } },
+    });
+    expect(
+      await save(
+        analyst,
+        id,
+        parameters,
+        [{ id: cardId, questionId: ownId, wiring: [statusWire] }],
+        [{ ...own, query: byPlan, revision: 1 }],
+      ),
+    ).toEqual(refused.error);
+  });
+
   it("a wire to a column a row policy covers runs within the person's rows", async () => {
     const who = world.clients.regional;
     const cardId = newId();

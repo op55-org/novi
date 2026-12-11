@@ -2905,8 +2905,9 @@ too, for scheduled reports.
   come from the wired columns, through the query pipeline, with search
   (see "Value lists").
 - **Wiring is part of a query.** When a dashboard is saved, each wire that
-  is new or changed (another question, filter, target, or filter type) must
-  be one the builder offers for the card's question as it is now (a column
+  is new or changed (another question, filter, target, or filter type, or
+  on a question of the dashboard's own whose query the save makes or
+  changes) must be one the builder offers for the card's question as it is now (a column
   of that step, of its joins, one foreign key away, or a custom column; or
   a tag of its SQL) and fit the filter's type. It is authorized as the
   card's question composed with that filter, so it needs `query` on what it
@@ -2982,7 +2983,10 @@ too, for scheduled reports.
   is not the stored card's own is judged as the save judges it, by the
   same function (`authorizeWire`): one refused fails its card alone, in
   the save's words and naming the filter, before anything of the card
-  runs. A card the draft holds as saved keeps its saved answer when
+  runs. A query of the draft is judged whole, every wire of it with it;
+  a stored card's wiring is compared with only for someone who may see
+  its question, so no answer tells how a card someone may not see is
+  wired. A card the draft holds as saved keeps its saved answer when
   editing begins. The value routes read the saved document. A filter's
   default is chosen from the values of the first column it is wired to.
 - **Loading.** Cards in view run first, in one stream of the dashboard's
@@ -3382,7 +3386,7 @@ and by the admin screens to explain):
 | Move, trash, or restore a collection | `edit` on it, on its parent (and on the destination, to move), and on every collection inside it. |
 | Move something into one's own items (one's personal collection) | What a move needs, and having made it: a question or dashboard (with every question that belongs to the dashboard), or a collection and everything in it at any depth. An administrator moves anything; what is in one's own items already moves within them. Anyone else is refused: "Only the person who made it or an administrator can make this private." Putting a colleague's work in the trash is not limited so: the trash is where others find it. |
 | Rename the root collection | Being an administrator. |
-| Run a dashboard's draft (the editor's cards as it holds them) | What saving it needs: `edit` on the dashboard's collection. Each card then as what it is (a saved question as a run of it as saved, a query of the draft as one composed), and each wire not the stored card's own as wiring it needs. |
+| Run a dashboard's draft (the editor's cards as it holds them) | What saving it needs: `edit` on the dashboard's collection. Each card then as what it is (a saved question as a run of it as saved, a query of the draft as one composed, with every wire it carries), and each wire not the stored card's own as wiring it needs. A card whose question the person may not see is refused, and no stored wiring is read for it. |
 | Wire a dashboard filter to a card (a new or changed wire) | `edit` on the dashboard's collection, and what composing the card's question with that filter needs: `query` on everything it reads, `native` for a SQL question's tag. Seeing the question is not enough. |
 | Choose values in a saved dashboard's filter | What seeing the wired cards needs; values are fetched with the person's row policies. |
 | List field values while building | `query` on the table. |

@@ -681,19 +681,29 @@ async function checkWiring(
   rows: readonly (typeof dashboardCards.$inferInsert)[],
   visible: ReadonlyMap<string, { row: QuestionRow }>,
   storedById: ReadonlyMap<string, CardRow>,
+  owned: readonly OwnedChange[],
 ): Promise<void> {
   const filters = wiredFilters(current, document.parameters);
+  // A question whose query this save makes or changes is one the saver composed.
+  const composed = new Set(
+    owned.flatMap((change) => (change.queryChanged ? [change.input.id] : [])),
+  );
   for (const card of rows) {
     if (card.kind !== "question" || card.questionId === null || card.questionId === undefined)
       continue;
     // A card the saver may not see keeps its stored wiring, which is not theirs to judge.
     const question = visible.get(card.questionId);
     if (!question) continue;
+    const compared = comparedCard(storedById.get(card.id), {
+      questionId: card.questionId,
+      composed: composed.has(card.questionId),
+      seen: true,
+    });
     await authorizeCardWires(
       services,
       checker,
-      { questionId: card.questionId, query: question.row.query, wiring: card.wiring ?? [] },
-      storedById.get(card.id),
+      { query: question.row.query, wiring: card.wiring ?? [] },
+      compared,
       filters,
     );
   }
@@ -721,20 +731,19 @@ function wiredFilters(
  * Refuses a question card's wires that are not the stored card's own and
  * that the subject may not make: the one rule a save holds each card it
  * saves to, and a run of a draft each card it runs. A wire is the stored
- * card's own when the card stored under the same id shows the same
- * question with that wire, and its filter's type is as stored; such a
- * wire was judged when it was saved. Any other is judged by
- * `authorizeWire` on the card's question as it is, or as the document
- * holds it. Each refusal names its filter.
+ * card's own when `compared` (see `comparedCard`) holds that wire and its
+ * filter's type is as stored; such a wire was judged when it was saved.
+ * Any other is judged by `authorizeWire` on the query the card runs. Each
+ * refusal names its filter.
  */
 async function authorizeCardWires(
   services: Services,
   checker: AccessChecker,
-  card: { questionId: string; query: Query; wiring: readonly CardWiring[] },
-  stored: CardRow | undefined,
+  card: { query: Query; wiring: readonly CardWiring[] },
+  compared: CardRow | undefined,
   filters: WiredFilters,
 ): Promise<void> {
-  const own = storedOwn(card.questionId, stored, filters);
+  const own = storedOwn(compared, filters);
   for (const wire of card.wiring) {
     const parameter = filters.parameters.get(wire.parameterId);
     if (!parameter || own(wire)) continue;
@@ -742,17 +751,37 @@ async function authorizeCardWires(
   }
 }
 
-/** Whether a wire of a card showing `questionId` is the stored card's own; see `authorizeCardWires`. */
-function storedOwn(
-  questionId: string,
+/**
+ * The stored card whose wires a card of a save or of a draft's run keeps
+ * without judging them again, or none: the card stored under the same id
+ * showing the same question, and only where the card runs that question as
+ * stored (`composed` false) and the person may see it (`seen`).
+ *
+ * A stored card's wiring is part of what its question's run reads, and is
+ * read only for someone who may see that question: compared with a card
+ * of someone who may not, which of their wires pass unjudged would tell
+ * them how the card they may not see is wired, and to which columns. A
+ * card that runs a query the person composed (a draft's, or one a save
+ * makes or changes) is compared with none: each of its wires is judged
+ * with that query.
+ */
+function comparedCard(
   stored: CardRow | undefined,
+  card: { questionId: string; composed: boolean; seen: boolean },
+): CardRow | undefined {
+  if (card.composed || !card.seen) return undefined;
+  return stored?.kind === "question" && stored.questionId === card.questionId ? stored : undefined;
+}
+
+/** Whether a wire is the stored card's own; see `authorizeCardWires`. */
+function storedOwn(
+  compared: CardRow | undefined,
   filters: WiredFilters,
 ): (wire: CardWiring) => boolean {
-  const sameQuestion = stored?.kind === "question" && stored.questionId === questionId;
   const kept = new Set(
-    sameQuestion
-      ? stored.wiring.map((wire) => JSON.stringify([wire.parameterId, targetKey(wire.target)]))
-      : [],
+    (compared?.wiring ?? []).map((wire) =>
+      JSON.stringify([wire.parameterId, targetKey(wire.target)]),
+    ),
   );
   return (wire) => {
     const parameter = filters.parameters.get(wire.parameterId);
@@ -764,16 +793,6 @@ function storedOwn(
   };
 }
 
-/** The wires of a card that are the stored card's own: all a card nobody judged may apply. */
-function ownWires(
-  card: { questionId: string; wiring: readonly CardWiring[] },
-  stored: CardRow | undefined,
-  filters: WiredFilters,
-): CardWiring[] {
-  const own = storedOwn(card.questionId, stored, filters);
-  return card.wiring.filter(own);
-}
-
 /** How a run of a dashboard's draft judges its cards before running them; see `draftRunJudge`. */
 export interface DraftRunJudge {
   /** Whether the dashboard as stored shows the question on a card: one the person may not see is refused there, not hidden. */
@@ -783,11 +802,12 @@ export interface DraftRunJudge {
    * wiring, and returns the wires its run may apply. Refuses a wire to a
    * filter the draft does not have, and one that is not the stored card's
    * own and that the person may not make, judged by the save's own rule on
-   * the query the card runs (the draft's, or its saved question's as
-   * stored). A card whose saved question the person may not see is not
-   * judged (that would tell of the question): it keeps only the stored
-   * card's own wires, judged when they were saved, and its run refuses it
-   * as the dashboard's run does.
+   * the query the card runs: a query of the draft is judged whole, with
+   * every wire it carries; a saved question as stored, against the stored
+   * card that `comparedCard` gives. A card whose saved question the person
+   * may not see is not judged (that would tell of the question) and
+   * applies no wire: no stored card's wiring is read for it, and its run
+   * refuses it as the dashboard's run does.
    */
   card(card: DraftRunCard): Promise<CardWiring[]>;
 }
@@ -822,14 +842,19 @@ export async function draftRunJudge(
     shows: (questionId) => shown.has(questionId),
     async card(card) {
       checkWires(parameterIds, [card.wiring]);
-      const stored = storedById.get(card.id);
+      const composed = card.query !== undefined;
       const query = card.query ?? (await seenQuery(services, checker, card.questionId));
-      if (query === undefined) return ownWires(card, stored, filters);
+      if (query === undefined) return [];
+      const compared = comparedCard(storedById.get(card.id), {
+        questionId: card.questionId,
+        composed,
+        seen: true,
+      });
       await authorizeCardWires(
         services,
         checker,
-        { questionId: card.questionId, query, wiring: card.wiring },
-        stored,
+        { query, wiring: card.wiring },
+        compared,
         filters,
       );
       return card.wiring;
@@ -1070,7 +1095,7 @@ async function prepareSave(
     parameterIds,
     rows.map((card) => card.wiring ?? []),
   );
-  await checkWiring(services, checker, current, document, rows, visible, storedById);
+  await checkWiring(services, checker, current, document, rows, visible, storedById, owned);
   return { rows, owned, storedCards, now };
 }
 
@@ -1151,8 +1176,9 @@ export async function checkDashboardSave(
  * off every card, goes to the trash.
  *
  * Wiring is part of a query: each wire that is new or changed (another
- * question, filter, target, or filter type than stored) must fit the card's
- * question as it is now and is authorized as a query the saver composed
+ * question, filter, target, or filter type than stored, or on a question
+ * whose query the save makes or changes) must fit the card's question as
+ * it is now and is authorized as a query the saver composed
  * (`authorizeWire`). Wires kept as they were are not judged again; one
  * that no longer fits fails its card when its filter has a value.
  */
