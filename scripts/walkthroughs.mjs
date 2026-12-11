@@ -107,6 +107,13 @@ const WALKTHROUGHS = [
   },
   { name: "waterfall", script: "waterfall.steps", sizes: "desktop", viewportOnly: true },
   {
+    name: "large-tables",
+    script: "large-tables.steps",
+    sizes: "desktop,phone",
+    viewportOnly: true,
+    prepare: { script: "large-tables-prepare.mjs", dataDir: true },
+  },
+  {
     name: "content",
     script: "content.steps",
     sizes: "desktop",

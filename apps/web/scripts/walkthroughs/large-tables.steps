@@ -1,0 +1,29 @@
+# "Every event", a table of 300,000 rows (large-tables-prepare.mjs), far
+# more than the 10,000 rows a run keeps: the table reads on from the
+# database a window at a time as it is scrolled, the line under it says
+# about how many rows there are and since when they are read, and a header
+# sorts every row in the database. Prepare the installation first:
+#
+#   node scripts/walkthroughs/large-tables-prepare.mjs --base <url> --data-dir <dir>
+#   node scripts/screenshot.mjs --base <url> --viewport-only --strict \
+#     --sizes desktop --script scripts/walkthroughs/large-tables.steps
+
+/question/${LARGE_QUESTION}
+  expect=css=.viz-reading [role=row][aria-rowindex="2"]
+  expect=text=About 300 thousand rows
+  expect=text=/Read since/
+  wait=800
+  shot=01-reading
+  # Scrolled to the bottom until row 20,000 is in view: twice what a run keeps.
+  eval=(async () => { const scroller = document.querySelector(".viz-reading .hg-scroller"); const deepest = () => Math.max(0, ...[...document.querySelectorAll(".viz-reading .hg-body [role=row][aria-rowindex]")].map((row) => Number(row.getAttribute("aria-rowindex")))); for (let round = 0; round < 600 && deepest() < 20000; round++) { scroller.scrollTop = scroller.scrollHeight; await new Promise((done) => setTimeout(done, 100)); } if (deepest() < 20000) throw new Error(`The table stopped at row ${deepest()}.`); })()
+  expect-none=css=.viz-reading .hg-body [aria-busy="true"]
+  expect=text=/Read since/
+  wait=600
+  shot=02-deep
+  # The administrator may edit the question: a header sorts it, and every row is sorted again.
+  click=css=.viz-reading [role=columnheader]:has-text("Amount")
+  expect=css=.viz-reading [role=columnheader][aria-sort="ascending"]:has-text("Amount")
+  expect=css=.viz-reading [role=row][aria-rowindex="2"]
+  expect-none=css=.viz-reading .hg-body [aria-busy="true"]
+  wait=800
+  shot=03-sorted
