@@ -92,12 +92,33 @@ function notExact(label: string, what: string): NoviError {
   );
 }
 
+/**
+ * Words for a value of a column the combining engine could not take. They
+ * name the column alone: the engine's own text, and JavaScript's, may hold
+ * the value.
+ */
+function notLoaded(label: string): NoviError {
+  return new NoviError(
+    "query-failed",
+    `${label} has a value that could not be loaded where data sources are combined. Leave it out of the question, or filter out the rows that hold it.`,
+  );
+}
+
+/** A whole number's value, or a refusal naming its column. */
+function wholeNumber(value: Exclude<KeptValue, null>, label: string): bigint {
+  try {
+    return BigInt(String(value));
+  } catch {
+    throw notLoaded(label);
+  }
+}
+
 /** Whole numbers: 64 bits when every value fits, 128 otherwise. */
 function integerLoad(column: KeptColumn, label: string): ColumnLoad {
   let wide = false;
   for (const value of column.values) {
     if (value === null) continue;
-    const number = BigInt(String(value));
+    const number = wholeNumber(value, label);
     if (number < INT128_MIN || number > INT128_MAX) {
       throw notExact(label, "a whole number past 128 bits");
     }
@@ -106,9 +127,12 @@ function integerLoad(column: KeptColumn, label: string): ColumnLoad {
   return wide
     ? {
         type: "HUGEINT",
-        append: (appender, value) => appender.appendHugeInt(BigInt(String(value))),
+        append: (appender, value) => appender.appendHugeInt(wholeNumber(value, label)),
       }
-    : { type: "BIGINT", append: (appender, value) => appender.appendBigInt(BigInt(String(value))) };
+    : {
+        type: "BIGINT",
+        append: (appender, value) => appender.appendBigInt(wholeNumber(value, label)),
+      };
 }
 
 /** Decimals: as many digits after the point as the most precise value, in 64 bits where they fit. */
@@ -285,11 +309,7 @@ class CombiningDuckdb implements CombiningDatabase {
       if (error instanceof NoviError) throw error;
       const tooLarge = outOfMemory(error);
       if (tooLarge !== null) throw tooLarge;
-      const label = columns[at]?.label;
-      throw new NoviError(
-        "query-failed",
-        `${label ?? "A value of an input"} could not be loaded where data sources are combined: ${messageOf(error).split("\n")[0]}`,
-      );
+      throw notLoaded(columns[at]?.label ?? "A column of an input");
     } finally {
       try {
         appender.closeSync();

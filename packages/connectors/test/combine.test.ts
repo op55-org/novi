@@ -587,8 +587,21 @@ describe("combining in DuckDB", { timeout: 30_000 }, () => {
           position: false,
         }),
       );
+      // The engine's words and JavaScript's hold the value: the refusal names the column alone.
+      const loaded =
+        "has a value that could not be loaded where data sources are combined. Leave it out of the question, or filter out the rows that hold it.";
       expect(unreadable.code).toBe("query-failed");
-      expect(unreadable.message).toMatch(/^Day could not be loaded/);
+      expect(unreadable.message).toBe(`Day ${loaded}`);
+      const notWhole = await failure(
+        database.load(
+          "i4",
+          [{ column: column("integer", ["12", "4.5e-secret"]), label: "Count" }],
+          2,
+          { position: false },
+        ),
+      );
+      expect(notWhole.code).toBe("query-failed");
+      expect(notWhole.message).toBe(`Count ${loaded}`);
     });
   });
 
