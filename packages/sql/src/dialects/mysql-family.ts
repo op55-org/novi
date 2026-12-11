@@ -637,6 +637,12 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
       // A `TIMESTAMP` or `DATETIME` of four to six digits of a second.
       finerThanMilliseconds: (type) => /\(\s*[4-6]\s*\)/.test(type),
       storedInstant: null,
+      // As the reading of the session's clock, UTC (`driver.ts`), to the microsecond, the finest
+      // either engine holds.
+      exactTime: {
+        write: (value) => sql`DATE_FORMAT(${value.sql}, '%Y-%m-%d %H:%i:%s.%f')`,
+        read: (text) => sql`CAST(${param(text, "text")} AS DATETIME(6))`,
+      },
       // Every server converts to the end of a 32-bit TIMESTAMP; some further.
       zoneRange: {
         surely: ZONED_EVERYWHERE,

@@ -4,6 +4,8 @@ import { describe, expect, it } from "vitest";
 import {
   isViewRefusal,
   outputColumns,
+  PLACE_COMPARE,
+  PLACE_TEXT,
   type Place,
   placeAfter,
   placeCondition,
@@ -16,6 +18,7 @@ import {
   type ViewEngine,
   viewProblem,
   windowQuery,
+  windowResolveOptions,
 } from "../src/index.ts";
 import { DATASOURCE, metadata, ordersQuery, QUESTION } from "./fixtures.ts";
 
@@ -375,9 +378,48 @@ describe("places", () => {
     expect(placeAfter([], ["integer"], null, 0)).toBeNull();
   });
 
+  it("hold every key where times are as the engine wrote them, and count only rows alike in all", () => {
+    const rows = [
+      ["2026-01-01 00:00:00.000100+00", 1],
+      ["2026-01-01 00:00:00.000200+00", 2],
+      ["2026-01-01 00:00:00.000200+00", 3],
+    ];
+    expect(placeAfter(rows, ["datetime", "integer"], null, 0, true)).toEqual({
+      values: ["2026-01-01 00:00:00.000200+00", 3],
+      types: ["datetime", "integer"],
+      equal: 1,
+      exact: true,
+    });
+    // A place of the other kind is not counted on from.
+    const shown: Place = { values: [20], types: ["datetime"], equal: 2 };
+    expect(placeAfter([[20, 4]], ["datetime", "integer"], shown, 3, true)).toBeNull();
+  });
+
   const OR = (...args: Expr[]) => call("or", args);
   const AND = (...args: Expr[]) => call("and", args);
   const missing = (name: string) => call("is-null", [col(name)]);
+
+  it("of exact times compare a time with the engine's text of it", () => {
+    const text = "2026-01-01 00:00:00.000200+00";
+    const place: Place = {
+      values: [text, 3],
+      types: ["datetime", "integer"],
+      equal: 1,
+      exact: true,
+    };
+    const compare = (operator: string) => call(PLACE_COMPARE, [col("at"), lit(text)], { operator });
+    expect(
+      placeCondition(
+        [
+          { column: "at", direction: "desc" },
+          { column: "id", direction: "asc", present: true },
+        ],
+        place,
+      ),
+    ).toEqual(
+      OR(OR(compare("<"), missing("at")), AND(compare("="), call(">=", [col("id"), lit(3)]))),
+    );
+  });
 
   it("are reached by a condition in the order's directions, missing values last", () => {
     const place: Place = { values: [5, 7], types: ["integer", "integer"], equal: 1 };
@@ -471,6 +513,7 @@ describe("a window's query", () => {
       order,
       window,
       place,
+      exactTimes: false,
     });
     expect(built).not.toBeNull();
     if (built === null) throw new Error("No window.");
@@ -531,7 +574,54 @@ describe("a window's query", () => {
         order,
         window: { part: "rows", parent: [], after: null, skip: 0, limit: 5 },
         place: { values: ["paid", "forty"], types: ["string", "integer"], equal: 1 },
+        exactTimes: false,
       }),
     ).toBeNull();
+  });
+
+  it("reads each time it is sorted by as the engine holds it, in a column the page is not sent", () => {
+    const byTime: ReadingOrder = {
+      keys: [
+        { column: "created_at", direction: "desc" },
+        { column: "id", direction: "asc", present: true },
+      ],
+      unique: true,
+    };
+    const subject = {
+      datasourceId: DATASOURCE,
+      columns,
+      view: view(),
+      order: byTime,
+      window: { part: "rows" as const, parent: [], after: null, skip: 0, limit: 5 },
+      place: null,
+      exactTimes: true,
+    };
+    const built = windowQuery(subject);
+    if (built === null) throw new Error("No window.");
+    expect(built.exact).toBe(true);
+    expect(built.placeColumns).toEqual(["__place0", "id"]);
+    expect(built.hidden).toEqual(["__place0"]);
+    const stage = built.query.stages[0];
+    expect(stage?.custom).toEqual([
+      { name: "__place0", expr: call(PLACE_TEXT, [col("created_at")]) },
+    ]);
+    expect(stage?.fields?.at(-1)).toEqual({ type: "custom", name: "__place0" });
+    expect(resolve(built.query, sources).diagnostics.map((each) => each.code)).toContain(
+      "unknown-function",
+    );
+    expect(resolve(built.query, sources, windowResolveOptions()).diagnostics).toEqual([]);
+
+    const place: Place = {
+      values: ["2026-01-01 00:00:00.000200+00", 3],
+      types: ["datetime", "integer"],
+      equal: 1,
+      exact: true,
+    };
+    const after = windowQuery({ ...subject, place });
+    if (after === null) throw new Error("No window.");
+    expect(after.offset).toBe(1);
+    expect(resolve(after.query, sources, windowResolveOptions()).diagnostics).toEqual([]);
+    // A place of the other kind does not go on in this reading.
+    expect(windowQuery({ ...subject, exactTimes: false, place })).toBeNull();
   });
 });

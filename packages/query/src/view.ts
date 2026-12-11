@@ -13,8 +13,12 @@ import type {
   ViewWindow,
 } from "@novi/core";
 import { call, col, identifierSchema, lit, QUERY_VERSION } from "@novi/core";
+import { z } from "zod";
 import { rowsOf } from "./describe.ts";
 import { valueConstant } from "./drills.ts";
+import { builtinFunctions } from "./functions/index.ts";
+import type { FunctionDef, FunctionRegistry } from "./functions/registry.ts";
+import type { ResolveOptions } from "./resolve.ts";
 import type { ResolvedExpr, ResolvedQuery, ResolvedStage } from "./resolved.ts";
 
 /**
@@ -360,45 +364,112 @@ export function readingOrder(
   return { keys, unique: false };
 }
 
+/** The comparisons a place's condition makes. */
+export type PlaceOperator = "<" | "<=" | "=" | ">=" | ">";
+
+/** A time as the engine wrote it for a place (`TimeDialect.exactTime` of `@novi/sql`). */
+export const PLACE_TEXT = "novi-place-text";
+/** A time compared with what `PLACE_TEXT` wrote of it, read back as the engine holds it. */
+export const PLACE_COMPARE = "novi-place-compare";
+
+/**
+ * The functions only a window's query calls, which no question names:
+ * resolved through `windowResolveOptions`, written by `@novi/sql`.
+ */
+export const PLACE_FUNCTIONS: readonly FunctionDef[] = [
+  {
+    name: PLACE_TEXT,
+    kind: "scalar",
+    category: "time",
+    displayName: "As the database holds it",
+    description: "A time as text the database reads back as the same time.",
+    params: [{ name: "time", type: "temporal" }],
+    returns: "string",
+    missing: "any",
+  },
+  {
+    name: PLACE_COMPARE,
+    kind: "scalar",
+    category: "comparison",
+    displayName: "Compared with a time as the database holds it",
+    description: "Whether a time compares so with the time the text stands for.",
+    params: [
+      { name: "time", type: "temporal" },
+      { name: "text", type: "string", literal: true },
+    ],
+    options: z.strictObject({ operator: z.enum(["<", "<=", "=", ">=", ">"]) }),
+    returns: "boolean",
+    missing: "never",
+  },
+];
+
+/**
+ * Resolve options for a window's query: `options` with the place
+ * functions (`PLACE_FUNCTIONS`) added, ahead of any of the same name.
+ */
+export function windowResolveOptions(options: ResolveOptions = {}): ResolveOptions {
+  const base = options.functions ?? builtinFunctions();
+  const own = new Map(PLACE_FUNCTIONS.map((def) => [def.name, def]));
+  const functions: FunctionRegistry = {
+    get: (name) => own.get(name) ?? base.get(name),
+    list: () => [...base.list().filter((def) => !own.has(def.name)), ...own.values()],
+    register: (def) => base.register(def),
+  };
+  const supports =
+    options.supports === undefined ? undefined : new Set([...options.supports, ...own.keys()]);
+  return { ...options, functions, ...(supports === undefined ? {} : { supports }) };
+}
+
 /**
  * A place in a list of a reading: after the rows (or groups) read so far.
- * `values` are the shown values of the order's first keys, up to and
- * including the first that is a time (a time is shown to its millisecond,
- * and may be stored finer, so the place stops there); `types` their base
- * types; `equal` how many rows read so far have those values, all at the
- * end of what was read. The next window reads from the first row whose
- * keys are at or after `values`, past `equal` rows. The server seals it.
+ * `values` are the values of the order's keys, `types` their base types,
+ * and `equal` how many rows read so far have those values, all at the end
+ * of what was read. The next window reads from the first row whose keys
+ * are at or after `values`, past `equal` rows. The server seals it, and
+ * the page never reads it.
+ *
+ * Where it is `exact`, its times are as the engine wrote them
+ * (`PLACE_TEXT`), at the engine's own precision, and it holds every key,
+ * so `equal` counts only rows alike in every key. Otherwise its times are
+ * as shown, to the millisecond, which the engine may store finer, so it
+ * holds the keys up to the first time and counts the rows that share them.
  */
 export interface Place {
   values: (string | number | boolean | null)[];
   types: BaseType[];
   equal: number;
-}
-
-/** How many of the keys a place holds values of: up to and including the first time. */
-export function placeLength(types: readonly BaseType[]): number {
-  const time = types.indexOf("datetime");
-  return time === -1 ? types.length : time + 1;
+  exact?: true | undefined;
 }
 
 /**
- * The place after a window: the shown values of its last row's first keys
+ * How many of the keys a place holds values of: every one where its times
+ * are exact, else up to and including the first time.
+ */
+export function placeLength(types: readonly BaseType[], exact = false): number {
+  const time = types.indexOf("datetime");
+  return exact || time === -1 ? types.length : time + 1;
+}
+
+/**
+ * The place after a window: its last row's values of the first keys
  * (`placeLength`), and how many rows read so far have them. `rows` are the
- * window's rows' values of the order's keys, in order; `before` the place
- * it was read from and `skip` the rows it skipped past it. Null where the
- * window is empty, or where it was read past rows it skipped and every one
- * of its rows has the same values, so how many before it did is not known
- * (a later window then reads from an earlier place).
+ * window's rows' values of the order's keys, in order, its times as the
+ * engine wrote them where `exact` (`WindowQuery.placeColumns`); `before`
+ * the place it was read from and `skip` the rows it skipped past it. Null
+ * where the window is empty, or where it was read past rows it skipped and
+ * every one of its rows has the same values, so how many before it did is
+ * not known (a later window then reads from an earlier place).
  */
 export function placeAfter(
   rows: readonly (readonly (string | number | boolean | null)[])[],
   types: readonly BaseType[],
   before: Place | null,
   skip: number,
+  exact = false,
 ): Place | null {
   const lastRow = rows.at(-1);
   if (lastRow === undefined) return null;
-  const length = placeLength(types);
+  const length = placeLength(types, exact);
   const values = lastRow.slice(0, length);
   const same = (row: readonly (string | number | boolean | null)[]) =>
     values.every((value, index) => row[index] === value);
@@ -406,18 +477,25 @@ export function placeAfter(
   for (let index = rows.length - 1; index >= 0 && same(rows[index] ?? []); index--) run++;
   let equal = run;
   if (run === rows.length) {
-    if (before !== null && before.values.length === length && same(before.values))
+    if (
+      before !== null &&
+      (before.exact === true) === exact &&
+      before.values.length === length &&
+      same(before.values)
+    )
       equal = before.equal + skip + run;
     else if (skip > 0) return null;
   }
-  return { values, types: types.slice(0, length), equal };
+  return { values, types: types.slice(0, length), equal, ...(exact ? { exact: true } : {}) };
 }
 
 /**
  * The condition of the rows at or after a place's values, in the order of
  * `keys` (missing values last in either direction): at each key before the
  * last held, after it, or equal and on to the next; at the last, at or
- * after it. Undefined where a value is not one of its type.
+ * after it. A time of an exact place is compared with the text the engine
+ * wrote of it (`PLACE_COMPARE`). Undefined where a value is not one of its
+ * type.
  */
 export function placeCondition(keys: readonly ReadingKey[], place: Place): Expr | undefined {
   // Built from the last key held outwards.
@@ -434,11 +512,21 @@ export function placeCondition(keys: readonly ReadingKey[], place: Place): Expr 
       condition = condition === undefined ? missing : call("and", [missing, condition]);
       continue;
     }
-    const constant = valueConstant(value, type);
-    if (constant === undefined) return undefined;
     const ascending = key.direction === "asc";
     const orMissing = (compared: Expr): Expr =>
       key.present === true ? compared : call("or", [compared, missing]);
+    if (type === "datetime" && place.exact === true) {
+      if (typeof value !== "string") return undefined;
+      const compare = (operator: PlaceOperator): Expr =>
+        call(PLACE_COMPARE, [column, lit(value)], { operator });
+      const at = orMissing(compare(ascending ? ">=" : "<="));
+      const after = orMissing(compare(ascending ? ">" : "<"));
+      condition =
+        condition === undefined ? at : call("or", [after, call("and", [compare("="), condition])]);
+      continue;
+    }
+    const constant = valueConstant(value, type);
+    if (constant === undefined) return undefined;
     let at: Expr;
     let after: Expr;
     if (type === "boolean") {
@@ -495,6 +583,16 @@ export interface WindowQuery {
   query: StructuredQuery;
   /** The order of the list the window is part of: what a place is in. */
   keys: ReadingKey[];
+  /**
+   * For each key, the column of the window's statement the place after it
+   * is made from: the key's own, or for a time held exactly, the column
+   * with the engine's text of it (`PLACE_TEXT`).
+   */
+  placeColumns: string[];
+  /** Whether its places hold times exactly (`Place.exact`). */
+  exact: boolean;
+  /** The columns of the statement that are the place's alone, which the page is never sent. */
+  hidden: string[];
   /** Rows the statement skips (`OFFSET`): the place's equal rows and the window's skip. */
   offset: number;
 }
@@ -510,6 +608,49 @@ export interface WindowSubject {
   window: ViewWindow;
   /** The place the window reads after, as the server unsealed it. */
   place: Place | null;
+  /**
+   * Whether the engine writes a time as text it reads back as the same
+   * time (`TimeDialect.exactTime` of `@novi/sql`), so places hold times
+   * exactly and go on past them.
+   */
+  exactTimes: boolean;
+}
+
+/** The prefix of the columns a window's statement holds a key's exact time in. */
+const PLACE_COLUMN = "__place";
+
+/**
+ * The order's keys as a place reads them: for each key that is a time
+ * (`isTime`), where the engine gives times back exactly, a column of the
+ * statement's last stage with the engine's text of it, added to `stage`.
+ */
+function placeColumnsOf(
+  subject: WindowSubject,
+  stage: Stage,
+  keys: readonly ReadingKey[],
+  isTime: (key: ReadingKey) => boolean,
+  taken: readonly string[],
+): Pick<WindowQuery, "placeColumns" | "exact" | "hidden"> {
+  const placeColumns = keys.map((key) => key.column);
+  if (!subject.exactTimes) return { placeColumns, exact: false, hidden: [] };
+  const hidden: string[] = [];
+  const custom: NamedExpr[] = [];
+  keys.forEach((key, index) => {
+    if (!isTime(key)) return;
+    let name = `${PLACE_COLUMN}${index}`;
+    while (taken.includes(name)) name = `_${name}`;
+    custom.push({ name, expr: call(PLACE_TEXT, [col(key.column)]) });
+    placeColumns[index] = name;
+    hidden.push(name);
+  });
+  if (custom.length > 0) {
+    stage.custom = [...(stage.custom ?? []), ...custom];
+    stage.fields = [
+      ...(stage.fields ?? []),
+      ...custom.map((each) => ({ type: "custom" as const, name: each.name })),
+    ];
+  }
+  return { placeColumns, exact: true, hidden };
 }
 
 const sourceOf = (subject: WindowSubject, stages: Stage[]): StructuredQuery => ({
@@ -542,12 +683,22 @@ export function windowQuery(subject: WindowSubject): WindowQuery | null {
         expr: aggregateExpr(aggregate),
       })),
     ];
-    return { query: sourceOf(subject, [{ aggregations }]), keys: [], offset: 0 };
+    return {
+      query: sourceOf(subject, [{ aggregations }]),
+      keys: [],
+      placeColumns: [],
+      exact: false,
+      hidden: [],
+      offset: 0,
+    };
   }
+  // A reading's places are all of one kind: one made otherwise does not go on here.
+  if (subject.place !== null && (subject.place.exact === true) !== subject.exactTimes) return null;
   const by = (view.groups?.by ?? []).map((grouping) => grouping.column);
   const filters = groupCondition(columns, by, window.parent);
   if (filters === undefined) return null;
   const offset = (subject.place?.equal ?? 0) + window.skip;
+  const names = columns.map((column) => column.name);
 
   if (window.part === "rows") {
     const keys = subject.order.keys;
@@ -562,7 +713,15 @@ export function windowQuery(subject: WindowSubject): WindowQuery | null {
       where.push(condition);
     }
     if (where.length > 0) stage.filters = where;
-    return { query: sourceOf(subject, [stage]), keys, offset };
+    const typeOf = new Map(columns.map((column) => [column.name, column.baseType]));
+    const places = placeColumnsOf(
+      subject,
+      stage,
+      keys,
+      (key) => typeOf.get(key.column) === "datetime",
+      names,
+    );
+    return { query: sourceOf(subject, [stage]), keys, offset, ...places };
   }
 
   // A level of groups: its value, how many rows each holds and lists, and the view's aggregates.
@@ -667,6 +826,15 @@ export function windowQuery(subject: WindowSubject): WindowQuery | null {
     if (condition === undefined) return null;
     ordered.filters = [condition];
   }
+  // A group's time is an aggregate's: the earliest or latest of a time column.
+  const times = new Set<string>();
+  for (const aggregate of aggregates) {
+    const of = aggregate.of;
+    if (of.kind !== "column" || (of.function !== "min" && of.function !== "max")) continue;
+    if (columns.find((each) => each.name === of.column)?.baseType === "datetime")
+      times.add(aggregate.name);
+  }
+  const places = placeColumnsOf(subject, ordered, keys, (key) => times.has(key.column), outputs);
   stages.push(ordered);
-  return { query: sourceOf(subject, stages), keys, offset };
+  return { query: sourceOf(subject, stages), keys, offset, ...places };
 }

@@ -510,6 +510,14 @@ export const clickhouse: Dialect = {
     // A `DateTime64` of more than three digits; `DateTime` holds seconds.
     finerThanMilliseconds: (type) => /DateTime64\(\s*[4-9]/.test(type),
     storedInstant: null,
+    // As the reading of UTC's clock to the value's own digits, read back as an instant to as many.
+    exactTime: {
+      write: (value) => sql`toString(${value.sql}, 'UTC')`,
+      read: (text) => {
+        const digits = /\.(\d{1,9})$/.exec(text)?.[1]?.length ?? 0;
+        return sql`toDateTime64(${param(text, "text")}, ${raw(String(digits))}, 'UTC')`;
+      },
+    },
     zoneRange: null,
     toLocal: (instant, name) =>
       name === "UTC" ? plain(instant) : sql`fromUTCTimestamp(${plain(instant)}, ${zone(name)})`,

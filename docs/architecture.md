@@ -2554,7 +2554,11 @@ missing.
   with others is refused as expired.
 - A place is compiled as the order's keys compared with its values, key by
   key, each in its key's direction with missing values last (`k1 > v1 OR
-  (k1 = v1 AND k2 > v2)`, and so on), every value bound.
+  (k1 = v1 AND k2 > v2)`, and so on), every value bound. A time is
+  compared with the engine's own text of it, read back as the engine
+  holds it (`k1 > CAST($1 AS timestamptz)`); the statement reads that
+  text of each time it sorts by in a column of its own (`PLACE_TEXT`),
+  which the server takes out of the answer before it is sent.
 - What a stage over the result cannot compute (an aggregation of the
   question's own over a group) will make the view part of the last stage.
   Nothing today does.
@@ -2569,12 +2573,19 @@ to 2.1 s after a place). So:
 
 - A window after another is read from where the last ended (`after`), not
   by counting from the top. The answer's `next` is that place: the values
-  of its last row's first keys as the answer shows them, up to and
-  including the first time (a time is shown to its millisecond and may be
-  stored finer, so the place stops there), and how many rows read so far
-  have those values. The next window reads from the first row at or after
-  them, past that many. A place is sealed, and bound to its reading and its
-  list (the part, the open group, the order).
+  of its last row's keys, and how many rows read so far have those values.
+  The next window reads from the first row at or after them, past that
+  many. A place is sealed, and bound to its reading and its list (the
+  part, the open group, the order).
+- A time in a place is held as the engine wrote it, to its own precision,
+  not as shown (to the millisecond): each dialect's files write it as text
+  and read it back (`TimeDialect.exactTime`). So a place goes on past a
+  time many rows share (a load that stamped every row with one `now()`, a
+  time column holding days) to the keys after it, and counts only rows
+  alike in every key: rows of an answer with no key that are equal in
+  every column. Redshift's and InfluxDB's files give no time back so (the
+  first is not run against a server here, the second's is not written):
+  there a place stops at the first time and counts the rows that share it.
 - A place's values take at most 2,900 bytes as JSON. Where a row's are
   longer, or a number the place would hold has more digits than the
   answer carries exactly, the list stops there with `stop`, and the table
@@ -2585,8 +2596,11 @@ to 2.1 s after a place). So:
   remote grid shows as far as it has read and a block more, so scrolling
   reads on a window at a time and skips nothing; reading on so has no
   depth bound, since each window costs what the one before did. The
-  engine's estimate is not the list's length, and Herceg takes none, so
-  the scrollbar grows as rows are read.
+  engine's estimate is not the list's length, and Herceg's remote grid
+  takes none, so the scrollbar grows as rows are read: its thumb stands
+  for the rows read so far and a block, and reaching the middle of 300,000
+  rows takes about 150 drags to the bottom. A source's estimate of a list's
+  length while its total is not known is asked of Herceg (its issue 67).
 - A list whose length is known (its last window was read, or it is a
   group, whose rows its window of groups counted) can be jumped into, and
   a window then skips from the nearest place. A window skips at most
@@ -2594,6 +2608,13 @@ to 2.1 s after a place). So:
   10,000,000). Past it the window is refused, and the table says so in
   words with what to do: scroll to the rows, sort the other way, or
   filter. Never a wrong row, never a silent stop.
+- A place counts at most as many rows. Where more rows than that are
+  alike in everything the list is sorted by, reading on through them
+  would cost their depth, so the list stops there (`stop`) and says that
+  nothing tells these rows apart, and to add a column that does or
+  summarize the table. Someone scrolling never meets the jump's words. A
+  window's statement so skips at most twice the bound: the rows its place
+  counts and its jump.
 - A window asked from past a list's end, which skipped and found no rows,
   reads on from the last place to where the list ends, so the grid is
   told the list's length, never the offset it asked from.
@@ -2774,6 +2795,21 @@ ClickHouse's rows read by its own account.
 A window of 2,000 rows by the column no index serves took 1.1 s on
 PostgreSQL and 321 ms on ClickHouse, against 1.6 s and 185 ms for 128:
 the sort, not the window, is the cost.
+
+A million rows at one instant, read on by it a window at a time from the
+place after each (`windows.test.ts` of `packages/sql`, by the key and
+without one, both ways, windows of 7,777 to 10,000 rows): every row once,
+each window skipping only the row its place is at, and each at about the
+cost of the one before. No index serves the order, so each window sorts
+what is left.
+
+| Engine | First window | Median | Last |
+| --- | --- | --- | --- |
+| PostgreSQL 17 | 52 to 57 ms | 101 to 109 ms | 80 to 93 ms |
+| PGlite | 239 to 272 ms | 470 to 493 ms | 344 to 445 ms |
+| ClickHouse | 9 to 20 ms | 10 to 12 ms | 3 to 11 ms |
+| DuckDB | 20 to 30 ms | 17 to 19 ms | 1 to 8 ms |
+| SQLite (milliseconds stored as a whole number) | 23 to 25 ms | 37 to 39 ms | 27 to 28 ms |
 
 ### Summary tables
 

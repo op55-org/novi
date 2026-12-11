@@ -229,6 +229,15 @@ export const sqlite: Dialect = {
     // No instant is compared as stored (`ordered`).
     finerThanMilliseconds: null,
     storedInstant: null,
+    // An instant is a number of milliseconds, which travels as the shortest text that reads back
+    // as it; a wall-clock time or a day is text already.
+    exactTime: {
+      write: (value) => value.sql,
+      read: (text, value) =>
+        value.time === "instant" && Number.isFinite(Number(text))
+          ? param(Number(text), "number")
+          : param(text, "text"),
+    },
     zoneRange: null,
     toLocal: (instant, zone) =>
       zone === "UTC"

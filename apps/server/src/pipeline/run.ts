@@ -47,6 +47,7 @@ import {
   viewProblem,
   type WindowQuery,
   windowQuery,
+  windowResolveOptions,
 } from "@novi/query";
 import {
   compile,
@@ -98,6 +99,7 @@ import { holdsNumber, tablePolicy } from "./policies.ts";
 import {
   digestOf,
   expired,
+  INDISTINCT,
   listOf,
   NOT_SQL,
   openPlace,
@@ -1182,9 +1184,11 @@ function compileWindow(
       if (run.token === null) throw expired();
       place = openPlace(services.secrets, reading.id, list, window.after);
     }
-    const skipped = (place?.equal ?? 0) + window.skip;
-    if (skipped > services.pipeline.limits.maxSkipRows)
-      throw tooFar(services.pipeline.limits.maxSkipRows);
+    // A jump is bounded in its own words; the rows a place counts are bounded where it is made
+    // (`windowAnswer`), so a window skips at most twice the bound.
+    const bound = services.pipeline.limits.maxSkipRows;
+    if (window.skip > bound) throw tooFar(bound);
+    if ((place?.equal ?? 0) > bound) throw new NoviError("invalid-request", INDISTINCT);
   }
   const built = windowQuery({
     datasourceId: source.id,
@@ -1193,6 +1197,7 @@ function compileWindow(
     order,
     window,
     place,
+    exactTimes: dialect.time.exactTime !== null,
   });
   if (built === null) {
     throw new NoviError(
@@ -1204,7 +1209,7 @@ function compileWindow(
   const resolved = resolve(
     built.query,
     metadataFrom([], { [VIEW_SOURCE]: { name, columns } }),
-    resolveOptions(context),
+    windowResolveOptions(resolveOptions(context)),
   );
   if (resolved.diagnostics.some((diagnostic) => diagnostic.severity === "error")) {
     throw new NoviError(
@@ -1933,6 +1938,7 @@ function answerWindow(context: RunContext, asOf: number | null): void {
       readingId: reading.id,
       place: statement.place,
       secrets,
+      maxSkipRows: context.env.services.pipeline.limits.maxSkipRows,
     },
     need(context.result, "normalize"),
   );

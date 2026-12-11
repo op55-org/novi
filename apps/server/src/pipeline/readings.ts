@@ -282,16 +282,17 @@ export function openPlace(
     throw refused();
   }
   if (typeof held !== "object" || held === null) throw refused();
-  const { values, types, equal } = held as Record<string, unknown>;
+  const { values, types, equal, exact } = held as Record<string, unknown>;
   if (!Array.isArray(values) || !Array.isArray(types) || values.length !== types.length)
     throw refused();
   if (typeof equal !== "number" || !Number.isSafeInteger(equal) || equal < 0) throw refused();
+  if (exact !== undefined && exact !== true) throw refused();
   const known = (type: unknown): type is BaseType =>
     typeof type === "string" && KNOWN_TYPES.has(type);
   const value = (each: unknown): each is string | number | boolean | null =>
     each === null || ["string", "number", "boolean"].includes(typeof each);
   if (!types.every(known) || !values.every(value)) throw refused();
-  return { values, types, equal };
+  return { values, types, equal, ...(exact === true ? { exact } : {}) };
 }
 
 /** The refusal of a window that would skip more rows than the server's setting allows. */
@@ -302,6 +303,14 @@ export function tooFar(maxSkipRows: number): NoviError {
     { details: { reading: "too-far" } },
   );
 }
+
+/**
+ * Why a list stops where the rows after it are alike in everything it is
+ * sorted by, past the server's bound: nothing tells them apart, so reading
+ * on through them costs their depth.
+ */
+export const INDISTINCT =
+  "This table cannot read on past these rows: the rows after them are alike in everything it is sorted by, so nothing tells them apart. Add a column that tells them apart, or summarize the table.";
 
 /**
  * The order a window's list is read in, or why a table cannot read on. A
@@ -372,38 +381,57 @@ export interface WindowAnswerInput {
   readingId: string;
   place: Place | null;
   secrets: Pick<SecretBox, "seal">;
+  /** The most rows a window may skip (`PipelineLimits.maxSkipRows`): a place counts no more. */
+  maxSkipRows: number;
+}
+
+/** A result without the columns a window's place alone reads (`WindowQuery.hidden`). */
+function withoutHidden(result: ResultSet, hidden: readonly string[]): ResultSet {
+  if (hidden.length === 0) return result;
+  const kept = result.columns.flatMap((column, at) =>
+    hidden.includes(column.name) ? [] : [{ column, data: result.data[at] ?? [] }],
+  );
+  return {
+    ...result,
+    columns: kept.map(({ column }) => column),
+    data: kept.map(({ data }) => data),
+  };
 }
 
 /**
  * A window's result as its answer carries it, and where it leaves its
  * list: whether more follow, the place after it (sealed), and for a window
- * of groups, each group's counts, taken out of the result.
+ * of groups, each group's counts, taken out of the result. The columns its
+ * place alone reads are taken out too. A place that would count more rows
+ * alike in every key than a window may skip ends the list in words of its
+ * own (`INDISTINCT`).
  */
 export function windowAnswer(
   input: WindowAnswerInput,
-  result: ResultSet,
+  read: ResultSet,
 ): { result: ResultSet; end: Omit<ViewWindowEnd, "reading"> } {
   const { run, built } = input;
   const window = run.window;
-  if (window.part === "totals") return { result, end: { more: false, next: null } };
-  const more = result.truncated;
+  if (window.part === "totals") return { result: read, end: { more: false, next: null } };
+  const more = read.truncated;
   let next: string | null = null;
   let stop: string | undefined;
-  if (more && result.rowCount > 0) {
-    const at = built.keys.map((key) =>
-      result.columns.findIndex((column) => column.name === key.column),
-    );
-    const lossy = at.some((index) => result.columns[index]?.lossy === true);
-    if (lossy || at.some((index) => index < 0)) {
+  if (more && read.rowCount > 0) {
+    const indexOf = (name: string) => read.columns.findIndex((column) => column.name === name);
+    const keyAt = built.keys.map((key) => indexOf(key.column));
+    const at = built.placeColumns.map(indexOf);
+    const lossy = keyAt.some((index) => read.columns[index]?.lossy === true);
+    if (lossy || keyAt.some((index) => index < 0) || at.some((index) => index < 0)) {
       stop =
         "This table cannot read on past these rows: a number it is sorted by has more digits than Novi can compare exactly. Sort by another column, or filter the table.";
     } else {
-      const types = at.map((index) => result.columns[index]?.baseType ?? "unknown");
-      const rows = Array.from({ length: result.rowCount }, (_, row) =>
-        at.map((index) => valueAt(result.data[index] ?? [], row)),
+      const types = keyAt.map((index) => read.columns[index]?.baseType ?? "unknown");
+      const rows = Array.from({ length: read.rowCount }, (_, row) =>
+        at.map((index) => valueAt(read.data[index] ?? [], row)),
       );
-      const place = placeAfter(rows, types, input.place, window.skip);
-      if (place !== null) {
+      const place = placeAfter(rows, types, input.place, window.skip, built.exact);
+      if (place !== null && place.equal > input.maxSkipRows) stop = INDISTINCT;
+      else if (place !== null) {
         next = sealPlace(input.secrets, input.readingId, input.list, place);
         if (next === null)
           stop =
@@ -412,6 +440,7 @@ export function windowAnswer(
     }
   }
   const end = { more, next, ...(stop === undefined ? {} : { stop }) };
+  const result = withoutHidden(read, built.hidden);
   if (window.part === "rows") return { result, end };
 
   // A level of groups: its counts go to the answer, and its value under the grouping's name.

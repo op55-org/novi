@@ -981,6 +981,8 @@ export const influxdb: Dialect = {
     ordered: new Set(["instant", "date", "epoch-seconds", "epoch-ms"]),
     finerThanMilliseconds,
     storedInstant,
+    // Not written for InfluxDB: a place stops at a time and counts the rows at it.
+    exactTime: null,
     // Every instant stored converts up to `ZONES_END`; `fromLocal` reads a
     // day either side of a reading, so the span sure to be read in full
     // ends two days before it.

@@ -169,6 +169,16 @@ function storedText(column: Sql, databaseType: string): StoredText | undefined {
   return { sql: text, column, key: SAME_AS_TEXT.test(databaseType) ? databaseType : undefined };
 }
 
+/** The type a time of the kind `value` holds is, as `TimeDialect.exactTime` reads it back. */
+function timeTypeOf(value: Compiled): string {
+  if (value.time === "date") return "date";
+  if (value.time !== "instant") return "timestamp";
+  return value.databaseType !== undefined &&
+    /^timestamp(?:\s*\(\d+\))?(?: without time zone)?$/i.test(value.databaseType)
+    ? "timestamp"
+    : "timestamptz";
+}
+
 export const postgres: Dialect = {
   id: "postgres",
   displayName: "PostgreSQL",
@@ -249,6 +259,12 @@ export const postgres: Dialect = {
     // Microseconds, unless the type names three digits or fewer (`timestamp(3) with time zone`).
     finerThanMilliseconds: (type) => !/\(\s*[0-3]\s*\)/.test(type),
     storedInstant: null,
+    // As text in the session's style (ISO, in UTC, `driver.ts`), which reads back as the same value
+    // of the same type: microseconds, `infinity`, and years before Christ included.
+    exactTime: {
+      write: (value) => sql`CAST(${value.sql} AS text)`,
+      read: (text, value) => sql`CAST(${param(text, "text")} AS ${raw(timeTypeOf(value))})`,
+    },
     zoneRange: null,
     toLocal: (instant, name) => sql`(${instant} AT TIME ZONE ${zone(name)})`,
     fromLocal,

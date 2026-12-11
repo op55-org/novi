@@ -523,6 +523,8 @@ export const redshift: Dialect = {
     // Every TIMESTAMP and TIMESTAMPTZ holds microseconds.
     finerThanMilliseconds: () => true,
     storedInstant: null,
+    // Not run against a Redshift server: a place stops at a time and counts the rows at it.
+    exactTime: null,
     zoneRange: null,
     // A TIMESTAMP holding UTC readings is compared with readings, not converted to TIMESTAMPTZ.
     instantAs: (type) =>

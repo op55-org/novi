@@ -332,6 +332,20 @@ function storedText(column: Sql, databaseType: string): StoredText | undefined {
   return undefined;
 }
 
+/** The type a time of the kind `value` holds is, as `TimeDialect.exactTime` reads it back. */
+function timeTypeOf(value: Compiled): string {
+  const type = value.databaseType?.toUpperCase();
+  if (type !== undefined) {
+    if (/WITH TIME ZONE|^TIMESTAMPTZ|^TIMESTAMP_TZ/.test(type)) return "TIMESTAMPTZ";
+    if (/^TIMESTAMP_NS\b/.test(type)) return "TIMESTAMP_NS";
+    if (/^TIMESTAMP_MS\b/.test(type)) return "TIMESTAMP_MS";
+    if (/^TIMESTAMP_S\b/.test(type)) return "TIMESTAMP_S";
+    if (/^(?:TIMESTAMP|DATETIME)\b/.test(type)) return "TIMESTAMP";
+  }
+  if (value.time === "date") return "DATE";
+  return value.time === "instant" ? "TIMESTAMPTZ" : "TIMESTAMP";
+}
+
 export const duckdb: Dialect = {
   id: "duckdb",
   displayName: "DuckDB",
@@ -414,6 +428,12 @@ export const duckdb: Dialect = {
     // Microseconds (`TIMESTAMPTZ`) or nanoseconds (`TIMESTAMP_NS`); not `TIMESTAMP_MS` or `TIMESTAMP_S`.
     finerThanMilliseconds: (type) => !/^TIMESTAMP_(?:MS|S)\b/i.test(type),
     storedInstant: null,
+    // As text in the session's zone, UTC (`driver.ts`), cast back to the value's own type, so
+    // nanoseconds stay nanoseconds.
+    exactTime: {
+      write: (value) => sql`CAST(${value.sql} AS VARCHAR)`,
+      read: (text, value) => sql`CAST(${param(text, "text")} AS ${raw(timeTypeOf(value))})`,
+    },
     zoneRange: null,
     toLocal: (instant, name) => sql`TIMEZONE(${zone(name)}, ${instant})`,
     fromLocal,

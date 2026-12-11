@@ -23,11 +23,25 @@ import {
   VIEW_SOURCE,
   type WindowQuery,
   windowQuery,
+  windowResolveOptions,
 } from "@novi/query";
 import { beforeAll, describe, expect, it } from "vitest";
 import { compile, type NestedQuestion, type SqlParam } from "../src/index.ts";
+import { CLICKHOUSE } from "./engines/clickhouse.ts";
 import { isLacking } from "./engines/descriptor.ts";
-import { decode, type Engine, forEachDialect, forEachEngine, type Value } from "./engines.ts";
+import { DUCKDB } from "./engines/duckdb.ts";
+import { DESCRIPTORS } from "./engines/index.ts";
+import { INFLUXDB } from "./engines/influxdb.ts";
+import { POSTGRES } from "./engines/postgres.ts";
+import { SQLITE } from "./engines/sqlite.ts";
+import {
+  decode,
+  type Engine,
+  forEachDialect,
+  forEachEngine,
+  insertNumbers,
+  type Value,
+} from "./engines.ts";
 import { DATASOURCE, nativeTable, schemaOf } from "./fixtures.ts";
 
 /**
@@ -293,6 +307,8 @@ interface Window {
   rows: Value[][];
   more: boolean;
   next: Place | null;
+  /** What the window's statement read. */
+  built: WindowQuery;
 }
 
 async function read(
@@ -311,6 +327,7 @@ async function read(
     order: subject.order,
     window: { ...part, after: null, skip, limit },
     place,
+    exactTimes: engine.dialect.time.exactTime !== null,
   });
   if (built === null) throw new Error("The place's values are not of their types.");
   return { ...(await runWindow(engine, question, built, limit, place, skip)) };
@@ -329,6 +346,7 @@ async function runWindow(
   const resolved = resolve(
     built.query,
     metadataFrom([], { [VIEW_SOURCE]: { name: "Question", columns } }),
+    windowResolveOptions(),
   );
   expect(resolved.diagnostics).toEqual([]);
   const compiled = compile(resolved, engine.dialect, {
@@ -342,24 +360,35 @@ async function runWindow(
     compiled.request.params,
     compiled.request.kinds,
   );
+  const hidden = new Set(built.hidden);
+  // A place's own column is text, as the server collects it (`collect.ts` of `@novi/connectors`).
   const rows = raw.map((row) =>
-    row.map((value, index) => exact(value, compiled.decoding[index] ?? { baseType: "unknown" })),
+    row.map((value, index) =>
+      hidden.has(compiled.columns[index]?.name ?? "") && value !== null
+        ? String(value)
+        : exact(value, compiled.decoding[index] ?? { baseType: "unknown" }),
+    ),
   );
   const more = rows.length > limit;
   const kept = rows.slice(0, limit);
-  const at = built.keys.map((key) =>
-    compiled.columns.findIndex((column) => column.name === key.column),
+  const indexOf = (name: string) => compiled.columns.findIndex((column) => column.name === name);
+  const at = built.placeColumns.map(indexOf);
+  const types = built.keys.map(
+    (key) => compiled.columns[indexOf(key.column)]?.baseType ?? "unknown",
   );
-  const types = at.map((index) => compiled.columns[index]?.baseType ?? "unknown");
   const next = more
     ? placeAfter(
         kept.map((row) => at.map((index) => row[index] ?? null)),
         types,
         place,
         skip,
+        built.exact,
       )
     : null;
-  return { rows: kept, more, next };
+  const shown = compiled.columns.flatMap((column, index) =>
+    hidden.has(column.name) ? [] : [index],
+  );
+  return { rows: kept.map((row) => shown.map((index) => row[index] ?? null)), more, next, built };
 }
 
 /** Every row of the reading at once. */
@@ -659,6 +688,7 @@ forEachEngine(({ engines, it: test }) => {
           order: { keys: [], unique: true },
           window: { part: "totals" },
           place: null,
+          exactTimes: false,
         });
         if (built === null) throw new Error("No totals.");
         const totals = await runWindow(engine, question, built, 1, null, 0);
@@ -715,6 +745,232 @@ forEachEngine(({ engines, it: test }) => {
   });
 });
 
+/**
+ * Places at times: a table sorted by a time that many rows share, by times
+ * a microsecond apart within one millisecond, by a time column holding
+ * days, or by one with missing times, read a window at a time, with a key
+ * and without one, both ways: every row once, in the order the database
+ * reads them at once. On an engine that gives a time back exactly
+ * (`TimeDialect.exactTime`) each window skips at most the row its place is
+ * at; on one that does not, a place stops at the time and counts.
+ */
+const AT_KEYED = "at_keyed";
+const AT_ALIKE = "at_alike";
+const AT_ROWS = 1_200;
+const MIDNIGHT = Date.UTC(2026, 0, 1);
+
+/** A table of times, with a key (`id`) or without one. */
+function times(engine: Engine, keyed: boolean): RelationInfo {
+  const types = engine.descriptor.types;
+  const fine = engine.descriptor.fineInstant;
+  const fineColumn = info("fine", "datetime", isLacking(fine) ? types.instant : fine.type);
+  if (!isLacking(fine)) fineColumn.temporalStorage = fine.storage;
+  return {
+    schema: schemaOf(engine.id),
+    name: keyed ? AT_KEYED : AT_ALIKE,
+    displayName: keyed ? AT_KEYED : AT_ALIKE,
+    columns: [
+      ...(keyed ? [info("id", "integer", types.integer, true)] : []),
+      fineColumn,
+      info("day", "datetime", types.instant),
+      info("gap", "datetime", types.instant),
+      info("v", "integer", types.integer),
+    ],
+  };
+}
+
+/** `MIDNIGHT` moved by microseconds, as ISO text with six digits after the second. */
+function micros(offset: number): string {
+  const at = new Date(MIDNIGHT + Math.floor(offset / 1000)).toISOString();
+  return `${at.slice(0, 19)}.${String(offset % 1_000_000).padStart(6, "0")}Z`;
+}
+
+async function createTimes(engine: Engine): Promise<void> {
+  const fine = engine.descriptor.fineInstant;
+  for (const keyed of [true, false]) {
+    const rows: SqlParam[][] = [];
+    for (let i = 0; i < AT_ROWS; i++) {
+      const row: SqlParam[] = [
+        // A microsecond apart: a thousand rows to each millisecond shown.
+        isLacking(fine)
+          ? new Date(MIDNIGHT + Math.floor(i / 1000)).toISOString()
+          : fine.value(micros(i)),
+        // Days, each the midnight of one of five.
+        new Date(MIDNIGHT + (i % 5) * 86_400_000).toISOString(),
+        // Missing a quarter of the time; otherwise one of seven seconds.
+        i % 4 === 0 ? null : new Date(MIDNIGHT + (i % 7) * 1000).toISOString(),
+        (i * 7919) % AT_ROWS,
+      ];
+      rows.push(keyed ? [i + 1, ...row] : row);
+    }
+    const relation = times(engine, keyed);
+    await engine.create(
+      relation.name,
+      relation.columns.map((column) => [column.name, column.databaseType ?? ""]),
+      rows,
+    );
+  }
+}
+
+/** Every row of a reading at once, as the database orders them. */
+const all = async (subject: Reading): Promise<Value[][]> =>
+  (await read(subject, null, 0, AT_ROWS * 2)).rows;
+
+forEachEngine(
+  ({ engines, it: test }) => {
+    beforeAll(async () => {
+      for (const engine of engines) await createTimes(engine);
+    });
+
+    const VIEWS = ["fine", "day", "gap"].flatMap((column) =>
+      (["asc", "desc"] as const).map(
+        (direction): TableView => ({
+          version: TABLE_VIEW_VERSION,
+          sort: [{ column, direction }],
+        }),
+      ),
+    );
+
+    for (const keyed of [true, false]) {
+      test(`read a table ${keyed ? "with" : "without"} a key sorted by times many rows share, every row once`, async () => {
+        for (const engine of engines) {
+          const question = structured(questionOf(engine, times(engine, keyed)));
+          const exactly = engine.dialect.time.exactTime !== null;
+          for (const view of VIEWS) {
+            const subject = reading(engine, question, view);
+            expect(subject.order.unique).toBe(keyed);
+            const every = await all(subject);
+            expect(every).toHaveLength(AT_ROWS);
+            for (const size of [13, 250]) {
+              const label = { view: view.sort[0], size };
+              const rows: Value[][] = [];
+              let place: Place | null = null;
+              let since = 0;
+              for (let round = 0; round < AT_ROWS; round++) {
+                const window = await read(subject, place, since, size);
+                rows.push(...window.rows);
+                // Exactly: a window skips no more than the row its place is at.
+                if (exactly && place !== null)
+                  expect({ label, offset: window.built.offset }).toEqual({ label, offset: 1 });
+                if (!window.more) break;
+                if (window.next !== null) {
+                  place = window.next;
+                  since = 0;
+                } else since += window.rows.length;
+              }
+              expect({ label, rows }).toEqual({ label, rows: every });
+            }
+          }
+        }
+      }, 600_000);
+    }
+  },
+  { of: DESCRIPTORS.filter((descriptor) => descriptor !== INFLUXDB) },
+);
+
+/** A million rows at one instant, read on by it. */
+const ONE_INSTANT = "one_instant";
+const ONE_INSTANT_ALIKE = "one_instant_alike";
+const MILLION = 1_000_000;
+
+/**
+ * The table of a million rows at one instant: in SQLite, a whole number of
+ * milliseconds, which it compares as stored, rather than text it reads
+ * through a function of Novi's for each row.
+ */
+function oneInstant(engine: Engine, keyed: boolean): RelationInfo {
+  const types = engine.descriptor.types;
+  const sqlite = engine.descriptor === SQLITE;
+  const at = info("at", "datetime", sqlite ? types.integer : types.instant);
+  if (sqlite) at.temporalStorage = "epoch-ms";
+  return {
+    schema: schemaOf(engine.id),
+    name: keyed ? ONE_INSTANT : ONE_INSTANT_ALIKE,
+    displayName: keyed ? ONE_INSTANT : ONE_INSTANT_ALIKE,
+    columns: [
+      ...(keyed ? [info("id", "integer", types.integer, true)] : []),
+      at,
+      info("v", "integer", types.integer),
+    ],
+  };
+}
+
+forEachEngine(
+  ({ engines, it: test }) => {
+    beforeAll(async () => {
+      for (const engine of engines) {
+        const instant =
+          engine.descriptor === SQLITE
+            ? String(MIDNIGHT)
+            : engine.descriptor.times.instant(String(MIDNIGHT / 1000));
+        for (const keyed of [true, false]) {
+          const relation = oneInstant(engine, keyed);
+          await engine.create(
+            relation.name,
+            relation.columns.map((column) => [column.name, column.databaseType ?? ""]),
+            [],
+          );
+          await insertNumbers(
+            engine,
+            relation.name,
+            { from: 1, to: MILLION },
+            (n) => (keyed ? [n, instant, `${n} * 7`] : [instant, `${n} * 7`]),
+            () => [],
+          );
+        }
+      }
+    }, 600_000);
+
+    for (const keyed of [true, false]) {
+      test(`read a million rows at one instant ${keyed ? "with" : "without"} a key, every row once, each window from the place before`, async () => {
+        for (const engine of engines) {
+          const question = structured(questionOf(engine, oneInstant(engine, keyed)));
+          const passes: [TableView["sort"][number]["direction"], number][] = keyed
+            ? [
+                ["asc", 10_000],
+                ["desc", 7_777],
+              ]
+            : [["asc", 9_999]];
+          for (const [direction, size] of passes) {
+            const subject = reading(engine, question, {
+              version: TABLE_VIEW_VERSION,
+              sort: [{ column: "at", direction }],
+            });
+            const costs: number[] = [];
+            let count = 0;
+            let expected = 7;
+            let place: Place | null = null;
+            for (let round = 0; round <= MILLION / size + 1; round++) {
+              const started = performance.now();
+              const window = await read(subject, place, 0, size);
+              costs.push(performance.now() - started);
+              if (place !== null) expect(window.built.offset).toBe(1);
+              const vAt = keyed ? 2 : 1;
+              for (const row of window.rows) {
+                // In the database's order: by the instant, all one, then the key or `v`, both rising.
+                if (row[vAt] !== expected)
+                  expect({ count, v: row[vAt] }).toEqual({ count, v: expected });
+                expected += 7;
+                count++;
+              }
+              if (!window.more) break;
+              expect(window.next).not.toBeNull();
+              place = window.next;
+            }
+            expect(count).toBe(MILLION);
+            const sorted = [...costs].sort((a, b) => a - b);
+            const ms = (value: number | undefined) => Math.round(value ?? 0);
+            console.log(
+              `${engine.name}, ${keyed ? "key" : "no key"}, ${direction}, windows of ${size}: ${costs.length} windows, first ${ms(costs[0])} ms, median ${ms(sorted[Math.floor(sorted.length / 2)])} ms, last ${ms(costs.at(-1))} ms, slowest ${ms(sorted.at(-1))} ms, all ${ms(costs.reduce((total, each) => total + each, 0))} ms`,
+            );
+          }
+        }
+      }, 1_800_000);
+    }
+  },
+  { of: [POSTGRES, CLICKHOUSE, DUCKDB, SQLITE] },
+);
+
 forEachDialect(({ dialect }) => {
   it("skips a window's rows after its limit, after its order", () => {
     const relation: RelationInfo = {
@@ -748,6 +1004,7 @@ forEachDialect(({ dialect }) => {
       order,
       window: { part: "rows", parent: [], after: null, skip: 3, limit: 50 },
       place: { values: [1.5, 7], types: ["float", "integer"], equal: 1 },
+      exactTimes: false,
     });
     if (built === null) throw new Error("No window.");
     expect(built.offset).toBe(4);

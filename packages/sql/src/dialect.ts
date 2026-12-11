@@ -342,6 +342,12 @@ export interface ReadContext {
  * is its first occurrence, and one it skips is read with the offset before
  * the change (02:30 on a night clocks go from 02:00 to 03:00 is 03:30).
  */
+/** A dialect's exact text of a time and its reading back (`TimeDialect.exactTime`). */
+export interface ExactTime {
+  write(value: Compiled): Sql;
+  read(text: string, value: Compiled): Sql;
+}
+
 export interface TimeDialect {
   /**
    * A column as it is stored, as a time value. `iso-text` is read value by
@@ -393,6 +399,18 @@ export interface TimeDialect {
   storedInstant:
     | ((at: number, databaseType: string | undefined) => Sql | "before" | "after")
     | null;
+  /**
+   * A time as the engine holds it, written as text that reads back as the
+   * same time, so a place in a table's reading stands exactly at a time the
+   * engine may hold finer than the millisecond it is shown to (`Place` of
+   * `@novi/query`). `write` gives `value` as text; `read` gives text
+   * `write` gave as a value of `value`'s own kind, which `value` compares
+   * with as with itself. `value` is a time as an order sorts it
+   * (`TimeOps.sortable`): its `databaseType` is set only where it is the
+   * column itself. Null where the engine cannot give a time back exactly:
+   * a place then stops at a time and counts the rows that share it.
+   */
+  exactTime: ExactTime | null;
   /**
    * Where a conversion with a zone other than UTC holds only a range of
    * instants (MySQL's and MariaDB's `CONVERT_TZ`, InfluxDB's zone data),

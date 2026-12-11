@@ -961,6 +961,98 @@ describe("what one window may cost", () => {
     }
   });
 
+  /** A table composed in the editor, read in windows of `limit` as a person scrolls. */
+  const composed = (query: StructuredQuery): Target => ({
+    whole: (client) => runEvents(client, runRoutes.adHoc, { body: { query } }),
+    window: (client, view, window, reading) =>
+      runEvents(client, runRoutes.queryWindow, { body: { query, view, window, reading } }),
+  });
+
+  it("reads on past a time more rows share than a window may skip, every row once", async () => {
+    const limits = world.server.services.pipeline.limits;
+    const before = limits.maxSkipRows;
+    limits.maxSkipRows = 20;
+    try {
+      // About seventy orders to a month: a place at a month goes on to the key after it.
+      const table = composed({
+        ...world.table("orders"),
+        stages: [
+          {
+            custom: [
+              {
+                name: "month",
+                expr: call("time-bucket", [col("created_at")], { unit: "month" }),
+              },
+            ],
+            fields: [col("id"), { type: "custom", name: "month" }],
+            filters: [call("<=", [col("customer_id"), lit(CUSTOMERS)])],
+          },
+        ],
+      });
+      const view: TableView = { version: 1, sort: [{ column: "month", direction: "desc" }] };
+      const read = await readAll(table, world.clients.admin, view, 7);
+      if ("error" in read) throw new Error(JSON.stringify(read.error));
+      expect(read.columns).toEqual(["id", "month"]);
+      expect(read.answers.every((answer) => answer.end.stop === undefined)).toBe(true);
+      expect(read.rows.map((row) => row.id)).toEqual(
+        sample(
+          "SELECT id FROM orders WHERE customer_id <= ? ORDER BY strftime('%Y-%m', created_at) DESC, id",
+          CUSTOMERS,
+        ).map((row) => row.id),
+      );
+    } finally {
+      limits.maxSkipRows = before;
+    }
+  });
+
+  it("stops in words of its own where more rows than it may skip are alike in every column", async () => {
+    const limits = world.server.services.pipeline.limits;
+    const before = limits.maxSkipRows;
+    limits.maxSkipRows = 20;
+    try {
+      // Statuses alone: hundreds of rows alike in the one column, and no key to tell them apart.
+      const table = composed({
+        ...world.table("orders"),
+        stages: [
+          {
+            fields: [col("status")],
+            filters: [call("<=", [col("customer_id"), lit(CUSTOMERS)])],
+          },
+        ],
+      });
+      const view: TableView = { version: 1, sort: [{ column: "status", direction: "asc" }] };
+      let reading: string | null = null;
+      let after: string | null = null;
+      const rows: Row[] = [];
+      let last: Answer | undefined;
+      for (let round = 0; round < 20; round++) {
+        last = answerOf(
+          await table.window(world.clients.admin, view, rowsAfter(after, 7), reading),
+        );
+        rows.push(...resultRows(last.result));
+        if (last.end.next === null) break;
+        reading = last.end.reading.token;
+        after = last.end.next;
+      }
+      expect(last?.end).toMatchObject({
+        more: true,
+        next: null,
+        stop: "This table cannot read on past these rows: the rows after them are alike in everything it is sorted by, so nothing tells them apart. Add a column that tells them apart, or summarize the table.",
+      });
+      // Read as far as the bound allows, each row the one the database lists there.
+      expect(rows).toEqual(
+        sample(
+          "SELECT status FROM orders WHERE customer_id <= ? ORDER BY status LIMIT ?",
+          CUSTOMERS,
+          rows.length,
+        ),
+      );
+      expect(rows.length).toBeGreaterThan(20);
+    } finally {
+      limits.maxSkipRows = before;
+    }
+  });
+
   it("holds at most the server's rows and bytes, and says more follow", async () => {
     const limits = world.server.services.pipeline.limits;
     const before = { maxRows: limits.maxRows, maxResultBytes: limits.maxResultBytes };
