@@ -114,6 +114,14 @@ describe("the cap on the values a question's inputs hand over", () => {
     // Each input's record says how it ended.
     const records = await db.select().from(queryExecutionInputs);
     expect(records.some((record) => record.errorCode === "query-too-large")).toBe(true);
+    // Nothing of the refused run stays held: no place to combine, and the input's result
+    // memory once its statement, stopped at the cap, has ended (soon after the refusal).
+    const { memory, combining } = world.server.services.pipeline;
+    expect(combining.taken).toBe(0);
+    for (let round = 0; round < 500 && memory.held > 0; round++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(memory.held).toBe(0);
   });
 
   it("runs a question whose inputs are within it", async () => {
