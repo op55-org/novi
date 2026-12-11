@@ -17,4 +17,5 @@ export * from "./sqlite-functions.ts";
 export * from "./statements.ts";
 export * from "./time.ts";
 export * from "./types.ts";
+export * from "./view.ts";
 export * from "./zone-clock.ts";
