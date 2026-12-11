@@ -78,6 +78,11 @@
   expect-none=css=.viz-reading [aria-busy="true"]
   wait=600
   shot=07-totals
+  # Beside the settings the table scrolls across in its own box, each total under its column.
+  eval=(async () => { const box = document.querySelector(".viz-reading"); const scroller = box.querySelector(".hg-scroller"); if (scroller.scrollWidth <= scroller.clientWidth) throw new Error("The table fits beside the settings: nothing to scroll across."); scroller.scrollLeft = scroller.scrollWidth; await new Promise((done) => setTimeout(done, 300)); const heads = [...box.querySelectorAll("[role=columnheader][aria-colindex]")]; const totals = [...box.querySelectorAll(".hg-totals [aria-colindex]")]; let checked = 0; for (const total of totals) { const head = heads.find((each) => each.getAttribute("aria-colindex") === total.getAttribute("aria-colindex")); if (head === undefined) continue; const above = head.getBoundingClientRect(); const below = total.getBoundingClientRect(); if (Math.max(Math.abs(above.left - below.left), Math.abs(above.width - below.width)) > 1) throw new Error("Column " + total.getAttribute("aria-colindex") + "'s total is not under its header."); checked++; } if (checked < 2) throw new Error("Only " + checked + " totals were under headers in view."); })()
+  wait=300
+  shot=07b-totals-across
+  eval=(() => { document.querySelector(".viz-reading .hg-scroller").scrollLeft = 0; })()
   # Grouped by region in the database: each group says its value, its rows, and its totals.
   click=role=button[name="Columns"]
   click=role=combobox[name=/^Add a column to Group rows by/]
@@ -87,6 +92,8 @@
   expect-none=css=.viz-reading [aria-busy="true"]
   wait=600
   shot=08-grouped
+  # A group's row has no checkbox: in a table, selecting rows only copies them.
+  expect-none=css=.viz-reading .hg-check:visible
   click=role=button[name="Close Settings"]
   # A group opens, and its rows read on as the table does.
   click=css=.viz-reading [role=row][aria-expanded="false"] .hg-toggle >> nth=0
@@ -165,5 +172,17 @@
   expect=css=.viz-grid [role=row][aria-expanded="false"]
   click=css=.viz-grid [role=row][aria-expanded="false"] .hg-toggle >> nth=1
   expect=css=.viz-grid [role=row][aria-expanded="true"]
+  expect-none=css=.viz-grid .hg-check:visible
   wait=600
   shot=16-groups-here
+  # A click on a group's row selects its rows, it shows so, and the keyboard's copy writes them.
+  eval=(() => { window.noviCopied = null; window.addEventListener("copy", (event) => { window.noviCopied = event.clipboardData.getData("text/plain"); }); })()
+  click=css=.viz-grid [role=row][aria-expanded="true"] [role=gridcell] >> nth=-1
+  expect=css=.viz-grid [role=row][aria-expanded="true"][data-selection="all"]
+  # The cell takes clicks too: its menu opens, and Escape gives the focus back to the table.
+  expect=role=menu[name="Explore this value"]
+  press=Escape
+  expect-none=role=menu[name="Explore this value"]
+  expect-focus=css=.viz-grid .hg-scroller [role=gridcell]
+  press=ControlOrMeta+c
+  eval=(() => { const text = String(window.noviCopied); if (text.split("\n").length < 3) throw new Error("The copy wrote " + JSON.stringify(text) + "."); })()

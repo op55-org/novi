@@ -131,12 +131,18 @@
 }
 
 /*
- * A pivot's rows are groups, and Herceg gives every group a checkbox to
- * select its rows, with no option to leave it out. Novi does not select
- * rows in a pivot (a click reports the cell), so the checkbox would be a
- * control that does nothing a reader can use.
+ * Herceg gives every group's row a checkbox to select its rows, with no
+ * option to leave it out. In Novi's tables selecting rows only copies them
+ * (Ctrl+C), and in a pivot it does nothing (a click reports the cell), so
+ * the row stays quiet: the checkbox is left out of sight and of the
+ * accessibility tree alike. A group is still selected by a click on its
+ * row, Space, or Ctrl+A; the grid announces how many rows are selected, and
+ * a group whose rows are all selected shows the selected look. Herceg says
+ * a group's own state (all, some, none) only through this checkbox, so its
+ * row carries none for a screen reader. A table where selecting rows does
+ * more than copy shows the checkbox again.
  */
-.viz-grid[data-kind="pivot"] .hg-check {
+.viz-grid .hg-check {
   display: none;
 }
 
