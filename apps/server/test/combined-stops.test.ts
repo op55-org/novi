@@ -1,6 +1,7 @@
 import { call, col, type StructuredQuery } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildCombinedWorld, type CombinedWorld } from "./support/combined-world.ts";
+import { inRounds, NOTHING, nothingHeld } from "./support/held.ts";
 import { createHolds, type HoldPoint, type Holds } from "./support/holds.ts";
 import { ORIGIN } from "./support/server.ts";
 
@@ -82,28 +83,23 @@ async function waitFor(check: () => boolean, what: string): Promise<void> {
   throw new Error(`Timed out waiting for ${what}.`);
 }
 
-/** Everything a run holds on this server, once its teardown has ended. */
+/**
+ * Everything a run holds on this server and its combining databases open,
+ * once its teardown has ended: waited for in rounds, failing if it never
+ * comes.
+ */
 async function held() {
-  const { executions, combining, memory, gate, turns } = world.server.services.pipeline;
   const builder = (await world.clients.builder.me()).user.id;
-  await waitFor(
-    () =>
-      executions.size === 0 &&
-      memory.held === 0 &&
-      holds.seen.closed === holds.seen.opened &&
-      gate.running(`user:${builder}`) === 0,
-    "the run's holds to be given back",
-  );
   return {
-    executions: executions.size,
-    combining: combining.taken + combining.waiting,
-    memory: memory.held,
-    places: gate.running(`user:${builder}`) + gate.waiting(`user:${builder}`),
-    turns: turns.holding(builder) + turns.waiting(builder),
-    databases: holds.seen.opened - holds.seen.closed,
+    ...(await nothingHeld(world.server, [builder])),
+    databases: await inRounds(
+      () => holds.seen.opened - holds.seen.closed,
+      (open) => open === 0,
+      "A combining database is still open after its run ended",
+    ),
   };
 }
-const NOTHING = { executions: 0, combining: 0, memory: 0, places: 0, turns: 0, databases: 0 };
+const NOTHING_HERE = { ...NOTHING, databases: 0 };
 
 /** Each point a run works at, what holds it there, and how many statements are running there. */
 const POINTS: [string, HoldPoint[], number][] = [
@@ -129,7 +125,7 @@ describe("a question over several data sources stopped", () => {
     await Promise.all(at.map((each) => each.reached));
     leaving.abort();
     expect(await run).toBe("left");
-    expect(await held()).toEqual(NOTHING);
+    expect(await held()).toEqual(NOTHING_HERE);
     // Each statement running there is seen stopped; a load held there is stopped too.
     const loads = points.some((point) => point.at === "load") ? 1 : 0;
     expect(holds.seen.stopped - before.stopped).toBe(running + loads);
@@ -152,7 +148,7 @@ describe("a question over several data sources stopped", () => {
     expect(await run).toBe("left");
     await waitFor(() => combining.waiting === 0, "the run to leave the line");
     for (const giveBack of taken) giveBack();
-    expect(await held()).toEqual(NOTHING);
+    expect(await held()).toEqual(NOTHING_HERE);
     expect(holds.seen.opened).toBe(before.opened);
   });
 });
@@ -168,7 +164,7 @@ describe("a question over several data sources out of time", () => {
     try {
       for (const each of at) each.release();
       expect(await run).toEqual({ error: "query-timeout" });
-      expect(await held()).toEqual(NOTHING);
+      expect(await held()).toEqual(NOTHING_HERE);
     } finally {
       vi.useRealTimers();
     }
@@ -189,6 +185,6 @@ describe("a question over several data sources out of time", () => {
     } finally {
       for (const giveBack of taken) giveBack();
     }
-    expect(await held()).toEqual(NOTHING);
+    expect(await held()).toEqual(NOTHING_HERE);
   });
 });

@@ -1,6 +1,7 @@
 import { call, col, type StructuredQuery } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildCombinedWorld, type CombinedWorld } from "./support/combined-world.ts";
+import { NOTHING, nothingHeld } from "./support/held.ts";
 import { createHolds, type Holds } from "./support/holds.ts";
 import { ORIGIN, type TestClient } from "./support/server.ts";
 
@@ -102,30 +103,14 @@ async function waitFor(check: () => boolean, what: string): Promise<void> {
   throw new Error(`Timed out waiting for ${what}.`);
 }
 
-/** Everything a run holds on this server, which must all be given back. */
+/**
+ * Everything a run holds on this server, which must all be given back:
+ * waited for in rounds, failing if it never comes.
+ */
 async function held() {
-  const { executions, combining, memory, gate, turns } = world.server.services.pipeline;
   const ids = [(await world.clients.builder.me()).user.id, (await other.me()).user.id];
-  for (let round = 0; round < 500 && memory.held > 0; round++) {
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  return {
-    executions: executions.size,
-    waiters: executions.waiters,
-    combining: combining.taken + combining.waiting,
-    memory: memory.held,
-    places: ids.map((id) => gate.running(`user:${id}`) + gate.waiting(`user:${id}`)),
-    turns: ids.map((id) => turns.holding(id) + turns.waiting(id)),
-  };
+  return nothingHeld(world.server, ids);
 }
-const NOTHING = {
-  executions: 0,
-  waiters: 0,
-  combining: 0,
-  memory: 0,
-  places: [0, 0],
-  turns: [0, 0],
-};
 
 describe("the run an execution runs as leaving", () => {
   it("leaves a question of one data source to the others while it waits for its place", async () => {

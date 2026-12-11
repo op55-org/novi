@@ -21,6 +21,7 @@ import {
   rowsOf,
   type SourceName,
 } from "./support/combined-world.ts";
+import { NOTHING, nothingHeld } from "./support/held.ts";
 import { rawRequest, runError, runResult } from "./support/sample-world.ts";
 
 /**
@@ -129,12 +130,8 @@ describe("the cap on the values a question's inputs hand over", () => {
     expect(records.some((record) => record.errorCode === "query-too-large")).toBe(true);
     // Nothing of the refused run stays held: no place to combine, and the input's result
     // memory once its statement, stopped at the cap, has ended (soon after the refusal).
-    const { memory, combining } = world.server.services.pipeline;
-    expect(combining.taken).toBe(0);
-    for (let round = 0; round < 500 && memory.held > 0; round++) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    expect(memory.held).toBe(0);
+    expect(world.server.services.pipeline.combining.taken).toBe(0);
+    expect(await nothingHeld(world.server, [])).toEqual(NOTHING);
   });
 
   it("runs a question whose inputs are within it", async () => {
@@ -224,12 +221,8 @@ describe("the cap on the values a question's inputs hand over", () => {
     });
     expect(beside).toMatchObject({ someFailed: true });
     expect(beside.values.map((value) => value.value)).toEqual(["open", "paid", "void"]);
-    const { memory, combining } = world.server.services.pipeline;
-    expect(combining.taken).toBe(0);
-    for (let round = 0; round < 500 && memory.held > 0; round++) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    expect(memory.held).toBe(0);
+    expect(world.server.services.pipeline.combining.taken).toBe(0);
+    expect(await nothingHeld(world.server, [])).toEqual(NOTHING);
   });
 });
 
@@ -246,19 +239,10 @@ describe("a person's limit and turns", () => {
     await four?.stop();
   });
 
-  /** Nothing of the person's is held or waited for. */
+  /** Nothing of the person's, or of anyone's runs, is held or waited for. */
   async function settled(world: CombinedWorld) {
-    const id = (await world.clients.builder.me()).user.id;
-    const { turns, gate, combining } = world.server.services.pipeline;
-    return {
-      turnsHeld: turns.holding(id),
-      turnsWaited: turns.waiting(id),
-      placesHeld: gate.running(`user:${id}`),
-      placesWaited: gate.waiting(`user:${id}`),
-      combining: combining.taken,
-    };
+    return nothingHeld(world.server, [(await world.clients.builder.me()).user.id]);
   }
-  const nothing = { turnsHeld: 0, turnsWaited: 0, placesHeld: 0, placesWaited: 0, combining: 0 };
 
   it("runs a question of three inputs to its end with a limit of one, and two such at once", async () => {
     const three = (above: number): StructuredQuery => ({
@@ -280,7 +264,7 @@ describe("a person's limit and turns", () => {
     ]);
     expect(rowsOf(a)).toEqual(rowsOf(alone));
     expect(rowsOf(b)).toEqual(rowsOf(alone));
-    expect(await settled(one)).toEqual(nothing);
+    expect(await settled(one)).toEqual(NOTHING);
   });
 
   it("runs a question of five inputs to its end with a limit of four, and two such at once", async () => {
@@ -299,7 +283,7 @@ describe("a person's limit and turns", () => {
       .from(queryExecutionInputs)
       .where(eq(queryExecutionInputs.executionId, alone.runId));
     expect(inputs).toHaveLength(5);
-    expect(await settled(four)).toEqual(nothing);
+    expect(await settled(four)).toEqual(NOTHING);
   });
 });
 
@@ -543,14 +527,11 @@ describe("a combined download", () => {
       expect(lines).toHaveLength(5_001);
       expect(lines[1]).toBe(`1,${"1".padStart(80, "0")},Bo`);
     }
-    for (let round = 0; round < 500 && memory.held > 0; round++) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    expect(memory.held).toBe(0);
+    expect(await nothingHeld(world.server, [])).toEqual(NOTHING);
   });
 
   it("is refused when its answer is larger than one result may hold, and says what to do", async () => {
-    const { combining, memory } = world.server.services.pipeline;
+    const { combining } = world.server.services.pipeline;
     const response = await rawRequest(
       world.server,
       world.clients.builder,
@@ -567,10 +548,7 @@ describe("a combined download", () => {
         "This combined question's answer is larger than Novi holds of one answer to download it. Filter or summarize the question, or download each data source's part as a question of its own.",
     });
     expect(combining.taken).toBe(0);
-    for (let round = 0; round < 500 && memory.held > 0; round++) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    expect(memory.held).toBe(0);
+    expect(await nothingHeld(world.server, [])).toEqual(NOTHING);
   });
 });
 
@@ -591,15 +569,6 @@ describe("the memory one combining step may use", () => {
 
   const OUT_OF_MEMORY =
     "Combining these data sources needs more memory than Novi gives one question. Filter or summarize the largest of them in a question of its own first, then combine that.";
-
-  /** What is left of a refused run: places to combine, and result memory once its inputs end. */
-  async function left() {
-    const { memory, combining } = world.server.services.pipeline;
-    for (let round = 0; round < 500 && memory.held > 0; round++) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    return { combining: combining.taken + combining.waiting, memory: memory.held };
-  }
 
   it.each([
     [
@@ -641,6 +610,6 @@ describe("the memory one combining step may use", () => {
       message: OUT_OF_MEMORY,
     });
     expect(existsSync(spill)).toBe(before);
-    expect(await left()).toEqual({ combining: 0, memory: 0 });
+    expect(await nothingHeld(world.server, [])).toEqual(NOTHING);
   });
 });

@@ -52,12 +52,29 @@ export function heldNow(server: TestServer, people: readonly string[]): Held {
  * its run ended), and returns what it holds then. Fails if that never
  * comes, with what was still held.
  */
-export async function nothingHeld(server: TestServer, people: readonly string[]): Promise<Held> {
-  let held = heldNow(server, people);
+export function nothingHeld(server: TestServer, people: readonly string[]): Promise<Held> {
+  return inRounds(
+    () => heldNow(server, people),
+    (held) => Object.values(held).every((count) => count === 0),
+    "Something is still held after its runs ended",
+  );
+}
+
+/**
+ * Reads `read` in rounds of 5 ms, up to 3,000 of them, until `settled`
+ * says it has come, and returns it. Fails if it never comes, with `what`
+ * and the value as it was last read.
+ */
+export async function inRounds<T>(
+  read: () => T,
+  settled: (value: T) => boolean,
+  what: string,
+): Promise<T> {
+  let value = read();
   for (let round = 0; round < 3_000; round++) {
-    if (Object.values(held).every((count) => count === 0)) return held;
+    if (settled(value)) return value;
     await new Promise((resolve) => setTimeout(resolve, 5));
-    held = heldNow(server, people);
+    value = read();
   }
-  throw new Error(`Something is still held after its runs ended: ${JSON.stringify(held)}.`);
+  throw new Error(`${what}: ${JSON.stringify(value)}.`);
 }
