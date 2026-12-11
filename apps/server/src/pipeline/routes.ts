@@ -4,7 +4,13 @@ import type { Router } from "../http/router.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
 import { downloadAdHoc, downloadCard, downloadQuestion } from "./download.ts";
-import { runAdHoc, runDashboard, runQuestion, statementOf } from "./operations.ts";
+import {
+  runAdHoc,
+  runDashboard,
+  runDashboardDraft,
+  runQuestion,
+  statementOf,
+} from "./operations.ts";
 import { PASS_BUDGET_MS, PROFILE_JOB, profileDatasource } from "./profile.ts";
 import type { RunEnvironment } from "./run.ts";
 import { scopeFor } from "./scope.ts";
@@ -48,14 +54,24 @@ export function registerPipeline(router: Router, services: Services): void {
   );
   router.streamRoute(runRoutes.dashboard, async ({ subject, params, body, c }) =>
     stream(c.req.raw.signal, (writer, signal) =>
-      runDashboard(
-        environment(subject, signal),
-        writer,
-        params.id,
-        body.cardIds,
-        body.parameters ?? {},
-        { fresh: body.fresh },
-      ),
+      body.draft
+        ? runDashboardDraft(
+            environment(subject, signal),
+            writer,
+            params.id,
+            body.draft,
+            body.cardIds,
+            body.parameters ?? {},
+            { fresh: body.fresh },
+          )
+        : runDashboard(
+            environment(subject, signal),
+            writer,
+            params.id,
+            body.cardIds,
+            body.parameters ?? {},
+            { fresh: body.fresh },
+          ),
     ),
   );
   router.streamRoute(runRoutes.adHoc, async ({ subject, body, c }) =>

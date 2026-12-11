@@ -7,12 +7,16 @@ import {
   type CollectionAudience,
   type Dashboard,
   type DashboardDocument,
+  type DraftRunCard,
   MAX_DASHBOARD_BYTES,
   NoviError,
   nameSortKey,
   newId,
   type OwnedQuestion,
+  type Parameter,
+  type ParameterType,
   type PersonSummary,
+  type Query,
   type QueryColumn,
 } from "@novi/core";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
@@ -633,16 +637,22 @@ function checkDocument(document: DashboardDocument): void {
       );
     }
   }
+  checkFilters(document.parameters);
   const parameterIds = new Set(document.parameters.map((parameter) => parameter.id));
-  if (parameterIds.size !== document.parameters.length)
-    throw invalid("Two filters have the same id.");
-  const slugs = new Set(document.parameters.map((parameter) => parameter.slug));
-  if (slugs.size !== document.parameters.length)
-    throw invalid("Two filters have the same name in the address.");
   checkWires(
     parameterIds,
     document.cards.flatMap((card) => (card.kind === "question" ? [card.wiring ?? []] : [])),
   );
+}
+
+/** Refuses filters that share an id or a name in the address. */
+function checkFilters(parameters: readonly Parameter[]): void {
+  const invalid = (message: string) => new NoviError("invalid-request", message);
+  const ids = new Set(parameters.map((parameter) => parameter.id));
+  if (ids.size !== parameters.length) throw invalid("Two filters have the same id.");
+  const slugs = new Set(parameters.map((parameter) => parameter.slug));
+  if (slugs.size !== parameters.length)
+    throw invalid("Two filters have the same name in the address.");
 }
 
 /** Refuses wiring to a filter the dashboard does not have. */
@@ -672,33 +682,176 @@ async function checkWiring(
   visible: ReadonlyMap<string, { row: QuestionRow }>,
   storedById: ReadonlyMap<string, CardRow>,
 ): Promise<void> {
-  const parameters = new Map(document.parameters.map((parameter) => [parameter.id, parameter]));
-  const storedTypes = new Map(
-    (current?.parameters ?? []).map((parameter) => [parameter.id, parameter.type]),
-  );
+  const filters = wiredFilters(current, document.parameters);
   for (const card of rows) {
     if (card.kind !== "question" || card.questionId === null || card.questionId === undefined)
       continue;
-    const stored = storedById.get(card.id);
-    const sameQuestion = stored?.kind === "question" && stored.questionId === card.questionId;
     // A card the saver may not see keeps its stored wiring, which is not theirs to judge.
     const question = visible.get(card.questionId);
     if (!question) continue;
-    const kept = new Set(
-      sameQuestion
-        ? stored.wiring.map((wire) => JSON.stringify([wire.parameterId, targetKey(wire.target)]))
-        : [],
+    await authorizeCardWires(
+      services,
+      checker,
+      { questionId: card.questionId, query: question.row.query, wiring: card.wiring ?? [] },
+      storedById.get(card.id),
+      filters,
     );
-    for (const wire of card.wiring ?? []) {
-      const parameter = parameters.get(wire.parameterId);
-      if (!parameter) continue;
-      const unchanged =
-        kept.has(JSON.stringify([wire.parameterId, targetKey(wire.target)])) &&
-        storedTypes.get(parameter.id) === parameter.type;
-      if (unchanged) continue;
-      await authorizeWire(services, checker, question.row.query, parameter, wire.target);
-    }
   }
+}
+
+/** A document's filters by id, with the type each had as stored: what decides a wire's being kept. */
+interface WiredFilters {
+  parameters: ReadonlyMap<string, Parameter>;
+  storedTypes: ReadonlyMap<string, ParameterType>;
+}
+
+function wiredFilters(
+  current: DashboardRow | null,
+  parameters: readonly Parameter[],
+): WiredFilters {
+  return {
+    parameters: new Map(parameters.map((parameter) => [parameter.id, parameter])),
+    storedTypes: new Map(
+      (current?.parameters ?? []).map((parameter) => [parameter.id, parameter.type]),
+    ),
+  };
+}
+
+/**
+ * Refuses a question card's wires that are not the stored card's own and
+ * that the subject may not make: the one rule a save holds each card it
+ * saves to, and a run of a draft each card it runs. A wire is the stored
+ * card's own when the card stored under the same id shows the same
+ * question with that wire, and its filter's type is as stored; such a
+ * wire was judged when it was saved. Any other is judged by
+ * `authorizeWire` on the card's question as it is, or as the document
+ * holds it. Each refusal names its filter.
+ */
+async function authorizeCardWires(
+  services: Services,
+  checker: AccessChecker,
+  card: { questionId: string; query: Query; wiring: readonly CardWiring[] },
+  stored: CardRow | undefined,
+  filters: WiredFilters,
+): Promise<void> {
+  const own = storedOwn(card.questionId, stored, filters);
+  for (const wire of card.wiring) {
+    const parameter = filters.parameters.get(wire.parameterId);
+    if (!parameter || own(wire)) continue;
+    await authorizeWire(services, checker, card.query, parameter, wire.target);
+  }
+}
+
+/** Whether a wire of a card showing `questionId` is the stored card's own; see `authorizeCardWires`. */
+function storedOwn(
+  questionId: string,
+  stored: CardRow | undefined,
+  filters: WiredFilters,
+): (wire: CardWiring) => boolean {
+  const sameQuestion = stored?.kind === "question" && stored.questionId === questionId;
+  const kept = new Set(
+    sameQuestion
+      ? stored.wiring.map((wire) => JSON.stringify([wire.parameterId, targetKey(wire.target)]))
+      : [],
+  );
+  return (wire) => {
+    const parameter = filters.parameters.get(wire.parameterId);
+    return (
+      parameter !== undefined &&
+      kept.has(JSON.stringify([wire.parameterId, targetKey(wire.target)])) &&
+      filters.storedTypes.get(parameter.id) === parameter.type
+    );
+  };
+}
+
+/** The wires of a card that are the stored card's own: all a card nobody judged may apply. */
+function ownWires(
+  card: { questionId: string; wiring: readonly CardWiring[] },
+  stored: CardRow | undefined,
+  filters: WiredFilters,
+): CardWiring[] {
+  const own = storedOwn(card.questionId, stored, filters);
+  return card.wiring.filter(own);
+}
+
+/** How a run of a dashboard's draft judges its cards before running them; see `draftRunJudge`. */
+export interface DraftRunJudge {
+  /** Whether the dashboard as stored shows the question on a card: one the person may not see is refused there, not hidden. */
+  shows(questionId: string): boolean;
+  /**
+   * Judges a card of the draft as saving the draft would judge its
+   * wiring, and returns the wires its run may apply. Refuses a wire to a
+   * filter the draft does not have, and one that is not the stored card's
+   * own and that the person may not make, judged by the save's own rule on
+   * the query the card runs (the draft's, or its saved question's as
+   * stored). A card whose saved question the person may not see is not
+   * judged (that would tell of the question): it keeps only the stored
+   * card's own wires, judged when they were saved, and its run refuses it
+   * as the dashboard's run does.
+   */
+  card(card: DraftRunCard): Promise<CardWiring[]>;
+}
+
+/**
+ * Begins a run of a dashboard's draft (`runRoutes.dashboard` with
+ * `draft`): the person must be able to save the dashboard (`edit` on it,
+ * refused as the save refuses), and each card is then judged by the rules
+ * the save holds it to, read against the dashboard as it is stored now.
+ * A dashboard that does not exist, or that the person may not see, is one
+ * that does not exist, as for the save: a draft of a dashboard not saved
+ * yet has none of its own to run against.
+ */
+export async function draftRunJudge(
+  services: Services,
+  checker: AccessChecker,
+  id: string,
+  parameters: readonly Parameter[],
+): Promise<DraftRunJudge> {
+  const current = await loadDashboard(services.db, checker, id);
+  await requireCurrent(checker, current, null, "edit");
+  checkFilters(parameters);
+  const storedCards = await services.db
+    .select()
+    .from(dashboardCards)
+    .where(eq(dashboardCards.dashboardId, id));
+  const storedById = new Map(storedCards.map((card) => [card.id, card]));
+  const shown = new Set(storedCards.flatMap((card) => (card.questionId ? [card.questionId] : [])));
+  const filters = wiredFilters(current, parameters);
+  const parameterIds = new Set(filters.parameters.keys());
+  return {
+    shows: (questionId) => shown.has(questionId),
+    async card(card) {
+      checkWires(parameterIds, [card.wiring]);
+      const stored = storedById.get(card.id);
+      const query = card.query ?? (await seenQuery(services, checker, card.questionId));
+      if (query === undefined) return ownWires(card, stored, filters);
+      await authorizeCardWires(
+        services,
+        checker,
+        { questionId: card.questionId, query, wiring: card.wiring },
+        stored,
+        filters,
+      );
+      return card.wiring;
+    },
+  };
+}
+
+/** A saved question's query, where the subject may see the question; undefined otherwise. */
+async function seenQuery(
+  services: Services,
+  checker: AccessChecker,
+  questionId: string,
+): Promise<Query | undefined> {
+  let row: QuestionRow | undefined;
+  try {
+    [row] = await services.db.select().from(questions).where(eq(questions.id, questionId));
+  } catch (error) {
+    // One this version cannot read is judged by nobody here; its run says why.
+    if (isUnreadableDocument(error)) return undefined;
+    throw error;
+  }
+  return row && (await canSeeQuestion(services, checker, row)) ? row.query : undefined;
 }
 
 /** A card as stored: what text, heading, and link cards show in `content`. */

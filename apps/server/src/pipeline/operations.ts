@@ -1,6 +1,9 @@
 import {
+  type CardWiring,
+  type DashboardDraftRun,
   NoviError,
   newId,
+  type Parameter,
   type ParameterValues,
   type Query,
   type StructuredQuery,
@@ -9,6 +12,7 @@ import type { ParameterWiring } from "@novi/query";
 import type { SqlParam } from "@novi/sql";
 import { and, eq } from "drizzle-orm";
 import { contentAllows, unseen } from "../access/checker.ts";
+import { draftRunJudge } from "../content/dashboards.ts";
 import { inIds } from "../db/arrays.ts";
 import { dashboardCards, dashboards } from "../db/schema.ts";
 import { compileOnly, type RunEnvironment, type RunSpec, runHeld } from "./run.ts";
@@ -22,6 +26,7 @@ import { errorEvent, type RunStream } from "./stream.ts";
  * | --- | --- | --- |
  * | `runQuestion` | A saved question by id, with values for its own tags | saved |
  * | `runDashboard` | Cards' questions with the dashboard's filters through each card's wiring | saved |
+ * | `runDashboardDraft` | The cards of a dashboard's draft with its filters through their wiring | saved, or composed for a query of the draft |
  * | `runAdHoc` | A query the client sent | composed |
  * | `statementOf` | Nothing: the SQL a structured query compiles to | composed, and `native` |
  *
@@ -160,18 +165,10 @@ async function runCards(
     if (env.signal.aborted) return;
     const card = byId.get(cardId);
     if (card?.kind !== "question" || card.questionId === null) {
-      await stream.emit(
-        errorEvent(
-          new NoviError("not-found", "There is no such question card on this dashboard."),
-          cardId,
-        ),
-      );
+      await stream.emit(errorEvent(noSuchCard(), cardId));
       return;
     }
-    const wiring: ParameterWiring[] = card.wiring.flatMap((wire) => {
-      const parameter = parameters.get(wire.parameterId);
-      return parameter ? [{ parameter, target: wire.target }] : [];
-    });
+    const wiring = wiringOf(card.wiring, parameters);
     await runOne(
       env,
       stream,
@@ -190,6 +187,110 @@ async function runCards(
 
   // A dashboard runs no more of its cards at once than its viewer may run
   // queries, so it holds at most that many results that are not yet written.
+  await inTurns(wanted, env.services.pipeline.limits.perUser, runCard);
+}
+
+const noSuchCard = () =>
+  new NoviError("not-found", "There is no such question card on this dashboard.");
+
+/** A card's wires with the filters they carry; a wire to a filter the dashboard does not have carries none. */
+function wiringOf(
+  wires: readonly CardWiring[],
+  parameters: ReadonlyMap<string, Parameter>,
+): ParameterWiring[] {
+  return wires.flatMap((wire) => {
+    const parameter = parameters.get(wire.parameterId);
+    return parameter ? [{ parameter, target: wire.target }] : [];
+  });
+}
+
+/**
+ * Runs the cards of a dashboard's draft (the editor's) in one stream, as
+ * `runDashboard` runs saved cards: each card as the draft holds it, with
+ * the draft's filters through its wiring. The person must be able to save
+ * the dashboard, or the whole run is refused as the save would be. Each
+ * card is judged as what it is: a saved question as a run of it as saved
+ * (refused, not hidden, where the dashboard as stored shows it; as one
+ * that does not exist otherwise), a query of the draft as a query the
+ * person composed. Before it runs, each wire that is not the stored card's
+ * own is judged as the save judges it, by the same function; one that
+ * fails is that card's error, in the save's words, and nothing of the
+ * card runs.
+ */
+export async function runDashboardDraft(
+  env: RunEnvironment,
+  stream: RunStream,
+  dashboardId: string,
+  draft: DashboardDraftRun,
+  cardIds: readonly string[],
+  values: ParameterValues,
+  choices: RunChoices = {},
+): Promise<void> {
+  try {
+    await runDraftCards(env, stream, dashboardId, draft, cardIds, values, choices);
+  } catch (error) {
+    await stream.emit(errorEvent(error));
+  }
+  await stream.emit({ type: "done" });
+}
+
+async function runDraftCards(
+  env: RunEnvironment,
+  stream: RunStream,
+  dashboardId: string,
+  draft: DashboardDraftRun,
+  cardIds: readonly string[],
+  values: ParameterValues,
+  choices: RunChoices,
+): Promise<void> {
+  const judge = await draftRunJudge(env.services, env.scope.checker, dashboardId, draft.parameters);
+  const parameters = new Map(draft.parameters.map((parameter) => [parameter.id, parameter]));
+  const unknown = Object.keys(values).find((id) => !parameters.has(id));
+  if (unknown !== undefined) {
+    throw new NoviError("invalid-request", `This dashboard has no filter "${unknown}".`);
+  }
+  const byId = new Map(draft.cards.map((card) => [card.id, card]));
+  if (byId.size !== draft.cards.length) {
+    throw new NoviError("invalid-request", "Two cards have the same id.");
+  }
+  const wanted = [...new Set(cardIds)];
+
+  const runCard = async (cardId: string) => {
+    if (env.signal.aborted) return;
+    const card = byId.get(cardId);
+    if (!card) {
+      await stream.emit(errorEvent(noSuchCard(), cardId));
+      return;
+    }
+    let wires: CardWiring[];
+    try {
+      wires = await judge.card(card);
+    } catch (error) {
+      await stream.emit(errorEvent(error, cardId));
+      return;
+    }
+    const wiring = wiringOf(wires, parameters);
+    const common = { dashboardId, wiring, values, fresh: choices.fresh };
+    await runOne(
+      env,
+      stream,
+      card.query
+        ? {
+            ...common,
+            kind: "card",
+            origin: "composed",
+            source: { type: "query", query: card.query },
+          }
+        : {
+            ...common,
+            kind: judge.shows(card.questionId) ? "card" : "question",
+            origin: "saved",
+            source: { type: "question", questionId: card.questionId },
+          },
+      cardId,
+    );
+  };
+
   await inTurns(wanted, env.services.pipeline.limits.perUser, runCard);
 }
 
