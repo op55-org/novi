@@ -128,6 +128,7 @@ import {
   readingOf,
   readsOnOf,
   sealReading,
+  severalSources,
   tooFar,
   type WindowRun,
   wholeTableEstimate,
@@ -1047,6 +1048,9 @@ async function prepare(context: RunContext): Promise<void> {
   // A value it needs and lacks: refused once authorized, so the refusal says nothing it should not.
   if (bound.missing) throw bound.missing;
   const zones = need(context.zones, "load");
+  // Nor does a question over several data sources read on (`SEVERAL_SOURCES`): refused once
+  // authorized, before its token is opened or its inputs are planned.
+  if (spec.window !== undefined && graph.combined) throw severalSources();
 
   // A window of a reading goes on from it, opened only once the run is authorized: a person
   // refused is refused as the whole run refuses them, whatever token they send.

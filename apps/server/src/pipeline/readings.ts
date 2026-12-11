@@ -369,6 +369,24 @@ export function readsOnOf(
   return isViewRefusal(order) ? { code: order.code, message: order.message } : true;
 }
 
+/**
+ * Why the table of a question over several data sources does not read on:
+ * its answer is combined in the server's memory under a cap, and each
+ * window would read every input again.
+ */
+export const SEVERAL_SOURCES =
+  "This question combines several data sources, so its table shows its first rows and does not read on past them.";
+
+/** Whether a table of a question over several data sources reads on: it does not (`SEVERAL_SOURCES`). */
+export const SEVERAL_SOURCES_READS_ON = { code: "several-sources", message: SEVERAL_SOURCES };
+
+/** The refusal of a window of a question over several data sources, in the words its result gives. */
+export function severalSources(): NoviError {
+  return new NoviError("unsupported", SEVERAL_SOURCES, {
+    details: { reading: SEVERAL_SOURCES_READS_ON.code },
+  });
+}
+
 /** Why a question written in another language than SQL does not read on. */
 export const NOT_SQL =
   "Only a table of a question written in SQL reads on in the database; this one shows its first rows.";

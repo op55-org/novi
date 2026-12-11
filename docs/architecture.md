@@ -2737,6 +2737,9 @@ query may be joined from a question of another source.
   input, as for a question built on a question today.
 - Inputs appended one under another.
 - Metrics over several sources, which follow with the semantic layer.
+- A table that reads on past the row limit ([Large tables](#large-tables)):
+  the answer is combined in the server's memory, and each window would read
+  every input again. Its table shows what the row limit gives, and says so.
 - Times stored without a zone, from sources whose zones differ, where
   the rest computes with them: refused, naming both sources and saying
   to set both to one zone or use a time with a zone (passed through, they
@@ -2936,8 +2939,9 @@ it ran (`readsOnOf`, from the query library's `readingOrder`).
 | Cut by the row limit, in an order (below) | By the remote grid, reading on. |
 | Cut, in no particular order (`no-order`) | From the answer; the notice of the cut says that sorting a column reads on, and a header's sort does. |
 | Cut, whose rows cannot be put in one order (`unsortable`), of which a limit keeps some (`limited`), or written in a language other than SQL (`language`) | From the answer; the notice of the cut says why it does not read on. |
+| Cut, of a question over several data sources (`several-sources`) | From the answer; the notice of the cut says why. Its answer is combined in the server's memory under a cap, and each window would read every input again, so a window of it is refused in the same words on every window route, once the person is found to be allowed to run it. |
 | A dashboard's card being edited, or out of date with its question | From the answer. |
-| Of a combined question, a public link, or a signed embed, when they are built | From the answer: none has a window route. |
+| Of a public link or a signed embed, when they are built | From the answer: neither has a window route. |
 
 An engine says what it can do in its own files: it writes an offset
 (`Dialect.offset`), it reads a table in its key's order at no cost
