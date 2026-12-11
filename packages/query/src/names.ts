@@ -1,4 +1,4 @@
-import type { Expr, Join, Source, Stage } from "@novi/core";
+import type { Expr, Join, JoinSource, Stage } from "@novi/core";
 
 /**
  * Names Novi assigns: of joins, custom columns, groupings, and aggregations.
@@ -85,7 +85,7 @@ export function customNames(stage: Stage, inputNames: Iterable<string> = []): Se
 }
 
 /** An alias for a new join of `source`, unique in the stage. */
-export function joinAlias(stage: Stage, source: Source, sourceName?: string): string {
+export function joinAlias(stage: Stage, source: JoinSource, sourceName?: string): string {
   const base = slugify(sourceName ?? (source.type === "table" ? source.table : "question"), "join");
   return uniqueName(base, new Set((stage.joins ?? []).map((join: Join) => join.alias)));
 }

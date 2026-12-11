@@ -2365,6 +2365,13 @@ same, in an embedded engine, with every access rule of each source intact.
   `{ "type": "column", "name", "join": alias }`, and foreign keys are
   followed from the first stage's source (`via`), which is of the
   question's data source.
+- The field a column comes from (`FieldOrigin`) names its data source
+  (`datasourceId`) where it is not the question's: a column of another
+  source's table, or of a question of another source, as the question
+  reading it sees it. A key leads within its own data source, so the
+  builder never follows one, or proposes one as a join's condition,
+  from another source's data, though a table of the question's own has
+  its name; and two fields are the same only on the same data source.
 
 **How a question is planned.** `plan(graph)` in `@novi/query` takes the
 question resolved with the saved questions it is built on, and says how it

@@ -69,4 +69,12 @@ group("which columns are the same field", () => {
     expect(sameField(own, { ...own, via: ["ship_to_id"] })).toBe(false);
     expect(sameField(own, undefined)).toBe(false);
   });
+
+  it("tells apart a table of another data source that has the name of one of the question's own", () => {
+    const own = { schema: "public", table: "addresses", column: "country" };
+    const theirs = { ...own, datasourceId: "0193a000-0000-7000-8000-0000000000c1" };
+    expect(sameTableColumn(own, theirs)).toBe(false);
+    expect(sameField(own, theirs)).toBe(false);
+    expect(sameField(theirs, { ...theirs })).toBe(true);
+  });
 });

@@ -1,4 +1,4 @@
-import type { ColumnExpr, Expr, Source, StructuredQuery } from "@novi/core";
+import type { ColumnExpr, Expr, JoinSource, StructuredQuery } from "@novi/core";
 import { addJoin, type EditContext } from "./edits.ts";
 import { resolve } from "./resolve.ts";
 import { type ScopeEntry, type ScopeGroup, scopeOf } from "./scope.ts";
@@ -77,7 +77,7 @@ export interface JoinSides {
 export function joinSides(
   query: StructuredQuery,
   stage: number,
-  join: { source: Source } | { index: number },
+  join: { source: JoinSource } | { index: number },
   context: EditContext,
 ): JoinSides | undefined {
   let at = query;

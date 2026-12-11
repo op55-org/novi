@@ -5,6 +5,7 @@ import type {
   FieldOrigin,
   FieldRef,
   Join,
+  JoinSource,
   MetadataProvider,
   NamedExpr,
   OrderBy,
@@ -397,7 +398,8 @@ export function addCustomColumn(
 
 /** A join to add. Its alias is chosen by `addJoin`, which passes it to `on`. */
 export interface NewJoin {
-  source: Source;
+  /** A table of the query's data source, or of another (`datasourceId`), or a saved question. */
+  source: JoinSource;
   strategy: Join["strategy"];
   /**
    * The condition, given the alias the join gets: joined columns are
@@ -437,9 +439,13 @@ export function addJoin(
   return insert(query, stage, "joins", part, context, alias);
 }
 
-function sourceName(source: Source, metadata: MetadataProvider): string | undefined {
+function sourceName(source: JoinSource, metadata: MetadataProvider): string | undefined {
   if (source.type === "table") {
-    return metadata.table({ schema: source.schema, table: source.table })?.name;
+    const ref = { schema: source.schema, table: source.table };
+    const other = "datasourceId" in source ? source.datasourceId : undefined;
+    return other === undefined
+      ? metadata.table(ref)?.name
+      : metadata.source?.(other)?.table(ref)?.name;
   }
   return metadata.question(source.questionId)?.name;
 }
@@ -450,17 +456,18 @@ function sourceName(source: Source, metadata: MetadataProvider): string | undefi
  * joined table, or a column of the joined table that refers to the input's.
  * Undefined when there is no such key, or more than one, so nothing is
  * guessed. Pass it as `on` to `addJoin`, which calls it with the alias.
+ * A key leads within its own data source, so none links data of two.
  */
 export function joinCondition(
   query: StructuredQuery,
   stage: number,
-  source: Source,
+  source: JoinSource,
   context: EditContext,
 ): ((alias: string) => Expr) | undefined {
   const resolved = resolve(query, context.metadata, context).stages[stage];
   if (!resolved || !stageAt(query, stage)) return undefined;
   const metadata = context.metadata;
-  const joined = joinedColumns(source, metadata);
+  const joined = joinedColumns(source, metadata, query.datasourceId);
   const input = resolved.inputColumns.filter((column) => column.visibility !== "hidden");
   const pairs = new Map<string, { left: Expr; right: string }>();
   const add = (left: ScopeColumn, right: JoinedColumn) =>
@@ -498,7 +505,19 @@ interface JoinedColumn {
   key: FieldRef | undefined;
 }
 
-function joinedColumns(source: Source, metadata: MetadataProvider): JoinedColumn[] {
+function joinedColumns(
+  source: JoinSource,
+  metadata: MetadataProvider,
+  own: string,
+): JoinedColumn[] {
+  // Another data source's data: its keys lead within it, so none links it to this query's.
+  if (source.type === "table" && "datasourceId" in source && source.datasourceId !== undefined) {
+    return [];
+  }
+  if (source.type === "question") {
+    const of = metadata.question(source.questionId)?.datasourceId;
+    if (of !== undefined && of !== own) return [];
+  }
   if (source.type === "table") {
     const relation = metadata.table({ schema: source.schema, table: source.table });
     return (relation?.columns ?? [])
@@ -512,11 +531,12 @@ function joinedColumns(source: Source, metadata: MetadataProvider): JoinedColumn
   const question = metadata.question(source.questionId);
   return (question?.columns ?? []).map((column) => {
     const field = column.field;
-    const info = field
-      ? metadata
-          .table({ schema: field.schema, table: field.table })
-          ?.columns.find((candidate) => candidate.name === field.column)
-      : undefined;
+    const info =
+      field && field.datasourceId === undefined
+        ? metadata
+            .table({ schema: field.schema, table: field.table })
+            ?.columns.find((candidate) => candidate.name === field.column)
+        : undefined;
     return {
       name: column.name,
       field,
@@ -525,11 +545,15 @@ function joinedColumns(source: Source, metadata: MetadataProvider): JoinedColumn
   });
 }
 
-/** Whether a column's field is the one a key refers to (read directly, not through other keys). */
+/**
+ * Whether a column's field is the one a key refers to (read directly, not
+ * through other keys), of the query's own data source as the key is.
+ */
 function sameField(field: FieldOrigin | undefined, key: FieldRef): boolean {
   return (
     field !== undefined &&
     field.via === undefined &&
+    field.datasourceId === undefined &&
     field.schema === key.schema &&
     field.table === key.table &&
     field.column === key.column
@@ -856,11 +880,26 @@ function newlyBlocked(
 ): string | undefined {
   const key = (ref: { schema: string | null; table: string }) =>
     `${ref.schema ?? ""}\u0000${ref.table}`;
-  const read = new Set(requiredMetadata(before, metadata).tables.map(key));
-  for (const ref of requiredMetadata(after, metadata).tables) {
+  const was = requiredMetadata(before, metadata);
+  const now = requiredMetadata(after, metadata);
+  const read = new Set(was.tables.map(key));
+  for (const ref of now.tables) {
     if (read.has(key(ref))) continue;
     const relation = metadata.table(ref);
     if (relation?.buildable === false) return relation.displayName;
+  }
+  // Another data source's tables, each by its data source.
+  const readElsewhere = new Set(
+    was.sources.flatMap(({ datasourceId, tables }) =>
+      tables.map((ref) => `${datasourceId}\u0000${key(ref)}`),
+    ),
+  );
+  for (const { datasourceId, tables } of now.sources) {
+    for (const ref of tables) {
+      if (readElsewhere.has(`${datasourceId}\u0000${key(ref)}`)) continue;
+      const relation = metadata.source?.(datasourceId)?.table(ref);
+      if (relation?.buildable === false) return relation.displayName;
+    }
   }
   return undefined;
 }

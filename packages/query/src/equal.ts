@@ -35,12 +35,14 @@ export function sameField(a: FieldOrigin | undefined, b: FieldOrigin | undefined
  * Whether two columns read the same column of the same table, however it
  * was reached. Between two questions, whose sources differ, this is all
  * that can be compared: a path of keys means something only from its own
- * source.
+ * source. A table of another data source than the query's names it
+ * (`FieldOrigin.datasourceId`), so it is never one of the query's own.
  */
 export function sameTableColumn(a: FieldOrigin | undefined, b: FieldOrigin | undefined): boolean {
   return (
     a !== undefined &&
     b !== undefined &&
+    a.datasourceId === b.datasourceId &&
     a.schema === b.schema &&
     a.table === b.table &&
     a.column === b.column

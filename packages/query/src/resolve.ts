@@ -2,6 +2,7 @@ import type {
   ColumnExpr,
   ColumnInfo,
   Expr,
+  FieldOrigin,
   JoinSource,
   Json,
   MetadataProvider,
@@ -230,6 +231,23 @@ class Resolver {
     return question.combined === true || this.otherSource(question.datasourceId) !== undefined;
   }
 
+  /**
+   * A field a question of `datasourceId` (absent: the query's own) says a
+   * column comes from, as this query reads it: a field of its own data
+   * source names none, and one of any other names its own.
+   */
+  fieldFrom(
+    field: FieldOrigin | undefined,
+    datasourceId: string | undefined,
+  ): FieldOrigin | undefined {
+    if (field === undefined || datasourceId === undefined) return field;
+    const of = this.otherSource(field.datasourceId ?? datasourceId);
+    const rebased: FieldOrigin = { ...field };
+    if (of === undefined) delete rebased.datasourceId;
+    else rebased.datasourceId = of;
+    return rebased;
+  }
+
   /** A data source id when it is not the query's own. */
   otherSource(datasourceId: string | undefined): string | undefined {
     return datasourceId === undefined || datasourceId === this.own ? undefined : datasourceId;
@@ -295,12 +313,28 @@ class Resolver {
       from.kind === "join" ? { type: "column", name, join: from.alias } : { type: "column", name };
     if (relation.type === "table") {
       return relation.relation.columns.map((info) =>
-        tableColumn(info, relation.relation, from, ref(info.name), outputName(info.name), prefix),
+        tableColumn(
+          info,
+          relation.relation,
+          from,
+          ref(info.name),
+          outputName(info.name),
+          prefix,
+          relation.datasource?.id,
+        ),
       );
     }
     if (relation.type === "question") {
       return relation.columns.map((column, index) =>
-        describedColumn(column, index, from, ref(column.name), outputName(column.name), prefix),
+        describedColumn(
+          column,
+          index,
+          from,
+          ref(column.name),
+          outputName(column.name),
+          prefix,
+          this.fieldFrom(column.field, relation.datasource?.id),
+        ),
       );
     }
     return [];
