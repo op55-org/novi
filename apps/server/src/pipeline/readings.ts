@@ -7,6 +7,8 @@ import {
   type ResultSet,
   SQL_LANGUAGE,
   TABLE_VIEW_VERSION,
+  type TableAccess,
+  type TableSource,
   type TableView,
   type ViewReading,
   type ViewWindow,
@@ -25,7 +27,9 @@ import {
   readingOrder,
   type ViewEngine,
   type WindowQuery,
+  wholeTable,
 } from "@novi/query";
+import { seesAllRows } from "../access/checker.ts";
 import type { SecretBox } from "../platform/secret-box.ts";
 
 /**
@@ -392,16 +396,22 @@ export const NOT_SQL =
   "Only a table of a question written in SQL reads on in the database; this one shows its first rows.";
 
 /**
- * The engine's estimate of a question's rows, where it reads one table
- * whole, one step with no filter, join, summary, or limit, and no row
- * policy narrows it; else null.
+ * The engine's estimate of how many rows an answer has, where it may be
+ * told: the answer is one table whole (`wholeTable`: no filter of the
+ * question's, a dashboard's, or a drill's, no join, summary, limit, or later
+ * step), and the person sees every row of that table (`seesAllRows`, which
+ * decides it for metadata too). Null otherwise: an estimate tells a table's
+ * size. `accessOf` gives the person's access to a table of the run's source.
  */
-export function wholeTableEstimate(resolved: ResolvedQuery, unconditioned: boolean): number | null {
-  const stage = resolved.stages[0];
-  if (!unconditioned || resolved.stages.length !== 1 || stage === undefined) return null;
-  if (stage.filters.length > 0 || stage.joins.length > 0 || stage.grouped) return null;
-  if (stage.limit !== undefined || resolved.source.type !== "table") return null;
-  return resolved.source.relation.rowEstimate ?? null;
+export function wholeTableEstimate(
+  resolved: ResolvedQuery,
+  accessOf: (table: TableSource) => TableAccess | undefined,
+): number | null {
+  const whole = wholeTable(resolved);
+  if (whole === undefined) return null;
+  const access = accessOf(whole.table);
+  if (access === undefined || !seesAllRows(access)) return null;
+  return whole.relation.rowEstimate ?? null;
 }
 
 /** What `windowAnswer` needs of a window's run. */

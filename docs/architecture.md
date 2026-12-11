@@ -1492,8 +1492,9 @@ After a source is added, and on a schedule, Novi:
      stopped. A table that fails or runs out of time is skipped.
    - Someone whose rows of a table are limited by a row policy is given
      nothing learnt from all its rows: no row estimate of the table and no
-     profile of its fields (decided where a table's metadata is given out,
-     for the app's routes and the agents' tools alike; automatic bins for
+     profile of its fields (decided by the access module, `seesAllRows`,
+     for a table's metadata, the app's routes and the agents' tools alike,
+     and for an answer that is the table whole; automatic bins for
      them are made without a profile: they give a bin width). A foreign
      key to a table the person may not see is left out, by the metadata
      API and in what the query library resolves their queries against, so
@@ -2785,9 +2786,11 @@ person is.
 
 A result whose rows come in no particular order (a structured question
 whose last stage has no order: [Some rows](#structured-queries)) carries
-`someRows`, with `of`, the table's estimated rows where the question reads
-one table whole (one stage, no filter, join, or grouping) and no row
-policy narrows it, and null otherwise. Where a limit cut it, the answer's
+`someRows`, with `of`, the table's estimated rows where the answer is one
+table whole (`wholeTable`: one stage, no filter of the question's, a
+dashboard's, or a drill's, no join, grouping, or limit) and the person
+sees every row of it (`seesAllRows`), and null otherwise, as a reading's
+estimate ([Large tables](#large-tables)). Where a limit cut it, the answer's
 footer says "2,000 of about 1.2 billion rows, in no particular order"
 where the estimate is more than the rows shown, and "The first 2,000 rows
 the database returned" where none is known; a drawing's notice says the
@@ -3114,9 +3117,22 @@ row is read. That place held 82 values, 1,479 bytes as JSON.
 **Counting**
 
 - No `COUNT(*)` runs unasked. The line's number is the exact number once
-  the last window was read, else the engine's estimate of a table read
-  whole ("About 300 thousand rows", where no row policy narrows it), else
-  none.
+  the last window was read, else the table's stored row estimate, else
+  none. An estimate tells a table's size, so a reading holds one only
+  where its answer is one table whole (`wholeTable` in the query library:
+  no filter of the question's, a dashboard's, or a drill's, no join,
+  summary, limit, or later step) and the person sees every row of that
+  table (`seesAllRows` in the access module, which decides it for the
+  table's metadata too: may see it, and no row policy narrows it). It is
+  taken when the reading begins and sealed in its token. Every other
+  reading has none, and the line says no number until the end is read.
+
+  | Reading | Told an estimate |
+  | --- | --- |
+  | A question, a card, or a composed query that is one table whole, by someone who sees all its rows | Yes |
+  | The same, under a row policy | No |
+  | A filtered question, a card under a dashboard's filter, a drill, a join, a summary, a later step | No |
+  | A question with a limit | No (its table does not read on) |
 - A window reads one row more than it holds, to know whether more follow.
   The last window says its list's length, the only length the remote grid
   is given. A window of groups counts each group's rows and children in

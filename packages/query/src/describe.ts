@@ -39,15 +39,37 @@ export type QueryRows =
 export function rowsOf(resolved: ResolvedQuery): QueryRows {
   const last = resolved.stages.at(-1);
   if (last === undefined || !last.someRows) return { order: "sorted" };
+  const of = tableOf(resolved);
+  return of === undefined ? { order: "none" } : { order: "none", whole: of };
+}
+
+/**
+ * The table every row of a query's answer comes from, where nothing
+ * narrows which: one step over a table, with no filter, join, or summary.
+ * A limit leaves its rows rows of the table, some of them (`rowsOf`).
+ */
+function tableOf(
+  resolved: ResolvedQuery,
+): { table: TableSource; relation: RelationInfo } | undefined {
+  const [only, ...later] = resolved.stages;
   const source = resolved.source;
-  const narrowed =
-    resolved.stages.length !== 1 ||
-    last.filters.length > 0 ||
-    last.joins.length > 0 ||
-    last.grouped;
-  return narrowed || source.type !== "table"
-    ? { order: "none" }
-    : { order: "none", whole: { table: source.table, relation: source.relation } };
+  if (only === undefined || later.length > 0 || source.type !== "table") return undefined;
+  if (only.filters.length > 0 || only.joins.length > 0 || only.grouped) return undefined;
+  return { table: source.table, relation: source.relation };
+}
+
+/**
+ * The table a query's answer is, whole: every row of it once, as a table
+ * that reads on lists it (one step over a table, with no filter, join,
+ * summary, or limit), so the table's row count is the answer's.
+ * Undefined for any other query, filtered by its own step, a dashboard's
+ * filter, or a drill alike, since each is a filter of its step.
+ */
+export function wholeTable(
+  resolved: ResolvedQuery,
+): { table: TableSource; relation: RelationInfo } | undefined {
+  if (resolved.stages[0]?.limit !== undefined) return undefined;
+  return tableOf(resolved);
 }
 
 /** `rowsOf` for a query not yet resolved. */

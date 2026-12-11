@@ -782,6 +782,23 @@ export function contentAllows(have: ContentLevel, need: ContentLevel): boolean {
 export const dataAllows = (have: DataLevel, need: DataLevel): boolean =>
   dataLevels.allows(have, need);
 
+/**
+ * Whether the subject is told what is learnt from all of a table's rows:
+ * how many there are (its row estimate) and each field's profile of values.
+ * Only someone who may see the table and reads all of it, with no row
+ * policy narrowing what they read; anyone else, through a table's metadata,
+ * an agent's tool, or an answer that is the table whole, is told neither.
+ * Decided here alone.
+ *
+ * | Access to the table | Told |
+ * | --- | --- |
+ * | `view` or `query`, every row | yes |
+ * | `view` or `query`, under a row policy | no |
+ * | none | no |
+ */
+export const seesAllRows = (access: TableAccess): boolean =>
+  dataAllows(access.level, "view") && access.rows === "all";
+
 /** The kinds of content a route names by id. */
 export type ContentKind = "collection" | "question" | "dashboard";
 

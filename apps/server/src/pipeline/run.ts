@@ -32,6 +32,8 @@ import {
   type RunState,
   SQL_LANGUAGE,
   type StructuredQuery,
+  type TableAccess,
+  type TableSource,
   type TemplateTag,
   type ViewWindowEnd,
   type WeekStart,
@@ -1223,11 +1225,8 @@ async function compileStatement(context: RunContext): Promise<void> {
   const rows = rowsOf(resolved);
   let someRows: CompiledStatement["someRows"];
   if (rows.order === "none") {
-    const whole = rows.whole;
-    const narrowed =
-      whole === undefined ||
-      prepared.policies.get(readKey({ datasourceId: source.id, ...whole.table })) !== undefined;
-    someRows = { of: narrowed ? null : (whole.relation.rowEstimate ?? null) };
+    // Of how many: told only as a reading's estimate is, where the answer is a table whole.
+    someRows = { of: wholeTableEstimate(resolved, (table) => tableAccessOf(context, table)) };
   }
   context.statement = {
     request: compiled.request,
@@ -1241,6 +1240,14 @@ async function compileStatement(context: RunContext): Promise<void> {
       null,
     ),
   };
+}
+
+/** The person's access to a table of the run's own source, as the run was authorized. */
+function tableAccessOf(context: RunContext, table: TableSource): TableAccess | undefined {
+  const source = need(context.datasource, "load");
+  return need(context.access, "authorize").tables.get(
+    readKey({ datasourceId: source.id, ...table }),
+  )?.access;
 }
 
 /** Whether no row policy conditions what a run reads. */
@@ -1326,7 +1333,9 @@ function compileWindow(
     metadataGeneration: source.metadataGeneration,
     asOf: null,
     estimate:
-      resolvedRoot === null ? null : wholeTableEstimate(resolvedRoot, unconditioned(prepared)),
+      resolvedRoot === null
+        ? null
+        : wholeTableEstimate(resolvedRoot, (table) => tableAccessOf(context, table)),
     columns: resolvedRoot === null ? digestOf(columns) : null,
     policies,
   };
