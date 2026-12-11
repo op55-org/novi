@@ -2516,10 +2516,16 @@ says how.
   Herceg's calendar labels: the first written whole, the others to the
   unit, a boundary as the larger unit ("Feb 2024 · Mar · Apr", "Mar 10,
   2024, 09:00 · 10:00"), and a lone bucket as it reads ("Jan 2026",
-  "2026"), with no tick finer than the unit (`ticks: { finest }`).
-  Quarters ("Q1 2024"), weeks (by their first day, which the data source
-  sets and Herceg's Monday weeks may not match), and a format a person
-  chose are written as the column writes them, whole at each tick.
+  "2026"). Quarters ("Q1 2024"), weeks (by their first day), and a
+  format a person chose are written as the column writes them, whole at
+  each tick. Every tick stands at a bucket's start: a calendar unit's
+  go no finer than the unit (`ticks: { finest }`, a person's format too);
+  weeks, which start on the day the data source sets where Herceg's start
+  on Mondays, and quarters, no unit of Herceg's, take ticks Novi chooses
+  (`bucketTicks`): every few buckets counted from the first the chart
+  draws, as few as fit the count Herceg plans for the axis' length.
+  `test/time-axis.test.ts` holds weeks from three days, at two widths,
+  across a clock change, and quarters.
 - **A value written on a mark reads as its tooltip writes it.** Values
   on bars, lines, areas, stages, and dials are written as their column
   writes them; a stack to 100% writes each bar's share on the bar and in

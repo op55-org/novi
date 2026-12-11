@@ -1,10 +1,12 @@
-import { NoviError } from "@novi/core";
+import { NoviError, shiftBucket, type WeekStart, zonedParts } from "@novi/core";
 import {
   type ChartConfig,
   type ColumnInput,
   encodedCategory,
   estimateText,
   type Format,
+  type TickContext,
+  type TickGenerator,
   table,
   time,
 } from "herceg";
@@ -168,47 +170,108 @@ export const isTimeAxis = (column: VizColumn): boolean => family(column) === "te
 
 /**
  * Units whose buckets Herceg's calendar labels name as their own column
- * does, and whose starts it ticks (`ticks: { finest }`): a tick of each
- * is the start of its bucket, written to the unit. Quarters are no unit of
- * Herceg's, and its weeks start on Mondays where Novi's start on the day
- * the data source sets, so neither is one.
+ * does, and whose starts it ticks (`ticks: { finest }`, and coarser steps
+ * on the same boundaries): a tick of each is the start of a bucket.
+ * Quarters are no unit of Herceg's, and its weeks start on Mondays where
+ * Novi's start on the day the data source sets, so neither is one: their
+ * ticks are chosen here (`bucketTicks`).
  */
 const CALENDAR_UNITS = ["minute", "hour", "day", "month", "year"] as const;
 type CalendarUnit = (typeof CALENDAR_UNITS)[number];
 const isCalendarUnit = (unit: string): unit is CalendarUnit =>
   (CALENDAR_UNITS as readonly string[]).includes(unit);
 
+/** Buckets between ticks of weeks and of quarters, finest first; past the last, its multiples. */
+const BUCKET_STEPS = { week: [1, 2, 4, 13, 26, 52], quarter: [1, 2, 4] } as const;
+
+/** About how long a bucket is, to start counting near a domain's start. */
+const BUCKET_MS = { week: 7 * 86_400_000, quarter: 91 * 86_400_000 } as const;
+
 /**
- * How a time axis writes its ticks. Buckets of a calendar unit (a minute,
- * an hour, a day, a month, a year) and instants of none take Herceg's
- * calendar labels: the first written whole, with its year and a time's
- * day, the others to the unit, a boundary as the larger unit ("Feb 2024 ·
- * Mar · Apr", "Mar 10, 2024, 09:00 · 10:00"), and a lone tick as its
- * bucket reads ("Jan 2026", "2026"). So the year is said once, and again
- * where a year starts, never on every tick. Their ticks go no finer than
- * the unit (`finest`; left to itself Herceg ticks four months by their
- * weeks), and step by larger ones where labels would meet. Quarters and
- * weeks, which no calendar label names ("Q1 2024", a week by its first
- * day), and a format a person chose, are written as the column writes
- * them, whole at each tick, which Herceg thins to fit.
+ * Ticks at bucket starts of a unit Herceg's ticks cannot anchor: weeks
+ * from the day `first` (a bucket start the result holds) falls on, and
+ * quarters. Inside the axis' domain, every `step`-th bucket counted from
+ * `first`, so the ticks stay where they are as the view moves; the step
+ * the finest of the unit's that keeps them within the count Herceg plans
+ * for the axis' length, since Herceg draws chosen ticks as given.
+ */
+export function bucketTicks(
+  first: number,
+  unit: keyof typeof BUCKET_STEPS,
+  timeZone: string,
+): TickGenerator {
+  const weekStart = zonedParts(first, timeZone).weekday as WeekStart;
+  const at = (index: number) => shiftBucket(first, index, unit, timeZone, weekStart);
+  return ({ domain: [from, to], count }: TickContext) => {
+    let index = Math.floor((from - first) / BUCKET_MS[unit]) - 1;
+    while (at(index) < from) index++;
+    while (at(index - 1) >= from) index--;
+    const inside: number[] = [];
+    for (let own = index; at(own) <= to && inside.length < 100_000; own++) inside.push(own);
+    const steps: readonly number[] = BUCKET_STEPS[unit];
+    const largest = steps.at(-1) ?? 1;
+    let step = steps.find((one) => Math.ceil(inside.length / one) <= Math.max(1, count));
+    if (step === undefined) {
+      step = largest * Math.ceil(inside.length / Math.max(1, count) / largest);
+    }
+    const every = step;
+    return inside.filter((own) => ((own % every) + every) % every === 0).map(at);
+  };
+}
+
+/**
+ * How a time axis writes its ticks, and where they stand: at its buckets'
+ * starts, never between (`finest` for a calendar unit, `bucketTicks` for
+ * weeks and quarters, from `first`, the first bucket the chart draws, in
+ * `timeZone`). Buckets of a calendar unit (a minute, an hour, a day, a
+ * month, a year) and instants of none take Herceg's calendar labels: the
+ * first written whole, with its year and a time's day, the others to the
+ * unit, a boundary as the larger unit ("Feb 2024 · Mar · Apr", "Mar 10,
+ * 2024, 09:00 · 10:00"), and a lone tick as its bucket reads ("Jan 2026",
+ * "2026"). So the year is said once, and again where a year starts, never
+ * on every tick. Their ticks step by larger units where labels would
+ * meet. Quarters and weeks, which no calendar label names ("Q1 2024", a
+ * week by its first day), and a format a person chose, are written as the
+ * column writes them, whole at each tick.
  */
 export function timeAxisFormat(
   rules: readonly FieldRule[],
   column: VizColumn,
-): { format?: Format; ticks?: { finest: CalendarUnit } } {
+  first?: number,
+  timeZone?: string,
+): { format?: Format; ticks?: { finest: CalendarUnit } | TickGenerator } {
   if (!isTimeAxis(column)) return {};
   const format = formatOf(rules, column.name);
   if (format === undefined) return {};
   const own = timeFormat(column);
   const unit = column.unit ?? (column.baseType === "date" ? "day" : undefined);
+  const ticks =
+    unit === undefined
+      ? undefined
+      : isCalendarUnit(unit)
+        ? { finest: unit }
+        : (unit === "week" || unit === "quarter") && first !== undefined && timeZone !== undefined
+          ? bucketTicks(first, unit, timeZone)
+          : undefined;
   const byUnit =
     own !== undefined &&
     typeof format === "object" &&
     "time" in format &&
     format.time === own &&
     Object.keys(format).length === 1;
-  if (!byUnit || unit === undefined || !isCalendarUnit(unit)) return { format };
-  return { ticks: { finest: unit } };
+  if (byUnit && unit !== undefined && isCalendarUnit(unit)) return { ticks: { finest: unit } };
+  return { format, ...(ticks !== undefined ? { ticks } : {}) };
+}
+
+/** The first time a table's field holds, where it holds one. */
+export function firstTime(source: HercegTable, field: string): number | undefined {
+  if (source.kind(field) !== "time") return undefined;
+  const values = source.numbers(field);
+  for (let row = 0; row < source.length; row++) {
+    const value = values[row] ?? Number.NaN;
+    if (Number.isFinite(value)) return value;
+  }
+  return undefined;
 }
 
 /**
