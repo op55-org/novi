@@ -2,6 +2,7 @@ import {
   type ClickedValue,
   call,
   col,
+  errorCodeSchema,
   type MetadataProvider,
   metadataFrom,
   NoviError,
@@ -72,7 +73,8 @@ function reader(query: StructuredQuery): WindowReader {
       },
     });
     const error = events.find((event) => event.type === "error");
-    if (error?.type === "error") throw new NoviError(error.error.code, error.error.message);
+    if (error?.type === "error")
+      throw new NoviError(errorCodeSchema.parse(error.error.code), error.error.message);
     const result = events.find((event) => event.type === "result");
     const end = events.find((event) => event.type === "window");
     if (result?.type !== "result" || end?.type !== "window") {
@@ -111,7 +113,7 @@ async function tableOf(
 
 /** Brings row `rowIndex` into view, as the keyboard moving down does, and waits for it to be read. */
 async function reach(model: RemoteGridModel, rowIndex: number): Promise<void> {
-  const column = model.columnList[0]?.id ?? "";
+  const column = model.columnLayout[0]?.id ?? "";
   for (let turn = 0; turn < 100; turn++) {
     const at = Math.min(rowIndex, model.rowCount - 1);
     model.focusCell(at, column);
