@@ -99,11 +99,13 @@ import {
   digestOf,
   expired,
   listOf,
+  NOT_SQL,
   openPlace,
   openReading,
   type Reading,
   readingExpired,
   readingOf,
+  readsOnOf,
   sealReading,
   tooFar,
   type WindowRun,
@@ -252,6 +254,8 @@ export interface CompiledStatement {
   maxRows: number;
   /** For a structured query whose rows come in no particular order: `ResultSet.someRows`. */
   someRows?: { of: number | null } | undefined;
+  /** Whether its answer's table reads on, where a limit cuts it: `ResultSet.readsOn`. */
+  readsOn?: ResultSet["readsOn"];
 }
 
 /** What `prepare` makes: queries ready to compile, and each authorized table's row policy. */
@@ -1074,8 +1078,23 @@ async function compileStatement(context: RunContext): Promise<void> {
     decoding: compiled.decoding,
     maxRows: prepared.maxRows,
     ...(someRows === undefined ? {} : { someRows }),
+    readsOn: readsOnOf(
+      { resolved, columns: outputColumns(resolved), unconditioned: unconditioned(prepared) },
+      viewEngine(dialect),
+      null,
+    ),
   };
 }
+
+/** Whether no row policy conditions what a run reads. */
+const unconditioned = (prepared: PreparedRun): boolean =>
+  [...prepared.policies.values()].every((policy) => policy === undefined);
+
+/** What reading a view of a question needs of its dialect. */
+const viewEngine = (dialect: Dialect) => ({
+  freeOrder: dialect.freeOrder ?? (() => []),
+  textOrderTotal: dialect.textOrderTotal,
+});
 
 /**
  * A question written by hand, as the question a window's view is of: SQL
@@ -1089,11 +1108,7 @@ function nativeOfWindow(
   root: Extract<Query, { type: "native" }>,
 ): Extract<NestedQuestion, { type: "native" }> {
   if (root.language !== SQL_LANGUAGE) {
-    throw new NoviError(
-      "unsupported",
-      "Only a table of a question written in SQL reads on in the database; this one shows its first rows.",
-      { details: { reading: "language" } },
-    );
+    throw new NoviError("unsupported", NOT_SQL, { details: { reading: "language" } });
   }
   return { type: "native", query: root, values: need(context.bound, "load").tagValues };
 }
@@ -1135,14 +1150,10 @@ function compileWindow(
   const columns = resolvedRoot === null ? writtenColumns(context) : outputColumns(resolvedRoot);
   const problem = viewProblem(run.view, columns);
   if (problem !== null) throw new NoviError("invalid-request", problem.message);
-  const unconditioned = [...prepared.policies.values()].every((policy) => policy === undefined);
   const order = windowOrder(
     run,
-    { resolved: resolvedRoot, columns, unconditioned },
-    {
-      freeOrder: dialect.freeOrder ?? (() => []),
-      textOrderTotal: dialect.textOrderTotal,
-    },
+    { resolved: resolvedRoot, columns, unconditioned: unconditioned(prepared) },
+    viewEngine(dialect),
   );
   const policies = digestOf(
     Object.fromEntries([...prepared.policies].map(([key, policy]) => [key, policy ?? null])),
@@ -1157,7 +1168,8 @@ function compileWindow(
     settingsVersion: source.settingsVersion,
     metadataGeneration: source.metadataGeneration,
     asOf: null,
-    estimate: resolvedRoot === null ? null : wholeTableEstimate(resolvedRoot, unconditioned),
+    estimate:
+      resolvedRoot === null ? null : wholeTableEstimate(resolvedRoot, unconditioned(prepared)),
     columns: resolvedRoot === null ? digestOf(columns) : null,
     policies,
   };
@@ -1874,6 +1886,23 @@ async function normalize(context: RunContext): Promise<void> {
     rowCount: collected.rowCount,
     truncated: collected.truncated,
     ...(statement.someRows === undefined ? {} : { someRows: statement.someRows }),
+    // A result the limit cut says whether its table reads on: a question written by hand by its
+    // columns as they came, which only its language and a header's sort decide.
+    ...(collected.truncated && context.window === null
+      ? {
+          readsOn:
+            statement.readsOn ??
+            readsOnOf(
+              {
+                resolved: null,
+                columns,
+                unconditioned: unconditioned(need(context.prepared, "prepare")),
+              },
+              viewEngine(need(context.dialect, "load")),
+              context.language?.id ?? null,
+            ),
+        }
+      : {}),
     durationMs: executed.durationMs,
     computedAt: new Date(executed.computedAt).toISOString(),
     fromCache: context.fromCache,

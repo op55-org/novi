@@ -512,6 +512,51 @@ describe("a table read in windows", () => {
   });
 });
 
+describe("a result the row limit cut", () => {
+  it("says whether its table reads on, in the order its rows came in, or why not", async () => {
+    const plain = await runEvents(world.clients.viewer, runRoutes.question, {
+      params: { id: world.ids.questions.plainOrders },
+      body: {},
+    });
+    const whole = outcome(plain);
+    if (!("result" in whole)) throw new Error(JSON.stringify(whole));
+    // One table read whole, with no condition, on an engine whose key's order costs nothing.
+    expect(whole.result).toMatchObject({ truncated: true, readsOn: true });
+    // Under a row policy, that order is not free: its rows are some rows, until a header sorts them.
+    const limits = world.server.services.pipeline.limits;
+    const rows = limits.defaultRows;
+    limits.defaultRows = 100;
+    try {
+      const regional = outcome(
+        await runEvents(world.clients.regional, runRoutes.question, {
+          params: { id: world.ids.questions.plainOrders },
+          body: {},
+        }),
+      );
+      if (!("result" in regional)) throw new Error(JSON.stringify(regional));
+      expect(regional.result).toMatchObject({
+        truncated: true,
+        someRows: { of: null },
+        readsOn: { code: "no-order" },
+      });
+    } finally {
+      limits.defaultRows = rows;
+    }
+    const sql = outcome(
+      await runEvents(world.clients.analyst, runRoutes.adHoc, {
+        body: { query: world.native("SELECT id, status FROM orders") },
+      }),
+    );
+    if (!("result" in sql)) throw new Error(JSON.stringify(sql));
+    expect(sql.result).toMatchObject({ truncated: true, readsOn: { code: "no-order" } });
+    // An answer that holds every row says nothing of reading on.
+    const table = await target("question");
+    const small = outcome(await table.whole(world.clients.viewer));
+    if (!("result" in small)) throw new Error(JSON.stringify(small));
+    expect(small.result.readsOn).toBeUndefined();
+  });
+});
+
 describe("access, as a table", () => {
   /**
    * Who reads the small question's table on each route: everyone, their own

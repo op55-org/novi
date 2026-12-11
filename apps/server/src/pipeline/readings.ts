@@ -4,6 +4,8 @@ import {
   type BaseType,
   NoviError,
   type QueryColumn,
+  SQL_LANGUAGE,
+  TABLE_VIEW_VERSION,
   type ResultSet,
   type TableView,
   type ViewReading,
@@ -320,6 +322,32 @@ export function windowOrder(
   if (run.window.part !== "rows" && order.code !== "limited") return { keys: [], unique: true };
   throw new NoviError("unsupported", order.message, { details: { reading: order.code } });
 }
+
+/**
+ * Whether the table of a run's answer reads on past the rows it holds, in
+ * the order they came in (`ResultSet.readsOn`): the reading order of the
+ * question with no view of its own, or why there is none. `resolved` is
+ * null for a question written by hand, `language` its language's id.
+ */
+export function readsOnOf(
+  subject: {
+    resolved: ResolvedQuery | null;
+    columns: readonly QueryColumn[];
+    unconditioned: boolean;
+  },
+  engine: ViewEngine,
+  language: string | null,
+): NonNullable<ResultSet["readsOn"]> {
+  if (subject.resolved === null && language !== SQL_LANGUAGE) {
+    return { code: "language", message: NOT_SQL };
+  }
+  const order = readingOrder(subject, { version: TABLE_VIEW_VERSION, sort: [] }, engine);
+  return isViewRefusal(order) ? { code: order.code, message: order.message } : true;
+}
+
+/** Why a question written in another language than SQL does not read on. */
+export const NOT_SQL =
+  "Only a table of a question written in SQL reads on in the database; this one shows its first rows.";
 
 /**
  * The engine's estimate of a question's rows, where it reads one table

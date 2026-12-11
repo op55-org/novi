@@ -132,6 +132,21 @@ export const resultSetSchema = z.object({
    * rows in an order and for a question written in SQL.
    */
   someRows: z.object({ of: z.number().nullable() }).optional(),
+  /**
+   * For a result a limit cut: whether its table reads on past it, a window
+   * at a time, in the order its rows came in ("Large tables" in the
+   * architecture): `true`, or why not, in the code and words a window of
+   * it would be refused with (its rows come in no particular order, which
+   * a header's sort reads on; a limit of its own picks them; a column the
+   * database cannot sort; a language that cannot be read so). Absent where
+   * nothing was cut.
+   */
+  readsOn: z
+    .union([
+      z.literal(true),
+      z.strictObject({ code: z.string().max(64), message: z.string().max(1000) }),
+    ])
+    .optional(),
   /** How long the data source took, in milliseconds. */
   durationMs: z.number().min(0),
   /**
