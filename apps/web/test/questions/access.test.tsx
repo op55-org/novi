@@ -71,7 +71,7 @@ describe("building with less access", () => {
 
     await user.click(await screen.findByRole("button", { name: "Limit the rows" }));
     const limit = await screen.findByRole("dialog", { name: "Row limit" });
-    await user.click(within(limit).getByRole("button", { name: "First 10 rows" }));
+    await user.click(within(limit).getByRole("button", { name: "10 rows" }));
     const answer = screen.getByRole("region", { name: "Answer" });
     expect(
       await within(answer).findByText(

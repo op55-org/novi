@@ -1,5 +1,4 @@
 import type {
-  BaseType,
   ColumnInfo,
   Expr,
   Join,
@@ -21,7 +20,7 @@ import {
   resolveTableExpression,
   type ScopeColumn,
 } from "@novi/query";
-import type { Compiled, Dialect, TimeRep } from "../dialect.ts";
+import type { Compiled, Dialect, StoredRead, TimeRep } from "../dialect.ts";
 import { nativeFragment } from "../native/render.ts";
 import { chunkSize, empty, ident, isEmpty, join, raw, type Sql, sql, word } from "../sql.ts";
 import { bounded, type ColumnReader, ExprCompiler, Statement } from "./expr.ts";
@@ -69,13 +68,6 @@ export interface StatementOptions {
    * native question nested here reads its fields as it does when run alone.
    */
   field?: ((field: NonNullable<TemplateTag["field"]>) => ColumnInfo | undefined) | undefined;
-  /**
-   * Leave the rows that leave the statement in the engine's order: no sort
-   * is written for the last step, its own or a complete order, so a limit
-   * can stop the engine early. For lists of a column's values, sorted
-   * afterwards when complete, where which come first does not matter.
-   */
-  unordered?: boolean | undefined;
 }
 
 /** How many saved question bodies one statement may hold, repeats counted. */
@@ -228,17 +220,36 @@ const fromKey = (column: ScopeColumn): string =>
       ? `join:${column.from.alias}`
       : `via:${column.from.path.join("\u0000")}`;
 
-/** Base types every engine sorts, which a complete order may sort by. */
-const ORDERABLE: ReadonlySet<BaseType> = new Set<BaseType>([
-  "string",
-  "integer",
-  "float",
-  "decimal",
-  "boolean",
-  "date",
-  "datetime",
-  "time",
-]);
+/**
+ * A column of a free order as a sort key: the column as stored, sorted
+ * ascending in the engine's own way (`ASC`, written where the key is), as
+ * its key or index is read. Where its missing values come does not
+ * matter: the order only picks which rows.
+ */
+function freeKey(value: Compiled): Sql {
+  return value.storedText?.column ?? value.storedRead?.column ?? value.stored?.column ?? value.sql;
+}
+
+/**
+ * The columns of a stage's table in the order its engine reads the table in
+ * at no cost (`Dialect.freeOrder`), as the stage reads them; none where the
+ * dialect declares none or the stage cannot read one of them.
+ */
+function freeColumns(stage: ResolvedStage, table: RelationInfo, dialect: Dialect): ScopeColumn[] {
+  const names = dialect.freeOrder?.(table) ?? [];
+  const columns: ScopeColumn[] = [];
+  for (const name of names) {
+    const column = stage.inputColumns.find(
+      (candidate) =>
+        candidate.from.kind === "source" &&
+        candidate.read.type === "table" &&
+        candidate.read.info.name === name,
+    );
+    if (column === undefined) return [];
+    columns.push(column);
+  }
+  return columns;
+}
 
 const columnKey = (column: ScopeColumn): string =>
   `${fromKey(column)}\u0001${column.read.type === "table" ? column.read.info.name : column.read.index}`;
@@ -311,12 +322,14 @@ export class QueryCompiler {
     let result: CompiledSelect = { sql: empty, columns: [], order: [] };
     stages.forEach((stage, index) => {
       const last = index === stages.length - 1;
+      const before = stages[index - 1];
       result = this.stage(stage, input, {
         final: final && last,
         maxRows: last ? maxRows : undefined,
         depth,
         inherited,
         keepOrder: !last,
+        inputKey: before?.grouped === true ? before.breakouts.length : undefined,
       });
       if (!last) {
         const alias = this.statement.alias();
@@ -655,8 +668,15 @@ export class QueryCompiler {
       inherited: OrderKey[];
       /** Whether a stage follows that keeps this stage's order. */
       keepOrder: boolean;
+      /**
+       * Where the stage reads a stage that groups: how many of its input's
+       * first columns are those groupings, which tell its rows apart.
+       */
+      inputKey?: number | undefined;
       /** Whether its values are computed once for each group (`splitGroups`'s outer step). */
       perGroup?: boolean | undefined;
+      /** Set where `input` is already narrowed to the rows of the stage's first groups (`storedGroups`). */
+      narrowed?: boolean | undefined;
       /**
        * For the outer step of `splitGroups`: how many of its first outputs
        * are the groupings, which complete its order. For the inner step:
@@ -669,6 +689,12 @@ export class QueryCompiler {
     const { final, maxRows, depth } = how;
     const { dialect } = this.statement;
     let stage = given;
+    if (how.groupKeys === undefined && how.narrowed !== true) {
+      const rows =
+        final && maxRows !== undefined ? Math.min(given.limit ?? maxRows, maxRows) : given.limit;
+      const narrowed = this.storedGroups(given, rows);
+      if (narrowed !== undefined) return this.stage(given, narrowed, { ...how, narrowed: true });
+    }
     if (how.groupKeys === undefined) {
       this.checkAggregates(stage);
       // Where arithmetic over the groups is guarded (`Dialect.double`), each
@@ -725,6 +751,7 @@ export class QueryCompiler {
         }
         return this.stage(groups.outer, grouped, {
           ...how,
+          inputKey: undefined,
           inherited: [],
           perGroup: true,
           groupKeys: stage.breakouts.length,
@@ -803,21 +830,53 @@ export class QueryCompiler {
       return { expr: filter, level };
     });
     // The rows of one table, joined only through foreign keys, are told apart
-    // by its primary key, which completes their order (`completeOrder`).
-    const tableKey =
-      !stage.grouped && stage.input.type === "table" && stage.joins.length === 0
-        ? stage.inputColumns.filter(
-            (column) =>
-              column.from.kind === "source" &&
-              column.read.type === "table" &&
-              column.read.info.primaryKey,
-          )
-        : [];
+    // by its primary key, and the rows of a stage that groups by its
+    // groupings; either completes their order.
+    const alone = !stage.grouped && stage.joins.length === 0;
+    const oneTable = alone && stage.input.type === "table" ? stage.input.relation : undefined;
+    const inputKey = how.inputKey;
+    // A key column the stage's sort already names is not added again.
+    const named = new Set(
+      stage.orderBy.flatMap((order) =>
+        order.expr.kind === "column" ? [columnKey(order.expr.column)] : [],
+      ),
+    );
+    const tableKey = !alone
+      ? []
+      : stage.inputColumns.filter(
+          (column) =>
+            column.from.kind === "source" &&
+            !named.has(columnKey(column)) &&
+            (oneTable !== undefined
+              ? column.read.type === "table" && column.read.info.primaryKey
+              : inputKey !== undefined &&
+                column.read.type === "position" &&
+                column.read.index < inputKey),
+        );
+    // Some rows of such a table are taken in the order its engine reads it
+    // in at no cost, where it has one (`Dialect.freeOrder`), else in none.
+    const free =
+      stage.someRows && oneTable !== undefined ? freeColumns(stage, oneTable, dialect) : [];
     const limit =
       final && maxRows !== undefined ? Math.min(stage.limit ?? maxRows, maxRows) : stage.limit;
-    const unordered = final && this.options.unordered === true;
+    // A table sorted first by a stored double the engine keeps in order is
+    // read in two branches, which this select sorts together (`storedOrder`).
+    if (
+      !layered &&
+      oneTable !== undefined &&
+      stage.via.length === 0 &&
+      !stage.someRows &&
+      limit !== undefined
+    ) {
+      const branches = this.storedOrder(stage, oneTable, limit, remaining, tableKey);
+      if (branches !== undefined) {
+        items.set("source", branches);
+        from = branches.sql;
+        remaining.length = 0;
+      }
+    }
     // Where the order the input keeps is read: the input, or the last of the layers.
-    let carrier = input.alias;
+    let carrier = items.get("source")?.alias ?? input.alias;
     if (layered) {
       // Rows pass one for one from the first layer to the stage's select
       // when it neither groups nor filters on a custom column; then the
@@ -832,11 +891,11 @@ export class QueryCompiler {
         remaining.every((filter) => filter.level < 0) &&
         stage.orderBy.length === 0 &&
         how.inherited.length === 0 &&
-        (unordered || tableKey.length > 0)
+        (stage.someRows || tableKey.length > 0)
           ? {
               rows: limit,
-              order: unordered
-                ? []
+              order: stage.someRows
+                ? free.map((column) => sql`${freeKey(inputReader.column(column))} ASC`)
                 : tableKey.map((column) =>
                     dialect.orderKey(bounded(inputReader.column(column), dialect).sql, "asc"),
                   ),
@@ -848,7 +907,7 @@ export class QueryCompiler {
         limit: firstRows,
         filters: remaining,
         carry: how.inherited.map((key) => key.alias),
-        columns: tableKey,
+        columns: stage.someRows ? free : tableKey,
         input: input.alias,
         perGroup,
       });
@@ -925,7 +984,14 @@ export class QueryCompiler {
     // The order: the stage's own when it groups or sorts, else the one its input keeps.
     // Each key, with the output it is when it sorts as that output does, or
     // whether it is computed from outputs alone (`derived`).
-    type Key = { value: Sql; direction: "asc" | "desc"; output?: number; derived?: boolean };
+    type Key = {
+      value: Sql;
+      direction: "asc" | "desc";
+      output?: number;
+      derived?: boolean;
+      /** Written as it is (`freeKey`), not through `Dialect.orderKey`. */
+      written?: boolean;
+    };
     const outputKey = (index: number, direction: "asc" | "desc"): Key => {
       const written = sortedOutput(index) as Compiled;
       const sorted = this.statement.time.sortable(written);
@@ -979,12 +1045,24 @@ export class QueryCompiler {
 
     // The select list is written last, at the head (`writeSelect`).
     const clauses: Sql[] = [empty, sql`FROM ${from}`];
+    // Some of the values of groupings alone are written `DISTINCT`: the same
+    // groups, of the same select list, which an engine may stop reading at
+    // once it has as many as the limit, as MySQL, MariaDB, and ClickHouse
+    // do, where it reads every row to group them.
+    const distinct =
+      stage.someRows &&
+      stage.grouped &&
+      stage.aggregations.length === 0 &&
+      stage.breakouts.length > 0 &&
+      limit !== undefined &&
+      merged === undefined;
     const writeSelect = () => {
       const outputs = compiled.map((value, index) => {
         const shown = final ? dialect.output(value) : value.sql;
         return sql`${shown} AS ${raw(outputAliases[index] as string)}`;
       });
-      clauses[0] = sql`SELECT ${join([...outputs, ...select], ", ")}`;
+      const all = join([...outputs, ...select], ", ");
+      clauses[0] = distinct ? sql`SELECT DISTINCT ${all}` : sql`SELECT ${all}`;
     };
     /**
      * Where sort keys that are not outputs are read in a select around this
@@ -995,20 +1073,28 @@ export class QueryCompiler {
       .filter((filter) => !layered || filter.level === deepest)
       .map((filter) => compiler.compile(filter.expr, "condition").sql);
     if (filters.length > 0) clauses.push(sql`WHERE ${join(filters, " AND ")}`);
-    if (stage.breakouts.length > 0) {
+    if (stage.breakouts.length > 0 && !distinct) {
       clauses.push(
         sql`GROUP BY ${raw(stage.breakouts.map((_, index) => String(index + 1)).join(", "))}`,
       );
     }
 
-    // Order matters only where rows leave the statement or a limit picks them,
-    // and there it is complete: rows that tie on what the person sorted by
-    // are told apart by the groupings, the table's key, or every column.
-    if (!unordered && (final || limit !== undefined)) {
+    // Order matters only where rows leave the statement or a limit picks them.
+    // Rows that tie on what the stage is sorted by are told apart by its
+    // groupings or by its table's key, where it has either. Some rows are
+    // taken in the table's free order, where it has one, or in none.
+    const complete: Key[] = [];
+    if (stage.someRows) {
+      if (limit !== undefined) {
+        for (const column of free) {
+          complete.push({ value: freeKey(reader.column(column)), direction: "asc", written: true });
+        }
+      }
+    } else if (final || limit !== undefined) {
       const covered = new Set(
         keys.flatMap((key) => (key.output === undefined ? [] : [key.output])),
       );
-      const complete = [...keys];
+      complete.push(...keys);
       const groupings = stage.grouped
         ? stage.breakouts.length
         : how.groupKeys !== undefined && how.groupKeys >= 0
@@ -1018,17 +1104,13 @@ export class QueryCompiler {
         for (let index = 0; index < groupings; index++) {
           if (!covered.has(index)) complete.push(outputKey(index, "asc"));
         }
-      } else if (tableKey.length > 0) {
+      } else {
         for (const column of tableKey) {
           complete.push({ value: bounded(reader.column(column), dialect).sql, direction: "asc" });
         }
-      } else {
-        stage.outputs.forEach((output, index) => {
-          if (!covered.has(index) && ORDERABLE.has(output.column.baseType)) {
-            complete.push(outputKey(index, "asc"));
-          }
-        });
       }
+    }
+    if (complete.length > 0) {
       if (
         dialect.orderByInputs === "subquery" &&
         complete.some((key) => key.output === undefined)
@@ -1042,11 +1124,14 @@ export class QueryCompiler {
             name = `o${index}`;
             select.push(sql`${key.value} AS ${raw(name)}`);
           }
-          return dialect.orderKey(sql`${raw(alias)}.${raw(name)}`, key.direction);
+          const value = sql`${raw(alias)}.${raw(name)}`;
+          return key.written ? sql`${value} ASC` : dialect.orderKey(value, key.direction);
         });
         around = { alias, orderBy: sql`ORDER BY ${join(sorted, ", ")}` };
       } else {
-        const sorted = complete.map((key) => dialect.orderKey(key.value, key.direction));
+        const sorted = complete.map((key) =>
+          key.written ? sql`${key.value} ASC` : dialect.orderKey(key.value, key.direction),
+        );
         if (sorted.length > 0) clauses.push(sql`ORDER BY ${join(sorted, ", ")}`);
       }
     }
@@ -1159,6 +1244,161 @@ export class QueryCompiler {
       return { ...value, sql: time.sql, stored: { storage, column }, storedRead: read };
     });
     return { from: sql`(${join(body, "\n")}) AS ${raw(alias)}`, values: outer };
+  }
+
+  /**
+   * A stage of one table sorted first by a stored double, with a limit,
+   * where the engine reads the table in that column's order for nothing
+   * (the first column of `Dialect.freeOrder`): its rows read in two
+   * branches, each limited, as the stage's input. The finite values are
+   * read in stored order, a range of the column its key or sort key
+   * serves; the rows where the column is missing (null, an infinity, not a
+   * number), which tie and sort last in either direction, are read apart.
+   * Each branch is in the stage's whole order, so its first `limit` rows
+   * hold the stage's; the stage's own select sorts the two together as the
+   * rule says, over at most twice the limit. Undefined for another stage.
+   */
+  private storedOrder(
+    stage: ResolvedStage,
+    table: RelationInfo,
+    limit: number,
+    filters: readonly { expr: ResolvedExpr }[],
+    tableKey: readonly ScopeColumn[],
+  ): FromItem | undefined {
+    const { dialect } = this.statement;
+    const first = stage.orderBy[0];
+    if (first === undefined || first.expr.kind !== "column" || stage.input.type !== "table") {
+      return undefined;
+    }
+    const column = first.expr.column;
+    if (column.from.kind !== "source" || column.read.type !== "table") return undefined;
+    if ((dialect.freeOrder?.(table) ?? [])[0] !== column.read.info.name) return undefined;
+    if (this.tableColumn("t", column).storedRead?.present === undefined) return undefined;
+    const source = stage.input.table;
+    const branch = (finite: boolean): Sql => {
+      const item = this.table(source, table, `stages[${stage.index}]`);
+      const reader: ColumnReader = {
+        column: (each) => this.tableColumn(item.alias, each),
+        output: () => ({ sql: raw("NULL"), type: "unknown" }),
+      };
+      const compiler = new ExprCompiler(this.statement, reader);
+      const read = reader.column(column).storedRead as StoredRead;
+      const present = read.present as Sql;
+      const where = filters.map((filter) => compiler.compile(filter.expr, "condition").sql);
+      where.push(
+        finite ? present : (read.absent ?? sql`(${read.column} IS NULL OR NOT ${present})`),
+      );
+      const rest = [
+        ...stage.orderBy
+          .slice(1)
+          .map((order) =>
+            dialect.orderKey(
+              this.statement.time.sortable(bounded(compiler.compile(order.expr), dialect)).sql,
+              order.direction,
+            ),
+          ),
+        ...tableKey.map((key) => dialect.orderKey(bounded(reader.column(key), dialect).sql, "asc")),
+      ];
+      const direction = raw(first.direction === "asc" ? "ASC" : "DESC");
+      const order = finite ? [sql`${read.column} ${direction}`, ...rest] : rest;
+      const body = [sql`SELECT * FROM ${item.sql}`, sql`WHERE ${join(where, " AND ")}`];
+      if (order.length > 0) body.push(sql`ORDER BY ${join(order, ", ")}`);
+      body.push(dialect.limit(limit));
+      return sql`SELECT * FROM (${join(body, "\n")}) AS ${raw(this.statement.alias("b"))}`;
+    };
+    const alias = this.statement.alias();
+    return {
+      sql: sql`(${branch(true)}\nUNION ALL\n${branch(false)}) AS ${raw(alias)}`,
+      alias,
+    };
+  }
+
+  /**
+   * A stage that groups first by a stored double and is sorted first by
+   * that grouping, under a limit, where the double is the table's key of
+   * one column and the engine reads the table in its order for nothing
+   * (the first column of `Dialect.freeOrder`): its input narrowed to the
+   * rows of its first `limit` groups, as two branches. One holds the rows
+   * whose value lies between the least and the greatest of the first
+   * `limit` finite values in the sort's order, found by reading the key in
+   * order and stopping there (a key's values are distinct, so its first
+   * `limit` rows are the first `limit` groups); the other the rows where the double is missing, which
+   * group together and sort last (`StoredRead.absent`). The key serves
+   * each read, and the stage groups, sorts, and limits the rows as it
+   * would the table's. Where the order is a sort key whose values repeat
+   * (ClickHouse's), finding the `limit`th distinct value reads the whole
+   * table, so such a stage is left as it is. Undefined for another stage.
+   */
+  private storedGroups(stage: ResolvedStage, limit: number | undefined): FromItem | undefined {
+    const { dialect } = this.statement;
+    const first = stage.orderBy[0];
+    const grouping = stage.breakouts[0]?.expr;
+    if (
+      limit === undefined ||
+      !stage.grouped ||
+      stage.joins.length > 0 ||
+      stage.via.length > 0 ||
+      stage.custom.length > 0 ||
+      stage.input.type !== "table" ||
+      first === undefined ||
+      first.expr.kind !== "output" ||
+      first.expr.index !== 0 ||
+      grouping?.kind !== "column"
+    ) {
+      return undefined;
+    }
+    const column = grouping.column;
+    if (column.from.kind !== "source" || column.read.type !== "table") return undefined;
+    const table = stage.input.relation;
+    if ((dialect.freeOrder?.(table) ?? [])[0] !== column.read.info.name) return undefined;
+    const key = table.columns.filter((each) => each.primaryKey);
+    if (key.length !== 1 || key[0]?.name !== column.read.info.name) return undefined;
+    const probe = this.tableColumn("t", column).storedRead;
+    if (probe?.present === undefined || probe.absent === undefined) return undefined;
+    const source = stage.input.table;
+    /** A read of the table, its policy applied, with the double as stored there. */
+    const reading = () => {
+      const item = this.table(source, table, `stages[${stage.index}]`);
+      const reader: ColumnReader = {
+        column: (each) => this.tableColumn(item.alias, each),
+        output: () => ({ sql: raw("NULL"), type: "unknown" }),
+      };
+      const read = reader.column(column).storedRead as StoredRead;
+      return { item, compiler: new ExprCompiler(this.statement, reader), read };
+    };
+    const ascending = first.direction === "asc";
+    /** The least or greatest of the first `limit` finite values, among the rows the stage's filters keep. */
+    const end = (aggregate: "MIN" | "MAX") => {
+      const values = reading();
+      const where = [
+        ...stage.filters.map((filter) => values.compiler.compile(filter, "condition").sql),
+        values.read.present as Sql,
+      ];
+      const leading = join(
+        [
+          sql`SELECT ${values.read.column} AS v FROM ${values.item.sql}`,
+          sql`WHERE ${join(where, " AND ")}`,
+          sql`ORDER BY ${values.read.column} ${raw(ascending ? "ASC" : "DESC")}`,
+          dialect.limit(limit),
+        ],
+        "\n",
+      );
+      const listed = this.statement.alias("d");
+      return sql`(SELECT ${raw(aggregate)}(${raw(listed)}.v) FROM (${leading}) AS ${raw(listed)})`;
+    };
+    const finite = reading();
+    const missing = reading();
+    const branch = (body: Sql) => sql`SELECT * FROM (${body}) AS ${raw(this.statement.alias("b"))}`;
+    const alias = this.statement.alias();
+    // Both ends are finite (missing where no value is), so the range holds
+    // no value that is missing, and is the one range an index is read by.
+    const within = sql`${finite.read.column} >= ${end("MIN")} AND ${finite.read.column} <= ${end("MAX")}`;
+    return {
+      sql: sql`(${branch(sql`SELECT * FROM ${finite.item.sql}\nWHERE ${within}`)}\nUNION ALL\n${branch(
+        sql`SELECT * FROM ${missing.item.sql}\nWHERE ${missing.read.absent as Sql}`,
+      )}) AS ${raw(alias)}`,
+      alias,
+    };
   }
 
   /**

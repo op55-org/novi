@@ -78,6 +78,8 @@ export function toRelationInfo(
         display: field.display,
         fingerprint: field.fingerprint,
       })),
+    sortKey: table.sortKey,
+    rowEstimate: table.rowEstimate,
   };
 }
 

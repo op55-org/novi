@@ -59,7 +59,7 @@ function loseCollection(api: FakeQuestionApi, id: string) {
 async function addLimit(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole("button", { name: /^(Limit the rows|Row limit)/ }));
   const editor = await screen.findByRole("dialog", { name: "Row limit" });
-  await user.click(within(editor).getByRole("button", { name: "First 10 rows" }));
+  await user.click(within(editor).getByRole("button", { name: "10 rows" }));
 }
 
 describe("a change the server refuses", () => {

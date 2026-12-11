@@ -76,7 +76,7 @@ const MINE = {
     make: async (user: User) => {
       await user.click(await screen.findByRole("button", { name: "Limit the rows" }));
       const editor = await screen.findByRole("dialog", { name: "Row limit" });
-      await user.click(within(editor).getByRole("button", { name: "First 10 rows" }));
+      await user.click(within(editor).getByRole("button", { name: "10 rows" }));
       await screen.findByRole("button", { name: "Save changes" });
     },
     saved: (question: Question) => question.query,

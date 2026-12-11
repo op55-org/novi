@@ -69,7 +69,7 @@
   click=role=menuitem[name="Edit question"]
   expect=role=button[name="Limit the rows"]
   click=role=button[name="Limit the rows"]
-  click=role=dialog[name="Row limit"] >> role=button[name="First 10 rows"]
+  click=role=dialog[name="Row limit"] >> role=button[name="10 rows"]
   click=role=button[name="Apply to dashboard"]
   expect=role=dialog[name="Apply to dashboard"]
   click=role=dialog >> role=button[name="Apply" s]

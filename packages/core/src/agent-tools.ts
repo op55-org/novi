@@ -472,7 +472,11 @@ export const runQueryOutput = z.strictObject({
     })
     .describe(DATA_FIELD),
   rowCount: z.number().int().min(0).describe("Rows in `data.rows`."),
-  truncated: z.boolean().describe("Whether rows were left out."),
+  truncated: z
+    .boolean()
+    .describe(
+      "Whether rows were left out. Where they were left out of rows in no particular order (a query with no sort), `note` says so: the rows given are not the top or the first of anything.",
+    ),
   asOf: holds(
     "structure",
     z

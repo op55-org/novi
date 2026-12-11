@@ -224,6 +224,14 @@ export const relationInfoSchema = z.object({
    * person may build on; absent counts as yes.
    */
   buildable: z.boolean().optional(),
+  /**
+   * The columns the engine keeps the table sorted by, in order
+   * (`Table.sortKey`), which a dialect may read to find an order that
+   * costs nothing (`Dialect.freeOrder`). Absent where not known.
+   */
+  sortKey: z.array(z.string()).optional(),
+  /** A rough row count from the engine's statistics (`Table.rowEstimate`); absent or null where not known. */
+  rowEstimate: z.number().nullable().optional(),
 });
 export type RelationInfo = z.infer<typeof relationInfoSchema>;
 

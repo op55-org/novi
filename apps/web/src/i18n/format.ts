@@ -1,3 +1,4 @@
+import { someRowsOf } from "@novi/core";
 import { locale, t } from "./index.ts";
 
 const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
@@ -81,5 +82,34 @@ export function dataAsOf(
   if (result.asOf === undefined) return null;
   return t("Data as of {when}", {
     when: formatAsOf(result.asOf, { timeZone: result.timeZone, now }),
+  });
+}
+
+/**
+ * What a result's rows are where they come in no particular order and a
+ * limit cut them (`ResultSet.someRows`): "2,000 of about 1.2 billion
+ * rows, in no particular order" where the table's count is known from the
+ * engine's statistics, else "The first 2,000 rows the database returned".
+ * Null for rows in an order or not cut, which say so otherwise.
+ */
+export function someRowsText(result: {
+  someRows?: { of: number | null } | undefined;
+  truncated: boolean;
+  rowCount: number;
+}): string | null {
+  const some = someRowsOf(result);
+  if (some === undefined || !result.truncated) return null;
+  const of = some.of;
+  if (of === null) {
+    return t("The first {count} rows the database returned", { count: result.rowCount });
+  }
+  const amount = new Intl.NumberFormat(locale(), {
+    notation: "compact",
+    compactDisplay: "long",
+    maximumSignificantDigits: 2,
+  }).format(of);
+  return t("{count} of about {amount} rows, in no particular order", {
+    count: result.rowCount,
+    amount,
   });
 }

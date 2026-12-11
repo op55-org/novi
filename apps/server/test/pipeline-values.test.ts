@@ -100,6 +100,9 @@ describe("value lists", () => {
     expect(statements).toHaveLength(1);
     expect(statements[0]).toMatch(/LIMIT/i);
     expect(statements[0]).not.toMatch(/ORDER BY/i);
+    // Distinct values, which an engine may stop reading at once it has enough.
+    expect(statements[0]).toMatch(/^SELECT DISTINCT /);
+    expect(statements[0]).not.toMatch(/GROUP BY/i);
   });
 
   it("are sorted on the server when complete", async () => {

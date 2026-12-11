@@ -136,7 +136,7 @@ describe("an answer and the question that produced it", () => {
     api.runsGate.close();
     await user.click(screen.getByRole("button", { name: "Limit the rows" }));
     const editor = await screen.findByRole("dialog", { name: "Row limit" });
-    await user.click(within(editor).getByRole("button", { name: "First 10 rows" }));
+    await user.click(within(editor).getByRole("button", { name: "10 rows" }));
     await waitFor(() => expect(api.runs).toHaveLength(2));
     expect(lastRunCancelled(api)).toBe(false);
 
@@ -274,6 +274,70 @@ describe("an answer and the question that produced it", () => {
     expect(
       await within(answer).findByText(/^Data as of (Dec 10(, 2026)?, )?1:30\sPM$/),
     ).toBeDefined();
+  });
+
+  it("says what rows in no particular order are where a limit cut them", async () => {
+    const answeredWith = (extra: Record<string, unknown>) => {
+      const api = shop();
+      const answered = api.answer;
+      api.answer = (run) => {
+        const result = answered(run);
+        return "code" in result ? result : { ...result, ...extra };
+      };
+      return api;
+    };
+    const lineOf = async () => {
+      await chart();
+      const answer = screen.getByRole("region", { name: "Answer" });
+      await within(answer).findByText(/^Ran /);
+      return answer;
+    };
+    /** What a line says the rows are: some, in no particular order; the database's first; or the first in an order. */
+    const meaning = (text: string | null | undefined) =>
+      /in no particular order/.test(text ?? "")
+        ? "some"
+        : /the database returned/.test(text ?? "")
+          ? "returned"
+          : /first/i.test(text ?? "")
+            ? "first"
+            : "none";
+    /** The drawing's notice says what the line under the answer says. */
+    const noticeSays = async (answer: HTMLElement, footer: string | null) => {
+      const notice = (await within(answer).findByRole("note")).querySelector(".viz__notice");
+      expect(meaning(notice?.textContent)).toBe(footer === null ? "first" : meaning(footer));
+    };
+    // Some rows of a table whose count the engine keeps: how many of about how many.
+    let tab = openQuestion(
+      answeredWith({ truncated: true, someRows: { of: 1_234_567_890 } }),
+      `/question/${ID}`,
+    );
+    let answer = await lineOf();
+    const counted = within(answer).getByText(/in no particular order$/);
+    expect(counted.textContent).toMatch(
+      /^\d[\d,]* of about 1\.2 billion rows, in no particular order$/,
+    );
+    expect(within(answer).queryByText(/^\d[\d,]* rows?$/)).toBeNull();
+    await noticeSays(answer, counted.textContent);
+    tab.unmount();
+    // Where the count is not known: the rows the database gave first, never "the first" in an order.
+    tab = openQuestion(
+      answeredWith({ truncated: true, someRows: { of: null } }),
+      `/question/${ID}`,
+    );
+    answer = await lineOf();
+    const returned = within(answer).getByText(/^The first \d[\d,]* rows? the database returned$/);
+    await noticeSays(answer, returned.textContent);
+    tab.unmount();
+    // Rows in an order, or every row, say nothing more than they did.
+    tab = openQuestion(answeredWith({ someRows: { of: 50 } }), `/question/${ID}`);
+    answer = await lineOf();
+    expect(within(answer).getByText(/^\d[\d,]* rows?$/)).toBeDefined();
+    expect(within(answer).queryByText(/no particular order|the database returned/)).toBeNull();
+    tab.unmount();
+    openQuestion(answeredWith({ truncated: true }), `/question/${ID}`);
+    answer = await lineOf();
+    expect(within(answer).queryByText(/no particular order|the database returned/)).toBeNull();
+    await noticeSays(answer, null);
   });
 
   it("says nothing of the run of an answer that is out of date: rows, time taken, when", async () => {

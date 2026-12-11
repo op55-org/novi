@@ -188,6 +188,7 @@ export function splitGroups(
     ],
     orderBy: [],
     limit: undefined,
+    someRows: true,
   };
   const outer: ResolvedStage = {
     index: stage.index,
@@ -203,6 +204,7 @@ export function splitGroups(
     outputs,
     orderBy,
     limit: stage.limit,
+    someRows: stage.someRows,
   };
   const computes = [
     ...outputs.map((output) => output.expr),

@@ -122,6 +122,15 @@ export const resultSetSchema = z.object({
   rowCount: z.number().int().min(0),
   /** Whether a row or size limit cut the result short. */
   truncated: z.boolean(),
+  /**
+   * Set where the rows come in no particular order: the question's last
+   * step has no sort, so a limit on it takes some rows, the ones the engine
+   * gave first. `of` is how many rows the table holds, from the engine's
+   * statistics, where the question reads one table whole, no row policy
+   * narrows it, and the engine keeps a count; null otherwise. Absent for
+   * rows in an order and for a question written in SQL.
+   */
+  someRows: z.object({ of: z.number().nullable() }).optional(),
   /** How long the data source took, in milliseconds. */
   durationMs: z.number().min(0),
   /** When the result was computed, if it came from the cache (an ISO 8601 instant). */
@@ -134,6 +143,22 @@ export const resultSetSchema = z.object({
   asOf: z.string().optional(),
 });
 export type ResultSet = z.infer<typeof resultSetSchema>;
+
+/**
+ * What a result says of its rows where they come in no particular order
+ * (`someRows`): `of`, the rows they are some of where that is known and
+ * more than the result holds, else null (they are the rows the database
+ * returned first). Undefined for rows in an order. The line under an
+ * answer and a drawing's notice both say it, from this one rule.
+ */
+export function someRowsOf(
+  result: Pick<ResultSet, "someRows" | "rowCount">,
+): { of: number | null } | undefined {
+  const some = result.someRows;
+  if (some === undefined) return undefined;
+  const of = some.of;
+  return { of: of !== null && Number.isFinite(of) && of > result.rowCount ? of : null };
+}
 
 /**
  * What a click on a chart or table stands for in one column of its result:

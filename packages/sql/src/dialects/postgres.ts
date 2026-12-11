@@ -25,6 +25,7 @@ import {
   plainOutput,
   quoted,
   quoteWith,
+  singleKeyOrder,
   sqlstateError,
   translateFold,
 } from "./common.ts";
@@ -276,6 +277,9 @@ export const postgres: Dialect = {
   joinText: (parts) => sql`(${join(parts, " || ")})`,
   output: (value) => plainOutput(postgres, value),
   limit: limitClause,
+  // A primary key has a B-tree index, which gives the first rows in its
+  // order without reading the rest ("Indexes and ORDER BY").
+  freeOrder: singleKeyOrder,
   mapError: (error) =>
     sqlstateError(error, (message) =>
       /timeout/i.test(message) ? "query-timeout" : "query-cancelled",

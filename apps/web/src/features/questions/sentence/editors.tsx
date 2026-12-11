@@ -417,7 +417,7 @@ export function LimitEditor({ stage, close }: EditorProps) {
             aria-pressed={current === limit}
             onClick={() => commit(limit)}
           >
-            {t("First {count} rows", { count: limit })}
+            {t("{count} rows", { count: limit })}
           </Button>
         ))}
       </div>

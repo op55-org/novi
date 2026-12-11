@@ -225,7 +225,7 @@ describe("one of the dashboard's own questions", () => {
       await screen.findByRole("button", { name: "Limit the rows" }, { timeout: 5000 }),
     );
     const limit = await screen.findByRole("dialog", { name: "Row limit" });
-    await user.click(within(limit).getByRole("button", { name: "First 10 rows" }));
+    await user.click(within(limit).getByRole("button", { name: "10 rows" }));
     await user.click(await screen.findByRole("button", { name: "Apply to dashboard" }));
     const apply = await screen.findByRole("dialog", { name: "Apply to dashboard" });
     await user.click(within(apply).getByRole("button", { name: "Apply" }));

@@ -3,6 +3,7 @@ import type {
   Join,
   NativeSyntax,
   NoviError,
+  RelationInfo,
   SessionNeeds,
   TemporalStorage,
   TimeUnit,
@@ -96,6 +97,13 @@ export interface StoredRead {
    * does too.
    */
   present?: Sql | undefined;
+  /**
+   * Where `present` is given: a condition on the stored column that holds
+   * exactly where the column as read is missing, written as the engine's
+   * index or sort key reads it (ranges of the column where it can be), so a
+   * read of the rows it holds apart is served as `present`'s is.
+   */
+  absent?: Sql | undefined;
   /**
    * Whether every stored value from the day `from` to the day `to`
    * (`YYYY-MM-DD`, both included; either open) is present, so a range of
@@ -654,6 +662,17 @@ export interface Dialect extends RenderTarget {
   output(value: Compiled): Sql;
   /** The row limit clause. `rows` is a checked whole number. */
   limit(rows: number): Sql;
+  /**
+   * The columns, in order, by which the engine reads a table's rows at no
+   * more cost than in no order, from what its driver reports of the table
+   * (its primary key's columns, `RelationInfo.sortKey`): the order the
+   * engine keeps the rows in, or an index it reads in that order and stops
+   * at a limit. Some rows of a table (`ResolvedStage.someRows`) are taken
+   * in this order where it has one, so a table with such a key answers
+   * with the same rows each time; elsewhere in none. Absent or empty where
+   * no order is free.
+   */
+  freeOrder?: ((table: RelationInfo) => readonly string[]) | undefined;
   /** The engine's error as a Novi error, with a code and a message a person can act on. */
   mapError(error: unknown): NoviError;
   /**

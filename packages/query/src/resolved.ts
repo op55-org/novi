@@ -187,7 +187,11 @@ export interface StageOutput {
 export interface ResolvedOrder {
   expr: ResolvedExpr;
   direction: "asc" | "desc";
-  /** Set for the sort a stage that groups gets by default: by its groupings. */
+  /**
+   * Set for the sort a stage that groups gets by default: by its
+   * groupings, where it has no sort, unless it is groupings alone (no
+   * aggregate) with a limit of its own, which takes any groups.
+   */
   implied: boolean;
 }
 
@@ -207,6 +211,16 @@ export interface ResolvedStage {
   outputs: StageOutput[];
   orderBy: ResolvedOrder[];
   limit?: number | undefined;
+  /**
+   * Whether the stage's rows come in no particular order: it has no sort,
+   * by a person or by its groupings (`ResolvedOrder.implied`), keeps no
+   * order from the stage before, and is not one row of aggregates. A limit
+   * on such a stage, its own or the most a result holds, takes some rows:
+   * whichever the engine gives first, which may differ from one run to the
+   * next. A stage that groups is such a stage only where it is groupings
+   * alone with a limit of its own: any groups.
+   */
+  someRows: boolean;
 }
 
 export interface ResolvedQuery {

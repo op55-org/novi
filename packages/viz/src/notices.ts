@@ -1,4 +1,4 @@
-import type { Json, ResultSet } from "@novi/core";
+import { type Json, type ResultSet, someRowsOf } from "@novi/core";
 import { columnNamed, type VizColumn } from "./columns.ts";
 import type { Drawing, DrawingIssue, Notice, SettingIssue, StoredSettings } from "./contracts.ts";
 import { DRAWN_OTHERWISE } from "./issues.ts";
@@ -242,12 +242,20 @@ function nameOf(context: Pick<IssueContext, "stored" | "columns">, column: strin
 export function noticesOf(
   drawing: Pick<Drawing, "truncated" | "issues">,
   changed: readonly SettingIssue[],
-  result: Pick<ResultSet, "rowCount">,
+  result: Pick<ResultSet, "rowCount" | "someRows">,
   say: Translate,
 ): Notice[] {
   const notices: Notice[] = [];
   if (drawing.truncated) {
-    const source = "Showing the first {count} rows.";
+    // Rows in no particular order are not "the first" of anything: the
+    // notice says what the line under the answer says (`someRowsOf`).
+    const some = someRowsOf(result);
+    const source =
+      some === undefined
+        ? "Showing the first {count} rows."
+        : some.of === null
+          ? "Showing the first {count} rows the database returned."
+          : "Showing {count} rows, in no particular order.";
     notices.push({ kind: "truncated", source, text: say(source, { count: result.rowCount }) });
   }
   const rows = (issue: DrawingIssue): Notice => ({
