@@ -1,5 +1,8 @@
 import type { TestServer } from "./server.ts";
 
+/** A server whose pipeline is looked at: a test server, or one of a cluster. */
+type WithPipeline = Pick<TestServer, "services">;
+
 /** What a server holds for runs: each count is 0 once their teardown has ended. */
 export interface Held {
   /** Executions running. */
@@ -30,7 +33,7 @@ export const NOTHING: Held = {
 };
 
 /** What `server` holds for runs now, `people`'s places and turns among it. */
-export function heldNow(server: TestServer, people: readonly string[]): Held {
+export function heldNow(server: WithPipeline, people: readonly string[]): Held {
   const { executions, combining, memory, gate, turns } = server.services.pipeline;
   return {
     executions: executions.size,
@@ -52,7 +55,7 @@ export function heldNow(server: TestServer, people: readonly string[]): Held {
  * its run ended), and returns what it holds then. Fails if that never
  * comes, with what was still held.
  */
-export function nothingHeld(server: TestServer, people: readonly string[]): Promise<Held> {
+export function nothingHeld(server: WithPipeline, people: readonly string[]): Promise<Held> {
   return inRounds(
     () => heldNow(server, people),
     (held) => Object.values(held).every((count) => count === 0),

@@ -1,0 +1,387 @@
+import { call, col, type StructuredQuery } from "@novi/core";
+import { sql } from "drizzle-orm";
+import { afterEach, describe, expect, it } from "vitest";
+import { rowsOf } from "../src/db/database.ts";
+import { executionWaiters, sharedExecutions } from "../src/db/schema.ts";
+import {
+  type Cluster,
+  type ClusterOptions,
+  ON_POSTGRES,
+  type Person,
+  POSTGRES_URL,
+  startCluster,
+} from "./support/cluster.ts";
+import { type Answer, open, opening, run, waitFor } from "./support/cluster-runs.ts";
+import type { LargeAnswer } from "./support/counting-driver.ts";
+import { NOTHING, nothingHeld } from "./support/held.ts";
+
+/**
+ * A run's result holds the server's result memory as it grows, from a
+ * first grant of one batch, rather than its worst case from the start: how
+ * many statements run at once is the sources' and the people's to bound,
+ * the bound on what is held stays true at every batch, a result that
+ * cannot grow waits and is then refused whole with its statement stopped,
+ * and those that cannot all fit do not stand still. Against the counting
+ * source (`support/counting-driver.ts`), whose large answers are batches
+ * of one row of a megabyte.
+ */
+
+const MB = 1024 * 1024;
+const BUSY = /The server is busy holding other large results/;
+const OWN_SHARE = /as much of this server's memory as one person may/;
+
+let cluster: Cluster | null = null;
+afterEach(async () => {
+  await cluster?.stop();
+  cluster = null;
+});
+
+/** `orders` by region, filtered by a value of its own (`marker`), so its statement is its own. */
+const marked = (on: Cluster, marker: number): StructuredQuery => ({
+  ...on.byRegion(),
+  stages: [
+    {
+      breakouts: [{ name: "region", expr: col("region") }],
+      filters: [call(">", [col("total"), { type: "literal", value: marker }])],
+    },
+  ],
+});
+
+/** Gives the source's statements large answers: those whose text or values hold a marker. */
+function answerLarge(on: Cluster, answers: Record<string, LargeAnswer>): void {
+  on.source.large = (text, params) => {
+    for (const [marker, answer] of Object.entries(answers)) {
+      if (text.includes(`'${marker}'`) || params.some((value) => String(value) === marker)) {
+        return answer;
+      }
+    }
+    return null;
+  };
+}
+
+/** A person's id. */
+const idOf = async (on: Cluster, person: Person) => (await on.client(0, person).me()).user.id;
+
+const whole = (answer: Answer) => [answer.error, answer.result?.rowCount, answer.result?.truncated];
+
+describe("on the default limits", () => {
+  it("sixteen distinct slow statements of four people all run at once", {
+    timeout: 120_000,
+  }, async () => {
+    cluster = await startCluster({ servers: 1, statementLimit: 16 });
+    const on = cluster;
+    const server = on.servers[0]?.novi;
+    if (!server) throw new Error("No server.");
+    const { pipeline } = server.services;
+    const gate = opening();
+    on.source.hold = () => gate.promise;
+    const people: Person[] = ["admin", "analyst", "emea", "apac"];
+    const runs = people.flatMap((person, p) =>
+      Array.from({ length: 4 }, (_, n) => run(on, 0, person, marked(on, -(1_000 + 4 * p + n)))),
+    );
+    await waitFor(() => on.source.running === 16, 60_000);
+    // Each holds its first grant: a sixteenth of what four worst cases held.
+    expect({
+      peak: on.source.peak,
+      held: pipeline.memory.held,
+      waiting: pipeline.memory.waiting,
+    }).toEqual({ peak: 16, held: 16 * pipeline.limits.resultGrantBytes, waiting: 0 });
+    gate.open();
+    const answers = await Promise.all(runs);
+    expect(answers.map(whole)).toEqual(answers.map(() => [null, 1, false]));
+    expect(await nothingHeld(server, [])).toEqual(NOTHING);
+  });
+});
+
+describe("results that grow", () => {
+  /** One server, results of at most 16 MB, and `held` of them at once. */
+  const start = (held: number, more: ClusterOptions["runLimits"] = {}) =>
+    startCluster({
+      servers: 1,
+      statementLimit: 16,
+      delayMs: 20,
+      runLimits: { maxResultBytes: 16 * MB, heldResultBytes: held, ...more },
+    });
+
+  it("never hold more than the bound, and those that cannot all fit end some whole and some refused, at once", {
+    timeout: 120_000,
+  }, async () => {
+    // Waits that would outlast the test: a refusal can only come from ending a standstill.
+    cluster = await start(32 * MB, { queueWaitMs: 600_000 });
+    const on = cluster;
+    const server = on.servers[0]?.novi;
+    if (!server) throw new Error("No server.");
+    const { memory } = server.services.pipeline;
+    let most = 0;
+    on.source.onBatch = () => {
+      most = Math.max(most, memory.held);
+    };
+    // Four results of 8 MB, each of one person, each within its person's share: 48 MB at their
+    // peaks with room for a batch each, in 32.
+    const markers = [-2_001, -2_002, -2_003, -2_004];
+    answerLarge(
+      on,
+      Object.fromEntries(markers.map((marker) => [String(marker), { batches: 8, bytes: MB }])),
+    );
+    const people: Person[] = ["admin", "analyst", "emea", "apac"];
+    const answers = await Promise.all(
+      people.map((person, at) => run(on, 0, person, marked(on, markers[at] as number))),
+    );
+    const refused = answers.filter((answer) => answer.error !== null);
+    const done = answers.filter((answer) => answer.error === null);
+    expect({ refused: refused.length > 0, done: done.length > 0 }).toEqual({
+      refused: true,
+      done: true,
+    });
+    for (const answer of done) expect(whole(answer)).toEqual([null, 8, false]);
+    for (const answer of refused) {
+      expect(answer.error).toMatchObject({
+        code: "rate-limited",
+        message: expect.stringMatching(BUSY),
+      });
+    }
+    // Read at every batch the source handed over.
+    expect(most).toBeGreaterThan(16 * MB);
+    expect(most).toBeLessThanOrEqual(32 * MB);
+    // Each refused result's statement was stopped at the source, its rows not read to the end.
+    expect(on.source.stoppedReading).toBe(refused.length);
+    expect(await nothingHeld(server, [])).toEqual(NOTHING);
+  });
+
+  it("let a stream of small results run beside a large one, and both finish", {
+    timeout: 120_000,
+  }, async () => {
+    // The small results' person holds four first grants (16 MB) within their share (20 MB).
+    cluster = await start(40 * MB, { maxResultBytes: 32 * MB });
+    const on = cluster;
+    // 24 MB, a batch every 20 ms: 28 MB at its peak, more than is left beside the small ones.
+    answerLarge(on, {
+      large: {
+        batches: 24,
+        bytes: MB,
+        before: () => new Promise((resolve) => setTimeout(resolve, 20)),
+      },
+    });
+    let largeDone = false;
+    const large = run(on, 0, "admin", on.native("select 'large' as n")).then((answer) => {
+      largeDone = true;
+      return answer;
+    });
+    // Four at a time, one after another, until the large one is answered, and a few after.
+    const smalls: Answer[] = [];
+    await Promise.all(
+      Array.from({ length: 4 }, async (_, lane) => {
+        for (let n = 0, after = 0; after < 3; n++) {
+          smalls.push(await run(on, 0, "analyst", on.native(`select ${1_000 * lane + n} as n`)));
+          if (largeDone) after++;
+        }
+      }),
+    );
+    expect(whole(await large)).toEqual([null, 24, false]);
+    expect(smalls.filter((answer) => answer.error !== null)).toEqual([]);
+    expect(smalls.length).toBeGreaterThanOrEqual(12);
+  });
+
+  it("count a person's running results in their share, and serve another person at once", {
+    timeout: 120_000,
+  }, async () => {
+    cluster = await start(32 * MB, { queueWaitMs: 1_500 });
+    const on = cluster;
+    const server = on.servers[0]?.novi;
+    if (!server) throw new Error("No server.");
+    const { memory } = server.services.pipeline;
+    const analyst = await idOf(on, "analyst");
+    // Running: nine rows read, room asked for the tenth batch, and the tenth not there yet.
+    const last = opening();
+    answerLarge(on, {
+      running: { batches: 10, bytes: MB, before: (batch) => (batch === 9 ? last.promise : null) },
+    });
+    const first = run(on, 0, "analyst", on.native("select 'running' as n"));
+    await waitFor(() => memory.heldBy(analyst) > 12 * MB);
+    // Their next question's first grant passes their share (16 MB) with what that one holds.
+    let secondAnswered = false;
+    const second = run(on, 0, "analyst", on.native("select 2 as n")).then((answer) => {
+      secondAnswered = true;
+      return answer;
+    });
+    await waitFor(() => memory.waiting === 1);
+    const other = await run(on, 0, "emea", on.byRegion());
+    expect([...whole(other), secondAnswered]).toEqual([null, 1, false, false]);
+    expect((await second).error).toMatchObject({
+      code: "rate-limited",
+      message: expect.stringMatching(OWN_SHARE),
+    });
+    last.open();
+    expect(whole(await first)).toEqual([null, 10, false]);
+  });
+
+  it("give back what they hold when their run is cancelled while they wait to grow", {
+    timeout: 120_000,
+  }, async () => {
+    cluster = await start(16 * MB, { queueWaitMs: 600_000 });
+    const on = cluster;
+    const server = on.servers[0]?.novi;
+    if (!server) throw new Error("No server.");
+    const { memory } = server.services.pipeline;
+    const analyst = await idOf(on, "analyst");
+    // Held by other work all along: the result grows to 12 MB of the 16 and waits.
+    const others = await memory.reserve(null, 9 * MB, new AbortController().signal);
+    answerLarge(on, { cancelled: { batches: 6, bytes: MB } });
+    const reader = await open(on, 0, "analyst", on.native("select 'cancelled' as n"));
+    await waitFor(() => memory.growing === 1);
+    expect(memory.heldBy(analyst)).toBeGreaterThan(4 * MB);
+    await reader.cancel();
+    await waitFor(() => memory.heldBy(analyst) === 0 && memory.waiting === 0);
+    await waitFor(() => on.source.stoppedReading === 1);
+    others.release();
+    expect(await nothingHeld(server, [analyst])).toEqual(NOTHING);
+  });
+
+  it("let a client that stops reading hold a result only until it is found stalled", {
+    timeout: 120_000,
+  }, async () => {
+    cluster = await start(16 * MB, { stallMs: 1_000, queueWaitMs: 60_000 });
+    const on = cluster;
+    const server = on.servers[0]?.novi;
+    if (!server) throw new Error("No server.");
+    const { memory } = server.services.pipeline;
+    const admin = await idOf(on, "admin");
+    answerLarge(on, { unread: { batches: 10, bytes: MB }, after: { batches: 6, bytes: MB } });
+    // Read as far as its first line, then not at all: once its rows are all read, its 10 MB are
+    // held while it is written.
+    const reader = await open(on, 0, "admin", on.native("select 'unread' as n"));
+    await waitFor(() => on.source.completed === 1 && memory.heldBy(admin) < 11 * MB);
+    // Another's result grows past what is left, and is answered whole once the stalled run ends.
+    const after = await run(on, 0, "analyst", on.native("select 'after' as n"));
+    expect(whole(after)).toEqual([null, 6, false]);
+    await reader.cancel().catch(() => undefined);
+    expect(await nothingHeld(server, [admin])).toEqual(NOTHING);
+  });
+});
+
+describe("a result past its time while it waits to grow", () => {
+  it("is ended with its statement's time, with every run sharing it, and gives back what it holds", {
+    timeout: 120_000,
+  }, async () => {
+    cluster = await startCluster({
+      servers: 1,
+      statementLimit: 16,
+      delayMs: 20,
+      runLimits: {
+        maxResultBytes: 16 * MB,
+        heldResultBytes: 16 * MB,
+        queueWaitMs: 600_000,
+        timeoutMs: 2_000,
+      },
+    });
+    const on = cluster;
+    const server = on.servers[0]?.novi;
+    if (!server) throw new Error("No server.");
+    const { memory, executions } = server.services.pipeline;
+    const others = await memory.reserve(null, 9 * MB, new AbortController().signal);
+    answerLarge(on, { late: { batches: 6, bytes: MB } });
+    const started = run(on, 0, "analyst", on.native("select 'late' as n"));
+    await waitFor(() => memory.growing === 1);
+    // Another person's run joins the execution waiting to grow.
+    const joined = run(on, 0, "admin", on.native("select 'late' as n"));
+    await waitFor(() => executions.waiters === 2);
+    const [first, second] = await Promise.all([started, joined]);
+    expect([first.error?.code, second.error?.code]).toEqual(["query-timeout", "query-timeout"]);
+    expect({ received: on.source.received.length, stopped: on.source.stoppedReading }).toEqual({
+      received: 1,
+      stopped: 1,
+    });
+    others.release();
+    expect(await nothingHeld(server, [])).toEqual(NOTHING);
+  });
+});
+
+const ON = [
+  { kind: "pglite" as const, title: "on PGlite" },
+  { kind: "postgres" as const, title: ON_POSTGRES },
+];
+
+for (const { kind, title } of ON) {
+  describe.skipIf(kind === "postgres" && POSTGRES_URL === null)(title, () => {
+    describe("a shared execution whose result waits to grow", () => {
+      it("is joined by another person, and both are answered once there is room", {
+        timeout: 120_000,
+      }, async () => {
+        cluster = await startCluster({
+          servers: 1,
+          database: kind,
+          statementLimit: 16,
+          delayMs: 20,
+          runLimits: { maxResultBytes: 16 * MB, heldResultBytes: 16 * MB, queueWaitMs: 600_000 },
+        });
+        const on = cluster;
+        const server = on.servers[0]?.novi;
+        if (!server) throw new Error("No server.");
+        const { memory, executions } = server.services.pipeline;
+        const others = await memory.reserve(null, 9 * MB, new AbortController().signal);
+        answerLarge(on, { shared: { batches: 6, bytes: MB } });
+        const started = run(on, 0, "analyst", on.native("select 'shared' as n"));
+        await waitFor(() => memory.growing === 1);
+        const joined = run(on, 0, "admin", on.native("select 'shared' as n"));
+        await waitFor(() => executions.waiters === 2);
+        others.release();
+        const answers = await Promise.all([started, joined]);
+        expect(answers.map(whole)).toEqual([
+          [null, 6, false],
+          [null, 6, false],
+        ]);
+        expect(on.source.received.length).toBe(1);
+        expect(await nothingHeld(server, [])).toEqual(NOTHING);
+      });
+
+      it("is taken over by a run on another server when its runner is refused room", {
+        timeout: 120_000,
+      }, async () => {
+        cluster = await startCluster({
+          servers: 2,
+          database: kind,
+          statementLimit: 16,
+          delayMs: 20,
+          runLimits: { maxResultBytes: 16 * MB, heldResultBytes: 16 * MB, queueWaitMs: 5_000 },
+        });
+        const on = cluster;
+        const [first, second] = on.servers;
+        if (!first || !second) throw new Error("No servers.");
+        const { memory } = first.novi.services.pipeline;
+        // The first server's memory is held by other work all along; the second's is free.
+        const others = await memory.reserve(null, 9 * MB, new AbortController().signal);
+        answerLarge(on, { handed: { batches: 6, bytes: MB } });
+        const started = run(on, 0, "analyst", on.native("select 'handed' as n"));
+        await waitFor(() => memory.growing === 1);
+        const remote = run(on, 1, "admin", on.native("select 'handed' as n"));
+        const waiters = async () =>
+          Number(
+            rowsOf(await on.db.execute(sql`select count(*)::int as n from ${executionWaiters}`))[0]
+              ?.n ?? 0,
+          );
+        await waitFor(async () => (await waiters()) === 1);
+        // While it waits to grow its statement runs: its claim says so, and is not extended.
+        const [claim] = rowsOf(
+          await on.db.execute(
+            sql`select status from ${sharedExecutions} where finished_at is null`,
+          ),
+        );
+        expect(claim?.status).toBe("running");
+        const [refused, takenOver] = await Promise.all([started, remote]);
+        expect(refused.error).toMatchObject({
+          code: "rate-limited",
+          message: expect.stringMatching(BUSY),
+        });
+        expect(whole(takenOver)).toEqual([null, 6, false]);
+        // The first statement was stopped at the source; the second server ran it again.
+        expect({ received: on.source.received.length, stopped: on.source.stoppedReading }).toEqual({
+          received: 2,
+          stopped: 1,
+        });
+        others.release();
+        expect(await nothingHeld(first.novi, [])).toEqual(NOTHING);
+        expect(await nothingHeld(second.novi, [])).toEqual(NOTHING);
+      });
+    });
+  });
+}

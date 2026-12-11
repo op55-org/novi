@@ -54,6 +54,26 @@ export interface CountingState {
    * whose connection fails while rows arrive; null or absent for none.
    */
   fails?: ((text: string) => unknown) | undefined;
+  /**
+   * A large answer instead of its one row, for the statements it names;
+   * null or absent for the one row.
+   */
+  large?: ((text: string, params: readonly unknown[]) => LargeAnswer | null) | undefined;
+  /** Called as each batch of a large answer is read, before it is handed over. */
+  onBatch?: (() => void) | undefined;
+  /** Statements whose reader stopped reading their rows before the end: stopped at the source. */
+  stoppedReading: number;
+}
+
+/**
+ * An answer of `batches` batches of one row each, whose first value is
+ * text of `bytes` characters (`bytes` + 2 as a result counts it). Batch
+ * `n` (from 0) is read once `before(n)` settles, where it gives a promise.
+ */
+export interface LargeAnswer {
+  batches: number;
+  bytes: number;
+  before?: ((batch: number) => Promise<void> | null) | undefined;
 }
 
 export function countingState(delayMs = 200): CountingState {
@@ -65,6 +85,7 @@ export function countingState(delayMs = 200): CountingState {
     cancelled: 0,
     delayMs,
     lingering: 0,
+    stoppedReading: 0,
   };
 }
 
@@ -219,13 +240,31 @@ export function createCountingDriver(state: CountingState, id = "counting"): Dri
             ...columns.slice(1).map(() => 1),
           ];
           const failure = state.fails?.(text) ?? null;
+          const large = state.large?.(text, params) ?? null;
           async function* batches(): AsyncGenerator<DriverValue[][], RunEnd> {
+            let reachedEnd = false;
+            let failed = false;
             try {
               if (failure !== null) throw failure;
-              yield [row];
+              if (large === null) {
+                yield [row];
+              } else {
+                const value = "x".repeat(large.bytes);
+                for (let batch = 0; batch < large.batches; batch++) {
+                  const before = large.before?.(batch) ?? null;
+                  if (before !== null) await before;
+                  state.onBatch?.();
+                  yield [[value, ...columns.slice(1).map(() => batch)]];
+                }
+              }
+              reachedEnd = true;
               state.completed++;
               return { complete: true };
+            } catch (error) {
+              failed = true;
+              throw error;
             } finally {
+              if (!reachedEnd && !failed) state.stoppedReading++;
               end();
             }
           }

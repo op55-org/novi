@@ -104,9 +104,8 @@ for (const { kind, title } of ON) {
             return Number(rows[0]?.n);
           };
           // Whichever server claims a statement first runs it, and a busy machine would decide
-          // which: one that claimed them all could run no more than its memory holds (four at
-          // once), below the limit. So each statement's first run is sent to a server chosen
-          // here, ten to each, and the other runs once all thirty are claimed.
+          // which. So each statement's first run is sent to a server chosen here, ten to each,
+          // and the other runs once all thirty are claimed.
           const firsts = Array.from({ length: 30 }, (_, index) =>
             run(on, index % 3, "analyst", on.native(`select ${index} as n`)),
           );
