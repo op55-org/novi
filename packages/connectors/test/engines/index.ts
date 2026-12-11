@@ -1,6 +1,7 @@
 import type { ConformanceDescriptor } from "../support/conformance.ts";
 import { CLICKHOUSE } from "./clickhouse.ts";
 import { DUCKDB } from "./duckdb.ts";
+import { EXAMPLE } from "./example.ts";
 import { INFLUXDB } from "./influxdb.ts";
 import { MARIADB } from "./mariadb.ts";
 import { MYSQL } from "./mysql.ts";
@@ -9,10 +10,10 @@ import { REDSHIFT } from "./redshift.ts";
 import { SQLITE } from "./sqlite.ts";
 
 /**
- * The live engines the conformance suite runs on: one line for each.
- * `registry.test.ts` holds them to the engines the server registers.
+ * The live engines the server registers, as the conformance suite runs on
+ * them: one line for each. `registry.test.ts` holds them to the server's.
  */
-export const CONFORMANCE: readonly ConformanceDescriptor[] = [
+export const REGISTERED: readonly ConformanceDescriptor[] = [
   SQLITE,
   DUCKDB,
   POSTGRES,
@@ -22,3 +23,9 @@ export const CONFORMANCE: readonly ConformanceDescriptor[] = [
   REDSHIFT,
   INFLUXDB,
 ];
+
+/** Engines written in the tests from the package's entry point alone (`test/example/`). */
+export const EXAMPLES: readonly ConformanceDescriptor[] = [EXAMPLE];
+
+/** Every engine the conformance suite runs on. */
+export const CONFORMANCE: readonly ConformanceDescriptor[] = [...REGISTERED, ...EXAMPLES];

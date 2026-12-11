@@ -50,6 +50,12 @@ export interface ConformanceDescriptor {
   /** The engine's id, as the server registers it. */
   id: string;
   /**
+   * The registered engine whose languages it reads, for an engine the
+   * server does not register (the example, `test/example/`): its syntax and
+   * time types are that engine's. Its own id where absent.
+   */
+  speaks?: string;
+  /**
    * The engines the suite runs on: one, or several where one engine's
    * driver is tested against more than one (PGlite and a PostgreSQL
    * server). Each is a test engine of its own, with cases of its own.
@@ -420,7 +426,10 @@ async function notObserved(context: TestContext, what: string, why: Lacking): Pr
  * The suite on one engine, in a block marked with its name (`meta.engine`)
  * for the run's summary (`scripts/engine-cases-reporter.mjs`).
  */
-export function describeConformance(id: string, instance: ConformanceInstance): void {
+export function describeConformance(
+  descriptor: ConformanceDescriptor,
+  instance: ConformanceInstance,
+): void {
   const { name } = instance;
   describe(`${name} conformance`, { timeout: 60_000, meta: { engine: name } }, () => {
     let engine: Engine;
@@ -529,7 +538,7 @@ export function describeConformance(id: string, instance: ConformanceInstance): 
     });
 
     it("reports only date-and-time types its dialect classifies (Dialect.nativeTimes)", async () => {
-      const classified = nativeTimesOf(id);
+      const classified = nativeTimesOf(descriptor.speaks ?? descriptor.id);
       const reported: { name: string; databaseType: string }[] = [];
       // `orders.created_at` too, where the fixture has the common shape (`Engine.listing`).
       const asked = [engine.typesDemo ?? "SELECT * FROM types_demo ORDER BY id"];

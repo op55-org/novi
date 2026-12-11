@@ -56,7 +56,7 @@ export function postgresDriver(): Driver {
     },
     async connect(config, context) {
       return new PostgresConnection(
-        new WirePool(readServerSettings(config, FORM_OPTIONS), context, POSTGRES),
+        new WirePool(readServerSettings(config, FORM_OPTIONS), context, POSTGRES_WIRE),
       );
     },
   };
@@ -93,7 +93,7 @@ function preamble(timeoutMs: number, label: string): string {
 }
 
 /** What PostgreSQL is to the module the engines of its protocol share. */
-export const POSTGRES: WireEngine = {
+export const POSTGRES_WIRE: WireEngine = {
   displayName: "PostgreSQL",
   reads: new Set(["SELECT", "VALUES", "TABLE", "SHOW", "EXPLAIN"]),
   parser: postgresTypeParser,

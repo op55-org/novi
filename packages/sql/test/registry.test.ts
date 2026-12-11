@@ -2,7 +2,7 @@ import { SQL_LANGUAGE } from "@novi/core";
 import { builtinFunctions } from "@novi/query";
 import { describe, expect, it } from "vitest";
 import { supportedFunctions } from "../src/index.ts";
-import { DESCRIPTORS } from "./engines/index.ts";
+import { DESCRIPTORS, EXAMPLES, REGISTERED } from "./engines/index.ts";
 import registered from "./engines/registered.json" with { type: "json" };
 import { forEachDialect } from "./engines.ts";
 
@@ -19,7 +19,17 @@ describe("the engines the tests run on", () => {
     const server = [
       ...new Set(registered.flatMap((engine) => (engine.dialect === null ? [] : [engine.dialect]))),
     ].sort();
-    expect(DESCRIPTORS.map((descriptor) => descriptor.id).sort()).toEqual(server);
+    expect(REGISTERED.map((descriptor) => descriptor.id).sort()).toEqual(server);
+  });
+
+  it("hold the examples apart from the server's engines", () => {
+    const ids = registered.flatMap((engine) => [engine.id, engine.dialect]);
+    for (const example of EXAMPLES) {
+      expect({ id: example.id, registered: ids.includes(example.id) }).toEqual({
+        id: example.id,
+        registered: false,
+      });
+    }
   });
 
   it("each list the languages the server's engines of their dialect take, their SQL first", () => {

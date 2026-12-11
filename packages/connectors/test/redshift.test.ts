@@ -1,6 +1,6 @@
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { POSTGRES } from "../src/drivers/postgres/driver.ts";
+import { POSTGRES_WIRE } from "../src/drivers/postgres/driver.ts";
 import { WirePool } from "../src/drivers/postgres/wire.ts";
 import {
   assembleExternal,
@@ -632,7 +632,7 @@ INSERT INTO sys_query_detail VALUES
 
   it("reaches the run's report once its statement has ended", async () => {
     const wire = new WirePool({ ...local, port }, contextFor("redshift"), {
-      ...POSTGRES,
+      ...POSTGRES_WIRE,
       recordedRead: readRecorded,
     });
     try {

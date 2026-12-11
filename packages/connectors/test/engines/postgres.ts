@@ -174,7 +174,7 @@ export async function serverFixture(url: string): Promise<Fixture> {
  * confirms stops, and refuses a wrong password and a database that does not
  * exist; PGlite does neither.
  */
-async function conformanceOn(fixture: Fixture, server: boolean): Promise<Engine> {
+export async function conformanceOn(fixture: Fixture, server: boolean): Promise<Engine> {
   const unused = await closedPort();
   return {
     driver: postgresDriver(),

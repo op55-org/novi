@@ -1,4 +1,3 @@
-export { BATCH_BYTES, binaryText, READ_SLACK, valueBytes } from "./batch-bytes.ts";
 export { type Collected, type CollectedColumn, type CollectOptions, collect } from "./collect.ts";
 export {
   type ConnectContextOptions,
@@ -6,6 +5,7 @@ export {
   type HostLookup,
   splitList,
 } from "./context.ts";
+export * from "./driver-kit.ts";
 export { clickhouseDriver } from "./drivers/clickhouse/driver.ts";
 export {
   type DuckdbDriverOptions,
@@ -37,7 +37,6 @@ export {
   SIGN_IN_CALLER,
   sendOutbound,
 } from "./outbound.ts";
-export { runLabel, type StopReason, stoppedError } from "./run-control.ts";
 export { createSampleDatabase, type SampleDatabaseOptions } from "./sample/sample.ts";
 export { type SyncedCopy, type SyncedSourceContext, syncedDriver } from "./synced/driver.ts";
 export {
@@ -92,4 +91,3 @@ export {
 } from "./synced/sync.ts";
 export type * from "./synced/types.ts";
 export type * from "./types.ts";
-export { DEFAULT_STATEMENT_LIMIT } from "./types.ts";

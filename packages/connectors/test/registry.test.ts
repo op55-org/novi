@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CONFORMANCE } from "./engines/index.ts";
+import { CONFORMANCE, EXAMPLES, REGISTERED } from "./engines/index.ts";
 import registered from "./support/registered.json" with { type: "json" };
 
 /**
@@ -11,9 +11,20 @@ import registered from "./support/registered.json" with { type: "json" };
 describe("the engines the drivers' tests run on", () => {
   it("are every live engine the server registers, each once", () => {
     const live = registered.filter((engine) => !engine.synced).map((engine) => engine.id);
-    const tested = CONFORMANCE.map((descriptor) => descriptor.id);
+    const tested = REGISTERED.map((descriptor) => descriptor.id);
     expect([...tested].sort()).toEqual([...live].sort());
     expect(new Set(tested).size).toBe(tested.length);
+  });
+
+  it("hold the examples apart, each reading the languages of an engine the server registers", () => {
+    const ids = registered.map((engine) => engine.id);
+    for (const example of EXAMPLES) {
+      expect({ id: example.id, registered: ids.includes(example.id) }).toEqual({
+        id: example.id,
+        registered: false,
+      });
+      expect(ids).toContain(example.speaks);
+    }
   });
 
   it("name each instance once", () => {
