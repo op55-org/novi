@@ -2254,7 +2254,10 @@ agents' `run_query`, and a field's profile (when it was sampled). A result
 from a [synced source](#synced-sources) also says when its copy was taken
 (`asOf`), which a picture says in place of `computedAt`, and a download
 in its file's name; a download reads its source anew and says no other
-time.
+time. "Data as of …" is written in the zone the result's times are in
+(the report's), on a synced source's own page too (the source's zone, else
+the instance's report zone), so it reads as those times do wherever the
+person is.
 
 A result whose rows come in no particular order (a structured question
 whose last stage has no order: [Some rows](#structured-queries)) carries

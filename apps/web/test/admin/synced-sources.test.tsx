@@ -52,6 +52,17 @@ describe("a data source Novi copies", () => {
     expect(screen.getByText(/took 2.1 min · 18,250 rows · 42 requests/)).toBeTruthy();
   });
 
+  it("writes its copy's age in the zone its results are in, as every result's is written", async () => {
+    const api = new FakeNovi();
+    api.reportTimeZone = "Asia/Kolkata";
+    const source = copied(api);
+    openApp(`/admin/datasources/${source.id}`, api);
+    const header = await screen.findByRole("heading", { name: "Boards", level: 1 });
+    const facts = header.closest("header") as HTMLElement;
+    // 10:00 UTC is 15:30 in Kolkata, whatever zone the browser is in.
+    expect(await within(facts).findByText(/^Data as of .*3:30\sPM$/)).toBeTruthy();
+  });
+
   it("offers to stop a sync under way, once, and says plainly that it stopped", async () => {
     const user = userEvent.setup();
     const api = new FakeNovi();
