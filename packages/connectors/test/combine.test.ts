@@ -7,6 +7,7 @@ import {
   duckdbCombiner,
   duckdbDriver,
   heldBytes,
+  holdRows,
   type KeepOptions,
   type KeptColumn,
   keep,
@@ -16,6 +17,7 @@ import {
   type RunEnd,
   type RunHandle,
   sqliteDriver,
+  valueBytes,
 } from "../src/index.ts";
 import { csv, context as duckdbContext } from "./engines/duckdb.ts";
 import { context as sqliteContext, path as sqlitePath } from "./engines/sqlite.ts";
@@ -343,6 +345,65 @@ describe("keeping an input", () => {
         keep(handle, options(decodings, { signal: controller.signal })),
       ).rejects.toMatchObject({ code: "query-cancelled" });
       expect(released()).toBe(true);
+    });
+  });
+});
+
+describe("holding an answer as it was sent", () => {
+  it("a column at a time, each value as the driver gave it, counted as kept values are", async () => {
+    const sent: DriverValue[][] = [
+      [12n, "12.50", 0.25, true, "2024-01-02 03:04:05+00", { byteLength: 3 }],
+      [null, "-0.10", null, false, null, null],
+    ];
+    const { handle, released } = handleOf(
+      ["HUGEINT", "DECIMAL(18,2)", "DOUBLE", "BOOLEAN", "TIMESTAMPTZ", "BLOB"].map(
+        (type, index): [string, string] => [`c${index}`, type],
+      ),
+      [sent],
+    );
+    const held = await holdRows(handle, { maxRows: 10, maxBytes: 1_000_000 });
+    expect(held.columns.map((each) => each.values)).toEqual([
+      ["12", null],
+      ["12.50", "-0.10"],
+      [0.25, null],
+      [true, false],
+      ["2024-01-02 03:04:05+00", null],
+      ["<3 bytes>", null],
+    ]);
+    const counted = sent
+      .flat()
+      .reduce<number>(
+        (sum, value, index) =>
+          sum +
+          Math.max(
+            valueBytes(value),
+            heldBytes(held.columns[index % 6]?.values[Math.floor(index / 6)] ?? null),
+          ),
+        0,
+      );
+    expect({
+      ended: held.ended,
+      rows: held.rowCount,
+      bytes: held.bytes,
+      released: released(),
+    }).toEqual({ ended: "all", rows: 2, bytes: counted, released: false });
+  });
+
+  it("ends at its rows and its bytes, as kept values do, and lets the rows go", async () => {
+    const rows = (count: number) => Array.from({ length: count }, (_, i): DriverValue[] => [i]);
+    const many = handleOf([["c0", "INTEGER"]], [rows(3), rows(3)]);
+    const cut = await holdRows(many.handle, { maxRows: 4, maxBytes: 1_000_000 });
+    expect({ ended: cut.ended, rows: cut.rowCount, released: many.released() }).toEqual({
+      ended: "rows",
+      rows: 4,
+      released: true,
+    });
+    const wide = handleOf([["c0", "VARCHAR"]], [[["x".repeat(100)], ["y".repeat(100)]]]);
+    const full = await holdRows(wide.handle, { maxRows: 10, maxBytes: 150 });
+    expect({ ended: full.ended, rows: full.rowCount, released: wide.released() }).toEqual({
+      ended: "bytes",
+      rows: 1,
+      released: true,
     });
   });
 });

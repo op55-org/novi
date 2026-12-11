@@ -130,9 +130,10 @@ export interface KeepOptions {
 /** Reads a run's rows into kept columns, and always releases the handle. */
 export async function keep(handle: RunHandle, options: KeepOptions): Promise<Kept> {
   const { columns } = handle;
-  const iterator = handle.batches[Symbol.asyncIterator]();
   if (options.decodings.length !== columns.length) {
-    await iterator.return?.().catch(() => undefined);
+    await handle.batches[Symbol.asyncIterator]()
+      .return?.()
+      .catch(() => undefined);
     throw new NoviError(
       "internal",
       `The statement returned ${columns.length} columns where ${options.decodings.length} were expected.`,
@@ -148,6 +149,79 @@ export async function keep(handle: RunHandle, options: KeepOptions): Promise<Kep
         options.labels?.[index] ?? column.name,
       ),
   );
+  return readColumns(handle, keepers, options);
+}
+
+/** What `holdRows` is held to. */
+export interface HoldOptions {
+  /** The most rows to hold; one more ends reading as `rows`. */
+  maxRows: number;
+  /** The most bytes to hold, counted as `Kept.bytes` is; past them reading ends as `bytes`. */
+  maxBytes: number;
+  signal?: AbortSignal | undefined;
+  /** As `Date.now()` milliseconds. */
+  deadline?: number | undefined;
+}
+
+/**
+ * Holds a run's rows as `keep` holds an input, a column at a time and
+ * counted alike (`Kept.bytes`), each value as the driver handed it over
+ * and not read as its column's type: a whole number handed over as a
+ * `bigint` is held as its digits, and binary as the text that stands for
+ * it (`binaryText`), so a value costs held what `heldBytes` counts. For an
+ * answer written as it was sent: a combined download's file, held whole
+ * before its first byte. Always releases the handle.
+ */
+export async function holdRows(handle: RunHandle, options: HoldOptions): Promise<Kept> {
+  const readers = handle.columns.map((column) => new AsSent(column));
+  return readColumns(handle, readers, options);
+}
+
+/** One column's reader for `readColumns`. */
+interface ColumnReader {
+  /** A value as it is kept; undefined where it cannot be read as the column's type. */
+  read(value: DriverValue): KeptValue | undefined;
+  add(kept: KeptValue | undefined): void;
+  finish(): KeptColumn;
+}
+
+/** A column held as the driver handed its values over (`holdRows`). */
+class AsSent implements ColumnReader {
+  readonly #column: { name: string; databaseType: string; baseType: BaseType };
+  readonly #values: KeptValue[] = [];
+
+  constructor(column: { name: string; databaseType: string; baseType: BaseType }) {
+    this.#column = column;
+  }
+
+  read(value: DriverValue): KeptValue {
+    if (value === null || typeof value === "string" || typeof value === "number") return value;
+    if (typeof value === "boolean") return value;
+    if (typeof value === "bigint") return value.toString();
+    return "byteLength" in value ? binaryText(value.byteLength) : null;
+  }
+
+  add(kept: KeptValue | undefined): void {
+    this.#values.push(kept ?? null);
+  }
+
+  finish(): KeptColumn {
+    const { name, databaseType, baseType } = this.#column;
+    return { name, databaseType, baseType, values: this.#values, finer: false, lossy: false };
+  }
+}
+
+/**
+ * Reads a run's rows a column at a time through `readers`, within the rows,
+ * bytes, time, and cap `options` set, and always releases the handle.
+ */
+async function readColumns(
+  handle: RunHandle,
+  readers: readonly ColumnReader[],
+  options: HoldOptions & Pick<KeepOptions, "take">,
+): Promise<Kept> {
+  const iterator = handle.batches[Symbol.asyncIterator]();
+  const keepers = readers;
   let rowCount = 0;
   let bytes = 0;
   let ended: KeptEnd | undefined;
@@ -183,7 +257,7 @@ export async function keep(handle: RunHandle, options: KeepOptions): Promise<Kep
             ended = "bytes";
             break reading;
           }
-          const kept = (keepers[c] as Keeper).read(value);
+          const kept = (keepers[c] as ColumnReader).read(value);
           values.push(kept);
           rowBytes += Math.max(valueBytes(value), heldBytes(kept ?? null));
         }
@@ -317,7 +391,7 @@ export function plainDecimal(text: string): string | undefined {
 }
 
 /** One column's values, read as its type and kept. */
-class Keeper {
+class Keeper implements ColumnReader {
   readonly #name: string;
   readonly #databaseType: string;
   readonly #baseType: BaseType;

@@ -20,7 +20,9 @@ export { postgresDriver } from "./drivers/postgres/driver.ts";
 export { redshiftDriver } from "./drivers/redshift/driver.ts";
 export { sqliteDriver } from "./drivers/sqlite/driver.ts";
 export {
+  type HoldOptions,
   heldBytes,
+  holdRows,
   type KeepOptions,
   type Kept,
   type KeptColumn,
