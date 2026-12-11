@@ -2289,9 +2289,10 @@ execution and an entry, until the unit turns. A time a person gave, and
 
 ### Questions over several data sources
 
-Planned, in the order the [roadmap](roadmap.md) gives. Until it is built,
-the tables a question reads and the questions it is built on are of one
-data source, and a run refuses any other.
+Built in the query library, the compiler, and the server: a question
+whose joins read another data source runs, is saved, put on a dashboard,
+listed, and judged as below. The builder's picker offers other sources'
+tables next, in the order the [roadmap](roadmap.md) gives.
 
 **What a person can do.** In the builder, join a table or a saved
 question of another data source they may query, exactly as they join one
@@ -2451,8 +2452,13 @@ show the filter moved exactly where the rows answer alike.
 
 | Part | Runs at | As |
 | --- | --- | --- |
-| Each input | Its data source, through the pipeline | The person: authorized with the question, its row policies in its own statement, a place at its source's limit and at the person's while its statement runs, the cache and shared executions under its own key, within the run's time. Inputs run at once where places allow; one that fails fails the question, naming it. |
-| The rest | The combining engine, in an in-memory database made for the run | Nothing else is in it, and nothing outside is reachable from it: no file, no network, no extension installed or loaded, its settings locked once it is open. Its memory and threads are bounded, and its memory is held among the server's held results (`memory.ts`) before it opens. It is dropped when the run ends, fails, or is stopped. |
+| Each input | Its data source, through the pipeline | The person: authorized with the question, its row policies in its own statement, a place at its source's limit and at the person's while its statement runs, the cache and shared executions under its own key, within the run's time. Planning the question is its run's preparing, in the run's turn ([Running a query](#running-a-query), "Preparing in turns"); looking each input up in the cache takes a turn of the person's of its own, and waiting for its place, running it, and combining take none. At most `perUser` of one run's inputs run at once (all, for the system's work): more would only wait on each other. One that fails fails the question, naming it. Its values are held among the server's held results (`memory.ts`) from when they arrive until they are loaded. |
+| The rest | The combining engine, in an in-memory database made for the run | Nothing else is in it, and nothing outside is reachable from it: no file, no network, no extension installed or loaded, its settings locked once it is open. Its memory and threads are bounded on their own (`NOVI_COMBINE_MEMORY_MB`, two threads), beside the server's held results rather than among them, so at most `NOVI_COMBINE_AT_ONCE` times that. Room for its answer is held as any result's, once its inputs' values are given back. It is dropped when the run ends, fails, or is stopped. |
+
+No place is held while another is waited for: every input has given back
+its place at its source and at the person's limit before the place to
+combine is asked, so a person whose limit is one runs a question of three
+inputs to its end, and two such runs at once both end.
 
 The pipeline gains one phase, **plan**, between prepare and compile. Load
 decides, for each data source the question reads, whether the person may
@@ -2530,22 +2536,31 @@ results, 100,000 by default, and refuses past it. Here:
   values, each row policy as applied, the zones, its row bound, and that
   its values are kept for combining. It is kept only when it ended within
   its bound, for its source's lifetime, and shared by every run whose
-  input is the same statement, whichever question it is for.
-- The combined answer's key holds the rest's statement and values, the
-  combining engine's version, and each input's key in order, so one
-  person's combined answer goes to another only where every input's
-  statement and bound values are the same for both, row policies
-  included. It lives no longer than its shortest-lived input's source
-  allows, is not kept where any input's source keeps nothing, and goes
-  when any of its sources' connection, metadata, or lifetime changes.
-- Identical combined runs share one execution, on one server or several,
-  claimed as a statement is. A server stopped while an input runs loses
-  that input's claim when its lease lapses, and a run waiting on another
-  server takes it over; stopped while the combining runs, likewise for
-  the combined claim, whose new runner reads back the inputs kept and
-  runs the others. `pnpm several-servers` holds both.
-- The run is recorded once, with what its inputs' statements read added
-  together.
+  input is the same statement, whichever question it is for, on this
+  server or another (claimed as any statement is).
+- The combined answer is not kept: a run combines again over its inputs,
+  most of them from the cache, so it is never older than its
+  shortest-lived input, and nothing of it outlives a change of any of
+  its sources. Its key holds the rest's statement and values, the
+  combining limits, and each input's key in order: identical combined
+  runs on one server share one execution, and one person's goes to
+  another only where every input's statement and bound values are the
+  same for both, row policies included.
+- Across servers, inputs are shared, not the combining step: each
+  server combines for its own runs. A server stopped while an input runs
+  loses that input's claim when its lease lapses, and a run waiting on
+  another server takes it over; stopped while it combines, its own runs
+  end, and no other server waits on it.
+
+**What is recorded.** One `query_executions` row a run, with what its
+inputs' statements read added together, so what counts a person's reads
+(an agent's budget) counts every input. Each input that started has a
+row of its own in `query_execution_inputs`: its position, data source,
+statement hash, time, rows kept, whether the cache answered, its error,
+and what its statement read. A count or list of runs by data source
+reads those rows for a combined run, one for each source it read, with
+that input's own numbers; nothing in the app counts runs by source yet.
+They go with their run's row.
 
 **What access asks.** A combined question reads every table of every
 input, and every place that asks what a question reads asks it of each:
@@ -2554,19 +2569,24 @@ input, and every place that asks what a question reads asks it of each:
 | --- | --- |
 | A run | The whole graph at once, before anything runs: a saved question run as saved needs `view` on every table of every source it reads; a query composed (the builder, a drill, an agent) `query` on each; a question in SQL anywhere in it, that question's whole source. A data source the person may not use answers as one that is not there, whichever input it is. |
 | Row policies | Each in its own input's statement, with the person's attributes. |
-| Lists | `questions.read_tables` names each table's data source where it is not the question's, `reads_basis` holds each source's metadata generation, and a question belongs to each source it reads (`questions.read_sources`), so the job that works its tables out again runs for each; a list's statement judges each table at its own source, and a question built on one of another source is no longer unread for that alone. |
-| Dependents, "what reads this table", the access a person is shown | Every source a question reads. |
-| Moving, copying, the trash | As for one source: decided on every table the question reads. |
-| "View the SQL" | `native` on every source it reads; it shows each input's statement and the combining statement. |
-| Downloads | Inputs under the cap, as any run; the answer written from the combining engine within the download's limits. |
+| Lists | `questions.read_tables` names each table's data source where it is not the question's (and only then), and a list's statement judges each table at its own source; a question built on one of another source is read as one built on its own. `reads_basis` holds the question's own source's metadata generation alone, and the job that works its tables out again is its own source's: a join of another data source names its table, so what it reads there depends on no metadata, and what it reads through a saved question of another source is that question's row, decided as it is. |
+| Dependents | Questions of every source built on it (`built_on`). |
+| The access a person is shown | Who may see its data: every table of every source, each judged at its own (`access/readers.ts`). |
+| Moving, the trash | As for one source: decided on every table the question reads; a question in the trash that one of another source is built on refuses its run, as one of its own does. Saving a copy is saving a query the person composed. |
+| "View the SQL" | `native` on every source it reads; it shows each input's statement under its source's name, then the combining statement. Anyone else is answered as for one source whose SQL they may not see. |
+| Downloads, drills, previews | Combined, under the cap, as any run: a drill and a step's preview are queries the person composed, so they need `query` on each source; a download writes the answer from the combining engine within the download's limits. |
+| Value lists | Never combined. A field's values are of one table. A dashboard filter on a combined card lists from one input read alone at its source, as the person (`listedFrom` in `@novi/query`): a column of the first input from the question cut to what that input reads, narrowed by the other filters wired to what it still reads; a column of a joined table or saved question of another source from it alone, which the other filters do not narrow; a column computed where sources are combined, nothing. A filter applied to the card binds before the question is planned, so it moves into an input where the planning rules allow. Wiring one to a joined column is judged as the save judges any wire: the card's query with the condition, composed, on every source. |
 
 A person who may not read one input is answered exactly as for a question
 of one source whose table they may not read.
 
-**Agents.** `check_query`, `run_query`, and `draft_question` take a
-combined question as they take any, within their budgets, and their
-descriptions say so; `describe_table` says a table may be joined with
-tables of other data sources the person may query.
+**Agents.** `check_query` and `run_query` take a combined question as
+they take any, as the person and within the token's data sources: a
+token not given one of its sources is answered as for a table it may not
+see. A call takes one statement of the day's budget, and the bytes every
+input read. Planned: `draft_question` and the descriptions saying so;
+`describe_table` saying a table may be joined with tables of other data
+sources the person may query.
 
 **Not in this piece.**
 
@@ -2576,6 +2596,11 @@ tables of other data sources the person may query.
   input, as for a question built on a question today.
 - Inputs appended one under another.
 - Metrics over several sources, which follow with the semantic layer.
+- Times stored without a zone, from sources whose zones differ, where
+  the rest computes with them: refused, naming both sources and saying
+  to set both to one zone or use a time with a zone (passed through, they
+  are not refused). A limit to lift by reading each as an instant in its
+  own source's zone.
 
 ## Results
 
@@ -3903,8 +3928,10 @@ answered to that).
 - **A question keeps what it reads** beside its query: every table its
   query reads itself (its source, its joins' sources, and the tables it
   reaches through foreign keys, as the query pipeline resolves them;
-  `read_tables`), the questions it is built on (`built_on`, null for
-  none), and the longest chain of questions under it (`depth`). The
+  `read_tables`, each table of another data source naming it, and each
+  judged at its own), the questions it is built on, of any data source
+  (`built_on`, null for none), and the longest chain of questions under
+  it (`depth`). The
   questions built on one the person may not read are found once for a
   list, walking up through the index on `built_on`.
 - **What a key reaches can change without a save.** It depends on the
