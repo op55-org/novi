@@ -481,7 +481,11 @@ describe("a column of one's own", () => {
     await user.click(formula);
     await user.keyboard('[[Total] + "x"');
     const problems = await within(popover).findByRole("list", { name: "Problems" });
-    expect(problems.textContent).toContain("needs a number");
+    // The query library's words, as it gives them: what is wrong, by what was written, and what
+    // to write instead.
+    expect(problems.textContent).toBe(
+      'Error: “+” needs a number on each side, and "x" is text: write a number, such as 10, or a column of numbers.',
+    );
     expect(formula.getAttribute("aria-invalid")).toBe("true");
     await user.click(within(popover).getByRole("button", { name: "Add column" }));
     // Without a name, it asks for one.
@@ -489,6 +493,17 @@ describe("a column of one's own", () => {
     await user.type(within(popover).getByRole("textbox", { name: "Name" }), "Net");
     await user.click(within(popover).getByRole("button", { name: "Add column" }));
     expect(screen.getByRole("dialog", { name: "Add" })).toBeDefined();
+    expect(ran(api).stages[0]?.custom).toBeUndefined();
+  });
+
+  it("added with nothing written, says what to write, in the library's words", async () => {
+    const { api, user } = await onOrders();
+    const popover = await add(user, "Column of your own");
+    await user.type(within(popover).getByRole("textbox", { name: "Name" }), "Net");
+    await user.click(within(popover).getByRole("button", { name: "Add column" }));
+    expect(within(popover).getByRole("alert").textContent).toBe(
+      "Write a formula: columns in brackets, numbers, text in quotation marks, and functions by name.",
+    );
     expect(ran(api).stages[0]?.custom).toBeUndefined();
   });
 

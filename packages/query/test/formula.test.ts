@@ -148,23 +148,105 @@ describe("reading", () => {
     expect(read("1e3").expr).toEqual(lit(1000));
   });
 
-  it("says where it cannot be read, in words", () => {
+  it("says where it cannot be read, and what to write instead", () => {
     const cases: [string, string, string][] = [
-      ["[Totl] + 1", "[Totl]", "There is no column named “Totl” here."],
-      ["[Total] +", "", "The formula ends where a value should follow."],
-      ["([Total] + 1", "(", "A closing parenthesis is missing."],
-      ["[Total] + 1)", ")", "This closing parenthesis has no opening one."],
-      ["[Total", "[Total", "This column's name has no closing bracket."],
-      ["1 < [Total] < 3", "<", "Compare two values at a time; join comparisons with and."],
+      ["[Totl] + 1", "[Totl]", "There is no column named “Totl” here: did you mean [Total]?"],
       [
-        "Total + 1",
-        "Total",
-        "There is no function named Total. Columns are written in brackets: [Total].",
+        "[Nothing like it] + 1",
+        "[Nothing like it]",
+        "There is no column named “Nothing like it” here: type [ to see the columns there are.",
       ],
-      ["sum + 1", "sum", "sum is a function: write what it takes in parentheses after it."],
-      ["round([Total], , 2)", ",", "A value is missing here."],
-      ["[Total] # 2", "#", "“#” cannot be read in a formula."],
-      ["", "", "Write a formula."],
+      [
+        "[Total] +",
+        "",
+        "The formula ends where a value should follow: write a column, a number, or a function after “+”.",
+      ],
+      ["([Total] + 1", "(", "This parenthesis is not closed: write ) where what it holds ends."],
+      [
+        "[Total] + 1)",
+        ")",
+        "This closing parenthesis has no opening one: remove it, or write ( where what it closes starts.",
+      ],
+      ["[Total", "[Total", "This column's name has no closing bracket: write ] after it."],
+      ['"abc', '"abc', 'This text has no closing quotation mark: write " after it.'],
+      [
+        '"a\\q"',
+        '"a\\q"',
+        'This text has a backslash that cannot be read: write \\\\ for a backslash, and \\" for a quotation mark.',
+      ],
+      [
+        "1 < [Total] < 3",
+        "<",
+        "Compare two values at a time: write 1 < [Total] and [Total] < … to compare three.",
+      ],
+      ["Total + 1", "Total", "Columns are written in brackets: write [Total]."],
+      ["Totl + 1", "Totl", "Columns are written in brackets: write [Total]."],
+      [
+        "sume + 1",
+        "sume",
+        "There is no function named sume: did you mean sum(…)? Columns are written in brackets.",
+      ],
+      [
+        "Frobnicate + 1",
+        "Frobnicate",
+        "There is no function or column named Frobnicate: write columns in brackets, and type a function's first letters to see the functions there are.",
+      ],
+      [
+        "sum + 1",
+        "sum",
+        "sum is a function: write what it takes in parentheses after it, as sum(value).",
+      ],
+      ["round([Total], , 2)", ",", "A value is missing here: write one, or remove the comma."],
+      [
+        "[Total] [Quantity]",
+        "[Quantity]",
+        "“[Quantity]” follows a value with nothing between them: write an operator, such as + or *, between them, or a comma between a function's values.",
+      ],
+      [
+        "* 2",
+        "*",
+        "A value should come before “*”: write a column, a number, or a function there.",
+      ],
+      [
+        'timeBucket([Created at], unit: "month", unit: "year")',
+        "unit",
+        "unit is given twice: write it once.",
+      ],
+      [
+        'timeBucket(unit: "month", [Created at])',
+        "[Created at]",
+        "Values come before named options: move this value before them.",
+      ],
+      [
+        "round([Total]",
+        "round(",
+        "The parentheses after round are not closed: write ) after its last value.",
+      ],
+      [
+        "attribute(1)",
+        "attribute(1)",
+        'attribute(…) takes a name written as text, such as attribute("region").',
+      ],
+      [
+        "timeBucket([Created at], unit: [x])",
+        "[x]",
+        "This option's value cannot be read: write text in quotation marks, a number, true, false, or null.",
+      ],
+      [
+        "1234567890123456789012345678901234567890",
+        "1234567890123456789012345678901234567890",
+        "This number has more digits than a database holds (38): write it with 38 digits or fewer.",
+      ],
+      [
+        "[Total] # 2",
+        "#",
+        "“#” cannot be read in a formula: write columns in brackets, text in quotation marks, and functions by name.",
+      ],
+      [
+        "",
+        "",
+        "Write a formula: columns in brackets, numbers, text in quotation marks, and functions by name.",
+      ],
     ];
     for (const [text, where, message] of cases) {
       const parsed = read(text);
@@ -188,31 +270,254 @@ describe("checking a formula where it goes", () => {
     );
   });
 
-  it("says the library's diagnostics at the place they are", () => {
+  it("says the library's diagnostics at the place they are, in the formula's words, with what to write", () => {
     const check = (text: string, target = custom0, extra: Partial<EditContext> = {}) => {
       const reading = readFormula(ordersQuery(), target, text, { ...context, ...extra });
       return reading.problems.map((problem) => [at(text, problem), problem.message]);
     };
-    expect(check('[Total] + "x"')).toEqual([['"x"', "Add needs a number."]]);
-    expect(check("round([Total], [Quantity])")).toEqual([
-      ["[Quantity]", "The digits of Round must be a constant."],
-    ]);
-    expect(check("1 + sum([Total])")).toEqual([
-      ["sum([Total])", "Sum is a summary: use it in the summarize step."],
-    ]);
-    expect(check("frobnicate([Total])")).toEqual([
-      ["frobnicate([Total])", "There is no function named frobnicate."],
-    ]);
-    expect(check("[Total] + 1", summary)).toEqual([
-      ["[Total]", "Total must be inside a summary such as Sum or Count."],
-      ["[Total] + 1", "A summary needs an aggregate such as Count or Sum."],
-    ]);
-    expect(check("median([Total])", summary, { supports: new Set(["sum", "count"]) })).toEqual([
-      ["median([Total])", "This data source cannot compute Median."],
-    ]);
-    expect(check('timeBucket([Created at], unit: "fortnight")')).toEqual([
-      ['unit: "fortnight"', expect.stringContaining("Truncate has an invalid option")],
-    ]);
+    const cases: [string, FormulaTarget, Partial<EditContext>, [string, string][]][] = [
+      [
+        '[Total] - "x"',
+        custom0,
+        {},
+        [
+          [
+            '"x"',
+            '“-” needs a number on each side, and "x" is text: write a number, such as 10, or a column of numbers.',
+          ],
+        ],
+      ],
+      [
+        '[Total] - "12"',
+        custom0,
+        {},
+        [
+          [
+            '"12"',
+            '“-” needs a number on each side, and "12" is text: write it without quotation marks, as 12.',
+          ],
+        ],
+      ],
+      [
+        "[Total] - [Status]",
+        custom0,
+        {},
+        [
+          [
+            "[Status]",
+            "“-” needs a number on each side, and “[Status]” is text: write a number, such as 10, or a column of numbers, or toNumber([Status]) for the number its text holds.",
+          ],
+        ],
+      ],
+      [
+        "lower([Total])",
+        custom0,
+        {},
+        [
+          [
+            "[Total]",
+            'lower(…) needs text, and “[Total]” is a number: write text in quotation marks, such as "paid", or toText([Total]).',
+          ],
+        ],
+      ],
+      [
+        "countIf([Total])",
+        summary,
+        {},
+        [
+          [
+            "[Total]",
+            "countIf(…) needs a condition (true or false), and “[Total]” is a number: write a comparison, such as [Total] > 0.",
+          ],
+        ],
+      ],
+      [
+        'coalesce([Total], "x")',
+        custom0,
+        {},
+        [
+          [
+            '"x"',
+            'coalesce(…) needs values of one kind, and "x" is text where the others are a number: write a number here.',
+          ],
+        ],
+      ],
+      [
+        "round([Total], [Quantity])",
+        custom0,
+        {},
+        [
+          [
+            "[Quantity]",
+            "The digits of round(…) must be the same for every row, and “[Quantity]” changes from row to row: write a number, such as 2.",
+          ],
+        ],
+      ],
+      [
+        "round()",
+        custom0,
+        {},
+        [
+          [
+            "round()",
+            "round(…) takes 1 to 2 values, and none is given: write it as round(value, digits?).",
+          ],
+        ],
+      ],
+      [
+        "sum([Total], [Quantity])",
+        summary,
+        {},
+        [
+          [
+            "sum([Total], [Quantity])",
+            "sum(…) takes 1 value, and 2 are given: write it as sum(value).",
+          ],
+        ],
+      ],
+      [
+        "1 + sum([Total])",
+        custom0,
+        {},
+        [
+          [
+            "sum([Total])",
+            "“sum([Total])” adds up many rows, and a column of your own has a value for each row: write it as a summary instead, or leave out sum(…).",
+          ],
+        ],
+      ],
+      [
+        "sum(count())",
+        summary,
+        {},
+        [
+          [
+            "count()",
+            "“count()” is a summary inside another, which a summary cannot hold: write the summaries side by side instead, such as sum([Total]) / count().",
+          ],
+        ],
+      ],
+      [
+        "frobnicate([Total])",
+        summary,
+        {},
+        [
+          [
+            "frobnicate([Total])",
+            "There is no function named frobnicate: type its first letters to see the functions there are.",
+          ],
+        ],
+      ],
+      [
+        "sume([Total])",
+        summary,
+        {},
+        [["sume([Total])", "There is no function named sume: did you mean sum(…)?"]],
+      ],
+      [
+        "[Total] + 1",
+        summary,
+        {},
+        [
+          [
+            "[Total] + 1",
+            "A summary adds up many rows, and this formula has nothing that does: write it inside a function that does, such as sum([Total] + 1), or use count().",
+          ],
+        ],
+      ],
+      [
+        "sum([Total]) + [Quantity]",
+        summary,
+        {},
+        [
+          [
+            "[Quantity]",
+            "“[Quantity]” has a value for each row, and a summary has one for many: write it inside a function that adds rows up, such as sum([Quantity]) or max([Quantity]).",
+          ],
+        ],
+      ],
+      [
+        "median([Total])",
+        summary,
+        { supports: new Set(["sum", "count"]) },
+        [
+          [
+            "median([Total])",
+            "This data source's database cannot work out median(…): write the formula without it.",
+          ],
+        ],
+      ],
+      [
+        'timeBucket([Created at], unit: "fortnight")',
+        custom0,
+        {},
+        [
+          [
+            'unit: "fortnight"',
+            'timeBucket(…)\'s option unit cannot be "fortnight": write one of "minute", "hour", "day", "week", "month", "quarter", "year".',
+          ],
+        ],
+      ],
+      [
+        "percentile([Total], p: 2)",
+        summary,
+        {},
+        [["p: 2", "percentile(…)'s option p cannot be 2: write a number up to 1."]],
+      ],
+      [
+        "percentile([Total])",
+        summary,
+        {},
+        [
+          [
+            "percentile([Total])",
+            "percentile(…) needs its option p: write percentile([Total], p: …).",
+          ],
+        ],
+      ],
+      [
+        "round([Total], digits: 2)",
+        custom0,
+        {},
+        [["digits: 2", "round(…) takes no options: remove “digits: 2”."]],
+      ],
+      [
+        'date("2026-13-45")',
+        custom0,
+        {},
+        [
+          [
+            'date("2026-13-45")',
+            '"2026-13-45" is not a date: write a year, a month, and a day, such as date("2026-01-15").',
+          ],
+        ],
+      ],
+      [
+        "case([Total], 1, 2)",
+        custom0,
+        {},
+        [
+          [
+            "case([Total], 1, 2)",
+            'Value 1 of a case is where a condition goes: write a comparison there, such as [Status] = "paid".',
+          ],
+        ],
+      ],
+      [
+        'attribute("region")',
+        custom0,
+        {},
+        [
+          [
+            'attribute("region")',
+            "attribute(…) is for row policies: in a question, write a value or a column instead.",
+          ],
+        ],
+      ],
+    ];
+    for (const [text, target, extra, said] of cases) {
+      expect(check(text, target, extra), text).toEqual(said);
+    }
   });
 
   it("checks a column of one's own against the columns before it only", () => {
@@ -231,7 +536,9 @@ describe("checking a formula where it goes", () => {
       context,
     );
     expect(first.expr).toBeUndefined();
-    expect(first.problems[0]?.message).toBe("There is no column named “Plus one” here.");
+    expect(first.problems[0]?.message).toBe(
+      "There is no column named “Plus one” here: type [ to see the columns there are.",
+    );
     const second = readFormula(
       query,
       { stage: 0, clause: "custom", index: 1 },

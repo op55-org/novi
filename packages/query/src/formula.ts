@@ -9,14 +9,15 @@ import type {
   Stage,
   StructuredQuery,
 } from "@novi/core";
-import { type Diagnostic, formatPath, parsePath } from "./diagnostics.ts";
+import { type Diagnostic, formatPath, parsePath, pathWithin } from "./diagnostics.ts";
 import type { EditContext } from "./edits.ts";
 import { sameExpr } from "./equal.ts";
+import { closestName, formulaName, formulaWords, signature } from "./formula-words.ts";
 import { builtinFunctions } from "./functions/index.ts";
 import type { FunctionDef, FunctionRegistry } from "./functions/registry.ts";
 import { uniqueName } from "./names.ts";
 import { resolve } from "./resolve.ts";
-import type { ResolvedQuery } from "./resolved.ts";
+import type { ResolvedExpr, ResolvedQuery } from "./resolved.ts";
 import { type ScopePoint, scopeOf } from "./scope.ts";
 import { numberLiteral } from "./types.ts";
 
@@ -71,21 +72,6 @@ export interface FormulaColumn {
 // ---------------------------------------------------------------------------
 // Names of functions
 // ---------------------------------------------------------------------------
-
-/**
- * A function's name in formulas: its registry name in camel case
- * (`count-distinct` is `countDistinct`), or for an operator its display
- * name (`+` is `add`), used where it is not written between its arguments.
- */
-export function formulaName(def: Pick<FunctionDef, "name" | "displayName">): string {
-  const base = /^[A-Za-z][A-Za-z0-9-]*$/.test(def.name) ? def.name : def.displayName;
-  const words = base.split(/[^A-Za-z0-9]+/).filter((word) => word !== "");
-  return words
-    .map((word, index) =>
-      index === 0 ? word.toLowerCase() : word[0]?.toUpperCase() + word.slice(1).toLowerCase(),
-    )
-    .join("");
-}
 
 /** The functions by their formula names, matched without regard to case. */
 function functionsByName(functions: FunctionRegistry): Map<string, FunctionDef> {
@@ -361,7 +347,7 @@ function tokenize(text: string): Token[] {
         }
       }
       if (end >= text.length) {
-        throw new FormulaError("This column's name has no closing bracket.", {
+        throw new FormulaError("This column's name has no closing bracket: write ] after it.", {
           from: at,
           to: text.length,
         });
@@ -380,7 +366,7 @@ function tokenize(text: string): Token[] {
       let end = at + 1;
       while (end < text.length && text[end] !== '"') end += text[end] === "\\" ? 2 : 1;
       if (end >= text.length) {
-        throw new FormulaError("This text has no closing quotation mark.", {
+        throw new FormulaError('This text has no closing quotation mark: write " after it.', {
           from: at,
           to: text.length,
         });
@@ -390,10 +376,13 @@ function tokenize(text: string): Token[] {
       try {
         value = JSON.parse(escapeControls(raw));
       } catch {
-        throw new FormulaError("This text has a backslash that cannot be read.", {
-          from: at,
-          to: end + 1,
-        });
+        throw new FormulaError(
+          'This text has a backslash that cannot be read: write \\\\ for a backslash, and \\" for a quotation mark.',
+          {
+            from: at,
+            to: end + 1,
+          },
+        );
       }
       tokens.push({ kind: "string", text: raw, value: String(value), from: at, to: end + 1 });
       at = end + 1;
@@ -453,10 +442,13 @@ function tokenize(text: string): Token[] {
       continue;
     }
     const symbol = String.fromCodePoint(text.codePointAt(at) ?? 0);
-    throw new FormulaError(`“${symbol}” cannot be read in a formula.`, {
-      from: at,
-      to: at + symbol.length,
-    });
+    throw new FormulaError(
+      `“${symbol}” cannot be read in a formula: write columns in brackets, text in quotation marks, and functions by name.`,
+      {
+        from: at,
+        to: at + symbol.length,
+      },
+    );
   }
   tokens.push({ kind: "end", text: "", value: "", from: text.length, to: text.length });
   return tokens;
@@ -488,7 +480,7 @@ function jsonEnd(text: string, start: number): number {
     }
     at += 1;
   }
-  throw new FormulaError("This option's value has no closing brace.", {
+  throw new FormulaError("This option's value has no closing brace: write } after it.", {
     from: start,
     to: text.length,
   });
@@ -535,7 +527,7 @@ export function parseFormula(
   functions: FunctionRegistry = builtinFunctions(),
 ): FormulaParse {
   try {
-    const parser = new Parser(tokenize(text), columns, functionsByName(functions));
+    const parser = new Parser(text, tokenize(text), columns, functionsByName(functions));
     const node = parser.formula();
     const spans = new Map<string, FormulaSpan>();
     return { expr: toExpr(node, "", spans), problems: [], spans };
@@ -554,15 +546,18 @@ const looseName = (name: string): string =>
 
 class Parser {
   private at = 0;
+  private readonly text: string;
   private readonly tokens: Token[];
   private readonly columns: readonly FormulaColumn[];
   private readonly functions: Map<string, FunctionDef>;
 
   constructor(
+    text: string,
     tokens: Token[],
     columns: readonly FormulaColumn[],
     functions: Map<string, FunctionDef>,
   ) {
+    this.text = text;
     this.tokens = tokens;
     this.columns = columns;
     this.functions = functions;
@@ -582,22 +577,52 @@ class Parser {
     return token.kind === "name" && token.value.toLowerCase() === word;
   }
 
+  /** What a token that cannot go where it is says: what is missing before it, or what is in its way. */
   private unexpected(token: Token): FormulaError {
+    const before = this.tokens
+      .filter((each) => each.to <= token.from && each.kind !== "end")
+      .at(-1);
     if (token.kind === "end") {
-      return new FormulaError("The formula ends where a value should follow.", token);
+      return new FormulaError(
+        before
+          ? `The formula ends where a value should follow: write a column, a number, or a function after “${before.text}”.`
+          : "The formula ends where a value should follow: write a column, a number, or a function.",
+        token,
+      );
     }
-    return new FormulaError(`“${token.text}” cannot go here.`, token);
+    const startsValue = ["column", "number", "string", "name", "(", "json"].includes(token.kind);
+    const endsValue =
+      before !== undefined && ["column", "number", "string", "name", ")"].includes(before.kind);
+    if (startsValue && endsValue) {
+      return new FormulaError(
+        `“${token.text}” follows a value with nothing between them: write an operator, such as + or *, between them, or a comma between a function's values.`,
+        token,
+      );
+    }
+    if (!startsValue && !endsValue) {
+      return new FormulaError(
+        `A value should come before “${token.text}”: write a column, a number, or a function there.`,
+        token,
+      );
+    }
+    return new FormulaError(`“${token.text}” cannot go here: remove it.`, token);
   }
 
   formula(): Node {
     if (this.peek().kind === "end") {
-      throw new FormulaError("Write a formula.", this.peek());
+      throw new FormulaError(
+        "Write a formula: columns in brackets, numbers, text in quotation marks, and functions by name.",
+        this.peek(),
+      );
     }
     const node = this.or();
     const rest = this.peek();
     if (rest.kind !== "end") {
       if (rest.kind === ")")
-        throw new FormulaError("This closing parenthesis has no opening one.", rest);
+        throw new FormulaError(
+          "This closing parenthesis has no opening one: remove it, or write ( where what it closes starts.",
+          rest,
+        );
       throw this.unexpected(rest);
     }
     return node;
@@ -674,7 +699,12 @@ class Parser {
     const right = this.additive();
     const after = this.peek();
     if (after.kind === "operator" && BINARY[after.value]?.precedence === COMPARISON_PRECEDENCE) {
-      throw new FormulaError("Compare two values at a time; join comparisons with and.", after);
+      const first = this.text.slice(left.from, left.to).trim();
+      const middle = this.text.slice(right.from, right.to).trim();
+      throw new FormulaError(
+        `Compare two values at a time: write ${first} ${token.value} ${middle} and ${middle} ${after.value} … to compare three.`,
+        after,
+      );
     }
     return { kind: "call", fn: token.value, args: [left, right], from: left.from, to: right.to };
   }
@@ -746,10 +776,13 @@ class Parser {
         const close = this.next();
         if (close.kind !== ")") {
           if (close.kind === "end") {
-            throw new FormulaError("A closing parenthesis is missing.", {
-              from: token.from,
-              to: token.to,
-            });
+            throw new FormulaError(
+              "This parenthesis is not closed: write ) where what it holds ends.",
+              {
+                from: token.from,
+                to: token.to,
+              },
+            );
           }
           throw this.unexpected(close);
         }
@@ -774,7 +807,16 @@ class Parser {
         token,
       );
     }
-    throw new FormulaError(`There is no column named “${token.value}” here.`, token);
+    const near = closestName(
+      token.value,
+      this.columns.map((column) => column.name),
+    );
+    throw new FormulaError(
+      near
+        ? `There is no column named “${token.value}” here: did you mean [${near}]?`
+        : `There is no column named “${token.value}” here: type [ to see the columns there are.`,
+      token,
+    );
   }
 
   /** A word: a constant, a constant of a kind, or a function's call. */
@@ -793,10 +835,25 @@ class Parser {
       }
       if (KEYWORDS.has(word)) throw this.unexpected(token);
       const def = this.functions.get(word);
+      if (def) {
+        throw new FormulaError(
+          `${formulaName(def)} is a function: write what it takes in parentheses after it, as ${signature(def)}.`,
+          token,
+        );
+      }
+      const column =
+        this.columns.find((each) => looseName(each.name) === looseName(token.value))?.name ??
+        closestName(
+          token.value,
+          this.columns.map((each) => each.name),
+        );
+      const near = closestName(token.value, [...this.functions.values()].map(formulaName));
       throw new FormulaError(
-        def
-          ? `${formulaName(def)} is a function: write what it takes in parentheses after it.`
-          : `There is no function named ${token.text}. Columns are written in brackets: [${token.text}].`,
+        column
+          ? `Columns are written in brackets: write [${column}].`
+          : near
+            ? `There is no function named ${token.text}: did you mean ${near}(…)? Columns are written in brackets.`
+            : `There is no function or column named ${token.text}: write columns in brackets, and type a function's first letters to see the functions there are.`,
         token,
       );
     }
@@ -808,20 +865,23 @@ class Parser {
       for (;;) {
         const start = this.peek();
         if (start.kind === "," || start.kind === ")") {
-          throw new FormulaError("A value is missing here.", start);
+          throw new FormulaError("A value is missing here: write one, or remove the comma.", start);
         }
         if (start.kind === "name" && this.peek(1).kind === ":") {
           this.next();
           this.next();
           if (Object.hasOwn(options, start.value)) {
-            throw new FormulaError(`${start.value} is given twice.`, start);
+            throw new FormulaError(`${start.value} is given twice: write it once.`, start);
           }
           const value = this.optionValue();
           options[start.value] = value.value;
           optionsSpan = { from: optionsSpan?.from ?? start.from, to: value.to };
         } else {
           if (optionsSpan) {
-            throw new FormulaError("Values come before named options.", start);
+            throw new FormulaError(
+              "Values come before named options: move this value before them.",
+              start,
+            );
           }
           args.push(this.or());
         }
@@ -829,10 +889,13 @@ class Parser {
         if (separator.kind === ")") break;
         if (separator.kind !== ",") {
           if (separator.kind === "end") {
-            throw new FormulaError(`The parentheses after ${token.text} are not closed.`, {
-              from: token.from,
-              to: open.to,
-            });
+            throw new FormulaError(
+              `The parentheses after ${token.text} are not closed: write ) after its last value.`,
+              {
+                from: token.from,
+                to: open.to,
+              },
+            );
           }
           throw this.unexpected(separator);
         }
@@ -848,7 +911,10 @@ class Parser {
     if (word === "attribute" && Object.keys(options).length === 0) {
       const [arg] = args;
       if (args.length !== 1 || arg?.kind !== "literal" || typeof arg.literal.value !== "string") {
-        throw new FormulaError("attribute(…) takes a name written as text.", span);
+        throw new FormulaError(
+          'attribute(…) takes a name written as text, such as attribute("region").',
+          span,
+        );
       }
       return { kind: "attribute", name: arg.literal.value, ...span };
     }
@@ -910,7 +976,10 @@ class Parser {
       default:
         break;
     }
-    throw new FormulaError("An option's value is text, a number, true, false, or null.", token);
+    throw new FormulaError(
+      "This option's value cannot be read: write text in quotation marks, a number, true, false, or null.",
+      token,
+    );
   }
 }
 
@@ -922,7 +991,10 @@ function toExpr(node: Node, path: string, spans: Map<string, FormulaSpan>): Expr
     case "number": {
       const literal = numberLiteral(node.text);
       if (!literal) {
-        throw new FormulaError("This number has more digits than a database holds (38).", node);
+        throw new FormulaError(
+          "This number has more digits than a database holds (38): write it with 38 digits or fewer.",
+          node,
+        );
       }
       return literal.as === undefined
         ? { type: "literal", value: literal.value }
@@ -1103,28 +1175,58 @@ export function readFormula(
   const partPath = formatPath(["stages", target.stage, target.clause, placed.index]);
   const exprPath = `${partPath}.expr`;
   const whole = { from: 0, to: text.length };
+  const nodes = new Map<string, ResolvedExpr>();
+  if (part) nodesOf(part.expr, nodes);
+  const functions = context.functions ?? builtinFunctions();
   const problems: FormulaProblem[] = [];
   const seen = new Set<string>();
+  // A summary with no aggregate is said once, of the whole formula, not again at each column;
+  // and what is inside a function that does not exist is not judged against it.
+  const summarizesNothing = resolved.diagnostics.some(
+    (diagnostic) => diagnostic.code === "aggregate-required" && diagnostic.path === exprPath,
+  );
+  const unknown = resolved.diagnostics
+    .filter((diagnostic) => diagnostic.code === "unknown-function")
+    .map((diagnostic) => diagnostic.path);
   for (const diagnostic of resolved.diagnostics) {
     // The part's name is not the formula's: its editor checks it.
     if (diagnostic.code === "duplicate-name" || diagnostic.code === "invalid-name") continue;
+    if (
+      summarizesNothing &&
+      diagnostic.code === "aggregate-required" &&
+      diagnostic.path !== exprPath
+    ) {
+      continue;
+    }
+    if (unknown.some((path) => path !== diagnostic.path && pathWithin(diagnostic.path, path))) {
+      continue;
+    }
     const found = spanOf(diagnostic, partPath, exprPath, parsed.spans);
     if (found === undefined) continue;
     const span = found === "whole" ? whole : found;
-    const key = `${span.from}:${span.to}:${diagnostic.message}`;
+    const message = formulaWords(diagnostic, {
+      text,
+      span,
+      nodes,
+      functions,
+      operators: WRITTEN_AS_OPERATORS,
+      clause: target.clause,
+    });
+    const key = `${span.from}:${span.to}:${message}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    problems.push({
-      from: span.from,
-      to: span.to,
-      message: diagnostic.message,
-      severity: diagnostic.severity,
-    });
+    problems.push({ from: span.from, to: span.to, message, severity: diagnostic.severity });
   }
   problems.sort((a, b) =>
     a.severity === b.severity ? a.from - b.from : a.severity === "error" ? -1 : 1,
   );
   return { expr: parsed.expr, type: part?.expr.type, problems };
+}
+
+/** Each expression of a part by its path, down through calls; a custom column it uses is its own part. */
+function nodesOf(expr: ResolvedExpr, nodes: Map<string, ResolvedExpr>): void {
+  nodes.set(expr.path, expr);
+  if (expr.kind === "call") for (const arg of expr.args) nodesOf(arg, nodes);
 }
 
 /** Where a diagnostic of the placed part falls in the formula; undefined when it is not about the formula. */
@@ -1276,16 +1378,6 @@ export function formulaCompletions(
   return found
     .sort((a, b) => a.rank - b.rank || a.order - b.order)
     .map((entry) => entry.completion);
-}
-
-/** "sum(value)", "substring(text, start, length?)", "timeBucket(time, unit: …)". */
-function signature(def: FunctionDef): string {
-  const params = def.params.map(
-    (param) => `${param.name}${param.variadic ? "…" : ""}${param.optional ? "?" : ""}`,
-  );
-  const shape = (def.options as { shape?: Record<string, unknown> } | undefined)?.shape;
-  const options = shape ? Object.keys(shape).map((key) => `${key}: …`) : [];
-  return `${formulaName(def)}(${[...params, ...options].join(", ")})`;
 }
 
 /**

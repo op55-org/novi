@@ -409,10 +409,6 @@
   margin: var(--space-2) 0 0;
 }
 
-.question-problems__code {
-  font: var(--text-code);
-}
-
 .question-fields {
   display: grid;
   gap: var(--space-3);
