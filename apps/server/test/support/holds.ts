@@ -3,13 +3,16 @@ import {
   type CombiningDatabase,
   type Connection,
   type Driver,
+  type RunEnd,
+  type RunHandle,
   stoppedError,
 } from "@novi/connectors";
 
 /**
  * Points a run can be held at between two of its steps, for tests that
  * act while it is there: a data source's statement before it reaches the
- * engine, and the combining step's loading of an input and its statement.
+ * engine, the combining step's loading of an input and its statement, and
+ * any statement's first rows before they are read (`rows`).
  * A hold catches the next arrival at its point that matches (a statement's
  * text, where it gives one); a stop while
  * held ends that arrival as the engine would (`cancelled`), and is counted.
@@ -17,7 +20,8 @@ import {
 export type HoldPoint =
   | { at: "statement"; text?: RegExp | undefined }
   | { at: "load" }
-  | { at: "combine"; text?: RegExp | undefined };
+  | { at: "combine"; text?: RegExp | undefined }
+  | { at: "rows"; text?: RegExp | undefined };
 
 export interface Held {
   /** Resolves when an arrival reaches the point, and waits there. */
@@ -30,7 +34,11 @@ export interface Held {
 export interface Seen {
   /** Statements that reached an engine, combining steps' included. */
   started: number;
-  /** Statements stopped while held or while their rows were read. */
+  /**
+   * Statements stopped: while held, by their run's signal while their rows
+   * were read, or ended before their last row (read no further, or failed
+   * at the engine, as a time limit fails them). Each counted once.
+   */
   stopped: number;
   /** Combining databases opened, and closed. */
   opened: number;
@@ -55,6 +63,7 @@ interface Pending {
 export function createHolds(): Holds {
   const pending: Pending[] = [];
   const seen: Seen = { started: 0, stopped: 0, opened: 0, closed: 0 };
+  const STOPPED: RunEnd = { complete: false, cut: "stopped" };
   const matches = (point: HoldPoint, at: HoldPoint["at"], text: string) =>
     point.at === at && (point.at === "load" || (point.text?.test(text) ?? true));
 
@@ -67,7 +76,8 @@ export function createHolds(): Holds {
     caught.reach();
     await new Promise<void>((resolve, reject) => {
       const stop = () => {
-        seen.stopped++;
+        // A statement held at its first rows is counted by its handle, once.
+        if (at !== "rows") seen.stopped++;
         reject(stoppedError("cancelled"));
       };
       if (signal?.aborted) {
@@ -83,14 +93,53 @@ export function createHolds(): Holds {
     });
   };
 
-  /** Counts a statement stopped while its rows are read. */
-  const watched = (signal: AbortSignal) => {
+  /**
+   * A statement's handle that counts it stopped, once, when its signal
+   * aborts before its last row or its rows end early; its first rows pass
+   * the `rows` point.
+   */
+  const watched = (handle: RunHandle, text: string, signal: AbortSignal): RunHandle => {
     seen.started++;
-    if (signal.aborted) {
+    let over = false;
+    const stop = () => {
+      if (over) return;
+      over = true;
       seen.stopped++;
-      return;
-    }
-    signal.addEventListener("abort", () => seen.stopped++, { once: true });
+    };
+    if (signal.aborted) stop();
+    else signal.addEventListener("abort", stop, { once: true });
+    let first = true;
+    return {
+      ...handle,
+      batches: {
+        [Symbol.asyncIterator]: () => {
+          const rows = handle.batches[Symbol.asyncIterator]();
+          return {
+            async next() {
+              try {
+                if (first) {
+                  first = false;
+                  await arrive("rows", text, signal);
+                }
+                const next = await rows.next();
+                if (next.done) {
+                  if (next.value.complete || next.value.cut !== "stopped") over = true;
+                  else stop();
+                }
+                return next;
+              } catch (error) {
+                stop();
+                throw error;
+              }
+            },
+            async return(value?: RunEnd) {
+              stop();
+              return (await rows.return?.(value)) ?? { done: true, value: STOPPED };
+            },
+          };
+        },
+      },
+    };
   };
 
   /** `target` with `overrides` in place of its own members, the rest bound to it. */
@@ -125,8 +174,7 @@ export function createHolds(): Holds {
             async run(request, options) {
               await arrive("statement", String(request.text), options.signal);
               const handle = await connection.run(request, options);
-              watched(options.signal);
-              return handle;
+              return watched(handle, String(request.text), options.signal);
             },
           });
         },
@@ -146,8 +194,7 @@ export function createHolds(): Holds {
             async run(request, runOptions) {
               await arrive("combine", String(request.text), runOptions.signal);
               const handle = await database.run(request, runOptions);
-              watched(runOptions.signal);
-              return handle;
+              return watched(handle, String(request.text), runOptions.signal);
             },
             close() {
               if (!closed) {
