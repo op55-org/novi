@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { dataLevelSchema } from "../access.ts";
+import { identifierSchema } from "../expr.ts";
 import { idSchema } from "../ids.ts";
 import {
   fieldEditSchema,
@@ -83,6 +84,16 @@ export function toRelationInfo(
   };
 }
 
+/** A table as a question names it: by its schema (null where the engine has none) and name. */
+export const tableNameSchema = z.strictObject({
+  schema: identifierSchema.nullable(),
+  name: identifierSchema,
+});
+export type TableName = z.infer<typeof tableNameSchema>;
+
+/** How many tables one read of tables with their fields may ask for, by id and by name together. */
+export const TABLES_PER_READ = 100;
+
 /**
  * A saved question the builder offers as data beside tables: to start a
  * question on, or to join.
@@ -121,11 +132,18 @@ export const metadataRoutes = {
     query: z.strictObject({
       /** Words to find in a table's name or display name, ignoring case. */
       q: z.string().trim().min(1).max(200).optional(),
+      /**
+       * Only the tables a question may be started on or joined: those shown
+       * in the data model (not hidden by an administrator) that the person
+       * may build a question on (`query`). Without it, every table they may
+       * see is listed, hidden ones marked by `visible`.
+       */
+      buildable: z.literal("true").optional(),
       ...partQueryShape,
     }),
     response: z.strictObject({ tables: z.array(tableSummarySchema), ...partShape }),
     summary:
-      "The active tables of a data source that the person may see, without their fields, by schema and name, a part at a time.",
+      "The active tables of a data source that the person may see, without their fields, by schema and name, a part at a time; with `buildable`, only those shown that they may build on.",
   }),
   questions: defineRoute({
     method: "GET",
@@ -151,10 +169,22 @@ export const metadataRoutes = {
     method: "POST",
     path: "/api/v1/datasources/:id/tables/fields",
     params: idParamsSchema,
-    body: z.strictObject({ tableIds: z.array(idSchema).min(1).max(100) }),
+    body: z
+      .strictObject({
+        tableIds: z.array(idSchema).max(TABLES_PER_READ).optional(),
+        /** Tables by schema and name, as questions name them. */
+        tables: z.array(tableNameSchema).max(TABLES_PER_READ).optional(),
+      })
+      .refine(
+        (body) => {
+          const count = (body.tableIds?.length ?? 0) + (body.tables?.length ?? 0);
+          return count >= 1 && count <= TABLES_PER_READ;
+        },
+        { message: `Ask for between 1 and ${TABLES_PER_READ} tables, by id and by name together.` },
+      ),
     response: z.strictObject({ tables: z.array(tableMetadataSchema) }),
     summary:
-      "Several tables of a data source with their fields: those of `tableIds` that are active and that the person may see.",
+      "Several tables of a data source with their fields: those asked for, by id or by schema and name, that are active and that the person may see, hidden ones included and marked by `visible`. A table that is not there and one the person may not see are left out alike.",
   }),
   updateTable: defineRoute({
     method: "PATCH",

@@ -78,12 +78,10 @@ export function registerDatasourceRoutes(router: Router, services: Services): vo
     tableWithFields(services, accessFor(services, subject), params.id),
   );
   router.route(metadataRoutes.tableFields, async ({ subject, params, body }) => ({
-    tables: await tablesWithFields(
-      services,
-      accessFor(services, subject),
-      params.id,
-      body.tableIds,
-    ),
+    tables: await tablesWithFields(services, accessFor(services, subject), params.id, {
+      ids: body.tableIds,
+      names: body.tables,
+    }),
   }));
   router.route(metadataRoutes.updateTable, async ({ subject, actor, params, body }) =>
     updateTable(services, accessFor(services, subject), actor, params.id, body),

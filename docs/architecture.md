@@ -1516,6 +1516,15 @@ Field visibility tidies what people see. It does not protect data: anyone
 who may query a table may read all of its fields. To keep columns from a
 group, give Novi a view without them.
 
+**Reading metadata.** A screen reads the tables it lists and the fields of
+the tables it shows, never a source's whole catalog:
+
+| Route | Gives |
+| --- | --- |
+| `GET /api/v1/datasources/:id/table-list` | The tables a person may see, without fields, a part at a time by schema and name, with a search (`q`). With `buildable=true`, only those shown in the data model that the person may build a question on, left out in the list's own statement, so a picker's part is never emptied after it is read. Otherwise a table hidden in the data model is listed, marked `visible: false`. |
+| `POST /api/v1/datasources/:id/tables/fields` | Up to 100 tables with their fields, by id or by schema and name as questions name them: those active that the person may see, hidden in the data model or not (a saved question may read one). One that is not there and one they may not see are left out alike. |
+| `GET /api/v1/tables/:id` | One table with its fields. |
+
 ### Synced sources
 
 Some services hold data people want to chart but cannot answer Novi's

@@ -3,6 +3,7 @@ import {
   type CollectionSortDirection,
   collectionRoutes,
   dashboardRoutes,
+  datasourceRoutes,
   EVERYONE_GROUP_ID,
   type Item,
   MAX_DASHBOARD_BYTES,
@@ -13,6 +14,7 @@ import {
   permissionRoutes,
   questionRoutes,
   searchRoutes,
+  type TableName,
   trashRoutes,
   userRoutes,
 } from "@novi/core";
@@ -437,6 +439,190 @@ describe("a data source's tables", () => {
       params: { id: world.ids.source },
       body: { tableIds: [world.ids.orders] },
     });
+  });
+});
+
+describe("the tables a picker offers, and tables read by name", () => {
+  let world: World;
+  /** A table of another data source, which the first does not have. */
+  let elsewhere: { id: string; name: TableName };
+  beforeAll(async () => {
+    world = await buildWorld();
+    // Hidden in the data model: no picker offers it, and a question may still read it.
+    await world.admin.ok(metadataRoutes.updateTable, {
+      params: { id: world.ids.customers },
+      body: { visible: false },
+    });
+    const shop = world.server.fake.tables;
+    world.server.fake.tables = [
+      ...shop,
+      {
+        schema: "warehouse",
+        name: "events",
+        columns: [{ name: "id", baseType: "integer", primaryKey: true }],
+      },
+    ];
+    const other = await world.admin.ok(datasourceRoutes.create, {
+      body: {
+        name: "Warehouse",
+        engine: "fake",
+        settings: { host: "warehouse", database: "warehouse", password: "right" },
+        access: "view",
+      },
+    });
+    await world.server.services.jobs.runDue();
+    world.server.fake.tables = shop;
+    const [events] = (
+      await world.admin.ok(metadataRoutes.tableList, {
+        params: { id: other.id },
+        query: { q: "events" },
+      })
+    ).tables;
+    if (!events) throw new Error("The other source's table was not synced.");
+    elsewhere = { id: events.id, name: { schema: "warehouse", name: "events" } };
+  });
+  afterAll(() => world.server.stop());
+
+  type Who = "admin" | "analyst" | "seller" | "viewer";
+  const named = (table: { schema: string | null; name: string }) => `${table.schema}.${table.name}`;
+  const listed = async (who: Who, buildable: boolean) =>
+    everyPart(async (cursor) => {
+      const part = await world[who].ok(metadataRoutes.tableList, {
+        params: { id: world.ids.source },
+        query: {
+          limit: 1,
+          ...(buildable ? { buildable: "true" } : {}),
+          ...(cursor ? { cursor } : {}),
+        },
+      });
+      return { items: part.tables, nextCursor: part.nextCursor };
+    });
+
+  // Analysts may build on the whole source, Sales on orders alone, and Everyone only see it
+  // (hr not even that); customers is hidden in the data model.
+  const offered: { who: Who; tables: string[] }[] = [
+    { who: "admin", tables: ["hr.salaries", "public.orders"] },
+    { who: "analyst", tables: ["hr.salaries", "public.orders"] },
+    { who: "seller", tables: ["public.orders"] },
+    { who: "viewer", tables: [] },
+  ];
+
+  it.each(offered)(
+    "offers $who to build on what is shown that they may build on, every part full",
+    async ({ who, tables }) => {
+      const { items, sizes } = await listed(who, true);
+      expect(items.map(named)).toEqual(tables);
+      expect(items.every((table) => table.visible && table.access.level === "query")).toBe(true);
+      // Left out in the statement: no part is emptied after it is read.
+      expect(sizes.slice(0, -1).every((size) => size === 1)).toBe(true);
+      expect(sizes.reduce((sum, size) => sum + size, 0)).toBe(tables.length);
+    },
+  );
+
+  const seen: { who: Who; tables: string[] }[] = [
+    { who: "admin", tables: ["hr.salaries", "public.customers", "public.orders"] },
+    { who: "seller", tables: ["public.customers", "public.orders"] },
+    { who: "viewer", tables: ["public.customers", "public.orders"] },
+  ];
+
+  it.each(seen)(
+    "lists to $who every table they may see, a hidden one marked",
+    async ({ who, tables }) => {
+      const { items } = await listed(who, false);
+      expect(items.map(named)).toEqual(tables);
+      expect(items.find((table) => table.name === "customers")?.visible).toBe(false);
+    },
+  );
+
+  // Asked by name, as a question names its tables: what is there and theirs to see, hidden or not.
+  const asked: TableName[] = [
+    { schema: "hr", name: "salaries" },
+    { schema: "public", name: "customers" },
+    { schema: "public", name: "nowhere" },
+    { schema: null, name: "orders" },
+    { schema: "warehouse", name: "events" },
+    { schema: "public", name: "orders" },
+  ];
+  const read: { who: Who; tables: string[] }[] = [
+    { who: "admin", tables: ["hr.salaries", "public.customers", "public.orders"] },
+    { who: "analyst", tables: ["hr.salaries", "public.customers", "public.orders"] },
+    { who: "seller", tables: ["public.customers", "public.orders"] },
+    { who: "viewer", tables: ["public.customers", "public.orders"] },
+  ];
+
+  it.each(read)(
+    "reads to $who the tables named that they may see, with fields, in the order asked",
+    async ({ who, tables }) => {
+      const answer = await world[who].ok(metadataRoutes.tableFields, {
+        params: { id: world.ids.source },
+        body: { tables: asked, tableIds: [elsewhere.id] },
+      });
+      expect(answer.tables.map(named)).toEqual(tables);
+      const customers = answer.tables.find((table) => table.name === "customers");
+      expect(customers?.visible).toBe(false);
+      expect(customers?.fields.map((field) => field.name)).toEqual(["id", "name"]);
+    },
+  );
+
+  it("answers a table someone may not see as one that is not there: in status, body, and log", async () => {
+    const attempt = async (tables: TableName[], tableIds: string[] = []) => {
+      const lines = world.server.logs.lines.length;
+      const answer = await world.viewer.call(metadataRoutes.tableFields, {
+        params: { id: world.ids.source },
+        body: { tables, ...(tableIds.length > 0 ? { tableIds } : {}) },
+      });
+      return {
+        status: answer.status,
+        body: answer.body,
+        // What differs for any two requests: which, when, and how long it took.
+        logged: world.server.logs.lines
+          .slice(lines)
+          .map(({ requestId: _, time: __, durationMs: ___, ...line }) => line),
+      };
+    };
+    const nowhere = await attempt([{ schema: "public", name: "nowhere" }]);
+    expect(nowhere.status).toBe(200);
+    expect(nowhere.body).toEqual({ tables: [] });
+    // Not theirs to see; another source's, by name and by id; named without its schema.
+    expect(await attempt([{ schema: "hr", name: "salaries" }])).toEqual(nowhere);
+    expect(await attempt([elsewhere.name])).toEqual(nowhere);
+    expect(await attempt([{ schema: null, name: "orders" }])).toEqual(nowhere);
+    const byId = await attempt([], [elsewhere.id]);
+    expect({ status: byId.status, body: byId.body }).toEqual({ status: 200, body: { tables: [] } });
+    const salaries = await attempt([], [world.ids.salaries]);
+    expect(salaries).toEqual(byId);
+  });
+
+  it("takes a hundred tables at once, by id and by name together, and refuses one more", async () => {
+    const many = (count: number): TableName[] =>
+      Array.from({ length: count }, (_, index) =>
+        index === 0
+          ? { schema: "public", name: "orders" }
+          : { schema: "public", name: `t${index}` },
+      );
+    const hundred = await world.analyst.ok(metadataRoutes.tableFields, {
+      params: { id: world.ids.source },
+      body: { tables: many(99), tableIds: [world.ids.customers] },
+    });
+    expect(hundred.tables.map(named)).toEqual(["public.customers", "public.orders"]);
+    await world.analyst.fails(
+      metadataRoutes.tableFields,
+      { params: { id: world.ids.source }, body: { tables: many(101) } },
+      "invalid-request",
+    );
+    await world.analyst.fails(
+      metadataRoutes.tableFields,
+      {
+        params: { id: world.ids.source },
+        body: { tables: many(100), tableIds: [world.ids.customers] },
+      },
+      "invalid-request",
+    );
+    await world.analyst.fails(
+      metadataRoutes.tableFields,
+      { params: { id: world.ids.source }, body: {} },
+      "invalid-request",
+    );
   });
 });
 
