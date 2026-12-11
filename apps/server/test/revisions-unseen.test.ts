@@ -14,12 +14,13 @@ import { buildWorld, type World } from "./support/world.ts";
 /**
  * A revision tells nothing to someone who may not see what it is of. Every
  * route whose request carries a revision (a save, a move, the trash, a
- * download), found by walking the API's route contracts, answers the
- * current revision and a stale one alike to a person who may not see the
- * thing: one in a collection they may not open, a question whose data they
- * may not see, a dashboard card's question they may not see. A route added
- * later is found the same way, and the walk refuses to pass until it knows
- * how to ask it.
+ * download, a window of a table), found by walking the API's route
+ * contracts, answers the current revision and a stale one alike to a person
+ * who may not see the thing, and refuses them: one in a collection they may
+ * not open, a question whose data they may not see, a dashboard card's
+ * question they may not see. A route that streams refuses in its stream, as
+ * a run does. A route added later is found the same way, and the walk
+ * refuses to pass until it knows how to ask it.
  *
  * Someone who may change a question but not see its data is told its
  * revision: every change they may make answers with its outline, which
@@ -40,6 +41,10 @@ interface Thing {
   /** The revision of what the request's revision is of. */
   revision: () => Promise<number>;
 }
+
+/** A window route's view and first window: the table in its own order, its first rows. */
+const TABLE_VIEW = { version: 1, sort: [] };
+const FIRST_WINDOW = { part: "rows", parent: [], after: null, skip: 0, limit: 10 };
 
 /** Each route whose request carries a revision: what its revision is of, and the request. */
 const SAMPLES: Record<string, { kind: Kind; input: (thing: Thing, revision: number) => unknown }> =
@@ -108,6 +113,26 @@ const SAMPLES: Record<string, { kind: Kind; input: (thing: Thing, revision: numb
       kind: "question",
       input: (thing, revision) => ({ params: { id: thing.id }, body: { format: "csv", revision } }),
     },
+    "POST /api/v1/questions/:id/window": {
+      kind: "question",
+      input: (thing, revision) => ({
+        params: { id: thing.id },
+        body: { revision, view: TABLE_VIEW, window: FIRST_WINDOW, reading: null },
+      }),
+    },
+    "POST /api/v1/dashboards/:id/cards/:cardId/window": {
+      kind: "card",
+      input: (thing, revision) => ({
+        params: { id: thing.id, cardId: thing.cardId },
+        body: {
+          revision: overviewRevision,
+          questionRevision: revision,
+          view: TABLE_VIEW,
+          window: FIRST_WINDOW,
+          reading: null,
+        },
+      }),
+    },
     "POST /api/v1/dashboards/:id/cards/:cardId/download": {
       kind: "card",
       input: (thing, revision) => ({
@@ -175,6 +200,28 @@ beforeAll(async () => {
 
 afterAll(() => world.server.stop());
 
+/** What an answer's body tells, with a run's id, which differs between any two, set aside. */
+function told(body: unknown): string {
+  return JSON.stringify(body).replace(/runId\\?":\\?"[^"\\]+/g, "runId");
+}
+
+/**
+ * Whether an answer refused: an error status, or, for a route that streams
+ * its answer as a run does, a stream that ends in an `error` event.
+ */
+function refused(answer: { status: number; body: string }): boolean {
+  if (answer.status !== 200) return true;
+  const text: unknown = JSON.parse(answer.body);
+  if (typeof text !== "string") return false;
+  const last = text.trim().split("\n").at(-1) ?? "";
+  try {
+    const event: unknown = JSON.parse(last);
+    return typeof event === "object" && event !== null && "type" in event && event.type === "error";
+  } catch {
+    return false;
+  }
+}
+
 /** Every route contract the API has. */
 function everyRoute(): RouteContract[] {
   const routes: RouteContract[] = [];
@@ -234,7 +281,7 @@ describe("a revision, to someone who may not see what it is of", () => {
             route,
             sample.input(thing, sent) as RouteInput<RouteContract>,
           );
-          answers.push({ status: answer.status, body: answer.body });
+          answers.push({ status: answer.status, body: told(answer.body) });
         }
         compared++;
         const [now, stale] = answers;
@@ -243,10 +290,10 @@ describe("a revision, to someone who may not see what it is of", () => {
             `${key}, ${thing.label}: ${JSON.stringify(now)} at the current revision, ${JSON.stringify(stale)} at a stale one`,
           );
         }
-        expect({ key, thing: thing.label, status: now?.status }).not.toEqual({
+        expect({ key, thing: thing.label, refused: now !== undefined && refused(now) }).toEqual({
           key,
           thing: thing.label,
-          status: 200,
+          refused: true,
         });
       }
     }

@@ -297,6 +297,14 @@ const ROUTE_SAMPLES: Record<string, Sample> = {
     body: { query: counted(named.source), format: "csv" },
   }),
   "POST /api/v1/queries/sql": (named) => ({ body: { query: counted(named.source) } }),
+  "POST /api/v1/queries/window": (named) => ({
+    body: {
+      query: counted(named.source),
+      view: { version: 1, sort: [] },
+      window: { part: "rows", parent: [], after: null, skip: 0, limit: 10 },
+      reading: null,
+    },
+  }),
   "POST /api/v1/datasources/:id/tables/fields": (named) => ({
     body: { tableIds: [named.table] },
   }),
