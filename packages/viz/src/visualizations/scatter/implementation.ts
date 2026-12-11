@@ -5,7 +5,6 @@ import {
   axisTitle,
   baseOptions,
   categoryValues,
-  isSmall,
   legendOption,
   requireColumn,
   valueAxisFormat,
@@ -20,7 +19,6 @@ import type {
   SeriesInfo,
   StoredSettings,
   VisualizationImplementation,
-  VizContext,
 } from "../../contracts.ts";
 import { IssueList, keptRows, type Needed, rowsMeeting } from "../../issues.ts";
 import {
@@ -210,7 +208,12 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
         size,
         color,
         xScale,
-        legend: reader.choice("legend", LEGEND_PLACES, color === null ? "none" : "top"),
+        // A key of its colors, or of its sizes, is shown at the top.
+        legend: reader.choice(
+          "legend",
+          LEGEND_PLACES,
+          color === null && size === null ? "none" : "top",
+        ),
         seriesSettings: readSeriesSettings(reader),
       },
       issues: reader.issues,
@@ -355,15 +358,12 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
       fields,
       marks,
       scales: { color: scale },
-      legend: smallKey(
-        legendOption(
-          settings.legend,
-          series.length > 0 ? series.map((one) => one.label) : keys,
-          context,
-          color ? { issues, column: color.name, rows: result.rowCount } : undefined,
-        ),
-        size,
+      legend: legendOption(
+        settings.legend,
+        series.length > 0 ? series.map((one) => one.label) : keys,
         context,
+        color ? { issues, column: color.name, rows: result.rowCount } : undefined,
+        size ? [{ mark: "points", channel: "size" }] : [],
       ),
       x: {
         show: settings.showXAxis,
@@ -401,16 +401,3 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
     };
   },
 };
-
-/**
- * A small card keeps its room for the points: its legend names the colors'
- * groups and gives no key of bubble sizes.
- */
-function smallKey(
-  legend: ReturnType<typeof legendOption>,
-  size: VizColumn | undefined,
-  context: Pick<VizContext, "width" | "height">,
-): ChartConfig["legend"] {
-  if (legend === false || size === undefined || !isSmall(context)) return legend;
-  return { ...legend, include: [{ mark: "points", channel: "series" }] };
-}

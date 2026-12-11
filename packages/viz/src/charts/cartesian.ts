@@ -84,6 +84,7 @@ import {
   timeAxisFormat,
   valueAxisFormat,
   valueNames,
+  weekStartOf,
   wholeTicks,
   withMeasureTitles,
   withNames,
@@ -1327,7 +1328,7 @@ export function buildCartesian(
   const groupAxis: AxisOptions = {
     show: kind === "row" ? settings.showYAxis : settings.showXAxis,
     ...axisTitle(kind === "row" ? settings.yTitle : settings.xTitle, context),
-    ...timeAxisFormat(input.fields, x, firstTime(data, x.name), input.result.timeZone),
+    ...timeAxisFormat(input.fields, x),
   };
   if (categoryX && settings.sort !== "data" && (kind === "bar" || kind === "row") && measures[0]) {
     groupAxis.domain = sortedCategories(data, x.name, measures[0], settings.sort);
@@ -1349,6 +1350,7 @@ export function buildCartesian(
   );
   const options: ChartConfig = {
     ...baseOptions(input, settings),
+    ...weekStartOf(x, firstTime(data, x.name), input.result.timeZone),
     fields,
     marks: drawn.marks,
     scales: {

@@ -17,6 +17,7 @@ import {
   valueFields,
   waterfallRoles,
 } from "./placed.ts";
+import { channelFields } from "./prepared.ts";
 
 /**
  * The words a chart writes of its values and categories, read from what
@@ -382,6 +383,19 @@ export function markTextFaults(
     for (const part of parts) {
       // A name that looks like a number (a year's node) is a name.
       if ([...allowedNames].some((name) => part === name)) continue;
+      // A share too near none or the whole for its digits, written as a bound.
+      const bound = shareBound(part);
+      if (bound !== undefined) {
+        const candidates = [
+          ...shares,
+          ...positive.flatMap((value) => wholes.filter((of) => of > 0).map((of) => value / of)),
+          ...positive.flatMap((value) => positive.filter((of) => of > 0).map((of) => value / of)),
+        ];
+        if (!candidates.some(bound)) {
+          faults.push(`it writes ${part} on its marks, which is no share of its rows`);
+        }
+        continue;
+      }
       const number = writtenNumber(part);
       if (number === undefined) {
         if (![...allowedNames].some((name) => names(part, name))) {
@@ -453,11 +467,12 @@ function stackShares(spec: Spec, result: ResultSet): number[] {
 }
 
 /**
- * The marks whose tooltips Herceg writes into an SVG (`renderToSVG`'s
- * `tooltip: "title"`): bars, lines, points, areas, heatmap cells, pie and
- * donut sectors, and funnel stages.
+ * The marks whose tooltips the suite reads from the titles Herceg writes
+ * into an SVG (`renderToSVG`'s `tooltip: "title"`): bars, lines, points,
+ * areas, heatmap cells, pie and donut sectors, funnel stages, and
+ * waterfall steps.
  */
-const TITLED = new Set(["bar", "line", "point", "area", "heatmap", "pie", "funnel"]);
+const TITLED = new Set(["bar", "line", "point", "area", "heatmap", "pie", "funnel", "waterfall"]);
 
 /** Herceg's most titles in one SVG: past it, it writes none, and they cannot be read. */
 const MOST_TITLES = /at most \d+ items/;
@@ -482,9 +497,21 @@ export function tooltipFaults(
   result: ResultSet,
   naming: Naming,
   tooltips: Tooltips,
+  stored: StoredSettings = {},
 ): string[] {
   const faults: string[] = [];
-  const titled = marks.filter(({ spec }) => TITLED.has(String(spec.type)));
+  const steps = marks.filter(({ spec }) => spec.type === "waterfall");
+  const titled = marks.filter(
+    ({ spec }) => TITLED.has(String(spec.type)) && spec.type !== "waterfall",
+  );
+  // Marks whose words the suite has no model of, in a chart of only such:
+  // their titles are read for the numbers they write.
+  const others = marks.filter(({ spec }) => !TITLED.has(String(spec.type)));
+  if (others.length === marks.length && others.length > 0) {
+    if ("fault" in tooltips) return [tooltips.fault];
+    const titles = tooltips.titles;
+    return titles === undefined ? [] : titleNumberFaults(others, result, naming, titles, stored);
+  }
   for (const { spec } of marks) {
     if (TITLED.has(String(spec.type))) continue;
     const tooltip = spec.tooltip;
@@ -496,10 +523,14 @@ export function tooltipFaults(
       faults.push(`${String(spec.id)} gives its tooltips words the suite cannot read`);
     }
   }
-  if (titled.length === 0) return faults;
+  if (titled.length === 0 && steps.length === 0) return faults;
   if ("fault" in tooltips) return [...faults, tooltips.fault];
   const titles = tooltips.titles;
   if (titles === undefined) return faults;
+  if (steps.length > 0) {
+    faults.push(...stepTitleFaults(steps, result, naming, stored, titles));
+    if (titled.length === 0) return faults;
+  }
   // What each row of each mark says: its series' name and its value
   // written, and its place's name.
   const rows: { label: string; value: string; place: string | undefined }[] = [];
@@ -620,6 +651,264 @@ export function tooltipFaults(
 }
 
 /**
+ * Faults of the titles of marks whose words the suite has no model of
+ * (treemaps, sunbursts, Sankey diagrams, gauges, radars, candles, box
+ * plots, histograms): below its heading, each line names its item in
+ * names the rows and the settings give (a field's, a value's, a series'
+ * title) and places it (a bin's range), and writes numbers the rows say: a
+ * value of a field the mark reads, a total of the rows of a group, a path,
+ * or a flow, or a share of a whole. A scale's ends ("of 0 to 14", "from 0
+ * to 1.2") are a gauge's dial's own, or hold every value of the rows; and
+ * what Herceg reckons of rows itself (a box's median, quartiles, and
+ * whiskers, a bin's count) lies within the rows' extent, or counts no more
+ * rows than there are.
+ */
+function titleNumberFaults(
+  marks: readonly DataMark[],
+  result: ResultSet,
+  naming: Naming,
+  titles: readonly string[],
+  stored: StoredSettings,
+): string[] {
+  const values: number[] = [];
+  const rowValues: number[] = [];
+  // The wholes parts are shares of: each field's positive values added up.
+  const wholes: number[] = [];
+  const ends: number[] = [];
+  const drawn: number[] = [];
+  // Each value as the suite writes it in its field's format: a format a
+  // person chose may write a value short of its last digit as 0.
+  const writings = new Set<string>();
+  const names = new Set<string>();
+  for (const column of result.columns) {
+    names.add(naming.measure(column.name));
+    names.add(column.displayName ?? column.name);
+  }
+  const series = stored.seriesSettings;
+  if (series !== null && typeof series === "object" && !Array.isArray(series)) {
+    for (const own of Object.values(series)) {
+      const title =
+        own !== null && typeof own === "object" && !Array.isArray(own) ? own.title : undefined;
+      if (typeof title === "string" && title.trim() !== "") names.add(title);
+    }
+  }
+  const reckoned = marks.some(({ spec }) => ["boxplot", "histogram"].includes(String(spec.type)));
+  for (const { spec } of marks) {
+    for (const end of [spec.min, spec.max]) if (typeof end === "number") ends.push(end);
+    const fields = [...channelFields(spec), ...fieldsOf(spec, "weight")].filter((field) => {
+      const column = columnNamed(result.columns, field);
+      return column !== undefined && column.encoding === "f64";
+    });
+    rowValues.push(...valuesOf(result, fields));
+    for (const field of fields) {
+      wholes.push(
+        valuesOf(result, [field])
+          .filter((value) => value > 0)
+          .reduce((sum, value) => sum + value, 0),
+      );
+    }
+    const named = namedFields(spec).filter(
+      (field) => columnNamed(result.columns, field) !== undefined,
+    );
+    for (const field of named) {
+      for (const key of keysInOrder(result, field)) {
+        names.add(naming.value(field, key));
+        names.add(naming.value(field, key, true));
+      }
+    }
+    // The totals of each group a mark draws: by each field, and by each
+    // run of its fields from the first (a path's levels, a flow's ends).
+    const groups = [
+      ...named.map((field) => [field]),
+      ...named.map((_, at) => named.slice(0, at + 1)).filter((run) => run.length > 1),
+    ];
+    for (const measure of fields) {
+      for (const group of groups) {
+        const totals = [
+          ...groupTotals(result, group, measure, true),
+          ...groupTotals(result, group, measure, false),
+        ];
+        values.push(...totals);
+        for (const total of totals) writings.add(naming.written(measure, total));
+      }
+      // What the mark draws: its values summed by all its groups at once,
+      // where they add up; else each group's last row's.
+      const column = columnNamed(result.columns, measure);
+      const summed = column !== undefined && addsUp(column);
+      drawn.push(
+        ...(named.length === 0
+          ? valuesOf(result, [measure])
+          : summed
+            ? groupTotals(result, named, measure, false)
+            : groupLast(result, named, measure)),
+      );
+      for (const value of valuesOf(result, [measure])) writings.add(naming.written(measure, value));
+    }
+  }
+  values.push(...rowValues);
+  // What Herceg reckons of rows may be a measure of the result's own (a
+  // bin's height that the query counted).
+  if (reckoned) {
+    for (const column of result.columns) {
+      if (column.encoding === "f64") values.push(...valuesOf(result, [column.name]));
+    }
+  }
+  const positive = values.filter((value) => value > 0);
+  const lowest = Math.min(0, ...rowValues);
+  const highest = Math.max(0, ...rowValues);
+  // A scale's ends hold what the mark draws; one from zero (a radar's)
+  // the values at or above it.
+  const drawnLow = Math.min(0, ...drawn);
+  const drawnHigh = Math.max(0, ...drawn);
+  const said = (number: { value: number; half: number; text: string }) =>
+    writings.has(number.text) ||
+    values.some((value) => says(number, value)) ||
+    (number.text.endsWith("%") &&
+      (positive.some((value) => wholes.some((whole) => whole > 0 && says(number, value / whole))) ||
+        positive.some((value) => positive.some((of) => says(number, value / of))))) ||
+    (reckoned &&
+      ((number.value >= lowest - number.half && number.value <= highest + number.half) ||
+        (Number.isInteger(number.value) && number.value <= result.rowCount)));
+  // Names, longest first, each as a whole word: a name that looks like a
+  // number ("10") is not taken out of another number.
+  const sorted = [...names]
+    .filter((name) => name !== "")
+    .sort((a, b) => b.length - a.length)
+    .map((name) => new RegExp(String.raw`(?<![\w.,])${escaped(name)}(?![\w.,])`, "g"));
+  let strays = 0;
+  let first: string | undefined;
+  for (const title of titles) {
+    const lines = title.split("\n");
+    let wrong = false;
+    for (const line of lines.length > 1 ? lines.slice(1) : lines) {
+      let rest = line;
+      // Names wherever they stand.
+      for (const name of sorted) rest = rest.replace(name, " ");
+      // A bin's range places its item.
+      rest = rest.replace(/\S+\s*–\s*\S+/g, " ");
+      // A scale's ends: the dial's own, or holding every value.
+      const number = String.raw`[-+−]?[$€£¥]?\d(?:[\d,]*\d)?(?:\.\d+)?(?:\s?[KMBT%])?`;
+      const range = new RegExp(String.raw`(?:of|from) (${number}) to (${number})`, "g");
+      rest = rest.replace(range, (_, from: string, to: string) => {
+        const low = writtenNumber(from);
+        const high = writtenNumber(to);
+        // Each end is the dial's own, or holds what is drawn.
+        const lowHolds =
+          low !== undefined &&
+          (ends.some((end) => says(low, end)) ||
+            low.value <= drawnLow + low.half ||
+            low.value === 0);
+        const highHolds =
+          high !== undefined &&
+          (ends.some((end) => says(high, end)) || high.value >= drawnHigh - high.half);
+        if (!lowHolds || !highHolds) wrong = true;
+        return " ";
+      });
+      for (const number of numbersIn(rest)) if (!said(number)) wrong = true;
+    }
+    if (wrong) {
+      strays++;
+      first ??= title.replaceAll("\n", " / ");
+    }
+  }
+  return strays > 0 ? [`${strays} tooltips write what no row says (“${first}”)`] : [];
+}
+
+/**
+ * The totals of a measure over the rows of each group of `fields`' values:
+ * of its positive values (`positive`, a part of a whole), or of all.
+ */
+function groupTotals(
+  result: ResultSet,
+  fields: readonly string[],
+  measure: string,
+  positive: boolean,
+): number[] {
+  const totals = new Map<string, number>();
+  for (let row = 0; row < result.rowCount; row++) {
+    const value = rowValue(result, measure, row);
+    if (typeof value !== "number" || !Number.isFinite(value) || (positive && value <= 0)) continue;
+    const key = JSON.stringify(fields.map((field) => keyOf(rowValue(result, field, row))));
+    totals.set(key, (totals.get(key) ?? 0) + value);
+  }
+  return [...totals.values()];
+}
+
+/** The last finite value of a measure in each group of `fields`' values. */
+function groupLast(result: ResultSet, fields: readonly string[], measure: string): number[] {
+  const last = new Map<string, number>();
+  for (let row = 0; row < result.rowCount; row++) {
+    const value = rowValue(result, measure, row);
+    if (typeof value !== "number" || !Number.isFinite(value)) continue;
+    last.set(JSON.stringify(fields.map((field) => keyOf(rowValue(result, field, row)))), value);
+  }
+  return [...last.values()];
+}
+
+/** A text as a regular expression matches it, letter for letter. */
+const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Faults of a waterfall's titles: each step's, under the step's name, its
+ * amount (a rise with its plus sign) and the total after it, a balance's
+ * or a total's the total alone ("+480 · total 480", "total 70"), each
+ * written as its column writes it, by the suite's own walk of the steps
+ * (`balances`); the total the chart adds is named "Total". Each title is
+ * one step's, and each step has its title.
+ */
+function stepTitleFaults(
+  marks: readonly DataMark[],
+  result: ResultSet,
+  naming: Naming,
+  stored: StoredSettings,
+  titles: readonly string[],
+): string[] {
+  const expected: string[] = [];
+  for (const { spec } of marks) {
+    const x = fieldOf(spec, "x");
+    const y = fieldOf(spec, "y");
+    if (x === undefined || y === undefined || columnNamed(result.columns, y) === undefined) {
+      continue;
+    }
+    const { roles, added } = waterfallRoles(spec, result, stored);
+    const totals = balances(spec, result, stored);
+    let at = 0;
+    for (let row = 0; row < result.rowCount; row++) {
+      const role = roles[row];
+      const value = rowValue(result, y, row);
+      const amount = typeof value === "number" && Number.isFinite(value) ? value : undefined;
+      if (role === undefined || (role !== "total" && amount === undefined)) continue;
+      const total = naming.written(y, totals[at] ?? 0);
+      at++;
+      const name = naming.value(x, keyOf(rowValue(result, x, row)));
+      if (role === "relative" && amount !== undefined) {
+        const step = amount > 0 ? `+${naming.written(y, amount)}` : naming.written(y, amount);
+        expected.push(`${name}\n${step} · total ${total}`);
+      } else expected.push(`${name}\ntotal ${total}`);
+    }
+    // A total is added after the steps, where there are any.
+    if (added && at > 0) expected.push(`Total\ntotal ${naming.written(y, totals[at] ?? 0)}`);
+  }
+  const left = [...expected];
+  let strays = 0;
+  let first: string | undefined;
+  for (const title of titles) {
+    const at = left.indexOf(title);
+    if (at >= 0) left.splice(at, 1);
+    else {
+      strays++;
+      first ??= title.replaceAll("\n", " / ");
+    }
+  }
+  return [
+    ...(strays > 0 ? [`${strays} tooltips say what no step is (“${first}”)`] : []),
+    ...(left.length > 0
+      ? [`${left.length} steps have no tooltip (“${left[0]?.replaceAll("\n", " / ")}”)`]
+      : []),
+  ];
+}
+
+/**
  * The tooltips Herceg writes for a chart's titled marks (`TITLED`): those
  * of a drawing of the whole chart where Herceg wrote them (`written`),
  * else of its titled marks drawn alone, with its rules. `titles` is
@@ -634,9 +923,9 @@ export function tooltipsOf(
   size: { width: number; height: number },
   written?: readonly string[],
 ): Tooltips {
+  if (written !== undefined) return { titles: written };
   const titled = marks.filter(({ spec }) => TITLED.has(String(spec.type)));
   if (titled.length === 0) return { titles: undefined };
-  if (written !== undefined) return { titles: written };
   // Only bars, lines, and points take titles: in a chart of others too,
   // they are drawn apart.
   const ids = new Set(titled.map(({ spec }) => spec.id));
@@ -655,6 +944,27 @@ export function tooltipsOf(
   } catch (error) {
     if (MOST_TITLES.test(String(error))) return { titles: undefined };
     return { fault: `its tooltips cannot be written: ${String(error)}` };
+  }
+}
+
+/**
+ * The share a bound written in its place says (Herceg's guide, "Fields":
+ * a share is written to a tenth of a percent, up to three decimals to
+ * tell it from none or the whole): "<0.001%" a share above none and below
+ * a thousandth of a percent, ">-0.001%" one below none as near, and
+ * ">99.999%" one short of the whole by as little. Undefined for any other
+ * text.
+ */
+export function shareBound(text: string): ((share: number) => boolean) | undefined {
+  switch (text.trim().replaceAll("−", "-")) {
+    case "<0.001%":
+      return (share) => share > 0 && share < 0.00001;
+    case ">-0.001%":
+      return (share) => share < 0 && share > -0.00001;
+    case ">99.999%":
+      return (share) => share > 0.99999 && share < 1;
+    default:
+      return undefined;
   }
 }
 
@@ -693,7 +1003,11 @@ export function labelTooltipFaults(
 ): string[] {
   const said: { text: string; value: number; half: number }[] = [];
   if ("titles" in tooltips && tooltips.titles !== undefined) {
-    for (const title of tooltips.titles) said.push(...numbersIn(title));
+    // A title's heading names its place (a step, a bin); its values follow.
+    for (const title of tooltips.titles) {
+      const lines = title.split("\n");
+      said.push(...numbersIn((lines.length > 1 ? lines.slice(1) : lines).join("\n")));
+    }
   }
   for (const { spec } of marks) {
     if (TITLED.has(String(spec.type))) continue;
@@ -731,9 +1045,10 @@ export function labelTooltipFaults(
           (!share || one.text.endsWith("%")) &&
           Math.abs(one.value - own.value) <= Math.max(one.half, own.half) * (1 + 1e-9),
       );
-      // A step's rise is written with its sign, as its tooltip writes it.
+      // A step's rise is written with its sign, whether its tooltip writes it or not.
       const bare = text.startsWith("+") ? text.slice(1) : text;
-      if (same.length === 0 || same.some((one) => one.text.replaceAll("−", "-") === bare)) continue;
+      const spelled = (one: { text: string }) => one.text.replaceAll("−", "-").replace(/^\+/, "");
+      if (same.length === 0 || same.some((one) => spelled(one) === bare)) continue;
       faults.push(
         `it writes ${part.trim()} on its marks where its tooltip writes ${same[0]?.text ?? ""}`,
       );
@@ -817,6 +1132,9 @@ export function tileTextFaults(text: string, value: number | null, what: string)
       ? []
       : [`${what} writes “${text}” for ${value}`];
   }
+  // A share too near none or the whole for its digits is written as a bound.
+  const bound = shareBound(text);
+  if (bound !== undefined) return bound(value) ? [] : [`${what} writes “${text}” for ${value}`];
   const number = writtenNumber(text);
   if (number === undefined) return [`${what} writes “${text}” for ${value}`];
   return says(number, value) ? [] : [`${what} writes “${text}” for ${value}`];

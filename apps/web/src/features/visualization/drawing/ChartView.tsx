@@ -1,8 +1,8 @@
 import { Chart } from "@herceg/react";
 import type { ResultSet } from "@novi/core";
 import type { ChartDrawing } from "@novi/viz";
-import type { ChartEvents, Chart as HercegChart } from "herceg";
-import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { ChartEvents, ClickablePredicate, Chart as HercegChart } from "herceg";
+import { type KeyboardEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { TakesClick, VisualizationClickEvent } from "../contracts.ts";
 import { pointAt, rectOf, within } from "./anchor.ts";
 import { causeOf, clickEvent, takenValues } from "./clicks.ts";
@@ -54,10 +54,22 @@ export function ChartView({
     }
   };
   useLayoutEffect(name);
-  // A chart that takes no click shows no pointer, whatever it showed before.
-  useEffect(() => {
-    if (onClick === undefined && box.current) box.current.style.cursor = "";
-  }, [onClick]);
+  // Herceg shows the pointer over the items whose click the page takes (a
+  // drill, a filter), and the keyboard's cursor says Enter acts on them.
+  // What the page takes is asked when the pointer or the keyboard comes to
+  // an item: `takesClick` keeps its reference while what it reads changes,
+  // and Herceg asks again when the drawing changes.
+  const clickable = useMemo((): ClickablePredicate | undefined => {
+    if (onClick === undefined) return undefined;
+    return (target) => takenValues({ target }, { result, drawing, takes: takesClick }) !== null;
+  }, [onClick, result, drawing, takesClick]);
+  const interaction = useMemo(
+    () =>
+      brushes || clickable !== undefined
+        ? { ...(brushes ? BRUSH : {}), ...(clickable === undefined ? {} : { clickable }) }
+        : undefined,
+    [brushes, clickable],
+  );
 
   if (failure !== null && failure.drawing === drawing) {
     return <DrawFailure error={failure.error} />;
@@ -80,20 +92,6 @@ export function ChartView({
       causeOf(event.cause),
     );
     if (reported) onClick(reported);
-  };
-
-  // Herceg shows the pointer cursor only where its own clicks act; where
-  // the page takes a click (a drill, a filter), the page shows it on the
-  // chart's box, which the chart's elements take.
-  const handleHover = (event: ChartEvents["hover"]) => {
-    const element = box.current;
-    if (element === null) return;
-    const taken =
-      onClick !== undefined &&
-      event.pointer !== undefined &&
-      takenValues({ target: event.target }, context) !== null;
-    const cursor = taken ? "pointer" : "";
-    if (element.style.cursor !== cursor) element.style.cursor = cursor;
   };
 
   const handleSelect = (event: ChartEvents["select"]) => {
@@ -151,9 +149,8 @@ export function ChartView({
         className="viz-chart__chart"
         style={{ width: "100%", height: "100%" }}
         errorMode="throw"
-        interaction={brushes ? BRUSH : undefined}
+        interaction={interaction}
         onClick={onClick ? handleClick : undefined}
-        onHover={onClick ? handleHover : undefined}
         onSelect={brushes ? handleSelect : undefined}
         onRender={() => {
           name();

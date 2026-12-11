@@ -1,5 +1,5 @@
 import { COLUMN_SETTINGS_KEY, type Json, NoviError, type ResultSet } from "@novi/core";
-import { type MeasureText, renderToSVG } from "herceg";
+import { ChartError, type MeasureText, renderToSVG } from "herceg";
 import { columnNamed } from "./columns.ts";
 import type {
   Drawing,
@@ -339,7 +339,25 @@ export function chartToSVG(
     throw new NoviError("unsupported", `A ${drawing.kind} is drawn as a page, not as an image.`);
   }
   const options = { ...drawing.options, width: size.width, height: size.height };
-  return measureText === undefined ? renderToSVG(options) : renderToSVG(options, { measureText });
+  const settings = measureText === undefined ? {} : { measureText };
+  // Each item carries its tooltip as a title, which viewers show under the
+  // pointer; Herceg refuses titles for a map, a custom mark, and more items
+  // than it titles, and such a chart is written without them.
+  try {
+    return renderToSVG(options, { ...settings, tooltip: "title" });
+  } catch (error) {
+    if (!refusesTitles(error)) throw error;
+    return renderToSVG(options, settings);
+  }
+}
+
+/**
+ * Whether Herceg refused a chart's titles, and would write it without: an
+ * `unsupported` error at the export's `tooltip`. Anything else it says of
+ * that setting (a value it does not know) is a fault of this code, and thrown.
+ */
+function refusesTitles(error: unknown): boolean {
+  return error instanceof ChartError && error.code === "unsupported" && error.path === "tooltip";
 }
 
 /**

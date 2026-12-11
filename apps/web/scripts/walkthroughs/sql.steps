@@ -117,6 +117,12 @@
   expect=role=region[name="Orders by status in SQL"] >> css=.viz-chart
   wait=1000
   shot=11-dashboard-filtered
+  # A SQL question's bars take no click: the keyboard's cursor reads a bar and says nothing of Enter.
+  focus=role=region[name="Orders by status in SQL"] >> css=.viz-chart [role=figure]
+  press=ArrowRight
+  wait=300
+  eval=(() => { const said = [...document.querySelectorAll(".viz-chart [aria-live]")].map((one) => one.textContent).join(" "); if (said.trim() === "") throw new Error("The card's chart says nothing of its bar"); if (said.includes("Press Enter to activate.")) throw new Error(`A bar that takes no click says Enter acts on it: ${said}`); })()
+  press=Escape
   # Run as saved when it was saved, its columns are known: a new question may start from it.
   goto=/question/new
   expect=role=group[name="Saved questions"] >> role=option[name=/^Orders by status in SQL/]

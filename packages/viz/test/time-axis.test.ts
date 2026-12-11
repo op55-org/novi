@@ -119,13 +119,18 @@ describe("a time axis of several buckets", () => {
     ).toEqual([]);
   });
 
-  it("writes each quarter whole, as its column does", async () => {
+  it("writes quarters as the calendar does: the year at the first, and at each year's first quarter", async () => {
     const labels = await labelsOf(
       "quarter",
-      [0, 3, 6, 9].map((month) => Date.UTC(2024, month, 1)),
+      [0, 3, 6, 9, 12].map((month) => Date.UTC(2024, month, 1)),
     );
-    expect(labels).toContain("Q1 2024");
-    expect(labels).toContain("Q3 2024");
+    expect(labels.filter((label) => /^Q\d/.test(label))).toEqual([
+      "Q1 2024",
+      "Q2",
+      "Q3",
+      "Q4",
+      "Q1 2025",
+    ]);
   });
 });
 
@@ -229,9 +234,17 @@ describe("a time axis of weeks or quarters ticks at its buckets' starts", () => 
       for (const type of ["bar", "line"]) {
         for (const width of [640, 300]) {
           const ticks = await ticksOf("quarter", at, type, width);
-          const read = ticks.map((tick) => /^Q([1-4]) (\d{4})$/.exec(tick));
-          expect(read.every((match) => match !== null)).toBe(true);
-          const order = read.map((match) => Number(match?.[2]) * 4 + Number(match?.[1]));
+          // A quarter's label says its year where the year is new ("Q1 2025",
+          // "2025" alone on a long axis); the others are of the year before them.
+          let year: number | undefined;
+          const order = ticks.map((tick) => {
+            const match = /^(?:Q([1-4]))?\s*(\d{4})?$/.exec(tick);
+            if (match === null || (match[1] === undefined && match[2] === undefined))
+              return Number.NaN;
+            if (match[2] !== undefined) year = Number(match[2]);
+            return year === undefined ? Number.NaN : year * 4 + Number(match[1] ?? 1);
+          });
+          expect(order.every((one) => Number.isFinite(one))).toBe(true);
           expect(order.length).toBeGreaterThan(0);
           // No quarter written twice, as a tick between two quarter starts would be.
           expect(order).toEqual([...new Set(order)].sort((a, b) => a - b));

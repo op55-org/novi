@@ -186,7 +186,11 @@ describe("which clicks are taken", () => {
       for (let y = 380; y > 20; y -= 20) {
         fireEvent.pointerMove(figure, { clientX: x, clientY: y, pointerType: "mouse" });
         await new Promise((resolve) => setTimeout(resolve, 0));
-        if (box.style.cursor === "pointer") return { x, y };
+        // Herceg shows it on the elements of its own that take the pointer.
+        const shown = [box, ...box.querySelectorAll<HTMLElement>("*")].some(
+          (element) => element.style.cursor === "pointer",
+        );
+        if (shown) return { x, y };
       }
     }
     return null;
@@ -213,6 +217,19 @@ describe("which clicks are taken", () => {
     expect(at).not.toBeNull();
     const refused = await drawn("orders-by-status", "bar", () => false);
     expect(await pointerOver(refused.container)).toBeNull();
+  });
+
+  it("the keyboard's cursor says Enter acts only where the click is taken", async () => {
+    /** What the chart says of the item the keyboard's cursor comes to. */
+    const said = async (takes: boolean) => {
+      const { container } = await drawn("orders-by-status", "bar", () => takes);
+      figureOf(container).focus();
+      await userEvent.setup().keyboard("{ArrowRight}");
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return [...container.querySelectorAll("[aria-live]")].map((one) => one.textContent).join(" ");
+    };
+    expect(await said(true)).toContain("Press Enter to activate.");
+    expect(await said(false)).not.toContain("Press Enter to activate.");
   });
 
   it("a tile whose click is not taken is no button", async () => {

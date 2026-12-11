@@ -53,7 +53,7 @@
               },
               { "expectMissing": true, "match": "sum_total" }
             ],
-            "legend": false,
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
             "locale": "en-US",
             "marks": [
               {
@@ -176,7 +176,7 @@
               },
               { "expectMissing": true, "match": "sum_total" }
             ],
-            "legend": false,
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
             "locale": "en-US",
             "marks": [
               {
@@ -299,7 +299,7 @@
               },
               { "expectMissing": true, "match": "sum_total" }
             ],
-            "legend": false,
+            "legend": { "maxShare": 0.5, "place": { "side": "bottom" } },
             "locale": "en-US",
             "marks": [
               {
@@ -422,7 +422,7 @@
               },
               { "expectMissing": true, "match": "sum_total" }
             ],
-            "legend": false,
+            "legend": { "maxShare": 0.5, "place": { "side": "right" } },
             "locale": "en-US",
             "marks": [
               {

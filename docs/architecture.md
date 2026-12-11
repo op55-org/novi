@@ -960,7 +960,7 @@ every edit on generated queries broken in each of these ways.
 | `filterTargets(query, metadata)` | The columns a dashboard parameter can be wired to, with the field each comes from (custom columns that are a field included). |
 | `applyParameters(query, wiring, values)`, `parameterFilter(parameter, column, value)` | The query with parameter filters added, each made by `buildFilter`, and the values for a native question's tags. A value that does not fit, a required parameter without one, and a wiring to a target the query does not have are diagnostics, never dropped silently (see [Parameters](#parameters)). |
 | `resolveRelativeTimes(query, now, timeZone, weekStart)` | The query with relative periods turned into half-open ranges of instants, and an end a change of the clock crosses back into a comparison of the bucket (R3). It never turns an invalid constant into a valid one; comparisons of buckets and days with constants are left to the compiler (R3, R4). |
-| `canDrill(query)`, `canDrill(query, target)` | Whether anything of a question's result can be drilled: a structured question's can, a native one's never. Given a kind of target too (the columns a click names, and whether each is a value or a range, not the values), whether `drills` builds anything for it; the question is resolved once per metadata provider, so a chart asks it as the pointer moves. The question page gives an answer a click only where the question can be drilled, and a target a click only where `canDrill` says yes for it; a dashboard card, where it says yes or a filter wired to the card takes one of the values. A target taking no click is not reported and shows no pointer (Herceg shows the pointer only for its own clicks; the page sets it from what the pointer is on). A grid's cells and a self-drawn visualization's parts are not reported, but their pointer is the grid's and the renderer's own. |
+| `canDrill(query)`, `canDrill(query, target)` | Whether anything of a question's result can be drilled: a structured question's can, a native one's never. Given a kind of target too (the columns a click names, and whether each is a value or a range, not the values), whether `drills` builds anything for it; the question is resolved once per metadata provider, so a chart asks it as the pointer moves. The question page gives an answer a click only where the question can be drilled, and a target a click only where `canDrill` says yes for it; a dashboard card, where it says yes or a filter wired to the card takes one of the values. A target taking no click is not reported, shows no pointer, and the keyboard's cursor does not say Enter acts on it: the chart declares the items the page takes (Herceg's `interaction.clickable`, asked of each item the pointer or the keyboard comes to), and Herceg shows the pointer and the announcement for those alone. A grid's cells and a self-drawn visualization's parts are not reported, but their pointer is the grid's and the renderer's own. |
 | `drills(query, clicked, metadata)` | The questions a click on a result can lead to: filter by the value, see the rows, zoom into a time bucket, split by a field. A click on a custom column that is a field filters the field. A drill that changes the groups (a zoom, a split) starts again from the grouping stage: its rows (joins, own columns, filters) narrowed to every grouping the click names, summarized by the new groups with the stage's summaries; a zoom keeps the stage's other groupings, a split replaces them. What the question computes of its groups is kept, and what it says to keep of them is not: the later stages' own columns, and the columns they show, follow (a ratio worked out in a later stage is shown for each finer group), up to a later stage that groups again, which ends them; the stage's sort and limit, and the later stages' joins, filters, sorts, and limits, do not carry over, since they would judge the new groups. So the new groups hold exactly the rows of the clicked group and their counts add up to its count. Where the later columns no longer resolve (a split replaces a grouping one of them reads), the drill is offered without them, never withheld for their sake (`regrouped` decides, for both). Only drills whose question has no errors are offered, so a partly broken question offers what still applies. Where the range a click adds and a fixed range the stage holds on the same column (`time-range` with fixed ends; a day read in the report's zone) are one inside the other, the narrower alone stays, in the wider one's place (`narrowedFilters`); ranges neither of which holds the other, relative periods, and a click written as the bucket itself rather than a range (a bucket that is not a span of instants, or, outside UTC, one reaching beyond the instants every engine reads in a zone), all stay. A click on a question of rows offers "See these …" where no one filter by a value says its rows: a range (a bin or a brushed span), values of several columns (a point), or any value of rows a limit chose; its conditions go in the stage the columns come from, or, where a limit at or after it chose the rows, in a step after the last, so the rows are among those shown. |
 
 **Errors and warnings.** A diagnostic is an error (the query cannot run)
@@ -2970,7 +2970,9 @@ says how.
 - **Every series is named where there is room to name it.** On a phone
   and in a small card the legend goes above or below the plot, its names
   wrapped or shortened (`isSmall`); axis titles, a pie's names in place,
-  and a scatter's key of sizes give way first. A legend above or below
+  and a scatter's or a map's key of sizes give way first (the legend
+  leaves that key out alone and keeps the colors' names). Sizes with no
+  colors are named by their key alone, where there is room. A legend above or below
   the plot takes at most a third of the room the plot would have without
   it in a card, and half in a drawing as tall as an expanded card or a
   page (`legendOption`); one that would take more is left out, so the
@@ -3006,18 +3008,18 @@ says how.
   plot, scatter, and candlestick axes take it; an average, a log axis,
   and shares do not. `test/whole.ts` holds every chart to it.
 - **A time axis says its year once, and each bucket reads with it**
-  (`timeAxisFormat`). Minutes, hours, days, months, and years take
-  Herceg's calendar labels: the first written whole, the others to the
-  unit, a boundary as the larger unit ("Feb 2024 · Mar · Apr", "Mar 10,
-  2024, 09:00 · 10:00"), and a lone bucket as it reads ("Jan 2026",
-  "2026"). Quarters ("Q1 2024"), weeks (by their first day), and a
-  format a person chose are written as the column writes them, whole at
-  each tick. Every tick stands at a bucket's start: a calendar unit's
-  go no finer than the unit (`ticks: { finest }`, a person's format too);
-  weeks, which start on the day the data source sets where Herceg's start
-  on Mondays, and quarters, no unit of Herceg's, take ticks Novi chooses
-  (`bucketTicks`): every few buckets counted from the first the chart
-  draws, as few as fit the count Herceg plans for the axis' length.
+  (`timeAxisFormat`). Minutes, hours, days, months, quarters, and years
+  take Herceg's calendar labels: the first written whole, the others to
+  the unit, a boundary as the larger unit ("Feb 2024 · Mar · Apr", "Q1
+  2024 · Q2 · Q3", "Mar 10, 2024, 09:00 · 10:00"), and a lone bucket as
+  it reads ("Jan 2026", "2026"). Weeks (by their first day) and a format
+  a person chose are written as the column writes them, whole at each
+  tick: Herceg's labels of weeks stepping across a year leave the new
+  year unsaid. Every tick stands at a bucket's start, going no finer
+  than the unit (`ticks: { finest }`, a person's format too), weeks too:
+  the chart's weeks start on the weekday its first bucket starts on, in
+  the result's zone (Herceg's `weekStart`, `weekStartOf`), since the
+  result does not say the day the data source or the run sets.
   `test/time-axis.test.ts` holds weeks from three days, at two widths,
   across a clock change, and quarters.
 - **A value written on a mark reads as its tooltip writes it.** Values
@@ -3053,10 +3055,16 @@ says how.
   significant digits where their format writes them alike, so two
   different values never read the same beside a change; the change is
   written in whole percents from a tenth up, and to two significant digits
-  below. A progress tile's share is in whole percents with more digits
-  where fewer would write a share that is not zero as 0%, or one short of
-  or past the goal as 100%. The suite's reading of a written number allows
-  a format's rounding, never to zero or across it (`says`).
+  below. A progress tile writes its share as Herceg writes the shares it
+  reckons on a pie, a funnel, a treemap (`shareText`): to a tenth of a
+  percent, up to three decimals where fewer would read a share as none
+  or the whole ("0.03%", "99.996%"), then as a bound ("<0.001%",
+  ">99.999%"); a hair past the goal reads 100%. A stack to 100% writes
+  its bars' shares, labels and tooltips alike, to three significant
+  digits (`SHARE_FORMAT`): Herceg's labels on such a stack write
+  fractions, and no format writes its bounds. The suite's reading of a
+  written number allows a format's rounding, never to zero or across it
+  (`says`), and reads a bound as the share it bounds (`shareBound`).
 - **A number is a number however it travels** (`exact.ts`). What a column
   is comes from its base type: whole numbers past 2^53, which a run sends
   as their digits, are measures or groupings as their role says. A
@@ -3193,7 +3201,10 @@ not add up to it, a notice gives both numbers (with no step before it,
 there is nothing to add up). A closing step with no
 amount draws the total so far. Further settings: values at each step, the running total, or both; lines between
 steps; and colors for increase, decrease, and total, the theme's unless
-chosen. A click on a step stands for its row.
+chosen. A step's tooltip reads it in Novi's words, as its column writes
+them: its amount and the total
+after it ("+480 · total 480"), a balance or a total the total alone. A
+click on a step stands for its row.
 
 **A heatmap's colors** run evenly from its lowest value to its highest,
 or, where a person chooses "Color scale: Logarithmic", by the values'
@@ -3232,7 +3243,9 @@ like the whole; their rows are downloaded as files instead. A
 self-drawn visualization without `toSVG` offers none either.
 
 In Node, Herceg writes charts as SVG and PDF; `drawPicture` runs there
-too, for scheduled reports.
+too, for scheduled reports. A chart written as SVG carries each item's
+tooltip as a title, which viewers show under the pointer, where Herceg
+titles its marks: every chart but a map, and none past 5,000 items.
 
 ## Dashboards
 
