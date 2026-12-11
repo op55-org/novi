@@ -1,4 +1,4 @@
-import { NoviError } from "@novi/core";
+import { COMBINED_VALUES_DEFAULT, NoviError } from "@novi/core";
 import {
   type ByClass,
   classCaps,
@@ -74,6 +74,21 @@ export interface RunLimits {
   downloadTimeoutMs: number;
   /** About how many bytes a download may read (as `valueBytes` counts them). */
   downloadMaxBytes: number;
+  /**
+   * The values (rows times columns) all inputs of one question over several
+   * data sources may hand, together, to the step that combines them; past
+   * it the run is refused (`combinedTooLargeMessage` in core).
+   */
+  combineValues: number;
+  /** Combining steps this server runs at once; a run waits for one within its wait for a turn. */
+  combineAtOnce: number;
+  /**
+   * The memory one combining step's database may use, in bytes: bounded
+   * beside the server's held results, `combineAtOnce` times this at most.
+   */
+  combineMemoryBytes: number;
+  /** The threads one combining step may use. */
+  combineThreads: number;
 }
 
 export const DEFAULT_RUN_LIMITS: RunLimits = {
@@ -97,6 +112,10 @@ export const DEFAULT_RUN_LIMITS: RunLimits = {
   downloadMaxRows: 1_000_000,
   downloadTimeoutMs: 30 * 60_000,
   downloadMaxBytes: 2 ** 30,
+  combineValues: COMBINED_VALUES_DEFAULT,
+  combineAtOnce: 2,
+  combineMemoryBytes: 256 * 1024 * 1024,
+  combineThreads: 2,
 };
 
 /**

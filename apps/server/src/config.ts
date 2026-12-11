@@ -1,6 +1,7 @@
 import { isIP } from "node:net";
 import { join, resolve } from "node:path";
 import { type LoopbackPlace, parseLoopbackPlaces } from "@novi/connectors";
+import { COMBINED_VALUES_CEILING } from "@novi/core";
 import { z } from "zod";
 import { DEFAULT_RUN_LIMITS } from "./pipeline/limits.ts";
 
@@ -111,6 +112,12 @@ export interface Config {
     downloadMaxRows: number;
     /** How long a download may take, in milliseconds. */
     downloadTimeoutMs: number;
+    /** The values all inputs of one question over several data sources may hand to the combining step. */
+    combineValues: number;
+    /** Combining steps the server runs at once. */
+    combineAtOnce: number;
+    /** The memory one combining step may use, in bytes. */
+    combineMemoryBytes: number;
   };
 }
 
@@ -356,6 +363,24 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
     DEFAULT_RUN_LIMITS.downloadTimeoutMs / 1000,
     "it must be a number of seconds, 1 to 86400.",
   );
+  const combineValues = read(
+    "NOVI_COMBINE_MAX_VALUES",
+    z.coerce.number().int().min(1).max(COMBINED_VALUES_CEILING),
+    DEFAULT_RUN_LIMITS.combineValues,
+    `it must be a whole number of values, 1 to ${COMBINED_VALUES_CEILING}.`,
+  );
+  const combineAtOnce = read(
+    "NOVI_COMBINE_AT_ONCE",
+    z.coerce.number().int().min(1).max(64),
+    DEFAULT_RUN_LIMITS.combineAtOnce,
+    "it must be a whole number of steps, 1 to 64.",
+  );
+  const combineMemoryMb = read(
+    "NOVI_COMBINE_MEMORY_MB",
+    z.coerce.number().int().min(16).max(65_536),
+    DEFAULT_RUN_LIMITS.combineMemoryBytes / MB,
+    "it must be a whole number of megabytes, 16 to 65536.",
+  );
   const heldMb = env.NOVI_QUERY_HELD_RESULTS_MB
     ? read(
         "NOVI_QUERY_HELD_RESULTS_MB",
@@ -402,6 +427,9 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
       valuesTimeoutMs: Math.round(valuesTimeoutSeconds * 1000),
       downloadMaxRows,
       downloadTimeoutMs: Math.round(downloadTimeoutSeconds * 1000),
+      combineValues,
+      combineAtOnce,
+      combineMemoryBytes: combineMemoryMb * MB,
     },
   };
 }

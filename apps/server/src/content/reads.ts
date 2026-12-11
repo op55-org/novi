@@ -99,7 +99,7 @@ async function workOut(
     const graph = await resolveSources(scope, query, {
       rootQuestionId: questionId,
       rootScope: "all",
-      resolve: {},
+      resolve: () => ({}),
       trash: "read",
     });
     for (const ref of graph.root.reads.tables) {

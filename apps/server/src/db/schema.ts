@@ -1159,6 +1159,45 @@ export const queryExecutions = pgTable(
   ],
 );
 
+/**
+ * Each input of a question over several data sources, of one run: the run
+ * is recorded once (`query_executions`, for its person, its history, and an
+ * agent's budget), and each data source it read is here with that input's
+ * own numbers, so whatever counts runs by data source counts it at each.
+ * Removed with its run.
+ */
+export const queryExecutionInputs = pgTable(
+  "query_execution_inputs",
+  {
+    /** The id the input's statement ran under at its source (`RunOptions.runId`). */
+    id: uuid("id").primaryKey(),
+    executionId: uuid("execution_id")
+      .notNull()
+      .references(() => queryExecutions.id, { onDelete: "cascade" }),
+    /** The input's place among the run's, from 1. */
+    position: integer("position").notNull(),
+    datasourceId: uuid("datasource_id").references(() => dataSources.id, {
+      onDelete: "set null",
+    }),
+    startedAt: at("started_at").notNull(),
+    /** A hash of its statement; neither the statement nor its values are stored. */
+    queryHash: text("query_hash"),
+    durationMs: integer("duration_ms"),
+    rowCount: integer("row_count"),
+    /** Whether its rows came from the cache or another run's execution of the same statement. */
+    cacheHit: boolean("cache_hit").notNull().default(false),
+    errorCode: text("error_code"),
+    rowsRead: bigint("rows_read", { mode: "number" }),
+    bytesRead: bigint("bytes_read", { mode: "number" }),
+    bytesBilled: bigint("bytes_billed", { mode: "number" }),
+    readFinal: boolean("read_final"),
+  },
+  (t) => [
+    index("query_execution_inputs_execution_idx").on(t.executionId),
+    index("query_execution_inputs_source_idx").on(t.datasourceId, t.startedAt),
+  ],
+);
+
 // ---------------------------------------------------------------------------
 // Agents
 // ---------------------------------------------------------------------------

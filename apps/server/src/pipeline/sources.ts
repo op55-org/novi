@@ -1,16 +1,26 @@
 import { dataLevels, NoviError, type Query, type QueryColumn } from "@novi/core";
 import {
   type Diagnostic,
+  isCombined,
   outputColumns,
+  type PlanQuestion,
   type ResolvedQuery,
   type ResolvedRelation,
   type ResolveOptions,
   requiredMetadata,
 } from "@novi/query";
+import { eq } from "drizzle-orm";
 import type { QuestionRow } from "../content/items.ts";
 import { MAX_DEPTH } from "../db/question-reads.ts";
+import { dataSources } from "../db/schema.ts";
 import { inspectAccess, lowestLevel } from "./authorize.ts";
-import type { QuestionColumns, SourceMetadata, TableRef, TableScope } from "./metadata.ts";
+import type {
+  OtherSource,
+  QuestionColumns,
+  SourceMetadata,
+  SourceTableRef,
+  TableScope,
+} from "./metadata.ts";
 import type { QueryScope } from "./scope.ts";
 
 /**
@@ -18,9 +28,14 @@ import type { QueryScope } from "./scope.ts";
  * graph, and every structured query in it resolved against the metadata.
  *
  * - A question used as a source or joined is loaded from the database by id,
- *   never taken from the client. It must be on the same data source, and the
- *   subject must be allowed to see it (`view` on its collection); one they
- *   may not see answers as one that does not exist.
+ *   never taken from the client. The subject must be allowed to see it
+ *   (`view` on its collection); one they may not see answers as one that
+ *   does not exist. It may be of another data source, and a query may join
+ *   another source's tables: such a query is combined (`combined`), and
+ *   each source it reads is in `sources`. Another source the subject may
+ *   not use at all answers, to a query they composed, as one that is not
+ *   there; in what someone saved it is resolved, and its tables are decided
+ *   one by one when it runs, as any table's.
  * - A question in the trash is not read by a run: the run is refused, saying
  *   which question is in the trash to whoever may see that question, and as
  *   one that does not exist to anyone else. Deciding access to what is built
@@ -45,8 +60,8 @@ export const MAX_TABLE_READS = 256;
 
 /** What a resolved query reads directly. */
 export interface Reads {
-  /** Tables: its source, its joins, and those reached through foreign keys, once per read. */
-  tables: TableRef[];
+  /** Tables: its source, its joins, and those reached through foreign keys, once per read, each with its data source. */
+  tables: SourceTableRef[];
   /** Saved questions it reads as a source or joins, once per read. */
   questions: string[];
   /** Whether everything it names was found; when not, what it reads cannot be decided. */
@@ -56,6 +71,8 @@ export interface Reads {
 /** A saved question in the graph. */
 export interface QuestionNode {
   row: QuestionRow;
+  /** Whether it reads more than one data source. */
+  combined: boolean;
   /** Its resolved form, for a structured question. */
   resolved: ResolvedQuery | null;
   /** The columns questions built on it read: as `describe()` gives them, or a native question's stored ones. */
@@ -63,10 +80,27 @@ export interface QuestionNode {
   reads: Reads;
 }
 
+/** A data source a graph reads. */
+export interface GraphSource {
+  id: string;
+  /** As people read it. */
+  name: string;
+  /** The id of its engine (`EngineDefinition`). */
+  engine: string;
+  metadata: SourceMetadata;
+  /** Whether the subject may use it at all (`hasAnyDataAccess`). */
+  usable: boolean;
+}
+
 /** A query with the saved questions it is built on, each resolved. */
 export interface SourceGraph {
   datasourceId: string;
+  /** Its own data source's. */
   metadata: SourceMetadata;
+  /** Every data source it reads, its own included, by id. */
+  sources: Map<string, GraphSource>;
+  /** Whether it reads more than one data source, anywhere: its run combines them (`plan`). */
+  combined: boolean;
   /** The query run, resolved when structured. */
   root: { query: Query; resolved: ResolvedQuery | null; reads: Reads };
   /** Every question the root reads, directly or not; each before the questions that read it. */
@@ -80,8 +114,11 @@ export interface GraphOptions {
   rootQuestionId?: string | undefined;
   /** The tables the root may name: every active one (saved), or what the subject may see (composed). */
   rootScope: TableScope;
-  /** Functions and what the data source's dialect supports. */
-  resolve: ResolveOptions;
+  /**
+   * Functions, and what each data source's dialect supports: a query is
+   * resolved with the options of its own data source.
+   */
+  resolve: (source: { id: string; engine: string }) => ResolveOptions;
   /** Called before each question is loaded; throws to stop (a run cancelled or out of time). */
   checkpoint?: (() => void) | undefined;
   /**
@@ -100,11 +137,12 @@ export async function resolveSources(
   root: Query,
   options: GraphOptions,
 ): Promise<SourceGraph> {
-  if (joinsAnotherSource(root)) throw cannotCombine();
   const datasourceId = root.datasourceId;
   const metadata = scope.metadata(datasourceId);
+  const sources = new Map<string, GraphSource>();
   const nodes = new Map<string, QuestionNode>();
   const columns = new Map<string, QuestionColumns>();
+  const planned = new Map<string, PlanQuestion>();
   const visiting = new Set<string>(options.rootQuestionId ? [options.rootQuestionId] : []);
   // The longest chain under each question visited, whichever way it was reached first.
   const heights = new Map<string, number>();
@@ -114,6 +152,25 @@ export async function resolveSources(
       "invalid-query",
       `Questions are built on each other more than ${MAX_DEPTH} deep. Build this one on a question nearer its tables.`,
     );
+
+  /** Looks up the data sources `ids` not looked up yet; one that does not exist is left out. */
+  const loadSources = async (ids: Iterable<string>) => {
+    for (const id of ids) {
+      if (sources.has(id)) continue;
+      const [row] = await scope.db
+        .select({ id: dataSources.id, name: dataSources.name, engine: dataSources.engine })
+        .from(dataSources)
+        .where(eq(dataSources.id, id));
+      if (row === undefined) continue;
+      sources.set(id, {
+        ...row,
+        metadata: scope.metadata(id),
+        usable: await scope.checker.hasAnyDataAccess(id),
+      });
+    }
+  };
+  const others = (id: string): OtherSource | undefined => sources.get(id);
+  await loadSources([datasourceId]);
 
   /** Visits a question `depth` steps under the root, and returns the longest chain under it. */
   const visit = async (id: string, depth: number): Promise<number> => {
@@ -146,13 +203,6 @@ export async function resolveSources(
         details: { questionId: row.id },
       });
     }
-    if (joinsAnotherSource(row.query)) throw cannotCombine();
-    if (row.query.datasourceId !== datasourceId) {
-      throw refuse(
-        "invalid-query",
-        "A question can be built only on questions of the same data source.",
-      );
-    }
     visiting.add(id);
     let height = 0;
     for (const child of questionsRead(row.query)) {
@@ -161,10 +211,31 @@ export async function resolveSources(
     visiting.delete(id);
     if (depth + height > MAX_DEPTH) throw tooDeep();
 
-    const node = await resolveNode(row, metadata, columns, options.resolve);
+    await loadSources([row.query.datasourceId, ...sourcesNamed(row.query)]);
+    const own = sources.get(row.query.datasourceId);
+    // Its data source is gone: nothing of it can be read.
+    if (own === undefined) throw unknownQuestion();
+    const node = await resolveNode(
+      row,
+      own.metadata,
+      columns,
+      options.resolve(own),
+      others,
+      planned,
+    );
     nodes.set(id, node);
     heights.set(id, height);
-    columns.set(id, { name: row.name, columns: node.columns });
+    columns.set(id, {
+      name: row.name,
+      columns: node.columns,
+      datasourceId: row.query.datasourceId,
+      ...(node.combined ? { combined: true } : {}),
+    });
+    planned.set(id, {
+      datasourceId: row.query.datasourceId,
+      name: row.name,
+      resolved: node.resolved,
+    });
     return height;
   };
 
@@ -173,15 +244,34 @@ export async function resolveSources(
   let resolved: ResolvedQuery | null = null;
   let reads: Reads = { tables: [], questions: [], bound: true };
   if (root.type === "structured") {
-    resolved = await metadata.resolve(root, columns, options.rootScope, options.resolve);
-    reads = readsOf(resolved);
+    await loadSources(sourcesNamed(root));
+    const own = sources.get(datasourceId);
+    resolved = await metadata.resolve(
+      root,
+      columns,
+      options.rootScope,
+      own === undefined ? {} : options.resolve(own),
+      others,
+    );
+    reads = readsOf(resolved, datasourceId);
   } else {
     await metadata.load(requiredMetadata(root).tables);
   }
 
+  // Only the sources it reads stay: one a join names that is not there is not read.
+  const read = new Set<string>([datasourceId]);
+  for (const node of nodes.values()) {
+    read.add(node.row.query.datasourceId);
+    for (const table of node.reads.tables) read.add(table.datasourceId);
+  }
+  for (const table of reads.tables) read.add(table.datasourceId);
+  for (const id of [...sources.keys()]) if (!read.has(id)) sources.delete(id);
+
   const graph: SourceGraph = {
     datasourceId,
     metadata,
+    sources,
+    combined: resolved !== null && isCombined({ datasourceId, root: resolved, questions: planned }),
     root: { query: root, resolved, reads },
     questions: nodes,
     readsNative:
@@ -192,24 +282,24 @@ export async function resolveSources(
   return graph;
 }
 
-/**
- * Whether a query joins a table of another data source. This server does
- * not combine data sources, so such a query is refused wherever it is read:
- * its join would otherwise be read as a table of the query's own source.
- */
-function joinsAnotherSource(query: Query): boolean {
-  return (
-    query.type === "structured" &&
-    query.stages.some((stage) =>
-      (stage.joins ?? []).some(
-        (join) => join.source.type === "table" && join.source.datasourceId !== undefined,
-      ),
-    )
-  );
+/** The data sources other than its own whose tables a query's joins name, each once. */
+function sourcesNamed(query: Query): string[] {
+  if (query.type !== "structured") return [];
+  return requiredMetadata(query).sources.map((source) => source.datasourceId);
 }
 
-const cannotCombine = () =>
-  new NoviError("unsupported", "This server cannot combine data sources.");
+/** The saved questions a graph reads, as the query library plans them. */
+export function planQuestions(graph: SourceGraph): Map<string, PlanQuestion> {
+  const questions = new Map<string, PlanQuestion>();
+  for (const [id, node] of graph.questions) {
+    questions.set(id, {
+      datasourceId: node.row.query.datasourceId,
+      name: node.row.name,
+      resolved: node.resolved,
+    });
+  }
+  return questions;
+}
 
 const unknownQuestion = () =>
   new NoviError(
@@ -247,6 +337,8 @@ async function resolveNode(
   metadata: SourceMetadata,
   columns: ReadonlyMap<string, QuestionColumns>,
   options: ResolveOptions,
+  others: (datasourceId: string) => OtherSource | undefined,
+  planned: ReadonlyMap<string, PlanQuestion>,
 ): Promise<QuestionNode> {
   const query = row.query;
   if (query.type === "native") {
@@ -254,22 +346,36 @@ async function resolveNode(
     await metadata.load(requiredMetadata(query).tables);
     return {
       row,
+      combined: false,
       resolved: null,
       columns: row.resultColumns,
       reads: { tables: [], questions: [], bound: true },
     };
   }
-  const resolved = await metadata.resolve(query, columns, "all", options);
-  return { row, resolved, columns: outputColumns(resolved), reads: readsOf(resolved) };
+  const resolved = await metadata.resolve(query, columns, "all", options, others);
+  return {
+    row,
+    combined: isCombined({ datasourceId: query.datasourceId, root: resolved, questions: planned }),
+    resolved,
+    columns: outputColumns(resolved),
+    reads: readsOf(resolved, query.datasourceId),
+  };
 }
 
-/** What a resolved query reads directly: its source, each stage's joins, and tables reached through keys. */
-export function readsOf(resolved: ResolvedQuery): Reads {
+/**
+ * What a resolved query of `datasourceId` reads directly: its source, each
+ * stage's joins, and tables reached through keys, each with its data source.
+ */
+export function readsOf(resolved: ResolvedQuery, datasourceId: string): Reads {
   const reads: Reads = { tables: [], questions: [], bound: true };
   const add = (relation: ResolvedRelation) => {
     switch (relation.type) {
       case "table":
-        reads.tables.push({ schema: relation.table.schema, table: relation.table.table });
+        reads.tables.push({
+          datasourceId: relation.datasource?.id ?? datasourceId,
+          schema: relation.table.schema,
+          table: relation.table.table,
+        });
         break;
       case "question":
         reads.questions.push(relation.questionId);
@@ -284,11 +390,17 @@ export function readsOf(resolved: ResolvedQuery): Reads {
   add(resolved.source);
   for (const stage of resolved.stages) {
     for (const join of stage.joins) add(join.source);
+    // Keys are followed from the query's own source, to a table of that source.
     for (const via of stage.via) {
-      reads.tables.push({ schema: via.table.schema, table: via.table.table });
+      reads.tables.push({ datasourceId, schema: via.table.schema, table: via.table.table });
     }
   }
   return reads;
+}
+
+/** A table a graph reads, as its source's metadata loaded it; undefined when it was not found. */
+export function graphTable(graph: SourceGraph, ref: SourceTableRef) {
+  return graph.sources.get(ref.datasourceId)?.metadata.get(ref);
 }
 
 /**

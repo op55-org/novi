@@ -113,9 +113,19 @@ export interface TableRef {
 /** The key of a table among a source's: its schema and name, exactly. */
 export const tableKey = (ref: TableRef): string => JSON.stringify([ref.schema, ref.table]);
 
+/** A table a query reads, with its data source. */
+export interface SourceTableRef extends TableRef {
+  datasourceId: string;
+}
+
+/** The key of a table among every source's a run reads: its source, schema, and name, exactly. */
+export const readKey = (ref: SourceTableRef): string =>
+  JSON.stringify([ref.datasourceId, ref.schema, ref.table]);
+
 /** A table Novi knows, with what the query library needs of it and the subject's access. */
 export interface LoadedTable {
   id: string;
+  datasourceId: string;
   schema: string | null;
   name: string;
   displayName: string;
@@ -126,11 +136,30 @@ export interface LoadedTable {
 /** Which tables a provider offers. */
 export type TableScope = "all" | "visible";
 
-/** A question read as a source: its name and the columns it returns. */
+/** A question read as a source: its name, the columns it returns, and its data source. */
 export interface QuestionColumns {
   name: string;
   columns: QueryColumn[];
+  /** Its data source; absent for one of the reading query's own. */
+  datasourceId?: string | undefined;
+  /** Whether it reads more than one data source. */
+  combined?: boolean | undefined;
 }
+
+/**
+ * Another data source a query's joins name, as a request may offer it: its
+ * name, its tables, and whether the subject may use it at all. One the
+ * subject may not use is offered only to resolve what someone saved (scope
+ * `all`), whose access is decided table by table when it runs.
+ */
+export interface OtherSource {
+  name: string;
+  metadata: SourceMetadata;
+  usable: boolean;
+}
+
+/** Tables a round of resolving asked for and that were never looked up, by their source. */
+export type Misses = Map<SourceMetadata, TableRef[]>;
 
 /** Rounds of loading before a query that keeps asking for new tables is resolved as it is. */
 const MAX_ROUNDS = 8;
@@ -143,7 +172,7 @@ export class SourceMetadata {
   readonly #db: Executor;
   readonly #checker: AccessChecker;
   /** By key; null when looked up and not found among the source's active tables. */
-  readonly #tables = new Map<string, LoadedTable | null>();
+  readonly #loaded = new Map<string, LoadedTable | null>();
 
   constructor(db: Executor, checker: AccessChecker, datasourceId: string) {
     this.#db = db;
@@ -153,7 +182,7 @@ export class SourceMetadata {
 
   /** A table already loaded; undefined when it was not looked up or does not exist. */
   get(ref: TableRef): LoadedTable | undefined {
-    return this.#tables.get(tableKey(ref)) ?? undefined;
+    return this.#loaded.get(tableKey(ref)) ?? undefined;
   }
 
   /** Loads the active tables among `refs` that were not looked up before, with their fields. */
@@ -161,7 +190,7 @@ export class SourceMetadata {
     const wanted = new Map<string, TableRef>();
     for (const ref of refs) {
       const key = tableKey(ref);
-      if (!this.#tables.has(key)) wanted.set(key, ref);
+      if (!this.#loaded.has(key)) wanted.set(key, ref);
     }
     const missing = [...wanted.values()];
     for (let start = 0; start < missing.length; start += LOOKUP_CHUNK) {
@@ -208,8 +237,9 @@ export class SourceMetadata {
         // not given them, so automatic bins are made without them too.
         const limited = access.rows !== "all";
         const relation = relationOf(row, fieldRows, limited);
-        this.#tables.set(tableKey({ schema: row.schema, table: row.name }), {
+        this.#loaded.set(tableKey({ schema: row.schema, table: row.name }), {
           id: row.id,
+          datasourceId: this.datasourceId,
           schema: row.schema,
           name: row.name,
           displayName: row.displayName,
@@ -219,49 +249,79 @@ export class SourceMetadata {
       }
       for (const ref of chunk) {
         const key = tableKey(ref);
-        if (!this.#tables.has(key)) this.#tables.set(key, null);
+        if (!this.#loaded.has(key)) this.#loaded.set(key, null);
       }
     }
   }
 
   /**
-   * A provider over the loaded tables of `scope`, and the questions given.
-   * Tables it is asked for that were never looked up are added to `misses`.
+   * A provider over the loaded tables of `scope`, the questions given, and
+   * the other data sources `others` offers. Tables it is asked for that
+   * were never looked up are added to `misses`, under their source.
    */
   provider(
     questions: ReadonlyMap<string, QuestionColumns>,
     scope: TableScope,
-    misses?: TableRef[],
+    misses?: Misses,
+    others?: (datasourceId: string) => OtherSource | undefined,
   ): MetadataProvider {
+    const own = this.#tables(scope, misses);
     return {
-      table: (ref) => {
-        const entry = this.#tables.get(tableKey(ref));
-        if (entry === undefined) {
-          misses?.push({ schema: ref.schema, table: ref.table });
-          return undefined;
-        }
-        if (entry === null) return undefined;
-        if (scope === "all") return entry.relation;
-        if (entry.access.level === "none") return undefined;
-        return this.#seen(entry.relation, misses);
+      table: own,
+      question: (id) => {
+        const found = questions.get(id);
+        if (found === undefined) return undefined;
+        const { datasourceId, ...rest } = found;
+        // A question of this source names none; the query library reads another's as another's.
+        return datasourceId === undefined || datasourceId === this.datasourceId ? rest : found;
       },
-      question: (id) => questions.get(id),
+      ...(others === undefined
+        ? {}
+        : {
+            source: (id: string) => {
+              if (id === this.datasourceId) return undefined;
+              const other = others(id);
+              if (other === undefined || (scope === "visible" && !other.usable)) return undefined;
+              return { name: other.name, table: other.metadata.#tables(scope, misses) };
+            },
+          }),
+    };
+  }
+
+  /** This source's tables of `scope`, as a provider looks them up. */
+  #tables(scope: TableScope, misses: Misses | undefined): MetadataProvider["table"] {
+    const missed = (ref: TableRef) => {
+      if (misses === undefined) return;
+      const list = misses.get(this) ?? [];
+      list.push({ schema: ref.schema, table: ref.table });
+      misses.set(this, list);
+    };
+    return (ref) => {
+      const entry = this.#loaded.get(tableKey(ref));
+      if (entry === undefined) {
+        missed(ref);
+        return undefined;
+      }
+      if (entry === null) return undefined;
+      if (scope === "all") return entry.relation;
+      if (entry.access.level === "none") return undefined;
+      return this.#seen(entry.relation, missed);
     };
   }
 
   /**
    * A relation as the subject may see it: each foreign key to a table they
    * may not see, or that is not there, left out. A key whose table was not
-   * looked up yet is left out this time, and the table is added to
-   * `misses`, so the next round of resolving decides it.
+   * looked up yet is left out this time, and the table is told to
+   * `missed`, so the next round of resolving decides it.
    */
-  #seen(relation: RelationInfo, misses: TableRef[] | undefined): RelationInfo {
+  #seen(relation: RelationInfo, missed: (ref: TableRef) => void): RelationInfo {
     let changed = false;
     const columns = relation.columns.map((column) => {
       const key = column.foreignKey;
       if (key === null) return column;
-      const target = this.#tables.get(tableKey({ schema: key.schema, table: key.table }));
-      if (target === undefined) misses?.push({ schema: key.schema, table: key.table });
+      const target = this.#loaded.get(tableKey({ schema: key.schema, table: key.table }));
+      if (target === undefined) missed({ schema: key.schema, table: key.table });
       if (target && target.access.level !== "none") return column;
       changed = true;
       return { ...column, foreignKey: null };
@@ -271,19 +331,21 @@ export class SourceMetadata {
 
   /**
    * Resolves a structured query, loading the tables it reaches as it asks
-   * for them. Questions it reads must be in `questions` already.
+   * for them, of this source and of the others `others` offers. Questions
+   * it reads must be in `questions` already.
    */
   async resolve(
     query: StructuredQuery,
     questions: ReadonlyMap<string, QuestionColumns>,
     scope: TableScope,
     options: ResolveOptions,
+    others?: (datasourceId: string) => OtherSource | undefined,
   ): Promise<ResolvedQuery> {
     for (let round = 0; ; round++) {
-      const misses: TableRef[] = [];
-      const resolved = resolve(query, this.provider(questions, scope, misses), options);
-      if (misses.length === 0 || round + 1 >= MAX_ROUNDS) return resolved;
-      await this.load(misses);
+      const misses: Misses = new Map();
+      const resolved = resolve(query, this.provider(questions, scope, misses, others), options);
+      if (misses.size === 0 || round + 1 >= MAX_ROUNDS) return resolved;
+      for (const [metadata, refs] of misses) await metadata.load(refs);
     }
   }
 }

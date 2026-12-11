@@ -3,8 +3,10 @@ import {
   type Collected,
   type CollectedColumn,
   collect,
+  type Kept,
   type Driver,
   type DriverValue,
+  keep as keepValues,
   type RunEnd,
   type RunHandle,
   type RunRead,
@@ -31,13 +33,7 @@ import {
   type TemplateTag,
   type WeekStart,
 } from "@novi/core";
-import {
-  type ParameterWiring,
-  type ResolveOptions,
-  rawRole,
-  resolveRelativeTimes,
-  rowsOf,
-} from "@novi/query";
+import { type ParameterWiring, rawRole, resolveRelativeTimes, rowsOf } from "@novi/query";
 import {
   compile,
   type Dialect,
@@ -53,7 +49,7 @@ import { unseen, unseenSource } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
 import type { PoolLease } from "../datasources/connections.ts";
 import { isApplicationDatabaseError, momentaryFailure } from "../db/errors.ts";
-import { dataSources, queryExecutions, questions } from "../db/schema.ts";
+import { dataSources, queryExecutionInputs, queryExecutions, questions } from "../db/schema.ts";
 import { languageNames, queryLanguage } from "../engines.ts";
 import { invocationRecord } from "../identity/invocation.ts";
 import type { Subject } from "../identity/subject.ts";
@@ -68,6 +64,20 @@ import {
   type StoredEntry,
 } from "./cache.ts";
 import { type Claim, ClaimLost } from "./claims.ts";
+import {
+  type CombinedRun,
+  combinedKey,
+  compileCombined,
+  dialectOf,
+  executeCombined,
+  type InputReading,
+  inputStatements,
+  isDecided,
+  openCombined,
+  optionsFor,
+  overCap,
+  planCombined,
+} from "./combine.ts";
 import { type Executed, type ExecutionControl, OwnRefusal } from "./executions.ts";
 import {
   type AuthorizedView,
@@ -81,7 +91,7 @@ import {
   type RunView,
 } from "./hooks.ts";
 import type { MemoryHold } from "./memory.ts";
-import { type QuestionColumns, tableKey } from "./metadata.ts";
+import { type QuestionColumns, readKey } from "./metadata.ts";
 import { type Bound, bindValues, filterOf, namingTag, staleWire } from "./parameters.ts";
 import type { HookPoint } from "./pipeline.ts";
 import { holdsNumber, tablePolicy } from "./policies.ts";
@@ -100,6 +110,7 @@ import { inOwnWords } from "./words.ts";
  * | resolve | Expands the questions it is built on and resolves every structured query in it (`sources.ts`) |
  * | authorize | Decides access to every table and question it reads (`authorize.ts`) |
  * | prepare | Applies row policies with the person's attributes, turns relative dates into ranges with one "now", caps the rows |
+ * | plan | For a question that reads several data sources: splits it into inputs, each of one source, and the rest that combines them (`combine.ts`) |
  * | compile | Writes the statement with the source's dialect, or a native query's text in its language; row policies go where each table is read |
  * | cache | Looks the statement up where results are kept, if the source allows caching |
  * | execute | Joins the statement's execution on this server or another, or runs it on the driver within a place for the person and the source and the time limit |
@@ -215,7 +226,7 @@ export interface PreparedRun {
   root: Query;
   /** The structured questions it is built on, with relative dates resolved, by id. */
   questions: Map<string, StructuredQuery>;
-  /** By `tableKey`; undefined for a table the person sees whole. */
+  /** By `readKey`; undefined for a table the person sees whole. */
   policies: Map<string, Expr | undefined>;
   maxRows: number;
 }
@@ -280,6 +291,12 @@ export interface RunContext {
   error: NoviError | null;
   /** A check (`checkOnly`): it compiles its statement and runs nothing. */
   checking?: boolean;
+  /** For a question that reads several data sources: its plan and inputs (`plan`). */
+  combined: CombinedRun | null;
+  /** For a run that is an input of such a question: what makes it one. */
+  input: InputReading | null;
+  /** For such a question: the runs of its inputs that started, in order. */
+  inputs: RunContext[] | null;
 }
 
 type PhaseName =
@@ -287,6 +304,7 @@ type PhaseName =
   | "resolve"
   | "authorize"
   | "prepare"
+  | "plan"
   | "compile"
   | "cache"
   | "execute"
@@ -302,6 +320,7 @@ const PHASES: readonly {
   { name: "resolve", run: resolveGraph },
   { name: "authorize", run: authorize, after: "afterAuthorize" },
   { name: "prepare", run: prepare, after: "afterPrepare" },
+  { name: "plan", run: planCombined },
   { name: "compile", run: compileStatement, after: "afterCompile" },
   { name: "cache", run: lookUpCache },
   { name: "execute", run: execute, after: "afterExecute" },
@@ -340,6 +359,9 @@ function newContext(env: RunEnvironment, spec: RunSpec): RunContext {
     read: null,
     recorded: false,
     error: null,
+    combined: null,
+    input: null,
+    inputs: null,
   };
 }
 
@@ -395,29 +417,42 @@ export async function runQuery(env: RunEnvironment, spec: RunSpec): Promise<Resu
   return held.result;
 }
 
+/** A statement for "View the SQL"; over several data sources, with each input's (`SqlStatement`). */
+export interface ShownStatement {
+  text: string;
+  params: SqlParam[];
+  inputs?: { source: string; name: string; text: string; params: SqlParam[] }[];
+}
+
 /**
  * The statement a structured query compiles to, for "View the SQL": every
  * phase up to `compile`, as a run the client composed. It needs `native` on
- * the source, since the text shows the person's row policies. Nothing runs,
- * and nothing is recorded.
+ * the source, since the text shows the person's row policies; over several
+ * data sources, on each, and each input's statement is given with the one
+ * that combines them. Nothing runs, and nothing is recorded.
  */
-export async function compileOnly(
-  env: RunEnvironment,
-  spec: RunSpec,
-): Promise<{ text: string; params: SqlParam[] }> {
+export async function compileOnly(env: RunEnvironment, spec: RunSpec): Promise<ShownStatement> {
   const context = newContext(env, spec);
-  try {
-    await runPhases(context, "load", "load");
-    const source = await env.scope.checker.sourceAccess(need(context.datasource, "load").id);
-    if (!source.native) {
+  const needsNative = async (datasourceId: string) => {
+    if (!(await env.scope.checker.sourceAccess(datasourceId)).native) {
       throw new NoviError(
         "forbidden",
         "Seeing a question's SQL needs permission to write SQL on its data source. Ask an administrator for it.",
       );
     }
-    await runPhases(context, "resolve", "compile");
+  };
+  try {
+    await runPhases(context, "load", "load");
+    await needsNative(need(context.datasource, "load").id);
+    await runPhases(context, "resolve", "resolve");
+    for (const id of need(context.graph, "resolve").sources.keys()) await needsNative(id);
+    await runPhases(context, "authorize", "compile");
     const statement = need(context.statement, "compile");
-    return { text: statement.request.text, params: statement.request.params };
+    return {
+      text: statement.request.text,
+      params: statement.request.params,
+      ...(context.combined ? { inputs: inputStatements(context) } : {}),
+    };
   } catch (error) {
     throw await publicError(context, error);
   }
@@ -505,30 +540,44 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
   try {
     await runPhases(context, "load", "compile");
     const source = need(context.datasource, "load");
-    const statement = need(context.statement, "compile");
-    const waitStarted = Date.now();
-    release = await gate.enter(admission(context), { signal });
-    context.deadline += Date.now() - waitStarted;
-    const handle = await reach(async () => {
-      pool = await services.connections.lease(source.id);
-      checkTime(context);
-      return pool.connection.run(statement.request, {
-        runId: context.runId,
-        signal,
-        timeoutMs: Math.max(1, context.deadline - Date.now()),
+    let statement = need(context.statement, "compile");
+    let handle: RunHandle;
+    if (context.combined) {
+      // Its inputs run as any run's; the step that combines them is read as it is written.
+      const combining = await openCombined(context, signal, {
         // One more than kept, so a file cut by the limit is known to be.
         maxRows: statement.maxRows + 1,
         maxBytes: limits.downloadMaxBytes,
-        reportRead: readReporter(context),
-        lingering: (stopped) =>
-          lingering.push(
-            stops.track(stopped, services.logger, {
-              runId: context.runId,
-              datasourceId: source.id,
-            }),
-          ),
       });
-    });
+      release = combining.close;
+      handle = combining.handle;
+      statement = combining.statement;
+      context.statement = statement;
+    } else {
+      const waitStarted = Date.now();
+      release = await gate.enter(admission(context), { signal });
+      context.deadline += Date.now() - waitStarted;
+      handle = await reach(async () => {
+        pool = await services.connections.lease(source.id);
+        checkTime(context);
+        return pool.connection.run(statement.request, {
+          runId: context.runId,
+          signal,
+          timeoutMs: Math.max(1, context.deadline - Date.now()),
+          // One more than kept, so a file cut by the limit is known to be.
+          maxRows: statement.maxRows + 1,
+          maxBytes: limits.downloadMaxBytes,
+          reportRead: readReporter(context),
+          lingering: (stopped) =>
+            lingering.push(
+              stops.track(stopped, services.logger, {
+                runId: context.runId,
+                datasourceId: source.id,
+              }),
+            ),
+        });
+      });
+    }
     const columns = handle.columns.map((column, index): DownloadColumn => {
       const described = statement.columns?.[index];
       const decoding = statement.decoding?.[index];
@@ -589,7 +638,7 @@ export async function authorizeOnly(env: RunEnvironment, spec: RunSpec): Promise
 // ---------------------------------------------------------------------------
 
 /** Stops a run that was cancelled or whose time is up, or that its stopping server refuses. */
-function checkTime(context: RunContext): void {
+export function checkTime(context: RunContext): void {
   if (context.env.signal.aborted) throw cancelled();
   if (context.env.services.pipeline.lifetime.aborted && context.spec.kind !== "refresh") {
     throw stopping();
@@ -699,21 +748,19 @@ async function load(context: RunContext): Promise<void> {
   context.bound = bindValues(query, spec.wiring, spec.values ?? {});
 }
 
-function resolveOptions(context: RunContext): ResolveOptions {
-  const pipeline = context.env.services.pipeline;
-  // Without a dialect only a native query runs, which calls no functions.
-  return {
-    functions: pipeline.functions,
-    ...(context.dialect ? { supports: pipeline.supported(context.dialect) } : {}),
-  };
-}
-
 async function resolveGraph(context: RunContext): Promise<void> {
   const bound = need(context.bound, "load");
+  const { engines } = context.env.services;
+  const own = need(context.datasource, "load").id;
   context.graph = await resolveSources(context.env.scope, bound.query, {
     rootQuestionId: context.question?.id ?? context.spec.replaces,
     rootScope: context.spec.origin === "saved" ? "all" : "visible",
-    resolve: resolveOptions(context),
+    // Each query with its own source's functions; without a dialect only a native query runs.
+    resolve: (source) =>
+      optionsFor(
+        context,
+        source.id === own ? (context.dialect ?? undefined) : engines.get(source.engine)?.dialect,
+      ),
     checkpoint: () => checkTime(context),
   });
 }
@@ -784,13 +831,17 @@ async function prepare(context: RunContext): Promise<void> {
   // A value it needs and lacks: refused once authorized, so the refusal says nothing it should not.
   if (bound.missing) throw bound.missing;
   const zones = need(context.zones, "load");
-  const options = resolveOptions(context);
 
+  // Each table's policy as its own source's engine runs it.
   const attributes = env.subject.type === "user" ? env.subject.attributes : {};
   const policies = new Map<string, Expr | undefined>();
-  const holds = holdsNumber(context.dialect ?? undefined);
-  for (const [key, table] of access.tables)
-    policies.set(key, tablePolicy(table, attributes, options, holds));
+  for (const [key, table] of access.tables) {
+    const dialect = dialectOf(context, table.datasourceId);
+    policies.set(
+      key,
+      tablePolicy(table, attributes, optionsFor(context, dialect), holdsNumber(dialect)),
+    );
+  }
 
   // One "now" for the whole request; the function truncates it to each unit.
   const relative = (query: StructuredQuery) =>
@@ -818,12 +869,14 @@ async function prepare(context: RunContext): Promise<void> {
 }
 
 async function compileStatement(context: RunContext): Promise<void> {
+  if (context.combined) return compileCombined(context);
   const graph = need(context.graph, "resolve");
   const access = need(context.access, "authorize");
   const prepared = need(context.prepared, "prepare");
   const zones = need(context.zones, "load");
   const bound = need(context.bound, "load");
-  const options = resolveOptions(context);
+  const source = need(context.datasource, "load");
+  const options = optionsFor(context, context.dialect ?? undefined);
   const now = context.env.now;
   const times = {
     reportTimeZone: zones.report,
@@ -901,7 +954,7 @@ async function compileStatement(context: RunContext): Promise<void> {
     field,
     questions: nested,
     rowPolicy: (table) => {
-      const key = tableKey(table);
+      const key = readKey({ datasourceId: source.id, schema: table.schema, table: table.table });
       if (!access.tables.has(key)) {
         throw new NoviError(
           "forbidden",
@@ -918,7 +971,8 @@ async function compileStatement(context: RunContext): Promise<void> {
   if (rows.order === "none") {
     const whole = rows.whole;
     const narrowed =
-      whole === undefined || prepared.policies.get(tableKey(whole.table)) !== undefined;
+      whole === undefined ||
+      prepared.policies.get(readKey({ datasourceId: source.id, ...whole.table })) !== undefined;
     someRows = { of: narrowed ? null : (whole.relation.rowEstimate ?? null) };
   }
   context.statement = {
@@ -930,13 +984,18 @@ async function compileStatement(context: RunContext): Promise<void> {
   };
 }
 
-async function lookUpCache(context: RunContext): Promise<void> {
+/**
+ * The key of a run's statement where results are kept and executions
+ * shared: everything its rows depend on. `combined`, for a question over
+ * several data sources, holds its inputs' keys and the rest.
+ */
+export function statementKey(context: RunContext, combined?: Json): string {
   const { services } = context.env;
   const source = need(context.datasource, "load");
   const statement = need(context.statement, "compile");
   const prepared = need(context.prepared, "prepare");
   const zones = need(context.zones, "load");
-  context.cacheKey = cacheKey({
+  return cacheKey({
     datasourceId: source.id,
     settingsVersion: source.settingsVersion,
     metadataGeneration: source.metadataGeneration,
@@ -953,7 +1012,23 @@ async function lookUpCache(context: RunContext): Promise<void> {
     maxRows: statement.maxRows,
     maxBytes: services.pipeline.limits.maxResultBytes,
     decodings: statement.decoding,
+    ...(context.input !== null ? { purpose: "combining" as const } : {}),
+    ...(combined !== undefined ? { combined } : {}),
   });
+}
+
+/**
+ * Looks the statement up where results are kept. A combined question's
+ * answer is not kept: its key only shares its execution, and its inputs
+ * are looked up as they run.
+ */
+export async function lookUpCache(context: RunContext): Promise<void> {
+  const { services } = context.env;
+  if (context.combined) {
+    context.cacheKey = combinedKey(context);
+    return;
+  }
+  context.cacheKey = statementKey(context);
   if (!cacheable(context) || context.spec.fresh) return;
   const store = services.pipeline.cache;
   let entry: StoredEntry | null;
@@ -1020,7 +1095,7 @@ const OWN_REFUSALS: ReadonlySet<string> = new Set(["rate-limited", "unavailable"
  * own: it ends that run alone, and the runs sharing its execution go on
  * (`OwnRefusal`).
  */
-async function own<T>(work: Promise<T>): Promise<T> {
+export async function own<T>(work: Promise<T>): Promise<T> {
   try {
     return await work;
   } catch (error) {
@@ -1029,7 +1104,7 @@ async function own<T>(work: Promise<T>): Promise<T> {
   }
 }
 
-async function execute(context: RunContext): Promise<void> {
+export async function execute(context: RunContext): Promise<void> {
   if (context.executed) return;
   const key = need(context.cacheKey, "cache");
   const { env } = context;
@@ -1043,6 +1118,17 @@ async function execute(context: RunContext): Promise<void> {
       context.deadline += ms;
     },
   };
+  if (context.combined) {
+    // Shared by identical runs of this server; its inputs are shared wherever they run.
+    const joined = await executions.join(key, waiter, (control) =>
+      executeCombined(context, control),
+    );
+    context.executed = joined.result;
+    context.release = joined.release;
+    context.cacheHit = joined.joined || joined.fromCache;
+    context.fromCache = joined.fromCache;
+    return;
+  }
   const stored = context.stored;
   if (stored !== null) {
     try {
@@ -1325,6 +1411,8 @@ function refreshAhead(context: RunContext, entry: StoredEntry): void {
   const pipeline = services.pipeline;
   const ttl = cacheable(context);
   const key = context.cacheKey;
+  // An input is computed again when its question runs, as that question's person.
+  if (context.input !== null) return;
   if (ttl <= 0 || key === null || pipeline.lifetime.aborted) return;
   if (entry.expiresAt - services.clock.now().getTime() > refreshWindowMs(ttl)) return;
   const keys = pipeline.refreshing;
@@ -1459,6 +1547,24 @@ async function executeStatement(
           ),
       });
     });
+    const asOf = (pool as PoolLease | undefined)?.asOf ?? null;
+    const done = {
+      durationMs: 0,
+      computedAt: services.clock.now().getTime(),
+      // A property of the copy the statement read, whatever engine reads it.
+      ...(asOf === null ? {} : { asOf: asOf.getTime() }),
+    };
+    if (context.input !== null) {
+      const kept = await keepInput(context, handle, signal);
+      hold.shrink(kept.bytes);
+      const result: CachedResult = {
+        ...done,
+        collected: { columns: [], rowCount: kept.rowCount, truncated: false, bytes: kept.bytes },
+        kept,
+        durationMs: Math.round(performance.now() - started),
+      };
+      return { result, hold };
+    }
     const collected = await collect(handle, {
       maxRows: statement.maxRows,
       maxBytes: limits.maxResultBytes,
@@ -1469,13 +1575,10 @@ async function executeStatement(
       deadline: context.deadline,
     });
     hold.shrink(collected.bytes);
-    const asOf = (pool as PoolLease | undefined)?.asOf ?? null;
     const result: CachedResult = {
+      ...done,
       collected,
       durationMs: Math.round(performance.now() - started),
-      computedAt: services.clock.now().getTime(),
-      // A property of the copy the statement read, whatever engine reads it.
-      ...(asOf === null ? {} : { asOf: asOf.getTime() }),
     };
     return { result, hold };
   } catch (error) {
@@ -1489,6 +1592,45 @@ async function executeStatement(
     };
     if (lingering.length === 0) done();
     else void Promise.allSettled(lingering).then(done);
+  }
+}
+
+/**
+ * Keeps an input's values exactly, for the step that combines them. Its
+ * rows past the most it may have are the statement's answer, for every run
+ * sharing it; its question's inputs together past the cap, its own run's
+ * alone (`OwnRefusal`): another run sharing the statement may be within it.
+ */
+async function keepInput(
+  context: RunContext,
+  handle: RunHandle,
+  signal: AbortSignal,
+): Promise<Kept> {
+  const input = need(context.input, "plan");
+  const statement = need(context.statement, "compile");
+  const zones = need(context.zones, "load");
+  const kept = await keepValues(handle, {
+    maxRows: statement.maxRows,
+    maxBytes: context.env.services.pipeline.limits.maxResultBytes,
+    decodings: statement.decoding ?? [],
+    zones: { report: zones.report, source: zones.source },
+    take: (rows) => input.take(rows),
+    signal,
+    deadline: context.deadline,
+  });
+  switch (kept.ended) {
+    case "all":
+      return kept;
+    case "cap":
+      throw new OwnRefusal(overCap());
+    default:
+      throw new NoviError(
+        "query-too-large",
+        "An input of the question holds more than its share.",
+        {
+          details: { inputEnd: kept.ended },
+        },
+      );
   }
 }
 
@@ -1624,12 +1766,19 @@ function nativeColumns(collected: Collected): ResultColumn[] {
  * and the error code. Never parameters, and never the statement: only a
  * digest of its text, which holds placeholders rather than values. Then
  * remembers a saved native question's columns from a good run.
+ *
+ * A question over several data sources is one run, of its own source,
+ * whose read is its inputs' together; each input that started has a
+ * `query_execution_inputs` row with its own numbers. An input is recorded
+ * only so, with its question.
  */
 async function record(context: RunContext): Promise<void> {
+  if (context.input !== null) return;
   const { services, subject } = context.env;
   // What the engine read for this run; a run answered by the cache or by
   // another run's execution read nothing of its own.
-  const read = context.cacheHit ? null : context.read;
+  const read =
+    context.inputs !== null ? inputsRead(context.inputs) : context.cacheHit ? null : context.read;
   try {
     await services.db.insert(queryExecutions).values({
       id: context.runId,
@@ -1639,9 +1788,7 @@ async function record(context: RunContext): Promise<void> {
       questionId: context.question?.id ?? null,
       dashboardId: context.spec.dashboardId ?? null,
       context: context.spec.kind,
-      queryHash: context.statement
-        ? createHash("sha256").update(context.statement.request.text).digest("hex")
-        : null,
+      queryHash: context.statement ? digest(context.statement.request.text) : null,
       durationMs: Math.round(performance.now() - context.began),
       rowCount: context.result?.rowCount ?? context.downloaded,
       cacheHit: context.cacheHit,
@@ -1649,9 +1796,39 @@ async function record(context: RunContext): Promise<void> {
       ...readTotals(read),
       ...invocationRecord(subject.type === "user" ? subject.invocation : null),
     });
+    if (context.inputs !== null && context.inputs.length > 0) {
+      await services.db.insert(queryExecutionInputs).values(
+        context.inputs.map((input) => ({
+          id: input.runId,
+          executionId: context.runId,
+          position: input.input?.position ?? 0,
+          datasourceId: input.datasource?.id ?? null,
+          startedAt: input.startedAt,
+          queryHash: input.statement ? digest(input.statement.request.text) : null,
+          durationMs: input.input?.durationMs ?? null,
+          rowCount: input.executed?.kept?.rowCount ?? null,
+          cacheHit: input.cacheHit,
+          errorCode: input.error?.code ?? null,
+          ...readTotals(input.cacheHit ? null : input.read),
+        })),
+      );
+      for (const input of context.inputs) input.recorded = true;
+      // Totals reported while the records were written.
+      const now = inputsRead(context.inputs);
+      if (now !== null && JSON.stringify(now) !== JSON.stringify(read)) {
+        for (const input of context.inputs) {
+          if (!input.cacheHit && input.read?.final) await updateRead(input, input.read);
+        }
+      }
+    }
     context.recorded = true;
     // Totals reported while the record was written.
-    if (!context.cacheHit && context.read !== read && context.read?.final) {
+    if (
+      context.inputs === null &&
+      !context.cacheHit &&
+      context.read !== read &&
+      context.read?.final
+    ) {
       await updateRead(context, context.read);
     }
     await rememberColumns(context);
@@ -1667,6 +1844,31 @@ async function record(context: RunContext): Promise<void> {
       error,
     });
   }
+}
+
+/** A digest of a statement's text, which holds placeholders rather than values. */
+const digest = (text: string) => createHash("sha256").update(text).digest("hex");
+
+/**
+ * What the inputs of a question over several data sources read together:
+ * each total that any reported, summed; final once every one that reported
+ * is. Null when none read anything of its own.
+ */
+function inputsRead(inputs: readonly RunContext[]): RunRead | null {
+  const reads = inputs.flatMap((input) =>
+    input.cacheHit || input.read === null ? [] : [input.read],
+  );
+  if (reads.length === 0) return null;
+  const sum = (pick: (read: RunRead) => number | null) => {
+    const known = reads.map(pick).filter((value): value is number => value !== null);
+    return known.length === 0 ? null : known.reduce((a, b) => a + b, 0);
+  };
+  return {
+    rows: sum((read) => read.rows),
+    bytes: sum((read) => read.bytes),
+    billedBytes: sum((read) => read.billedBytes),
+    final: reads.every((read) => read.final),
+  };
 }
 
 /** What a run read, as its `query_executions` columns; nothing where the engine did not say. */
@@ -1696,10 +1898,27 @@ function readReporter(context: RunContext): (read: RunRead) => void {
   };
 }
 
-/** Writes a run's final read to its record; a failure is logged, never thrown. */
+/**
+ * Writes a run's final read to its record; for an input, to its own and,
+ * summed again, to its question's. A failure is logged, never thrown.
+ */
 async function updateRead(context: RunContext, read: RunRead): Promise<void> {
   const { services } = context.env;
   try {
+    const input = context.input;
+    if (input !== null) {
+      await services.db
+        .update(queryExecutionInputs)
+        .set(readTotals(read))
+        .where(eq(queryExecutionInputs.id, context.runId));
+      const parent = input.parent;
+      if (parent.inputs === null || !parent.recorded) return;
+      await services.db
+        .update(queryExecutions)
+        .set(readTotals(inputsRead(parent.inputs)))
+        .where(eq(queryExecutions.id, parent.runId));
+      return;
+    }
     await services.db
       .update(queryExecutions)
       .set(readTotals(read))
@@ -1762,6 +1981,7 @@ function authorizedView(context: RunContext): AuthorizedView {
   return {
     ...runView(context),
     tables: [...access.tables.values()].map((table) => ({
+      datasourceId: table.datasourceId,
       schema: table.schema,
       table: table.name,
       level: table.access.level,
@@ -1840,7 +2060,9 @@ async function rememberColumns(context: RunContext): Promise<void> {
 /** Detail keys anyone may receive; the rest (the database's own words) only people who may write SQL. */
 const PUBLIC_DETAILS = new Set([
   "diagnostics",
+  "inputs",
   "issues",
+  "limit",
   "parameterId",
   "questionId",
   "retryAfterSeconds",
@@ -1853,7 +2075,9 @@ const PUBLIC_DETAILS = new Set([
  * who may write SQL on the source; anything that is not a `NoviError` is
  * logged and becomes `internal`.
  */
-async function publicError(context: RunContext, error: unknown): Promise<NoviError> {
+export async function publicError(context: RunContext, error: unknown): Promise<NoviError> {
+  // An input's, said already in the words its own data source allows; or the cap's.
+  if (isDecided(error)) return error as NoviError;
   // A passing moment of the application database: "try again", not a fault.
   const momentary = isNoviError(error) ? null : momentaryFailure(error);
   if (momentary !== null) {
@@ -1888,8 +2112,16 @@ async function publicError(context: RunContext, error: unknown): Promise<NoviErr
   }
   const details = failure.details;
   if (!details || Object.keys(details).every((key) => PUBLIC_DETAILS.has(key))) return failure;
-  const source = context.datasource;
-  const native = source ? (await context.env.scope.checker.sourceAccess(source.id)).native : false;
+  // The step that combines several data sources' words are for whoever may write SQL on each.
+  const sources = context.combined
+    ? [...(context.graph?.sources.keys() ?? [])]
+    : context.datasource
+      ? [context.datasource.id]
+      : [];
+  let native = sources.length > 0;
+  for (const id of sources) {
+    if (!(await context.env.scope.checker.sourceAccess(id)).native) native = false;
+  }
   if (native) return failure;
   const kept = Object.fromEntries(
     Object.entries(details).filter(([key]) => PUBLIC_DETAILS.has(key)),
@@ -1963,7 +2195,7 @@ const restarting = (): NoviError =>
   );
 
 /** A phase's product, which must exist once that phase has run. */
-function need<T>(value: T | null, phase: PhaseName): T {
+export function need<T>(value: T | null, phase: PhaseName): T {
   if (value === null) throw new Error(`A run used what the ${phase} phase makes before it ran.`);
   return value;
 }

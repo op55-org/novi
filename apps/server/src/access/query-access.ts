@@ -60,7 +60,7 @@ export async function queryAccess(
     // question reads, and a run of it says what is wrong.
     const graph = await resolveSources(scopeFor(services, checker), query, {
       rootScope: "all",
-      resolve: {},
+      resolve: () => ({}),
       trash: "read",
     });
     const access = await inspectAccess(checker, graph);

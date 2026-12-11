@@ -4694,6 +4694,9 @@ startup.
 | `NOVI_DOWNLOAD_TIMEOUT_SECONDS` | `1800` | How long a download may take. |
 | `NOVI_VALUES_TIMEOUT_SECONDS` | `10` | How long listing a filter's values may take; past it the list is incomplete and the widget a search box. |
 | `NOVI_QUERY_HELD_RESULTS_MB` | four times `NOVI_QUERY_MAX_RESULT_MB` | Results the server holds at once, across sources and requests; a run executes only when its result limit fits. |
+| `NOVI_COMBINE_MAX_VALUES` | `100000` | The values (rows times columns) all inputs of one question over several data sources may hand to the step that combines them, together; past it the run is refused. At most `10000000`. |
+| `NOVI_COMBINE_AT_ONCE` | `2` | Combining steps each server runs at once. |
+| `NOVI_COMBINE_MEMORY_MB` | `256` | The memory one combining step may use, held among the results the server holds. |
 
 - **Migrations** run at startup under an advisory lock, or as a separate
   `migrate` step, all of them in one transaction: one that fails leaves

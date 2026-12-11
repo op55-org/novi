@@ -8,6 +8,7 @@ import type { Logger } from "../platform/logger.ts";
 import type { SecretBox } from "../platform/secret-box.ts";
 import { MemoryResultStore, type ResultStore } from "./cache.ts";
 import { Claims } from "./claims.ts";
+import { CombiningPlaces } from "./combining-places.ts";
 import { Executions } from "./executions.ts";
 import type { HookResults, HookViews } from "./hooks.ts";
 import { RunGate, type RunLimits, resolveRunLimits } from "./limits.ts";
@@ -71,6 +72,8 @@ export interface Pipeline {
   stops: Stops;
   /** Bytes of results held at once. */
   memory: ResultMemory;
+  /** The steps that combine data sources this server runs at once. */
+  combining: CombiningPlaces;
   /** Where results are kept for later runs. */
   cache: ResultStore;
   /** Aborted when the server stops: work no request waits for (refreshing a cached result) ends with it. */
@@ -157,6 +160,7 @@ export function createPipeline(
     claims,
     stops: new Stops(),
     memory: new ResultMemory(resolved.heldResultBytes, resolved.queueWaitMs),
+    combining: new CombiningPlaces(resolved.combineAtOnce),
     cache,
     lifetime: lifetime.signal,
     refreshing: new Set(),
