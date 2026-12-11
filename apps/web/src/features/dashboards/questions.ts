@@ -5,6 +5,7 @@ import {
   type OwnedQuestion,
   type QueryColumn,
   type Question,
+  type QuestionInfo,
   questionRoutes,
   type StructuredQuery,
 } from "@novi/core";
@@ -15,6 +16,7 @@ import { addressId, apiQuery, type TableAddress, useTables } from "../../api/ind
 import {
   planTables,
   type QuestionMetadata,
+  questionInfo,
   questionMetadata,
   readQuestionTables,
   type TablePlan,
@@ -105,9 +107,9 @@ export function useCardQuestions(
   const datasources = useDatasources();
   const sourcesKey = sourceQuestions.map((entry) => entry.dataUpdatedAt).join(",");
   const columns = useMemo(() => {
-    const found: Record<string, { name: string; columns: QueryColumn[] }> = {};
+    const found: Record<string, QuestionInfo> = {};
     for (const question of [...sourceQuestions.map((entry) => entry.data), ...loaded]) {
-      if (question) found[question.id] = { name: question.name, columns: question.resultColumns };
+      if (question) found[question.id] = questionInfo(question);
     }
     return found;
   }, [loadedKey, sourcesKey]);
@@ -150,12 +152,11 @@ export function useCardQuestions(
       }
       const plan = plans.get(question.id);
       if (!plan || plan.missing.length > 0 || !datasources.data) continue;
-      const datasource = datasources.data.datasources.find(
-        (entry) => entry.id === question.datasourceId,
-      );
+      const listed = datasources.data.datasources;
+      const datasource = listed.find((entry) => entry.id === question.datasourceId);
       map.set(question.id, {
         question,
-        metadata: questionMetadata(datasource, plan.held, columns),
+        metadata: questionMetadata(datasource, plan.held, columns, listed),
       });
     }
     return map;
@@ -230,13 +231,14 @@ export async function withMetadata(
         ),
       ),
     ]);
-    const columns: Record<string, { name: string; columns: QueryColumn[] }> = {};
+    const columns: Record<string, QuestionInfo> = {};
     for (const source of sources) {
-      if (source) columns[source.id] = { name: source.name, columns: source.resultColumns };
+      if (source) columns[source.id] = questionInfo(source);
     }
     const plan = await readQuestionTables(queryClient, query, (id) => columns[id]);
-    const datasource = datasources.datasources.find((entry) => entry.id === question.datasourceId);
-    return { question, metadata: questionMetadata(datasource, plan.held, columns) };
+    const listed = datasources.datasources;
+    const datasource = listed.find((entry) => entry.id === question.datasourceId);
+    return { question, metadata: questionMetadata(datasource, plan.held, columns, listed) };
   } catch (failed) {
     return { question, metadata: undefined, failed };
   }

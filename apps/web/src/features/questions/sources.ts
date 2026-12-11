@@ -8,6 +8,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
 import { apiQuery, useListsParts } from "../../api/index.ts";
+import { questionInfo } from "./metadata.ts";
 
 /**
  * Saved questions as data beside tables: the ones a person may build on,
@@ -104,9 +105,7 @@ export function useReadQuestion(): (id: string) => Promise<Question> {
 export function withQuestion(provider: MetadataProvider, question: Question): MetadataProvider {
   return {
     table: (ref) => provider.table(ref),
-    question: (id) =>
-      id === question.id
-        ? { name: question.name, columns: question.resultColumns }
-        : provider.question(id),
+    question: (id) => (id === question.id ? questionInfo(question) : provider.question(id)),
+    source: (id) => provider.source?.(id),
   };
 }
