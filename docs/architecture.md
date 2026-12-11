@@ -369,8 +369,11 @@ questions (`capabilities.structured`); Browse says of one that does not
 which languages its questions are written in, by the summary's
 `languages`.
 
-**Defaults the compiler applies.** A stage that groups and has no sort or
-limit is sorted by its groupings. A stage that neither groups nor sorts
+**Defaults the compiler applies.** A stage that groups and has no sort is
+sorted by its groupings, a limit or not: it reads every row anyway, and the
+sort is of its groups, so "count by month, limit 12" is the first twelve
+months each time. Groupings alone (no aggregate) with a limit of their own
+are the exception (below). A stage that neither groups nor sorts
 keeps the order of the stage before it, written on the outermost
 statement; one that groups or sorts replaces it. Missing values sort last
 in both directions on every engine. `/` is true division and gives null on
@@ -378,9 +381,9 @@ division by zero.
 
 **Some rows.** A stage left with no order (no sort, none kept from the
 stage before, and no implied sort by its groupings) takes some rows under
-a limit, its own or the most a result holds: "any 10 rows", or any 10
-groups of a summary with a limit and no sort. The engine may stop reading
-once it has them. The query library says so (`describe`, `rowsOf`), and
+a limit, its own or the most a result holds: "any 10 rows", or, for
+groupings alone with a limit of their own, any 10 of their values. The
+engine may stop reading once it has them. The query library says so (`describe`, `rowsOf`), and
 an answer a limit cut says its rows are some of the table's (`someRows`,
 [Results](#results)). Opening a table, a drill to the rows behind a
 summary, profiling's sample, and value lists are such stages. Where the
@@ -396,8 +399,8 @@ written with no order, and which rows come is the engine's choice:
 | ClickHouse | The table's sort key (`ORDER BY`), read in order |
 | DuckDB, Redshift, InfluxDB | None: every order is a sort of every row read |
 
-A summary of groupings alone with no sort under a limit, as a value list
-asks, is written `SELECT DISTINCT`, which MariaDB, MySQL, DuckDB, and
+Groupings alone with no sort under a limit, as a value list asks, are
+written `SELECT DISTINCT`, which MariaDB, MySQL, DuckDB, and
 ClickHouse stop reading at the limit (their `GROUP BY` reads every row
 first). A person's sort is always written as given. A question that needs
 the same rows each time sorts them.

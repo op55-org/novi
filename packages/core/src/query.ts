@@ -101,13 +101,14 @@ export const orderBySchema: z.ZodType<OrderBy> = z.strictObject({
  * unique; a query whose output would repeat one is invalid.
  *
  * **Order and limit.** A stage's rows come in the order of its sort; a
- * stage that groups and has no sort and no limit is sorted by its
- * groupings; one that neither groups nor sorts keeps the order of the
- * stage before. Any other stage, or a first stage that neither groups nor
- * sorts, gives its rows in no particular order, and a limit on it (its
- * own, or the most a result holds) takes some rows: whichever the engine
- * gives first, which may differ from one run to the next ("any 10 rows").
- * A question that needs the same rows each time sorts them.
+ * stage that groups and has no sort is sorted by its groupings, unless it
+ * is groupings alone (no aggregate) with a limit of its own; one that
+ * neither groups nor sorts keeps the order of the stage before. Any other
+ * stage, or a first stage that neither groups nor sorts, gives its rows in
+ * no particular order, and a limit on it (its own, or the most a result
+ * holds) takes some rows: whichever the engine gives first, which may
+ * differ from one run to the next ("any 10 rows"). A question that needs
+ * the same rows each time sorts them.
  */
 export interface Stage {
   joins?: Join[] | undefined;

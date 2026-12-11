@@ -116,7 +116,8 @@ const BOOL = {
   mysql: "tinyint(1)",
   influxdb: "Boolean",
 };
-const DATE = {
+/** A date, in each engine. */
+export const DATE = {
   postgres: "date",
   duckdb: "DATE",
   sqlite: "TEXT",

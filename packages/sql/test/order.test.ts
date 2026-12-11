@@ -4,7 +4,7 @@ import { resolve } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { compile } from "../src/index.ts";
 import { type Engine, openEngines, run, tidy, type Value } from "./engines.ts";
-import { DATASOURCE, type EngineId, INTEGER, SCHEMAS, TEXT } from "./fixtures.ts";
+import { DATASOURCE, DATE, type EngineId, INTEGER, SCHEMAS, TEXT } from "./fixtures.ts";
 
 /**
  * Which rows a limit takes. Where a stage is sorted, the order is complete
@@ -29,7 +29,7 @@ const column = (
   baseType,
   databaseType: null,
   semanticType: null,
-  temporalStorage: null,
+  temporalStorage: baseType === "date" ? "date" : null,
   primaryKey,
   foreignKey: null,
   visibility: "visible",
@@ -52,7 +52,7 @@ const DOUBLE: Record<EngineId, string> = {
 /**
  * `keyed`: rows told apart by `id`. `loose`: no key, and rows that differ
  * only in `w`. `doubles`: kept in the order of the double `x`, its key
- * and sort key.
+ * and sort key. `dated`: no key, two rows a day in each of eighteen months.
  */
 const relationsFor = (engine: EngineId): RelationInfo[] => [
   {
@@ -74,6 +74,12 @@ const relationsFor = (engine: EngineId): RelationInfo[] => [
     // ClickHouse enforces no key: its driver reports the sort key alone.
     columns: [column("x", "float", engine !== "clickhouse"), column("v", "integer")],
     sortKey: ["x"],
+  },
+  {
+    schema: SCHEMAS[engine],
+    name: "dated",
+    displayName: "Dated",
+    columns: [column("d", "date"), column("v", "integer")],
   },
 ];
 
@@ -109,6 +115,17 @@ const LOOSE: [number, string | null][] = [
   [1, "a"],
 ];
 
+/** Two rows in each month from January 2024 to June 2025, the latest first. */
+const DATED: [string, number][] = Array.from({ length: 18 }, (_, month) => {
+  const day = new Date(Date.UTC(2024, month, 15)).toISOString().slice(0, 10);
+  return [
+    [day, month],
+    [day, month + 100],
+  ] as [string, number][];
+})
+  .flat()
+  .reverse();
+
 let engines: Engine[] = [];
 beforeAll(async () => {
   engines = await openEngines();
@@ -138,6 +155,14 @@ beforeAll(async () => {
       ],
       DOUBLES,
     );
+    await engine.create(
+      "dated",
+      [
+        ["d", DATE[engine.id]],
+        ["v", INTEGER[engine.id]],
+      ],
+      DATED,
+    );
     const name = SCHEMAS[engine.id] === null ? "doubles" : `${SCHEMAS[engine.id]}.doubles`;
     for (const [index, value] of unbounded(engine.id).entries()) {
       await engine.raw(`INSERT INTO ${name} VALUES (${value}, ${100 + index})`, []);
@@ -150,7 +175,7 @@ afterAll(async () => {
 
 /** Each engine's rows, twice, checked to be the same both times and on every engine. */
 async function twiceEverywhere(
-  table: "keyed" | "loose",
+  table: "keyed" | "loose" | "dated",
   stages: StructuredQuery["stages"],
 ): Promise<Value[][]> {
   const found: { engine: string; rows: Value[][] }[] = [];
@@ -233,12 +258,13 @@ describe("some rows", () => {
     }
   });
 
-  it("of a summary with a limit and no sort are any of its groups", async () => {
+  it("of groupings alone with a limit and no sort are any groups, read until there are enough", async () => {
     for (const engine of engines) {
       const { text, rows } = await on(engine, "keyed", [
         { breakouts: [{ name: "status", expr: col("status") }], limit: 2 },
       ]);
       expect(text, engine.name).not.toMatch(/ORDER BY/);
+      expect(text, engine.name).toMatch(/^SELECT DISTINCT /);
       expect(rows, engine.name).toHaveLength(2);
       for (const [status] of rows) expect(["a", "b", "m", "z"], engine.name).toContain(status);
     }
@@ -338,6 +364,21 @@ describe("a grouping by a stored double the table is kept in order of, sorted by
         expect(first.text, engine.name).not.toMatch(/\bUNION ALL\b/);
       }
     }
+  });
+});
+
+describe("a summary with a limit and no sort", () => {
+  it("is sorted by its groupings: count by month, limit 12, is the first twelve months, each time", async () => {
+    const rows = await twiceEverywhere("dated", [
+      {
+        breakouts: [{ name: "month", expr: call("time-bucket", [col("d")], { unit: "month" }) }],
+        aggregations: [{ name: "count", expr: call("count", []) }],
+        limit: 12,
+      },
+    ]);
+    expect(rows).toEqual(
+      Array.from({ length: 12 }, (_, month) => [Date.UTC(2024, month, 1), 2]),
+    );
   });
 });
 

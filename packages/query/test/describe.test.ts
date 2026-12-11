@@ -2,6 +2,7 @@ import { call, col, custom, lit } from "@novi/core";
 import { expect, describe as group, it } from "vitest";
 import {
   describe,
+  describeRows,
   filterText,
   functionsFor,
   operatorsFor,
@@ -300,9 +301,14 @@ group("sentence", () => {
         .filter((part) => part.kind === "limit")
         .map((part) => part.text);
     const count = { aggregations: [{ name: "count", expr: call("count", []) }] };
-    const byStatus = { ...count, breakouts: [{ name: "status", expr: col("status") }] };
-    // A summary with no sort is sorted by its groupings, unless it has a limit of its own.
-    expect(limits(ordersQuery({ ...byStatus, limit: 5 }))).toEqual(["any 5 rows"]);
+    const statuses = { breakouts: [{ name: "status", expr: col("status") }] };
+    const byStatus = { ...count, ...statuses };
+    // A summary with no sort is sorted by its groupings, a limit or not; groupings
+    // alone with a limit of their own are any groups.
+    expect(limits(ordersQuery({ ...byStatus, limit: 5 }))).toEqual(["first 5 rows"]);
+    expect(limits(ordersQuery({ ...statuses, limit: 5 }))).toEqual(["any 5 rows"]);
+    expect(limits(ordersQuery(statuses, { limit: 3 }))).toEqual(["first 3 rows"]);
+    expect(limits(ordersQuery({ ...count, limit: 1 }))).toEqual(["first row"]);
     expect(
       limits(
         ordersQuery({
@@ -319,9 +325,30 @@ group("sentence", () => {
       limits(ordersQuery({ orderBy: [{ by: col("total"), direction: "asc" }] }, { limit: 3 })),
     ).toEqual(["first 3 rows"]);
     expect(limits(ordersQuery({ ...byStatus, limit: 10 }, { limit: 3 }))).toEqual([
+      "first 10 rows",
+      "first 3 rows",
+    ]);
+    expect(limits(ordersQuery({ ...statuses, limit: 10 }, { limit: 3 }))).toEqual([
       "any 10 rows",
       "any 3 rows",
     ]);
+  });
+
+  it("says which rows a query returns: in an order, or some rows, of the table where it is read whole", () => {
+    const rows = (query: Parameters<typeof describeRows>[0]) =>
+      describeRows(query, metadata).order;
+    const count = { aggregations: [{ name: "count", expr: call("count", []) }] };
+    const statuses = { breakouts: [{ name: "status", expr: col("status") }] };
+    expect(rows(ordersQuery({ ...count, ...statuses, limit: 12 }))).toBe("sorted");
+    expect(rows(ordersQuery({ ...count, limit: 1 }))).toBe("sorted");
+    expect(rows(ordersQuery({ ...statuses, limit: 12 }))).toBe("none");
+    expect(rows(ordersQuery({ limit: 12 }))).toBe("none");
+    expect(describeRows(ordersQuery({ limit: 12 }), metadata)).toMatchObject({
+      whole: { table: { table: "orders" } },
+    });
+    expect(describeRows(ordersQuery({ ...statuses, limit: 12 }), metadata)).toEqual({
+      order: "none",
+    });
   });
 
   it("writes filters in words", () => {

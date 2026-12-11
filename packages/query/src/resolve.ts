@@ -353,9 +353,13 @@ class Resolver {
     );
 
     const limit = stage.limit;
+    // A summary is sorted by its groupings: it reads every row anyway, and the
+    // sort is of its groups. Groupings alone under a limit (some values of a
+    // column, as a value list asks) are any groups, which an engine may stop
+    // reading at.
     const orderBy = this.orderBy(
       stage.orderBy ?? [],
-      grouped && limit === undefined,
+      grouped && (limit === undefined || aggregations.length > 0),
       grouped,
       outputs,
       breakouts,
@@ -376,7 +380,8 @@ class Resolver {
       outputs,
       orderBy,
       limit,
-      someRows: orderBy.length === 0,
+      // A summary with no groupings is one row, in no order to speak of.
+      someRows: orderBy.length === 0 && !(grouped && breakouts.length === 0),
     };
   }
 
@@ -508,7 +513,8 @@ class Resolver {
 
   /**
    * The stage's sort: the person's, or, for a stage that groups with no
-   * sort and no limit of its own (`byGroupings`), its groupings.
+   * sort (`byGroupings`: one with aggregates, or with no limit of its own),
+   * its groupings.
    */
   orderBy(
     orderBy: OrderBy[],
