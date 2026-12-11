@@ -180,6 +180,18 @@ export {
   type RankedVisualization,
   type VisualizationRegistry,
 } from "./registry.ts";
+export {
+  type ReadingState,
+  remoteFieldKind,
+  remoteGridModelOptions,
+  type TableSource,
+  type TableSourceOptions,
+  tableSchema,
+  tableSource,
+  viewOfQuery,
+  type WindowAsk,
+  type WindowReader,
+} from "./remote.ts";
 export type { SeriesSettings } from "./settings.ts";
 export {
   axesSection,
