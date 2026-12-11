@@ -364,7 +364,9 @@ async function mayActThroughToken(executor: Executor, userId: string): Promise<b
 
 /**
  * Revokes every token of a person not yet revoked, as by `by` (the person,
- * an administrator, or null for Novi itself), and returns how many. For
+ * an administrator, or null for Novi itself), and returns how many of them
+ * still let an agent in until then (one expired is revoked too, and not
+ * counted). For
  * deactivation (a token dies with its person's ability to sign in, and
  * stays dead if they are reactivated), and for the person's own answer to
  * a session someone took: signing out everywhere, changing their password,
@@ -380,8 +382,26 @@ export async function revokePersonTokens(
     .update(accessTokens)
     .set({ revokedAt: at, revokedBy: by })
     .where(and(eq(accessTokens.userId, userId), isNull(accessTokens.revokedAt)))
-    .returning({ id: accessTokens.id });
-  return revoked.length;
+    .returning({ expiresAt: accessTokens.expiresAt });
+  return revoked.filter((token) => token.expiresAt > at).length;
+}
+
+/**
+ * What a person's answer to a session someone may have taken (signing out
+ * everywhere, changing their password, setting one from a link) did to
+ * their tokens, for its audit event: revokes them when `revoke` (the
+ * person's choice), and says how many were revoked and how many still let
+ * an agent in after. Both are recorded, so a person with no tokens and
+ * one who chose to keep theirs read differently.
+ */
+export async function answerTakenSession(
+  executor: Executor,
+  userId: string,
+  revoke: boolean,
+  at: Date,
+): Promise<{ tokensRevoked: number; tokensLeft: number }> {
+  const tokensRevoked = revoke ? await revokePersonTokens(executor, userId, userId, at) : 0;
+  return { tokensRevoked, tokensLeft: await liveTokenCount(executor, userId, at) };
 }
 
 /** How many of a person's tokens still let an agent in: neither revoked nor expired. */

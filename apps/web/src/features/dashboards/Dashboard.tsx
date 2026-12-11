@@ -217,6 +217,13 @@ type DashboardSearch = Record<string, unknown>;
  * into its editor, with nothing else changing place. The editor keeps one
  * draft of the document with undo and saves it whole.
  */
+/** A save of the editor's changes as sent: the draft, the revision it was made on, and the agent's draft it finishes. */
+interface SentDashboard {
+  draft: DashboardDraft;
+  revision: number;
+  fromDraft: string | null;
+}
+
 export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -858,6 +865,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         tabId: latestTab.current,
         forSignIn: true,
         ...(saving ? { saving } : {}),
+        ...(current.fromDraft === null ? {} : { fromDraft: current.fromDraft }),
       }) !== null
     );
   });
@@ -869,6 +877,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       base: state.saved,
       draft: state.present,
       tabId,
+      ...(state.fromDraft === null ? {} : { fromDraft: state.fromDraft }),
     });
     if (kept === null) {
       toast({
@@ -931,26 +940,27 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
 
   // A save on its way, and one waiting for the person's choice, keeps what was sent in the tab, with
   // the revision it was made on, so a reload brings it back as it was (`stash.ts`).
-  const keepSaving = (
-    saving: "sent" | "asked",
-    sent: { draft: DashboardDraft; revision: number },
-  ) =>
+  const keepSaving = (saving: "sent" | "asked", sent: SentDashboard) =>
     stashEdit(keep, dashboard.id, {
       revision: sent.revision,
       base: latestState.current.saved,
       draft: saving === "sent" ? sent.draft : latestState.current.present,
       tabId: latestTab.current,
       saving,
+      ...(sent.fromDraft === null ? {} : { fromDraft: sent.fromDraft }),
     });
   useShownKept([editing ? stashedEditKey(dashboard.id) : null]);
 
   // What was sent is remembered: changes made while the save is on its way are kept, unsaved.
   const save = useMutation({
-    mutationFn: (sent: { draft: DashboardDraft; revision: number }) => {
+    mutationFn: (sent: SentDashboard) => {
       keepSaving("sent", sent);
       return call(dashboardRoutes.save, {
         params: { id: dashboard.id },
-        body: documentOf(sent.draft, sent.revision),
+        body: {
+          ...documentOf(sent.draft, sent.revision),
+          ...(sent.fromDraft === null ? {} : { draftId: sent.fromDraft }),
+        },
       });
     },
     onSuccess: (saved, sent) => {
@@ -1520,7 +1530,13 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         variant="primary"
         loading={save.isPending}
         disabled={!dirty}
-        onClick={() => save.mutate({ draft: state.present, revision: state.revision })}
+        onClick={() =>
+          save.mutate({
+            draft: state.present,
+            revision: state.revision,
+            fromDraft: state.fromDraft,
+          })
+        }
       >
         {t("Save")}
       </Button>

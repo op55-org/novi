@@ -52,6 +52,11 @@ export interface EditorState {
    * person's, for the page to say once; a new array at each merge.
    */
   replaced: readonly ReplacedThing[];
+  /**
+   * The agent's draft these changes were opened from, which saving them
+   * finishes (the save's `draftId`); null once they are saved or dropped.
+   */
+  fromDraft: string | null;
 }
 
 /** A card to add, before it has a place. */
@@ -179,6 +184,7 @@ export function initialEditor(dashboard: Dashboard): EditorState {
     merging: null,
     packed: packedDraft(draft),
     replaced: [],
+    fromDraft: null,
   };
 }
 
@@ -190,7 +196,12 @@ export function initialEditor(dashboard: Dashboard): EditorState {
  * false), left on its revision. Undo goes back to the dashboard as it was.
  */
 export function restoredEditor(
-  kept: { revision: number; base: DashboardDraft; draft: DashboardDraft },
+  kept: {
+    revision: number;
+    base: DashboardDraft;
+    draft: DashboardDraft;
+    fromDraft?: string | undefined;
+  },
   read: Dashboard,
   rebase = true,
 ): EditorState {
@@ -203,6 +214,7 @@ export function restoredEditor(
     merging: null,
     packed: packedDraft(kept.base),
     replaced: [],
+    fromDraft: kept.fromDraft ?? null,
   };
   return rebase && read.revision > kept.revision
     ? editorReducer(restored, { type: "rebase", dashboard: read })
@@ -594,8 +606,9 @@ function reduce(state: EditorState, action: EditorAction): EditorState {
       const sent = action.sent;
       if (sent === undefined || sameDraft(state.present, sent))
         return initialEditor(action.dashboard);
+      // What is left unsaved is the person's own: the save finished the draft.
       const { state: next, replaced } = carriedOnto(state, action.dashboard, sent);
-      return replaced.length > 0 ? { ...next, replaced } : next;
+      return { ...next, fromDraft: null, ...(replaced.length > 0 ? { replaced } : {}) };
     }
     case "rebase": {
       const { state: next, replaced } = carriedOnto(state, action.dashboard, state.saved);
@@ -604,7 +617,7 @@ function reduce(state: EditorState, action: EditorAction): EditorState {
     case "discard":
       return action.dashboard
         ? initialEditor(action.dashboard)
-        : { ...state, past: [], present: state.saved, future: [], merging: null };
+        : { ...state, past: [], present: state.saved, future: [], merging: null, fromDraft: null };
   }
 }
 

@@ -13,7 +13,7 @@ import type {
   Query,
   StructuredQuery,
 } from "@novi/core";
-import { call, dateRangeSchema, typeFamily } from "@novi/core";
+import { call, dateRangeSchema, parameterOperator, typeFamily } from "@novi/core";
 import type { Diagnostic } from "./diagnostics.ts";
 import { buildFilter } from "./filters.ts";
 import { type ResolveOptions, resolve } from "./resolve.ts";
@@ -263,7 +263,7 @@ export function parameterFilter(
     hasValue(item as ParameterValue),
   );
   if (values.length === 0) return null;
-  const operator = parameter.operator ?? "equals";
+  const operator = parameterOperator(parameter);
   if (values.length > 1 && !parameter.multiple && operator !== "between") {
     return { error: ONE_VALUE };
   }
@@ -322,7 +322,7 @@ function rangeFilter(
 ): Expr | { error: string } {
   const range = dateRangeSchema.safeParse(value);
   if (!range.success) return { error: EXPECTED["date-range"] };
-  const operator = parameter.operator ?? "between";
+  const operator = parameterOperator(parameter);
   if (operator !== "between" && operator !== "equals") {
     return { error: "A range of dates can only filter with between." };
   }

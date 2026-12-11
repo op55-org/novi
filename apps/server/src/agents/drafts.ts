@@ -13,11 +13,12 @@ import {
   tabSchema,
   visualizationSchema,
 } from "@novi/core";
-import { and, eq, getTableColumns, gt, isNull, lt, sql } from "drizzle-orm";
+import { and, eq, getTableColumns, gt, isNull, lt, type SQL, sql } from "drizzle-orm";
 import { z } from "zod";
 import { type AccessChecker, accessFor } from "../access/checker.ts";
 import { draftCards } from "../content/dashboards.ts";
 import { listedColumns, visibleItems } from "../content/items.ts";
+import type { WithinChange } from "../content/questions.ts";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { cursorSeal, judgedPart, type KeyPart, type Part, readKeyed } from "../db/pages.ts";
@@ -35,6 +36,8 @@ import { refuse, type ToolContext } from "./registry.ts";
  * knows (the question page, the dashboard's editor) holding it as unsaved
  * changes, and they save it as they save anything. A token with
  * `content:publish` may save its own drafts itself (`tools/publish-draft.ts`).
+ * Either save finishes the draft (`finishDraft`): it is then listed no
+ * more, opens no more, and counts toward nothing.
  *
  * What drafts may weigh is bounded three ways: a person has at most
  * `MAX_DRAFTS_WAITING` drafts they have not opened; a draft nobody opened
@@ -104,7 +107,7 @@ export async function saveDraft(
       .where(
         and(
           eq(drafts.userId, userId),
-          isNull(drafts.publishedAt),
+          notDone(),
           isNull(drafts.openedAt),
           gt(drafts.expiresAt, now),
         ),
@@ -189,7 +192,7 @@ export async function readDraft(
     await services.db
       .update(drafts)
       .set({ openedAt: now, expiresAt })
-      .where(and(eq(drafts.id, row.id), isNull(drafts.publishedAt)));
+      .where(and(eq(drafts.id, row.id), notDone()));
   }
   const replaces =
     row.replacesId !== null && row.replacesRevision !== null
@@ -247,9 +250,62 @@ async function placeOfDraft(
   return row.collectionId ?? subject.personalCollectionId;
 }
 
-/** Whose a draft is and that it may still be opened: neither expired nor saved. */
+/** Whose a draft is and that it may still be opened: neither expired nor done. */
 function openable(userId: string, now: Date) {
-  return and(eq(drafts.userId, userId), gt(drafts.expiresAt, now), isNull(drafts.publishedAt));
+  return and(eq(drafts.userId, userId), gt(drafts.expiresAt, now), notDone());
+}
+
+/** That a draft is not done: no save has finished it (`finishDraft`). */
+const notDone = () => isNull(drafts.publishedAt);
+
+/**
+ * Finishes a draft with the save `changed` is, inside that save's
+ * transaction: an agent's publish of it (`tools/publish-draft.ts`), or its
+ * person's save on the page it opened on (`finishedByPage`). The one rule
+ * of a draft done, whoever saved it: it is listed no more, opens no more,
+ * counts toward no bound, and publishing it again answers with what this
+ * save saved. Whether this call finished it: false when a save did first,
+ * or `only` does not hold.
+ */
+export async function finishDraft(
+  tx: Executor,
+  id: string,
+  changed: { id: string; revision: number },
+  at: Date,
+  only?: SQL,
+): Promise<boolean> {
+  const finished = await tx
+    .update(drafts)
+    .set({ publishedAt: at, publishedId: changed.id, publishedRevision: changed.revision })
+    .where(and(eq(drafts.id, id), notDone(), only))
+    .returning({ id: drafts.id });
+  return finished.length > 0;
+}
+
+/**
+ * What a save through the page does, in its transaction, for the draft the
+ * page opened it from (the save's `draftId`): finishes it, when it is the
+ * person's own, of the kind saved, and neither expired nor done. Any other
+ * id changes nothing and the save answers the same, so a save tells
+ * nothing of drafts that are not the person's.
+ */
+export function finishedByPage(
+  services: Pick<Services, "clock">,
+  subject: UserSubject,
+  kind: DraftRow["kind"],
+  draftId: string | undefined,
+): WithinChange | undefined {
+  if (draftId === undefined) return undefined;
+  return async (tx, changed) => {
+    const now = services.clock.now();
+    await finishDraft(
+      tx,
+      draftId,
+      changed,
+      now,
+      and(eq(drafts.userId, subject.userId), eq(drafts.kind, kind), gt(drafts.expiresAt, now)),
+    );
+  };
 }
 
 /**

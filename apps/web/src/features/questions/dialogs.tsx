@@ -117,6 +117,7 @@ export function SaveDialog({
       collectionId: collection,
       query: sent.query,
       visualization: sent.visualization,
+      ...(sent.fromDraft === undefined ? {} : { draftId: sent.fromDraft }),
     };
     // Held until the page has taken the answer: the reads that follow it are part of
     // the save, so the dialog cannot be closed between the answer and the page acting on it.
@@ -275,6 +276,7 @@ export function useSaveChanges(
       const body = {
         query: input.draft.query,
         visualization: input.draft.visualization,
+        ...(input.draft.fromDraft === undefined ? {} : { draftId: input.draft.fromDraft }),
       };
       return send(
         input.revision,
