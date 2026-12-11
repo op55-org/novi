@@ -1396,7 +1396,7 @@ describe("values written on marks made to read otherwise than their tooltips", (
     });
     expect(faultsOf(mutant, "waterfall", result, settings)).toContainEqual(
       expect.stringMatching(
-        /^it writes \+48,210 on its marks where its tooltip writes €48,210\.00$/,
+        /^it writes \+48,210 on its marks where its tooltip writes \+€48,210\.00$/,
       ),
     );
   });
@@ -1412,9 +1412,10 @@ describe("a waterfall whose steps start at zero", () => {
       const info = drawing.marks.waterfall;
       if (spec === undefined || info === undefined) throw new Error("no waterfall mark");
       const measure = String(spec.measure);
-      // Every step a reset: each drawn from zero to its own amount.
+      // Every step a reset: each drawn from zero to its own amount; the
+      // table's other fields (its steps' words) as they are.
       const columns: Record<string, ColumnInput> = {};
-      for (const name of [String(spec.x), String(spec.y)]) {
+      for (const name of info.table.fields().filter((field) => field !== measure)) {
         columns[name] =
           info.table.kind(name) === "category"
             ? encodedCategory(Int32Array.from(info.table.categories(name).codes), [

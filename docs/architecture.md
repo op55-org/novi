@@ -2840,7 +2840,10 @@ not add up to it, a notice gives both numbers (with no step before it,
 there is nothing to add up). A closing step with no
 amount draws the total so far. Further settings: values at each step, the running total, or both; lines between
 steps; and colors for increase, decrease, and total, the theme's unless
-chosen. A click on a step stands for its row.
+chosen. A step's tooltip reads it in Novi's words, as its column writes
+them: its amount and the total
+after it ("+480 · total 480"), a balance or a total the total alone. A
+click on a step stands for its row.
 
 **A heatmap's colors** run evenly from its lowest value to its highest,
 or, where a person chooses "Color scale: Logarithmic", by the values'

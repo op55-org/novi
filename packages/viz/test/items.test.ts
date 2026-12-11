@@ -23,7 +23,6 @@ export const UNLISTED: Readonly<Record<string, readonly string[]>> = {
   // The points, and the countries drawn under them.
   map: ["geopoint: unsupported-mark", "geoshape: unsupported-mark"],
   radar: ["radar: unsupported-mark"],
-  waterfall: ["waterfall: unsupported-mark"],
 };
 
 describe("Herceg's list of the items a chart drew", () => {

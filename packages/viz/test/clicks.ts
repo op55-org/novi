@@ -86,7 +86,7 @@ const ITEMS = 120;
  * the suite's. Where Herceg refuses a chart's list whole (past its budget
  * of items or rows), every mark is read the suite's own way.
  *
- * Of a mark Herceg does not list (candles, waterfall steps, a radar's
+ * Of a mark Herceg does not list (candles, a radar's
  * points, a gauge's dial, a map's points and shapes, bars too crowded to
  * stand apart), what the suite's model shares with the implementation:
  *
@@ -582,6 +582,16 @@ function itemsOf({ spec, table }: DataMark): Item[] | undefined {
         })),
       ];
     }
+    case "waterfall": {
+      // A step's body for each row the mark is handed, a total's too,
+      // whose amount Herceg ignores (its guide, "Marks", Waterfalls: a
+      // click selects the step's row).
+      const x = fieldOf(spec, "x");
+      return groupedItems(table, [x].filter(own), {}).map((item) => ({
+        ...item,
+        row: item.positions[0],
+      }));
+    }
     case "radar": {
       // A spoke's point of each series. Herceg's guide gives no groups for
       // a point it sums of several rows, so only a point of one row is
@@ -799,11 +809,20 @@ function clickFault(
     !("from" in value) && columnOf(result, value.column)?.role === "measure";
   const groupings = clicked.filter((value) => !measured(value));
   if (filled.length > 0 && rows.size === 0) {
-    // A row filled in: the groupings it holds, as the result holds them.
+    // A row filled in: the groupings it holds, as the result holds them (a
+    // period with no rows names its place); a name no row of the result
+    // holds (a total the chart added) is no grouping of the result's.
     const want = held.read.flatMap((field) => {
       const column = columnOf(result, field);
       if (column === undefined || column.role !== "dimension") return [];
       const [position = 0] = filled;
+      const key = tableKey(table, field, position);
+      const named =
+        table.kind(field) !== "category" ||
+        Array.from({ length: result.rowCount }, (_, row) => row).some(
+          (row) => resultKey(valueIn(result, field, row)) === key,
+        );
+      if (!named) return [];
       return [
         clickedOf(
           column,

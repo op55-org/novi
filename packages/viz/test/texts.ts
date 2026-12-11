@@ -382,6 +382,19 @@ export function markTextFaults(
     for (const part of parts) {
       // A name that looks like a number (a year's node) is a name.
       if ([...allowedNames].some((name) => part === name)) continue;
+      // A share too near none or the whole for its digits, written as a bound.
+      const bound = shareBound(part);
+      if (bound !== undefined) {
+        const candidates = [
+          ...shares,
+          ...positive.flatMap((value) => wholes.filter((of) => of > 0).map((of) => value / of)),
+          ...positive.flatMap((value) => positive.filter((of) => of > 0).map((of) => value / of)),
+        ];
+        if (!candidates.some(bound)) {
+          faults.push(`it writes ${part} on its marks, which is no share of its rows`);
+        }
+        continue;
+      }
       const number = writtenNumber(part);
       if (number === undefined) {
         if (![...allowedNames].some((name) => names(part, name))) {
@@ -453,11 +466,12 @@ function stackShares(spec: Spec, result: ResultSet): number[] {
 }
 
 /**
- * The marks whose tooltips Herceg writes into an SVG (`renderToSVG`'s
- * `tooltip: "title"`): bars, lines, points, areas, heatmap cells, pie and
- * donut sectors, and funnel stages.
+ * The marks whose tooltips the suite reads from the titles Herceg writes
+ * into an SVG (`renderToSVG`'s `tooltip: "title"`): bars, lines, points,
+ * areas, heatmap cells, pie and donut sectors, funnel stages, and
+ * waterfall steps.
  */
-const TITLED = new Set(["bar", "line", "point", "area", "heatmap", "pie", "funnel"]);
+const TITLED = new Set(["bar", "line", "point", "area", "heatmap", "pie", "funnel", "waterfall"]);
 
 /** Herceg's most titles in one SVG: past it, it writes none, and they cannot be read. */
 const MOST_TITLES = /at most \d+ items/;
@@ -482,9 +496,13 @@ export function tooltipFaults(
   result: ResultSet,
   naming: Naming,
   tooltips: Tooltips,
+  stored: StoredSettings = {},
 ): string[] {
   const faults: string[] = [];
-  const titled = marks.filter(({ spec }) => TITLED.has(String(spec.type)));
+  const steps = marks.filter(({ spec }) => spec.type === "waterfall");
+  const titled = marks.filter(
+    ({ spec }) => TITLED.has(String(spec.type)) && spec.type !== "waterfall",
+  );
   for (const { spec } of marks) {
     if (TITLED.has(String(spec.type))) continue;
     const tooltip = spec.tooltip;
@@ -496,10 +514,14 @@ export function tooltipFaults(
       faults.push(`${String(spec.id)} gives its tooltips words the suite cannot read`);
     }
   }
-  if (titled.length === 0) return faults;
+  if (titled.length === 0 && steps.length === 0) return faults;
   if ("fault" in tooltips) return [...faults, tooltips.fault];
   const titles = tooltips.titles;
   if (titles === undefined) return faults;
+  if (steps.length > 0) {
+    faults.push(...stepTitleFaults(steps, result, naming, stored, titles));
+    if (titled.length === 0) return faults;
+  }
   // What each row of each mark says: its series' name and its value
   // written, and its place's name.
   const rows: { label: string; value: string; place: string | undefined }[] = [];
@@ -620,6 +642,66 @@ export function tooltipFaults(
 }
 
 /**
+ * Faults of a waterfall's titles: each step's, under the step's name, its
+ * amount (a rise with its plus sign) and the total after it, a balance's
+ * or a total's the total alone ("+480 · total 480", "total 70"), each
+ * written as its column writes it, by the suite's own walk of the steps
+ * (`balances`); the total the chart adds is named "Total". Each title is
+ * one step's, and each step has its title.
+ */
+function stepTitleFaults(
+  marks: readonly DataMark[],
+  result: ResultSet,
+  naming: Naming,
+  stored: StoredSettings,
+  titles: readonly string[],
+): string[] {
+  const expected: string[] = [];
+  for (const { spec } of marks) {
+    const x = fieldOf(spec, "x");
+    const y = fieldOf(spec, "y");
+    if (x === undefined || y === undefined || columnNamed(result.columns, y) === undefined) {
+      continue;
+    }
+    const { roles, added } = waterfallRoles(spec, result, stored);
+    const totals = balances(spec, result, stored);
+    let at = 0;
+    for (let row = 0; row < result.rowCount; row++) {
+      const role = roles[row];
+      const value = rowValue(result, y, row);
+      const amount = typeof value === "number" && Number.isFinite(value) ? value : undefined;
+      if (role === undefined || (role !== "total" && amount === undefined)) continue;
+      const total = naming.written(y, totals[at] ?? 0);
+      at++;
+      const name = naming.value(x, keyOf(rowValue(result, x, row)));
+      if (role === "relative" && amount !== undefined) {
+        const step = amount > 0 ? `+${naming.written(y, amount)}` : naming.written(y, amount);
+        expected.push(`${name}\n${step} · total ${total}`);
+      } else expected.push(`${name}\ntotal ${total}`);
+    }
+    // A total is added after the steps, where there are any.
+    if (added && at > 0) expected.push(`Total\ntotal ${naming.written(y, totals[at] ?? 0)}`);
+  }
+  const left = [...expected];
+  let strays = 0;
+  let first: string | undefined;
+  for (const title of titles) {
+    const at = left.indexOf(title);
+    if (at >= 0) left.splice(at, 1);
+    else {
+      strays++;
+      first ??= title.replaceAll("\n", " / ");
+    }
+  }
+  return [
+    ...(strays > 0 ? [`${strays} tooltips say what no step is (“${first}”)`] : []),
+    ...(left.length > 0
+      ? [`${left.length} steps have no tooltip (“${left[0]?.replaceAll("\n", " / ")}”)`]
+      : []),
+  ];
+}
+
+/**
  * The tooltips Herceg writes for a chart's titled marks (`TITLED`): those
  * of a drawing of the whole chart where Herceg wrote them (`written`),
  * else of its titled marks drawn alone, with its rules. `titles` is
@@ -658,6 +740,27 @@ export function tooltipsOf(
   }
 }
 
+/**
+ * The share a bound written in its place says (Herceg's guide, "Fields":
+ * a share is written to a tenth of a percent, up to three decimals to
+ * tell it from none or the whole): "<0.001%" a share above none and below
+ * a thousandth of a percent, ">-0.001%" one below none as near, and
+ * ">99.999%" one short of the whole by as little. Undefined for any other
+ * text.
+ */
+export function shareBound(text: string): ((share: number) => boolean) | undefined {
+  switch (text.trim().replaceAll("−", "-")) {
+    case "<0.001%":
+      return (share) => share > 0 && share < 0.00001;
+    case ">-0.001%":
+      return (share) => share < 0 && share > -0.00001;
+    case ">99.999%":
+      return (share) => share > 0.99999 && share < 1;
+    default:
+      return undefined;
+  }
+}
+
 /** A number written in a text ("€1,234.50", "-30", "33.6%", "1.2K"), anywhere in it. */
 const NUMBER_IN_TEXT = /[-+−]?[$€£¥]?\d[\d,]*(?:\.\d+)?(?:\s?[KMBT%])?/g;
 
@@ -693,7 +796,11 @@ export function labelTooltipFaults(
 ): string[] {
   const said: { text: string; value: number; half: number }[] = [];
   if ("titles" in tooltips && tooltips.titles !== undefined) {
-    for (const title of tooltips.titles) said.push(...numbersIn(title));
+    // A title's heading names its place (a step, a bin); its values follow.
+    for (const title of tooltips.titles) {
+      const lines = title.split("\n");
+      said.push(...numbersIn((lines.length > 1 ? lines.slice(1) : lines).join("\n")));
+    }
   }
   for (const { spec } of marks) {
     if (TITLED.has(String(spec.type))) continue;
@@ -731,9 +838,10 @@ export function labelTooltipFaults(
           (!share || one.text.endsWith("%")) &&
           Math.abs(one.value - own.value) <= Math.max(one.half, own.half) * (1 + 1e-9),
       );
-      // A step's rise is written with its sign, as its tooltip writes it.
+      // A step's rise is written with its sign, whether its tooltip writes it or not.
       const bare = text.startsWith("+") ? text.slice(1) : text;
-      if (same.length === 0 || same.some((one) => one.text.replaceAll("−", "-") === bare)) continue;
+      const spelled = (one: { text: string }) => one.text.replaceAll("−", "-").replace(/^\+/, "");
+      if (same.length === 0 || same.some((one) => spelled(one) === bare)) continue;
       faults.push(
         `it writes ${part.trim()} on its marks where its tooltip writes ${same[0]?.text ?? ""}`,
       );

@@ -53,9 +53,10 @@ export function reported(
   listed: ItemList | undefined;
 } {
   const options = { ...drawing.options, width: size.width, height: size.height };
-  // Herceg writes tooltips as titles for charts of bars, lines, points, and rules only.
+  // Charts of these are drawn once with their titles; any other's titled
+  // marks are drawn apart for them (`tooltipsOf`).
   const titled = drawing.options.marks.every((mark) =>
-    ["bar", "line", "point", "rule"].includes(String(specOf(mark)?.type)),
+    DRAWN_TITLED.has(String(specOf(mark)?.type)),
   );
   if (titled)
     try {
@@ -85,18 +86,32 @@ export function reported(
   }
 }
 
+/**
+ * The marks a chart is drawn once with its titles for: bars, lines,
+ * points, and waterfalls, and the rules and text that export beside titled
+ * marks with none (Herceg's guide, "Export", Native titles).
+ */
+const DRAWN_TITLED = new Set(["bar", "line", "point", "waterfall", "rule", "text"]);
+
 /** A tooltip's hit target: an unfilled shape that takes the pointer and holds only its title. */
 const HIT_TARGET = /<([a-z]+)\b[^>]*pointer-events="all"[^>]*><title>[^<]*<\/title><\/\1>/g;
 
 /** Text of an SVG text node, its entities read back. */
 export function decoded(text: string): string {
-  return text
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&#34;", '"')
-    .replaceAll("&quot;", '"')
-    .replaceAll("&#39;", "'")
-    .replaceAll("&amp;", "&");
+  return (
+    text
+      .replaceAll("&lt;", "<")
+      .replaceAll("&gt;", ">")
+      .replaceAll("&#34;", '"')
+      .replaceAll("&quot;", '"')
+      .replaceAll("&#39;", "'")
+      // Any other character written by its number ("&#60;0.001%").
+      .replace(/&#(\d+);/g, (_, code: string) => String.fromCodePoint(Number(code)))
+      .replace(/&#x([0-9a-f]+);/gi, (_, code: string) =>
+        String.fromCodePoint(Number.parseInt(code, 16)),
+      )
+      .replaceAll("&amp;", "&")
+  );
 }
 
 /** The ids of a chart's data marks Herceg reports as counting nothing they leave out. */

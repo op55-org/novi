@@ -274,9 +274,10 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
       [y.name]: values,
       [ROLE]: encodedCategory(roles, [...ROLES]),
     };
-    const rows: HercegTable = table(columns, { origin: source });
     const filled = added
-      ? Uint8Array.from({ length: rows.length }, (_, row) => (row === rows.length - 1 ? 1 : 0))
+      ? Uint8Array.from({ length: stepCodes.length }, (_, row) =>
+          row === stepCodes.length - 1 ? 1 : 0,
+        )
       : undefined;
     // Each step is written as the column writes its value; the added total "Total".
     const fields: FieldRule[] = withSeriesTitles(named.fields, x.name, {
@@ -291,6 +292,32 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
     // Amounts and balances are written as the column writes its values,
     // as its tooltips write them: a number carried as digits as its digits.
     const write = valueWriter(named.fields, y, context);
+    // Each step's body: its role, its amount, and the balance before and after it.
+    const bodies = kept.map((row, at) => ({
+      role: roleOf(row),
+      amount: amounts[row] ?? 0,
+      before: roleOf(row) === "relative" ? (balances[at - 1] ?? 0) : 0,
+      after: balances[at] ?? 0,
+    }));
+    if (added) bodies.push({ role: "total", amount: 0, before: 0, after: balances.at(-1) ?? 0 });
+    // A step's amount, a rise with a plus sign, as its label writes it.
+    const stepText = (amount: number) =>
+      amount > 0 ? `+${write.text(amount)}` : write.text(amount);
+    // The tooltip, and a picture's titles, read each step in these words
+    // (Herceg's own write the amount and the total from the double in a
+    // format of their own): a step's amount and the total after it; a
+    // balance or a total, the total.
+    const read = bodies.map(({ role, amount, after }) =>
+      role === "relative"
+        ? say("{step} · total {total}", { step: stepText(amount), total: write.text(after) })
+        : say("total {total}", { total: write.text(after) }),
+    );
+    const readWords = [...new Set(read)];
+    columns[STEP_TEXT] = encodedCategory(
+      Int32Array.from(read, (one) => readWords.indexOf(one)),
+      readWords,
+    );
+    const rows: HercegTable = table(columns, { origin: source });
     // A closing balance the steps before it do not add up to is drawn as
     // given, and both are said; one that no step comes before is only a balance.
     const carried = balances.at(-2) ?? 0;
@@ -316,20 +343,11 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
     // would meet left out.
     const written: ChartMark[] = [];
     if (settings.labels !== "none") {
-      const bodies = kept.map((row, at) => ({
-        role: roleOf(row),
-        amount: amounts[row] ?? 0,
-        before: roleOf(row) === "relative" ? (balances[at - 1] ?? 0) : 0,
-        after: balances[at] ?? 0,
-      }));
-      if (added) {
-        bodies.push({ role: "total", amount: 0, before: 0, after: balances.at(-1) ?? 0 });
-      }
       // A step writes its amount, rises with a plus sign, the balance after
       // it, or both; a balance or a total writes its balance once.
       const texts = bodies.map(({ role, amount, after }) => {
         if (role !== "relative" || settings.labels === "total") return write.text(after);
-        const step = amount > 0 ? `+${write.text(amount)}` : write.text(amount);
+        const step = stepText(amount);
         return settings.labels === "both" ? `${step} · ${write.text(after)}` : step;
       });
       const words = [...new Set(texts)];
@@ -396,6 +414,7 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
           y: y.name,
           measure: ROLE,
           connectors: settings.connectors,
+          tooltip: { content: [{ field: STEP_TEXT }] },
           label: labelOf(fields, y),
           ...colors,
         }),
@@ -427,6 +446,9 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
 
 /** The field of each step's role in the table Herceg is handed: no column of the result is named so. */
 const ROLE = "role";
+
+/** The field of each step's words as the tooltip reads it: no column of the result is named so. */
+const STEP_TEXT = "step text";
 
 /** The fields of the values written over the steps: where each stands, and its words. */
 const VALUE_AT = "value at";

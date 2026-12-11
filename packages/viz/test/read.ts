@@ -433,7 +433,7 @@ function chartFaults(
   faults.push(
     ...labelTooltipFaults(read, marks, result, naming, stored, tooltips, annotationWords(drawing)),
   );
-  faults.push(...tooltipFaults(marks, result, naming, tooltips));
+  faults.push(...tooltipFaults(marks, result, naming, tooltips, stored));
   faults.push(...descriptionFaults(read, marks, result, naming));
   faults.push(...axisTitleFaults(read, marks, naming, stored));
   faults.push(
@@ -1800,16 +1800,20 @@ function funnelFaults(read: DrawingRead, marks: readonly DataMark[], result: Res
   // A stage is a box; the bands between stages are drawn faint, as
   // polygons, or as boxes between stages as wide as each other.
   const stages = read.boxes.filter((box) => box.x1 - box.x0 > 0.5 && box.opacity >= 0.5);
-  if (stages.length !== amounts.length) {
+  const widest = Math.max(0, ...stages.map((box) => box.x1 - box.x0));
+  const largest = Math.max(...amounts);
+  // A stage under a pixel wide against the widest (30 of 100,000) is drawn
+  // true to its size, and may be read or not; every other is read.
+  const seen = amounts.filter((amount) => (amount / largest) * widest >= 1);
+  if (stages.length < seen.length || stages.length > amounts.length) {
     return [`${stages.length} stages are drawn for ${amounts.length} amounts`];
   }
-  const widest = Math.max(...stages.map((box) => box.x1 - box.x0));
-  const largest = Math.max(...amounts);
-  const { expected: missing } = unmatched(
+  const { expected: unread } = unmatched(
     stages.map((box) => (box.x1 - box.x0) / widest),
     amounts.map((amount) => amount / largest),
     () => 2 / widest + 0.005,
   );
+  const missing = unread.filter((share) => share * widest >= 1);
   return missing.length > 0
     ? [`${missing.length} stages are not as wide as their amounts against the largest`]
     : [];

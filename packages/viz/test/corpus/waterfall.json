@@ -21,6 +21,7 @@
                 "fields": {
                   "amount": "number 9a2f05b9",
                   "line": "category 70617a46",
+                  "step text": "category 3a4bfe1a",
                   "role": "category ada116c7"
                 }
               }
@@ -57,6 +58,7 @@
                   "id": "waterfall",
                   "label": "Amount",
                   "measure": "role",
+                  "tooltip": { "content": [{ "field": "step text" }] },
                   "type": "waterfall",
                   "x": "line",
                   "y": "amount"
@@ -66,6 +68,7 @@
                   "fields": {
                     "amount": "number 9a2f05b9",
                     "line": "category 70617a46",
+                    "step text": "category 3a4bfe1a",
                     "role": "category ada116c7"
                   }
                 }
@@ -155,6 +158,7 @@
                 "fields": {
                   "amount": "number 9a2f05b9",
                   "line": "category 70617a46",
+                  "step text": "category 3f4ffa4f",
                   "role": "category 85520a10"
                 }
               }
@@ -191,6 +195,7 @@
                   "id": "waterfall",
                   "label": "Amount",
                   "measure": "role",
+                  "tooltip": { "content": [{ "field": "step text" }] },
                   "type": "waterfall",
                   "x": "line",
                   "y": "amount"
@@ -200,6 +205,7 @@
                   "fields": {
                     "amount": "number 9a2f05b9",
                     "line": "category 70617a46",
+                    "step text": "category 3f4ffa4f",
                     "role": "category 85520a10"
                   }
                 }
@@ -289,6 +295,7 @@
                 "fields": {
                   "amount": "number 9a2f05b9",
                   "line": "category 70617a46",
+                  "step text": "category 3f4ffa4f",
                   "role": "category 85520a10"
                 }
               }
@@ -325,6 +332,7 @@
                   "id": "waterfall",
                   "label": "Amount",
                   "measure": "role",
+                  "tooltip": { "content": [{ "field": "step text" }] },
                   "type": "waterfall",
                   "x": "line",
                   "y": "amount"
@@ -334,6 +342,7 @@
                   "fields": {
                     "amount": "number 9a2f05b9",
                     "line": "category 70617a46",
+                    "step text": "category 3f4ffa4f",
                     "role": "category 85520a10"
                   }
                 }
@@ -423,6 +432,7 @@
                 "fields": {
                   "amount": "number 9a2f05b9",
                   "line": "category 70617a46",
+                  "step text": "category 3a4bfe1a",
                   "role": "category ada116c7"
                 }
               }
@@ -459,6 +469,7 @@
                   "id": "waterfall",
                   "label": "Amount",
                   "measure": "role",
+                  "tooltip": { "content": [{ "field": "step text" }] },
                   "type": "waterfall",
                   "x": "line",
                   "y": "amount"
@@ -468,6 +479,7 @@
                   "fields": {
                     "amount": "number 9a2f05b9",
                     "line": "category 70617a46",
+                    "step text": "category 3a4bfe1a",
                     "role": "category ada116c7"
                   }
                 }
@@ -557,6 +569,7 @@
                 "fields": {
                   "amount": "number 9a2f05b9",
                   "line": "category 70617a46",
+                  "step text": "category 3f4ffa4f",
                   "role": "category 85520a10"
                 }
               }
@@ -593,6 +606,7 @@
                   "id": "waterfall",
                   "label": "Amount",
                   "measure": "role",
+                  "tooltip": { "content": [{ "field": "step text" }] },
                   "type": "waterfall",
                   "x": "line",
                   "y": "amount"
@@ -602,6 +616,7 @@
                   "fields": {
                     "amount": "number 9a2f05b9",
                     "line": "category 70617a46",
+                    "step text": "category 3f4ffa4f",
                     "role": "category 85520a10"
                   }
                 }
@@ -697,6 +712,7 @@
                 "fields": {
                   "amount": "number efe61c58",
                   "line": "category 65fb3167",
+                  "step text": "category d2416c77",
                   "role": "category ace4bcbb"
                 }
               }
@@ -727,6 +743,7 @@
                   "id": "waterfall",
                   "label": "Amount",
                   "measure": "role",
+                  "tooltip": { "content": [{ "field": "step text" }] },
                   "type": "waterfall",
                   "x": "line",
                   "y": "amount"
@@ -736,6 +753,7 @@
                   "fields": {
                     "amount": "number efe61c58",
                     "line": "category 65fb3167",
+                    "step text": "category d2416c77",
                     "role": "category ace4bcbb"
                   }
                 }
@@ -824,6 +842,7 @@
                 "fields": {
                   "amount": "number efe61c58",
                   "line": "category 65fb3167",
+                  "step text": "category 0add0212",
                   "role": "category abf07302"
                 }
               }
@@ -853,6 +872,7 @@
                   "id": "waterfall",
                   "label": "Amount",
                   "measure": "role",
+                  "tooltip": { "content": [{ "field": "step text" }] },
                   "type": "waterfall",
                   "x": "line",
                   "y": "amount"
@@ -862,6 +882,7 @@
                   "fields": {
                     "amount": "number efe61c58",
                     "line": "category 65fb3167",
+                    "step text": "category 0add0212",
                     "role": "category abf07302"
                   }
                 }
@@ -949,6 +970,7 @@
                 "fields": {
                   "amount": "number 9a2f05b9",
                   "line": "category 70617a46",
+                  "step text": "category 3f4ffa4f",
                   "role": "category 85520a10"
                 }
               }
@@ -985,6 +1007,7 @@
                   "id": "waterfall",
                   "label": "Amount",
                   "measure": "role",
+                  "tooltip": { "content": [{ "field": "step text" }] },
                   "type": "waterfall",
                   "x": "line",
                   "y": "amount"
@@ -994,6 +1017,7 @@
                   "fields": {
                     "amount": "number 9a2f05b9",
                     "line": "category 70617a46",
+                    "step text": "category 3f4ffa4f",
                     "role": "category 85520a10"
                   }
                 }
@@ -1064,6 +1088,7 @@
                 "fields": {
                   "amount": "number 9a2f05b9",
                   "line": "category 70617a46",
+                  "step text": "category 3f4ffa4f",
                   "role": "category 85520a10"
                 }
               }
@@ -1100,6 +1125,7 @@
                   "id": "waterfall",
                   "label": "Amount",
                   "measure": "role",
+                  "tooltip": { "content": [{ "field": "step text" }] },
                   "type": "waterfall",
                   "x": "line",
                   "y": "amount"
@@ -1109,6 +1135,7 @@
                   "fields": {
                     "amount": "number 9a2f05b9",
                     "line": "category 70617a46",
+                    "step text": "category 3f4ffa4f",
                     "role": "category 85520a10"
                   }
                 }
@@ -1198,6 +1225,7 @@
                 "fields": {
                   "amount": "number 9a2f05b9",
                   "line": "category 70617a46",
+                  "step text": "category 3f4ffa4f",
                   "role": "category 85520a10"
                 }
               }
@@ -1234,6 +1262,7 @@
                   "id": "waterfall",
                   "label": "Amount",
                   "measure": "role",
+                  "tooltip": { "content": [{ "field": "step text" }] },
                   "type": "waterfall",
                   "x": "line",
                   "y": "amount"
@@ -1243,6 +1272,7 @@
                   "fields": {
                     "amount": "number 9a2f05b9",
                     "line": "category 70617a46",
+                    "step text": "category 3f4ffa4f",
                     "role": "category 85520a10"
                   }
                 }
@@ -1332,6 +1362,7 @@
                 "fields": {
                   "amount": "number 9a2f05b9",
                   "line": "category 70617a46",
+                  "step text": "category 3f4ffa4f",
                   "role": "category 85520a10"
                 }
               }
@@ -1368,6 +1399,7 @@
                   "id": "waterfall",
                   "label": "Amount",
                   "measure": "role",
+                  "tooltip": { "content": [{ "field": "step text" }] },
                   "type": "waterfall",
                   "x": "line",
                   "y": "amount"
@@ -1377,6 +1409,7 @@
                   "fields": {
                     "amount": "number 9a2f05b9",
                     "line": "category 70617a46",
+                    "step text": "category 3f4ffa4f",
                     "role": "category 85520a10"
                   }
                 }
@@ -1466,6 +1499,7 @@
                 "fields": {
                   "amount": "number 9a2f05b9",
                   "line": "category 70617a46",
+                  "step text": "category 3f4ffa4f",
                   "role": "category 85520a10"
                 }
               }
@@ -1502,6 +1536,7 @@
                   "id": "waterfall",
                   "label": "Amount",
                   "measure": "role",
+                  "tooltip": { "content": [{ "field": "step text" }] },
                   "type": "waterfall",
                   "x": "line",
                   "y": "amount"
@@ -1511,6 +1546,7 @@
                   "fields": {
                     "amount": "number 9a2f05b9",
                     "line": "category 70617a46",
+                    "step text": "category 3f4ffa4f",
                     "role": "category 85520a10"
                   }
                 }
@@ -1600,6 +1636,7 @@
                 "fields": {
                   "amount": "number 9a2f05b9",
                   "line": "category 70617a46",
+                  "step text": "category 3f4ffa4f",
                   "role": "category 85520a10"
                 }
               }
@@ -1636,6 +1673,7 @@
                   "id": "waterfall",
                   "label": "Amount",
                   "measure": "role",
+                  "tooltip": { "content": [{ "field": "step text" }] },
                   "type": "waterfall",
                   "x": "line",
                   "y": "amount"
@@ -1645,6 +1683,7 @@
                   "fields": {
                     "amount": "number 9a2f05b9",
                     "line": "category 70617a46",
+                    "step text": "category 3f4ffa4f",
                     "role": "category 85520a10"
                   }
                 }
@@ -1734,6 +1773,7 @@
                 "fields": {
                   "amount": "number 9a2f05b9",
                   "line": "category 70617a46",
+                  "step text": "category 3f4ffa4f",
                   "role": "category 85520a10"
                 }
               }
@@ -1770,6 +1810,7 @@
                   "id": "waterfall",
                   "label": "Amount",
                   "measure": "role",
+                  "tooltip": { "content": [{ "field": "step text" }] },
                   "type": "waterfall",
                   "x": "line",
                   "y": "amount"
@@ -1779,6 +1820,7 @@
                   "fields": {
                     "amount": "number 9a2f05b9",
                     "line": "category 70617a46",
+                    "step text": "category 3f4ffa4f",
                     "role": "category 85520a10"
                   }
                 }
@@ -1868,6 +1910,7 @@
                 "fields": {
                   "amount": "number 9a2f05b9",
                   "line": "category 70617a46",
+                  "step text": "category 3f4ffa4f",
                   "role": "category 85520a10"
                 }
               }
@@ -1904,6 +1947,7 @@
                   "id": "waterfall",
                   "label": "Amount",
                   "measure": "role",
+                  "tooltip": { "content": [{ "field": "step text" }] },
                   "type": "waterfall",
                   "x": "line",
                   "y": "amount"
@@ -1913,6 +1957,7 @@
                   "fields": {
                     "amount": "number 9a2f05b9",
                     "line": "category 70617a46",
+                    "step text": "category 3f4ffa4f",
                     "role": "category 85520a10"
                   }
                 }
@@ -2002,6 +2047,7 @@
                 "fields": {
                   "amount": "number 9a2f05b9",
                   "line": "category 70617a46",
+                  "step text": "category 3f4ffa4f",
                   "role": "category 85520a10"
                 }
               }
@@ -2038,6 +2084,7 @@
                   "id": "waterfall",
                   "label": "Amount",
                   "measure": "role",
+                  "tooltip": { "content": [{ "field": "step text" }] },
                   "type": "waterfall",
                   "x": "line",
                   "y": "amount"
@@ -2047,6 +2094,7 @@
                   "fields": {
                     "amount": "number 9a2f05b9",
                     "line": "category 70617a46",
+                    "step text": "category 3f4ffa4f",
                     "role": "category 85520a10"
                   }
                 }
@@ -2136,6 +2184,7 @@
                 "fields": {
                   "amount": "number 9a2f05b9",
                   "line": "category 70617a46",
+                  "step text": "category 3f4ffa4f",
                   "role": "category 85520a10"
                 }
               }
@@ -2172,6 +2221,7 @@
                   "id": "waterfall",
                   "label": "Amount",
                   "measure": "role",
+                  "tooltip": { "content": [{ "field": "step text" }] },
                   "type": "waterfall",
                   "x": "line",
                   "y": "amount"
@@ -2181,6 +2231,7 @@
                   "fields": {
                     "amount": "number 9a2f05b9",
                     "line": "category 70617a46",
+                    "step text": "category 3f4ffa4f",
                     "role": "category 85520a10"
                   }
                 }
@@ -2270,6 +2321,7 @@
                 "fields": {
                   "amount": "number 9a2f05b9",
                   "line": "category 70617a46",
+                  "step text": "category 3f4ffa4f",
                   "role": "category 85520a10"
                 }
               }
@@ -2306,6 +2358,7 @@
                   "id": "waterfall",
                   "label": "Amount",
                   "measure": "role",
+                  "tooltip": { "content": [{ "field": "step text" }] },
                   "type": "waterfall",
                   "x": "line",
                   "y": "amount"
@@ -2315,6 +2368,7 @@
                   "fields": {
                     "amount": "number 9a2f05b9",
                     "line": "category 70617a46",
+                    "step text": "category 3f4ffa4f",
                     "role": "category 85520a10"
                   }
                 }
@@ -2404,6 +2458,7 @@
                 "fields": {
                   "amount": "number 9a2f05b9",
                   "line": "category 70617a46",
+                  "step text": "category 3f4ffa4f",
                   "role": "category 85520a10"
                 }
               }
@@ -2433,6 +2488,7 @@
                   "id": "waterfall",
                   "label": "Amount",
                   "measure": "role",
+                  "tooltip": { "content": [{ "field": "step text" }] },
                   "type": "waterfall",
                   "x": "line",
                   "y": "amount"
@@ -2442,6 +2498,7 @@
                   "fields": {
                     "amount": "number 9a2f05b9",
                     "line": "category 70617a46",
+                    "step text": "category 3f4ffa4f",
                     "role": "category 85520a10"
                   }
                 }
@@ -2531,6 +2588,7 @@
                 "fields": {
                   "amount": "number 9a2f05b9",
                   "line": "category 70617a46",
+                  "step text": "category 3f4ffa4f",
                   "role": "category 85520a10"
                 }
               }
@@ -2567,6 +2625,7 @@
                   "id": "waterfall",
                   "label": "Amount",
                   "measure": "role",
+                  "tooltip": { "content": [{ "field": "step text" }] },
                   "type": "waterfall",
                   "x": "line",
                   "y": "amount"
@@ -2576,6 +2635,7 @@
                   "fields": {
                     "amount": "number 9a2f05b9",
                     "line": "category 70617a46",
+                    "step text": "category 3f4ffa4f",
                     "role": "category 85520a10"
                   }
                 }
@@ -2665,6 +2725,7 @@
                 "fields": {
                   "amount": "number 9a2f05b9",
                   "line": "category 70617a46",
+                  "step text": "category 3f4ffa4f",
                   "role": "category 85520a10"
                 }
               }
@@ -2701,6 +2762,7 @@
                   "id": "waterfall",
                   "label": "Amount",
                   "measure": "role",
+                  "tooltip": { "content": [{ "field": "step text" }] },
                   "type": "waterfall",
                   "x": "line",
                   "y": "amount"
@@ -2710,6 +2772,7 @@
                   "fields": {
                     "amount": "number 9a2f05b9",
                     "line": "category 70617a46",
+                    "step text": "category 3f4ffa4f",
                     "role": "category 85520a10"
                   }
                 }
