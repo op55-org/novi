@@ -450,7 +450,8 @@ A histogram of numbers the query did not bin is binned by Herceg. A click
 on one of its bins is a range from the bin's start to its end, its end
 left out, but the last bin's, which holds the largest value
 (`ClickedValue.closed`); its drill is `>=` the start and `<` the end, or
-`<=` the last bin's end.
+`<=` the last bin's end. On a question of rows that drill is "See these
+…" (`drills`, below): the question filtered to the bin.
 
 **Rules every engine keeps.** A question gives the same answer on every
 engine Novi supports, or it is refused. R1 to R4 are about times and are in
@@ -949,8 +950,8 @@ every edit on generated queries broken in each of these ways.
 | `filterTargets(query, metadata)` | The columns a dashboard parameter can be wired to, with the field each comes from (custom columns that are a field included). |
 | `applyParameters(query, wiring, values)`, `parameterFilter(parameter, column, value)` | The query with parameter filters added, each made by `buildFilter`, and the values for a native question's tags. A value that does not fit, a required parameter without one, and a wiring to a target the query does not have are diagnostics, never dropped silently (see [Parameters](#parameters)). |
 | `resolveRelativeTimes(query, now, timeZone, weekStart)` | The query with relative periods turned into half-open ranges of instants, and an end a change of the clock crosses back into a comparison of the bucket (R3). It never turns an invalid constant into a valid one; comparisons of buckets and days with constants are left to the compiler (R3, R4). |
-| `canDrill(query)` | Whether anything of a question's result can be drilled: a structured question's can, a native one's never. The question page gives a chart or a tile a click only where it can; a dashboard card, where it can or a filter is wired to the card. A chart shows the pointer where a click names something (Herceg shows it only for its own clicks; the page sets it from what the pointer is on), and one that takes no click shows none. |
-| `drills(query, clicked, metadata)` | The questions a click on a result can lead to: filter by the value, see the rows, zoom into a time bucket, split by a field. A click on a custom column that is a field filters the field. Only drills whose question has no errors are offered, so a partly broken question offers what still applies. Where the range a click adds and a fixed range the stage holds on the same column (`time-range` with fixed ends; a day read in the report's zone) are one inside the other, the narrower alone stays, in the wider one's place (`narrowedFilters`); ranges neither of which holds the other, relative periods, and a click written as the bucket itself rather than a range (a bucket that is not a span of instants, or, outside UTC, one reaching beyond the instants every engine reads in a zone), all stay. |
+| `canDrill(query)`, `canDrill(query, target)` | Whether anything of a question's result can be drilled: a structured question's can, a native one's never. Given a kind of target too (the columns a click names, and whether each is a value or a range, not the values), whether `drills` builds anything for it; the question is resolved once per metadata provider, so a chart asks it as the pointer moves. The question page gives an answer a click only where the question can be drilled, and a target a click only where `canDrill` says yes for it; a dashboard card, where it says yes or a filter wired to the card takes one of the values. A target taking no click is not reported and shows no pointer (Herceg shows the pointer only for its own clicks; the page sets it from what the pointer is on). A grid's cells and a self-drawn visualization's parts are not reported, but their pointer is the grid's and the renderer's own. |
+| `drills(query, clicked, metadata)` | The questions a click on a result can lead to: filter by the value, see the rows, zoom into a time bucket, split by a field. A click on a custom column that is a field filters the field. Only drills whose question has no errors are offered, so a partly broken question offers what still applies. Where the range a click adds and a fixed range the stage holds on the same column (`time-range` with fixed ends; a day read in the report's zone) are one inside the other, the narrower alone stays, in the wider one's place (`narrowedFilters`); ranges neither of which holds the other, relative periods, and a click written as the bucket itself rather than a range (a bucket that is not a span of instants, or, outside UTC, one reaching beyond the instants every engine reads in a zone), all stay. A click on a question of rows offers "See these …" where no one filter by a value says its rows: a range (a bin or a brushed span), values of several columns (a point), or any value of rows a limit chose; its conditions go in the stage the columns come from, or, where a limit at or after it chose the rows, in a step after the last, so the rows are among those shown. |
 
 **Errors and warnings.** A diagnostic is an error (the query cannot run)
 or a warning (it runs, and the answer may surprise). One warning exists: a
@@ -2223,7 +2224,7 @@ chosen per column, never per value:
 | `f64` | Numbers or null | Numeric columns. `lossy` marks a column where a value had more digits than a double holds. |
 | `epoch-ms` | Numbers or null | Dates and datetimes, as instants. |
 | `bool` | Booleans or null | |
-| `string` | Strings or null | Text; and integers too large for a double (identifiers), as digits. |
+| `string` | Strings or null | Text; and whole numbers too large for a double, as digits. |
 | `dict` | Codes into a dictionary | Text with few distinct values. |
 
 A column's description says its stable name, display name, base type,
@@ -2545,8 +2546,11 @@ says how.
   on the right (`withAxes`); a logarithmic axis takes them on one. A
   chosen axis is always kept. An axis holding one measure is named by
   it, on either side; one holding several is named by none, and the
-  legend names them. `test/axes.test.ts` holds the rule, and the suite
-  each axis' name.
+  legend names them. Two value axes each run through zero, for bars and
+  lines alike, so equal heights are equal shares of their axes; the left
+  keeps a range a person set (`yMin`, `yMax`) or a logarithmic scale.
+  Both measures can still share the left axis. `test/axes.test.ts` holds
+  the rule at its edges, and the suite each axis' name and its zero.
 - **A pair of a number and a value** is a series of its own: its key is
   `pairKey(measure, value)` (`["sum_cost","North"]`), and it takes a name
   and a color of its own. Herceg's scale and names take it by its parts
@@ -2564,17 +2568,27 @@ says how.
 - **Every series is named where there is room to name it.** On a phone
   and in a small card the legend goes above or below the plot, its names
   wrapped or shortened (`isSmall`); axis titles, a pie's names in place,
-  and a scatter's key of sizes give way first. A legend that would take
-  more than a third of the room it shares with the plot is left out of a
-  card, so the marks keep their room: Herceg measures it as it lays it
-  out, a map's key of sizes included (`maxShare`). A drawing as tall as
-  an expanded card, on a phone too, always has it (`legendOption`). A
-  legend beside the plot wider than a third of the drawing goes below it,
-  by Novi's estimate of its widest entry with Herceg's text estimate.
+  and a scatter's key of sizes give way first. A legend above or below
+  the plot takes at most a third of the room the plot would have without
+  it in a card, and half in a drawing as tall as an expanded card or a
+  page (`legendOption`); one that would take more is left out, so the
+  plot keeps its room at every size, and the drawing says so: "200 series
+  are drawn with no legend, for want of room to name them; point at one
+  to see its name." (a notice of series drawn otherwise; their names stay
+  in tooltips and in a larger drawing). Whether a legend fits is Novi's
+  estimate, made before drawing so it can be said: Herceg's own layout
+  of entries in rows, with Herceg's text estimate, which the suite holds
+  equal to Herceg's static layout; Herceg's `maxShare`, half as large
+  again, keeps the plot in its drawing should a page's fonts lay it out
+  deeper. A legend beside the plot wider than a third of the drawing, or
+  taller than it, goes below. Every series is drawn however many there
+  are: their rows are the answer, and the notice says what is not named.
   Charts that name their parts where they draw them (funnel, treemap,
-  sunburst, Sankey) need no legend. `test/small.test.ts` and
-  `test/sizes.ts` hold it for every visualization, measuring a legend by
-  drawing one.
+  sunburst, Sankey) need no legend. `test/small.test.ts` holds it for
+  every visualization at five sizes, with the fixtures and with 2, 20,
+  and 200 series: each series is named or the notice says it is not, and
+  the plot stands inside the drawing, at least a third of its height and
+  half its width.
 - **An axis may shorten; nothing that names one value does.** A value
   axis of large numbers writes its ticks short ("20K", "1.5M"); a
   tooltip, the keyboard, a value label a person turned on, a table, and a
@@ -2594,10 +2608,25 @@ says how.
   Herceg's calendar labels: the first written whole, the others to the
   unit, a boundary as the larger unit ("Feb 2024 · Mar · Apr", "Mar 10,
   2024, 09:00 · 10:00"), and a lone bucket as it reads ("Jan 2026",
-  "2026"), with no tick finer than the unit (`ticks: { finest }`).
-  Quarters ("Q1 2024"), weeks (by their first day, which the data source
-  sets and Herceg's Monday weeks may not match), and a format a person
-  chose are written as the column writes them, whole at each tick.
+  "2026"). Quarters ("Q1 2024"), weeks (by their first day), and a
+  format a person chose are written as the column writes them, whole at
+  each tick. Every tick stands at a bucket's start: a calendar unit's
+  go no finer than the unit (`ticks: { finest }`, a person's format too);
+  weeks, which start on the day the data source sets where Herceg's start
+  on Mondays, and quarters, no unit of Herceg's, take ticks Novi chooses
+  (`bucketTicks`): every few buckets counted from the first the chart
+  draws, as few as fit the count Herceg plans for the axis' length.
+  `test/time-axis.test.ts` holds weeks from three days, at two widths,
+  across a clock change, and quarters.
+- **A value written on a mark reads as its tooltip writes it.** Values
+  on bars, lines, areas, stages, and dials are written as their column
+  writes them; a stack to 100% writes each bar's share on the bar and in
+  its tooltip in one format (`SHARE_FORMAT`: three significant digits, so
+  no share above zero reads 0%). Herceg's waterfall labels write numbers
+  in a format of their own, so a waterfall's values are Novi's text over
+  each step, in the column's format. The suite reads every number written
+  on a mark, inside a stack's segments too, and holds it to the tooltip
+  that writes the same value (`labelTooltipFaults`).
 - **Values written on marks keep off one another.** A combined chart's
   "Show values" writes each bar's value where it stands and moves a
   line's or an area's off them (one group of labels, Herceg's
@@ -2613,13 +2642,49 @@ says how.
   Formats are Herceg's field displays, stored as they are, so one setting
   writes a value the same way on an axis, in a tooltip, in a legend, and in
   a table cell.
+- **Novi shortens only large numbers, and never so a number says
+  something else** (`single.ts`). A tile writes a value of a thousand or
+  more short where the card is narrow ("12.3M"); a smaller one in full, to
+  its significant digits, so no value that is not zero reads 0 and none
+  changes its sign. A size changes how much of a number fits, never what
+  it says. Two values a trend compares are written in full, and with more
+  significant digits where their format writes them alike, so two
+  different values never read the same beside a change; the change is
+  written in whole percents from a tenth up, and to two significant digits
+  below. A progress tile's share is in whole percents with more digits
+  where fewer would write a share that is not zero as 0%, or one short of
+  or past the goal as 100%. The suite's reading of a written number allows
+  a format's rounding, never to zero or across it (`says`).
+- **A number is a number however it travels** (`exact.ts`). What a column
+  is comes from its base type: whole numbers past 2^53, which a run sends
+  as their digits, are measures or groupings as their role says. A
+  drawing places each at the nearest double, moved by the least that keeps
+  distinct values apart in their exact order, so every sort over them (a
+  table's, a pivot's headers, a chart's categories by value) is exact; each
+  such double is written as its digits, in the column's format, through a
+  value mapping of its display (`exactRules`), in labels, tooltips, the
+  text alternative, cells, and tiles; a click gives the digits. Sums are
+  written at their doubles, and Herceg writes the amounts of slices,
+  stages, rectangles, and flows (sums of rows) in the column's format
+  without mappings, so those read at their doubles too. Statistics read
+  the doubles. `test/exact.test.ts` holds every chart to it, with the
+  suite's own reading (`test/numbers.ts`).
 - **Clicks** are read from Herceg's events by one resolver, which gives the
   column values an item stands for (a value, a range for a time bucket
   or a bin, or null for the empty group); `drills` in `@novi/query` turns
-  them into actions. A scatter's point stands for its row: every grouping
-  of a summary, or of rows each row's own values, so a click offers what
-  the library offers for that row (see these rows, or filters by its
-  values).
+  them into actions. A mark's click names every grouping that makes its
+  row its own: a scatter's point and a map's place its row's (a map's
+  name, place, and color grouping), a dial and a tile the row they show,
+  by its groupings, so a click offers what the library offers for that
+  row (see these rows, or filters by its values). The server's suite
+  follows every item of every chart, through `clickedValues`, the
+  library's drills, the compiler, and SQLite, to the rows it selects, and
+  holds them to the rows the item stands for (`chart-clicks.test.ts`),
+  edge cases included: a pie's "Other" and a waterfall's added total
+  name nothing, a stacked segment of none is no item, two series meeting
+  at a place select their own rows, a pivot's total selects its row's
+  group, a histogram's first and last bins their rows, on a summary and
+  on a question of rows, and on rows a limit chose.
 - **Series colors are assigned by value**: each value hashes to a color of
   Herceg's palette, and values that land on the same color take the next
   free one, so the series present always differ (up to the palette's
@@ -2646,13 +2711,14 @@ worse than no chart.
 
 | Case | Rule |
 | --- | --- |
-| A grouping's row with no value | A group of its own, drawn like any other: "(empty)" (the filter words are "is empty"; the column's missing text where its display gives one), in a neutral color of the chrome that is not a palette color, after the named groups unless the chart sorts by value. A real "(empty)" stays a group of its own. A click on it reports a missing value, so a drill filters by "is empty". This holds on category axes, series splits, slices, funnel steps, tree levels, heatmap axes, flows (a flow's empty start and empty end are two nodes), and a pivot's rows and columns. |
+| A grouping's row with no value | A group of its own, drawn like any other: "(empty)" (the filter words are "is empty"; the column's missing text where its display gives one), in a neutral color of the chrome that is not a palette color, after the named groups unless the chart sorts by value (and on a tie with a named group when it does). A real "(empty)" stays a group of its own, and so does any text, whatever it holds: a chart's table holds a text as its key (`chartKey`), which no key of Novi's own (the empty group's, a pie's "Other", a flow's empty end) can be, and writes and clicks it as the text. No value, the empty group's key's own characters, a text beginning with them, "(empty)", and "null" are five groups of one chart, each drawn, named, colored, and clicked as itself. A click on it reports a missing value, so a drill filters by "is empty". This holds on category axes, series splits, slices, funnel steps, tree levels, heatmap axes, flows (a flow's empty start and empty end are two nodes), and a pivot's rows and columns. |
 | A row with no place: no time on a time axis, no number on a number axis, no coordinates, no size | Not drawn. The drawing's `issues` count it ("3 rows have no Created at and are not shown"), the page shows them under the drawing, and the drawing's text alternative says them in the same words: a chart's description, and for every other drawing the notice itself. |
 | A missing measure | Never zero (below). |
 | A number that cannot be drawn: infinite; negative where only zero or more can be (a slice, a rectangle, a size); a flow of zero or less | Counted as missing places are. |
 | Rows sharing one place where a mark keeps one (a radar's spoke, a heatmap's cell); a flow closing a cycle | Summed where the measure adds up (the cell's color and the key read the sum, a click stands for the cell's groupings). Otherwise counted, saying which is shown ("2 rows have the same Month and Team as a later row; the later one is shown"). |
 | Rows sharing a pivot's cell, of a measure that does not add up | The cell says "Several values" and is counted ("2 rows share a cell, and values of Average cannot be combined"). |
 | A latitude or a longitude that no place has (beyond 90° or 180°) | Not drawn, and counted ("1 row has a Latitude that no place has and is not shown"). |
+| A place near a pole | Drawn: a map shows its points' box in Mercator only while the box, margin and all, stays within 80° of the equator, and otherwise the world in Equal Earth, which draws every latitude. The view is fitted to the points drawn, and never collapses. |
 | Rows past an end a person set for a value axis (a chart's, a scatter's), or for a dial | Drawn to the edge and cut off, or not drawn where a mark has no length (a point), and counted in the same words everywhere ("go past the ends set for the axis"; a dial's ends are its own: "set for the dial"). An end left open comes from what is drawn: the stacks' extents for a stack, the values above zero on a logarithmic axis. An end the scale cannot have (zero or below on a logarithmic axis, ends that do not rise) is not used, and the chart says so beside it. |
 
 How each visualization draws a missing measure:
@@ -2670,7 +2736,7 @@ How each visualization draws a missing measure:
 | Histogram | A row with no number is in no bin, counted; a bin of the query with no height has no bar, counted; a row's height, where a measure is chosen for rows binned here, of none or below zero is counted. Bins start at the smallest bin's edge, aligned to the binning's origin |
 | Box plot | Not in its box's spread, counted |
 | Candlestick | No candle without all four prices, or with an open or close outside its low and high, counted |
-| Waterfall | No step, counted; the total is carried past it. A step with no time or number is counted too; one with no name is the empty group's step. The last step as the closing total needs no amount: it draws the total so far |
+| Waterfall | No step, counted; the total is carried past it. A step with no time or number is counted too; one with no name is the empty group's step. The last step as the closing balance needs no amount: it draws the total so far |
 | Number, progress, gauge | "–"; rows after the first, which is the one shown, are counted |
 | Trend | A gap in its line; a row with no period is counted. With its line off, the periods before the two it compares are counted |
 | Table | The column's missing text ("–") |
@@ -2711,9 +2777,13 @@ in the result's order (a time or a number named as its column writes
 it), for a number that adds up, one row a step. It is offered for one
 grouping and one number and never chosen of itself. Settings: the first
 step as a starting balance (the total is set to it); the total at the end
-added by Novi ("Total", which a click names nothing of), taken from the
-result's last step (its amount ignored: Herceg draws the total so far),
-or none; values at each step, the running total, or both; lines between
+added by Novi ("Total", which a click names nothing of), the result's
+last step as the closing balance, or none. A starting or closing balance
+stands at its own amount, as bar, label, tooltip, description, and click
+(Herceg's "absolute" step); where the steps before a closing balance do
+not add up to it, a notice gives both numbers (with no step before it,
+there is nothing to add up). A closing step with no
+amount draws the total so far. Further settings: values at each step, the running total, or both; lines between
 steps; and colors for increase, decrease, and total, the theme's unless
 chosen. A click on a step stands for its row.
 

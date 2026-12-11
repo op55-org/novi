@@ -1,0 +1,134 @@
+{
+  "visualization": "pivot",
+  "documents": [
+    {
+      "name": "none",
+      "stored": { "type": "pivot", "settings": {} },
+      "account": {
+        "type": "pivot",
+        "drawing": {
+          "fields": [
+            { "label": "Product → Category", "match": "product__category" },
+            {
+              "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+              "match": "product__category"
+            },
+            { "label": "Status", "match": "status" },
+            { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
+            { "label": "Count", "match": "count" },
+            { "expectMissing": true, "match": "count" },
+            {
+              "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+              "label": "Sum of Total",
+              "match": "sum_total"
+            },
+            { "expectMissing": true, "match": "sum_total" },
+            { "match": "product__category", "missing": "(empty)" },
+            { "match": "status", "missing": "(empty)" }
+          ],
+          "issues": [],
+          "kind": "pivot",
+          "locale": "en-US",
+          "measures": [
+            { "column": "count", "title": "Count", "width": 120 },
+            { "column": "sum_total", "title": "Sum of Total", "width": 120 }
+          ],
+          "pivot": "status",
+          "rows": "product__category",
+          "rowsWidth": 180,
+          "timeZone": "UTC",
+          "totals": true,
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "totals true",
+      "stored": { "type": "pivot", "settings": { "totals": true } },
+      "account": {
+        "type": "pivot",
+        "drawing": {
+          "fields": [
+            { "label": "Product → Category", "match": "product__category" },
+            {
+              "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+              "match": "product__category"
+            },
+            { "label": "Status", "match": "status" },
+            { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
+            { "label": "Count", "match": "count" },
+            { "expectMissing": true, "match": "count" },
+            {
+              "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+              "label": "Sum of Total",
+              "match": "sum_total"
+            },
+            { "expectMissing": true, "match": "sum_total" },
+            { "match": "product__category", "missing": "(empty)" },
+            { "match": "status", "missing": "(empty)" }
+          ],
+          "issues": [],
+          "kind": "pivot",
+          "locale": "en-US",
+          "measures": [
+            { "column": "count", "title": "Count", "width": 120 },
+            { "column": "sum_total", "title": "Sum of Total", "width": 120 }
+          ],
+          "pivot": "status",
+          "rows": "product__category",
+          "rowsWidth": 180,
+          "timeZone": "UTC",
+          "totals": true,
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "totals false",
+      "stored": { "type": "pivot", "settings": { "totals": false } },
+      "account": {
+        "type": "pivot",
+        "drawing": {
+          "fields": [
+            { "label": "Product → Category", "match": "product__category" },
+            {
+              "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+              "match": "product__category"
+            },
+            { "label": "Status", "match": "status" },
+            { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
+            { "label": "Count", "match": "count" },
+            { "expectMissing": true, "match": "count" },
+            {
+              "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+              "label": "Sum of Total",
+              "match": "sum_total"
+            },
+            { "expectMissing": true, "match": "sum_total" },
+            { "match": "product__category", "missing": "(empty)" },
+            { "match": "status", "missing": "(empty)" }
+          ],
+          "issues": [],
+          "kind": "pivot",
+          "locale": "en-US",
+          "measures": [
+            { "column": "count", "title": "Count", "width": 120 },
+            { "column": "sum_total", "title": "Sum of Total", "width": 120 }
+          ],
+          "pivot": "status",
+          "rows": "product__category",
+          "rowsWidth": 180,
+          "timeZone": "UTC",
+          "totals": false,
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    }
+  ]
+}

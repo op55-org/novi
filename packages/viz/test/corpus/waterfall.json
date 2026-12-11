@@ -1,0 +1,2783 @@
+{
+  "visualization": "waterfall",
+  "documents": [
+    {
+      "name": "none",
+      "stored": { "type": "waterfall", "settings": {} },
+      "account": {
+        "type": "waterfall",
+        "drawing": {
+          "annotations": ["values"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "waterfall": {
+              "click": "(a function)",
+              "dimensions": ["line"],
+              "filled": "(Uint8Array 4d5acec4)",
+              "measures": ["amount"],
+              "table": {
+                "rows": 7,
+                "fields": {
+                  "amount": "number 9a2f05b9",
+                  "line": "category 70617a46",
+                  "role": "category ada116c7"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Line", "match": "line" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "line" },
+              { "label": "Amount", "match": "amount" },
+              { "expectMissing": true, "match": "amount" },
+              {
+                "mappings": [
+                  { "text": "Total", "value": "(total)" },
+                  { "text": "(empty)", "value": "(empty)" }
+                ],
+                "match": "line"
+              }
+            ],
+            "guides": [
+              {
+                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "scale": "x",
+                "type": "axis"
+              }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "connectors": true,
+                  "id": "waterfall",
+                  "label": "Amount",
+                  "measure": "role",
+                  "type": "waterfall",
+                  "x": "line",
+                  "y": "amount"
+                },
+                "table": {
+                  "rows": 7,
+                  "fields": {
+                    "amount": "number 9a2f05b9",
+                    "line": "category 70617a46",
+                    "role": "category ada116c7"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "id": "values",
+                  "inspect": false,
+                  "label": { "field": "value text", "overlap": "hide" },
+                  "pick": false,
+                  "type": "text",
+                  "x": "line",
+                  "y": { "field": "value at", "offset": -10 }
+                },
+                "table": {
+                  "rows": 7,
+                  "fields": {
+                    "line": "category 70617a46",
+                    "value at": "number 8d68d061",
+                    "value text": "category fe2cb3f1"
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "domain": [
+                "Revenue",
+                "Cost of goods",
+                "Shipping",
+                "Refunds",
+                "Marketing",
+                "Other income",
+                "(total)"
+              ],
+              "show": true,
+              "title": "Line"
+            },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Amount"
+            }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "its example's",
+      "stored": { "type": "waterfall", "settings": { "opening": true } },
+      "account": {
+        "type": "waterfall",
+        "drawing": {
+          "annotations": ["values"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "waterfall": {
+              "click": "(a function)",
+              "dimensions": ["line"],
+              "filled": "(Uint8Array 4d5acec4)",
+              "measures": ["amount"],
+              "table": {
+                "rows": 7,
+                "fields": {
+                  "amount": "number 9a2f05b9",
+                  "line": "category 70617a46",
+                  "role": "category 85520a10"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Line", "match": "line" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "line" },
+              { "label": "Amount", "match": "amount" },
+              { "expectMissing": true, "match": "amount" },
+              {
+                "mappings": [
+                  { "text": "Total", "value": "(total)" },
+                  { "text": "(empty)", "value": "(empty)" }
+                ],
+                "match": "line"
+              }
+            ],
+            "guides": [
+              {
+                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "scale": "x",
+                "type": "axis"
+              }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "connectors": true,
+                  "id": "waterfall",
+                  "label": "Amount",
+                  "measure": "role",
+                  "type": "waterfall",
+                  "x": "line",
+                  "y": "amount"
+                },
+                "table": {
+                  "rows": 7,
+                  "fields": {
+                    "amount": "number 9a2f05b9",
+                    "line": "category 70617a46",
+                    "role": "category 85520a10"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "id": "values",
+                  "inspect": false,
+                  "label": { "field": "value text", "overlap": "hide" },
+                  "pick": false,
+                  "type": "text",
+                  "x": "line",
+                  "y": { "field": "value at", "offset": -10 }
+                },
+                "table": {
+                  "rows": 7,
+                  "fields": {
+                    "line": "category 70617a46",
+                    "value at": "number 8d68d061",
+                    "value text": "category 573aa9de"
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "domain": [
+                "Revenue",
+                "Cost of goods",
+                "Shipping",
+                "Refunds",
+                "Marketing",
+                "Other income",
+                "(total)"
+              ],
+              "show": true,
+              "title": "Line"
+            },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Amount"
+            }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "opening true",
+      "stored": { "type": "waterfall", "settings": { "opening": true } },
+      "account": {
+        "type": "waterfall",
+        "drawing": {
+          "annotations": ["values"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "waterfall": {
+              "click": "(a function)",
+              "dimensions": ["line"],
+              "filled": "(Uint8Array 4d5acec4)",
+              "measures": ["amount"],
+              "table": {
+                "rows": 7,
+                "fields": {
+                  "amount": "number 9a2f05b9",
+                  "line": "category 70617a46",
+                  "role": "category 85520a10"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Line", "match": "line" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "line" },
+              { "label": "Amount", "match": "amount" },
+              { "expectMissing": true, "match": "amount" },
+              {
+                "mappings": [
+                  { "text": "Total", "value": "(total)" },
+                  { "text": "(empty)", "value": "(empty)" }
+                ],
+                "match": "line"
+              }
+            ],
+            "guides": [
+              {
+                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "scale": "x",
+                "type": "axis"
+              }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "connectors": true,
+                  "id": "waterfall",
+                  "label": "Amount",
+                  "measure": "role",
+                  "type": "waterfall",
+                  "x": "line",
+                  "y": "amount"
+                },
+                "table": {
+                  "rows": 7,
+                  "fields": {
+                    "amount": "number 9a2f05b9",
+                    "line": "category 70617a46",
+                    "role": "category 85520a10"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "id": "values",
+                  "inspect": false,
+                  "label": { "field": "value text", "overlap": "hide" },
+                  "pick": false,
+                  "type": "text",
+                  "x": "line",
+                  "y": { "field": "value at", "offset": -10 }
+                },
+                "table": {
+                  "rows": 7,
+                  "fields": {
+                    "line": "category 70617a46",
+                    "value at": "number 8d68d061",
+                    "value text": "category 573aa9de"
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "domain": [
+                "Revenue",
+                "Cost of goods",
+                "Shipping",
+                "Refunds",
+                "Marketing",
+                "Other income",
+                "(total)"
+              ],
+              "show": true,
+              "title": "Line"
+            },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Amount"
+            }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "opening false",
+      "stored": { "type": "waterfall", "settings": { "opening": false } },
+      "account": {
+        "type": "waterfall",
+        "drawing": {
+          "annotations": ["values"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "waterfall": {
+              "click": "(a function)",
+              "dimensions": ["line"],
+              "filled": "(Uint8Array 4d5acec4)",
+              "measures": ["amount"],
+              "table": {
+                "rows": 7,
+                "fields": {
+                  "amount": "number 9a2f05b9",
+                  "line": "category 70617a46",
+                  "role": "category ada116c7"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Line", "match": "line" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "line" },
+              { "label": "Amount", "match": "amount" },
+              { "expectMissing": true, "match": "amount" },
+              {
+                "mappings": [
+                  { "text": "Total", "value": "(total)" },
+                  { "text": "(empty)", "value": "(empty)" }
+                ],
+                "match": "line"
+              }
+            ],
+            "guides": [
+              {
+                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "scale": "x",
+                "type": "axis"
+              }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "connectors": true,
+                  "id": "waterfall",
+                  "label": "Amount",
+                  "measure": "role",
+                  "type": "waterfall",
+                  "x": "line",
+                  "y": "amount"
+                },
+                "table": {
+                  "rows": 7,
+                  "fields": {
+                    "amount": "number 9a2f05b9",
+                    "line": "category 70617a46",
+                    "role": "category ada116c7"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "id": "values",
+                  "inspect": false,
+                  "label": { "field": "value text", "overlap": "hide" },
+                  "pick": false,
+                  "type": "text",
+                  "x": "line",
+                  "y": { "field": "value at", "offset": -10 }
+                },
+                "table": {
+                  "rows": 7,
+                  "fields": {
+                    "line": "category 70617a46",
+                    "value at": "number 8d68d061",
+                    "value text": "category fe2cb3f1"
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "domain": [
+                "Revenue",
+                "Cost of goods",
+                "Shipping",
+                "Refunds",
+                "Marketing",
+                "Other income",
+                "(total)"
+              ],
+              "show": true,
+              "title": "Line"
+            },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Amount"
+            }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "closing \"added\"",
+      "stored": { "type": "waterfall", "settings": { "opening": true, "closing": "added" } },
+      "account": {
+        "type": "waterfall",
+        "drawing": {
+          "annotations": ["values"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "waterfall": {
+              "click": "(a function)",
+              "dimensions": ["line"],
+              "filled": "(Uint8Array 4d5acec4)",
+              "measures": ["amount"],
+              "table": {
+                "rows": 7,
+                "fields": {
+                  "amount": "number 9a2f05b9",
+                  "line": "category 70617a46",
+                  "role": "category 85520a10"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Line", "match": "line" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "line" },
+              { "label": "Amount", "match": "amount" },
+              { "expectMissing": true, "match": "amount" },
+              {
+                "mappings": [
+                  { "text": "Total", "value": "(total)" },
+                  { "text": "(empty)", "value": "(empty)" }
+                ],
+                "match": "line"
+              }
+            ],
+            "guides": [
+              {
+                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "scale": "x",
+                "type": "axis"
+              }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "connectors": true,
+                  "id": "waterfall",
+                  "label": "Amount",
+                  "measure": "role",
+                  "type": "waterfall",
+                  "x": "line",
+                  "y": "amount"
+                },
+                "table": {
+                  "rows": 7,
+                  "fields": {
+                    "amount": "number 9a2f05b9",
+                    "line": "category 70617a46",
+                    "role": "category 85520a10"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "id": "values",
+                  "inspect": false,
+                  "label": { "field": "value text", "overlap": "hide" },
+                  "pick": false,
+                  "type": "text",
+                  "x": "line",
+                  "y": { "field": "value at", "offset": -10 }
+                },
+                "table": {
+                  "rows": 7,
+                  "fields": {
+                    "line": "category 70617a46",
+                    "value at": "number 8d68d061",
+                    "value text": "category 573aa9de"
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "domain": [
+                "Revenue",
+                "Cost of goods",
+                "Shipping",
+                "Refunds",
+                "Marketing",
+                "Other income",
+                "(total)"
+              ],
+              "show": true,
+              "title": "Line"
+            },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Amount"
+            }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "closing \"last\"",
+      "stored": { "type": "waterfall", "settings": { "opening": true, "closing": "last" } },
+      "account": {
+        "type": "waterfall",
+        "drawing": {
+          "annotations": ["values"],
+          "issues": [
+            {
+              "column": "line",
+              "message": "Other income is drawn at its own amount, 1,260; the steps before it add up to 13,140.",
+              "reason": "unbalanced",
+              "rows": 1,
+              "source": "{step} is drawn at its own amount, {amount}; the steps before it add up to {total}."
+            }
+          ],
+          "kind": "chart",
+          "marks": {
+            "waterfall": {
+              "dimensions": ["line"],
+              "measures": ["amount"],
+              "table": {
+                "rows": 6,
+                "fields": {
+                  "amount": "number efe61c58",
+                  "line": "category 65fb3167",
+                  "role": "category ace4bcbb"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "description": "Other income is drawn at its own amount, 1,260; the steps before it add up to 13,140.",
+            "fields": [
+              { "label": "Line", "match": "line" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "line" },
+              { "label": "Amount", "match": "amount" },
+              { "expectMissing": true, "match": "amount" }
+            ],
+            "guides": [
+              {
+                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "scale": "x",
+                "type": "axis"
+              }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "connectors": true,
+                  "id": "waterfall",
+                  "label": "Amount",
+                  "measure": "role",
+                  "type": "waterfall",
+                  "x": "line",
+                  "y": "amount"
+                },
+                "table": {
+                  "rows": 6,
+                  "fields": {
+                    "amount": "number efe61c58",
+                    "line": "category 65fb3167",
+                    "role": "category ace4bcbb"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "id": "values",
+                  "inspect": false,
+                  "label": { "field": "value text", "overlap": "hide" },
+                  "pick": false,
+                  "type": "text",
+                  "x": "line",
+                  "y": { "field": "value at", "offset": -10 }
+                },
+                "table": {
+                  "rows": 6,
+                  "fields": {
+                    "line": "category 65fb3167",
+                    "value at": "number 76b985c2",
+                    "value text": "category 6b9fa264"
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "domain": [
+                "Revenue",
+                "Cost of goods",
+                "Shipping",
+                "Refunds",
+                "Marketing",
+                "Other income"
+              ],
+              "show": true,
+              "title": "Line"
+            },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Amount"
+            }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [
+          "Other income is drawn at its own amount, 1,260; the steps before it add up to 13,140."
+        ],
+        "setAside": []
+      }
+    },
+    {
+      "name": "closing \"none\"",
+      "stored": { "type": "waterfall", "settings": { "opening": true, "closing": "none" } },
+      "account": {
+        "type": "waterfall",
+        "drawing": {
+          "annotations": ["values"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "waterfall": {
+              "dimensions": ["line"],
+              "measures": ["amount"],
+              "table": {
+                "rows": 6,
+                "fields": {
+                  "amount": "number efe61c58",
+                  "line": "category 65fb3167",
+                  "role": "category abf07302"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Line", "match": "line" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "line" },
+              { "label": "Amount", "match": "amount" },
+              { "expectMissing": true, "match": "amount" }
+            ],
+            "guides": [
+              {
+                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "scale": "x",
+                "type": "axis"
+              }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "connectors": true,
+                  "id": "waterfall",
+                  "label": "Amount",
+                  "measure": "role",
+                  "type": "waterfall",
+                  "x": "line",
+                  "y": "amount"
+                },
+                "table": {
+                  "rows": 6,
+                  "fields": {
+                    "amount": "number efe61c58",
+                    "line": "category 65fb3167",
+                    "role": "category abf07302"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "id": "values",
+                  "inspect": false,
+                  "label": { "field": "value text", "overlap": "hide" },
+                  "pick": false,
+                  "type": "text",
+                  "x": "line",
+                  "y": { "field": "value at", "offset": -10 }
+                },
+                "table": {
+                  "rows": 6,
+                  "fields": {
+                    "line": "category 65fb3167",
+                    "value at": "number 0b3e7280",
+                    "value text": "category d3cb13af"
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "domain": [
+                "Revenue",
+                "Cost of goods",
+                "Shipping",
+                "Refunds",
+                "Marketing",
+                "Other income"
+              ],
+              "show": true,
+              "title": "Line"
+            },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Amount"
+            }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "labels \"none\"",
+      "stored": { "type": "waterfall", "settings": { "opening": true, "labels": "none" } },
+      "account": {
+        "type": "waterfall",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "waterfall": {
+              "click": "(a function)",
+              "dimensions": ["line"],
+              "filled": "(Uint8Array 4d5acec4)",
+              "measures": ["amount"],
+              "table": {
+                "rows": 7,
+                "fields": {
+                  "amount": "number 9a2f05b9",
+                  "line": "category 70617a46",
+                  "role": "category 85520a10"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Line", "match": "line" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "line" },
+              { "label": "Amount", "match": "amount" },
+              { "expectMissing": true, "match": "amount" },
+              {
+                "mappings": [
+                  { "text": "Total", "value": "(total)" },
+                  { "text": "(empty)", "value": "(empty)" }
+                ],
+                "match": "line"
+              }
+            ],
+            "guides": [
+              {
+                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "scale": "x",
+                "type": "axis"
+              }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "connectors": true,
+                  "id": "waterfall",
+                  "label": "Amount",
+                  "measure": "role",
+                  "type": "waterfall",
+                  "x": "line",
+                  "y": "amount"
+                },
+                "table": {
+                  "rows": 7,
+                  "fields": {
+                    "amount": "number 9a2f05b9",
+                    "line": "category 70617a46",
+                    "role": "category 85520a10"
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "domain": [
+                "Revenue",
+                "Cost of goods",
+                "Shipping",
+                "Refunds",
+                "Marketing",
+                "Other income",
+                "(total)"
+              ],
+              "show": true,
+              "title": "Line"
+            },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Amount"
+            }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "labels \"step\"",
+      "stored": { "type": "waterfall", "settings": { "opening": true, "labels": "step" } },
+      "account": {
+        "type": "waterfall",
+        "drawing": {
+          "annotations": ["values"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "waterfall": {
+              "click": "(a function)",
+              "dimensions": ["line"],
+              "filled": "(Uint8Array 4d5acec4)",
+              "measures": ["amount"],
+              "table": {
+                "rows": 7,
+                "fields": {
+                  "amount": "number 9a2f05b9",
+                  "line": "category 70617a46",
+                  "role": "category 85520a10"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Line", "match": "line" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "line" },
+              { "label": "Amount", "match": "amount" },
+              { "expectMissing": true, "match": "amount" },
+              {
+                "mappings": [
+                  { "text": "Total", "value": "(total)" },
+                  { "text": "(empty)", "value": "(empty)" }
+                ],
+                "match": "line"
+              }
+            ],
+            "guides": [
+              {
+                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "scale": "x",
+                "type": "axis"
+              }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "connectors": true,
+                  "id": "waterfall",
+                  "label": "Amount",
+                  "measure": "role",
+                  "type": "waterfall",
+                  "x": "line",
+                  "y": "amount"
+                },
+                "table": {
+                  "rows": 7,
+                  "fields": {
+                    "amount": "number 9a2f05b9",
+                    "line": "category 70617a46",
+                    "role": "category 85520a10"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "id": "values",
+                  "inspect": false,
+                  "label": { "field": "value text", "overlap": "hide" },
+                  "pick": false,
+                  "type": "text",
+                  "x": "line",
+                  "y": { "field": "value at", "offset": -10 }
+                },
+                "table": {
+                  "rows": 7,
+                  "fields": {
+                    "line": "category 70617a46",
+                    "value at": "number 8d68d061",
+                    "value text": "category 573aa9de"
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "domain": [
+                "Revenue",
+                "Cost of goods",
+                "Shipping",
+                "Refunds",
+                "Marketing",
+                "Other income",
+                "(total)"
+              ],
+              "show": true,
+              "title": "Line"
+            },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Amount"
+            }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "labels \"total\"",
+      "stored": { "type": "waterfall", "settings": { "opening": true, "labels": "total" } },
+      "account": {
+        "type": "waterfall",
+        "drawing": {
+          "annotations": ["values"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "waterfall": {
+              "click": "(a function)",
+              "dimensions": ["line"],
+              "filled": "(Uint8Array 4d5acec4)",
+              "measures": ["amount"],
+              "table": {
+                "rows": 7,
+                "fields": {
+                  "amount": "number 9a2f05b9",
+                  "line": "category 70617a46",
+                  "role": "category 85520a10"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Line", "match": "line" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "line" },
+              { "label": "Amount", "match": "amount" },
+              { "expectMissing": true, "match": "amount" },
+              {
+                "mappings": [
+                  { "text": "Total", "value": "(total)" },
+                  { "text": "(empty)", "value": "(empty)" }
+                ],
+                "match": "line"
+              }
+            ],
+            "guides": [
+              {
+                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "scale": "x",
+                "type": "axis"
+              }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "connectors": true,
+                  "id": "waterfall",
+                  "label": "Amount",
+                  "measure": "role",
+                  "type": "waterfall",
+                  "x": "line",
+                  "y": "amount"
+                },
+                "table": {
+                  "rows": 7,
+                  "fields": {
+                    "amount": "number 9a2f05b9",
+                    "line": "category 70617a46",
+                    "role": "category 85520a10"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "id": "values",
+                  "inspect": false,
+                  "label": { "field": "value text", "overlap": "hide" },
+                  "pick": false,
+                  "type": "text",
+                  "x": "line",
+                  "y": { "field": "value at", "offset": -10 }
+                },
+                "table": {
+                  "rows": 7,
+                  "fields": {
+                    "line": "category 70617a46",
+                    "value at": "number 8d68d061",
+                    "value text": "category b6c96397"
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "domain": [
+                "Revenue",
+                "Cost of goods",
+                "Shipping",
+                "Refunds",
+                "Marketing",
+                "Other income",
+                "(total)"
+              ],
+              "show": true,
+              "title": "Line"
+            },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Amount"
+            }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "labels \"both\"",
+      "stored": { "type": "waterfall", "settings": { "opening": true, "labels": "both" } },
+      "account": {
+        "type": "waterfall",
+        "drawing": {
+          "annotations": ["values"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "waterfall": {
+              "click": "(a function)",
+              "dimensions": ["line"],
+              "filled": "(Uint8Array 4d5acec4)",
+              "measures": ["amount"],
+              "table": {
+                "rows": 7,
+                "fields": {
+                  "amount": "number 9a2f05b9",
+                  "line": "category 70617a46",
+                  "role": "category 85520a10"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Line", "match": "line" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "line" },
+              { "label": "Amount", "match": "amount" },
+              { "expectMissing": true, "match": "amount" },
+              {
+                "mappings": [
+                  { "text": "Total", "value": "(total)" },
+                  { "text": "(empty)", "value": "(empty)" }
+                ],
+                "match": "line"
+              }
+            ],
+            "guides": [
+              {
+                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "scale": "x",
+                "type": "axis"
+              }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "connectors": true,
+                  "id": "waterfall",
+                  "label": "Amount",
+                  "measure": "role",
+                  "type": "waterfall",
+                  "x": "line",
+                  "y": "amount"
+                },
+                "table": {
+                  "rows": 7,
+                  "fields": {
+                    "amount": "number 9a2f05b9",
+                    "line": "category 70617a46",
+                    "role": "category 85520a10"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "id": "values",
+                  "inspect": false,
+                  "label": { "field": "value text", "overlap": "hide" },
+                  "pick": false,
+                  "type": "text",
+                  "x": "line",
+                  "y": { "field": "value at", "offset": -10 }
+                },
+                "table": {
+                  "rows": 7,
+                  "fields": {
+                    "line": "category 70617a46",
+                    "value at": "number 8d68d061",
+                    "value text": "category 0ce12361"
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "domain": [
+                "Revenue",
+                "Cost of goods",
+                "Shipping",
+                "Refunds",
+                "Marketing",
+                "Other income",
+                "(total)"
+              ],
+              "show": true,
+              "title": "Line"
+            },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Amount"
+            }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "connectors true",
+      "stored": { "type": "waterfall", "settings": { "opening": true, "connectors": true } },
+      "account": {
+        "type": "waterfall",
+        "drawing": {
+          "annotations": ["values"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "waterfall": {
+              "click": "(a function)",
+              "dimensions": ["line"],
+              "filled": "(Uint8Array 4d5acec4)",
+              "measures": ["amount"],
+              "table": {
+                "rows": 7,
+                "fields": {
+                  "amount": "number 9a2f05b9",
+                  "line": "category 70617a46",
+                  "role": "category 85520a10"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Line", "match": "line" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "line" },
+              { "label": "Amount", "match": "amount" },
+              { "expectMissing": true, "match": "amount" },
+              {
+                "mappings": [
+                  { "text": "Total", "value": "(total)" },
+                  { "text": "(empty)", "value": "(empty)" }
+                ],
+                "match": "line"
+              }
+            ],
+            "guides": [
+              {
+                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "scale": "x",
+                "type": "axis"
+              }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "connectors": true,
+                  "id": "waterfall",
+                  "label": "Amount",
+                  "measure": "role",
+                  "type": "waterfall",
+                  "x": "line",
+                  "y": "amount"
+                },
+                "table": {
+                  "rows": 7,
+                  "fields": {
+                    "amount": "number 9a2f05b9",
+                    "line": "category 70617a46",
+                    "role": "category 85520a10"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "id": "values",
+                  "inspect": false,
+                  "label": { "field": "value text", "overlap": "hide" },
+                  "pick": false,
+                  "type": "text",
+                  "x": "line",
+                  "y": { "field": "value at", "offset": -10 }
+                },
+                "table": {
+                  "rows": 7,
+                  "fields": {
+                    "line": "category 70617a46",
+                    "value at": "number 8d68d061",
+                    "value text": "category 573aa9de"
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "domain": [
+                "Revenue",
+                "Cost of goods",
+                "Shipping",
+                "Refunds",
+                "Marketing",
+                "Other income",
+                "(total)"
+              ],
+              "show": true,
+              "title": "Line"
+            },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Amount"
+            }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "connectors false",
+      "stored": { "type": "waterfall", "settings": { "opening": true, "connectors": false } },
+      "account": {
+        "type": "waterfall",
+        "drawing": {
+          "annotations": ["values"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "waterfall": {
+              "click": "(a function)",
+              "dimensions": ["line"],
+              "filled": "(Uint8Array 4d5acec4)",
+              "measures": ["amount"],
+              "table": {
+                "rows": 7,
+                "fields": {
+                  "amount": "number 9a2f05b9",
+                  "line": "category 70617a46",
+                  "role": "category 85520a10"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Line", "match": "line" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "line" },
+              { "label": "Amount", "match": "amount" },
+              { "expectMissing": true, "match": "amount" },
+              {
+                "mappings": [
+                  { "text": "Total", "value": "(total)" },
+                  { "text": "(empty)", "value": "(empty)" }
+                ],
+                "match": "line"
+              }
+            ],
+            "guides": [
+              {
+                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "scale": "x",
+                "type": "axis"
+              }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "connectors": false,
+                  "id": "waterfall",
+                  "label": "Amount",
+                  "measure": "role",
+                  "type": "waterfall",
+                  "x": "line",
+                  "y": "amount"
+                },
+                "table": {
+                  "rows": 7,
+                  "fields": {
+                    "amount": "number 9a2f05b9",
+                    "line": "category 70617a46",
+                    "role": "category 85520a10"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "id": "values",
+                  "inspect": false,
+                  "label": { "field": "value text", "overlap": "hide" },
+                  "pick": false,
+                  "type": "text",
+                  "x": "line",
+                  "y": { "field": "value at", "offset": -10 }
+                },
+                "table": {
+                  "rows": 7,
+                  "fields": {
+                    "line": "category 70617a46",
+                    "value at": "number 8d68d061",
+                    "value text": "category 573aa9de"
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "domain": [
+                "Revenue",
+                "Cost of goods",
+                "Shipping",
+                "Refunds",
+                "Marketing",
+                "Other income",
+                "(total)"
+              ],
+              "show": true,
+              "title": "Line"
+            },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Amount"
+            }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "legend \"top\"",
+      "stored": { "type": "waterfall", "settings": { "opening": true, "legend": "top" } },
+      "account": {
+        "type": "waterfall",
+        "drawing": {
+          "annotations": ["values"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "waterfall": {
+              "click": "(a function)",
+              "dimensions": ["line"],
+              "filled": "(Uint8Array 4d5acec4)",
+              "measures": ["amount"],
+              "table": {
+                "rows": 7,
+                "fields": {
+                  "amount": "number 9a2f05b9",
+                  "line": "category 70617a46",
+                  "role": "category 85520a10"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Line", "match": "line" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "line" },
+              { "label": "Amount", "match": "amount" },
+              { "expectMissing": true, "match": "amount" },
+              {
+                "mappings": [
+                  { "text": "Total", "value": "(total)" },
+                  { "text": "(empty)", "value": "(empty)" }
+                ],
+                "match": "line"
+              }
+            ],
+            "guides": [
+              {
+                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "scale": "x",
+                "type": "axis"
+              }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "connectors": true,
+                  "id": "waterfall",
+                  "label": "Amount",
+                  "measure": "role",
+                  "type": "waterfall",
+                  "x": "line",
+                  "y": "amount"
+                },
+                "table": {
+                  "rows": 7,
+                  "fields": {
+                    "amount": "number 9a2f05b9",
+                    "line": "category 70617a46",
+                    "role": "category 85520a10"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "id": "values",
+                  "inspect": false,
+                  "label": { "field": "value text", "overlap": "hide" },
+                  "pick": false,
+                  "type": "text",
+                  "x": "line",
+                  "y": { "field": "value at", "offset": -10 }
+                },
+                "table": {
+                  "rows": 7,
+                  "fields": {
+                    "line": "category 70617a46",
+                    "value at": "number 8d68d061",
+                    "value text": "category 573aa9de"
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "domain": [
+                "Revenue",
+                "Cost of goods",
+                "Shipping",
+                "Refunds",
+                "Marketing",
+                "Other income",
+                "(total)"
+              ],
+              "show": true,
+              "title": "Line"
+            },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Amount"
+            }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "legend \"bottom\"",
+      "stored": { "type": "waterfall", "settings": { "opening": true, "legend": "bottom" } },
+      "account": {
+        "type": "waterfall",
+        "drawing": {
+          "annotations": ["values"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "waterfall": {
+              "click": "(a function)",
+              "dimensions": ["line"],
+              "filled": "(Uint8Array 4d5acec4)",
+              "measures": ["amount"],
+              "table": {
+                "rows": 7,
+                "fields": {
+                  "amount": "number 9a2f05b9",
+                  "line": "category 70617a46",
+                  "role": "category 85520a10"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Line", "match": "line" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "line" },
+              { "label": "Amount", "match": "amount" },
+              { "expectMissing": true, "match": "amount" },
+              {
+                "mappings": [
+                  { "text": "Total", "value": "(total)" },
+                  { "text": "(empty)", "value": "(empty)" }
+                ],
+                "match": "line"
+              }
+            ],
+            "guides": [
+              {
+                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "scale": "x",
+                "type": "axis"
+              }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "bottom" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "connectors": true,
+                  "id": "waterfall",
+                  "label": "Amount",
+                  "measure": "role",
+                  "type": "waterfall",
+                  "x": "line",
+                  "y": "amount"
+                },
+                "table": {
+                  "rows": 7,
+                  "fields": {
+                    "amount": "number 9a2f05b9",
+                    "line": "category 70617a46",
+                    "role": "category 85520a10"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "id": "values",
+                  "inspect": false,
+                  "label": { "field": "value text", "overlap": "hide" },
+                  "pick": false,
+                  "type": "text",
+                  "x": "line",
+                  "y": { "field": "value at", "offset": -10 }
+                },
+                "table": {
+                  "rows": 7,
+                  "fields": {
+                    "line": "category 70617a46",
+                    "value at": "number 8d68d061",
+                    "value text": "category 573aa9de"
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "domain": [
+                "Revenue",
+                "Cost of goods",
+                "Shipping",
+                "Refunds",
+                "Marketing",
+                "Other income",
+                "(total)"
+              ],
+              "show": true,
+              "title": "Line"
+            },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Amount"
+            }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "legend \"right\"",
+      "stored": { "type": "waterfall", "settings": { "opening": true, "legend": "right" } },
+      "account": {
+        "type": "waterfall",
+        "drawing": {
+          "annotations": ["values"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "waterfall": {
+              "click": "(a function)",
+              "dimensions": ["line"],
+              "filled": "(Uint8Array 4d5acec4)",
+              "measures": ["amount"],
+              "table": {
+                "rows": 7,
+                "fields": {
+                  "amount": "number 9a2f05b9",
+                  "line": "category 70617a46",
+                  "role": "category 85520a10"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Line", "match": "line" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "line" },
+              { "label": "Amount", "match": "amount" },
+              { "expectMissing": true, "match": "amount" },
+              {
+                "mappings": [
+                  { "text": "Total", "value": "(total)" },
+                  { "text": "(empty)", "value": "(empty)" }
+                ],
+                "match": "line"
+              }
+            ],
+            "guides": [
+              {
+                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "scale": "x",
+                "type": "axis"
+              }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "right" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "connectors": true,
+                  "id": "waterfall",
+                  "label": "Amount",
+                  "measure": "role",
+                  "type": "waterfall",
+                  "x": "line",
+                  "y": "amount"
+                },
+                "table": {
+                  "rows": 7,
+                  "fields": {
+                    "amount": "number 9a2f05b9",
+                    "line": "category 70617a46",
+                    "role": "category 85520a10"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "id": "values",
+                  "inspect": false,
+                  "label": { "field": "value text", "overlap": "hide" },
+                  "pick": false,
+                  "type": "text",
+                  "x": "line",
+                  "y": { "field": "value at", "offset": -10 }
+                },
+                "table": {
+                  "rows": 7,
+                  "fields": {
+                    "line": "category 70617a46",
+                    "value at": "number 8d68d061",
+                    "value text": "category 573aa9de"
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "domain": [
+                "Revenue",
+                "Cost of goods",
+                "Shipping",
+                "Refunds",
+                "Marketing",
+                "Other income",
+                "(total)"
+              ],
+              "show": true,
+              "title": "Line"
+            },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Amount"
+            }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "legend \"none\"",
+      "stored": { "type": "waterfall", "settings": { "opening": true, "legend": "none" } },
+      "account": {
+        "type": "waterfall",
+        "drawing": {
+          "annotations": ["values"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "waterfall": {
+              "click": "(a function)",
+              "dimensions": ["line"],
+              "filled": "(Uint8Array 4d5acec4)",
+              "measures": ["amount"],
+              "table": {
+                "rows": 7,
+                "fields": {
+                  "amount": "number 9a2f05b9",
+                  "line": "category 70617a46",
+                  "role": "category 85520a10"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Line", "match": "line" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "line" },
+              { "label": "Amount", "match": "amount" },
+              { "expectMissing": true, "match": "amount" },
+              {
+                "mappings": [
+                  { "text": "Total", "value": "(total)" },
+                  { "text": "(empty)", "value": "(empty)" }
+                ],
+                "match": "line"
+              }
+            ],
+            "guides": [
+              {
+                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "scale": "x",
+                "type": "axis"
+              }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "connectors": true,
+                  "id": "waterfall",
+                  "label": "Amount",
+                  "measure": "role",
+                  "type": "waterfall",
+                  "x": "line",
+                  "y": "amount"
+                },
+                "table": {
+                  "rows": 7,
+                  "fields": {
+                    "amount": "number 9a2f05b9",
+                    "line": "category 70617a46",
+                    "role": "category 85520a10"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "id": "values",
+                  "inspect": false,
+                  "label": { "field": "value text", "overlap": "hide" },
+                  "pick": false,
+                  "type": "text",
+                  "x": "line",
+                  "y": { "field": "value at", "offset": -10 }
+                },
+                "table": {
+                  "rows": 7,
+                  "fields": {
+                    "line": "category 70617a46",
+                    "value at": "number 8d68d061",
+                    "value text": "category 573aa9de"
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "domain": [
+                "Revenue",
+                "Cost of goods",
+                "Shipping",
+                "Refunds",
+                "Marketing",
+                "Other income",
+                "(total)"
+              ],
+              "show": true,
+              "title": "Line"
+            },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Amount"
+            }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "showXAxis true",
+      "stored": { "type": "waterfall", "settings": { "opening": true, "showXAxis": true } },
+      "account": {
+        "type": "waterfall",
+        "drawing": {
+          "annotations": ["values"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "waterfall": {
+              "click": "(a function)",
+              "dimensions": ["line"],
+              "filled": "(Uint8Array 4d5acec4)",
+              "measures": ["amount"],
+              "table": {
+                "rows": 7,
+                "fields": {
+                  "amount": "number 9a2f05b9",
+                  "line": "category 70617a46",
+                  "role": "category 85520a10"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Line", "match": "line" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "line" },
+              { "label": "Amount", "match": "amount" },
+              { "expectMissing": true, "match": "amount" },
+              {
+                "mappings": [
+                  { "text": "Total", "value": "(total)" },
+                  { "text": "(empty)", "value": "(empty)" }
+                ],
+                "match": "line"
+              }
+            ],
+            "guides": [
+              {
+                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "scale": "x",
+                "type": "axis"
+              }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "connectors": true,
+                  "id": "waterfall",
+                  "label": "Amount",
+                  "measure": "role",
+                  "type": "waterfall",
+                  "x": "line",
+                  "y": "amount"
+                },
+                "table": {
+                  "rows": 7,
+                  "fields": {
+                    "amount": "number 9a2f05b9",
+                    "line": "category 70617a46",
+                    "role": "category 85520a10"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "id": "values",
+                  "inspect": false,
+                  "label": { "field": "value text", "overlap": "hide" },
+                  "pick": false,
+                  "type": "text",
+                  "x": "line",
+                  "y": { "field": "value at", "offset": -10 }
+                },
+                "table": {
+                  "rows": 7,
+                  "fields": {
+                    "line": "category 70617a46",
+                    "value at": "number 8d68d061",
+                    "value text": "category 573aa9de"
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "domain": [
+                "Revenue",
+                "Cost of goods",
+                "Shipping",
+                "Refunds",
+                "Marketing",
+                "Other income",
+                "(total)"
+              ],
+              "show": true,
+              "title": "Line"
+            },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Amount"
+            }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "showXAxis false",
+      "stored": { "type": "waterfall", "settings": { "opening": true, "showXAxis": false } },
+      "account": {
+        "type": "waterfall",
+        "drawing": {
+          "annotations": ["values"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "waterfall": {
+              "click": "(a function)",
+              "dimensions": ["line"],
+              "filled": "(Uint8Array 4d5acec4)",
+              "measures": ["amount"],
+              "table": {
+                "rows": 7,
+                "fields": {
+                  "amount": "number 9a2f05b9",
+                  "line": "category 70617a46",
+                  "role": "category 85520a10"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Line", "match": "line" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "line" },
+              { "label": "Amount", "match": "amount" },
+              { "expectMissing": true, "match": "amount" },
+              {
+                "mappings": [
+                  { "text": "Total", "value": "(total)" },
+                  { "text": "(empty)", "value": "(empty)" }
+                ],
+                "match": "line"
+              }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "connectors": true,
+                  "id": "waterfall",
+                  "label": "Amount",
+                  "measure": "role",
+                  "type": "waterfall",
+                  "x": "line",
+                  "y": "amount"
+                },
+                "table": {
+                  "rows": 7,
+                  "fields": {
+                    "amount": "number 9a2f05b9",
+                    "line": "category 70617a46",
+                    "role": "category 85520a10"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "id": "values",
+                  "inspect": false,
+                  "label": { "field": "value text", "overlap": "hide" },
+                  "pick": false,
+                  "type": "text",
+                  "x": "line",
+                  "y": { "field": "value at", "offset": -10 }
+                },
+                "table": {
+                  "rows": 7,
+                  "fields": {
+                    "line": "category 70617a46",
+                    "value at": "number 8d68d061",
+                    "value text": "category 573aa9de"
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "domain": [
+                "Revenue",
+                "Cost of goods",
+                "Shipping",
+                "Refunds",
+                "Marketing",
+                "Other income",
+                "(total)"
+              ],
+              "show": false,
+              "title": "Line"
+            },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Amount"
+            }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "showYAxis true",
+      "stored": { "type": "waterfall", "settings": { "opening": true, "showYAxis": true } },
+      "account": {
+        "type": "waterfall",
+        "drawing": {
+          "annotations": ["values"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "waterfall": {
+              "click": "(a function)",
+              "dimensions": ["line"],
+              "filled": "(Uint8Array 4d5acec4)",
+              "measures": ["amount"],
+              "table": {
+                "rows": 7,
+                "fields": {
+                  "amount": "number 9a2f05b9",
+                  "line": "category 70617a46",
+                  "role": "category 85520a10"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Line", "match": "line" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "line" },
+              { "label": "Amount", "match": "amount" },
+              { "expectMissing": true, "match": "amount" },
+              {
+                "mappings": [
+                  { "text": "Total", "value": "(total)" },
+                  { "text": "(empty)", "value": "(empty)" }
+                ],
+                "match": "line"
+              }
+            ],
+            "guides": [
+              {
+                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "scale": "x",
+                "type": "axis"
+              }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "connectors": true,
+                  "id": "waterfall",
+                  "label": "Amount",
+                  "measure": "role",
+                  "type": "waterfall",
+                  "x": "line",
+                  "y": "amount"
+                },
+                "table": {
+                  "rows": 7,
+                  "fields": {
+                    "amount": "number 9a2f05b9",
+                    "line": "category 70617a46",
+                    "role": "category 85520a10"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "id": "values",
+                  "inspect": false,
+                  "label": { "field": "value text", "overlap": "hide" },
+                  "pick": false,
+                  "type": "text",
+                  "x": "line",
+                  "y": { "field": "value at", "offset": -10 }
+                },
+                "table": {
+                  "rows": 7,
+                  "fields": {
+                    "line": "category 70617a46",
+                    "value at": "number 8d68d061",
+                    "value text": "category 573aa9de"
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "domain": [
+                "Revenue",
+                "Cost of goods",
+                "Shipping",
+                "Refunds",
+                "Marketing",
+                "Other income",
+                "(total)"
+              ],
+              "show": true,
+              "title": "Line"
+            },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Amount"
+            }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "showYAxis false",
+      "stored": { "type": "waterfall", "settings": { "opening": true, "showYAxis": false } },
+      "account": {
+        "type": "waterfall",
+        "drawing": {
+          "annotations": ["values"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "waterfall": {
+              "click": "(a function)",
+              "dimensions": ["line"],
+              "filled": "(Uint8Array 4d5acec4)",
+              "measures": ["amount"],
+              "table": {
+                "rows": 7,
+                "fields": {
+                  "amount": "number 9a2f05b9",
+                  "line": "category 70617a46",
+                  "role": "category 85520a10"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Line", "match": "line" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "line" },
+              { "label": "Amount", "match": "amount" },
+              { "expectMissing": true, "match": "amount" },
+              {
+                "mappings": [
+                  { "text": "Total", "value": "(total)" },
+                  { "text": "(empty)", "value": "(empty)" }
+                ],
+                "match": "line"
+              }
+            ],
+            "guides": [
+              {
+                "labels": { "overlap": "show", "rotation": { "candidates": [0, -45, -90] } },
+                "scale": "x",
+                "type": "axis"
+              }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "connectors": true,
+                  "id": "waterfall",
+                  "label": "Amount",
+                  "measure": "role",
+                  "type": "waterfall",
+                  "x": "line",
+                  "y": "amount"
+                },
+                "table": {
+                  "rows": 7,
+                  "fields": {
+                    "amount": "number 9a2f05b9",
+                    "line": "category 70617a46",
+                    "role": "category 85520a10"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "id": "values",
+                  "inspect": false,
+                  "label": { "field": "value text", "overlap": "hide" },
+                  "pick": false,
+                  "type": "text",
+                  "x": "line",
+                  "y": { "field": "value at", "offset": -10 }
+                },
+                "table": {
+                  "rows": 7,
+                  "fields": {
+                    "line": "category 70617a46",
+                    "value at": "number 8d68d061",
+                    "value text": "category 573aa9de"
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "domain": [
+                "Revenue",
+                "Cost of goods",
+                "Shipping",
+                "Refunds",
+                "Marketing",
+                "Other income",
+                "(total)"
+              ],
+              "show": true,
+              "title": "Line"
+            },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": false,
+              "title": "Amount"
+            }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    }
+  ]
+}

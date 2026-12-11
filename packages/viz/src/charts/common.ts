@@ -1,10 +1,12 @@
-import { NoviError } from "@novi/core";
+import { NoviError, shiftBucket, type WeekStart, zonedParts } from "@novi/core";
 import {
   type ChartConfig,
   type ColumnInput,
   encodedCategory,
   estimateText,
   type Format,
+  type TickContext,
+  type TickGenerator,
   table,
   time,
 } from "herceg";
@@ -13,6 +15,7 @@ import { displayOf } from "herceg/fields";
 import { columnNamed, family, type VizColumn } from "../columns.ts";
 import type { BuildInput, VizContext } from "../contracts.ts";
 import { formatOf, missingText, timeFormat, valueWriter } from "../fields.ts";
+import type { IssueList } from "../issues.ts";
 import type { ResultStats } from "../stats.ts";
 import { statsOf } from "../stats.ts";
 import { EMPTY, type HercegTable } from "../table.ts";
@@ -167,47 +170,108 @@ export const isTimeAxis = (column: VizColumn): boolean => family(column) === "te
 
 /**
  * Units whose buckets Herceg's calendar labels name as their own column
- * does, and whose starts it ticks (`ticks: { finest }`): a tick of each
- * is the start of its bucket, written to the unit. Quarters are no unit of
- * Herceg's, and its weeks start on Mondays where Novi's start on the day
- * the data source sets, so neither is one.
+ * does, and whose starts it ticks (`ticks: { finest }`, and coarser steps
+ * on the same boundaries): a tick of each is the start of a bucket.
+ * Quarters are no unit of Herceg's, and its weeks start on Mondays where
+ * Novi's start on the day the data source sets, so neither is one: their
+ * ticks are chosen here (`bucketTicks`).
  */
 const CALENDAR_UNITS = ["minute", "hour", "day", "month", "year"] as const;
 type CalendarUnit = (typeof CALENDAR_UNITS)[number];
 const isCalendarUnit = (unit: string): unit is CalendarUnit =>
   (CALENDAR_UNITS as readonly string[]).includes(unit);
 
+/** Buckets between ticks of weeks and of quarters, finest first; past the last, its multiples. */
+const BUCKET_STEPS = { week: [1, 2, 4, 13, 26, 52], quarter: [1, 2, 4] } as const;
+
+/** About how long a bucket is, to start counting near a domain's start. */
+const BUCKET_MS = { week: 7 * 86_400_000, quarter: 91 * 86_400_000 } as const;
+
 /**
- * How a time axis writes its ticks. Buckets of a calendar unit (a minute,
- * an hour, a day, a month, a year) and instants of none take Herceg's
- * calendar labels: the first written whole, with its year and a time's
- * day, the others to the unit, a boundary as the larger unit ("Feb 2024 ·
- * Mar · Apr", "Mar 10, 2024, 09:00 · 10:00"), and a lone tick as its
- * bucket reads ("Jan 2026", "2026"). So the year is said once, and again
- * where a year starts, never on every tick. Their ticks go no finer than
- * the unit (`finest`; left to itself Herceg ticks four months by their
- * weeks), and step by larger ones where labels would meet. Quarters and
- * weeks, which no calendar label names ("Q1 2024", a week by its first
- * day), and a format a person chose, are written as the column writes
- * them, whole at each tick, which Herceg thins to fit.
+ * Ticks at bucket starts of a unit Herceg's ticks cannot anchor: weeks
+ * from the day `first` (a bucket start the result holds) falls on, and
+ * quarters. Inside the axis' domain, every `step`-th bucket counted from
+ * `first`, so the ticks stay where they are as the view moves; the step
+ * the finest of the unit's that keeps them within the count Herceg plans
+ * for the axis' length, since Herceg draws chosen ticks as given.
+ */
+export function bucketTicks(
+  first: number,
+  unit: keyof typeof BUCKET_STEPS,
+  timeZone: string,
+): TickGenerator {
+  const weekStart = zonedParts(first, timeZone).weekday as WeekStart;
+  const at = (index: number) => shiftBucket(first, index, unit, timeZone, weekStart);
+  return ({ domain: [from, to], count }: TickContext) => {
+    let index = Math.floor((from - first) / BUCKET_MS[unit]) - 1;
+    while (at(index) < from) index++;
+    while (at(index - 1) >= from) index--;
+    const inside: number[] = [];
+    for (let own = index; at(own) <= to && inside.length < 100_000; own++) inside.push(own);
+    const steps: readonly number[] = BUCKET_STEPS[unit];
+    const largest = steps.at(-1) ?? 1;
+    let step = steps.find((one) => Math.ceil(inside.length / one) <= Math.max(1, count));
+    if (step === undefined) {
+      step = largest * Math.ceil(inside.length / Math.max(1, count) / largest);
+    }
+    const every = step;
+    return inside.filter((own) => ((own % every) + every) % every === 0).map(at);
+  };
+}
+
+/**
+ * How a time axis writes its ticks, and where they stand: at its buckets'
+ * starts, never between (`finest` for a calendar unit, `bucketTicks` for
+ * weeks and quarters, from `first`, the first bucket the chart draws, in
+ * `timeZone`). Buckets of a calendar unit (a minute, an hour, a day, a
+ * month, a year) and instants of none take Herceg's calendar labels: the
+ * first written whole, with its year and a time's day, the others to the
+ * unit, a boundary as the larger unit ("Feb 2024 · Mar · Apr", "Mar 10,
+ * 2024, 09:00 · 10:00"), and a lone tick as its bucket reads ("Jan 2026",
+ * "2026"). So the year is said once, and again where a year starts, never
+ * on every tick. Their ticks step by larger units where labels would
+ * meet. Quarters and weeks, which no calendar label names ("Q1 2024", a
+ * week by its first day), and a format a person chose, are written as the
+ * column writes them, whole at each tick.
  */
 export function timeAxisFormat(
   rules: readonly FieldRule[],
   column: VizColumn,
-): { format?: Format; ticks?: { finest: CalendarUnit } } {
+  first?: number,
+  timeZone?: string,
+): { format?: Format; ticks?: { finest: CalendarUnit } | TickGenerator } {
   if (!isTimeAxis(column)) return {};
   const format = formatOf(rules, column.name);
   if (format === undefined) return {};
   const own = timeFormat(column);
   const unit = column.unit ?? (column.baseType === "date" ? "day" : undefined);
+  const ticks =
+    unit === undefined
+      ? undefined
+      : isCalendarUnit(unit)
+        ? { finest: unit }
+        : (unit === "week" || unit === "quarter") && first !== undefined && timeZone !== undefined
+          ? bucketTicks(first, unit, timeZone)
+          : undefined;
   const byUnit =
     own !== undefined &&
     typeof format === "object" &&
     "time" in format &&
     format.time === own &&
     Object.keys(format).length === 1;
-  if (!byUnit || unit === undefined || !isCalendarUnit(unit)) return { format };
-  return { ticks: { finest: unit } };
+  if (byUnit && unit !== undefined && isCalendarUnit(unit)) return { ticks: { finest: unit } };
+  return { format, ...(ticks !== undefined ? { ticks } : {}) };
+}
+
+/** The first time a table's field holds, where it holds one. */
+export function firstTime(source: HercegTable, field: string): number | undefined {
+  if (source.kind(field) !== "time") return undefined;
+  const values = source.numbers(field);
+  for (let row = 0; row < source.length; row++) {
+    const value = values[row] ?? Number.NaN;
+    if (Number.isFinite(value)) return value;
+  }
+  return undefined;
 }
 
 /**
@@ -278,53 +342,114 @@ export function nonNegative(stats: ResultStats, column: string): boolean {
 export { formatOf };
 
 /**
- * The most of a drawing a legend takes: of its height above or below the
- * plot (Herceg's `maxShare`, which leaves out a legend that would take
- * more), of its width beside it (past which it goes below the plot). The
- * marks keep their room.
+ * The most of a drawing's height a legend above or below the plot takes:
+ * a third in a card (`LEGEND_SHARE`), half in a drawing as tall as an
+ * expanded card or a question's page (`LEGEND_SHARE_TALL`), so the plot
+ * keeps the rest at every size. Beside the plot a legend takes at most a
+ * third of the width, past which it goes below.
  */
 export const LEGEND_SHARE = 1 / 3;
+export const LEGEND_SHARE_TALL = 1 / 2;
 
-/**
- * A drawing at least this tall keeps its legend whatever share it takes:
- * an expanded card, on a phone too, and a question's page are a closer
- * look, where the series are always named.
- */
+/** A drawing at least this tall is a closer look (an expanded card, a page): its legend may take more. */
 export const ALWAYS_A_LEGEND = 400;
 
 /**
+ * Where a legend left out for room is said: in the drawing's issues, by
+ * the column whose values are the series (or the measure), of the rows
+ * the series draw.
+ */
+export interface LegendSaid {
+  issues: IssueList;
+  column: string;
+  rows: number;
+}
+
+/**
  * The legend for a placement, naming `names` (one entry each): none for
- * one series. On a small card or a phone a legend beside the plot goes
- * below it, where Herceg wraps its entries; one beside the plot wider than
- * its share goes below it too. Below a drawing as tall as an expanded card
- * (`ALWAYS_A_LEGEND`), Herceg leaves out a legend that would take more
- * than its share of the drawing (`LEGEND_SHARE`), measured as it lays the
- * legend out.
+ * one series, or where a person turned it off. On a small card or a phone
+ * a legend beside the plot goes below it, where Herceg wraps its entries;
+ * one beside the plot wider than its share, or taller than the drawing,
+ * goes below too. Above or below, a legend deeper than its share of the
+ * drawing (Novi's estimate of how Herceg lays it out, `legendDepth`) is
+ * left out, and `said` gets the notice that the series are drawn without
+ * one; their names stay in tooltips, and in a larger drawing. Herceg's
+ * `maxShare` holds a share half as large again should a page's fonts lay
+ * the legend out deeper, so a plot is never pushed out of its drawing.
  */
 export function legendOption(
   place: "top" | "bottom" | "right" | "none",
   names: readonly string[],
   context: Pick<VizContext, "width" | "height">,
-): false | { place: { side: "top" | "bottom" | "right" }; maxShare?: number } {
+  said?: LegendSaid,
+): false | { place: { side: "top" | "bottom" | "right" }; maxShare: number } {
   if (place === "none" || names.length < 2) return false;
   let side = isSmall(context) && place === "right" ? "bottom" : place;
-  if (side === "right" && legendWidth(names) > context.width * LEGEND_SHARE) side = "bottom";
-  return context.height < ALWAYS_A_LEGEND
-    ? { place: { side }, maxShare: LEGEND_SHARE }
-    : { place: { side } };
+  // The plot's height with no legend: the drawing less its padding and an axis.
+  const room = context.height - LEGEND_PADDING - AXIS_DEPTH;
+  if (
+    side === "right" &&
+    (legendWidth(names) > context.width * LEGEND_SHARE ||
+      names.length * (LEGEND_LINE + LEGEND_ROW_GAP) > room)
+  ) {
+    side = "bottom";
+  }
+  const share = context.height < ALWAYS_A_LEGEND ? LEGEND_SHARE : LEGEND_SHARE_TALL;
+  if (side !== "right" && legendDepth(names, context.width) + LEGEND_GAP > share * room) {
+    said?.issues.add("unnamed", said.column, said.rows, { count: names.length });
+    return false;
+  }
+  // Herceg's own measure, half as much again, should a page's fonts lay
+  // the legend out deeper than the estimate.
+  return { place: { side }, maxShare: Math.min(1, share * 1.5) };
 }
 
 /*
- * The width a legend beside the plot takes, estimated as Herceg lays an
- * entry out: a 10 px swatch and 6 px before its name, written at 12 px,
- * and 8 px from the plot. Its widest entry decides it. Herceg exports no
- * measure of a legend, and leaving one out (`maxShare`) is not moving it
- * below, so the side is Novi's estimate, with Herceg's text estimate.
+ * A legend as Herceg lays one out (its guide "Legends"): each entry a
+ * 10 px swatch, 6 px, and its name written at 12 px; entries 16 px apart
+ * in rows as wide as the drawing, rows 4 px apart, each 15 px tall;
+ * 8 px from the plot. Herceg exports no measure of a legend, and Novi must
+ * know before drawing whether it leaves one out, to say so; the estimate
+ * uses Herceg's text estimate, and the suite holds it to Herceg's own
+ * layout (`test/sizes.ts`).
  */
 const LEGEND_FONT = "12px sans-serif";
+const LEGEND_SWATCH = 10;
+const LEGEND_LABEL_GAP = 6;
+const LEGEND_ENTRY_GAP = 16;
+const LEGEND_ROW_GAP = 4;
+const LEGEND_LINE = 15;
+const LEGEND_GAP = 8;
+/** The drawing's own padding, above and below what it lays out, and an axis' depth below the plot. */
+const LEGEND_PADDING = 16;
+const AXIS_DEPTH = 20;
+
+function entryWidth(name: string): number {
+  return LEGEND_SWATCH + LEGEND_LABEL_GAP + estimateText(name, LEGEND_FONT);
+}
 
 function legendWidth(names: readonly string[]): number {
-  return Math.max(...names.map((name) => 10 + 6 + estimateText(name, LEGEND_FONT))) + 8;
+  return Math.max(...names.map(entryWidth)) + LEGEND_GAP;
+}
+
+/**
+ * The height a legend of `names` takes above or below the plot of a
+ * drawing `width` wide, its gap to the plot aside: its entries flowed
+ * into rows as wide as the drawing less its padding.
+ */
+export function legendDepth(names: readonly string[], width: number): number {
+  const wrap = width - LEGEND_PADDING;
+  let rows = 1;
+  let x = 0;
+  for (const name of names) {
+    const entry = entryWidth(name);
+    if (x > 0 && x + entry > wrap) {
+      rows++;
+      x = 0;
+    }
+    x += entry + LEGEND_ENTRY_GAP;
+  }
+  return rows * LEGEND_LINE + (rows - 1) * LEGEND_ROW_GAP;
 }
 
 /**

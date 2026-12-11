@@ -16,7 +16,7 @@ import {
   type TileDrawing,
 } from "../src/index.ts";
 import { FALSE_LABEL, TRUE_LABEL } from "../src/table.ts";
-import { fieldOf, fieldsOf, type Spec } from "./accounting.ts";
+import { fieldOf, fieldsOf, type Spec, unseen } from "./accounting.ts";
 import type { Rect } from "./drawn.ts";
 import type { ItemList } from "./omissions.ts";
 import type { DataMark } from "./placed.ts";
@@ -85,6 +85,17 @@ const ITEMS = 120;
  * reads its own way are exactly those, and none is skipped by a list of
  * the suite's. Where Herceg refuses a chart's list whole (past its budget
  * of items or rows), every mark is read the suite's own way.
+ *
+ * Of a mark Herceg does not list (candles, waterfall steps, a radar's
+ * points, a gauge's dial, a map's points and shapes, bars too crowded to
+ * stand apart), what the suite's model shares with the implementation:
+ *
+ * | Shared | The suite's own |
+ * | --- | --- |
+ * | The table handed Herceg and the mark's spec: which fields place, size, color, and name a series or an item (held to the result digit for digit by `prepared.ts`, and row for row by `account`) | Which rows make an item, as Herceg's guide says of each kind (`itemsOf`); the click Herceg would carry for it (`targetOf`); which of the result's rows a row of the table stands for, by the values the two share (`heldRows`); and what the click must name |
+ *
+ * What is not held: the click Herceg itself carries for such a mark,
+ * which only a browser gives; the suite's is made from the guide.
  */
 export function chartClickFaults(
   drawing: ChartDrawing,
@@ -96,6 +107,27 @@ export function chartClickFaults(
   const faults: string[] = [];
   const unlisted = new Set((listed?.unlisted ?? []).map((entry) => entry.markId));
   const cutOff = (drawing.issues ?? []).some((issue) => issue.reason === "cut-off");
+  // The largest each value axis draws: a part on it too small for any
+  // screen is measured against that, whichever mark draws the largest.
+  const largestOn = new Map<string, number>();
+  for (const { spec, table } of marks) {
+    const side = axisOf(spec);
+    for (const field of [...valueFields(spec), ...fieldsOf(spec, "value")]) {
+      let numbers: ArrayLike<number>;
+      try {
+        if (table.kind(field) === "category") continue;
+        numbers = table.numbers(field);
+      } catch {
+        continue;
+      }
+      let most = largestOn.get(side) ?? 0;
+      for (let row = 0; row < numbers.length; row++) {
+        const one = Math.abs(numbers[row] ?? Number.NaN);
+        if (Number.isFinite(one) && one > most) most = one;
+      }
+      largestOn.set(side, most);
+    }
+  }
   for (const mark of marks) {
     const id = String(mark.spec.id);
     const index = drawing.options.marks.findIndex(
@@ -110,7 +142,8 @@ export function chartClickFaults(
         faults.push(`Herceg lists ${own.length} items of ${id}, which the suite cannot work out`);
         continue;
       }
-      faults.push(...listedFaults(drawing, mark, index, binned, own, result, plot, cutOff));
+      const axis = largestOn.get(axisOf(mark.spec)) ?? 0;
+      faults.push(...listedFaults(drawing, mark, index, binned, own, result, plot, cutOff, axis));
       continue;
     }
     if (items === undefined) continue;
@@ -138,6 +171,30 @@ export function chartClickFaults(
   return faults;
 }
 
+/** The value axis a mark draws along: the right one, or the left. */
+const axisOf = (spec: Spec): string => (spec.axis === "right" ? "right" : "left");
+
+/**
+ * The size an item draws: its value field's values over its rows, where
+ * the mark draws one (the field it shows, a bar's value, a part's size);
+ * undefined where it draws none (points, cells, bins Herceg counts).
+ */
+function sizeOf({ spec, table }: DataMark, item: Item): number | undefined {
+  const field =
+    item.shows ?? valueFields(spec)[0] ?? fieldOf(spec, "value") ?? fieldOf(spec, "weight");
+  if (field === undefined) return undefined;
+  try {
+    if (table.kind(field) === "category") return undefined;
+  } catch {
+    return undefined;
+  }
+  const numbers = table.numbers(field);
+  return item.positions.reduce((sum, row) => {
+    const one = numbers[row] ?? Number.NaN;
+    return Number.isFinite(one) ? sum + Math.abs(one) : sum;
+  }, 0);
+}
+
 /** Faults of the items Herceg lists of a mark, against those the suite works out. */
 function listedFaults(
   drawing: ChartDrawing,
@@ -148,6 +205,7 @@ function listedFaults(
   result: ResultSet,
   plot: Rect | undefined,
   cutOff: boolean,
+  axis: number,
 ): string[] {
   const id = String(mark.spec.id);
   const faults: string[] = [];
@@ -190,7 +248,14 @@ function listedFaults(
   if (stray > 0) {
     faults.push(`Herceg lists ${stray} items of ${id} the suite expects none of (${firstStray})`);
   }
-  const missing = items.filter((item) => !matched.has(item)).length;
+  // A part too small for any screen beside the largest of its axis, or of
+  // its mark, may be listed or not.
+  const sizes = new Map(items.map((item) => [item, sizeOf(mark, item)]));
+  const largest = Math.max(axis, ...[...sizes.values()].map((size) => Math.abs(size ?? 0)));
+  const missing = items.filter((item) => {
+    const size = sizes.get(item);
+    return !matched.has(item) && (size === undefined || !unseen(size, largest));
+  }).length;
   if (missing > 0 && !cutOff) {
     faults.push(`${missing} items of ${id} the suite expects Herceg does not list`);
   }
@@ -850,7 +915,16 @@ function valueFieldsOf(spec: Spec): string[] {
   }
 }
 
-/** A value of a column as a click names it: a range for a time bucket or a bin. */
+/**
+ * A value of a column as a click names it: a range for a time bucket or a
+ * bin. A bucket's and a bin's extent are core's (`bucketEnd`, `binRange`),
+ * which the suite takes as their definition rather than restate: the
+ * query library's filters and the compiler read the same, core's own tests
+ * hold them against the engines, and the server's click oracle
+ * (`apps/server/test/chart-clicks.test.ts`) follows each click to the rows
+ * its SQL selects by an arithmetic of its own. Here the suite holds the
+ * click to the bucket or bin its row is in.
+ */
 function clickedOf(
   column: ResultColumn,
   value: string | number | boolean | null,

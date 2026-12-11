@@ -3,6 +3,7 @@ import { type ChartConfig, line } from "herceg";
 import { displayOf } from "herceg/fields";
 import { requireColumn } from "../../charts/common.ts";
 import {
+  apartTexts,
   chosenText,
   numberAt,
   readSingle,
@@ -138,14 +139,28 @@ export const implementation: VisualizationImplementation<TrendSettings> = {
       direction === null || direction === "flat"
         ? null
         : (direction === "up") === settings.increaseIsGood;
+    // A change of a tenth or more in whole percents; a smaller one to its
+    // two significant digits, so a change is never written as none.
     const changeText =
       change === null
         ? null
         : new Intl.NumberFormat(context.locale, {
             style: "percent",
-            maximumFractionDigits: Math.abs(change) < 0.1 ? 1 : 0,
+            ...(Math.abs(change) >= 0.1
+              ? { maximumFractionDigits: 0 }
+              : { maximumSignificantDigits: 2 }),
             signDisplay: "exceptZero",
           }).format(change);
+    // The two periods compared, never shortened alike where they differ.
+    const [text, previousText] =
+      writtenPrevious === null
+        ? [chosenText(written, settings.compact, context.width), null]
+        : apartTexts(
+            { value, written },
+            { value: previous, written: writtenPrevious },
+            settings.compact,
+            context.width,
+          );
 
     let sparkline: ChartConfig | null = null;
     // Without the line, the tile shows the two periods it compares.
@@ -179,7 +194,7 @@ export const implementation: VisualizationImplementation<TrendSettings> = {
         type: "trend",
         label: settings.label,
         value,
-        text: chosenText(written, settings.compact, context.width),
+        text,
         compact: written.compact,
         period: timeText.text(periods.numbers(x.name)[rows.length - 1] ?? Number.NaN),
         previousPeriod:
@@ -187,9 +202,7 @@ export const implementation: VisualizationImplementation<TrendSettings> = {
             ? null
             : timeText.text(periods.numbers(x.name)[rows.length - 2] ?? Number.NaN),
         previous,
-        previousText: writtenPrevious
-          ? chosenText(writtenPrevious, settings.compact, context.width)
-          : null,
+        previousText,
         change,
         changeText,
         direction,

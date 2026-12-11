@@ -4,7 +4,7 @@ import type { Drawing, DrawingIssue, Notice, SettingIssue, StoredSettings } from
 import { DRAWN_OTHERWISE } from "./issues.ts";
 import { pairName, pairOf } from "./pairs.ts";
 import type { ColumnControl, PanelControl, SettingsPanel } from "./panel.ts";
-import { EMPTY } from "./table.ts";
+import { EMPTY, keyText } from "./table.ts";
 import type { MessageValues, Translate } from "./words.ts";
 
 /**
@@ -192,7 +192,7 @@ function entryName(context: IssueContext, name: string): string {
     return pairName(entryName(context, pair.measure), entryName(context, pair.value));
   }
   if (name === EMPTY) return context.say("(empty)");
-  return columnNamed(context.columns, name) === undefined ? name : nameOf(context, name);
+  return columnNamed(context.columns, name) === undefined ? keyText(name) : nameOf(context, name);
 }
 
 /**

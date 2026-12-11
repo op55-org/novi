@@ -1,0 +1,155 @@
+{
+  "visualization": "gauge",
+  "documents": [
+    {
+      "name": "none",
+      "stored": { "type": "gauge", "settings": {} },
+      "account": {
+        "type": "gauge",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "gauge": {
+              "dimensions": [],
+              "measures": ["on_time_share"],
+              "table": { "rows": 1, "fields": { "on_time_share": "number 7d4afe82" } }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "maximumFractionDigits": 1, "style": "percent" },
+                "label": "Delivered on time",
+                "match": "on_time_share"
+              },
+              { "expectMissing": true, "match": "on_time_share" },
+              { "label": "Delivered on time", "match": "on_time_share" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "id": "gauge",
+                  "max": 1.2,
+                  "min": 0,
+                  "type": "gauge",
+                  "value": "on_time_share"
+                },
+                "table": { "rows": 1, "fields": { "on_time_share": "number 7d4afe82" } }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC"
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "its example's",
+      "stored": {
+        "type": "gauge",
+        "settings": {
+          "min": 0,
+          "max": 1,
+          "bands": [
+            { "to": 0.8, "color": "#e0464f" },
+            { "to": 0.9, "color": "#c18300" },
+            { "to": 1, "color": "#109e7f" }
+          ]
+        }
+      },
+      "account": {
+        "type": "gauge",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "gauge": {
+              "dimensions": [],
+              "measures": ["on_time_share"],
+              "table": { "rows": 1, "fields": { "on_time_share": "number 7d4afe82" } }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "maximumFractionDigits": 1, "style": "percent" },
+                "label": "Delivered on time",
+                "match": "on_time_share"
+              },
+              { "expectMissing": true, "match": "on_time_share" },
+              { "label": "Delivered on time", "match": "on_time_share" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "bands": [
+                    { "color": "#e0464f", "to": 0.8 },
+                    { "color": "#c18300", "to": 0.9 },
+                    { "color": "#109e7f", "to": 1 }
+                  ],
+                  "id": "gauge",
+                  "max": 1,
+                  "min": 0,
+                  "type": "gauge",
+                  "value": "on_time_share"
+                },
+                "table": { "rows": 1, "fields": { "on_time_share": "number 7d4afe82" } }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC"
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    }
+  ]
+}

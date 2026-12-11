@@ -1,6 +1,7 @@
 import type { ResultSet } from "@novi/core";
 import { type DrawnItem, type OmissionReport, renderToSVG, type UnlistedMark } from "herceg";
 import type { ChartDrawing } from "../src/index.ts";
+import { DRAWN_OTHERWISE } from "../src/issues.ts";
 import { fieldOf, fieldsOf, specOf } from "./accounting.ts";
 import { valueFields } from "./placed.ts";
 import { specFields } from "./roles.ts";
@@ -129,9 +130,7 @@ export function omissionFaults(
 ): string[] {
   if (report === undefined) return ["Herceg gave no report of what it left out"];
   const columns = new Set(result.columns.map((column) => column.name));
-  const issues = (drawing.issues ?? []).filter(
-    (issue) => issue.reason !== "cut-off" && issue.reason !== "gathered",
-  );
+  const issues = (drawing.issues ?? []).filter((issue) => !DRAWN_OTHERWISE.has(issue.reason));
   const reads = new Map<string, Set<string>>();
   // The fields each mark measures: a value missing there is a gap, a bar not drawn, an empty cell.
   const measured = new Map<string, Set<string>>();

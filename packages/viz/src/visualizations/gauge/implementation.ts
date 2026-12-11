@@ -16,7 +16,7 @@ import type {
   StoredSettings,
   VisualizationImplementation,
 } from "../../contracts.ts";
-import { beyondFirst, IssueList } from "../../issues.ts";
+import { beyondFirst, IssueList, rowsOf } from "../../issues.ts";
 import { SettingsReader, titleSection } from "../../settings.ts";
 import { statsOf } from "../../stats.ts";
 import { spanOf } from "../../variations.ts";
@@ -92,10 +92,14 @@ export const implementation: VisualizationImplementation<GaugeSettings> = {
     const column = requireColumn(result.columns, settings.value, "a number to show");
     // The gauge shows its field's last value: give it the first row's, as the number does.
     const value = numberAt(source, column.name, 0);
-    const columns: Record<string, ColumnInput> = {
-      [column.name]: new Float64Array([value ?? Number.NaN]),
-    };
-    const one = table(columns);
+    // The dial's one row is the result's first, with every grouping that
+    // makes it its own, so a click on it stands for that row.
+    const groupings = result.columns
+      .filter((each) => each.role === "dimension" && each.name !== column.name)
+      .map((each) => each.name);
+    // Of no rows, none: Herceg draws the dial empty.
+    const none: Record<string, ColumnInput> = { [column.name]: new Float64Array(0) };
+    const one = source.length > 0 ? rowsOf(source, [0], [...groupings, column.name]) : table(none);
     const fields = withLabel(input.fields, column.name, settings.label);
     // A dial shows the first row: the others are counted.
     const issues = new IssueList(input);
@@ -122,7 +126,13 @@ export const implementation: VisualizationImplementation<GaugeSettings> = {
       kind: "chart",
       options,
       series: [],
-      marks: { gauge: { table: one, dimensions: [], measures: [column.name] } },
+      marks: {
+        gauge: {
+          table: one,
+          dimensions: source.length > 0 ? groupings : [],
+          measures: [column.name],
+        },
+      },
       truncated: result.truncated,
       issues: issues.issues,
     };

@@ -1,0 +1,3392 @@
+{
+  "visualization": "combo",
+  "documents": [
+    {
+      "name": "none",
+      "stored": { "type": "combo", "settings": {} },
+      "account": {
+        "type": "combo",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar-left": {
+              "dimensions": ["created_at_month"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            },
+            "line-avg_total": {
+              "dimensions": ["created_at_month"],
+              "measures": ["avg_total"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            },
+            "line-count": {
+              "dimensions": ["created_at_month"],
+              "measures": ["count"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Average of Total",
+                "match": "avg_total"
+              },
+              { "expectMissing": true, "match": "avg_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "axis": "left",
+                  "color": "#1f8fc8",
+                  "id": "bar-left",
+                  "type": "bar",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "axis": "left",
+                  "color": "#e0464f",
+                  "continuity": { "maxGap": { "milliseconds": 4185000000 } },
+                  "curve": "linear",
+                  "id": "line-count",
+                  "markers": false,
+                  "type": "line",
+                  "x": "created_at_month",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "axis": "left",
+                  "color": "#c18300",
+                  "continuity": { "maxGap": { "milliseconds": 4185000000 } },
+                  "curve": "linear",
+                  "id": "line-avg_total",
+                  "markers": false,
+                  "type": "line",
+                  "x": "created_at_month",
+                  "y": "avg_total"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["sum_total", "count", "avg_total"],
+                "map": { "avg_total": "#c18300", "count": "#e0464f", "sum_total": "#1f8fc8" },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": { "format": { "maximumFractionDigits": 1, "notation": "compact" }, "show": true }
+          },
+          "series": [
+            { "color": "#1f8fc8", "key": "sum_total", "label": "Sum of Total" },
+            { "color": "#e0464f", "key": "count", "label": "Count" },
+            { "color": "#c18300", "key": "avg_total", "label": "Average of Total" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "its example's",
+      "stored": { "type": "combo", "settings": { "y": ["sum_total", "count"] } },
+      "account": {
+        "type": "combo",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar-left": {
+              "dimensions": ["created_at_month"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            },
+            "line-count": {
+              "dimensions": ["created_at_month"],
+              "measures": ["count"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Average of Total",
+                "match": "avg_total"
+              },
+              { "expectMissing": true, "match": "avg_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "axis": "left",
+                  "color": "#1f8fc8",
+                  "id": "bar-left",
+                  "type": "bar",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "axis": "right",
+                  "color": "#e0464f",
+                  "continuity": { "maxGap": { "milliseconds": 4185000000 } },
+                  "curve": "linear",
+                  "id": "line-count",
+                  "markers": false,
+                  "type": "line",
+                  "x": "created_at_month",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["sum_total", "count"],
+                "map": { "count": "#e0464f", "sum_total": "#1f8fc8" },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total",
+              "zero": true
+            },
+            "yRight": { "ticks": { "finest": 1 }, "title": "Count", "zero": true }
+          },
+          "series": [
+            { "color": "#1f8fc8", "key": "sum_total", "label": "Sum of Total" },
+            { "color": "#e0464f", "key": "count", "label": "Count" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "missing \"gap\"",
+      "stored": { "type": "combo", "settings": { "y": ["sum_total", "count"], "missing": "gap" } },
+      "account": {
+        "type": "combo",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar-left": {
+              "dimensions": ["created_at_month"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            },
+            "line-count": {
+              "dimensions": ["created_at_month"],
+              "measures": ["count"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Average of Total",
+                "match": "avg_total"
+              },
+              { "expectMissing": true, "match": "avg_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "axis": "left",
+                  "color": "#1f8fc8",
+                  "id": "bar-left",
+                  "type": "bar",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "axis": "right",
+                  "color": "#e0464f",
+                  "continuity": { "maxGap": { "milliseconds": 4185000000 } },
+                  "curve": "linear",
+                  "id": "line-count",
+                  "markers": false,
+                  "type": "line",
+                  "x": "created_at_month",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["sum_total", "count"],
+                "map": { "count": "#e0464f", "sum_total": "#1f8fc8" },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total",
+              "zero": true
+            },
+            "yRight": { "ticks": { "finest": 1 }, "title": "Count", "zero": true }
+          },
+          "series": [
+            { "color": "#1f8fc8", "key": "sum_total", "label": "Sum of Total" },
+            { "color": "#e0464f", "key": "count", "label": "Count" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "missing \"zero\"",
+      "stored": { "type": "combo", "settings": { "y": ["sum_total", "count"], "missing": "zero" } },
+      "account": {
+        "type": "combo",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar-left": {
+              "dimensions": ["created_at_month"],
+              "filled": "(Uint8Array 8c549679)",
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            },
+            "line-count": {
+              "dimensions": ["created_at_month"],
+              "filled": "(Uint8Array 8c549679)",
+              "measures": ["count"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Average of Total",
+                "match": "avg_total"
+              },
+              { "expectMissing": true, "match": "avg_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "axis": "left",
+                  "color": "#1f8fc8",
+                  "id": "bar-left",
+                  "type": "bar",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "axis": "right",
+                  "color": "#e0464f",
+                  "curve": "linear",
+                  "id": "line-count",
+                  "markers": false,
+                  "type": "line",
+                  "x": "created_at_month",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["sum_total", "count"],
+                "map": { "count": "#e0464f", "sum_total": "#1f8fc8" },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total",
+              "zero": true
+            },
+            "yRight": { "ticks": { "finest": 1 }, "title": "Count", "zero": true }
+          },
+          "series": [
+            { "color": "#1f8fc8", "key": "sum_total", "label": "Sum of Total" },
+            { "color": "#e0464f", "key": "count", "label": "Count" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "missing \"connect\"",
+      "stored": {
+        "type": "combo",
+        "settings": { "y": ["sum_total", "count"], "missing": "connect" }
+      },
+      "account": {
+        "type": "combo",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar-left": {
+              "dimensions": ["created_at_month"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            },
+            "line-count": {
+              "dimensions": ["created_at_month"],
+              "measures": ["count"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Average of Total",
+                "match": "avg_total"
+              },
+              { "expectMissing": true, "match": "avg_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "axis": "left",
+                  "color": "#1f8fc8",
+                  "id": "bar-left",
+                  "type": "bar",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "axis": "right",
+                  "color": "#e0464f",
+                  "curve": "linear",
+                  "id": "line-count",
+                  "markers": false,
+                  "type": "line",
+                  "x": "created_at_month",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["sum_total", "count"],
+                "map": { "count": "#e0464f", "sum_total": "#1f8fc8" },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total",
+              "zero": true
+            },
+            "yRight": { "ticks": { "finest": 1 }, "title": "Count", "zero": true }
+          },
+          "series": [
+            { "color": "#1f8fc8", "key": "sum_total", "label": "Sum of Total" },
+            { "color": "#e0464f", "key": "count", "label": "Count" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "curve \"linear\"",
+      "stored": { "type": "combo", "settings": { "y": ["sum_total", "count"], "curve": "linear" } },
+      "account": {
+        "type": "combo",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar-left": {
+              "dimensions": ["created_at_month"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            },
+            "line-count": {
+              "dimensions": ["created_at_month"],
+              "measures": ["count"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Average of Total",
+                "match": "avg_total"
+              },
+              { "expectMissing": true, "match": "avg_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "axis": "left",
+                  "color": "#1f8fc8",
+                  "id": "bar-left",
+                  "type": "bar",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "axis": "right",
+                  "color": "#e0464f",
+                  "continuity": { "maxGap": { "milliseconds": 4185000000 } },
+                  "curve": "linear",
+                  "id": "line-count",
+                  "markers": false,
+                  "type": "line",
+                  "x": "created_at_month",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["sum_total", "count"],
+                "map": { "count": "#e0464f", "sum_total": "#1f8fc8" },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total",
+              "zero": true
+            },
+            "yRight": { "ticks": { "finest": 1 }, "title": "Count", "zero": true }
+          },
+          "series": [
+            { "color": "#1f8fc8", "key": "sum_total", "label": "Sum of Total" },
+            { "color": "#e0464f", "key": "count", "label": "Count" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "curve \"monotone\"",
+      "stored": {
+        "type": "combo",
+        "settings": { "y": ["sum_total", "count"], "curve": "monotone" }
+      },
+      "account": {
+        "type": "combo",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar-left": {
+              "dimensions": ["created_at_month"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            },
+            "line-count": {
+              "dimensions": ["created_at_month"],
+              "measures": ["count"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Average of Total",
+                "match": "avg_total"
+              },
+              { "expectMissing": true, "match": "avg_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "axis": "left",
+                  "color": "#1f8fc8",
+                  "id": "bar-left",
+                  "type": "bar",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "axis": "right",
+                  "color": "#e0464f",
+                  "continuity": { "maxGap": { "milliseconds": 4185000000 } },
+                  "curve": "monotone",
+                  "id": "line-count",
+                  "markers": false,
+                  "type": "line",
+                  "x": "created_at_month",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["sum_total", "count"],
+                "map": { "count": "#e0464f", "sum_total": "#1f8fc8" },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total",
+              "zero": true
+            },
+            "yRight": { "ticks": { "finest": 1 }, "title": "Count", "zero": true }
+          },
+          "series": [
+            { "color": "#1f8fc8", "key": "sum_total", "label": "Sum of Total" },
+            { "color": "#e0464f", "key": "count", "label": "Count" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "curve \"step\"",
+      "stored": { "type": "combo", "settings": { "y": ["sum_total", "count"], "curve": "step" } },
+      "account": {
+        "type": "combo",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar-left": {
+              "dimensions": ["created_at_month"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            },
+            "line-count": {
+              "dimensions": ["created_at_month"],
+              "measures": ["count"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Average of Total",
+                "match": "avg_total"
+              },
+              { "expectMissing": true, "match": "avg_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "axis": "left",
+                  "color": "#1f8fc8",
+                  "id": "bar-left",
+                  "type": "bar",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "axis": "right",
+                  "color": "#e0464f",
+                  "continuity": { "maxGap": { "milliseconds": 4185000000 } },
+                  "curve": "step",
+                  "id": "line-count",
+                  "markers": false,
+                  "type": "line",
+                  "x": "created_at_month",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["sum_total", "count"],
+                "map": { "count": "#e0464f", "sum_total": "#1f8fc8" },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total",
+              "zero": true
+            },
+            "yRight": { "ticks": { "finest": 1 }, "title": "Count", "zero": true }
+          },
+          "series": [
+            { "color": "#1f8fc8", "key": "sum_total", "label": "Sum of Total" },
+            { "color": "#e0464f", "key": "count", "label": "Count" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "markers true",
+      "stored": { "type": "combo", "settings": { "y": ["sum_total", "count"], "markers": true } },
+      "account": {
+        "type": "combo",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar-left": {
+              "dimensions": ["created_at_month"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            },
+            "line-count": {
+              "dimensions": ["created_at_month"],
+              "measures": ["count"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Average of Total",
+                "match": "avg_total"
+              },
+              { "expectMissing": true, "match": "avg_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "axis": "left",
+                  "color": "#1f8fc8",
+                  "id": "bar-left",
+                  "type": "bar",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "axis": "right",
+                  "color": "#e0464f",
+                  "continuity": { "maxGap": { "milliseconds": 4185000000 } },
+                  "curve": "linear",
+                  "id": "line-count",
+                  "markers": true,
+                  "type": "line",
+                  "x": "created_at_month",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["sum_total", "count"],
+                "map": { "count": "#e0464f", "sum_total": "#1f8fc8" },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total",
+              "zero": true
+            },
+            "yRight": { "ticks": { "finest": 1 }, "title": "Count", "zero": true }
+          },
+          "series": [
+            { "color": "#1f8fc8", "key": "sum_total", "label": "Sum of Total" },
+            { "color": "#e0464f", "key": "count", "label": "Count" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "markers false",
+      "stored": { "type": "combo", "settings": { "y": ["sum_total", "count"], "markers": false } },
+      "account": {
+        "type": "combo",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar-left": {
+              "dimensions": ["created_at_month"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            },
+            "line-count": {
+              "dimensions": ["created_at_month"],
+              "measures": ["count"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Average of Total",
+                "match": "avg_total"
+              },
+              { "expectMissing": true, "match": "avg_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "axis": "left",
+                  "color": "#1f8fc8",
+                  "id": "bar-left",
+                  "type": "bar",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "axis": "right",
+                  "color": "#e0464f",
+                  "continuity": { "maxGap": { "milliseconds": 4185000000 } },
+                  "curve": "linear",
+                  "id": "line-count",
+                  "markers": false,
+                  "type": "line",
+                  "x": "created_at_month",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["sum_total", "count"],
+                "map": { "count": "#e0464f", "sum_total": "#1f8fc8" },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total",
+              "zero": true
+            },
+            "yRight": { "ticks": { "finest": 1 }, "title": "Count", "zero": true }
+          },
+          "series": [
+            { "color": "#1f8fc8", "key": "sum_total", "label": "Sum of Total" },
+            { "color": "#e0464f", "key": "count", "label": "Count" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "labels true",
+      "stored": { "type": "combo", "settings": { "y": ["sum_total", "count"], "labels": true } },
+      "account": {
+        "type": "combo",
+        "drawing": {
+          "annotations": ["values-count"],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar-left": {
+              "dimensions": ["created_at_month"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            },
+            "line-count": {
+              "dimensions": ["created_at_month"],
+              "measures": ["count"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Average of Total",
+                "match": "avg_total"
+              },
+              { "expectMissing": true, "match": "avg_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "axis": "left",
+                  "color": "#1f8fc8",
+                  "id": "bar-left",
+                  "labels": { "overlapGroup": "values" },
+                  "type": "bar",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "axis": "right",
+                  "color": "#e0464f",
+                  "continuity": { "maxGap": { "milliseconds": 4185000000 } },
+                  "curve": "linear",
+                  "id": "line-count",
+                  "markers": false,
+                  "type": "line",
+                  "x": "created_at_month",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "axis": "right",
+                  "id": "values-count",
+                  "inspect": false,
+                  "label": { "field": "count", "overlap": "move", "overlapGroup": "values" },
+                  "pick": false,
+                  "type": "text",
+                  "x": "created_at_month",
+                  "y": { "field": "count", "offset": -10 }
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["sum_total", "count"],
+                "map": { "count": "#e0464f", "sum_total": "#1f8fc8" },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total",
+              "zero": true
+            },
+            "yRight": { "ticks": { "finest": 1 }, "title": "Count", "zero": true }
+          },
+          "series": [
+            { "color": "#1f8fc8", "key": "sum_total", "label": "Sum of Total" },
+            { "color": "#e0464f", "key": "count", "label": "Count" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "labels false",
+      "stored": { "type": "combo", "settings": { "y": ["sum_total", "count"], "labels": false } },
+      "account": {
+        "type": "combo",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar-left": {
+              "dimensions": ["created_at_month"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            },
+            "line-count": {
+              "dimensions": ["created_at_month"],
+              "measures": ["count"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Average of Total",
+                "match": "avg_total"
+              },
+              { "expectMissing": true, "match": "avg_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "axis": "left",
+                  "color": "#1f8fc8",
+                  "id": "bar-left",
+                  "type": "bar",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "axis": "right",
+                  "color": "#e0464f",
+                  "continuity": { "maxGap": { "milliseconds": 4185000000 } },
+                  "curve": "linear",
+                  "id": "line-count",
+                  "markers": false,
+                  "type": "line",
+                  "x": "created_at_month",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["sum_total", "count"],
+                "map": { "count": "#e0464f", "sum_total": "#1f8fc8" },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total",
+              "zero": true
+            },
+            "yRight": { "ticks": { "finest": 1 }, "title": "Count", "zero": true }
+          },
+          "series": [
+            { "color": "#1f8fc8", "key": "sum_total", "label": "Sum of Total" },
+            { "color": "#e0464f", "key": "count", "label": "Count" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "legend \"top\"",
+      "stored": { "type": "combo", "settings": { "y": ["sum_total", "count"], "legend": "top" } },
+      "account": {
+        "type": "combo",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar-left": {
+              "dimensions": ["created_at_month"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            },
+            "line-count": {
+              "dimensions": ["created_at_month"],
+              "measures": ["count"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Average of Total",
+                "match": "avg_total"
+              },
+              { "expectMissing": true, "match": "avg_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "axis": "left",
+                  "color": "#1f8fc8",
+                  "id": "bar-left",
+                  "type": "bar",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "axis": "right",
+                  "color": "#e0464f",
+                  "continuity": { "maxGap": { "milliseconds": 4185000000 } },
+                  "curve": "linear",
+                  "id": "line-count",
+                  "markers": false,
+                  "type": "line",
+                  "x": "created_at_month",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["sum_total", "count"],
+                "map": { "count": "#e0464f", "sum_total": "#1f8fc8" },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total",
+              "zero": true
+            },
+            "yRight": { "ticks": { "finest": 1 }, "title": "Count", "zero": true }
+          },
+          "series": [
+            { "color": "#1f8fc8", "key": "sum_total", "label": "Sum of Total" },
+            { "color": "#e0464f", "key": "count", "label": "Count" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "legend \"bottom\"",
+      "stored": {
+        "type": "combo",
+        "settings": { "y": ["sum_total", "count"], "legend": "bottom" }
+      },
+      "account": {
+        "type": "combo",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar-left": {
+              "dimensions": ["created_at_month"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            },
+            "line-count": {
+              "dimensions": ["created_at_month"],
+              "measures": ["count"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Average of Total",
+                "match": "avg_total"
+              },
+              { "expectMissing": true, "match": "avg_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "bottom" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "axis": "left",
+                  "color": "#1f8fc8",
+                  "id": "bar-left",
+                  "type": "bar",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "axis": "right",
+                  "color": "#e0464f",
+                  "continuity": { "maxGap": { "milliseconds": 4185000000 } },
+                  "curve": "linear",
+                  "id": "line-count",
+                  "markers": false,
+                  "type": "line",
+                  "x": "created_at_month",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["sum_total", "count"],
+                "map": { "count": "#e0464f", "sum_total": "#1f8fc8" },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total",
+              "zero": true
+            },
+            "yRight": { "ticks": { "finest": 1 }, "title": "Count", "zero": true }
+          },
+          "series": [
+            { "color": "#1f8fc8", "key": "sum_total", "label": "Sum of Total" },
+            { "color": "#e0464f", "key": "count", "label": "Count" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "legend \"right\"",
+      "stored": { "type": "combo", "settings": { "y": ["sum_total", "count"], "legend": "right" } },
+      "account": {
+        "type": "combo",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar-left": {
+              "dimensions": ["created_at_month"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            },
+            "line-count": {
+              "dimensions": ["created_at_month"],
+              "measures": ["count"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Average of Total",
+                "match": "avg_total"
+              },
+              { "expectMissing": true, "match": "avg_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "right" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "axis": "left",
+                  "color": "#1f8fc8",
+                  "id": "bar-left",
+                  "type": "bar",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "axis": "right",
+                  "color": "#e0464f",
+                  "continuity": { "maxGap": { "milliseconds": 4185000000 } },
+                  "curve": "linear",
+                  "id": "line-count",
+                  "markers": false,
+                  "type": "line",
+                  "x": "created_at_month",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["sum_total", "count"],
+                "map": { "count": "#e0464f", "sum_total": "#1f8fc8" },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total",
+              "zero": true
+            },
+            "yRight": { "ticks": { "finest": 1 }, "title": "Count", "zero": true }
+          },
+          "series": [
+            { "color": "#1f8fc8", "key": "sum_total", "label": "Sum of Total" },
+            { "color": "#e0464f", "key": "count", "label": "Count" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "legend \"none\"",
+      "stored": { "type": "combo", "settings": { "y": ["sum_total", "count"], "legend": "none" } },
+      "account": {
+        "type": "combo",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar-left": {
+              "dimensions": ["created_at_month"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            },
+            "line-count": {
+              "dimensions": ["created_at_month"],
+              "measures": ["count"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Average of Total",
+                "match": "avg_total"
+              },
+              { "expectMissing": true, "match": "avg_total" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "axis": "left",
+                  "color": "#1f8fc8",
+                  "id": "bar-left",
+                  "type": "bar",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "axis": "right",
+                  "color": "#e0464f",
+                  "continuity": { "maxGap": { "milliseconds": 4185000000 } },
+                  "curve": "linear",
+                  "id": "line-count",
+                  "markers": false,
+                  "type": "line",
+                  "x": "created_at_month",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["sum_total", "count"],
+                "map": { "count": "#e0464f", "sum_total": "#1f8fc8" },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total",
+              "zero": true
+            },
+            "yRight": { "ticks": { "finest": 1 }, "title": "Count", "zero": true }
+          },
+          "series": [
+            { "color": "#1f8fc8", "key": "sum_total", "label": "Sum of Total" },
+            { "color": "#e0464f", "key": "count", "label": "Count" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "showXAxis true",
+      "stored": { "type": "combo", "settings": { "y": ["sum_total", "count"], "showXAxis": true } },
+      "account": {
+        "type": "combo",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar-left": {
+              "dimensions": ["created_at_month"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            },
+            "line-count": {
+              "dimensions": ["created_at_month"],
+              "measures": ["count"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Average of Total",
+                "match": "avg_total"
+              },
+              { "expectMissing": true, "match": "avg_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "axis": "left",
+                  "color": "#1f8fc8",
+                  "id": "bar-left",
+                  "type": "bar",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "axis": "right",
+                  "color": "#e0464f",
+                  "continuity": { "maxGap": { "milliseconds": 4185000000 } },
+                  "curve": "linear",
+                  "id": "line-count",
+                  "markers": false,
+                  "type": "line",
+                  "x": "created_at_month",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["sum_total", "count"],
+                "map": { "count": "#e0464f", "sum_total": "#1f8fc8" },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total",
+              "zero": true
+            },
+            "yRight": { "ticks": { "finest": 1 }, "title": "Count", "zero": true }
+          },
+          "series": [
+            { "color": "#1f8fc8", "key": "sum_total", "label": "Sum of Total" },
+            { "color": "#e0464f", "key": "count", "label": "Count" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "showXAxis false",
+      "stored": {
+        "type": "combo",
+        "settings": { "y": ["sum_total", "count"], "showXAxis": false }
+      },
+      "account": {
+        "type": "combo",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar-left": {
+              "dimensions": ["created_at_month"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            },
+            "line-count": {
+              "dimensions": ["created_at_month"],
+              "measures": ["count"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Average of Total",
+                "match": "avg_total"
+              },
+              { "expectMissing": true, "match": "avg_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "axis": "left",
+                  "color": "#1f8fc8",
+                  "id": "bar-left",
+                  "type": "bar",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "axis": "right",
+                  "color": "#e0464f",
+                  "continuity": { "maxGap": { "milliseconds": 4185000000 } },
+                  "curve": "linear",
+                  "id": "line-count",
+                  "markers": false,
+                  "type": "line",
+                  "x": "created_at_month",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["sum_total", "count"],
+                "map": { "count": "#e0464f", "sum_total": "#1f8fc8" },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": false, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total",
+              "zero": true
+            },
+            "yRight": { "ticks": { "finest": 1 }, "title": "Count", "zero": true }
+          },
+          "series": [
+            { "color": "#1f8fc8", "key": "sum_total", "label": "Sum of Total" },
+            { "color": "#e0464f", "key": "count", "label": "Count" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "showYAxis true",
+      "stored": { "type": "combo", "settings": { "y": ["sum_total", "count"], "showYAxis": true } },
+      "account": {
+        "type": "combo",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar-left": {
+              "dimensions": ["created_at_month"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            },
+            "line-count": {
+              "dimensions": ["created_at_month"],
+              "measures": ["count"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Average of Total",
+                "match": "avg_total"
+              },
+              { "expectMissing": true, "match": "avg_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "axis": "left",
+                  "color": "#1f8fc8",
+                  "id": "bar-left",
+                  "type": "bar",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "axis": "right",
+                  "color": "#e0464f",
+                  "continuity": { "maxGap": { "milliseconds": 4185000000 } },
+                  "curve": "linear",
+                  "id": "line-count",
+                  "markers": false,
+                  "type": "line",
+                  "x": "created_at_month",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["sum_total", "count"],
+                "map": { "count": "#e0464f", "sum_total": "#1f8fc8" },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total",
+              "zero": true
+            },
+            "yRight": { "ticks": { "finest": 1 }, "title": "Count", "zero": true }
+          },
+          "series": [
+            { "color": "#1f8fc8", "key": "sum_total", "label": "Sum of Total" },
+            { "color": "#e0464f", "key": "count", "label": "Count" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "showYAxis false",
+      "stored": {
+        "type": "combo",
+        "settings": { "y": ["sum_total", "count"], "showYAxis": false }
+      },
+      "account": {
+        "type": "combo",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar-left": {
+              "dimensions": ["created_at_month"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            },
+            "line-count": {
+              "dimensions": ["created_at_month"],
+              "measures": ["count"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Average of Total",
+                "match": "avg_total"
+              },
+              { "expectMissing": true, "match": "avg_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "axis": "left",
+                  "color": "#1f8fc8",
+                  "id": "bar-left",
+                  "type": "bar",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "axis": "right",
+                  "color": "#e0464f",
+                  "continuity": { "maxGap": { "milliseconds": 4185000000 } },
+                  "curve": "linear",
+                  "id": "line-count",
+                  "markers": false,
+                  "type": "line",
+                  "x": "created_at_month",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["sum_total", "count"],
+                "map": { "count": "#e0464f", "sum_total": "#1f8fc8" },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": false,
+              "title": "Sum of Total",
+              "zero": true
+            },
+            "yRight": { "ticks": { "finest": 1 }, "title": "Count", "zero": true }
+          },
+          "series": [
+            { "color": "#1f8fc8", "key": "sum_total", "label": "Sum of Total" },
+            { "color": "#e0464f", "key": "count", "label": "Count" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "yScale \"linear\"",
+      "stored": {
+        "type": "combo",
+        "settings": { "y": ["sum_total", "count"], "yScale": "linear" }
+      },
+      "account": {
+        "type": "combo",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar-left": {
+              "dimensions": ["created_at_month"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            },
+            "line-count": {
+              "dimensions": ["created_at_month"],
+              "measures": ["count"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Average of Total",
+                "match": "avg_total"
+              },
+              { "expectMissing": true, "match": "avg_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "axis": "left",
+                  "color": "#1f8fc8",
+                  "id": "bar-left",
+                  "type": "bar",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "axis": "right",
+                  "color": "#e0464f",
+                  "continuity": { "maxGap": { "milliseconds": 4185000000 } },
+                  "curve": "linear",
+                  "id": "line-count",
+                  "markers": false,
+                  "type": "line",
+                  "x": "created_at_month",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["sum_total", "count"],
+                "map": { "count": "#e0464f", "sum_total": "#1f8fc8" },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total",
+              "zero": true
+            },
+            "yRight": { "ticks": { "finest": 1 }, "title": "Count", "zero": true }
+          },
+          "series": [
+            { "color": "#1f8fc8", "key": "sum_total", "label": "Sum of Total" },
+            { "color": "#e0464f", "key": "count", "label": "Count" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "yScale \"log\"",
+      "stored": { "type": "combo", "settings": { "y": ["sum_total", "count"], "yScale": "log" } },
+      "account": {
+        "type": "combo",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar-left": {
+              "dimensions": ["created_at_month"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            },
+            "line-count": {
+              "dimensions": ["created_at_month"],
+              "measures": ["count"],
+              "table": {
+                "rows": 35,
+                "fields": {
+                  "avg_total": "number 52c508eb",
+                  "count": "number 5b4a628c",
+                  "created_at_month": "time 678082ab",
+                  "sum_total": "number e0dbe1e3"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "description": "Bars start at zero, which a logarithmic axis cannot show; the axis is linear.",
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Average of Total",
+                "match": "avg_total"
+              },
+              { "expectMissing": true, "match": "avg_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "axis": "left",
+                  "color": "#1f8fc8",
+                  "id": "bar-left",
+                  "type": "bar",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "axis": "left",
+                  "color": "#e0464f",
+                  "continuity": { "maxGap": { "milliseconds": 4185000000 } },
+                  "curve": "linear",
+                  "id": "line-count",
+                  "markers": false,
+                  "type": "line",
+                  "x": "created_at_month",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 35,
+                  "fields": {
+                    "avg_total": "number 52c508eb",
+                    "count": "number 5b4a628c",
+                    "created_at_month": "time 678082ab",
+                    "sum_total": "number e0dbe1e3"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["sum_total", "count"],
+                "map": { "count": "#e0464f", "sum_total": "#1f8fc8" },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": { "format": { "maximumFractionDigits": 1, "notation": "compact" }, "show": true }
+          },
+          "series": [
+            { "color": "#1f8fc8", "key": "sum_total", "label": "Sum of Total" },
+            { "color": "#e0464f", "key": "count", "label": "Count" }
+          ],
+          "truncated": false
+        },
+        "notices": [
+          "Bars start at zero, which a logarithmic axis cannot show; the axis is linear."
+        ],
+        "setAside": [
+          "yScale: Bars start at zero, which a logarithmic axis cannot show; the axis is linear."
+        ]
+      }
+    }
+  ]
+}

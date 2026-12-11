@@ -1,4 +1,4 @@
-import { call, col, lit, type StructuredQuery } from "@novi/core";
+import { call, col, lit, type Query, type StructuredQuery } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import { canDrill, drills, filterText, readFilterExpr, resolve } from "../src/index.ts";
 import { metadata, ordersQuery } from "./fixtures.ts";
@@ -26,6 +26,55 @@ describe("what can be drilled", () => {
   it("is a structured question's result, and never a native one's", () => {
     expect(canDrill(ordersQuery())).toBe(true);
     expect(canDrill({ type: "native" })).toBe(false);
+  });
+
+  it("is said for a kind of target as drills offer it", () => {
+    const raw = ordersQuery();
+    const twoStages = ordersQuery(
+      {
+        breakouts: [{ name: "total", expr: col("total") }],
+        aggregations: [{ name: "count", expr: call("count", []) }],
+      },
+      { custom: [{ name: "twice", expr: call("*", [col("count"), lit(2)]) }] },
+    );
+    const native: Query = {
+      type: "native",
+      version: 1,
+      language: "sql",
+      datasourceId: raw.datasourceId,
+      text: "select 1 as x",
+      tags: [],
+    };
+    const targets: [string, Parameters<typeof drills>[0], Parameters<typeof drills>[1]][] = [
+      ["a bar", summary, [{ column: "category", value: "Gadgets" }]],
+      ["a bucket's range", summary, [{ column: "created_at_month", from: MARCH, to: MARCH + 1 }]],
+      ["a cell", raw, [{ column: "status", value: "paid" }]],
+      ["a bin of rows", raw, [{ column: "total", from: 1, to: 2 }]],
+      [
+        "a point of rows",
+        raw,
+        [
+          { column: "total", value: 1 },
+          { column: "id", value: 2 },
+        ],
+      ],
+      ["nothing", raw, []],
+      ["a column the question has not", raw, [{ column: "nope", value: 1 }]],
+      ["a range from two stages", twoStages, [{ column: "twice", from: 1, to: 2 }]],
+      [
+        "ranges from a summary and after it",
+        twoStages,
+        [
+          { column: "total", from: 1, to: 2 },
+          { column: "twice", from: 1, to: 2 },
+        ],
+      ],
+    ];
+    for (const [name, query, clicked] of targets) {
+      const offered = drills(query, clicked, metadata).length > 0;
+      expect([name, canDrill(query, { clicked, metadata })]).toEqual([name, offered]);
+    }
+    expect(canDrill(native, { clicked: [{ column: "x", value: 1 }], metadata })).toBe(false);
   });
 });
 
@@ -338,6 +387,77 @@ describe("drills", () => {
     expect(behind({ column: "total", from: 4.5, to: 5, closed: true })).toEqual([
       call("and", [call(">=", [col("total"), lit(4.5)]), call("<=", [col("total"), lit(5)])]),
     ]);
+  });
+
+  it("show the rows a bin a chart made of unsummarized numbers stands for, its last bin holding its end", () => {
+    const rows = ordersQuery({ filters: [call(">", [col("total"), lit(0)])] });
+    const these = (clicked: Parameters<typeof drills>[1]) =>
+      drills(rows, clicked, metadata).filter((drill) => drill.kind === "underlying");
+    const [bin] = these([{ column: "total", from: 4, to: 4.5 }]);
+    expect(bin?.label).toBe("See these Orders");
+    expect(bin?.query?.stages).toEqual([
+      {
+        filters: [
+          call(">", [col("total"), lit(0)]),
+          call("and", [call(">=", [col("total"), lit(4)]), call("<", [col("total"), lit(4.5)])]),
+        ],
+      },
+    ]);
+    valid(bin?.query);
+    const [last] = these([{ column: "total", from: 4.5, to: 5, closed: true }]);
+    expect(last?.query?.stages[0]?.filters?.at(-1)).toEqual(
+      call("and", [call(">=", [col("total"), lit(4.5)]), call("<=", [col("total"), lit(5)])]),
+    );
+    // Values 0 to 4 in two bins: each offers its rows, the second its end.
+    const [low] = these([{ column: "total", from: 0, to: 2 }]);
+    const [high] = these([{ column: "total", from: 2, to: 4, closed: true }]);
+    expect([
+      low?.query?.stages[0]?.filters?.at(-1),
+      high?.query?.stages[0]?.filters?.at(-1),
+    ]).toEqual([
+      call("and", [call(">=", [col("total"), lit(0)]), call("<", [col("total"), lit(2)])]),
+      call("and", [call(">=", [col("total"), lit(2)]), call("<=", [col("total"), lit(4)])]),
+    ]);
+    // A brushed range of instants is the rows inside it.
+    const [brushed] = these([
+      { column: "created_at", from: "2026-03-01T00:00:00Z", to: "2026-04-01T00:00:00Z" },
+    ]);
+    valid(brushed?.query);
+  });
+
+  it("show the rows a point of unsummarized rows stands for, where no one filter says them", () => {
+    const rows = ordersQuery();
+    const point = drills(
+      rows,
+      [
+        { column: "total", value: 12 },
+        { column: "status", value: "paid" },
+      ],
+      metadata,
+    );
+    expect(point.find((drill) => drill.kind === "underlying")?.query?.stages).toEqual([
+      {
+        filters: [call("=", [col("total"), lit(12)]), call("=", [col("status"), lit("paid")])],
+      },
+    ]);
+    // One value is said by its filter.
+    const cell = drills(rows, [{ column: "status", value: "paid" }], metadata);
+    expect(cell.map((drill) => drill.kind)).toEqual(["filter", "filter"]);
+  });
+
+  it("filter the rows a click stands for after a limit that chose them", () => {
+    const first = ordersQuery({ orderBy: [{ by: col("id"), direction: "asc" }], limit: 10 });
+    const [bin] = drills(first, [{ column: "total", from: 4, to: 5, closed: true }], metadata);
+    expect(bin?.kind).toBe("underlying");
+    expect(bin?.query?.stages).toEqual([
+      ...first.stages,
+      {
+        filters: [
+          call("and", [call(">=", [col("total"), lit(4)]), call("<=", [col("total"), lit(5)])]),
+        ],
+      },
+    ]);
+    valid(bin?.query);
   });
 
   it("offer what still applies on a partly broken question", () => {

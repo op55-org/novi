@@ -1,0 +1,490 @@
+{
+  "visualization": "funnel",
+  "documents": [
+    {
+      "name": "none",
+      "stored": { "type": "funnel", "settings": {} },
+      "account": {
+        "type": "funnel",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "funnel": {
+              "dimensions": ["step"],
+              "measures": ["count"],
+              "table": {
+                "rows": 5,
+                "fields": { "count": "number f6b112db", "step": "category 182bc6ac" }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Step", "match": "step" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "step" },
+              { "label": "Sessions", "match": "count" },
+              { "expectMissing": true, "match": "count" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "category": "step",
+                  "color": "step",
+                  "id": "funnel",
+                  "labels": true,
+                  "sort": "input",
+                  "type": "funnel",
+                  "value": "count"
+                },
+                "table": {
+                  "rows": 5,
+                  "fields": { "count": "number f6b112db", "step": "category 182bc6ac" }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": [
+                  "Visited the shop",
+                  "Viewed a product",
+                  "Added to cart",
+                  "Started checkout",
+                  "Paid"
+                ],
+                "map": {
+                  "Added to cart": "#3266d6",
+                  "Paid": "#3266d6",
+                  "Started checkout": "#3266d6",
+                  "Viewed a product": "#3266d6",
+                  "Visited the shop": "#3266d6"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC"
+          },
+          "series": [
+            { "color": "#3266d6", "key": "Visited the shop", "label": "Visited the shop" },
+            { "color": "#3266d6", "key": "Viewed a product", "label": "Viewed a product" },
+            { "color": "#3266d6", "key": "Added to cart", "label": "Added to cart" },
+            { "color": "#3266d6", "key": "Started checkout", "label": "Started checkout" },
+            { "color": "#3266d6", "key": "Paid", "label": "Paid" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "labels true",
+      "stored": { "type": "funnel", "settings": { "labels": true } },
+      "account": {
+        "type": "funnel",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "funnel": {
+              "dimensions": ["step"],
+              "measures": ["count"],
+              "table": {
+                "rows": 5,
+                "fields": { "count": "number f6b112db", "step": "category 182bc6ac" }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Step", "match": "step" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "step" },
+              { "label": "Sessions", "match": "count" },
+              { "expectMissing": true, "match": "count" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "category": "step",
+                  "color": "step",
+                  "id": "funnel",
+                  "labels": true,
+                  "sort": "input",
+                  "type": "funnel",
+                  "value": "count"
+                },
+                "table": {
+                  "rows": 5,
+                  "fields": { "count": "number f6b112db", "step": "category 182bc6ac" }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": [
+                  "Visited the shop",
+                  "Viewed a product",
+                  "Added to cart",
+                  "Started checkout",
+                  "Paid"
+                ],
+                "map": {
+                  "Added to cart": "#3266d6",
+                  "Paid": "#3266d6",
+                  "Started checkout": "#3266d6",
+                  "Viewed a product": "#3266d6",
+                  "Visited the shop": "#3266d6"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC"
+          },
+          "series": [
+            { "color": "#3266d6", "key": "Visited the shop", "label": "Visited the shop" },
+            { "color": "#3266d6", "key": "Viewed a product", "label": "Viewed a product" },
+            { "color": "#3266d6", "key": "Added to cart", "label": "Added to cart" },
+            { "color": "#3266d6", "key": "Started checkout", "label": "Started checkout" },
+            { "color": "#3266d6", "key": "Paid", "label": "Paid" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "labels false",
+      "stored": { "type": "funnel", "settings": { "labels": false } },
+      "account": {
+        "type": "funnel",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "funnel": {
+              "dimensions": ["step"],
+              "measures": ["count"],
+              "table": {
+                "rows": 5,
+                "fields": { "count": "number f6b112db", "step": "category 182bc6ac" }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Step", "match": "step" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "step" },
+              { "label": "Sessions", "match": "count" },
+              { "expectMissing": true, "match": "count" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "category": "step",
+                  "color": "step",
+                  "id": "funnel",
+                  "labels": false,
+                  "sort": "input",
+                  "type": "funnel",
+                  "value": "count"
+                },
+                "table": {
+                  "rows": 5,
+                  "fields": { "count": "number f6b112db", "step": "category 182bc6ac" }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": [
+                  "Visited the shop",
+                  "Viewed a product",
+                  "Added to cart",
+                  "Started checkout",
+                  "Paid"
+                ],
+                "map": {
+                  "Added to cart": "#3266d6",
+                  "Paid": "#3266d6",
+                  "Started checkout": "#3266d6",
+                  "Viewed a product": "#3266d6",
+                  "Visited the shop": "#3266d6"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC"
+          },
+          "series": [
+            { "color": "#3266d6", "key": "Visited the shop", "label": "Visited the shop" },
+            { "color": "#3266d6", "key": "Viewed a product", "label": "Viewed a product" },
+            { "color": "#3266d6", "key": "Added to cart", "label": "Added to cart" },
+            { "color": "#3266d6", "key": "Started checkout", "label": "Started checkout" },
+            { "color": "#3266d6", "key": "Paid", "label": "Paid" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "sort \"input\"",
+      "stored": { "type": "funnel", "settings": { "sort": "input" } },
+      "account": {
+        "type": "funnel",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "funnel": {
+              "dimensions": ["step"],
+              "measures": ["count"],
+              "table": {
+                "rows": 5,
+                "fields": { "count": "number f6b112db", "step": "category 182bc6ac" }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Step", "match": "step" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "step" },
+              { "label": "Sessions", "match": "count" },
+              { "expectMissing": true, "match": "count" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "category": "step",
+                  "color": "step",
+                  "id": "funnel",
+                  "labels": true,
+                  "sort": "input",
+                  "type": "funnel",
+                  "value": "count"
+                },
+                "table": {
+                  "rows": 5,
+                  "fields": { "count": "number f6b112db", "step": "category 182bc6ac" }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": [
+                  "Visited the shop",
+                  "Viewed a product",
+                  "Added to cart",
+                  "Started checkout",
+                  "Paid"
+                ],
+                "map": {
+                  "Added to cart": "#3266d6",
+                  "Paid": "#3266d6",
+                  "Started checkout": "#3266d6",
+                  "Viewed a product": "#3266d6",
+                  "Visited the shop": "#3266d6"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC"
+          },
+          "series": [
+            { "color": "#3266d6", "key": "Visited the shop", "label": "Visited the shop" },
+            { "color": "#3266d6", "key": "Viewed a product", "label": "Viewed a product" },
+            { "color": "#3266d6", "key": "Added to cart", "label": "Added to cart" },
+            { "color": "#3266d6", "key": "Started checkout", "label": "Started checkout" },
+            { "color": "#3266d6", "key": "Paid", "label": "Paid" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "sort \"value\"",
+      "stored": { "type": "funnel", "settings": { "sort": "value" } },
+      "account": {
+        "type": "funnel",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "funnel": {
+              "dimensions": ["step"],
+              "measures": ["count"],
+              "table": {
+                "rows": 5,
+                "fields": { "count": "number f6b112db", "step": "category 182bc6ac" }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Step", "match": "step" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "step" },
+              { "label": "Sessions", "match": "count" },
+              { "expectMissing": true, "match": "count" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "category": "step",
+                  "color": "step",
+                  "id": "funnel",
+                  "labels": true,
+                  "sort": "value",
+                  "type": "funnel",
+                  "value": "count"
+                },
+                "table": {
+                  "rows": 5,
+                  "fields": { "count": "number f6b112db", "step": "category 182bc6ac" }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": [
+                  "Visited the shop",
+                  "Viewed a product",
+                  "Added to cart",
+                  "Started checkout",
+                  "Paid"
+                ],
+                "map": {
+                  "Added to cart": "#3266d6",
+                  "Paid": "#3266d6",
+                  "Started checkout": "#3266d6",
+                  "Viewed a product": "#3266d6",
+                  "Visited the shop": "#3266d6"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC"
+          },
+          "series": [
+            { "color": "#3266d6", "key": "Visited the shop", "label": "Visited the shop" },
+            { "color": "#3266d6", "key": "Viewed a product", "label": "Viewed a product" },
+            { "color": "#3266d6", "key": "Added to cart", "label": "Added to cart" },
+            { "color": "#3266d6", "key": "Started checkout", "label": "Started checkout" },
+            { "color": "#3266d6", "key": "Paid", "label": "Paid" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    }
+  ]
+}

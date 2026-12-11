@@ -1,0 +1,2464 @@
+{
+  "visualization": "row",
+  "documents": [
+    {
+      "name": "none",
+      "stored": { "type": "row", "settings": {} },
+      "account": {
+        "type": "row",
+        "drawing": {
+          "annotations": [],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar": {
+              "dimensions": ["product__title", "product__category"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 19,
+                "fields": {
+                  "product__category": "category 63588f94",
+                  "product__title": "category 92078b14",
+                  "sum_total": "number f7134daf"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              { "label": "Product → Title", "match": "product__title" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__title"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "guides": [{ "labels": { "overlap": "show" }, "scale": "y", "type": "axis" }],
+            "legend": {
+              "include": [{ "scale": "color" }],
+              "maxShare": 0.5,
+              "place": { "side": "top" }
+            },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "encode": { "color": { "field": "product__category" } },
+                  "id": "bar",
+                  "orient": "y",
+                  "series": false,
+                  "type": "bar",
+                  "x": "sum_total",
+                  "y": "product__title"
+                },
+                "table": {
+                  "rows": 19,
+                  "fields": {
+                    "product__category": "category 63588f94",
+                    "product__title": "category 92078b14",
+                    "sum_total": "number f7134daf"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total"
+            },
+            "y": {
+              "domain": [
+                "Kite",
+                "Headlamp",
+                "Puzzle, 1000 pieces",
+                "Hiking poles",
+                "Raised bed kit",
+                "Bread baking",
+                "Espresso maker",
+                "Sleeping bag",
+                "Pruning shears",
+                "Seed starter tray",
+                "Kettle",
+                "Cutting board",
+                "Tent, 2 person",
+                "Atlas of islands",
+                "Chef's knife",
+                "Wooden train set",
+                "Cast iron pan",
+                "Watering can",
+                "Field guide to birds"
+              ],
+              "show": true
+            }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "stack \"none\"",
+      "stored": { "type": "row", "settings": { "stack": "none" } },
+      "account": {
+        "type": "row",
+        "drawing": {
+          "annotations": [],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar": {
+              "dimensions": ["product__title", "product__category"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 19,
+                "fields": {
+                  "product__category": "category 63588f94",
+                  "product__title": "category 92078b14",
+                  "sum_total": "number f7134daf"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              { "label": "Product → Title", "match": "product__title" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__title"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "guides": [{ "labels": { "overlap": "show" }, "scale": "y", "type": "axis" }],
+            "legend": {
+              "include": [{ "scale": "color" }],
+              "maxShare": 0.5,
+              "place": { "side": "top" }
+            },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "encode": { "color": { "field": "product__category" } },
+                  "id": "bar",
+                  "orient": "y",
+                  "series": false,
+                  "type": "bar",
+                  "x": "sum_total",
+                  "y": "product__title"
+                },
+                "table": {
+                  "rows": 19,
+                  "fields": {
+                    "product__category": "category 63588f94",
+                    "product__title": "category 92078b14",
+                    "sum_total": "number f7134daf"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total"
+            },
+            "y": {
+              "domain": [
+                "Kite",
+                "Headlamp",
+                "Puzzle, 1000 pieces",
+                "Hiking poles",
+                "Raised bed kit",
+                "Bread baking",
+                "Espresso maker",
+                "Sleeping bag",
+                "Pruning shears",
+                "Seed starter tray",
+                "Kettle",
+                "Cutting board",
+                "Tent, 2 person",
+                "Atlas of islands",
+                "Chef's knife",
+                "Wooden train set",
+                "Cast iron pan",
+                "Watering can",
+                "Field guide to birds"
+              ],
+              "show": true
+            }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "stack \"stacked\"",
+      "stored": { "type": "row", "settings": { "stack": "stacked" } },
+      "account": {
+        "type": "row",
+        "drawing": {
+          "annotations": [],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar": {
+              "dimensions": ["product__title", "product__category"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 19,
+                "fields": {
+                  "product__category": "category 63588f94",
+                  "product__title": "category 92078b14",
+                  "sum_total": "number f7134daf"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              { "label": "Product → Title", "match": "product__title" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__title"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "guides": [{ "labels": { "overlap": "show" }, "scale": "y", "type": "axis" }],
+            "legend": {
+              "include": [{ "scale": "color" }],
+              "maxShare": 0.5,
+              "place": { "side": "top" }
+            },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "encode": { "color": { "field": "product__category" } },
+                  "id": "bar",
+                  "orient": "y",
+                  "series": false,
+                  "stack": true,
+                  "type": "bar",
+                  "x": "sum_total",
+                  "y": "product__title"
+                },
+                "table": {
+                  "rows": 19,
+                  "fields": {
+                    "product__category": "category 63588f94",
+                    "product__title": "category 92078b14",
+                    "sum_total": "number f7134daf"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total"
+            },
+            "y": {
+              "domain": [
+                "Kite",
+                "Headlamp",
+                "Puzzle, 1000 pieces",
+                "Hiking poles",
+                "Raised bed kit",
+                "Bread baking",
+                "Espresso maker",
+                "Sleeping bag",
+                "Pruning shears",
+                "Seed starter tray",
+                "Kettle",
+                "Cutting board",
+                "Tent, 2 person",
+                "Atlas of islands",
+                "Chef's knife",
+                "Wooden train set",
+                "Cast iron pan",
+                "Watering can",
+                "Field guide to birds"
+              ],
+              "show": true
+            }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "stack \"normalized\"",
+      "stored": { "type": "row", "settings": { "stack": "normalized" } },
+      "account": {
+        "type": "row",
+        "drawing": {
+          "annotations": [],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar": {
+              "dimensions": ["product__title", "product__category"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 19,
+                "fields": {
+                  "product__category": "category 63588f94",
+                  "product__title": "category 92078b14",
+                  "sum_total": "number f7134daf"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              { "label": "Product → Title", "match": "product__title" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__title"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "guides": [{ "labels": { "overlap": "show" }, "scale": "y", "type": "axis" }],
+            "legend": {
+              "include": [{ "scale": "color" }],
+              "maxShare": 0.5,
+              "place": { "side": "top" }
+            },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "encode": { "color": { "field": "product__category" } },
+                  "id": "bar",
+                  "orient": "y",
+                  "series": false,
+                  "stack": "fill",
+                  "type": "bar",
+                  "x": "sum_total",
+                  "y": "product__title"
+                },
+                "table": {
+                  "rows": 19,
+                  "fields": {
+                    "product__category": "category 63588f94",
+                    "product__title": "category 92078b14",
+                    "sum_total": "number f7134daf"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "format": { "maximumFractionDigits": 0, "style": "percent" },
+              "show": true,
+              "title": "Sum of Total",
+              "tooltipFormat": { "maximumSignificantDigits": 3, "style": "percent" }
+            },
+            "y": {
+              "domain": [
+                "Kite",
+                "Headlamp",
+                "Puzzle, 1000 pieces",
+                "Hiking poles",
+                "Raised bed kit",
+                "Bread baking",
+                "Espresso maker",
+                "Sleeping bag",
+                "Pruning shears",
+                "Seed starter tray",
+                "Kettle",
+                "Cutting board",
+                "Tent, 2 person",
+                "Atlas of islands",
+                "Chef's knife",
+                "Wooden train set",
+                "Cast iron pan",
+                "Watering can",
+                "Field guide to birds"
+              ],
+              "show": true
+            }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "sort \"data\"",
+      "stored": { "type": "row", "settings": { "sort": "data" } },
+      "account": {
+        "type": "row",
+        "drawing": {
+          "annotations": [],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar": {
+              "dimensions": ["product__title", "product__category"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 19,
+                "fields": {
+                  "product__category": "category 63588f94",
+                  "product__title": "category 92078b14",
+                  "sum_total": "number f7134daf"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              { "label": "Product → Title", "match": "product__title" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__title"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "guides": [{ "labels": { "overlap": "show" }, "scale": "y", "type": "axis" }],
+            "legend": {
+              "include": [{ "scale": "color" }],
+              "maxShare": 0.5,
+              "place": { "side": "top" }
+            },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "encode": { "color": { "field": "product__category" } },
+                  "id": "bar",
+                  "orient": "y",
+                  "series": false,
+                  "type": "bar",
+                  "x": "sum_total",
+                  "y": "product__title"
+                },
+                "table": {
+                  "rows": 19,
+                  "fields": {
+                    "product__category": "category 63588f94",
+                    "product__title": "category 92078b14",
+                    "sum_total": "number f7134daf"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total"
+            },
+            "y": { "show": true }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "sort \"descending\"",
+      "stored": { "type": "row", "settings": { "sort": "descending" } },
+      "account": {
+        "type": "row",
+        "drawing": {
+          "annotations": [],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar": {
+              "dimensions": ["product__title", "product__category"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 19,
+                "fields": {
+                  "product__category": "category 63588f94",
+                  "product__title": "category 92078b14",
+                  "sum_total": "number f7134daf"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              { "label": "Product → Title", "match": "product__title" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__title"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "guides": [{ "labels": { "overlap": "show" }, "scale": "y", "type": "axis" }],
+            "legend": {
+              "include": [{ "scale": "color" }],
+              "maxShare": 0.5,
+              "place": { "side": "top" }
+            },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "encode": { "color": { "field": "product__category" } },
+                  "id": "bar",
+                  "orient": "y",
+                  "series": false,
+                  "type": "bar",
+                  "x": "sum_total",
+                  "y": "product__title"
+                },
+                "table": {
+                  "rows": 19,
+                  "fields": {
+                    "product__category": "category 63588f94",
+                    "product__title": "category 92078b14",
+                    "sum_total": "number f7134daf"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total"
+            },
+            "y": {
+              "domain": [
+                "Kite",
+                "Headlamp",
+                "Puzzle, 1000 pieces",
+                "Hiking poles",
+                "Raised bed kit",
+                "Bread baking",
+                "Espresso maker",
+                "Sleeping bag",
+                "Pruning shears",
+                "Seed starter tray",
+                "Kettle",
+                "Cutting board",
+                "Tent, 2 person",
+                "Atlas of islands",
+                "Chef's knife",
+                "Wooden train set",
+                "Cast iron pan",
+                "Watering can",
+                "Field guide to birds"
+              ],
+              "show": true
+            }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "sort \"ascending\"",
+      "stored": { "type": "row", "settings": { "sort": "ascending" } },
+      "account": {
+        "type": "row",
+        "drawing": {
+          "annotations": [],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar": {
+              "dimensions": ["product__title", "product__category"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 19,
+                "fields": {
+                  "product__category": "category 63588f94",
+                  "product__title": "category 92078b14",
+                  "sum_total": "number f7134daf"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              { "label": "Product → Title", "match": "product__title" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__title"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "guides": [{ "labels": { "overlap": "show" }, "scale": "y", "type": "axis" }],
+            "legend": {
+              "include": [{ "scale": "color" }],
+              "maxShare": 0.5,
+              "place": { "side": "top" }
+            },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "encode": { "color": { "field": "product__category" } },
+                  "id": "bar",
+                  "orient": "y",
+                  "series": false,
+                  "type": "bar",
+                  "x": "sum_total",
+                  "y": "product__title"
+                },
+                "table": {
+                  "rows": 19,
+                  "fields": {
+                    "product__category": "category 63588f94",
+                    "product__title": "category 92078b14",
+                    "sum_total": "number f7134daf"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total"
+            },
+            "y": {
+              "domain": [
+                "Field guide to birds",
+                "Watering can",
+                "Cast iron pan",
+                "Wooden train set",
+                "Chef's knife",
+                "Atlas of islands",
+                "Tent, 2 person",
+                "Cutting board",
+                "Kettle",
+                "Seed starter tray",
+                "Pruning shears",
+                "Sleeping bag",
+                "Espresso maker",
+                "Bread baking",
+                "Raised bed kit",
+                "Hiking poles",
+                "Puzzle, 1000 pieces",
+                "Headlamp",
+                "Kite"
+              ],
+              "show": true
+            }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "labels true",
+      "stored": { "type": "row", "settings": { "labels": true } },
+      "account": {
+        "type": "row",
+        "drawing": {
+          "annotations": [],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar": {
+              "dimensions": ["product__title", "product__category"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 19,
+                "fields": {
+                  "product__category": "category 63588f94",
+                  "product__title": "category 92078b14",
+                  "sum_total": "number f7134daf"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              { "label": "Product → Title", "match": "product__title" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__title"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "guides": [{ "labels": { "overlap": "show" }, "scale": "y", "type": "axis" }],
+            "legend": {
+              "include": [{ "scale": "color" }],
+              "maxShare": 0.5,
+              "place": { "side": "top" }
+            },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "encode": { "color": { "field": "product__category" } },
+                  "id": "bar",
+                  "labels": true,
+                  "orient": "y",
+                  "series": false,
+                  "type": "bar",
+                  "x": "sum_total",
+                  "y": "product__title"
+                },
+                "table": {
+                  "rows": 19,
+                  "fields": {
+                    "product__category": "category 63588f94",
+                    "product__title": "category 92078b14",
+                    "sum_total": "number f7134daf"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total"
+            },
+            "y": {
+              "domain": [
+                "Kite",
+                "Headlamp",
+                "Puzzle, 1000 pieces",
+                "Hiking poles",
+                "Raised bed kit",
+                "Bread baking",
+                "Espresso maker",
+                "Sleeping bag",
+                "Pruning shears",
+                "Seed starter tray",
+                "Kettle",
+                "Cutting board",
+                "Tent, 2 person",
+                "Atlas of islands",
+                "Chef's knife",
+                "Wooden train set",
+                "Cast iron pan",
+                "Watering can",
+                "Field guide to birds"
+              ],
+              "show": true
+            }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "labels false",
+      "stored": { "type": "row", "settings": { "labels": false } },
+      "account": {
+        "type": "row",
+        "drawing": {
+          "annotations": [],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar": {
+              "dimensions": ["product__title", "product__category"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 19,
+                "fields": {
+                  "product__category": "category 63588f94",
+                  "product__title": "category 92078b14",
+                  "sum_total": "number f7134daf"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              { "label": "Product → Title", "match": "product__title" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__title"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "guides": [{ "labels": { "overlap": "show" }, "scale": "y", "type": "axis" }],
+            "legend": {
+              "include": [{ "scale": "color" }],
+              "maxShare": 0.5,
+              "place": { "side": "top" }
+            },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "encode": { "color": { "field": "product__category" } },
+                  "id": "bar",
+                  "orient": "y",
+                  "series": false,
+                  "type": "bar",
+                  "x": "sum_total",
+                  "y": "product__title"
+                },
+                "table": {
+                  "rows": 19,
+                  "fields": {
+                    "product__category": "category 63588f94",
+                    "product__title": "category 92078b14",
+                    "sum_total": "number f7134daf"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total"
+            },
+            "y": {
+              "domain": [
+                "Kite",
+                "Headlamp",
+                "Puzzle, 1000 pieces",
+                "Hiking poles",
+                "Raised bed kit",
+                "Bread baking",
+                "Espresso maker",
+                "Sleeping bag",
+                "Pruning shears",
+                "Seed starter tray",
+                "Kettle",
+                "Cutting board",
+                "Tent, 2 person",
+                "Atlas of islands",
+                "Chef's knife",
+                "Wooden train set",
+                "Cast iron pan",
+                "Watering can",
+                "Field guide to birds"
+              ],
+              "show": true
+            }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "legend \"top\"",
+      "stored": { "type": "row", "settings": { "legend": "top" } },
+      "account": {
+        "type": "row",
+        "drawing": {
+          "annotations": [],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar": {
+              "dimensions": ["product__title", "product__category"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 19,
+                "fields": {
+                  "product__category": "category 63588f94",
+                  "product__title": "category 92078b14",
+                  "sum_total": "number f7134daf"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              { "label": "Product → Title", "match": "product__title" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__title"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "guides": [{ "labels": { "overlap": "show" }, "scale": "y", "type": "axis" }],
+            "legend": {
+              "include": [{ "scale": "color" }],
+              "maxShare": 0.5,
+              "place": { "side": "top" }
+            },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "encode": { "color": { "field": "product__category" } },
+                  "id": "bar",
+                  "orient": "y",
+                  "series": false,
+                  "type": "bar",
+                  "x": "sum_total",
+                  "y": "product__title"
+                },
+                "table": {
+                  "rows": 19,
+                  "fields": {
+                    "product__category": "category 63588f94",
+                    "product__title": "category 92078b14",
+                    "sum_total": "number f7134daf"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total"
+            },
+            "y": {
+              "domain": [
+                "Kite",
+                "Headlamp",
+                "Puzzle, 1000 pieces",
+                "Hiking poles",
+                "Raised bed kit",
+                "Bread baking",
+                "Espresso maker",
+                "Sleeping bag",
+                "Pruning shears",
+                "Seed starter tray",
+                "Kettle",
+                "Cutting board",
+                "Tent, 2 person",
+                "Atlas of islands",
+                "Chef's knife",
+                "Wooden train set",
+                "Cast iron pan",
+                "Watering can",
+                "Field guide to birds"
+              ],
+              "show": true
+            }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "legend \"bottom\"",
+      "stored": { "type": "row", "settings": { "legend": "bottom" } },
+      "account": {
+        "type": "row",
+        "drawing": {
+          "annotations": [],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar": {
+              "dimensions": ["product__title", "product__category"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 19,
+                "fields": {
+                  "product__category": "category 63588f94",
+                  "product__title": "category 92078b14",
+                  "sum_total": "number f7134daf"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              { "label": "Product → Title", "match": "product__title" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__title"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "guides": [{ "labels": { "overlap": "show" }, "scale": "y", "type": "axis" }],
+            "legend": {
+              "include": [{ "scale": "color" }],
+              "maxShare": 0.5,
+              "place": { "side": "bottom" }
+            },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "encode": { "color": { "field": "product__category" } },
+                  "id": "bar",
+                  "orient": "y",
+                  "series": false,
+                  "type": "bar",
+                  "x": "sum_total",
+                  "y": "product__title"
+                },
+                "table": {
+                  "rows": 19,
+                  "fields": {
+                    "product__category": "category 63588f94",
+                    "product__title": "category 92078b14",
+                    "sum_total": "number f7134daf"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total"
+            },
+            "y": {
+              "domain": [
+                "Kite",
+                "Headlamp",
+                "Puzzle, 1000 pieces",
+                "Hiking poles",
+                "Raised bed kit",
+                "Bread baking",
+                "Espresso maker",
+                "Sleeping bag",
+                "Pruning shears",
+                "Seed starter tray",
+                "Kettle",
+                "Cutting board",
+                "Tent, 2 person",
+                "Atlas of islands",
+                "Chef's knife",
+                "Wooden train set",
+                "Cast iron pan",
+                "Watering can",
+                "Field guide to birds"
+              ],
+              "show": true
+            }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "legend \"right\"",
+      "stored": { "type": "row", "settings": { "legend": "right" } },
+      "account": {
+        "type": "row",
+        "drawing": {
+          "annotations": [],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar": {
+              "dimensions": ["product__title", "product__category"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 19,
+                "fields": {
+                  "product__category": "category 63588f94",
+                  "product__title": "category 92078b14",
+                  "sum_total": "number f7134daf"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              { "label": "Product → Title", "match": "product__title" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__title"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "guides": [{ "labels": { "overlap": "show" }, "scale": "y", "type": "axis" }],
+            "legend": {
+              "include": [{ "scale": "color" }],
+              "maxShare": 0.5,
+              "place": { "side": "right" }
+            },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "encode": { "color": { "field": "product__category" } },
+                  "id": "bar",
+                  "orient": "y",
+                  "series": false,
+                  "type": "bar",
+                  "x": "sum_total",
+                  "y": "product__title"
+                },
+                "table": {
+                  "rows": 19,
+                  "fields": {
+                    "product__category": "category 63588f94",
+                    "product__title": "category 92078b14",
+                    "sum_total": "number f7134daf"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total"
+            },
+            "y": {
+              "domain": [
+                "Kite",
+                "Headlamp",
+                "Puzzle, 1000 pieces",
+                "Hiking poles",
+                "Raised bed kit",
+                "Bread baking",
+                "Espresso maker",
+                "Sleeping bag",
+                "Pruning shears",
+                "Seed starter tray",
+                "Kettle",
+                "Cutting board",
+                "Tent, 2 person",
+                "Atlas of islands",
+                "Chef's knife",
+                "Wooden train set",
+                "Cast iron pan",
+                "Watering can",
+                "Field guide to birds"
+              ],
+              "show": true
+            }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "legend \"none\"",
+      "stored": { "type": "row", "settings": { "legend": "none" } },
+      "account": {
+        "type": "row",
+        "drawing": {
+          "annotations": [],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar": {
+              "dimensions": ["product__title", "product__category"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 19,
+                "fields": {
+                  "product__category": "category 63588f94",
+                  "product__title": "category 92078b14",
+                  "sum_total": "number f7134daf"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              { "label": "Product → Title", "match": "product__title" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__title"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "guides": [{ "labels": { "overlap": "show" }, "scale": "y", "type": "axis" }],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "encode": { "color": { "field": "product__category" } },
+                  "id": "bar",
+                  "orient": "y",
+                  "series": false,
+                  "type": "bar",
+                  "x": "sum_total",
+                  "y": "product__title"
+                },
+                "table": {
+                  "rows": 19,
+                  "fields": {
+                    "product__category": "category 63588f94",
+                    "product__title": "category 92078b14",
+                    "sum_total": "number f7134daf"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total"
+            },
+            "y": {
+              "domain": [
+                "Kite",
+                "Headlamp",
+                "Puzzle, 1000 pieces",
+                "Hiking poles",
+                "Raised bed kit",
+                "Bread baking",
+                "Espresso maker",
+                "Sleeping bag",
+                "Pruning shears",
+                "Seed starter tray",
+                "Kettle",
+                "Cutting board",
+                "Tent, 2 person",
+                "Atlas of islands",
+                "Chef's knife",
+                "Wooden train set",
+                "Cast iron pan",
+                "Watering can",
+                "Field guide to birds"
+              ],
+              "show": true
+            }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "showXAxis true",
+      "stored": { "type": "row", "settings": { "showXAxis": true } },
+      "account": {
+        "type": "row",
+        "drawing": {
+          "annotations": [],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar": {
+              "dimensions": ["product__title", "product__category"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 19,
+                "fields": {
+                  "product__category": "category 63588f94",
+                  "product__title": "category 92078b14",
+                  "sum_total": "number f7134daf"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              { "label": "Product → Title", "match": "product__title" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__title"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "guides": [{ "labels": { "overlap": "show" }, "scale": "y", "type": "axis" }],
+            "legend": {
+              "include": [{ "scale": "color" }],
+              "maxShare": 0.5,
+              "place": { "side": "top" }
+            },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "encode": { "color": { "field": "product__category" } },
+                  "id": "bar",
+                  "orient": "y",
+                  "series": false,
+                  "type": "bar",
+                  "x": "sum_total",
+                  "y": "product__title"
+                },
+                "table": {
+                  "rows": 19,
+                  "fields": {
+                    "product__category": "category 63588f94",
+                    "product__title": "category 92078b14",
+                    "sum_total": "number f7134daf"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total"
+            },
+            "y": {
+              "domain": [
+                "Kite",
+                "Headlamp",
+                "Puzzle, 1000 pieces",
+                "Hiking poles",
+                "Raised bed kit",
+                "Bread baking",
+                "Espresso maker",
+                "Sleeping bag",
+                "Pruning shears",
+                "Seed starter tray",
+                "Kettle",
+                "Cutting board",
+                "Tent, 2 person",
+                "Atlas of islands",
+                "Chef's knife",
+                "Wooden train set",
+                "Cast iron pan",
+                "Watering can",
+                "Field guide to birds"
+              ],
+              "show": true
+            }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "showXAxis false",
+      "stored": { "type": "row", "settings": { "showXAxis": false } },
+      "account": {
+        "type": "row",
+        "drawing": {
+          "annotations": [],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar": {
+              "dimensions": ["product__title", "product__category"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 19,
+                "fields": {
+                  "product__category": "category 63588f94",
+                  "product__title": "category 92078b14",
+                  "sum_total": "number f7134daf"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              { "label": "Product → Title", "match": "product__title" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__title"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "guides": [{ "labels": { "overlap": "show" }, "scale": "y", "type": "axis" }],
+            "legend": {
+              "include": [{ "scale": "color" }],
+              "maxShare": 0.5,
+              "place": { "side": "top" }
+            },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "encode": { "color": { "field": "product__category" } },
+                  "id": "bar",
+                  "orient": "y",
+                  "series": false,
+                  "type": "bar",
+                  "x": "sum_total",
+                  "y": "product__title"
+                },
+                "table": {
+                  "rows": 19,
+                  "fields": {
+                    "product__category": "category 63588f94",
+                    "product__title": "category 92078b14",
+                    "sum_total": "number f7134daf"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": false,
+              "title": "Sum of Total"
+            },
+            "y": {
+              "domain": [
+                "Kite",
+                "Headlamp",
+                "Puzzle, 1000 pieces",
+                "Hiking poles",
+                "Raised bed kit",
+                "Bread baking",
+                "Espresso maker",
+                "Sleeping bag",
+                "Pruning shears",
+                "Seed starter tray",
+                "Kettle",
+                "Cutting board",
+                "Tent, 2 person",
+                "Atlas of islands",
+                "Chef's knife",
+                "Wooden train set",
+                "Cast iron pan",
+                "Watering can",
+                "Field guide to birds"
+              ],
+              "show": true
+            }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "showYAxis true",
+      "stored": { "type": "row", "settings": { "showYAxis": true } },
+      "account": {
+        "type": "row",
+        "drawing": {
+          "annotations": [],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar": {
+              "dimensions": ["product__title", "product__category"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 19,
+                "fields": {
+                  "product__category": "category 63588f94",
+                  "product__title": "category 92078b14",
+                  "sum_total": "number f7134daf"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              { "label": "Product → Title", "match": "product__title" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__title"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "guides": [{ "labels": { "overlap": "show" }, "scale": "y", "type": "axis" }],
+            "legend": {
+              "include": [{ "scale": "color" }],
+              "maxShare": 0.5,
+              "place": { "side": "top" }
+            },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "encode": { "color": { "field": "product__category" } },
+                  "id": "bar",
+                  "orient": "y",
+                  "series": false,
+                  "type": "bar",
+                  "x": "sum_total",
+                  "y": "product__title"
+                },
+                "table": {
+                  "rows": 19,
+                  "fields": {
+                    "product__category": "category 63588f94",
+                    "product__title": "category 92078b14",
+                    "sum_total": "number f7134daf"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total"
+            },
+            "y": {
+              "domain": [
+                "Kite",
+                "Headlamp",
+                "Puzzle, 1000 pieces",
+                "Hiking poles",
+                "Raised bed kit",
+                "Bread baking",
+                "Espresso maker",
+                "Sleeping bag",
+                "Pruning shears",
+                "Seed starter tray",
+                "Kettle",
+                "Cutting board",
+                "Tent, 2 person",
+                "Atlas of islands",
+                "Chef's knife",
+                "Wooden train set",
+                "Cast iron pan",
+                "Watering can",
+                "Field guide to birds"
+              ],
+              "show": true
+            }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "showYAxis false",
+      "stored": { "type": "row", "settings": { "showYAxis": false } },
+      "account": {
+        "type": "row",
+        "drawing": {
+          "annotations": [],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar": {
+              "dimensions": ["product__title", "product__category"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 19,
+                "fields": {
+                  "product__category": "category 63588f94",
+                  "product__title": "category 92078b14",
+                  "sum_total": "number f7134daf"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              { "label": "Product → Title", "match": "product__title" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__title"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "guides": [{ "labels": { "overlap": "show" }, "scale": "y", "type": "axis" }],
+            "legend": {
+              "include": [{ "scale": "color" }],
+              "maxShare": 0.5,
+              "place": { "side": "top" }
+            },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "encode": { "color": { "field": "product__category" } },
+                  "id": "bar",
+                  "orient": "y",
+                  "series": false,
+                  "type": "bar",
+                  "x": "sum_total",
+                  "y": "product__title"
+                },
+                "table": {
+                  "rows": 19,
+                  "fields": {
+                    "product__category": "category 63588f94",
+                    "product__title": "category 92078b14",
+                    "sum_total": "number f7134daf"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total"
+            },
+            "y": {
+              "domain": [
+                "Kite",
+                "Headlamp",
+                "Puzzle, 1000 pieces",
+                "Hiking poles",
+                "Raised bed kit",
+                "Bread baking",
+                "Espresso maker",
+                "Sleeping bag",
+                "Pruning shears",
+                "Seed starter tray",
+                "Kettle",
+                "Cutting board",
+                "Tent, 2 person",
+                "Atlas of islands",
+                "Chef's knife",
+                "Wooden train set",
+                "Cast iron pan",
+                "Watering can",
+                "Field guide to birds"
+              ],
+              "show": false
+            }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    }
+  ]
+}

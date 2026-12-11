@@ -5,6 +5,7 @@ import { waterfall } from "../../src/visualizations/waterfall/definition.ts";
 import { profitBridge } from "../../src/visualizations/waterfall/example.ts";
 import { describeVisualization, GONE } from "../conformance.ts";
 import { readDrawing } from "../drawn.ts";
+import { faultsOf } from "../every.ts";
 import { draw, itemClick, render } from "../helpers.ts";
 
 describeVisualization(waterfall, {
@@ -22,6 +23,23 @@ function stepNames(read: ReturnType<typeof readDrawing>): string[] {
     .filter((label) => plot !== undefined && label.y > plot.y1)
     .sort((a, b) => a.x - b.x)
     .map((label) => label.text);
+}
+
+/** Steps of a waterfall: a name and an amount, or none, each. */
+function steps(rows: [string, number | null][]) {
+  return fixtures.makeResult(
+    [
+      { name: "line", displayName: "Line", baseType: "string" },
+      {
+        name: "amount",
+        displayName: "Amount",
+        baseType: "float",
+        kind: "aggregation",
+        additive: true,
+      },
+    ],
+    rows,
+  );
 }
 
 /** A waterfall drawn, and read back. */
@@ -57,8 +75,83 @@ describe("a waterfall", () => {
     ]);
   });
 
-  it("takes the last step as the total where the result has its own", async () => {
-    const own = fixtures.makeResult(
+  it("draws the last step as the result's own balance, and says where the steps do not reach it", async () => {
+    const implementation = await waterfall.load();
+    const settings = { opening: true, closing: "last", labels: "both" };
+    // Balanced, off by ten, and with no balance of its own.
+    const balanced = steps([
+      ["Revenue", 100],
+      ["Costs", -40],
+      ["Profit", 60],
+    ]);
+    expect(faultsOf(implementation, "waterfall", balanced, settings)).toEqual([]);
+    expect((await draw("waterfall", balanced, settings)).notices).toEqual([]);
+
+    const off = steps([
+      ["Revenue", 100],
+      ["Costs", -40],
+      ["Profit", 50],
+    ]);
+    expect(faultsOf(implementation, "waterfall", off, settings)).toEqual([]);
+    const { drawn, read } = await bodies(settings, off);
+    expect(noticeTexts(drawn.notices)).toEqual([
+      "Profit is drawn at its own amount, 50; the steps before it add up to 60.",
+    ]);
+    expect(read.description).toContain("opening at 100 and closing at 50");
+    expect(stepNames(read)).toEqual(["Revenue", "Costs", "Profit"]);
+    // The bar stands from zero to 50 and is written 50, as its row says.
+    const tallest = Math.max(...read.boxes.map((box) => box.y1 - box.y0));
+    const profit = read.boxes.sort((a, b) => a.x0 - b.x0)[2];
+    expect(profit && (profit.y1 - profit.y0) / tallest).toBeCloseTo(0.5, 1);
+    expect(read.labels.map((label) => label.text)).toContain("50");
+    if (drawn.drawing.kind !== "chart") throw new Error("not a chart");
+    const info = drawn.drawing.marks.waterfall;
+    if (info === undefined) throw new Error("no waterfall mark");
+    const click = itemClick(info.table, { markId: "waterfall", row: 2, groups: [] });
+    expect(clickedValues(click, { drawing: drawn.drawing, result: off })).toEqual([
+      { column: "line", value: "Profit" },
+      { column: "amount", value: 50 },
+    ]);
+
+    const none = steps([
+      ["Revenue", 100],
+      ["Costs", -40],
+      ["Profit", null],
+    ]);
+    expect(faultsOf(implementation, "waterfall", none, settings)).toEqual([]);
+    expect((await draw("waterfall", none, settings)).notices).toEqual([]);
+
+    // A closing balance no step comes before is a balance and nothing else.
+    for (const alone of [
+      steps([["Profit", 50]]),
+      steps([
+        ["Revenue", null],
+        ["Profit", 50],
+      ]),
+    ]) {
+      expect(faultsOf(implementation, "waterfall", alone, settings)).toEqual([]);
+      expect(noticeTexts((await draw("waterfall", alone, settings)).notices)).not.toContainEqual(
+        expect.stringMatching(/add up to/),
+      );
+    }
+  });
+
+  it("starts from the first step's own amount as a starting balance", async () => {
+    const implementation = await waterfall.load();
+    const settings = { opening: true, closing: "none", labels: "both" };
+    const result = steps([
+      ["Opening", 500],
+      ["Sales", 120],
+      ["Costs", -70],
+    ]);
+    expect(faultsOf(implementation, "waterfall", result, settings)).toEqual([]);
+    const { drawn, read } = await bodies(settings, result);
+    expect(drawn.notices).toEqual([]);
+    expect(read.description).toContain("opening at 500 and closing at 550");
+  });
+
+  it("writes its values as its column writes them, as its tooltips do", async () => {
+    const result = fixtures.makeResult(
       [
         { name: "line", displayName: "Line", baseType: "string" },
         {
@@ -67,17 +160,20 @@ describe("a waterfall", () => {
           baseType: "float",
           kind: "aggregation",
           additive: true,
+          display: { format: { style: "currency", currency: "EUR" } },
         },
       ],
       [
-        ["Revenue", 100],
-        ["Costs", -40],
-        ["Profit", 60],
+        ["Revenue", 1200],
+        ["Costs", -450.5],
       ],
     );
-    const { read } = await bodies({ opening: true, closing: "last" }, own);
-    expect(read.boxes).toHaveLength(3);
-    expect(stepNames(read)).toEqual(["Revenue", "Costs", "Profit"]);
+    const settings = { labels: "both" };
+    expect(faultsOf(await waterfall.load(), "waterfall", result, settings)).toEqual([]);
+    const { read } = await bodies(settings, result);
+    expect(read.writings.map((writing) => writing.text)).toEqual(
+      expect.arrayContaining(["+€1,200.00 · €1,200.00", "-€450.50 · €749.50", "€749.50"]),
+    );
   });
 
   it("counts a step with no amount as not shown, and draws the rest", async () => {

@@ -1,8 +1,10 @@
 import type { TimeUnit } from "@novi/core";
+import { renderToSVG } from "herceg";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../src/fixtures.ts";
+import type { ChartDrawing } from "../src/index.ts";
 import { readDrawing } from "./drawn.ts";
-import { draw, render } from "./helpers.ts";
+import { draw, render, staticContext } from "./helpers.ts";
 
 /**
  * A time axis names a lone bucket so it reads by itself, as the bucket's
@@ -124,5 +126,117 @@ describe("a time axis of several buckets", () => {
     );
     expect(labels).toContain("Q1 2024");
     expect(labels).toContain("Q3 2024");
+  });
+});
+
+const DAY = 86_400_000;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** The calendar days a label writes ("Jan 5, 2025"), as days since 1970, or undefined. */
+function dayOf(label: string): number | undefined {
+  const match = /^([A-Z][a-z]{2}) (\d{1,2}), (\d{4})$/.exec(label);
+  const month = match ? MONTHS.indexOf(match[1] ?? "") : -1;
+  if (!match || month < 0) return undefined;
+  return Date.UTC(Number(match[3]), month, Number(match[2])) / DAY;
+}
+
+/**
+ * The x axis' tick labels of a chart of one count a bucket at each of
+ * `at`, drawn `width` wide, in `timeZone`.
+ */
+async function ticksOf(
+  unit: TimeUnit,
+  at: readonly number[],
+  type: string,
+  width: number,
+  timeZone = "UTC",
+): Promise<string[]> {
+  const result = fixtures.makeResult(
+    [
+      { name: "at", displayName: "At", baseType: "datetime", unit },
+      {
+        name: "count",
+        displayName: "Count",
+        baseType: "integer",
+        kind: "aggregation",
+        additive: true,
+      },
+    ],
+    at.map((value, index) => [value, index + 1]),
+    { timeZone },
+  );
+  const drawn = await draw(type, result, {}, { ...staticContext(), width });
+  const drawing = drawn.drawing as ChartDrawing;
+  const read = readDrawing(renderToSVG({ ...drawing.options, width, height: 360 }));
+  const plot = read.plots[0];
+  return read.labels
+    .filter((label) => plot !== undefined && label.y > plot.y1 && label.anchor === "middle")
+    .map((label) => label.text);
+}
+
+describe("a time axis of weeks or quarters ticks at its buckets' starts", () => {
+  // Weeks from a Sunday, a Monday, and a Saturday: two, three, and twelve of them.
+  const weeks = [
+    { from: "Sunday", first: Date.UTC(2025, 0, 5) },
+    { from: "Monday", first: Date.UTC(2025, 0, 6) },
+    { from: "Saturday", first: Date.UTC(2025, 0, 4) },
+  ];
+  for (const { from, first } of weeks) {
+    for (const count of [2, 3, 12]) {
+      it(`${count} weeks from a ${from}: each tick a week's first day`, async () => {
+        const at = Array.from({ length: count }, (_, index) => first + index * 7 * DAY);
+        // A week's first day, counted on the calendar from the first bucket's.
+        const starts = new Set(
+          Array.from({ length: count + 2 }, (_, k) => first / DAY + 7 * (k - 1)),
+        );
+        for (const type of ["bar", "line", "area", "combo"]) {
+          for (const width of [640, 300]) {
+            const ticks = await ticksOf("week", at, type, width);
+            const days = ticks.map(dayOf);
+            expect([type, width, ticks.length > 0]).toEqual([type, width, true]);
+            expect([
+              type,
+              width,
+              days.filter((day) => day === undefined || !starts.has(day)),
+            ]).toEqual([type, width, []]);
+          }
+        }
+      });
+    }
+  }
+
+  it("weeks across New York's clock change: each tick a Sunday there", async () => {
+    // Sundays at midnight in New York, before and after March 9, 2025's change.
+    const at = [
+      Date.UTC(2025, 2, 2, 5),
+      Date.UTC(2025, 2, 9, 5),
+      Date.UTC(2025, 2, 16, 4),
+      Date.UTC(2025, 2, 23, 4),
+    ];
+    const sundays = new Set([1, 2, 3, 4, 5].map((k) => Date.UTC(2025, 2, 2 + 7 * (k - 1)) / DAY));
+    for (const type of ["bar", "line"]) {
+      const ticks = await ticksOf("week", at, type, 640, "America/New_York");
+      expect(ticks.length).toBeGreaterThan(0);
+      expect(ticks.filter((tick) => !sundays.has(dayOf(tick) ?? -1))).toEqual([]);
+    }
+  });
+
+  it("quarters: each tick a quarter of its own, in order", async () => {
+    for (const count of [2, 4, 12]) {
+      const at = Array.from({ length: count }, (_, index) =>
+        Date.UTC(2024 + Math.floor(index / 4), (index % 4) * 3, 1),
+      );
+      for (const type of ["bar", "line"]) {
+        for (const width of [640, 300]) {
+          const ticks = await ticksOf("quarter", at, type, width);
+          const read = ticks.map((tick) => /^Q([1-4]) (\d{4})$/.exec(tick));
+          expect(read.every((match) => match !== null)).toBe(true);
+          const order = read.map((match) => Number(match?.[2]) * 4 + Number(match?.[1]));
+          expect(order.length).toBeGreaterThan(0);
+          // No quarter written twice, as a tick between two quarter starts would be.
+          expect(order).toEqual([...new Set(order)].sort((a, b) => a - b));
+        }
+      }
+    }
   });
 });

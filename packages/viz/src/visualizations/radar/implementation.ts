@@ -169,6 +169,7 @@ export const implementation: VisualizationImplementation<RadarSettings> = {
         settings.legend,
         info.map((one) => one.label),
         context,
+        { issues, column: series?.name ?? value.name, rows: result.rowCount },
       ),
       marks: [
         radar(rows, {

@@ -1,0 +1,515 @@
+{
+  "visualization": "radar",
+  "documents": [
+    {
+      "name": "none",
+      "stored": { "type": "radar", "settings": {} },
+      "account": {
+        "type": "radar",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "radar": {
+              "dimensions": ["product__category", "created_at_year"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 15,
+                "fields": {
+                  "created_at_year": "category f70fe5c2",
+                  "product__category": "category 28be96f1",
+                  "sum_total": "number d3267e3d"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              { "label": "Created at: Year", "match": "created_at_year" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "created_at_year"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "category": "product__category",
+                  "id": "radar",
+                  "reduce": "sum",
+                  "series": "created_at_year",
+                  "type": "radar",
+                  "value": "sum_total"
+                },
+                "table": {
+                  "rows": 15,
+                  "fields": {
+                    "created_at_year": "category f70fe5c2",
+                    "product__category": "category 28be96f1",
+                    "sum_total": "number d3267e3d"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["2024", "2025", "2026"],
+                "map": { "2024": "#ec6a2c", "2025": "#c18300", "2026": "#7651d8" },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC"
+          },
+          "series": [
+            { "color": "#ec6a2c", "key": "2024", "label": "2024" },
+            { "color": "#c18300", "key": "2025", "label": "2025" },
+            { "color": "#7651d8", "key": "2026", "label": "2026" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "legend \"top\"",
+      "stored": { "type": "radar", "settings": { "legend": "top" } },
+      "account": {
+        "type": "radar",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "radar": {
+              "dimensions": ["product__category", "created_at_year"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 15,
+                "fields": {
+                  "created_at_year": "category f70fe5c2",
+                  "product__category": "category 28be96f1",
+                  "sum_total": "number d3267e3d"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              { "label": "Created at: Year", "match": "created_at_year" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "created_at_year"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "category": "product__category",
+                  "id": "radar",
+                  "reduce": "sum",
+                  "series": "created_at_year",
+                  "type": "radar",
+                  "value": "sum_total"
+                },
+                "table": {
+                  "rows": 15,
+                  "fields": {
+                    "created_at_year": "category f70fe5c2",
+                    "product__category": "category 28be96f1",
+                    "sum_total": "number d3267e3d"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["2024", "2025", "2026"],
+                "map": { "2024": "#ec6a2c", "2025": "#c18300", "2026": "#7651d8" },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC"
+          },
+          "series": [
+            { "color": "#ec6a2c", "key": "2024", "label": "2024" },
+            { "color": "#c18300", "key": "2025", "label": "2025" },
+            { "color": "#7651d8", "key": "2026", "label": "2026" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "legend \"bottom\"",
+      "stored": { "type": "radar", "settings": { "legend": "bottom" } },
+      "account": {
+        "type": "radar",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "radar": {
+              "dimensions": ["product__category", "created_at_year"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 15,
+                "fields": {
+                  "created_at_year": "category f70fe5c2",
+                  "product__category": "category 28be96f1",
+                  "sum_total": "number d3267e3d"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              { "label": "Created at: Year", "match": "created_at_year" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "created_at_year"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "bottom" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "category": "product__category",
+                  "id": "radar",
+                  "reduce": "sum",
+                  "series": "created_at_year",
+                  "type": "radar",
+                  "value": "sum_total"
+                },
+                "table": {
+                  "rows": 15,
+                  "fields": {
+                    "created_at_year": "category f70fe5c2",
+                    "product__category": "category 28be96f1",
+                    "sum_total": "number d3267e3d"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["2024", "2025", "2026"],
+                "map": { "2024": "#ec6a2c", "2025": "#c18300", "2026": "#7651d8" },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC"
+          },
+          "series": [
+            { "color": "#ec6a2c", "key": "2024", "label": "2024" },
+            { "color": "#c18300", "key": "2025", "label": "2025" },
+            { "color": "#7651d8", "key": "2026", "label": "2026" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "legend \"right\"",
+      "stored": { "type": "radar", "settings": { "legend": "right" } },
+      "account": {
+        "type": "radar",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "radar": {
+              "dimensions": ["product__category", "created_at_year"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 15,
+                "fields": {
+                  "created_at_year": "category f70fe5c2",
+                  "product__category": "category 28be96f1",
+                  "sum_total": "number d3267e3d"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              { "label": "Created at: Year", "match": "created_at_year" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "created_at_year"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "right" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "category": "product__category",
+                  "id": "radar",
+                  "reduce": "sum",
+                  "series": "created_at_year",
+                  "type": "radar",
+                  "value": "sum_total"
+                },
+                "table": {
+                  "rows": 15,
+                  "fields": {
+                    "created_at_year": "category f70fe5c2",
+                    "product__category": "category 28be96f1",
+                    "sum_total": "number d3267e3d"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["2024", "2025", "2026"],
+                "map": { "2024": "#ec6a2c", "2025": "#c18300", "2026": "#7651d8" },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC"
+          },
+          "series": [
+            { "color": "#ec6a2c", "key": "2024", "label": "2024" },
+            { "color": "#c18300", "key": "2025", "label": "2025" },
+            { "color": "#7651d8", "key": "2026", "label": "2026" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "legend \"none\"",
+      "stored": { "type": "radar", "settings": { "legend": "none" } },
+      "account": {
+        "type": "radar",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "radar": {
+              "dimensions": ["product__category", "created_at_year"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 15,
+                "fields": {
+                  "created_at_year": "category f70fe5c2",
+                  "product__category": "category 28be96f1",
+                  "sum_total": "number d3267e3d"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              { "label": "Created at: Year", "match": "created_at_year" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "created_at_year"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "category": "product__category",
+                  "id": "radar",
+                  "reduce": "sum",
+                  "series": "created_at_year",
+                  "type": "radar",
+                  "value": "sum_total"
+                },
+                "table": {
+                  "rows": 15,
+                  "fields": {
+                    "created_at_year": "category f70fe5c2",
+                    "product__category": "category 28be96f1",
+                    "sum_total": "number d3267e3d"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["2024", "2025", "2026"],
+                "map": { "2024": "#ec6a2c", "2025": "#c18300", "2026": "#7651d8" },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC"
+          },
+          "series": [
+            { "color": "#ec6a2c", "key": "2024", "label": "2024" },
+            { "color": "#c18300", "key": "2025", "label": "2025" },
+            { "color": "#7651d8", "key": "2026", "label": "2026" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    }
+  ]
+}

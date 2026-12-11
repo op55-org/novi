@@ -1,0 +1,419 @@
+{
+  "visualization": "boxplot",
+  "documents": [
+    {
+      "name": "none",
+      "stored": { "type": "boxplot", "settings": {} },
+      "account": {
+        "type": "boxplot",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "boxes": {
+              "dimensions": ["product__category"],
+              "measures": [],
+              "table": {
+                "rows": 400,
+                "fields": {
+                  "created_at": "time dbb79993",
+                  "discount": "number 532f6d99",
+                  "first_order": "category f7f988e8",
+                  "id": "number be3bef29",
+                  "product__category": "category e2f7012f",
+                  "quantity": "number 975d6613",
+                  "status": "category 31cf1d59",
+                  "total": "number 3a098ca2"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "maximumFractionDigits": 0, "useGrouping": false },
+                "label": "ID",
+                "match": "id"
+              },
+              { "label": "Created at", "match": "created_at" },
+              { "label": "Status", "match": "status" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              {
+                "format": { "maximumFractionDigits": 0 },
+                "label": "Quantity",
+                "match": "quantity"
+              },
+              { "expectMissing": true, "match": "quantity" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Total",
+                "match": "total"
+              },
+              { "expectMissing": true, "match": "total" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Discount",
+                "match": "discount"
+              },
+              { "expectMissing": true, "match": "discount" },
+              {
+                "label": "First order",
+                "mappings": [
+                  { "text": "Yes", "value": "true" },
+                  { "text": "No", "value": "false" }
+                ],
+                "match": "first_order"
+              },
+              {
+                "mappings": [
+                  { "text": "(empty)", "value": "(empty)" },
+                  { "text": "Yes", "value": "true" },
+                  { "text": "No", "value": "false" }
+                ],
+                "match": "first_order"
+              }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "#3266d6",
+                  "fill": "#3266d6",
+                  "id": "boxes",
+                  "outliers": true,
+                  "type": "boxplot",
+                  "x": "product__category",
+                  "y": "total"
+                },
+                "table": {
+                  "rows": 400,
+                  "fields": {
+                    "created_at": "time dbb79993",
+                    "discount": "number 532f6d99",
+                    "first_order": "category f7f988e8",
+                    "id": "number be3bef29",
+                    "product__category": "category e2f7012f",
+                    "quantity": "number 975d6613",
+                    "status": "category 31cf1d59",
+                    "total": "number 3a098ca2"
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "domain": ["Toys", "Books", "Kitchen", "Outdoor", "Garden"],
+              "title": "Product → Category"
+            },
+            "y": { "format": { "maximumFractionDigits": 2 }, "title": "Total" }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "outliers true",
+      "stored": { "type": "boxplot", "settings": { "outliers": true } },
+      "account": {
+        "type": "boxplot",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "boxes": {
+              "dimensions": ["product__category"],
+              "measures": [],
+              "table": {
+                "rows": 400,
+                "fields": {
+                  "created_at": "time dbb79993",
+                  "discount": "number 532f6d99",
+                  "first_order": "category f7f988e8",
+                  "id": "number be3bef29",
+                  "product__category": "category e2f7012f",
+                  "quantity": "number 975d6613",
+                  "status": "category 31cf1d59",
+                  "total": "number 3a098ca2"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "maximumFractionDigits": 0, "useGrouping": false },
+                "label": "ID",
+                "match": "id"
+              },
+              { "label": "Created at", "match": "created_at" },
+              { "label": "Status", "match": "status" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              {
+                "format": { "maximumFractionDigits": 0 },
+                "label": "Quantity",
+                "match": "quantity"
+              },
+              { "expectMissing": true, "match": "quantity" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Total",
+                "match": "total"
+              },
+              { "expectMissing": true, "match": "total" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Discount",
+                "match": "discount"
+              },
+              { "expectMissing": true, "match": "discount" },
+              {
+                "label": "First order",
+                "mappings": [
+                  { "text": "Yes", "value": "true" },
+                  { "text": "No", "value": "false" }
+                ],
+                "match": "first_order"
+              },
+              {
+                "mappings": [
+                  { "text": "(empty)", "value": "(empty)" },
+                  { "text": "Yes", "value": "true" },
+                  { "text": "No", "value": "false" }
+                ],
+                "match": "first_order"
+              }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "#3266d6",
+                  "fill": "#3266d6",
+                  "id": "boxes",
+                  "outliers": true,
+                  "type": "boxplot",
+                  "x": "product__category",
+                  "y": "total"
+                },
+                "table": {
+                  "rows": 400,
+                  "fields": {
+                    "created_at": "time dbb79993",
+                    "discount": "number 532f6d99",
+                    "first_order": "category f7f988e8",
+                    "id": "number be3bef29",
+                    "product__category": "category e2f7012f",
+                    "quantity": "number 975d6613",
+                    "status": "category 31cf1d59",
+                    "total": "number 3a098ca2"
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "domain": ["Toys", "Books", "Kitchen", "Outdoor", "Garden"],
+              "title": "Product → Category"
+            },
+            "y": { "format": { "maximumFractionDigits": 2 }, "title": "Total" }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "outliers false",
+      "stored": { "type": "boxplot", "settings": { "outliers": false } },
+      "account": {
+        "type": "boxplot",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "boxes": {
+              "dimensions": ["product__category"],
+              "measures": [],
+              "table": {
+                "rows": 400,
+                "fields": {
+                  "created_at": "time dbb79993",
+                  "discount": "number 532f6d99",
+                  "first_order": "category f7f988e8",
+                  "id": "number be3bef29",
+                  "product__category": "category e2f7012f",
+                  "quantity": "number 975d6613",
+                  "status": "category 31cf1d59",
+                  "total": "number 3a098ca2"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "maximumFractionDigits": 0, "useGrouping": false },
+                "label": "ID",
+                "match": "id"
+              },
+              { "label": "Created at", "match": "created_at" },
+              { "label": "Status", "match": "status" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              {
+                "format": { "maximumFractionDigits": 0 },
+                "label": "Quantity",
+                "match": "quantity"
+              },
+              { "expectMissing": true, "match": "quantity" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Total",
+                "match": "total"
+              },
+              { "expectMissing": true, "match": "total" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Discount",
+                "match": "discount"
+              },
+              { "expectMissing": true, "match": "discount" },
+              {
+                "label": "First order",
+                "mappings": [
+                  { "text": "Yes", "value": "true" },
+                  { "text": "No", "value": "false" }
+                ],
+                "match": "first_order"
+              },
+              {
+                "mappings": [
+                  { "text": "(empty)", "value": "(empty)" },
+                  { "text": "Yes", "value": "true" },
+                  { "text": "No", "value": "false" }
+                ],
+                "match": "first_order"
+              }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "#3266d6",
+                  "fill": "#3266d6",
+                  "id": "boxes",
+                  "outliers": false,
+                  "type": "boxplot",
+                  "x": "product__category",
+                  "y": "total"
+                },
+                "table": {
+                  "rows": 400,
+                  "fields": {
+                    "created_at": "time dbb79993",
+                    "discount": "number 532f6d99",
+                    "first_order": "category f7f988e8",
+                    "id": "number be3bef29",
+                    "product__category": "category e2f7012f",
+                    "quantity": "number 975d6613",
+                    "status": "category 31cf1d59",
+                    "total": "number 3a098ca2"
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "domain": ["Toys", "Books", "Kitchen", "Outdoor", "Garden"],
+              "title": "Product → Category"
+            },
+            "y": { "format": { "maximumFractionDigits": 2 }, "title": "Total" }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    }
+  ]
+}

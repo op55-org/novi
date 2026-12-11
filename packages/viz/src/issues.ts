@@ -65,6 +65,9 @@ export const ISSUE_MESSAGES: Readonly<Record<DrawingIssueReason, string>> = {
   "cut-off": "{count} rows go past the ends set for the axis and are cut off.",
   shared: "{count} rows share a cell, and values of {column} cannot be combined.",
   gathered: "{count} smaller slices are gathered as “{other}”.",
+  unnamed:
+    "{count} series are drawn with no legend, for want of room to name them; point at one to see its name.",
+  unbalanced: "{step} is drawn at its own amount, {amount}; the steps before it add up to {total}.",
 };
 
 /** A dial's ends are its own, not an axis': what its rows past them are said in. */
@@ -72,9 +75,15 @@ export const PAST_DIAL = "{count} rows go past the ends set for the dial and are
 
 /**
  * Reasons whose rows are drawn, only not as they are: cut off at a set
- * end, or gathered with others into one part.
+ * end, gathered with others into one part, of series a legend does
+ * not name, or a balance the steps before it do not add up to.
  */
-export const DRAWN_OTHERWISE: ReadonlySet<DrawingIssueReason> = new Set(["cut-off", "gathered"]);
+export const DRAWN_OTHERWISE: ReadonlySet<DrawingIssueReason> = new Set([
+  "cut-off",
+  "gathered",
+  "unnamed",
+  "unbalanced",
+]);
 
 /** What else an issue's words say, besides its rows and column. */
 export interface IssueDetail {
@@ -82,8 +91,10 @@ export interface IssueDetail {
   place?: readonly string[];
   /** Where the ends rows pass are: an axis' (the default), or a dial's (`cut-off`). */
   ends?: "axis" | "dial";
-  /** What is counted, where it is not rows: a pie's slices gathered (`gathered`). */
+  /** What is counted, where it is not rows: a pie's slices gathered (`gathered`), series unnamed (`unnamed`). */
   count?: number;
+  /** Values the words name, written as their columns write them: a balance and the sum before it (`unbalanced`). */
+  words?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -154,6 +165,7 @@ export class IssueList {
               ? this.#say("{first} and {second}", { first: place[0] ?? "", second: place[1] ?? "" })
               : place.join(", "),
           other: this.#say("Other"),
+          ...detail.words,
         }),
       };
     });

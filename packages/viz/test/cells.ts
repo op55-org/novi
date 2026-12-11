@@ -1,6 +1,7 @@
 import type { ResultSet } from "@novi/core";
-import { columnNamed, EMPTY, isAdditive } from "../src/index.ts";
+import { columnNamed, EMPTY } from "../src/index.ts";
 import { fieldOf } from "./accounting.ts";
+import { addsUp } from "./adds.ts";
 import type { DrawingRead, Ramp, Rect } from "./drawn.ts";
 import { type DataMark, keyOf, type Naming, rowValue } from "./placed.ts";
 import { keysInOrder, says, ticksOf, writtenNumber } from "./texts.ts";
@@ -12,8 +13,9 @@ import { keysInOrder, says, ticksOf, writtenNumber } from "./texts.ts";
  * first at the top of the side axis; a number's or a time's ascending,
  * upward along the side axis).
  * Each row with a place on both axes and a value has its cell, with the
- * sum of the rows sharing it where its measure adds up, else the last: in the bands the axes name for its two
- * places, a band wide and high, in the color its value takes on the color
+ * sum of the rows sharing it where its measure adds up, else the last: in
+ * the bands the axes name for its two places (a band for each place a row
+ * holds, a value or none, so rows of none leave a gap), a band wide and high, in the color its value takes on the color
  * scale the legend draws, whose ends are the lowest and highest values
  * drawn: along it by the value, or by its logarithm where the mark's
  * colors are logarithmic (`colorType: "log"`). A grid of more cells is one image, and only its rows are
@@ -93,11 +95,12 @@ export function cellFaults(
     // Each cell's rows: a place on each axis and a value. A cell of a measure
     // that adds up shows its rows' sum; of any other, its last row.
     const column = columnNamed(result.columns, color);
-    const summed = column !== undefined && isAdditive(column);
+    const summed = column !== undefined && addsUp(column);
     const cells = new Map<string, { x: string; y: string; value: number }>();
+    // The places of rows with a place on both axes, a value or none: a
+    // row of no value is a gap in its bands, which stand all the same.
+    const places = { x: new Set<string>(), y: new Set<string>() };
     for (let row = 0; row < result.rowCount; row++) {
-      const value = rowValue(result, color, row);
-      if (typeof value !== "number" || !Number.isFinite(value)) continue;
       // A number or a time places a cell where it is finite.
       const placed = (field: string) => {
         const at = rowValue(result, field, row);
@@ -106,6 +109,10 @@ export function cellFaults(
       if (!placed(x) || !placed(y)) continue;
       const xKey = keyOf(rowValue(result, x, row));
       const yKey = keyOf(rowValue(result, y, row));
+      places.x.add(xKey);
+      places.y.add(yKey);
+      const value = rowValue(result, color, row);
+      if (typeof value !== "number" || !Number.isFinite(value)) continue;
       const at = JSON.stringify([xKey, yKey]);
       const before = summed ? (cells.get(at)?.value ?? 0) : 0;
       cells.set(at, { x: xKey, y: yKey, value: before + value });
@@ -136,14 +143,18 @@ export function cellFaults(
     }
     const low = writtenNumber(ramp.low ?? "");
     const high = writtenNumber(ramp.high ?? "");
-    if (low === undefined || high === undefined || !says(low, lowest) || !says(high, highest)) {
+    // Each end says its value, or is written as the column writes it (a
+    // format a person chose may write a value short of its last digit as 0).
+    const end = (text: string | undefined, read: typeof low, value: number) =>
+      read !== undefined && (says(read, value) || text === naming.written(color, value));
+    if (!end(ramp.low, low, lowest) || !end(ramp.high, high, highest)) {
       faults.push(
         `its color scale runs from ${ramp.low ?? "nothing"} to ${ramp.high ?? "nothing"} for values from ${naming.written(color, lowest)} to ${naming.written(color, highest)}`,
       );
     }
     // The bands, each named where the axis names it.
-    const xBands = bandsOf(result, x, new Set([...cells.values()].map((cell) => cell.x)));
-    const yBands = bandsOf(result, y, new Set([...cells.values()].map((cell) => cell.y)));
+    const xBands = bandsOf(result, x, places.x);
+    const yBands = bandsOf(result, y, places.y);
     const width = (plot.x1 - plot.x0) / Math.max(1, xBands.length);
     const height = (plot.y1 - plot.y0) / Math.max(1, yBands.length);
     // The band a place along the side axis is in: from the top, or from the bottom for numbers.

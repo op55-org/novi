@@ -1,5 +1,6 @@
 import type { ResultSet } from "@novi/core";
 import { type ColumnSpec, makeResult, periods } from "../src/fixtures.ts";
+import { EMPTY } from "../src/index.ts";
 
 /**
  * Results made as a cross of what a drawing can get wrong: each kind of
@@ -9,7 +10,14 @@ import { type ColumnSpec, makeResult, periods } from "../src/fixtures.ts";
  * negative and zero values, values of both signs in every stack (each
  * place's series, and each row's measures, alternate in sign), a group on
  * two rows, a row left out (so the series of two groupings do not cover
- * the same positions), a period with no rows, and the rows cut short.
+ * the same positions), a period with no rows, names that read alike (the
+ * empty group's key's own characters, a text beginning with them,
+ * "(empty)", and "null", beside a group of no value), names alike but
+ * for case and a trailing space, one row and none, a measure missing at the
+ * end, of 1e-12 and 1e18, and a series of none, and the rows cut short;
+ * then results hard by their size or times (`hardResults`). Numbers past
+ * 2^53 and decimals of thirty digits are `exact.test.ts`'s, over every
+ * chart.
  */
 
 type Value = string | number | null;
@@ -53,6 +61,19 @@ const GROUPINGS = {
     values: [-10, 0, 10],
   },
 } satisfies Record<string, Grouping>;
+
+/**
+ * The name grouping's values as texts that read alike: the empty group's
+ * key's own characters, a text beginning with them, and "(empty)".
+ */
+const READ_ALIKE: Readonly<Record<string, string>> = {
+  A: EMPTY,
+  B: `${EMPTY}genuine`,
+  C: "(empty)",
+};
+
+/** The name grouping's values as names that differ only by case or a trailing space. */
+const BY_CASE: Readonly<Record<string, string>> = { A: "a", B: "A ", C: "A" };
 
 const COUNT: ColumnSpec = {
   name: "count",
@@ -213,9 +234,63 @@ export function crossResults(): { name: string; result: ResultSet }[] {
             : copy;
         });
       }
+      const named = groupings.indexOf(GROUPINGS.name);
+      if (named >= 0) {
+        // Texts that read alike, beside a group of no value: each a group of its own.
+        changed("names that read alike", (copy) => {
+          const alike = copy.map((row) => {
+            const value = row[named];
+            const own = typeof value === "string" ? READ_ALIKE[value] : undefined;
+            return own === undefined ? row : row.map((cell, at) => (at === named ? own : cell));
+          });
+          const first = alike.find((row) => row[named] === READ_ALIKE.A);
+          if (first === undefined) return alike;
+          const as = (value: Value) => first.map((cell, at) => (at === named ? value : cell));
+          return [...alike, as(null), as("null")];
+        });
+      }
+      if (named >= 0) {
+        // Names that differ only by case or a trailing space: three groups.
+        changed("names alike but for case and a space", (copy) =>
+          copy.map((row) => {
+            const value = row[named];
+            const own = typeof value === "string" ? BY_CASE[value] : undefined;
+            return own === undefined ? row : row.map((cell, at) => (at === named ? own : cell));
+          }),
+        );
+      }
+      if (groupings.length > 0) {
+        changed("one row", (copy) => copy.slice(0, 1));
+        changed("no rows", () => []);
+      }
+      measures.forEach((measure, which) => {
+        const column = groupings.length + which;
+        changed(`${measure.name} missing at the end`, (copy) => {
+          const last = copy.at(-1);
+          if (last) last[column] = null;
+          return copy;
+        });
+        if (measure.additive) {
+          // Sizes far below and far above what a double writes plainly.
+          changed(`${measure.name} of 1e-12 and 1e18`, (copy) =>
+            copy.map((row, index) =>
+              row.map((value, at) => (at === column ? (index % 2 === 0 ? 1e-12 : 1e18) : value)),
+            ),
+          );
+        }
+      });
       if (groupings.length > 1) {
         // One series lacks a position the others have.
         changed("a row left out", (copy) => copy.filter((_, index) => index !== 1));
+        // Every value of one series missing.
+        const series = groupings[1]?.values[0];
+        changed("a series with no values", (copy) =>
+          copy.map((row) =>
+            row[1] === series
+              ? row.map((value, at) => (at >= groupings.length ? null : value))
+              : row,
+          ),
+        );
       }
       const time = groupings.findIndex((grouping) => grouping.spec.baseType === "datetime");
       if (time >= 0) {
@@ -229,5 +304,87 @@ export function crossResults(): { name: string; result: ResultSet }[] {
       });
       return out;
     }),
-  ).concat(placed());
+  ).concat(placed(), hardResults());
+}
+
+/**
+ * Results hard by their size or their times, each once rather than crossed:
+ * 5,000 groups; 200 series; a grouping of dates (a category of times);
+ * days, hours, and Sunday weeks across New York's clock change, in that
+ * zone, with a bucket missing; one bucket.
+ */
+function hardResults(): { name: string; result: ResultSet }[] {
+  const team = GROUPINGS.name.spec;
+  const region = GROUPINGS.other.spec;
+  const count = (index: number) => 1 + ((index * 37) % 101);
+  const zone = { timeZone: "America/New_York" };
+  // Midnights and hours in New York around March 9, 2025, when its clocks go forward.
+  const days = [7, 8, 9, 10, 12].map((day) => Date.UTC(2025, 2, day, day >= 10 ? 4 : 5));
+  const hours = [4, 5, 6, 8].map((hour) => Date.UTC(2025, 2, 9, hour));
+  const sundays = [2, 9, 23].map((day) => Date.UTC(2025, 2, day, day >= 10 ? 4 : 5));
+  const by = (unit: string) => ({
+    name: "at",
+    displayName: "At",
+    baseType: "datetime" as const,
+    unit: unit as "day",
+  });
+  return [
+    {
+      name: "count by 5,000 teams",
+      result: makeResult(
+        [team, COUNT],
+        Array.from({ length: 5000 }, (_, index) => [`Team ${index + 1}`, count(index)]),
+      ),
+    },
+    {
+      name: "count by month and 200 teams",
+      result: makeResult(
+        [GROUPINGS.time.spec, team, COUNT],
+        MONTHS.flatMap((month, at) =>
+          Array.from({ length: 200 }, (_, index) => [
+            month,
+            `Team ${index + 1}`,
+            count(index + at),
+          ]),
+        ),
+      ),
+    },
+    {
+      name: "count by a date and a region",
+      result: makeResult(
+        [{ name: "on", displayName: "On", baseType: "date" }, region, COUNT],
+        ["2026-01-05", "2026-01-06", "2026-01-08"].flatMap((on, at) =>
+          ["East", "West"].map((own, index) => [on, own, count(at * 2 + index)]),
+        ),
+      ),
+    },
+    {
+      name: "count by day across New York's clock change, a day missing",
+      result: makeResult(
+        [by("day"), COUNT],
+        days.map((at, index) => [at, count(index)]),
+        zone,
+      ),
+    },
+    {
+      name: "count by hour across New York's clock change",
+      result: makeResult(
+        [by("hour"), COUNT],
+        hours.map((at, index) => [at, count(index)]),
+        zone,
+      ),
+    },
+    {
+      name: "count by week from Sunday in New York, a week missing",
+      result: makeResult(
+        [by("week"), COUNT],
+        sundays.map((at, index) => [at, count(index)]),
+        zone,
+      ),
+    },
+    {
+      name: "count by week, one week",
+      result: makeResult([by("week"), COUNT], [[Date.UTC(2025, 0, 5), 4]]),
+    },
+  ];
 }

@@ -1,0 +1,273 @@
+{
+  "visualization": "heatmap",
+  "documents": [
+    {
+      "name": "none",
+      "stored": { "type": "heatmap", "settings": {} },
+      "account": {
+        "type": "heatmap",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "heatmap": {
+              "dimensions": ["created_at_hour_of_day", "created_at_day_of_week"],
+              "measures": ["count"],
+              "table": {
+                "rows": 168,
+                "fields": {
+                  "count": "number 9a6d4b07",
+                  "created_at_day_of_week": "category 81ce253d",
+                  "created_at_hour_of_day": "number 88ecb4d7"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Created at: Day of week", "match": "created_at_day_of_week" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "created_at_day_of_week"
+              },
+              {
+                "format": { "maximumFractionDigits": 0, "useGrouping": false },
+                "label": "Created at: Hour of day",
+                "match": "created_at_hour_of_day"
+              },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" }
+            ],
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "count",
+                  "id": "heatmap",
+                  "reduce": "sum",
+                  "type": "heatmap",
+                  "x": "created_at_hour_of_day",
+                  "xBanded": true,
+                  "y": "created_at_day_of_week"
+                },
+                "table": {
+                  "rows": 168,
+                  "fields": {
+                    "count": "number 9a6d4b07",
+                    "created_at_day_of_week": "category 81ce253d",
+                    "created_at_hour_of_day": "number 88ecb4d7"
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "title": "Created at: Hour of day" },
+            "y": { "title": "Created at: Day of week" }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "colorScale \"linear\"",
+      "stored": { "type": "heatmap", "settings": { "colorScale": "linear" } },
+      "account": {
+        "type": "heatmap",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "heatmap": {
+              "dimensions": ["created_at_hour_of_day", "created_at_day_of_week"],
+              "measures": ["count"],
+              "table": {
+                "rows": 168,
+                "fields": {
+                  "count": "number 9a6d4b07",
+                  "created_at_day_of_week": "category 81ce253d",
+                  "created_at_hour_of_day": "number 88ecb4d7"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Created at: Day of week", "match": "created_at_day_of_week" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "created_at_day_of_week"
+              },
+              {
+                "format": { "maximumFractionDigits": 0, "useGrouping": false },
+                "label": "Created at: Hour of day",
+                "match": "created_at_hour_of_day"
+              },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" }
+            ],
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "count",
+                  "id": "heatmap",
+                  "reduce": "sum",
+                  "type": "heatmap",
+                  "x": "created_at_hour_of_day",
+                  "xBanded": true,
+                  "y": "created_at_day_of_week"
+                },
+                "table": {
+                  "rows": 168,
+                  "fields": {
+                    "count": "number 9a6d4b07",
+                    "created_at_day_of_week": "category 81ce253d",
+                    "created_at_hour_of_day": "number 88ecb4d7"
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "title": "Created at: Hour of day" },
+            "y": { "title": "Created at: Day of week" }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "colorScale \"log\"",
+      "stored": { "type": "heatmap", "settings": { "colorScale": "log" } },
+      "account": {
+        "type": "heatmap",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "heatmap": {
+              "dimensions": ["created_at_hour_of_day", "created_at_day_of_week"],
+              "measures": ["count"],
+              "table": {
+                "rows": 168,
+                "fields": {
+                  "count": "number 9a6d4b07",
+                  "created_at_day_of_week": "category 81ce253d",
+                  "created_at_hour_of_day": "number 88ecb4d7"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Created at: Day of week", "match": "created_at_day_of_week" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "created_at_day_of_week"
+              },
+              {
+                "format": { "maximumFractionDigits": 0, "useGrouping": false },
+                "label": "Created at: Hour of day",
+                "match": "created_at_hour_of_day"
+              },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" }
+            ],
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "count",
+                  "colorType": "log",
+                  "id": "heatmap",
+                  "reduce": "sum",
+                  "type": "heatmap",
+                  "x": "created_at_hour_of_day",
+                  "xBanded": true,
+                  "y": "created_at_day_of_week"
+                },
+                "table": {
+                  "rows": 168,
+                  "fields": {
+                    "count": "number 9a6d4b07",
+                    "created_at_day_of_week": "category 81ce253d",
+                    "created_at_hour_of_day": "number 88ecb4d7"
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "title": "Created at: Hour of day" },
+            "y": { "title": "Created at: Day of week" }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    }
+  ]
+}

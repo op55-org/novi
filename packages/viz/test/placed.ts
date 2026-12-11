@@ -1,15 +1,11 @@
-import { type Json, type ResultSet, valueAt } from "@novi/core";
+import { type Json, type ResultSet, typeFamily, valueAt } from "@novi/core";
 import type { ChartConfig } from "herceg";
-import { displayOf } from "herceg/fields";
-import { missingText } from "../src/fields.ts";
 import {
   type ChartDrawing,
   type ColumnSettings,
   chartToSVG,
   columnNamed,
   EMPTY,
-  fieldKind,
-  fieldRules,
   type HercegTable,
   type MarkInfo,
   pairKey,
@@ -17,8 +13,10 @@ import {
   type StoredSettings,
 } from "../src/index.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
-import { fieldOf, fieldsOf, type Spec } from "./accounting.ts";
+import { fieldOf, fieldsOf, heldAs, heldText, type Spec } from "./accounting.ts";
 import { type AxisSide, axisMap, type DrawingRead, type Rect, readDrawing } from "./drawn.ts";
+import { digitsOf, writeDigits } from "./numbers.ts";
+import { type Declared, declared, writeInstant, writeNumber } from "./written.ts";
 
 /**
  * Where a chart's marks stand, by the rows they stand for. The suite
@@ -52,10 +50,13 @@ export function rowValue(
   return data === undefined ? null : valueAt(data, row);
 }
 
-/** A value as a chart's table keys it: text, digits, `true` or `false`, or the empty group's key. */
+/**
+ * A value as a chart's table keys it: text (`heldAs`), digits, `true` or
+ * `false`, or the empty group's key.
+ */
 export function keyOf(value: string | number | boolean | null): string {
   if (value === null || (typeof value === "number" && Number.isNaN(value))) return EMPTY;
-  return String(value);
+  return heldAs(String(value));
 }
 
 /** Whether a result has a column. */
@@ -105,6 +106,12 @@ export interface Naming {
   /** A number of a field, as its display writes it in full (a tooltip's, a cell's). */
   written(field: string, value: number): string;
   /**
+   * A sum of a field's values, as Herceg writes a layout mark's amount (a
+   * slice's, a stage's): in the field's format, a number carried as digits
+   * at its double, for Herceg reads no digits of an amount.
+   */
+  amount(field: string, value: number): string;
+  /**
    * A pair of a measure and a value of the grouping `series`: its own
    * title, else its measure's name and its value's, joined as Novi joins
    * them ("Revenue, North").
@@ -114,21 +121,41 @@ export interface Naming {
 
 export function namingOf(result: ResultSet, stored: StoredSettings): Naming {
   const columns = storedColumns(stored);
-  const rules = fieldRules(result.columns, columns);
   const where = { locale: "en-US", timeZone: result.timeZone ?? "UTC" };
+  // Each column's display as the suite declares it (`written.ts`), never production's rules.
+  const own = new Map<string, Declared>();
+  const declaredOf = (field: string): Declared => {
+    const known = own.get(field);
+    if (known !== undefined) return known;
+    const column = columnNamed(result.columns, field);
+    const made: Declared = column
+      ? declared(column, stored)
+      : { format: undefined, missing: undefined, mappings: new Map() };
+    own.set(field, made);
+    return made;
+  };
+  const kindOf = (field: string) => {
+    const column = columnNamed(result.columns, field);
+    const family = column === undefined ? "text" : typeFamily(column.baseType);
+    return family === "number" ? "number" : family === "temporal" ? "time" : "category";
+  };
   return {
     value(field, key, series = false) {
       const titled = series ? seriesTitle(stored, key) : undefined;
       if (titled !== undefined) return titled;
       if (key === OTHER) return "Other";
-      const column = columnNamed(result.columns, field);
-      const kind = column === undefined ? "category" : fieldKind(column);
+      const display = declaredOf(field);
+      // The empty group: the column's missing text, or "(empty)".
+      if (key === EMPTY) return display.missing ?? "(empty)";
+      const kind = kindOf(field);
       if (kind === "category") {
-        return displayOf(rules, { field, kind: "category" }, where).text(key);
+        // A text held with one more private character is written as itself.
+        const text = heldText(key);
+        if (text !== undefined && text !== key) return text;
+        return display.mappings.get(key) ?? key;
       }
-      // A number's or a time's empty group: its missing text, as a name.
-      if (key === EMPTY) return missingText(rules, field) ?? "(empty)";
-      return displayOf(rules, { field, kind }, where).text(Number(key));
+      if (kind === "time") return writeInstant(Number(key), display.format, where.timeZone);
+      return writeNumber(Number(key), display.format, where.locale);
     },
     measure(name, series = true) {
       const title = columns[name]?.title?.trim();
@@ -146,11 +173,15 @@ export function namingOf(result: ResultSet, stored: StoredSettings): Naming {
       );
     },
     written(field, value) {
-      const column = columnNamed(result.columns, field);
-      const kind = column === undefined ? "number" : fieldKind(column);
-      return displayOf(rules, { field, kind: kind === "time" ? "time" : "number" }, where).text(
-        value,
-      );
+      // A number carried as digits is written as its digits.
+      const digits = digitsOf(result, field, value);
+      if (digits !== undefined) return writeDigits(digits, declaredOf(field).format, where.locale);
+      return this.amount(field, value);
+    },
+    amount(field, value) {
+      const { format } = declaredOf(field);
+      if (kindOf(field) === "time") return writeInstant(value, format, where.timeZone);
+      return writeNumber(value, format, where.locale);
     },
   };
 }
@@ -800,8 +831,9 @@ export function withHiddenAxesRead(
  * The roles of a waterfall's steps, along the result's rows in their
  * order, by the suite's own reading: of a column of the result where the
  * mark reads one, else as Novi's settings stored say (the first step a
- * starting balance with `opening`, the last the total with `closing:
- * "last"`, every other step relative), with a total the mark adds at the
+ * starting balance with `opening`, the last a closing balance at its own
+ * amount with `closing: "last"`, or the total so far where it has none,
+ * every other step relative), with a total the mark adds at the
  * end unless `closing` is "last" or "none". A row with no time or number
  * for its step has no step, and no role.
  */
@@ -814,7 +846,8 @@ export function waterfallRoles(
   const measure = fieldOf(spec, "measure");
   const closing = typeof stored.closing === "string" ? stored.closing : "added";
   const column = x === undefined ? undefined : columnNamed(result.columns, x);
-  const named = column === undefined || fieldKind(column) === "category";
+  const family = column === undefined ? "text" : typeFamily(column.baseType);
+  const named = family !== "number" && family !== "temporal";
   const steps: number[] = [];
   for (let row = 0; row < result.rowCount; row++) {
     if (named || (x !== undefined && rowValue(result, x, row) !== null)) steps.push(row);
@@ -827,10 +860,20 @@ export function waterfallRoles(
       const value = rowValue(result, measure, row);
       roles[row] = value === null ? undefined : String(value);
     } else if (measure === undefined) roles[row] = "relative";
-    else if (closing === "last" && row === last) roles[row] = "total";
+    // The last step as the closing balance stands at its own amount; with
+    // none it is the total so far.
+    else if (closing === "last" && row === last)
+      roles[row] = finiteAmount(spec, result, row) ? "absolute" : "total";
     else if (stored.opening === true && row === first) roles[row] = "absolute";
     else roles[row] = "relative";
   }
   const added = measure !== undefined && !hasColumn(result, measure) && closing === "added";
   return { roles, added };
+}
+
+/** Whether a row holds a finite amount for a mark's value field, as the result carries it. */
+function finiteAmount(spec: Spec, result: ResultSet, row: number): boolean {
+  const y = fieldOf(spec, "y");
+  const value = y === undefined ? null : rowValue(result, y, row);
+  return value !== null && typeof value !== "boolean" && Number.isFinite(Number(value));
 }
