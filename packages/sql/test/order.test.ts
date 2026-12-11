@@ -376,9 +376,7 @@ describe("a summary with a limit and no sort", () => {
         limit: 12,
       },
     ]);
-    expect(rows).toEqual(
-      Array.from({ length: 12 }, (_, month) => [Date.UTC(2024, month, 1), 2]),
-    );
+    expect(rows).toEqual(Array.from({ length: 12 }, (_, month) => [Date.UTC(2024, month, 1), 2]));
   });
 });
 

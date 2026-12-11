@@ -335,8 +335,7 @@ group("sentence", () => {
   });
 
   it("says which rows a query returns: in an order, or some rows, of the table where it is read whole", () => {
-    const rows = (query: Parameters<typeof describeRows>[0]) =>
-      describeRows(query, metadata).order;
+    const rows = (query: Parameters<typeof describeRows>[0]) => describeRows(query, metadata).order;
     const count = { aggregations: [{ name: "count", expr: call("count", []) }] };
     const statuses = { breakouts: [{ name: "status", expr: col("status") }] };
     expect(rows(ordersQuery({ ...count, ...statuses, limit: 12 }))).toBe("sorted");
