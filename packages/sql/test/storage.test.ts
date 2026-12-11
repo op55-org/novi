@@ -2,7 +2,7 @@ import type { Expr, RelationInfo, StructuredQuery } from "@novi/core";
 import { call, col, lit, metadataFrom, parseIsoText } from "@novi/core";
 import { resolve, resolveRelativeTimes } from "@novi/query";
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.ts";
+import { compile, ident, raw, render, sql } from "../src/index.ts";
 import { type EngineDescriptor, forEachDialect, forEachEngine, run } from "./engines.ts";
 import { DATASOURCE, schemaOf } from "./fixtures.ts";
 import { column, NOW, NY, STORAGES, timesQuery, timesRelation } from "./stored-times.ts";
@@ -54,7 +54,7 @@ const literally = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 function whereOf(descriptor: EngineDescriptor, name: string, filter: Expr): string {
   const { dialect } = descriptor;
   const schema = descriptor.schema === null ? null : "shop";
-  const metadata = metadataFrom([timesRelation(schema)]);
+  const metadata = metadataFrom([timesRelation(schema, descriptor.types)]);
   const query = resolveRelativeTimes(timesQuery(schema, filter), NOW, NY, 1);
   const resolved = resolve(query, metadata);
   expect(resolved.diagnostics).toEqual([]);
@@ -83,8 +83,15 @@ forEachDialect((descriptor) => {
         const stored = `t0.${dialect.quoteIdentifier(spec.name)}`;
         // The column, bare, on the left of a comparison (constants are bound values).
         const bare = new RegExp(`\\(${literally(stored)} (<|<=|=|>=|>) `, "g");
+        // The dialect's check that a stored value is present, which a range of its type takes beside it.
+        const present = dialect.storedRead?.(sql`${raw("t0")}.${ident(spec.name)}`, {
+          baseType: spec.type,
+          databaseType: descriptor.types[spec.kind],
+        })?.present;
+        const check = present === undefined ? undefined : render(present, dialect).text;
         for (const [label, filter] of filters(spec.name)) {
-          const where = whereOf(descriptor, label, filter);
+          const written = whereOf(descriptor, label, filter);
+          const where = check === undefined ? written : written.split(check).join("(present)");
           const uses = where.split(stored).length - 1;
           const ranges = where.match(bare) ?? [];
           expect({ label, uses, ranges: ranges.length, where }).toEqual({
@@ -178,7 +185,10 @@ forEachEngine(({ engines, it }) => {
         schema,
         name: "texts",
         displayName: "Texts",
-        columns: [column("id", "integer", null), column("text", "datetime", "iso-text")],
+        columns: [
+          column("id", "integer", null, engine.descriptor.types.integer),
+          column("text", "datetime", "iso-text", engine.descriptor.types.text),
+        ],
       };
       const metadata = metadataFrom([relation]);
       const read = async (filter?: Expr) => {

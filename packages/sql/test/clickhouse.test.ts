@@ -154,7 +154,10 @@ forEachEngine(
           schema,
           name: "times",
           displayName: "Times",
-          columns: [column("id", "integer", null), column("instant", "datetime", "instant")],
+          columns: [
+            column("id", "integer", null, "UInt64"),
+            column("instant", "datetime", "instant", "DateTime('UTC')"),
+          ],
         };
         const metadata = metadataFrom([relation]);
         const cases: [string, Expr, number, number][] = [

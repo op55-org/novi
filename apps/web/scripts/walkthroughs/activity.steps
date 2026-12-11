@@ -7,12 +7,12 @@
   expect=text=${ACTIVITY_PERSON} signed out
   expect=text=${ACTIVITY_PERSON} accepted their invitation
   shot=01-activity
-  click=role=button[name="Kind"]
+  click=role=combobox[name="Kind"]
   click=role=option[name="Signed in"]
   expect-none=text=${ACTIVITY_PERSON} signed out
   expect=text=${ACTIVITY_PERSON} signed in
   shot=02-one-kind
-  click=role=button[name="Kind"]
+  click=role=combobox[name="Kind"]
   click=role=option[name="Every kind"]
   expect=text=${ACTIVITY_PERSON} signed out
   click=role=button[name="Person: Everyone"]

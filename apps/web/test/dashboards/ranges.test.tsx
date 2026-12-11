@@ -50,6 +50,14 @@ describe("a range's days and words", () => {
     // Days are days in any zone, the last one included.
     expect(rangeWords("2026-03-01", "2026-03-31", REPORT)).toBe("Mar 1, 2026 – Mar 31, 2026");
   });
+
+  it("writes an instant to its finest part, as a filter's words do: a second and a millisecond apart", () => {
+    const ends = ["2026-03-29T08:00:01.000Z", "2026-03-29T08:00:01.001Z"].map((to) =>
+      rangeWords("2026-03-29T08:00:00.000Z", to, REPORT),
+    );
+    expect(ends[0]).toMatch(/^Mar 29, 2026, 10:00\sAM – Mar 29, 2026, 10:00:01\sAM$/);
+    expect(ends[1]).toMatch(/^Mar 29, 2026, 10:00\sAM – Mar 29, 2026, 10:00:01\.001\sAM$/);
+  });
 });
 
 describe("a dashboard's range of instants", () => {

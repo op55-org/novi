@@ -33,7 +33,7 @@ describe("people", () => {
 
     await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Dario Ilić");
     await user.type(within(dialog).getByRole("textbox", { name: "Email" }), "dario@example.com");
-    await user.click(within(dialog).getByRole("button", { name: "Add to a group" }));
+    await user.click(within(dialog).getByRole("combobox", { name: "Add to a group" }));
     await user.click(await screen.findByRole("option", { name: "Analysts" }));
     expect(within(dialog).getByRole("button", { name: "Remove from Analysts" })).toBeTruthy();
     await user.click(within(dialog).getByRole("button", { name: "Invite" }));
@@ -129,7 +129,7 @@ describe("people", () => {
     await user.click(await screen.findByRole("button", { name: "Invite someone" }));
     const dialog = await screen.findByRole("dialog", { name: "Invite someone" });
     const choose = async (name: string) => {
-      await user.click(within(dialog).getByRole("button", { name: "Add to a group" }));
+      await user.click(within(dialog).getByRole("combobox", { name: "Add to a group" }));
       await user.click(await screen.findByRole("option", { name }));
     };
 
@@ -204,7 +204,7 @@ describe("people", () => {
     await user.clear(name);
     await user.type(name, "Lena Kovač Rossi");
     await user.click(screen.getByRole("button", { name: "Remove from Support" }));
-    await user.click(screen.getByRole("button", { name: "Add to a group" }));
+    await user.click(screen.getByRole("combobox", { name: "Add to a group" }));
     await user.click(await screen.findByRole("option", { name: "Finance" }));
     // Another value makes a list; the untouched number keeps its type.
     await user.type(screen.getByRole("textbox", { name: "Value of country" }), "Austria");

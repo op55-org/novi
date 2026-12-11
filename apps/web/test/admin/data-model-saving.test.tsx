@@ -49,7 +49,7 @@ const fieldOf = (api: FakeNovi, sourceId: string, name: string): Field | undefin
 
 const fieldPatches = (api: FakeNovi) => api.callsTo("PATCH", /^\/api\/v1\/fields\//);
 
-const meaning = () => screen.getByRole("button", { name: "Meaning of Status" });
+const meaning = () => screen.getByRole("combobox", { name: "Meaning of Status" });
 const shown = () => screen.getByRole("combobox", { name: "Where Status is shown" });
 
 async function chooseMeaning(user: ReturnType<typeof userEvent.setup>, option: string) {
@@ -68,7 +68,7 @@ describe("saves of one field", () => {
     const { api, source, orders } = shop();
     const held = api.wire.hold("PATCH", /^\/api\/v1\/fields\//);
     openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
-    await screen.findByRole("button", { name: "Meaning of Status" });
+    await screen.findByRole("combobox", { name: "Meaning of Status" });
 
     await chooseMeaning(user, "Email address");
     await chooseShown(user, "Hidden");
@@ -121,7 +121,7 @@ describe("saves of one field", () => {
     const { api, source, orders } = shop();
     api.fieldFailures.push(refuse(503, "unavailable", "Novi's server is restarting. Try again."));
     openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
-    await screen.findByRole("button", { name: "Meaning of Status" });
+    await screen.findByRole("combobox", { name: "Meaning of Status" });
 
     await chooseMeaning(user, "Email address");
     expect(await screen.findByText("Novi's server is restarting. Try again.")).toBeTruthy();
@@ -150,7 +150,7 @@ describe("two saves of one property that cross", () => {
     );
     const held = api.wire.hold("PATCH", /^\/api\/v1\/fields\//);
     openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
-    await screen.findByRole("button", { name: "Meaning of Status" });
+    await screen.findByRole("combobox", { name: "Meaning of Status" });
 
     await chooseMeaning(user, "Email address");
     await waitFor(() => expect(held.count()).toBe(1));
@@ -209,7 +209,7 @@ describe("a change that failed to save", () => {
     const { api, source, orders } = shop();
     api.fieldFailures.push(refuse(503, "unavailable", "Novi's server is restarting. Try again."));
     const app = openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
-    await screen.findByRole("button", { name: "Meaning of Status" });
+    await screen.findByRole("combobox", { name: "Meaning of Status" });
     await chooseMeaning(user, "Email address");
     expect(await screen.findByText("Novi's server is restarting. Try again.")).toBeTruthy();
 
@@ -227,7 +227,7 @@ describe("a change that failed to save", () => {
     const { api, source, orders } = shop();
     const held = api.wire.hold("PATCH", /^\/api\/v1\/fields\//);
     const app = openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
-    await screen.findByRole("button", { name: "Meaning of Status" });
+    await screen.findByRole("combobox", { name: "Meaning of Status" });
     // One change is on its way and another waits behind it.
     await chooseMeaning(user, "Email address");
     await chooseShown(user, "Hidden");

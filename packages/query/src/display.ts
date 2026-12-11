@@ -49,20 +49,51 @@ const monthFormat = new Intl.DateTimeFormat("en-US", {
   year: "numeric",
   month: "long",
 });
-const dateTimeFormat = new Intl.DateTimeFormat("en-US", {
-  timeZone: "UTC",
-  year: "numeric",
-  month: "long",
-  day: "numeric",
-  hour: "numeric",
-  minute: "2-digit",
-  hourCycle: "h23",
-});
+/**
+ * The parts of a second a time is written with on `timeZone`'s clock: its
+ * seconds where it has any, its milliseconds where it has any, and nothing
+ * finer than it has, so 18:00 stays "18:00" and times a second or a
+ * millisecond apart read apart. Options for `Intl.DateTimeFormat`, beside
+ * its hour and minute; wherever a filter's time is written, it is written
+ * to these.
+ */
+export function finestTimeParts(
+  epochMs: number,
+  timeZone = "UTC",
+): Pick<Intl.DateTimeFormatOptions, "second" | "fractionalSecondDigits"> {
+  const { second, millisecond } = zonedParts(epochMs, timeZone);
+  if (millisecond !== 0) return { second: "2-digit", fractionalSecondDigits: 3 };
+  return second !== 0 ? { second: "2-digit" } : {};
+}
+
+const dateTimeFormats = new Map<string, Intl.DateTimeFormat>();
+
+/** A time on UTC's clock in words, to its finest part (`finestTimeParts`): "March 5, 2026 at 14:30". */
+function dateTimeWords(date: Date): string {
+  const parts = finestTimeParts(date.getTime());
+  const key = `${parts.second ?? ""}${parts.fractionalSecondDigits ?? ""}`;
+  let format = dateTimeFormats.get(key);
+  if (format === undefined) {
+    format = new Intl.DateTimeFormat("en-US", {
+      timeZone: "UTC",
+      year: "numeric",
+      month: "long",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      ...parts,
+      hourCycle: "h23",
+    });
+    dateTimeFormats.set(key, format);
+  }
+  return format.format(date);
+}
 
 /**
- * A date or time as written in the query, in words: "March 5, 2026". The
- * reading is shown as written (a time with an offset in UTC), not moved to
- * another zone. With a unit, the period it starts: "March 2026", "Q1 2026".
+ * A date or time as written in the query, in words: "March 5, 2026",
+ * "March 5, 2026 at 14:30:05.250" (`finestTimeParts`). The reading is shown
+ * as written (a time with an offset in UTC), not moved to another zone.
+ * With a unit, the period it starts: "March 2026", "Q1 2026".
  */
 export function formatTimeText(text: string, unit?: TimeUnit): string {
   const epoch = parseTime(text, "UTC");
@@ -82,9 +113,9 @@ export function formatTimeText(text: string, unit?: TimeUnit): string {
     case undefined:
       return /^\d{4,6}-\d{2}-\d{2}$/.test(text.trim())
         ? dayFormat.format(date)
-        : dateTimeFormat.format(date);
+        : dateTimeWords(date);
     default:
-      return dateTimeFormat.format(date);
+      return dateTimeWords(date);
   }
 }
 

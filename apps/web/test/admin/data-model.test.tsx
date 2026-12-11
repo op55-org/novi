@@ -153,7 +153,7 @@ describe("the data model", () => {
     const { api, source, orders } = shop();
     openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
 
-    await user.click(await screen.findByRole("button", { name: "Meaning of Status" }));
+    await user.click(await screen.findByRole("combobox", { name: "Meaning of Status" }));
     await user.click(await screen.findByRole("option", { name: "Email address" }));
     await waitFor(() => expect(api.callsTo("PATCH", /fields\//)).toHaveLength(1));
     expect(api.callsTo("PATCH", /fields\//)[0]?.body).toEqual({ semanticType: "email" });
@@ -165,7 +165,7 @@ describe("the data model", () => {
     expect(api.callsTo("PATCH", /fields\//)[1]?.body).toEqual({ reset: ["semanticType"] });
     await waitFor(() =>
       expect(
-        (screen.getByRole("button", { name: "Meaning of Status" }) as HTMLElement).textContent,
+        (screen.getByRole("combobox", { name: "Meaning of Status" }) as HTMLElement).textContent,
       ).toContain("Category"),
     );
   });
@@ -200,7 +200,7 @@ describe("the data model", () => {
     openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
 
     await user.click(await screen.findByRole("button", { name: "More about Customer ID" }));
-    await user.click(screen.getByRole("button", { name: "What Customer ID points to" }));
+    await user.click(screen.getByRole("combobox", { name: "What Customer ID points to" }));
     await user.click(await screen.findByRole("option", { name: "Customers → ID" }));
     await waitFor(() => expect(api.callsTo("PATCH", /fields\//)).toHaveLength(1));
     expect(api.callsTo("PATCH", /fields\//)[0]?.body).toEqual({
@@ -209,7 +209,7 @@ describe("the data model", () => {
     });
     await waitFor(() =>
       expect(
-        screen.getByRole("button", { name: "What Customer ID points to" }).textContent,
+        screen.getByRole("combobox", { name: "What Customer ID points to" }).textContent,
       ).toContain("Customers → ID"),
     );
   });

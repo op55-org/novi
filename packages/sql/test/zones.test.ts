@@ -19,7 +19,7 @@ import { drills, resolve, resolveRelativeTimes } from "@novi/query";
 import { beforeAll, describe, expect } from "vitest";
 import { compile, tryCompile } from "../src/index.ts";
 import { type Engine, expectAgreed, forEachEngine, run, type Value } from "./engines.ts";
-import { DATASOURCE, type EngineId, relations, schemaOf } from "./fixtures.ts";
+import { DATASOURCE, descriptorOf, type EngineId, relations, schemaOf } from "./fixtures.ts";
 import { between, mulberry32, pick } from "./random.ts";
 
 /**
@@ -177,16 +177,27 @@ const typesOf = (engine: Engine) => ({
   wall: engine.descriptor.types.local,
 });
 
-function relation(engine: EngineId, name: string, column: string): RelationInfo {
+/**
+ * A table of an id and one time, `column`, as the engine reports it: the
+ * time of the engine's type `kind`, the one the table was made with.
+ */
+function relation(
+  engine: EngineId,
+  name: string,
+  column: "at" | "wall",
+  kind: "instant" | "wideInstant" | "local",
+): RelationInfo {
+  const types = descriptorOf(engine).types;
   const info = (
     name: string,
     baseType: ColumnInfo["baseType"],
     storage: ColumnInfo["temporalStorage"],
+    databaseType: string,
   ): ColumnInfo => ({
     name,
     displayName: name,
     baseType,
-    databaseType: null,
+    databaseType,
     semanticType: null,
     temporalStorage: storage,
     primaryKey: name === "id",
@@ -200,8 +211,8 @@ function relation(engine: EngineId, name: string, column: string): RelationInfo 
     name,
     displayName: name,
     columns: [
-      info("id", "integer", null),
-      info(column, "datetime", column === "at" ? "instant" : "local"),
+      info("id", "integer", null, types.integer),
+      info(column, "datetime", column === "at" ? "instant" : "local", types[kind]),
     ],
   };
 }
@@ -254,13 +265,13 @@ forEachEngine(({ engines, it }) => {
   const metadataOn = (engine: EngineId) =>
     metadataFrom([
       ...relations(engine),
-      relation(engine, "walls", "wall"),
-      relation(engine, "moments", "at"),
-      relation(engine, "splits", "at"),
-      relation(engine, "skips", "at"),
-      relation(engine, "edgeat", "at"),
-      relation(engine, "edgewest", "wall"),
-      relation(engine, "edgeeast", "wall"),
+      relation(engine, "walls", "wall", "local"),
+      relation(engine, "moments", "at", "instant"),
+      relation(engine, "splits", "at", "instant"),
+      relation(engine, "skips", "at", "instant"),
+      relation(engine, "edgeat", "at", "wideInstant"),
+      relation(engine, "edgewest", "wall", "local"),
+      relation(engine, "edgeeast", "wall", "local"),
     ]);
 
   /** Each engine's rows of a stage on `table`, with the wall clock on `zone` and the report on `report`. */
@@ -670,7 +681,7 @@ forEachEngine(({ engines, it }) => {
           ],
           FAR.map((wall, index) => [index + 1, wall]),
         );
-        const metadata = metadataFrom([relation(engine.id, "far", "wall")]);
+        const metadata = metadataFrom([relation(engine.id, "far", "wall", "local")]);
         const resolved = resolve(
           {
             type: "structured",
@@ -765,7 +776,7 @@ forEachEngine(({ engines, it }) => {
           ],
           rows,
         );
-        const metadata = metadataFrom([relation(engine.id, "edges", "wall")]);
+        const metadata = metadataFrom([relation(engine.id, "edges", "wall", "local")]);
         for (const [pair, [source, report]] of PAIRS.entries()) {
           const resolved = resolve(
             {
@@ -1142,7 +1153,7 @@ forEachEngine(({ engines, it }) => {
             stages: [{ ...byId, ...extra }],
           });
           const ask = async (query: StructuredQuery) => {
-            const metadata = metadataFrom([relation(engine.id, "generated", "at")]);
+            const metadata = metadataFrom([relation(engine.id, "generated", "at", "wideInstant")]);
             const resolved = resolve(query, metadata);
             expect(resolved.diagnostics).toEqual([]);
             const settings = {

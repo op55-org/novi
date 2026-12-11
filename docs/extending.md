@@ -1093,9 +1093,10 @@ covers. What most often needs care:
   millisecond the constant names, so a click on a shown time selects every
   row it stands for and a day holds its last nanosecond
   (`packages/sql/test/fine-times.test.ts`). True is never wrong, only a
-  range where an equality would do. Where the engine reads such a type
-  wider than Novi's instants, read it cut to the millisecond too
-  (`storedRead`, as InfluxDB does).
+  range where an equality would do, so a column whose type Novi was not
+  told is compared so too wherever this is given. Where the engine reads
+  such a type wider than Novi's instants, read it cut to the millisecond
+  too (`storedRead`, as InfluxDB does).
 - **Sort keys the select does not output** (`orderByInputs`): where the
   engine finds an output's name ambiguous beside a column of the input
   with that name which `ORDER BY` reads (DataFusion), `subquery` computes

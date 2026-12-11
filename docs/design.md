@@ -453,6 +453,11 @@ more, a count ("4 more") that opens them all.
   mimosa over a 2 px surface gap).
 - Controls are native elements or follow the ARIA Authoring Practices
   patterns; popovers return focus to what opened them.
+- A select, and a combobox whose list is searched, are told alike, as the
+  practices' select-only combobox: named by their label, their value the
+  chosen option's label (the placeholder while nothing is chosen),
+  expanded while their popup is open, and naming that popup then. The
+  search inside a combobox's popup is a combobox of its own, named apart.
 - What is focused or scrolled to comes to rest below the top bar and any
   bar that stays in view, never under them; a menu whose control is partly
   out of view brings it into view before it opens.

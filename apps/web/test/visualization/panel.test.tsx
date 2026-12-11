@@ -137,7 +137,7 @@ describe("the panel's fields", () => {
     const y = await screen.findByRole("group", { name: /^Y axis/ });
     expect(within(y).queryByRole("button", { name: /^Move / })).toBeNull();
     expect(within(y).queryByRole("button", { name: /^Take / })).toBeNull();
-    await user.click(within(y).getByRole("button", { name: /^Add a column to Y axis/ }));
+    await user.click(within(y).getByRole("combobox", { name: /^Add a column to Y axis/ }));
     await user.click(await screen.findByRole("option", { name: "Count" }));
     expect(within(y).getAllByRole("button", { name: /^Move / })).toHaveLength(4);
     expect(within(y).getAllByRole("button", { name: /^Take / })).toHaveLength(2);

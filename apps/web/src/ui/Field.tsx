@@ -15,6 +15,15 @@ export interface FieldControlProps {
 }
 
 const FieldContext = createContext<FieldControlProps | null>(null);
+const FieldLabelContext = createContext<string | undefined>(undefined);
+
+/**
+ * The id of the label of the `Field` a control is in, for what else that
+ * label names: a popup the control opens. Undefined outside a field.
+ */
+export function useFieldLabel(): string | undefined {
+  return useContext(FieldLabelContext);
+}
 
 /**
  * The props a control takes from its `Field`, if it is in one. Its own
@@ -76,6 +85,7 @@ export function Field({
 }: FieldProps) {
   const made = useId();
   const controlId = id ?? made;
+  const labelId = `${controlId}-label`;
   const helpId = `${controlId}-help`;
   const errorId = `${controlId}-error`;
   const hasError = error !== undefined && error !== null && error !== false && error !== "";
@@ -89,11 +99,13 @@ export function Field({
   };
   return (
     <div className={["ui-field", className].filter(Boolean).join(" ")}>
-      <label className="ui-field__label" htmlFor={controlId}>
+      <label className="ui-field__label" htmlFor={controlId} id={labelId}>
         {label}
         {optional ? <span className="ui-field__optional">{t("Optional")}</span> : null}
       </label>
-      <FieldContext.Provider value={control}>{children}</FieldContext.Provider>
+      <FieldContext.Provider value={control}>
+        <FieldLabelContext.Provider value={labelId}>{children}</FieldLabelContext.Provider>
+      </FieldContext.Provider>
       {hasError ? (
         <p className="ui-field__error" id={errorId}>
           {error}
