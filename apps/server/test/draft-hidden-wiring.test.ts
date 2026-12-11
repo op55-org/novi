@@ -284,4 +284,50 @@ describe("a save by someone who may not see a card's question", () => {
       expect(await save(other)).toEqual({ status: 200, stored: wired(elsewhere) });
     },
   );
+
+  it.each(["column", "tag"] as const)(
+    "a %s target: a filter changed in what it asks is saved alike, and the card it may not see keeps no wire to it",
+    async (target) => {
+      const { questionId, own, other } = hidden[target];
+      const save = async (on: { dashboardId: string; cardId: string }, parameter: Parameter) => {
+        const read = await who.ok(dashboardRoutes.get, { params: { id: on.dashboardId } });
+        const result = await who.call(dashboardRoutes.save, {
+          params: { id: on.dashboardId },
+          body: {
+            revision: read.revision,
+            name: read.name,
+            description: null,
+            parameters: [parameter],
+            tabs: [],
+            cards: [
+              {
+                id: on.cardId,
+                tabId: null,
+                kind: "question",
+                questionId,
+                x: 0,
+                y: 0,
+                w: 8,
+                h: 4,
+                wiring: [],
+              },
+            ],
+          },
+        });
+        const [stored] = await world.server.services.db
+          .select({ wiring: dashboardCards.wiring })
+          .from(dashboardCards)
+          .where(eq(dashboardCards.id, on.cardId));
+        return { status: result.status, wires: stored?.wiring.length };
+      };
+      // Renamed, the filter asks what it asked: the wire it may not see is kept on both.
+      const renamed = { ...filter, name: "Filter again" };
+      expect(await save(own, renamed)).toEqual({ status: 200, wires: 1 });
+      expect(await save(other, renamed)).toEqual({ status: 200, wires: 1 });
+      // Asking "starts with", its wires would be made anew, by someone who may not see the card.
+      const searching: Parameter = { ...renamed, operator: "starts-with" };
+      expect(await save(own, searching)).toEqual({ status: 200, wires: 0 });
+      expect(await save(other, searching)).toEqual({ status: 200, wires: 0 });
+    },
+  );
 });

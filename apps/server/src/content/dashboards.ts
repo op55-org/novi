@@ -14,8 +14,8 @@ import {
   newId,
   type OwnedQuestion,
   type Parameter,
-  type ParameterType,
   type PersonSummary,
+  parameterAsks,
   type Query,
   type QueryColumn,
 } from "@novi/core";
@@ -676,14 +676,12 @@ function checkWires(
 async function checkWiring(
   services: Services,
   checker: AccessChecker,
-  current: DashboardRow | null,
-  document: DashboardDocument,
+  filters: WiredFilters,
   rows: readonly (typeof dashboardCards.$inferInsert)[],
   visible: ReadonlyMap<string, { row: QuestionRow }>,
   storedById: ReadonlyMap<string, CardRow>,
   owned: readonly OwnedChange[],
 ): Promise<void> {
-  const filters = wiredFilters(current, document.parameters);
   // A question whose query this save makes or changes is one the saver composed.
   const composed = new Set(
     owned.flatMap((change) => (change.queryChanged ? [change.input.id] : [])),
@@ -709,21 +707,25 @@ async function checkWiring(
   }
 }
 
-/** A document's filters by id, with the type each had as stored: what decides a wire's being kept. */
+/**
+ * A document's filters by id, and which of them ask what they asked as
+ * stored (`parameterAsks`): what decides a wire's being kept.
+ */
 interface WiredFilters {
   parameters: ReadonlyMap<string, Parameter>;
-  storedTypes: ReadonlyMap<string, ParameterType>;
+  asStored(parameter: Parameter): boolean;
 }
 
 function wiredFilters(
   current: DashboardRow | null,
   parameters: readonly Parameter[],
 ): WiredFilters {
+  const stored = new Map(
+    (current?.parameters ?? []).map((parameter) => [parameter.id, parameterAsks(parameter)]),
+  );
   return {
     parameters: new Map(parameters.map((parameter) => [parameter.id, parameter])),
-    storedTypes: new Map(
-      (current?.parameters ?? []).map((parameter) => [parameter.id, parameter.type]),
-    ),
+    asStored: (parameter) => stored.get(parameter.id) === parameterAsks(parameter),
   };
 }
 
@@ -732,7 +734,9 @@ function wiredFilters(
  * that the subject may not make: the one rule a save holds each card it
  * saves to, and a run of a draft each card it runs. A wire is the stored
  * card's own when `compared` (see `comparedCard`) holds that wire and its
- * filter's type is as stored; such a wire was judged when it was saved.
+ * filter asks what it asked as stored (`parameterAsks`: its type, its
+ * operator, whether it takes several values, where its values come from);
+ * such a wire was judged when it was saved.
  * Any other is judged by `authorizeWire` on the query the card runs. Each
  * refusal names its filter.
  */
@@ -788,7 +792,7 @@ function storedOwn(
     return (
       parameter !== undefined &&
       kept.has(JSON.stringify([wire.parameterId, targetKey(wire.target)])) &&
-      filters.storedTypes.get(parameter.id) === parameter.type
+      filters.asStored(parameter)
     );
   };
 }
@@ -1035,6 +1039,7 @@ async function prepareSave(
   }
 
   const parameterIds = new Set(document.parameters.map((parameter) => parameter.id));
+  const filters = wiredFilters(current, document.parameters);
   const rows: (typeof dashboardCards.$inferInsert)[] = document.cards.map((card) => {
     const stored = storedById.get(card.id);
     const base = {
@@ -1058,8 +1063,14 @@ async function prepareSave(
         questionId: stored.questionId,
         content: {},
         overrides: stored.overrides,
-        // Its wires to filters this save removes go with them; the others are kept unjudged.
-        wiring: stored.wiring.filter((wire) => parameterIds.has(wire.parameterId)),
+        // Its wires are kept unjudged while their filter asks what it asked. One whose filter
+        // this save removes goes with it; one whose filter now asks something else would be a
+        // wire made anew, which nobody who may not see the question may make: it goes too, and
+        // the save answers as it would have, telling nothing of how the card was wired.
+        wiring: stored.wiring.filter((wire) => {
+          const parameter = filters.parameters.get(wire.parameterId);
+          return parameter !== undefined && filters.asStored(parameter);
+        }),
       };
     }
     const shown = visible.get(card.questionId);
@@ -1095,7 +1106,7 @@ async function prepareSave(
     parameterIds,
     rows.map((card) => card.wiring ?? []),
   );
-  await checkWiring(services, checker, current, document, rows, visible, storedById, owned);
+  await checkWiring(services, checker, filters, rows, visible, storedById, owned);
   return { rows, owned, storedCards, now };
 }
 
