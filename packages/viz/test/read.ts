@@ -106,22 +106,41 @@ import { declared, writeCell } from "./written.ts";
  * | Tables, pivots | Each cell's text, as the result's value written |
  */
 
-/** Herceg's mark types the suite reads from the drawing, as the table above says. */
-export const MARKS_READ: ReadonlySet<string> = new Set([
-  "bar",
-  "heatmap",
-  "histogram",
-  "line",
-  "area",
-  "point",
-  "pie",
-  "funnel",
-  "treemap",
-  "sunburst",
-  "gauge",
-  "candlestick",
-  "waterfall",
-]);
+/**
+ * What the suite knows of each kind of Herceg mark, registered once per
+ * kind: `true` where it reads the mark from the drawing, as the table above
+ * says; otherwise why not. A chart drawing a kind of data mark not here
+ * fails until it is registered. Marks it does not read still have their
+ * rows accounted for and their values held by what they hand Herceg (`account`,
+ * `prepared.ts`): a box's values, a flow's amount, a spoke's value, and a
+ * point's place are the result's, though their pixels are not read.
+ */
+export const MARK_KINDS: Readonly<Record<string, true | string>> = {
+  bar: true,
+  heatmap: true,
+  histogram: true,
+  line: true,
+  area: true,
+  point: true,
+  pie: true,
+  funnel: true,
+  treemap: true,
+  sunburst: true,
+  gauge: true,
+  candlestick: true,
+  waterfall: true,
+  boxplot:
+    "A box stands for its rows' quartiles, which Herceg computes; reading them back needs its method of quartiles.",
+  sankey: "A flow is a band between nodes whose width the reader does not yet measure.",
+  radar: "A radar's points lie on spokes about a center the reader does not yet find.",
+  geopoint: "Points stand on a projection of the earth the reader does not invert.",
+  geoshape: "Shapes stand on a projection of the earth the reader does not invert.",
+};
+
+/** Herceg's mark types the suite reads from the drawing (`MARK_KINDS`). */
+export const MARKS_READ: ReadonlySet<string> = new Set(
+  Object.entries(MARK_KINDS).flatMap(([kind, read]) => (read === true ? [kind] : [])),
+);
 
 /** The size drawings are read at. */
 export const SIZE = { width: 640, height: 360 };

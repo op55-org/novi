@@ -460,7 +460,8 @@ Every visualization in a registry is held to one suite without a test of
 its own: `describeEveryVisualization(registry)` in
 `packages/viz/test/every.ts`. The built-in ones run in five parts
 (`PARTS`, one file each: `test/accounting*.test.ts`) so test workers
-share the run.
+share the run: each part every fifth of the registry's visualizations,
+so a chart added falls in one with no list to edit.
 
 **What is drawn.** Every result a visualization says it fits, of:
 
@@ -594,14 +595,18 @@ For all that, a definition declares:
 | An element's own count in `issues` | Account for it: the suite cannot read a drawing it does not know, so an element's own test checks what it draws |
 
 The suite reads Herceg's bars, histograms, lines, areas, points, pies,
-funnels, treemaps, sunbursts, gauges, candles, and heatmaps of up to
-4,096 cells, and tiles, tables, and pivots. A visualization drawn with
-other marks is named, with why, in the `unread` list the suite is given
-(`UNREAD` for the built-in ones: a box plot's quartiles need Herceg's
-method, a Sankey's flows, a radar's spokes, and a map's projection are
-not measured); one named there whose marks are read fails, as does one
-not named whose marks are not. Its rows are still accounted for and its
-values held by what it hands Herceg.
+funnels, treemaps, sunbursts, gauges, candles, waterfalls, and heatmaps
+of up to 4,096 cells, and tiles, tables, and pivots. What it knows of a
+kind of Herceg mark is registered once, in `MARK_KINDS`
+(`test/read.ts`): read, or why not (a box plot's quartiles need
+Herceg's method; a Sankey's flows, a radar's spokes, and a map's
+projection are not measured). A chart drawing a kind of mark not
+registered fails, whichever chart it is; a chart adds nothing to the
+list. Marks not read still have their rows accounted for and their
+values held by what they hand Herceg. A visualization that draws itself
+is named, with why, in the `unread` list the suite is given; one named
+there that draws Herceg marks fails, as does one not named that draws
+itself.
 
 **Known faults.** A fault the suite finds that is not mended yet is
 listed in `test/known.ts` (and `KNOWN_SMALL` in `test/sizes.ts`) with
