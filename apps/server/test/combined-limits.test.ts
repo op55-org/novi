@@ -11,6 +11,7 @@ import {
   runRoutes,
   type StructuredQuery,
 } from "@novi/core";
+import { tooManyInputs } from "@novi/query";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { queryExecutionInputs } from "../src/db/schema.ts";
@@ -400,6 +401,53 @@ describe("kept inputs, zones, and downloads", () => {
     expect(rowsOf(passed)).toEqual([[await own("ledger"), await own("ledgerCopy")]]);
     // Six hours apart: the same reading on two clocks.
     expect(Number(await own("ledger")) - Number(await own("ledgerCopy"))).toBe(6 * 3_600_000);
+  });
+
+  it("runs a question of sixteen inputs, and refuses one of seventeen in the library's words", async () => {
+    // Saved questions of Shop copy's customers, each its own input: one past each id.
+    const customers = await Promise.all(
+      Array.from({ length: 16 }, async (_, at) => {
+        const saved = await world.clients.admin.ok(questionRoutes.create, {
+          body: {
+            name: `Customers past ${-at}`,
+            collectionId: world.ids.shared,
+            query: {
+              ...world.table("copy", "customers"),
+              stages: [{ filters: [call(">", [col("id"), { type: "literal", value: -at }])] }],
+            },
+          },
+        });
+        return saved.id;
+      }),
+    );
+    /** Orders of Shop with the first `joins` of those questions: one input more than joins. */
+    const joined = (joins: number): StructuredQuery => ({
+      ...world.table("shop", "orders"),
+      stages: [
+        {
+          joins: customers.slice(0, joins).map((questionId, at) => ({
+            alias: `c${at}`,
+            strategy: "left",
+            source: { type: "question", questionId },
+            on: call("=", [col("customer_id"), col("id", { join: `c${at}` })]),
+          })),
+          aggregations: [{ name: "n", expr: call("count", []) }],
+        },
+      ],
+    });
+    const sixteen = await runResult(world.clients.builder, runRoutes.adHoc, {
+      body: { query: joined(15) },
+    });
+    expect(rowsOf(sixteen)).toEqual([[7]]);
+    const error = await runError(world.clients.builder, runRoutes.adHoc, {
+      body: { query: joined(16) },
+    });
+    expect({ code: error.code, message: error.message }).toEqual({
+      code: "invalid-query",
+      message:
+        "This question combines 17 reads of its data sources, more than the 16 Novi combines in one question. Join the tables of one data source together in a question of that source first, then join that question here.",
+    });
+    expect(error.message).toBe(tooManyInputs(17));
   });
 
   it("is downloaded whole, as its answer reads", async () => {

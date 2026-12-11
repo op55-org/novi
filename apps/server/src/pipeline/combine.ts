@@ -30,6 +30,7 @@ import {
 } from "@novi/core";
 import {
   listingQuery,
+  MAX_INPUTS,
   outputColumns,
   type PlannedInput,
   type PlanQuestion,
@@ -39,6 +40,7 @@ import {
   type ResolveOptions,
   resolve,
   rowsOf,
+  tooManyInputs,
 } from "@novi/query";
 import { compile, type Dialect, type InputColumn, type NestedQuestion } from "@novi/sql";
 import { eq } from "drizzle-orm";
@@ -254,6 +256,9 @@ export async function planCombined(context: RunContext): Promise<void> {
     listing && listed ? { ...listing, resolved: listed } : undefined,
   );
   if (planned.kind !== "combined") return;
+  if (planned.inputs.length > MAX_INPUTS) {
+    throw new NoviError("invalid-query", tooManyInputs(planned.inputs.length));
+  }
 
   const zones = need(context.zones, "load");
   const inputs: InputRun[] = [];

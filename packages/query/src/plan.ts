@@ -140,6 +140,19 @@ export type QueryPlan =
 export const INPUT_PREFIX = "input:";
 
 /**
+ * The most inputs one question over several data sources may have: each
+ * is a statement at its source, run as the person, and one place of theirs
+ * while it runs. A question planned with more is refused, when it is
+ * checked, in `tooManyInputs`'s words.
+ */
+export const MAX_INPUTS = 16;
+
+/** The refusal of a question planned with `count` inputs, more than `MAX_INPUTS`. */
+export function tooManyInputs(count: number): string {
+  return `This question combines ${count} reads of its data sources, more than the ${MAX_INPUTS} Novi combines in one question. Join the tables of one data source together in a question of that source first, then join that question here.`;
+}
+
+/**
  * Plans a question; see the module comment. With `listing`, the rest ends
  * with the question's last step made to list its values (`listingQuery`),
  * and the inputs are those the question itself reads, each with the listed

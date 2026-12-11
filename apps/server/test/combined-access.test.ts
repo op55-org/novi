@@ -15,6 +15,7 @@ import {
   type StructuredQuery,
   searchRoutes,
 } from "@novi/core";
+import { tooManyInputs } from "@novi/query";
 import { asc, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { accessFor } from "../src/access/checker.ts";
@@ -503,6 +504,43 @@ describe("an agent's tools on a question over several data sources", () => {
       await client.close();
       await turnOnAgents(world.clients.admin, { tokenBudget: before.tokenBudget });
     }
+  });
+
+  it("checks a question of more inputs than one may have as refused, in the library's words", async () => {
+    // Saved questions of Ledger's accounts, each its own input.
+    const accounts = await Promise.all(
+      Array.from({ length: 16 }, async (_, at) => {
+        const saved = await world.clients.admin.ok(questionRoutes.create, {
+          body: {
+            name: `Accounts past ${-at}`,
+            collectionId: world.ids.shared,
+            query: {
+              ...world.table("ledger", "accounts"),
+              stages: [
+                { filters: [call(">", [col("customer_id"), { type: "literal", value: -at }])] },
+              ],
+            },
+          },
+        });
+        return saved.id;
+      }),
+    );
+    const query: StructuredQuery = {
+      ...composed(),
+      stages: [
+        {
+          joins: accounts.map((questionId, at) => ({
+            alias: `a${at}`,
+            strategy: "left" as const,
+            source: { type: "question" as const, questionId },
+            on: call("=", [col("customer_id"), col("customer_id", { join: `a${at}` })]),
+          })),
+          aggregations: [{ name: "count", expr: call("count", []) }],
+        },
+      ],
+    };
+    const checked = await tool(unlimited, "check_query", { query });
+    expect(JSON.stringify(checked)).toContain(tooManyInputs(17));
   });
 
   it("refuses one reading a source the token is not given", async () => {
