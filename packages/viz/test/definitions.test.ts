@@ -154,7 +154,7 @@ describe("defaults people would choose", () => {
     expect(render(drawing, result)).toContain("Showing the first 50 rows.");
   });
 
-  it("draws integers too large for a double as their digits, and measures none of them", async () => {
+  it("draws integers too large for a double as their digits, and measures those that are measures", async () => {
     const result = fixtures.makeResult(
       [
         {
@@ -177,12 +177,17 @@ describe("defaults people would choose", () => {
     const drawn = await draw("auto", result, { totals: true });
     expect(drawn.type).toBe("table");
     const text = render(drawn.drawing, result);
+    // A key is written without grouping, digit for digit; a measure in its format.
     expect(text).toContain("9007199254740993");
-    expect(text).toContain("123456789012345678901");
-    // Only the number that travels as a number is totalled.
-    expect(drawn.drawing.kind === "grid" && drawn.drawing.totals).toEqual({ total: "sum" });
-    const { drawing } = await draw("number", result);
-    expect(drawing.kind === "tile" && drawing.tile.text).toBe("12.5");
+    expect(text).toContain("9007199254740995");
+    expect(text).toContain("123,456,789,012,345,678,901");
+    // Every measure that adds up is totalled, however it travels.
+    expect(drawn.drawing.kind === "grid" && drawn.drawing.totals).toEqual({
+      balance: "sum",
+      total: "sum",
+    });
+    const { drawing } = await draw("number", result, { value: "balance", compact: false });
+    expect(drawing.kind === "tile" && drawing.tile.text).toBe("123,456,789,012,345,678,901");
   });
 
   it("refuses to draw what the result cannot be drawn as, in words", async () => {

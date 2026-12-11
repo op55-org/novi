@@ -767,9 +767,12 @@ function partRows(
     parts.set(`${at}\u0000${key}`, part);
   }
   const summed = !heatmap || spec.reduce === "sum";
+  // A cell writes its value as its display does; a slice or a stage, its
+  // amount (`Naming.amount`).
+  const write = heatmap ? naming.written.bind(naming) : naming.amount.bind(naming);
   return [...parts.values()].map((part) => ({
     label: part.name,
-    value: naming.written(
+    value: write(
       value,
       summed ? part.values.reduce((sum, one) => sum + one, 0) : (part.values.at(-1) ?? 0),
     ),

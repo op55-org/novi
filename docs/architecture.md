@@ -2168,7 +2168,7 @@ chosen per column, never per value:
 | `f64` | Numbers or null | Numeric columns. `lossy` marks a column where a value had more digits than a double holds. |
 | `epoch-ms` | Numbers or null | Dates and datetimes, as instants. |
 | `bool` | Booleans or null | |
-| `string` | Strings or null | Text; and integers too large for a double (identifiers), as digits. |
+| `string` | Strings or null | Text; and whole numbers too large for a double, as digits. |
 | `dict` | Codes into a dictionary | Text with few distinct values. |
 
 A column's description says its stable name, display name, base type,
@@ -2540,6 +2540,20 @@ says how.
   Formats are Herceg's field displays, stored as they are, so one setting
   writes a value the same way on an axis, in a tooltip, in a legend, and in
   a table cell.
+- **A number is a number however it travels** (`exact.ts`). What a column
+  is comes from its base type: whole numbers past 2^53, which a run sends
+  as their digits, are measures or groupings as their role says. A
+  drawing places each at the nearest double, moved by the least that keeps
+  distinct values apart in their exact order, so every sort over them (a
+  table's, a pivot's headers, a chart's categories by value) is exact; each
+  such double is written as its digits, in the column's format, through a
+  value mapping of its display (`exactRules`), in labels, tooltips, the
+  text alternative, cells, and tiles; a click gives the digits. Sums are
+  written at their doubles, and Herceg writes the amounts of slices,
+  stages, rectangles, and flows (sums of rows) in the column's format
+  without mappings, so those read at their doubles too. Statistics read
+  the doubles. `test/exact.test.ts` holds every chart to it, with the
+  suite's own reading (`test/numbers.ts`).
 - **Clicks** are read from Herceg's events by one resolver, which gives the
   column values an item stands for (a value, a range for a time bucket
   or a bin, or null for the empty group); `drills` in `@novi/query` turns

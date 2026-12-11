@@ -10,6 +10,7 @@ import type {
   VisualizationImplementation,
   VizContext,
 } from "./contracts.ts";
+import { exactRules } from "./exact.ts";
 import { type ColumnSettings, fieldRules, fieldRulesWithIssues } from "./fields.ts";
 import {
   GONE,
@@ -111,9 +112,11 @@ export function drawWith(
       details: { stale: stale.map((entry) => ({ ...entry })) },
     });
   }
-  const rules = fieldRules(result.columns, columnSettingsOf(resolved.settings), {
+  const own = fieldRules(result.columns, columnSettingsOf(resolved.settings), {
     empty: say("(empty)"),
   });
+  // Numbers carried as digits are written as their digits.
+  const rules = [...own, ...exactRules(result, own, context.locale)];
   const drawing = implementation.build({
     result,
     table: chartTable(result),

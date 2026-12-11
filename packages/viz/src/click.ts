@@ -3,12 +3,14 @@ import {
   binRange,
   bucketEnd,
   type ClickedValue,
+  type ResultColumn,
   type ResultSet,
   valueAt,
 } from "@novi/core";
 import { type ChartMark, type ItemTarget, type ProvenanceGroup, referenceOf } from "herceg";
 import { columnNamed, isNumber, isTemporal, type VizColumn } from "./columns.ts";
 import type { Drawing, MarkInfo } from "./contracts.ts";
+import { canonicalDigits, carriedAsDigits, exactColumn } from "./exact.ts";
 import { FALSE_LABEL, type HercegTable, isEmptyKey, TRUE_LABEL } from "./table.ts";
 
 /**
@@ -150,7 +152,13 @@ function itemValues(
   for (const group of target.provenance?.groups ?? []) {
     if (!mark.dimensions.includes(group.field)) continue;
     const column = columnNamed(result.columns, group.field);
-    if (column) add(fromGroup(group, column, result.timeZone));
+    if (column) {
+      add(
+        "value" in group
+          ? fromValue(column, exactly(result, column, group.value), result.timeZone)
+          : fromGroup(group, column, result.timeZone),
+      );
+    }
   }
   // An item of one row: its groupings and the measure it shows, read from
   // the row. A row the chart filled in is no row of the result: it stands
@@ -159,13 +167,28 @@ function itemValues(
   if (row !== undefined) {
     for (const name of mark.dimensions) {
       const column = columnNamed(result.columns, name);
-      if (column) add(fromValue(column, readField(mark.table, name, row), result.timeZone));
+      if (column) {
+        add(
+          fromValue(
+            column,
+            exactly(result, column, readField(mark.table, name, row)),
+            result.timeZone,
+          ),
+        );
+      }
     }
     if (mark.filled?.[row]) return out;
     const measure = clickedMeasure(target, mark, marks);
     const column = columnNamed(result.columns, measure);
-    if (column && measure !== undefined)
-      add(fromValue(column, readField(mark.table, measure, row), result.timeZone));
+    if (column && measure !== undefined) {
+      add(
+        fromValue(
+          column,
+          exactly(result, column, readField(mark.table, measure, row)),
+          result.timeZone,
+        ),
+      );
+    }
   }
   return out;
 }
@@ -220,14 +243,33 @@ function readField(table: HercegTable, field: string, row: number): string | num
 }
 
 /**
+ * A value a chart's table holds as the result holds it: a number of a
+ * column carried as digits as its digits (the table holds a double that
+ * stands for them, `exactColumn`); any other value as it is.
+ */
+function exactly(
+  result: DrawingContext["result"],
+  column: ResultColumn,
+  value: string | number | boolean | null,
+): string | number | boolean | null {
+  if (typeof value !== "number" || !carriedAsDigits(column)) return value;
+  const data = result.data[result.columns.indexOf(column)];
+  const digits = exactColumn(data, result.rowCount).digits.get(value);
+  if (digits !== undefined) return digits;
+  return Number.isInteger(value) ? BigInt(value).toString() : String(value);
+}
+
+/**
  * A value as the result holds it: booleans back from their labels, the
- * empty group's key and missing numbers as null.
+ * empty group's key and missing numbers as null, a number carried as
+ * digits as its digits.
  */
 function resultValue(
   column: VizColumn,
   value: string | number | null,
 ): string | number | boolean | null {
   if (value === null || isEmptyKey(value)) return null;
+  if (typeof value === "string" && carriedAsDigits(column)) return canonicalDigits(value) ?? value;
   // A number or time a chart drew as names (`withNames`) is keyed by its digits.
   if (typeof value === "string" && (isNumber(column) || isTemporal(column))) {
     const number = Number(value);

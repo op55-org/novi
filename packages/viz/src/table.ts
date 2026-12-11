@@ -1,5 +1,6 @@
 import type { ColumnData, ResultColumn, ResultSet } from "@novi/core";
 import { type ColumnInput, encodedCategory, type Schema, type Table, table, time } from "herceg";
+import { carriedAsDigits, exactColumn } from "./exact.ts";
 
 /**
  * A result as a Herceg table: one field per result column, named by the
@@ -11,7 +12,7 @@ import { type ColumnInput, encodedCategory, type Schema, type Table, table, time
  * | `f64` | A number field over a `Float64Array`; missing values are NaN. |
  * | `epoch-ms` | A time field; missing values are NaN. |
  * | `dict` | A category field over the codes and dictionary as they are. |
- * | `string` | A category field, labels in order of first appearance. |
+ * | `string` | A category field, labels in order of first appearance; numbers carried as digits, a number field at doubles in their exact order (`exactColumn`). |
  * | `bool` | A category field of `"true"` and `"false"` (`fieldRules` writes them "Yes" and "No"). |
  *
  * Two tables are made of a result. `toHercegTable` keeps a missing text or
@@ -123,11 +124,12 @@ function makeTable(result: ResultSet, empty: boolean): HercegTable {
  * dictionary, so the empty group comes after the named ones.
  */
 export function fieldOf(
-  column: Pick<ResultColumn, "encoding" | "name">,
+  column: Pick<ResultColumn, "encoding" | "name" | "baseType">,
   data: ColumnData | undefined,
   rowCount: number,
   empty = false,
 ): ColumnInput {
+  if (carriedAsDigits(column)) return exactColumn(data, rowCount).values;
   switch (column.encoding) {
     case "f64":
       return numbers(data, rowCount);

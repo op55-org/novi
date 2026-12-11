@@ -1,7 +1,7 @@
 import { type Json, type ResultSet, valueAt } from "@novi/core";
 import type { ChartConfig } from "herceg";
 import { displayOf } from "herceg/fields";
-import { missingText } from "../src/fields.ts";
+import { formatOf, missingText } from "../src/fields.ts";
 import {
   type ChartDrawing,
   type ColumnSettings,
@@ -19,6 +19,7 @@ import {
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
 import { fieldOf, fieldsOf, type Spec } from "./accounting.ts";
 import { type AxisSide, axisMap, type DrawingRead, type Rect, readDrawing } from "./drawn.ts";
+import { digitsOf, writeDigits } from "./numbers.ts";
 
 /**
  * Where a chart's marks stand, by the rows they stand for. The suite
@@ -105,6 +106,12 @@ export interface Naming {
   /** A number of a field, as its display writes it in full (a tooltip's, a cell's). */
   written(field: string, value: number): string;
   /**
+   * A sum of a field's values, as Herceg writes a layout mark's amount (a
+   * slice's, a stage's): in the field's format, a number carried as digits
+   * at its double, for Herceg reads no digits of an amount.
+   */
+  amount(field: string, value: number): string;
+  /**
    * A pair of a measure and a value of the grouping `series`: its own
    * title, else its measure's name and its value's, joined as Novi joins
    * them ("Revenue, North").
@@ -146,6 +153,12 @@ export function namingOf(result: ResultSet, stored: StoredSettings): Naming {
       );
     },
     written(field, value) {
+      // A number carried as digits is written as its digits.
+      const digits = digitsOf(result, field, value);
+      if (digits !== undefined) return writeDigits(digits, formatOf(rules, field), where.locale);
+      return this.amount(field, value);
+    },
+    amount(field, value) {
       const column = columnNamed(result.columns, field);
       const kind = column === undefined ? "number" : fieldKind(column);
       return displayOf(rules, { field, kind: kind === "time" ? "time" : "number" }, where).text(

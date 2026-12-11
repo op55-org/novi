@@ -288,8 +288,8 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
     const balances = runningTotals(
       kept.map((row) => ({ amount: amounts[row] ?? 0, role: roleOf(row) })),
     );
-    // Amounts and balances are written in the column's format, as its
-    // tooltips write them.
+    // Amounts and balances are written as the column writes its values,
+    // as its tooltips write them: a number carried as digits as its digits.
     const write = valueWriter(named.fields, y, context);
     // A closing balance the steps before it do not add up to is drawn as
     // given, and both are said.
@@ -299,8 +299,8 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
       issues.add("unbalanced", x.name, 1, {
         words: {
           step: valueNames(fields, x.name)(dictionary[codes[closing] ?? -1] ?? ""),
-          amount: write.amount(closed),
-          total: write.amount(carried),
+          amount: write.text(closed),
+          total: write.text(carried),
         },
       });
     }
@@ -328,9 +328,9 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
       // A step writes its amount, rises with a plus sign, the balance after
       // it, or both; a balance or a total writes its balance once.
       const texts = bodies.map(({ role, amount, after }) => {
-        if (role !== "relative" || settings.labels === "total") return write.amount(after);
-        const step = amount > 0 ? `+${write.amount(amount)}` : write.amount(amount);
-        return settings.labels === "both" ? `${step} · ${write.amount(after)}` : step;
+        if (role !== "relative" || settings.labels === "total") return write.text(after);
+        const step = amount > 0 ? `+${write.text(amount)}` : write.text(amount);
+        return settings.labels === "both" ? `${step} · ${write.text(after)}` : step;
       });
       const words = [...new Set(texts)];
       written.push(

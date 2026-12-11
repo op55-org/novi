@@ -32,16 +32,12 @@ type Typed = Pick<QueryColumn, "baseType"> & Encoded;
 
 /**
  * The kind of values a column holds as charts read them: its base type's
- * family, except that numbers a run sent as text (integers too large for a
- * double, kept as their digits) are text. They are identifiers, not
- * amounts: nothing measures, bins, or totals them.
+ * family, however its values travel. Numbers a run sent as their digits
+ * (whole numbers too large for a double) are numbers, drawn at the nearest
+ * double and written and ordered by their digits (`exact.ts`).
  */
 export function family(column: Typed): TypeFamily {
-  const own = typeFamily(column.baseType);
-  if (own === "number" && (column.encoding === "string" || column.encoding === "dict")) {
-    return "string";
-  }
-  return own;
+  return typeFamily(column.baseType);
 }
 
 export const isNumber = (column: Typed): boolean => family(column) === "number";

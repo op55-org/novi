@@ -34,6 +34,7 @@ import {
   SYMBOLS,
 } from "./drawn.ts";
 import { handed } from "./handed.ts";
+import { placedResult } from "./numbers.ts";
 import { omissionFaults, reported } from "./omissions.ts";
 import {
   barsByPlace,
@@ -317,11 +318,14 @@ const short = (value: number) => Number(value.toPrecision(4)).toString();
  */
 export function drawingFaults(
   drawing: Drawing,
-  result: ResultSet,
+  given: ResultSet,
   stored: StoredSettings = {},
   resolved?: unknown,
   drawn?: ReturnType<typeof reported>,
 ): string[] {
+  // Read as a drawing places it: numbers carried as digits at their
+  // doubles, and written as their digits (`numbers.ts`).
+  const result = placedResult(given);
   switch (drawing.kind) {
     case "chart":
       return chartFaults(drawing, result, stored, orderOf(resolved), drawn);
@@ -1695,8 +1699,9 @@ function funnelFaults(read: DrawingRead, marks: readonly DataMark[], result: Res
       ...[...amountsBy(result, [category], value).values()].filter((amount) => amount > 0),
     );
   }
-  // A stage is a box; the bands between stages are drawn faint, as polygons.
-  const stages = read.boxes.filter((box) => box.x1 - box.x0 > 0.5);
+  // A stage is a box; the bands between stages are drawn faint, as
+  // polygons, or as boxes between stages as wide as each other.
+  const stages = read.boxes.filter((box) => box.x1 - box.x0 > 0.5 && box.opacity >= 0.5);
   if (stages.length !== amounts.length) {
     return [`${stages.length} stages are drawn for ${amounts.length} amounts`];
   }
