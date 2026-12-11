@@ -13,7 +13,7 @@ export interface Held {
   combining: number;
   /** Bytes of the server's result memory reserved. */
   memory: number;
-  /** Reservations of result memory waiting. */
+  /** Reservations of result memory, and results asking to grow, waiting. */
   memoryWaiting: number;
   /** Places of `people`, taken or waited for. */
   places: number;
