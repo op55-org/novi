@@ -3,6 +3,7 @@ import type {
   ColumnExpr,
   CustomExpr,
   FieldOrigin,
+  FieldRef,
   MetadataProvider,
   OutputRef,
   QueryColumn,
@@ -196,6 +197,42 @@ function outputEntry(column: QueryColumn): ScopeEntry {
   };
 }
 
+/**
+ * A column of the first stage's input whose foreign key the scope follows
+ * to a table one key away (a `via` group), and what is known of it.
+ */
+export interface FollowedKey {
+  column: ScopeColumn;
+  /** The field the key refers to; undefined while it is not known, or when the column has none. */
+  target: FieldRef | undefined;
+  /**
+   * The table whose metadata says whether the column is a key: for a
+   * column a saved question returns, the table its values come from.
+   * Undefined for a table's own column, whose key comes with it.
+   */
+  origin: { schema: string | null; table: string } | undefined;
+}
+
+/**
+ * The columns the scope follows one foreign key from: those of the first
+ * stage's input that are not hidden. The rule the scope's `via` groups and
+ * `tablesToRead` share, so what is read for a question is what its scope
+ * offers.
+ */
+export function followedKeys(stage: ResolvedStage, metadata: MetadataProvider): FollowedKey[] {
+  if (stage.index !== 0) return [];
+  return stage.inputColumns
+    .filter((column) => column.visibility !== "hidden")
+    .map((column) => ({
+      column,
+      target: foreignKeyOf(column, metadata),
+      origin:
+        column.read.type === "table" || !column.field
+          ? undefined
+          : { schema: column.field.schema, table: column.field.table },
+    }));
+}
+
 /** The tables one foreign key away from the first stage's input that are offered, each as a group. */
 function viaGroups(
   stage: ResolvedStage,
@@ -203,9 +240,7 @@ function viaGroups(
   offered: (relation: RelationInfo) => boolean,
 ): ScopeGroup[] {
   const groups: ScopeGroup[] = [];
-  for (const key of stage.inputColumns) {
-    if (key.visibility === "hidden") continue;
-    const target = foreignKeyOf(key, metadata);
+  for (const { column: key, target } of followedKeys(stage, metadata)) {
     if (!target) continue;
     const relation = metadata.table({ schema: target.schema, table: target.table });
     if (!relation || !offered(relation)) continue;

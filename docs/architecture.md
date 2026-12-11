@@ -942,6 +942,7 @@ every edit on generated queries broken in each of these ways.
 | Function | Gives |
 | --- | --- |
 | `requiredMetadata(query)` | The tables and questions a query reads, so a caller can load them. |
+| `tablesToRead(query, metadata, known)` | The tables a question's editor reads that a page does not hold yet: those the question reads, and those one foreign key away that its scope offers (`followedKeys`, the rule the scope's groups use). A page reads them and asks again until none are named: two rounds for most questions, at most five (a `via` path is at most four keys). |
 | `resolve(query, metadata)` | The query with every reference bound and typed, and diagnostics. The compiler, `describe`, and everything below are built on it. |
 | `describe(query, metadata)` | The columns the query returns (see [Results](#results)). |
 | `scope(query, stage, point, metadata)` | The columns that may be used at a point, grouped by where they come from, including those one foreign key away. Each carries the field its values come from, custom columns that are a field unchanged, truncated, or binned included. Nothing for a stage or index out of range. With `buildableOnly`, the columns of tables the metadata says the person may not build on (`buildable: false`) are left out. |
