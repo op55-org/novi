@@ -129,7 +129,10 @@ export type QueryPlan =
        * `datasourceId` is the question's own, and names nothing.
        */
       rest: StructuredQuery;
-      /** The rest of each combined saved question the rest reads, by its id. */
+      /**
+       * The rest of each combined saved question the rest reads, by its id,
+       * each with the question's own `datasourceId`, as `rest`.
+       */
       questions: ReadonlyMap<string, StructuredQuery>;
     };
 
@@ -145,7 +148,10 @@ export function plan(graph: PlanGraph, options: PlanOptions): QueryPlan {
     kind: "combined",
     inputs: planner.inputs.map((input) => ({ ...input, uses: input.uses })),
     rest: query,
-    questions: planner.rests,
+    // Every rest is computed where the question is combined: none names its own source.
+    questions: new Map(
+      [...planner.rests].map(([id, rest]) => [id, { ...rest, datasourceId: graph.datasourceId }]),
+    ),
   };
 }
 

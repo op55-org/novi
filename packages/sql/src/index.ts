@@ -1,6 +1,7 @@
 export * from "./compile/compile.ts";
 export { likePattern, negation, STANDARD_FUNCTIONS, without } from "./compile/functions.ts";
 export {
+  type InputColumn,
   MAX_QUESTION_READS,
   MAX_TABLE_READS,
   type NestedQuestion,

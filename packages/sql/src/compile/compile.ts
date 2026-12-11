@@ -1,6 +1,13 @@
 import type { ColumnDecoding, Json, ParamKind, QueryColumn, WeekStart } from "@novi/core";
 import { NoviError } from "@novi/core";
-import { type Diagnostic, hasErrors, outputColumns, type ResolvedQuery } from "@novi/query";
+import {
+  type Diagnostic,
+  hasErrors,
+  isCombined,
+  outputColumns,
+  type PlanQuestion,
+  type ResolvedQuery,
+} from "@novi/query";
 import type { Dialect } from "../dialect.ts";
 import {
   isNumberOutOfRange,
@@ -40,6 +47,30 @@ export type CompileResult =
   | { ok: false; diagnostics: Diagnostic[] };
 
 /**
+ * A question over several data sources is never one statement: its
+ * inputs and its rest are compiled each on its own (`plan`). Compiled as
+ * one, its join of another source's table would read a table of the same
+ * name in this one, so it is refused before anything is written.
+ */
+function refuseCombined(resolved: ResolvedQuery, options: CompileOptions): void {
+  const own = resolved.query.datasourceId;
+  const questions = new Map<string, PlanQuestion>();
+  for (const [id, nested] of Object.entries(options.questions ?? {})) {
+    questions.set(id, {
+      datasourceId: nested.type === "structured" ? nested.resolved.query.datasourceId : own,
+      name: id,
+      resolved: nested.type === "structured" ? nested.resolved : null,
+    });
+  }
+  if (isCombined({ datasourceId: own, root: resolved, questions })) {
+    throw new NoviError(
+      "internal",
+      "A question over several data sources was compiled as one statement; its inputs and the rest are compiled each on its own.",
+    );
+  }
+}
+
+/**
  * A resolved structured query as SQL for a dialect. Problems (a query with
  * errors, a function the dialect cannot run, too many values, a statement
  * past the size it may have) are diagnostics, never wrong SQL.
@@ -49,6 +80,7 @@ export function tryCompile(
   dialect: Dialect,
   options: CompileOptions,
 ): CompileResult {
+  refuseCombined(resolved, options);
   try {
     return compileStatement(resolved, dialect, options);
   } catch (error) {
