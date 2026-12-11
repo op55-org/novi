@@ -1,4 +1,6 @@
+import type { Client } from "@modelcontextprotocol/client";
 import {
+  type AgentScope,
   call,
   col,
   collectionRoutes,
@@ -20,6 +22,7 @@ import { placeAllows, readsAllow } from "../src/content/items.ts";
 import { rowsOf as rowsOfDb } from "../src/db/database.ts";
 import { queryExecutionInputs, questions } from "../src/db/schema.ts";
 import { loadUserSubject } from "../src/identity/subject.ts";
+import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
 import {
   buildCombinedWorld,
   type CombinedPerson,
@@ -400,5 +403,69 @@ describe("a question over several data sources, judged on every input", () => {
         body: {},
       }),
     ).toBe("ok");
+  });
+});
+
+describe("an agent's tools on a question over several data sources", () => {
+  /** A tool's answer: `ok` with its structured content, or the refusal's code. */
+  async function tool(client: Client, name: string, args: Record<string, unknown>) {
+    const result = await client.callTool({ name, arguments: args });
+    const value = structured(result);
+    if (result.isError) return (value as { error: { code: string } }).error.code;
+    return value;
+  }
+  let limited: Client;
+  let unlimited: Client;
+  beforeAll(async () => {
+    await turnOnAgents(world.clients.admin, { results: "rows", rowsPerCall: 2_000 });
+    const scopes: AgentScope[] = ["content:read", "data:read"];
+    const shopOnly = await makeToken(world.clients.builder, scopes, {
+      dataSourceIds: [world.ids.shop],
+    });
+    limited = await connect(world.server, shopOnly.secret);
+    unlimited = await connect(
+      world.server,
+      (await makeToken(world.clients.builder, scopes)).secret,
+    );
+  });
+  afterAll(async () => {
+    await limited?.close();
+    await unlimited?.close();
+  });
+
+  const composed = (): StructuredQuery => ({
+    ...world.table("shop", "orders"),
+    stages: [
+      {
+        joins: [
+          {
+            alias: "a",
+            strategy: "inner",
+            source: world.joined("ledger", "accounts"),
+            on: call("=", [col("customer_id"), col("customer_id", { join: "a" })]),
+          },
+        ],
+        aggregations: [{ name: "count", expr: call("count", []) }],
+      },
+    ],
+  });
+
+  it("checks and runs one as any other, within what the token may read", async () => {
+    expect(await tool(unlimited, "check_query", { query: composed() })).toMatchObject({ ok: true });
+    expect(await tool(unlimited, "run_query", { query: composed() })).toMatchObject({
+      data: { rows: [[5]] },
+    });
+    expect(await tool(unlimited, "run_query", { questionId: ids.withAccounts })).toMatchObject({
+      rowCount: 8,
+    });
+  });
+
+  it("refuses one reading a source the token is not given", async () => {
+    // Its table is not there for the token: as a table of the question's own source it may not see.
+    const joined = await tool(limited, "run_query", { query: composed() });
+    expect(joined).toBe("invalid-query");
+    expect(await tool(limited, "run_query", { questionId: ids.withAccounts })).toBe("forbidden");
+    const checked = await tool(limited, "check_query", { query: composed() });
+    expect(checked).toMatchObject({ ok: false });
   });
 });
