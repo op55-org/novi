@@ -269,8 +269,9 @@ describe("data permissions", () => {
     openApp("/admin/permissions", api);
     await screen.findByRole("list", { name: "Groups on Warehouse" });
 
+    // The table's fields are read as any table's are, once its grant shows.
     await user.click(
-      screen.getByRole("button", { name: "Limit the rows of Support on Customers" }),
+      await screen.findByRole("button", { name: "Limit the rows of Support on Customers" }),
     );
     const editor = await screen.findByRole("dialog", { name: "Limit rows" });
     await user.click(within(editor).getByRole("combobox", { name: "Column" }));

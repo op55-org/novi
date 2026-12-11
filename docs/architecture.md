@@ -3363,7 +3363,16 @@ and by the admin screens to explain):
   a wider grant in a group that holds every member (Everyone, or one the
   server's data permissions answer lists in `overlaps`) gives the same;
   nothing for some members, when such a group holds only some of them; or
-  a change. The data permissions screen says it on each change it
+  a change. It needs only the tables that can tell grants apart: each
+  table a grant names, one for each schema a grant names while it holds a
+  table no grant names, and one for the rest (`decidingTables`). So the
+  data permissions answer comes with the tables its grants name (without
+  their fields; a policy's table is read as any table is), the schemas
+  they name with how many tables each holds, and how many tables the
+  source holds in how many schemas, never every table; the schemas and
+  tables to add an exception on are listed a part at a time with a search
+  (`GET /api/v1/permissions/data/:id/schemas` and `table-list`). The data
+  permissions screen says the effect on each change it
   confirms and beside a standing exception or policy, naming the grant
   that decides and going to it, and shows each person's effective access.
   A change that changes nothing for anyone in the group is confirmed by

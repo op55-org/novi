@@ -232,7 +232,7 @@ export function Combobox({
               onKeyDown={nav.onKeyDown}
             />
           </div>
-          {visible.length === 0 && more === undefined ? (
+          {visible.length === 0 ? (
             <p className="ui-listbox__empty" role="status">
               {emptyText ?? t("Nothing matches “{search}”.", { search })}
             </p>

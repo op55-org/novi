@@ -6,11 +6,13 @@ import {
   type DataScope,
   type DatasourceSummary,
   datasourceRoutes,
+  type GrantedPlaces,
   type GroupSummary,
   metadataRoutes,
   permissionRoutes,
   resolveGroupSourceAccess,
-  type TableMetadata,
+  type SourceSchema,
+  type TableSummary,
   toRelationInfo,
   userRoutes,
   widerLevel,
@@ -19,7 +21,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Plus, UserSearch, X } from "lucide-react";
 import { useMemo, useState } from "react";
-import { apiQuery, call } from "../../../api/index.ts";
+import { apiQuery, call, useListParts, useTables } from "../../../api/index.ts";
 import { t } from "../../../i18n/index.ts";
 import { tRich } from "../../../i18n/rich.tsx";
 import {
@@ -36,10 +38,11 @@ import {
   PopoverContent,
   PopoverTrigger,
   Select,
+  Skeleton,
   useShownPart,
   useToast,
 } from "../../../ui/index.ts";
-import { isForbidden } from "../people/data.ts";
+import { isForbidden, useSettled } from "../people/data.ts";
 import { ListSkeleton, SearchField } from "../people/PeoplePage.tsx";
 import { DraftBar } from "./DraftBar.tsx";
 import {
@@ -103,7 +106,7 @@ export function DataPermissionsPage() {
   );
 }
 
-/** One source's grants and tables, loaded; then its editor. */
+/** One source's grants, with the tables and schemas they name, loaded; then its editor. */
 function SourcePermissions({
   source,
   sources,
@@ -112,43 +115,38 @@ function SourcePermissions({
   sources: readonly DatasourceSummary[];
 }) {
   const permissions = useQuery(apiQuery(permissionRoutes.data, { params: { id: source.id } }));
-  const tables = useQuery(apiQuery(metadataRoutes.tables, { params: { id: source.id } }));
-  if (permissions.isPending || tables.isPending) {
+  if (permissions.isPending) {
     return <ListSkeleton label={t("Loading permissions")} />;
   }
-  if (permissions.data === undefined || tables.data === undefined) {
+  if (permissions.data === undefined) {
     return (
       <ErrorState
         title={t("Novi could not load the permissions on {source}", { source: source.name })}
-        error={permissions.error ?? tables.error}
-        onRetry={() => {
-          void permissions.refetch();
-          void tables.refetch();
-        }}
-        retrying={permissions.isRefetching || tables.isRefetching}
+        error={permissions.error}
+        onRetry={() => void permissions.refetch()}
+        retrying={permissions.isRefetching}
       />
     );
   }
-  return (
-    <DataGrantsEditor
-      source={source}
-      sources={sources}
-      initial={permissions.data}
-      tables={tables.data.tables}
-    />
-  );
+  return <DataGrantsEditor source={source} sources={sources} initial={permissions.data} />;
 }
+
+/** A schema or table chosen for a group's own grant. */
+type ChosenPlace =
+  | { kind: "schema"; schema: SourceSchema }
+  | { kind: "table"; table: TableSummary };
+
+/** How many schemas, and tables, the picker of a new exception reads at a time. */
+const PLACES_PART = 50;
 
 function DataGrantsEditor({
   source,
   sources,
   initial,
-  tables,
 }: {
   source: DatasourceSummary;
   sources: readonly DatasourceSummary[];
   initial: DataPermissions;
-  tables: readonly TableMetadata[];
 }) {
   const navigate = useNavigate();
   const toast = useToast();
@@ -163,11 +161,44 @@ function DataGrantsEditor({
   const [announcement, setAnnouncement] = useState("");
   const [search, setSearch] = useState("");
 
-  const tableById = useMemo(() => new Map(tables.map((table) => [table.id, table])), [tables]);
-  const schemas = useMemo(
-    () => [...new Set(tables.flatMap((table) => (table.schema === null ? [] : [table.schema])))],
-    [tables],
+  // Places chosen for a new exception: the grants as read name them only once it is saved.
+  const [chosen, setChosen] = useState<{
+    tables: ReadonlyMap<string, TableSummary>;
+    schemas: ReadonlyMap<string, number>;
+  }>(() => ({ tables: new Map(), schemas: new Map() }));
+  const tableById = useMemo(
+    () =>
+      new Map<string, TableSummary>([
+        ...chosen.tables,
+        ...initial.tables.map((table) => [table.id, table] as const),
+      ]),
+    [chosen.tables, initial.tables],
   );
+  const places = useMemo<GrantedPlaces>(
+    () => ({
+      tables: new Map([...tableById].map(([id, table]) => [id, table.schema])),
+      schemas: new Map([
+        ...chosen.schemas,
+        ...initial.schemas.map((schema) => [schema.name, schema.tableCount] as const),
+      ]),
+      tableCount: initial.tableCount,
+    }),
+    [tableById, chosen.schemas, initial.schemas, initial.tableCount],
+  );
+  const know = (place: ChosenPlace) =>
+    setChosen((current) =>
+      place.kind === "table"
+        ? { ...current, tables: new Map(current.tables).set(place.table.id, place.table) }
+        : {
+            ...current,
+            schemas: new Map(current.schemas).set(place.schema.name, place.schema.tableCount),
+          },
+    );
+  /** A table as the page names it: with its schema where the source has several. */
+  const tableWords = (table: TableSummary) =>
+    initial.schemaCount > 1 && table.schema
+      ? `${table.displayName} (${table.schema})`
+      : table.displayName;
   const people = useQuery(apiQuery(userRoutes.attributes));
   const attributes = people.data?.names ?? NO_NAMES;
 
@@ -182,15 +213,12 @@ function DataGrantsEditor({
     if (scope.kind === "source") return source.name;
     if (scope.kind === "schema") return t("the {schema} schema", { schema: scope.schema });
     const table = tableById.get(scope.tableId);
-    if (!table) return t("a removed table");
-    return schemas.length > 1 && table.schema
-      ? `${table.displayName} (${table.schema})`
-      : table.displayName;
+    return table ? tableWords(table) : t("a removed table");
   };
 
   const effects: EffectContext = {
     datasourceId: source.id,
-    tables: tables.map((table) => ({ tableId: table.id, schema: table.schema })),
+    places,
     overlaps: initial.overlaps,
     schemaOf,
     groupName,
@@ -264,12 +292,13 @@ function DataGrantsEditor({
             group={group}
             source={source}
             grants={draft.held}
-            tables={tables}
-            schemas={schemas}
+            tableById={tableById}
             schemaOf={schemaOf}
             placeName={placeName}
+            tableWords={tableWords}
             attributes={attributes}
             effects={effects}
+            onKnow={know}
             onChange={update}
           />
         ))}
@@ -349,11 +378,14 @@ interface GroupGrantsProps {
   group: GroupSummary;
   source: DatasourceSummary;
   grants: GrantMap<DataGrant>;
-  tables: readonly TableMetadata[];
-  schemas: readonly string[];
+  /** The tables the grants name, and those chosen for a new exception. */
+  tableById: ReadonlyMap<string, TableSummary>;
   schemaOf: (tableId: string) => string | null;
   placeName: (scope: DataScope) => string;
+  tableWords: (table: TableSummary) => string;
   attributes: readonly string[];
+  /** Keeps a place chosen for a new exception, to name it until the grants read again do. */
+  onKnow: (place: ChosenPlace) => void;
   onChange: (next: Map<string, DataGrant>, said: string) => void;
 }
 
@@ -369,11 +401,12 @@ function GroupGrants({
   group,
   source,
   grants,
-  tables,
-  schemas,
+  tableById,
   schemaOf,
   placeName,
+  tableWords,
   attributes,
+  onKnow,
   onChange,
 }: GroupGrantsProps) {
   const navigate = useNavigate();
@@ -430,10 +463,8 @@ function GroupGrants({
             group={group}
             source={source}
             grants={grants}
-            tables={tables}
-            schemas={schemas}
-            schemaOf={schemaOf}
-            placeName={placeName}
+            tableWords={tableWords}
+            onKnow={onKnow}
             onAdd={onChange}
           />
           <IconButton
@@ -466,11 +497,7 @@ function GroupGrants({
               grants={grants}
               effects={effects}
               place={placeName(grant.scope)}
-              table={
-                grant.scope.kind === "table"
-                  ? tables.find((each) => each.id === (grant.scope as { tableId: string }).tableId)
-                  : undefined
-              }
+              table={grant.scope.kind === "table" ? tableById.get(grant.scope.tableId) : undefined}
               attributes={attributes}
               onChange={onChange}
             />
@@ -509,12 +536,18 @@ function ExceptionRow({
   grants: GrantMap<DataGrant>;
   effects: EffectContext;
   place: string;
-  table: TableMetadata | undefined;
+  table: TableSummary | undefined;
   attributes: readonly string[];
   onChange: (next: Map<string, DataGrant>, said: string) => void;
 }) {
   const scope = grant.scope as Exclude<DataScope, { kind: "source" }>;
-  const relation = useMemo(() => (table ? toRelationInfo(table) : undefined), [table]);
+  // Its fields, for the rows it shows, read as any table's are, once it gives the table.
+  const limits = table !== undefined && grant.level !== "none";
+  const [entry] = useTables(
+    limits ? [{ datasourceId: table.datasourceId, schema: table.schema, table: table.name }] : [],
+  );
+  const read = entry?.data ?? undefined;
+  const relation = useMemo(() => (read ? toRelationInfo(read) : undefined), [read]);
   // What it does while it stands: the grants as held, against them without it.
   const held = [...grants.values()];
   const effect = effectOf(
@@ -568,16 +601,25 @@ function ExceptionRow({
           }
         />
       </div>
-      {table && relation && grant.level !== "none" ? (
+      {!limits ? null : entry === undefined || entry.isPending ? (
+        <Skeleton className="perm-policy" width={160} height={20} />
+      ) : entry.isError ? (
+        <p className="perm-policy" role="status">
+          {t("Novi could not read {table}.", { table: place })}{" "}
+          <Button size="compact" variant="quiet" onClick={() => void entry.refetch()}>
+            {t("Retry")}
+          </Button>
+        </p>
+      ) : read && relation ? (
         <RowPolicy
           label={t("{group} on {place}", { group: group.name, place })}
           policy={grant.rowPolicy}
           relation={relation}
-          fields={table.fields}
+          fields={read.fields}
           attributes={attributes}
           onChange={(policy) =>
             onChange(
-              withRowPolicy(grants, group.id, table.id, policy),
+              withRowPolicy(grants, group.id, read.id, policy),
               policy === undefined
                 ? t("{group} sees every row of {place}. Not saved yet.", {
                     group: group.name,
@@ -600,71 +642,104 @@ function ExceptionRow({
   );
 }
 
-/** Adds a schema's or table's own grant under a group's sentence. */
+/**
+ * Adds a schema's or table's own grant under a group's sentence. Its
+ * choices are the source's schemas, then its tables, each read a part at a
+ * time with the search, once the picker opens.
+ */
 function AddException({
   group,
   source,
   grants,
-  tables,
-  schemas,
-  schemaOf,
-  placeName,
+  tableWords,
+  onKnow,
   onAdd,
 }: {
   group: GroupSummary;
   source: DatasourceSummary;
   grants: GrantMap<DataGrant>;
-  tables: readonly TableMetadata[];
-  schemas: readonly string[];
-  schemaOf: (tableId: string) => string | null;
-  placeName: (scope: DataScope) => string;
+  tableWords: (table: TableSummary) => string;
+  onKnow: (place: ChosenPlace) => void;
   onAdd: (next: Map<string, DataGrant>, said: string) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [place, setPlace] = useState<string | null>(null);
+  const [place, setPlace] = useState<ChosenPlace | null>(null);
   const [level, setLevel] = useState<DataLevel>("view");
+  const [search, setSearch] = useState("");
+  const words = useSettled(search.trim().slice(0, 200));
+  const query = { limit: PLACES_PART, ...(words === "" ? {} : { q: words }) };
+  const schemas = useListParts(
+    permissionRoutes.dataSchemas,
+    { params: { id: source.id }, query },
+    (answer) => answer.schemas,
+    { enabled: open },
+  );
+  const tables = useListParts(
+    metadataRoutes.tableList,
+    { params: { id: source.id }, query },
+    (answer) => answer.tables,
+    { enabled: open },
+  );
   const taken = new Set(
     [...grants.values()]
       .filter((grant) => grant.groupId === group.id)
       .map((grant) => scopeKey(grant.scope)),
   );
-  const options = [
-    ...schemas.map((schema) => ({
-      value: `schema:${schema}`,
-      label: t("The {schema} schema", { schema }),
-      group: t("Schemas"),
-    })),
-    ...tables.map((table) => ({
-      value: `table:${table.id}`,
-      label: table.displayName,
-      description: table.schema ?? undefined,
-      keywords: table.name,
-      group: t("Tables"),
-    })),
-  ].filter((option) => !taken.has(option.value));
-  const scopeFor = (value: string): Exclude<DataScope, { kind: "source" }> =>
-    value.startsWith("schema:")
-      ? { kind: "schema", schema: value.slice("schema:".length) }
-      : { kind: "table", tableId: value.slice("table:".length) };
+  const found: ChosenPlace[] = [
+    ...schemas.items.map((schema) => ({ kind: "schema" as const, schema })),
+    ...tables.items.map((table) => ({ kind: "table" as const, table })),
+  ];
+  const places = new Map(
+    found
+      .filter((each) => !taken.has(scopeKey(scopeOf(each))))
+      .map((each) => [scopeKey(scopeOf(each)), each]),
+  );
+  // The place chosen stays a choice while the search changes.
+  if (place !== null) places.set(scopeKey(scopeOf(place)), place);
+  const options = [...places].map(([value, each]) =>
+    each.kind === "schema"
+      ? {
+          value,
+          label: t("The {schema} schema", { schema: each.schema.name }),
+          group: t("Schemas"),
+        }
+      : {
+          value,
+          label: each.table.displayName,
+          description: each.table.schema ?? undefined,
+          keywords: each.table.name,
+          group: t("Tables"),
+        },
+  );
   const choose = (value: string) => {
-    setPlace(value);
-    const scope = scopeFor(value);
+    const next = places.get(value);
+    if (next === undefined) return;
+    setPlace(next);
     const wider = widerLevel(
       [...grants.values()],
       group.id,
       source.id,
-      scope,
-      scope.kind === "table" ? schemaOf(scope.tableId) : null,
+      scopeOf(next),
+      next.kind === "table" ? next.table.schema : null,
     );
     setLevel(wider === "view" ? "none" : "view");
   };
-  if (options.length === 0) return null;
+  const close = () => {
+    setOpen(false);
+    setPlace(null);
+    setSearch("");
+  };
+  // A first part that failed is said once, for both lists; a later one by its Show more.
+  const failed =
+    (schemas.error !== null && !schemas.moreFailed) ||
+    (tables.error !== null && !tables.moreFailed);
+  const more = schemas.hasMore ? schemas : tables;
   return (
     <Popover
       open={open}
       onOpenChange={(next) => {
-        setOpen(next);
-        if (!next) setPlace(null);
+        if (next) setOpen(true);
+        else close();
       }}
     >
       <PopoverTrigger asChild>
@@ -683,27 +758,62 @@ function AddException({
           onSubmit={(event) => {
             event.preventDefault();
             if (place === null) return;
-            const scope = scopeFor(place);
+            const scope = scopeOf(place);
             const next = withScopeLevel(grants, group.id, source.id, scope, level);
+            onKnow(place);
             onAdd(
               next,
               t("{group} {level} on {place}. Not saved yet.", {
                 group: group.name,
                 level: dataLevelWords(level),
-                place: placeName(scope),
+                place:
+                  place.kind === "table"
+                    ? tableWords(place.table)
+                    : t("the {schema} schema", { schema: place.schema.name }),
               }),
             );
-            setOpen(false);
-            setPlace(null);
+            close();
           }}
         >
           <Combobox
             aria-label={t("Schema or table")}
-            value={place}
+            value={place === null ? null : scopeKey(scopeOf(place))}
             onValueChange={choose}
             options={options}
             placeholder={t("Choose a schema or table")}
             searchLabel={t("Search tables")}
+            emptyText={
+              schemas.isPending || tables.isPending
+                ? t("Looking for tables…")
+                : failed
+                  ? t("Novi could not read the tables.")
+                  : t("No table or schema matches.")
+            }
+            onSearch={setSearch}
+            more={
+              failed ? (
+                <p className="perm-add__failed" role="status">
+                  {options.length > 0 ? `${t("Novi could not read the tables.")} ` : null}
+                  <Button
+                    size="compact"
+                    variant="quiet"
+                    onClick={() => {
+                      if (schemas.error !== null) schemas.refetch();
+                      if (tables.error !== null) tables.refetch();
+                    }}
+                  >
+                    {t("Retry")}
+                  </Button>
+                </p>
+              ) : (
+                <LoadMore
+                  hasMore={more.hasMore}
+                  onMore={more.loadMore}
+                  loading={more.loadingMore}
+                  failed={more.moreFailed}
+                />
+              )
+            }
           />
           <Select
             aria-label={t("What {group} may do there", { group: group.name })}
@@ -721,6 +831,13 @@ function AddException({
       </PopoverContent>
     </Popover>
   );
+}
+
+/** Where a chosen place's grant is. */
+function scopeOf(place: ChosenPlace): Exclude<DataScope, { kind: "source" }> {
+  return place.kind === "schema"
+    ? { kind: "schema", schema: place.schema.name }
+    : { kind: "table", tableId: place.table.id };
 }
 
 const NO_NAMES: readonly string[] = [];

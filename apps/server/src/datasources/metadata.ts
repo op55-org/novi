@@ -260,6 +260,36 @@ export async function tableList(
   return { tables: part.items, nextCursor: part.nextCursor };
 }
 
+/**
+ * Tables of a source by id, without their fields, as `checker` lets them be
+ * seen: those of `ids` that are there and that they may see, by schema and
+ * name. Read through `executor`, so a caller reading in one snapshot has
+ * them as of that moment.
+ */
+export async function tableSummaries(
+  executor: Executor,
+  checker: AccessChecker,
+  datasourceId: string,
+  ids: readonly string[],
+): Promise<TableSummary[]> {
+  if (ids.length === 0) return [];
+  const rows = await executor
+    .select()
+    .from(tables)
+    .where(
+      and(eq(tables.datasourceId, datasourceId), eq(tables.active, true), inIds(tables.id, ids)),
+    )
+    .orderBy(asc(tables.schema), asc(tables.name));
+  const out: TableSummary[] = [];
+  for (const row of rows) {
+    const access = await seenAccess(checker, row);
+    if (!access) continue;
+    const { fields: _fields, ...summary } = describeTable(row, [], access, checker.isAdmin);
+    out.push(summary);
+  }
+  return out;
+}
+
 /** Tables asked for by id, and by schema and name as questions name them. */
 export interface TablesAsked {
   ids?: readonly string[] | undefined;

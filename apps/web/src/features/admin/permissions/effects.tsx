@@ -1,7 +1,9 @@
 import {
   type DataGrant,
   type DataScope,
+  decidingTables,
   type GrantChangeEffect,
+  type GrantedPlaces,
   type GroupOverlap,
   grantChangeEffect,
   groupGrantAt,
@@ -21,10 +23,13 @@ import { grantWords, joinNames } from "./words.ts";
  * and goes to it.
  */
 
-/** What the effect is worked out with: the source, its tables, and how groups' members overlap. */
+/**
+ * What the effect is worked out with: the source, what it holds as far as
+ * its grants tell its tables apart, and how groups' members overlap.
+ */
 export interface EffectContext {
   datasourceId: string;
-  tables: readonly { tableId: string; schema: string | null }[];
+  places: GrantedPlaces;
   overlaps: readonly GroupOverlap[];
   schemaOf: (tableId: string) => string | null;
   groupName: (id: string) => string;
@@ -43,7 +48,7 @@ export function effectOf(
     after,
     groupId,
     context.datasourceId,
-    context.tables,
+    decidingTables([...before, ...after], context.datasourceId, context.places),
     context.overlaps.find((each) => each.groupId === groupId),
   );
 }
