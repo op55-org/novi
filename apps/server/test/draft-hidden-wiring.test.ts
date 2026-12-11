@@ -11,7 +11,6 @@ import {
   type ParameterValues,
   type Query,
   questionRoutes,
-  type RunEvent,
   resultRows,
   runRoutes,
 } from "@novi/core";

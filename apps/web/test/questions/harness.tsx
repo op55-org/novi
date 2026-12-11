@@ -602,7 +602,15 @@ export class FakeQuestionApi {
     // As the server's contracts: a change takes only what it names, and refuses anything else.
     const known =
       route === "POST /api/v1/questions"
-        ? ["name", "description", "collectionId", "dashboardId", "query", "visualization", "draftId"]
+        ? [
+            "name",
+            "description",
+            "collectionId",
+            "dashboardId",
+            "query",
+            "visualization",
+            "draftId",
+          ]
         : /^PATCH \/api\/v1\/questions\/[^/]+$/.test(route)
           ? ["revision", "name", "description", "query", "visualization", "draftId"]
           : null;

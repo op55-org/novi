@@ -49,7 +49,9 @@ function draftOfBoard(board: Dashboard, name: string): Draft {
 /** Opens the draft's link; answers once its changes are in the editor. */
 async function openDraft(api: FakeDashboardApi) {
   const app = openDashboard(api, `/drafts/${DRAFT}`);
-  await waitFor(() => expect(app.router.state.location.pathname).toBe(`/dashboard/${DASHBOARD_ID}`));
+  await waitFor(() =>
+    expect(app.router.state.location.pathname).toBe(`/dashboard/${DASHBOARD_ID}`),
+  );
   const name = (await screen.findByRole("textbox", { name: "Name" })) as HTMLInputElement;
   expect(name.value).toBe("Shop, as drafted");
   return { app, user: userEvent.setup() };

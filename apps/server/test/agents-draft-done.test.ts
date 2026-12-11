@@ -44,7 +44,10 @@ beforeAll(async () => {
     world.server,
     (await makeToken(world.clients.analyst, ["drafts:write", "content:publish"])).secret,
   );
-  admin = await connect(world.server, (await makeToken(world.clients.admin, ["drafts:write"])).secret);
+  admin = await connect(
+    world.server,
+    (await makeToken(world.clients.admin, ["drafts:write"])).secret,
+  );
   const me = await world.clients.analyst.me();
   analystId = me.user.id;
   collectionId = me.user.personalCollectionId;
