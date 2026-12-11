@@ -2541,7 +2541,7 @@ results, 100,000 by default, and refuses past it. Here:
 
 | Limit | |
 | --- | --- |
-| What goes in | The values (rows times columns, a carried position counted as a column) all inputs of one run hand to the rest, together, each input once: 100,000 by default (`NOVI_COMBINE_MAX_VALUES`), at most a ceiling the server holds when it starts (10,000,000, set from measured times and memory), shown with the limits the settings page shows (`limits.combineValues`). |
+| What goes in | The values (rows times columns, a carried position counted as a column) all inputs of one run hand to the rest, together, each input once: 100,000 by default (`NOVI_COMBINE_MAX_VALUES`), at most a ceiling the server holds when it starts (5,000,000, set from measured times and memory: at it, two inputs of PostgreSQL or ClickHouse take 1.6 to 2.3 s and 170 to 260 MB a run, two at once about half a gigabyte; a million takes 0.4 s and 50 MB; twenty million took 7 to 9 s and 790 MB with every limit raised, and cannot be reached while one result holds 64 MB), shown with the limits the settings page shows (`limits.combineValues`). |
 | Past it | The run is refused, never cut: a join over part of an input is a wrong answer shown as a right one. Each input asks its source for at most ⌊cap ÷ its columns⌋ + 1 rows, so its statement ends at the cap; rows are counted across inputs as they arrive, and when the total passes the cap the run leaves every input's execution, whose statement is stopped at its source once no other run waits on it. Nothing of a refused run is kept: an input stopped or cut is not cached, nor is a combined answer, and every hold is given back. |
 | The refusal | `query-too-large`, in core's words (`combinedTooLargeMessage`): "Orders has more than 100,000 values to combine. Filter or summarize it in a question of its own first, or ask an administrator to raise the limit." Inputs that pass it only together: "Orders and Campaigns have more than 100,000 values to combine together (62,000 and 41,000 at least). Filter or summarize one of them in a question of its own first, or ask an administrator to raise the limit." Its `details` hold the limit and, for each input, its name, its data source's where it is not the question's, the values counted, and whether it ended. |
 | What comes out | A result like any other: the row limit, the size limit, and "in no particular order" hold as for every question. No second cap. |
@@ -4827,7 +4827,7 @@ startup.
 | `NOVI_DOWNLOAD_TIMEOUT_SECONDS` | `1800` | How long a download may take. |
 | `NOVI_VALUES_TIMEOUT_SECONDS` | `10` | How long listing a filter's values may take; past it the list is incomplete and the widget a search box. |
 | `NOVI_QUERY_HELD_RESULTS_MB` | four times `NOVI_QUERY_MAX_RESULT_MB` | Results the server holds at once, across sources and requests; a run executes only when its result limit fits. |
-| `NOVI_COMBINE_MAX_VALUES` | `100000` | The values (rows times columns) all inputs of one question over several data sources may hand to the step that combines them, together; past it the run is refused. At most `10000000`. |
+| `NOVI_COMBINE_MAX_VALUES` | `100000` | The values (rows times columns) all inputs of one question over several data sources may hand to the step that combines them, together; past it the run is refused. At most `5000000`. |
 | `NOVI_COMBINE_AT_ONCE` | `2` | Combining steps each server runs at once. |
 | `NOVI_COMBINE_MEMORY_MB` | `256` | The memory one combining step may use, held among the results the server holds. |
 

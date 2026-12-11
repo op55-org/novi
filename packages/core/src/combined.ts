@@ -12,8 +12,12 @@ import { z } from "zod";
 /** The cap where the server's operator sets none (`NOVI_COMBINE_MAX_VALUES`). */
 export const COMBINED_VALUES_DEFAULT = 100_000;
 
-/** The most the operator may set the cap to: a server given more does not start. */
-export const COMBINED_VALUES_CEILING = 10_000_000;
+/**
+ * The most the operator may set the cap to: a server given more does not
+ * start. Measured at it, two inputs of PostgreSQL or ClickHouse take 1.6 to
+ * 2.3 s and 170 to 260 MB a run, about half a gigabyte for two at once.
+ */
+export const COMBINED_VALUES_CEILING = 5_000_000;
 
 /** One input of a refused run: what it is called and how many of its values were counted. */
 export const combinedInputSizeSchema = z.strictObject({
