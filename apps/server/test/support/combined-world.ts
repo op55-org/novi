@@ -138,6 +138,8 @@ export interface CombinedWorldOptions {
   holds?: Holds;
   /** Rows of `numbers (id, customer_id, label)` in Shop and Shop copy: labels of 80 digits. */
   numbers?: number;
+  /** Statements run in Shop after its tables are made, so Shop copy has their tables too. */
+  shopSql?: string;
 }
 
 export async function buildCombinedWorld(
@@ -163,6 +165,7 @@ async function buildIn(dir: string, options: CombinedWorldOptions): Promise<Comb
       WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${options.numbers})
       SELECT i AS id, i % 7 + 1 AS customer_id, printf('%080d', i) AS label FROM n`);
   }
+  if (options.shopSql !== undefined) shop.exec(options.shopSql);
   shop.close();
   const copyPath = join(dir, "copy.sqlite");
   copyFileSync(shopPath, copyPath);

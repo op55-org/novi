@@ -1725,6 +1725,7 @@ async function keepInput(
     maxRows: statement.maxRows,
     maxBytes: context.env.services.pipeline.limits.maxResultBytes,
     decodings: statement.decoding ?? [],
+    labels: statement.columns?.map((column) => column.displayName),
     zones: { report: zones.report, source: zones.source },
     take: (rows) => input.take(rows),
     signal,

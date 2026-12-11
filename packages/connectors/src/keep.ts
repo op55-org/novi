@@ -33,7 +33,12 @@ import type { DriverValue, RunHandle } from "./types.ts";
  * A time is floored to the microsecond, and the column says whether any of
  * its values had a digit finer than that (`finer`). A value that cannot
  * be read as its column's type is missing, and the column says so
- * (`lossy`), as `collect` does.
+ * (`lossy`), as `collect` does. A date, a date and time, or a time of day
+ * written in the type's form but off the calendar (a 13th month, 30
+ * February, an hour of 25, a 60th second; a time of day may be 24:00:00
+ * exactly) is refused: the type cannot hold it, and an engine given it
+ * would refuse it quoting the value, or move it to another day. The
+ * refusal names the column (`KeepOptions.labels`), never the value.
  */
 
 /** A value kept for combining. */
@@ -88,6 +93,8 @@ export interface KeepOptions {
   maxBytes: number;
   /** What the compiler promises of each column, in order. */
   decodings: readonly ColumnDecoding[];
+  /** Each column as a person reads it, in order, for a refusal; the engine's name where absent. */
+  labels?: readonly string[] | undefined;
   /** The zones the statement ran in: readings on a clock are on these. */
   zones: { report: string; source: string };
   /**
@@ -113,7 +120,13 @@ export async function keep(handle: RunHandle, options: KeepOptions): Promise<Kep
   }
   const keepers = columns.map(
     (column, index) =>
-      new Keeper(column.name, column.databaseType, options.decodings[index], options.zones),
+      new Keeper(
+        column.name,
+        column.databaseType,
+        options.decodings[index],
+        options.zones,
+        options.labels?.[index] ?? column.name,
+      ),
   );
   let rowCount = 0;
   let bytes = 0;
@@ -193,6 +206,28 @@ interface Reading {
 
 const pad = (value: number, width: number) => String(value).padStart(width, "0");
 
+/** Whether a reading is on the calendar: a real day of its month, an hour of 0 to 23, a second of 0 to 59. */
+function onCalendar(reading: Reading): boolean {
+  if (reading.month < 1 || reading.month > 12 || reading.day < 1) return false;
+  // The day before the first of the next month is the last of this one, in any year.
+  const last = new Date(0);
+  last.setUTCFullYear(reading.year, reading.month, 0);
+  return (
+    reading.day <= last.getUTCDate() &&
+    reading.hour <= 23 &&
+    reading.minute <= 59 &&
+    reading.second <= 59
+  );
+}
+
+/** The refusal of a value off the calendar, naming its column and never the value. */
+function offCalendar(label: string, kind: string): NoviError {
+  return new NoviError(
+    "query-failed",
+    `${label} holds a value that is no ${kind}: a month, a day, or an hour past its last. Correct it at its data source, or filter it out, to combine it with other data.`,
+  );
+}
+
 /** `YYYY-MM-DD HH:MM:SS.ffffff`: years 1 to 9999 only. */
 function readingText(reading: Reading): string {
   return `${pad(reading.year, 4)}-${pad(reading.month, 2)}-${pad(reading.day, 2)} ${pad(reading.hour, 2)}:${pad(reading.minute, 2)}:${pad(reading.second, 2)}.${pad(reading.micros, 6)}`;
@@ -265,6 +300,7 @@ class Keeper {
   readonly #baseType: BaseType;
   readonly #time: ColumnDecoding["time"];
   readonly #zones: { report: string; source: string };
+  readonly #label: string;
   readonly #values: KeptValue[] = [];
   #finer = false;
   #lossy = false;
@@ -274,8 +310,10 @@ class Keeper {
     databaseType: string,
     decoding: ColumnDecoding | undefined,
     zones: { report: string; source: string },
+    label: string,
   ) {
     this.#name = name;
+    this.#label = label;
     this.#databaseType = databaseType;
     this.#baseType = decoding?.baseType ?? "unknown";
     this.#time =
@@ -350,6 +388,16 @@ class Keeper {
         const text = String(value).trim();
         const match = TIME_OF_DAY.exec(text);
         if (match === null) return undefined;
+        const [hour, minute, second] = [match[1], match[2], match[3]].map(Number) as [
+          number,
+          number,
+          number,
+        ];
+        const midnight =
+          hour === 24 && minute === 0 && second === 0 && !/[1-9]/.test(match[4] ?? "");
+        if (!midnight && (hour > 23 || minute > 59 || second > 59)) {
+          throw offCalendar(this.#label, "time of day");
+        }
         const { micros, finer } = fraction(match[4]);
         if (finer) this.#finer = true;
         return `${match[1]}:${match[2]}:${match[3]}.${pad(micros, 6)}`;
@@ -395,10 +443,10 @@ class Keeper {
     return undefined;
   }
 
+  /** The reading a matched text writes; refused where it is off the calendar. */
   #readingOf(match: RegExpExecArray): Reading {
     const { micros, finer } = fraction(match[7]);
-    if (finer) this.#finer = true;
-    return {
+    const reading = {
       year: Number(match[1]),
       month: Number(match[2]),
       day: Number(match[3]),
@@ -407,6 +455,11 @@ class Keeper {
       second: Number(match[6] ?? 0),
       micros,
     };
+    if (!onCalendar(reading)) {
+      throw offCalendar(this.#label, this.#baseType === "date" ? "date" : "date and time");
+    }
+    if (finer) this.#finer = true;
+    return reading;
   }
 
   /** A reading as the kept text for the column; missing outside years 1 to 9999. */

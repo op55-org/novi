@@ -2505,10 +2505,15 @@ each chosen to hold every value of the column exactly:
 | Binary | Its placeholder text, as a result shows it (`<12 bytes>`) | |
 | Anything else (JSON, an identifier, a list) | Its text, passed through, never compared | |
 
-A value the column's type cannot read (a date that is no day) refuses
-the question, naming the column; one the driver handed over that is not
-of the column's type is missing, and the column says so, as a result
-does. The tables are `i1`, `i2`, … and their columns `c0`, `c1`, …, with
+A value the column's type cannot hold (a date that is no day: a 13th
+month, 30 February, an hour of 25, a 60th second; a time of day may be
+24:00:00 exactly) refuses the question when it is kept, before the
+combining engine sees it, naming the column and its input and never the
+value: "Visits from Shop copy: seen_at holds a value that is no date and
+time: a month, a day, or an hour past its last. Correct it at its data
+source, or filter it out, to combine it with other data." One the driver
+handed over that is not of the column's type is missing, and the column
+says so, as a result does. The tables are `i1`, `i2`, … and their columns `c0`, `c1`, …, with
 an input's position after its columns where the rest keeps its order:
 names the combiner checks and writes itself, never one a database or a
 person wrote. The only statements besides the rest are the tables'

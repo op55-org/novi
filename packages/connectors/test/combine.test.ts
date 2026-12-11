@@ -192,6 +192,40 @@ describe("keeping an input", () => {
     expect(times.lossy).toBe(true);
   });
 
+  it.each([
+    [{ baseType: "datetime" }, "2024-13-01 10:00:00", "date and time"],
+    [{ baseType: "datetime" }, "2023-02-29T00:00:00Z", "date and time"],
+    [{ baseType: "datetime", time: "source-local" }, "2024-04-31 10:00:00", "date and time"],
+    [{ baseType: "datetime" }, "2024-01-01 25:00:00", "date and time"],
+    [{ baseType: "datetime" }, "2024-01-01 24:00:00", "date and time"],
+    [{ baseType: "datetime" }, "2024-01-01 10:60:00+02:00", "date and time"],
+    [{ baseType: "datetime" }, "2024-01-01 23:59:60", "date and time"],
+    [{ baseType: "date" }, "2024-00-10", "date"],
+    [{ baseType: "date" }, "2024-02-30", "date"],
+    [{ baseType: "time" }, "23:59:60", "time of day"],
+    [{ baseType: "time" }, "24:00:00.000001", "time of day"],
+  ] as const)(
+    "refuses %o of %s, naming the column and never the value",
+    async (decoding, value, kind) => {
+      const { handle, released } = handleOf([["c0", "t"]], [[["2024-01-01"], [value]]]);
+      const error = await keep(handle, options([decoding], { labels: ["Created at"] })).catch(
+        (failure: unknown) => failure,
+      );
+      expect(isNoviError(error) && error.code).toBe("query-failed");
+      expect(error instanceof Error && error.message).toBe(
+        `Created at holds a value that is no ${kind}: a month, a day, or an hour past its last. Correct it at its data source, or filter it out, to combine it with other data.`,
+      );
+      expect(released()).toBe(true);
+    },
+  );
+
+  it("keeps the last day of every month, and midnight at the end of a day as a time of day", async () => {
+    const days = await keptOf({ baseType: "date" }, ["2024-02-29", "2023-02-28", "2024-12-31"]);
+    expect(days.values).toEqual(["2024-02-29", "2023-02-28", "2024-12-31"]);
+    const times = await keptOf({ baseType: "time" }, ["24:00:00", "23:59:59.999999"]);
+    expect(times.values).toEqual(["24:00:00.000000", "23:59:59.999999"]);
+  });
+
   it("keeps text as it came, blanks and all, and binary as results show it", async () => {
     const text = await keptOf({ baseType: "string" }, ["  padded  ", "", "O'Brien; --"]);
     expect(text.values).toEqual(["  padded  ", "", "O'Brien; --"]);
