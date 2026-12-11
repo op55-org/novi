@@ -2613,7 +2613,11 @@ to 2.1 s after a place). So:
   10,000,000; a million costs from three to ninety times a first window,
   as measured below). Past it the window is refused, and the table says
   so in words with what to do: scroll to the rows, sort the other way, or
-  filter. Never a wrong row, never a silent stop.
+  filter. Never a wrong row, never a silent stop. A window within the
+  bound that its engine cannot reach for want of memory or disk (its
+  driver declares the error so, `resourcesExhausted`) is refused the same
+  way, in the reading's words, with none of the engine's; a window that
+  skips nothing keeps the engine's failure.
 - A place counts at most as many rows. Where more rows than that are
   alike in everything the list is sorted by, reading on through them
   would cost their depth, so the list stops there (`stop`) and says that
@@ -2901,7 +2905,9 @@ however far the window is. DuckDB as a data source is set up by default
 a fifth of the rows and, where the rows skipped and kept pass 0.7% of
 that, sorts them all rather than keeping the first; its first windows
 take 15, 574, and 551 ms. With "Use disk when memory runs out", the
-windows above.
+windows above. Without it, a person who jumps that far reads the
+reading's refusal: the data source cannot skip this far, and to scroll
+down to the rows, sort the other way, or filter.
 
 ### Summary tables
 

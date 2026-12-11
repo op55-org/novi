@@ -5,6 +5,7 @@ import {
   collect,
   type Driver,
   type DriverValue,
+  isExhausted,
   type RunEnd,
   type RunHandle,
   type RunRead,
@@ -104,6 +105,7 @@ import {
   NOT_SQL,
   openPlace,
   openReading,
+  outOfReach,
   type Reading,
   readingExpired,
   readingOf,
@@ -2244,6 +2246,9 @@ async function publicError(context: RunContext, error: unknown): Promise<NoviErr
   if (error.code === "query-cancelled" && context.env.services.pipeline.lifetime.aborted) {
     return restarting();
   }
+  // A window that skips rows, which the engine could not reach within what it gives one
+  // statement: the reading's own refusal, whatever the engine.
+  if ((context.window?.built.offset ?? 0) > 0 && isExhausted(error)) return outOfReach();
   const failure = placeInText(context, error);
   // Where a source is (its host, port, database, or file) is for administrators.
   if (failure.code === "datasource-unavailable" && !context.env.scope.checker.isAdmin) {

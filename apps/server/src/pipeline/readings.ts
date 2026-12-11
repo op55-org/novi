@@ -305,6 +305,21 @@ export function tooFar(maxSkipRows: number): NoviError {
 }
 
 /**
+ * The refusal of a window the data source could not reach within what it
+ * gives one statement (`isExhausted`): skipping to it needed more memory or
+ * disk than the engine has. Said as a jump past the server's bound is, since
+ * the way on is the same, and in the reading's words alone: the engine's
+ * are left out, whoever asks.
+ */
+export function outOfReach(): NoviError {
+  return new NoviError(
+    "invalid-request",
+    "The data source cannot skip this far past the last rows it read. Scroll down to these rows, sort the other way, or filter the table.",
+    { details: { reading: "too-far" } },
+  );
+}
+
+/**
  * Why a list stops where the rows after it are alike in everything it is
  * sorted by, past the server's bound: nothing tells them apart, so reading
  * on through them costs their depth.
