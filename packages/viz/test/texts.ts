@@ -636,7 +636,7 @@ export function tooltipsOf(
   });
   try {
     const svg = renderToSVG(
-      { ...drawing.options, marks: marksDrawn, ...size },
+      { ...drawing.options, marks: marksDrawn, width: size.width, height: size.height },
       { tooltip: "title" },
     );
     return {
@@ -901,7 +901,10 @@ export function shortenedFaults(
   let written = titles;
   if (written === undefined) {
     try {
-      const svg = renderToSVG({ ...options, ...size }, { tooltip: "title" });
+      const svg = renderToSVG(
+        { ...options, width: size.width, height: size.height },
+        { tooltip: "title" },
+      );
       written = [...svg.matchAll(/<title>([^<]*)<\/title>/g)].map((match) =>
         decoded(match[1] ?? ""),
       );

@@ -28,7 +28,7 @@ import {
   type StoredSettings,
   type VisualizationImplementation,
 } from "../src/index.ts";
-import { specOf } from "./accounting.ts";
+import { type Spec, specOf } from "./accounting.ts";
 import { crossBases, crossResults } from "./cross.ts";
 import { readDrawing, SYMBOLS } from "./drawn.ts";
 import { faultsOf, heldToSuite, settingsToTry, untriedControls } from "./every.ts";
@@ -52,6 +52,15 @@ async function changed(
   const own = (await registry.load(id)) as VisualizationImplementation;
   const build: Build = (input) => own.build(input);
   return { ...own, build: (input) => change(input, build) };
+}
+
+/**
+ * A mark's options as its builder takes them: its spec without what only a
+ * spec holds (its `type`), which a builder refuses as no option of its.
+ */
+function optionsOf<T = Spec>(spec: Spec): T {
+  const { type: _type, ...options } = spec;
+  return options as unknown as T;
 }
 
 /** The build input over another result: the drawing shows it, the checker reads the first. */
@@ -174,7 +183,7 @@ describe("charts made to be wrong", () => {
       // The same bars again, at the same months, declared as a mark of the
       // result's rows.
       const again = bar(info.table, {
-        ...(spec as unknown as Parameters<typeof bar>[1]),
+        ...optionsOf<Parameters<typeof bar>[1]>(spec),
         id: "again",
         dodge: false,
       });
@@ -198,7 +207,7 @@ describe("charts made to be wrong", () => {
       if (spec === undefined) throw new Error("no bar mark");
       // Bars wider than their places' gaps, which Herceg draws as asked.
       const wide = bar(drawing.marks.bar?.table ?? input.table, {
-        ...(spec as unknown as Parameters<typeof bar>[1]),
+        ...optionsOf<Parameters<typeof bar>[1]>(spec),
         width: { px: 8 },
       });
       return { ...drawing, options: { ...drawing.options, marks: [wide] } };
@@ -472,7 +481,7 @@ describe("the third re-check's charts made to be wrong", () => {
       const info = drawing.marks.bar;
       if (spec === undefined || info === undefined) throw new Error("no bar mark");
       const mark = bar(info.table, {
-        ...(spec as unknown as Parameters<typeof bar>[1]),
+        ...optionsOf<Parameters<typeof bar>[1]>(spec),
         y: "cost",
       });
       return { ...drawing, options: { ...drawing.options, marks: [mark] } };
@@ -491,7 +500,7 @@ describe("the third re-check's charts made to be wrong", () => {
       const spec = specOf(drawing.options.marks[0]);
       const info = drawing.marks.bar;
       if (spec === undefined || info === undefined) throw new Error("no bar mark");
-      const own = change(spec as unknown as Parameters<typeof bar>[1]);
+      const own = change(optionsOf<Parameters<typeof bar>[1]>(spec));
       return { ...drawing, options: { ...drawing.options, marks: [bar(info.table, own)] } };
     });
 
@@ -560,7 +569,7 @@ describe("the third re-check's charts made to be wrong", () => {
       const info = drawing.marks.heatmap;
       if (spec === undefined || info === undefined) throw new Error("no heatmap mark");
       const mark = heatmap(info.table, {
-        ...(spec as unknown as Parameters<typeof heatmap>[1]),
+        ...optionsOf<Parameters<typeof heatmap>[1]>(spec),
         colorDomain: [0, 40],
       });
       return { ...drawing, options: { ...drawing.options, marks: [mark] } };
@@ -579,7 +588,7 @@ describe("the third re-check's charts made to be wrong", () => {
       const info = drawing.marks.heatmap;
       if (spec === undefined || info === undefined) throw new Error("no heatmap mark");
       const mark = heatmap(info.table, {
-        ...(spec as unknown as Parameters<typeof heatmap>[1]),
+        ...optionsOf<Parameters<typeof heatmap>[1]>(spec),
         color: "other",
       });
       return { ...drawing, options: { ...drawing.options, marks: [mark] } };
@@ -605,7 +614,7 @@ describe("the third re-check's charts made to be wrong", () => {
       const spec = specOf(drawing.options.marks[0]);
       if (spec === undefined) throw new Error("no heatmap mark");
       // The declared table stays the result's; the mark draws another.
-      const mark = heatmap(chartTable(tenfold), spec as unknown as Parameters<typeof heatmap>[1]);
+      const mark = heatmap(chartTable(tenfold), optionsOf<Parameters<typeof heatmap>[1]>(spec));
       return { ...drawing, options: { ...drawing.options, marks: [mark] } };
     });
     expect(faultsOf(mutant, "heatmap", result, { x: "x", y: "y", color: "v" })).toEqual(
@@ -632,7 +641,7 @@ describe("Herceg's own account of what it left out", () => {
       const spec = specOf(drawing.options.marks[0]);
       const info = drawing.marks.line;
       if (spec === undefined || info === undefined) throw new Error("no line mark");
-      const every = line(input.table, spec as unknown as Parameters<typeof line>[1]);
+      const every = line(input.table, optionsOf<Parameters<typeof line>[1]>(spec));
       return {
         ...drawing,
         options: { ...drawing.options, marks: [every, ...drawing.options.marks.slice(1)] },
@@ -656,7 +665,7 @@ describe("points of every symbol", () => {
       const spec = specOf(drawing.options.marks[0]);
       const info = drawing.marks.points;
       if (spec === undefined || info === undefined) throw new Error("no point mark");
-      const own = { ...(spec as unknown as Parameters<typeof point>[1]), symbol };
+      const own = { ...optionsOf<Parameters<typeof point>[1]>(spec), symbol };
       return {
         ...drawing,
         options: {
@@ -1090,7 +1099,7 @@ describe("the new kinds of drawing made to be wrong", () => {
       const spec = specOf(first);
       const info = drawing.marks.bar;
       if (spec === undefined || info === undefined) throw new Error("no bar mark");
-      const mark = bar(info.table, change({ ...spec }) as unknown as Parameters<typeof bar>[1]);
+      const mark = bar(info.table, change(optionsOf(spec)) as unknown as Parameters<typeof bar>[1]);
       return { ...drawing, options: { ...drawing.options, marks: [mark, ...rest] } };
     });
 
@@ -1132,7 +1141,7 @@ describe("the new kinds of drawing made to be wrong", () => {
       const info = drawing.marks.heatmap;
       if (spec === undefined || info === undefined) throw new Error("no heatmap mark");
       const mark = heatmap(info.table, {
-        ...(spec as unknown as Parameters<typeof heatmap>[1]),
+        ...optionsOf<Parameters<typeof heatmap>[1]>(spec),
         reduce: "mean",
       });
       return { ...drawing, options: { ...drawing.options, marks: [mark] } };
@@ -1154,7 +1163,7 @@ describe("the new kinds of drawing made to be wrong", () => {
       const spec = specOf(drawing.options.marks[0]);
       const info = drawing.marks.radar;
       if (spec === undefined || info === undefined) throw new Error("no radar mark");
-      const { reduce: _, ...rest } = spec as Record<string, unknown>;
+      const { reduce: _, ...rest } = optionsOf(spec);
       const mark = radar(info.table, rest as unknown as Parameters<typeof radar>[1]);
       return { ...drawing, options: { ...drawing.options, marks: [mark] } };
     });
@@ -1322,7 +1331,7 @@ describe("values written on marks made to read otherwise than their tooltips", (
         const own = specOf(mark);
         const info = drawing.marks.bar;
         return own?.type === "bar" && info !== undefined
-          ? bar(info.table, { ...(own as unknown as Parameters<typeof bar>[1]), labels: true })
+          ? bar(info.table, { ...optionsOf<Parameters<typeof bar>[1]>(own), labels: true })
           : mark;
       });
       return { ...drawing, options: { ...drawing.options, marks } };
@@ -1361,7 +1370,7 @@ describe("values written on marks made to read otherwise than their tooltips", (
       if (info === undefined || own === undefined) throw new Error("no waterfall mark");
       const marks = [
         waterfall(info.table, {
-          ...(own as unknown as Parameters<typeof waterfall>[1]),
+          ...optionsOf<Parameters<typeof waterfall>[1]>(own),
           labels: { value: "both" },
         }),
       ];
@@ -1402,7 +1411,7 @@ describe("a waterfall whose steps start at zero", () => {
       );
       const rows = table(columns);
       const mark = waterfall(rows, {
-        ...(spec as unknown as Parameters<typeof waterfall>[1]),
+        ...optionsOf<Parameters<typeof waterfall>[1]>(spec),
       });
       return {
         ...drawing,

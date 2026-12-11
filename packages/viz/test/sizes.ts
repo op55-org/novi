@@ -66,7 +66,9 @@ export function smallFaults(
   stored: StoredSettings,
   size: { width: number; height: number },
 ): string[] {
-  const read = readDrawing(renderToSVG({ ...drawing.options, ...size }));
+  const read = readDrawing(
+    renderToSVG({ ...drawing.options, width: size.width, height: size.height }),
+  );
   const faults: string[] = [];
   // Every series named.
   if (NAMED_IN_PLACE[id] === undefined) {
@@ -205,7 +207,8 @@ export function legendRoom(
   size: { width: number; height: number },
 ): { legend: number; room: number } {
   const plot = (legend: { place: { side: "top" }; maxShare?: number }) =>
-    readDrawing(renderToSVG({ ...drawing.options, legend, ...size })).plots[0];
+    readDrawing(renderToSVG({ ...drawing.options, legend, width: size.width, height: size.height }))
+      .plots[0];
   const none = plot({ place: { side: "top" }, maxShare: Number.MIN_VALUE });
   const top = plot({ place: { side: "top" } })?.y0 ?? 0;
   return {
