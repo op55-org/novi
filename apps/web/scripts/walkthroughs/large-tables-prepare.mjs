@@ -2,7 +2,7 @@
 // Prepares a running Novi for the large tables walkthrough
 // (large-tables.steps and large-tables-phone.steps): writes a SQLite file
 // of 300,000 events into the data directory's `files` folder, adds it as
-// the data source "Large shop", and saves "Every event", a question that
+// the data source "Shop events", and saves "Every event", a question that
 // shows its table whole, in the administrator's own collection. Prints the
 // question as an `export NAME=value` line for the steps.
 //
@@ -18,7 +18,7 @@ import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-const SOURCE = "Large shop";
+const SOURCE = "Shop events";
 const QUESTION = "Every event";
 const TABLE = "events";
 const ROWS = 300_000;

@@ -107,13 +107,6 @@ const WALKTHROUGHS = [
   },
   { name: "waterfall", script: "waterfall.steps", sizes: "desktop", viewportOnly: true },
   {
-    name: "large-tables",
-    script: "large-tables.steps",
-    sizes: "desktop,phone",
-    viewportOnly: true,
-    prepare: { script: "large-tables-prepare.mjs", dataDir: true },
-  },
-  {
     name: "content",
     script: "content.steps",
     sizes: "desktop",
@@ -228,6 +221,14 @@ const WALKTHROUGHS = [
     viewportOnly: true,
     serve: { cwd: SERVER, script: "test/support/oidc-serve.ts" },
     prepare: { script: "sign-in-prepare.mjs" },
+  },
+  // Last: the data source it adds would show on every page that lists sources after it.
+  {
+    name: "large-tables",
+    script: "large-tables.steps",
+    sizes: "desktop,phone",
+    viewportOnly: true,
+    prepare: { script: "large-tables-prepare.mjs", dataDir: true },
   },
 ];
 
