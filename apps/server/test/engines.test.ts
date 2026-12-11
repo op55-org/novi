@@ -13,7 +13,6 @@ import {
   collectionRoutes,
   datasourceRoutes,
   lit,
-  metadataRoutes,
   NoviError,
   questionRoutes,
   runRoutes,
@@ -30,6 +29,7 @@ import { builtinEngines, createEngineRegistry, type EngineDefinition } from "../
 import { cacheKey } from "../src/pipeline/cache.ts";
 import { runError, runResult } from "./support/sample-world.ts";
 import { createTestServer, type TestServer } from "./support/server.ts";
+import { tablesWithFields } from "./support/tables.ts";
 
 /**
  * An engine added from outside: a toy driver over rows held in memory, and
@@ -289,7 +289,7 @@ describe("an engine registered from outside", () => {
     expect(sessions.at(-1)).toEqual(toyDialect.session?.functions);
 
     // Synced, with its sort key, and its declared key shown as declared only.
-    const { tables } = await admin.ok(metadataRoutes.tables, { params: { id: source.id } });
+    const tables = await tablesWithFields(admin, source.id);
     const sales = tables.find((table) => table.name === "sales");
     expect(sales?.sortKey).toEqual(["sold_at", "id"]);
     expect(sales?.partitionKey).toEqual([]);

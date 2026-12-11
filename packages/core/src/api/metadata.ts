@@ -117,14 +117,6 @@ const TABLE_EDIT_COUNT = tableEditSchema.options.length;
 const FIELD_EDIT_COUNT = fieldEditSchema.options.length;
 
 export const metadataRoutes = {
-  tables: defineRoute({
-    method: "GET",
-    path: "/api/v1/datasources/:id/tables",
-    params: idParamsSchema,
-    response: z.strictObject({ datasourceId: idSchema, tables: z.array(tableMetadataSchema) }),
-    summary:
-      "The active tables of a data source that the person may see (`view` or more), with their fields, all at once. Lists read `tableList`, and one table `table`.",
-  }),
   tableList: defineRoute({
     method: "GET",
     path: "/api/v1/datasources/:id/table-list",

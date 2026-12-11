@@ -287,10 +287,8 @@ export class FakeNovi {
       const id = source[1];
       const detail = this.sources.get(id);
       if (!detail) return refuse(404, "not-found", "There is no such data source.");
-      if (!this.isAdmin && source[2] !== "/tables") return adminOnly();
+      if (!this.isAdmin) return adminOnly();
       if (method === "GET" && source[2] === undefined) return ok(this.advanceSync(detail));
-      if (method === "GET" && source[2] === "/tables")
-        return ok({ datasourceId: id, tables: this.tables.get(id) ?? [] });
       if (method === "PATCH") return this.change(detail, body);
       if (method === "DELETE") {
         this.sources.delete(id);

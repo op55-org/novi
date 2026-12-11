@@ -27,6 +27,7 @@ import { rowsOf } from "../src/db/database.ts";
 import { queryExecutions } from "../src/db/schema.ts";
 import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
+import { listedTables } from "./support/tables.ts";
 
 /**
  * The agents' tools and an engine's languages: two toy engines over
@@ -268,8 +269,7 @@ describe("what the tools say of a data source", () => {
       languages: [{ id: "toyql", name: "ToyQL", variables: ["value"], optionalClauses: true }],
     });
 
-    const { tables } = await admin.ok(metadataRoutes.tables, { params: { id: ownId } });
-    const sales = tables.find((table) => table.name === "sales");
+    const sales = (await listedTables(admin, ownId)).find((table) => table.name === "sales");
     if (sales === undefined) throw new Error("Sync found no sales table.");
     const described = await callOk("describe_table", { tableId: sales.id });
     expect(described.engine).toEqual({

@@ -31,6 +31,7 @@ import {
   watch,
 } from "./support/postgres.ts";
 import { createTestServer, makeGroup, type TestClient, type TestServer } from "./support/server.ts";
+import { tablesWithFields } from "./support/tables.ts";
 
 /**
  * What only concurrent sessions show, on a PostgreSQL server: PGlite runs
@@ -204,8 +205,9 @@ describe.skipIf(!hasPostgres)(`sync and edits ${ON_REAL_SESSIONS}`, () => {
     expect((await typing.promise).status).toBe(200);
 
     const read = async () => {
-      const answer = await admin.ok(metadataRoutes.tables, { params: { id } });
-      const orders = answer.tables.find((each: TableMetadata) => each.name === "orders");
+      const orders = (await tablesWithFields(admin, id)).find(
+        (each: TableMetadata) => each.name === "orders",
+      );
       return orders?.fields.find((each) => each.name === "status");
     };
     expect((await read())?.edited).toEqual(["description", "semanticType"]);

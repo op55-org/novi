@@ -3,7 +3,6 @@ import {
   col,
   lit,
   metadataFrom,
-  metadataRoutes,
   type QueryColumn,
   questionRoutes,
   type ResultSet,
@@ -21,6 +20,7 @@ import {
   runResult,
   type SampleWorld,
 } from "./support/sample-world.ts";
+import { tablesWithFields } from "./support/tables.ts";
 
 let world: SampleWorld;
 beforeAll(async () => {
@@ -49,9 +49,7 @@ describe("a structured question over the sample", () => {
     expect(result.truncated).toBe(false);
     expect(result.timeZone).toBe("UTC");
 
-    const { tables } = await world.clients.admin.ok(metadataRoutes.tables, {
-      params: { id: world.ids.source },
-    });
+    const tables = await tablesWithFields(world.clients.admin, world.ids.source);
     const question = await world.clients.admin.ok(questionRoutes.get, {
       params: { id: world.ids.questions.byStatus },
     });

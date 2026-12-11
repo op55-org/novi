@@ -34,7 +34,7 @@ describe("a data source whose engine builds no questions", () => {
     expect(await screen.findByText("No data to ask about yet")).toBeDefined();
     expect(screen.queryByRole("option", { name: /Orders/ })).toBeNull();
     // Nothing asked for tables that would not be offered.
-    expect(api.calls.some((call) => call.path.endsWith("/tables"))).toBe(false);
+    expect(api.calls.some((call) => /\/table-list$|\/tables\/fields$/.test(call.path))).toBe(false);
   });
 
   it("says in Browse which languages its questions are written in", async () => {

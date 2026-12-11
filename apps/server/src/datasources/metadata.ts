@@ -126,34 +126,6 @@ async function fieldsOf(executor: Executor, tableIds: string[]): Promise<Map<str
 /** The one answer for a table that does not exist and for one the subject may not see. */
 const unseenTable = () => new NoviError("not-found", "There is no such table.");
 
-/** The tables of a source the subject may see, with their fields and the subject's access. */
-export async function sourceMetadata(
-  services: Pick<Services, "db">,
-  checker: AccessChecker,
-  datasourceId: string,
-): Promise<TableMetadata[]> {
-  await requireSource(services, checker, datasourceId);
-  const tableRows = await services.db
-    .select()
-    .from(tables)
-    .where(and(eq(tables.datasourceId, datasourceId), eq(tables.active, true)))
-    .orderBy(asc(tables.schema), asc(tables.name));
-  const visible: { row: TableRow; access: TableMetadata["access"] }[] = [];
-  for (const row of tableRows) {
-    const access = await checker.tableAccess(datasourceId, { tableId: row.id, schema: row.schema });
-    if (!dataAllows(access.level, "view")) continue;
-    visible.push({ row, access: { level: access.level, rowsLimited: access.rows !== "all" } });
-  }
-  const byTable = await fieldsOf(
-    services.db,
-    visible.map((entry) => entry.row.id),
-  );
-  const seen = new Set(visible.map(({ row }) => JSON.stringify([row.schema, row.name])));
-  return visible.map(({ row, access }) =>
-    shownTo(describeTable(row, byTable.get(row.id) ?? [], access, checker.isAdmin), seen),
-  );
-}
-
 /**
  * Refuses a source that does not exist, or one the subject has no data
  * access to, alike (`unseenSource`): access is decided before the source is

@@ -15,7 +15,6 @@ import {
   grantChangesNothing,
   groupsLiftingPolicy,
   lit,
-  metadataRoutes,
   permissionRoutes,
   type Query,
   resolveGroupSourceAccess,
@@ -33,6 +32,7 @@ import {
   type TestClient,
   type TestServer,
 } from "./support/server.ts";
+import { listedTables } from "./support/tables.ts";
 
 /**
  * Each rule of "Combining grants" (docs/architecture.md), set up on one
@@ -150,7 +150,7 @@ beforeAll(async () => {
     })
   ).id;
   await server.services.jobs.runDue();
-  const listed = await admin.ok(metadataRoutes.tables, { params: { id: sourceId } });
+  const listed = { tables: await listedTables(admin, sourceId) };
   for (const name of ["customers", "orders"] as const) {
     tables[name] = listed.tables.find((table) => table.name === name)?.id ?? "";
   }

@@ -28,6 +28,7 @@ import {
   type SampleWorld,
 } from "./support/sample-world.ts";
 import { changeSource } from "./support/server.ts";
+import { tablesWithFields } from "./support/tables.ts";
 
 /**
  * Runs through the real pipeline: dashboards, limits, cancellation, time
@@ -739,9 +740,7 @@ describe("with the server's own limits", () => {
 
   describe("profiling after a sync", () => {
     it("fills each field's fingerprint from a sample, through the pipeline", async () => {
-      const { tables } = await world.clients.admin.ok(metadataRoutes.tables, {
-        params: { id: world.ids.source },
-      });
+      const tables = await tablesWithFields(world.clients.admin, world.ids.source);
       const field = (table: string, name: string) =>
         tables.find((t) => t.name === table)?.fields.find((f) => f.name === name)?.fingerprint;
       expect(field("customers", "country")).toMatchObject({ distinctCount: 14, nullShare: 0 });

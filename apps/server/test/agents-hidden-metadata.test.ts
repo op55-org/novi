@@ -3,6 +3,7 @@ import { call, col, metadataRoutes, runRoutes, type StructuredQuery } from "@nov
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
 import { buildSampleWorld, runEvents, type SampleWorld } from "./support/sample-world.ts";
+import { tableIdOf } from "./support/tables.ts";
 
 /**
  * What a table's metadata tells beyond what a person may see, through the
@@ -22,11 +23,8 @@ const tool = async (client: Client, name: string, args: Record<string, unknown>)
 beforeAll(async () => {
   world = await buildSampleWorld();
   await turnOnAgents(world.clients.admin, { results: "rows" });
-  const listed = await world.clients.admin.ok(metadataRoutes.tables, {
-    params: { id: world.ids.source },
-  });
-  customers = listed.tables.find((table) => table.name === "customers")?.id ?? "";
-  orders = listed.tables.find((table) => table.name === "orders")?.id ?? "";
+  customers = await tableIdOf(world.clients.admin, world.ids.source, "customers");
+  orders = await tableIdOf(world.clients.admin, world.ids.source, "orders");
 });
 
 afterAll(async () => {
@@ -64,8 +62,12 @@ describe("a table under a row policy", () => {
     const table = await regional.ok(metadataRoutes.table, { params: { id: customers } });
     expect(table.rowEstimate).toBeNull();
     expect(table.fields.every((field) => field.fingerprint === null)).toBe(true);
-    const all = await regional.ok(metadataRoutes.tables, { params: { id: world.ids.source } });
-    expect(all.tables.find((each) => each.id === customers)?.rowEstimate).toBeNull();
+    const read = await regional.ok(metadataRoutes.tableFields, {
+      params: { id: world.ids.source },
+      body: { tableIds: [customers] },
+    });
+    expect(read.tables.map((each) => each.rowEstimate)).toEqual([null]);
+    expect(read.tables[0]?.fields.every((field) => field.fingerprint === null)).toBe(true);
     const part = await regional.ok(metadataRoutes.tableList, {
       params: { id: world.ids.source },
       query: {},
