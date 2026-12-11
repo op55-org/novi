@@ -20,8 +20,6 @@ export const UNLISTED: Readonly<Record<string, readonly string[]>> = {
   row: ["bar: crowded-bars"],
   candlestick: ["candlestick: unsupported-mark"],
   gauge: ["gauge: unsupported-mark"],
-  // The points, and the countries drawn under them.
-  map: ["geopoint: unsupported-mark", "geoshape: unsupported-mark"],
   radar: ["radar: unsupported-mark"],
 };
 

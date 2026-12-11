@@ -2693,25 +2693,26 @@ says how.
   plot, scatter, and candlestick axes take it; an average, a log axis,
   and shares do not. `test/whole.ts` holds every chart to it.
 - **A time axis says its year once, and each bucket reads with it**
-  (`timeAxisFormat`). Minutes, hours, days, months, quarters, and years
-  take Herceg's calendar labels: the first written whole, the others to
-  the unit, a boundary as the larger unit ("Feb 2024 · Mar · Apr", "Q1
-  2024 · Q2 · Q3", "Mar 10, 2024, 09:00 · 10:00"), and a lone bucket as
-  it reads ("Jan 2026", "2026"). Weeks (by their first day) and a format
-  a person chose are written as the column writes them, whole at each
-  tick: Herceg's labels of weeks stepping across a year leave the new
-  year unsaid. Every tick stands at a bucket's start, going no finer
-  than the unit (`ticks: { finest }`, a person's format too), weeks too:
-  the chart's weeks start on the weekday its first bucket starts on, in
+  (`timeAxisFormat`). Minutes, hours, days, weeks (by their first
+  day), months, quarters, and years take Herceg's calendar labels: the
+  first written whole, the others to the unit, a boundary as the larger
+  unit ("Feb 2024 · Mar · Apr", "Q1 2024 · Q2 · Q3", "Mar 10, 2024,
+  09:00 · 10:00"), and a lone bucket as it reads ("Jan 2026", "2026").
+  The year is said again wherever it changes between two ticks, weeks
+  stepping past a new year included ("Oct 28 · Mar 17, 2025"). A format
+  a person chose is written as the column writes it, whole at each
+  tick. Every tick stands at a bucket's start, going no finer than the
+  unit (`ticks: { finest }`, a person's format too), weeks too: the
+  chart's weeks start on the weekday its first bucket starts on, in
   the result's zone (Herceg's `weekStart`, `weekStartOf`), since the
   result does not say the day the data source or the run sets.
   `test/time-axis.test.ts` holds weeks from three days, at two widths,
   across a clock change, and quarters.
 - **A value written on a mark reads as its tooltip writes it.** Values
   on bars, lines, areas, stages, and dials are written as their column
-  writes them; a stack to 100% writes each bar's share on the bar and in
-  its tooltip in one format (`SHARE_FORMAT`: three significant digits, so
-  no share above zero reads 0%). Herceg's waterfall labels write numbers
+  writes them; on a stack to 100% Herceg writes each bar's share on the
+  bar and in its tooltip by one rule, so no share above zero reads 0%
+  and none below the whole reads 100%. Herceg's waterfall labels write numbers
   in a format of their own, so a waterfall's values are Novi's text over
   each step, in the column's format. The suite reads every number written
   on a mark, inside a stack's segments too, and holds it to the tooltip
@@ -2744,10 +2745,9 @@ says how.
   reckons on a pie, a funnel, a treemap (`shareText`): to a tenth of a
   percent, up to three decimals where fewer would read a share as none
   or the whole ("0.03%", "99.996%"), then as a bound ("<0.001%",
-  ">99.999%"); a hair past the goal reads 100%. A stack to 100% writes
-  its bars' shares, labels and tooltips alike, to three significant
-  digits (`SHARE_FORMAT`): Herceg's labels on such a stack write
-  fractions, and no format writes its bounds. The suite's reading of a
+  ">99.999%"); a hair past the goal reads 100%. A stack to 100% leaves
+  its bars' shares, labels and tooltips alike, to Herceg, which writes
+  them by that rule. The suite's reading of a
   written number allows a format's rounding, never to zero or across it
   (`says`), and reads a bound as the share it bounds (`shareBound`).
 - **A number is a number however it travels** (`exact.ts`). What a column
@@ -2909,7 +2909,7 @@ settings, by the registry alone (`drawPicture`, `Visualization`'s
 | Size | 960 by 540 CSS pixels, a 16:9 slide's size in points, so on a whole slide its text reads at the size it has on screen; taller where its words need room. PNG at twice that (1920 by 1080). |
 | Theme | The mode on screen, in literal colors on Novi's card surface. |
 | Title | The settings' title, else the question's or card's name; the settings' description under it. Novi's text over the drawing, as a card's or a question page's title is the page's own on screen, not Herceg's title in the chart. Wrapped to the width, three lines at most, measured as Herceg measures: in a page, the page's fonts (`measurer(document)`), and Herceg's estimate without one; the chart in it lays out its words with the same measure. |
-| Drawing | Drawn again at the room left, with no title of its own: a chart's Herceg static SVG (its legend among it), a tile written by Novi, or a self-drawn visualization's `toSVG`. Its values are not written as titles a browser shows on hover (Herceg's `tooltip: "title"`): they would make the file two to four times as large (a line of 175 points from 6 KB to 27 KB, a scatter of 400 from 19 KB to 78 KB) for a hover only a browser opening the SVG gives, and past 5,000 items Herceg writes none. |
+| Drawing | Drawn again at the room left, with no title of its own: a chart's Herceg static SVG (its legend among it), a tile written by Novi, or a self-drawn visualization's `toSVG`. Each item of a chart carries its tooltip as a title (Herceg's `tooltip: "title"`), which a viewer shows under the pointer; a chart Herceg titles none of (more than 5,000 items, or more candles than the plot is wide) is drawn without them. |
 | Notices | Every notice the drawing says of itself (`Drawn.notices`), under it in its words, wrapped, in the quieter ink, which holds 4.5:1 on the surface in both modes. Herceg's own caption of what it left out (`omissionCaption`) is not drawn: Novi's notices say more. |
 | File | `<name>.svg` or `<name>.png`, the question's name without what file systems refuse. |
 
@@ -2928,9 +2928,7 @@ like the whole; their rows are downloaded as files instead. A
 self-drawn visualization without `toSVG` offers none either.
 
 In Node, Herceg writes charts as SVG and PDF; `drawPicture` runs there
-too, for scheduled reports. A chart written as SVG carries each item's
-tooltip as a title, which viewers show under the pointer, where Herceg
-titles its marks: every chart but a map, and none past 5,000 items.
+too, for scheduled reports, and titles a chart's items the same way.
 
 ## Dashboards
 
