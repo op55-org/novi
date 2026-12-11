@@ -3,13 +3,14 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { sample } from "../../src/features/dev/visualizationSamples.ts";
 import {
+  type TakesClick,
   Visualization,
   type VisualizationClickEvent,
 } from "../../src/features/visualization/index.ts";
 import { renderWithRegistry, useBoxes } from "./harness.tsx";
 
 /** A sample drawn as `type`, with every click it reports collected. */
-async function drawn(key: string, type: string) {
+async function drawn(key: string, type: string, takesClick?: TakesClick) {
   const result = sample(key)?.result();
   if (result === undefined) throw new Error(`No sample ${key}.`);
   const onClick = vi.fn<(event: VisualizationClickEvent) => void>();
@@ -21,6 +22,7 @@ async function drawn(key: string, type: string) {
       settings={{}}
       label="Sample"
       onClick={onClick}
+      takesClick={takesClick}
       onRender={onRender}
     />,
   );
@@ -162,5 +164,70 @@ describe("the click contract", () => {
     );
     await waitFor(() => expect(onRender).toHaveBeenCalled());
     expect(view.container.querySelector("[role=button]")).toBeNull();
+  });
+});
+
+/**
+ * The page says which clicks it takes, for the values a target stands for:
+ * one it takes nothing for is not reported, and shows no pointer.
+ */
+describe("which clicks are taken", () => {
+  useBoxes();
+
+  /** Moves the pointer across the chart until it shows the pointer cursor; where, or null. */
+  async function pointerOver(container: HTMLElement): Promise<{ x: number; y: number } | null> {
+    const box = container.querySelector<HTMLElement>(".viz-chart");
+    const figure = figureOf(container);
+    if (box === null) throw new Error("No chart box.");
+    // Herceg loads what takes the pointer on its first move, and plays the move then.
+    fireEvent.pointerMove(figure, { clientX: 1, clientY: 1, pointerType: "mouse" });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    for (let x = 20; x < 640; x += 20) {
+      for (let y = 380; y > 20; y -= 20) {
+        fireEvent.pointerMove(figure, { clientX: x, clientY: y, pointerType: "mouse" });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        if (box.style.cursor === "pointer") return { x, y };
+      }
+    }
+    return null;
+  }
+
+  it("a chart's item the page takes nothing for reports no click", async () => {
+    const asked: unknown[] = [];
+    const { container, clicks } = await drawn("orders-by-status", "bar", (values) => {
+      asked.push(values);
+      return false;
+    });
+    figureOf(container).focus();
+    await userEvent.setup().keyboard("{ArrowRight}{Enter}");
+    expect(clicks()).toEqual([]);
+    expect(asked).toContainEqual([
+      { column: "status", value: "Delivered" },
+      { column: "count", value: 9412 },
+    ]);
+  });
+
+  it("the pointer shows over an item only where its click is taken", async () => {
+    const taken = await drawn("orders-by-status", "bar", () => true);
+    const at = await pointerOver(taken.container);
+    expect(at).not.toBeNull();
+    const refused = await drawn("orders-by-status", "bar", () => false);
+    expect(await pointerOver(refused.container)).toBeNull();
+  });
+
+  it("a tile whose click is not taken is no button", async () => {
+    const { container } = await drawn("total-revenue", "number", () => false);
+    expect(container.querySelector("[role=button]")).toBeNull();
+    expect(container.querySelector(".viz-tile")).not.toBeNull();
+  });
+
+  it("a table's cell whose click is not taken reports nothing", async () => {
+    const { container, clicks } = await drawn("orders", "table", () => false);
+    const cell = [...container.querySelectorAll("[role=gridcell]")].find(
+      (element) => element.textContent === "Toys",
+    );
+    if (cell === undefined) throw new Error("No cell reads Toys.");
+    clickAt(cell, 120, 48);
+    expect(clicks()).toEqual([]);
   });
 });

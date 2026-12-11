@@ -11,7 +11,7 @@ import {
   type VisualizationDefinition,
   type VizContext,
 } from "../src/index.ts";
-import { account, drawnOrUnsupported, PRIVATE_KEY, readText, variants } from "./accounting.ts";
+import { account, drawnOrUnsupported, readText, variants, writesKey } from "./accounting.ts";
 import { interactiveContext, render, staticContext } from "./helpers.ts";
 import { isKnown } from "./known.ts";
 import { drawingFaults } from "./read.ts";
@@ -174,7 +174,7 @@ export function describeVisualization(
         // Herceg (or the renderer) draws what it is given, and no key of
         // the empty group or the "Other" slice reaches the page as text.
         const shown = readText(render(drawn.drawing, result, drawn.settings));
-        if (PRIVATE_KEY.test(shown)) failures.push(`${name}: a key is written as text`);
+        if (writesKey(shown, result)) failures.push(`${name}: a key is written as text`);
         const { rows, shown: marks } = account(drawn.drawing, result);
         for (const mark of marks) {
           if (mark.rows + mark.left !== rows) {
@@ -186,7 +186,7 @@ export function describeVisualization(
         // What the drawing itself shows, read from what Herceg draws; a
         // fault not mended yet is named in `known.ts`.
         for (const fault of drawingFaults(drawn.drawing, result)) {
-          if (!isKnown(id, fault)) failures.push(`${name}: ${fault}`);
+          if (!isKnown(id, fault, name)) failures.push(`${name}: ${fault}`);
         }
       }
       expect(failures).toEqual([]);

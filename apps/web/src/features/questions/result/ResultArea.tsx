@@ -1,4 +1,5 @@
 import type {
+  ClickedValue,
   DownloadFormat,
   Query,
   ResultSet,
@@ -163,6 +164,16 @@ export function ResultArea({
         : null;
     setMenu({ drills: found, anchor: event.anchor, returnTo });
   }, []);
+  // A target the question offers no drill for takes no click (`canDrill`, asked of a kind of target).
+  const takesClick = useCallback((values: readonly ClickedValue[]) => {
+    const { metadata: known } = latest.current;
+    const { query: asked } = latestAnswer.current;
+    return (
+      asked !== undefined &&
+      known !== undefined &&
+      canDrill(asked, { clicked: values, metadata: known.provider })
+    );
+  }, []);
   const onRetry = useCallback(() => runner.retry(), [runner]);
   const downloadCsv = useCallback(() => latest.current.onDownload?.("csv"), []);
   const onTypeChange = useCallback((type: string) => {
@@ -268,6 +279,7 @@ export function ResultArea({
         showTable={view === "table"}
         label={label}
         onClick={onDrill && current && answered && canDrill(answered) ? onClick : undefined}
+        takesClick={takesClick}
         onRetry={onRetry}
         onDownload={onDownload && current ? downloadCsv : undefined}
         onTypeChange={onVisualizationChange ? onTypeChange : undefined}

@@ -1,0 +1,93 @@
+{
+  "visualization": "number",
+  "documents": [
+    {
+      "name": "none",
+      "stored": { "type": "number", "settings": {} },
+      "account": {
+        "type": "number",
+        "drawing": {
+          "issues": [],
+          "kind": "tile",
+          "source": { "column": "sum_total", "row": 0 },
+          "tile": {
+            "compact": "1.4M",
+            "label": "Sum of Total",
+            "text": "1,368,253.10",
+            "type": "number",
+            "value": 1368253.1
+          },
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "compact \"auto\"",
+      "stored": { "type": "number", "settings": { "compact": "auto" } },
+      "account": {
+        "type": "number",
+        "drawing": {
+          "issues": [],
+          "kind": "tile",
+          "source": { "column": "sum_total", "row": 0 },
+          "tile": {
+            "compact": "1.4M",
+            "label": "Sum of Total",
+            "text": "1,368,253.10",
+            "type": "number",
+            "value": 1368253.1
+          },
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "compact \"on\"",
+      "stored": { "type": "number", "settings": { "compact": "on" } },
+      "account": {
+        "type": "number",
+        "drawing": {
+          "issues": [],
+          "kind": "tile",
+          "source": { "column": "sum_total", "row": 0 },
+          "tile": {
+            "compact": "1.4M",
+            "label": "Sum of Total",
+            "text": "1.4M",
+            "type": "number",
+            "value": 1368253.1
+          },
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "compact \"off\"",
+      "stored": { "type": "number", "settings": { "compact": "off" } },
+      "account": {
+        "type": "number",
+        "drawing": {
+          "issues": [],
+          "kind": "tile",
+          "source": { "column": "sum_total", "row": 0 },
+          "tile": {
+            "compact": "1.4M",
+            "label": "Sum of Total",
+            "text": "1,368,253.10",
+            "type": "number",
+            "value": 1368253.1
+          },
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    }
+  ]
+}

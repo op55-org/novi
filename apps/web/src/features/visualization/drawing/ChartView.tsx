@@ -3,9 +3,9 @@ import type { ResultSet } from "@novi/core";
 import type { ChartDrawing } from "@novi/viz";
 import type { ChartEvents, Chart as HercegChart } from "herceg";
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { VisualizationClickEvent } from "../contracts.ts";
+import type { TakesClick, VisualizationClickEvent } from "../contracts.ts";
 import { pointAt, rectOf, within } from "./anchor.ts";
-import { causeOf, clickEvent } from "./clicks.ts";
+import { causeOf, clickEvent, takenValues } from "./clicks.ts";
 import { DrawFailure } from "./DrawFailure.tsx";
 
 export interface ChartViewProps {
@@ -14,6 +14,8 @@ export interface ChartViewProps {
   /** The chart's accessible name: the question's. */
   label: string | undefined;
   onClick: ((event: VisualizationClickEvent) => void) | undefined;
+  /** Which clicks `onClick` hears; a target whose click is not heard shows no pointer. */
+  takesClick?: TakesClick | undefined;
   onRender: (() => void) | undefined;
 }
 
@@ -26,7 +28,14 @@ const BRUSH = { brush: "x" } as const;
  * again with the same options leaves the chart as it is. Herceg follows the
  * box's size itself, reducing lines to its pixels and choosing its renderer.
  */
-export function ChartView({ drawing, result, label, onClick, onRender }: ChartViewProps) {
+export function ChartView({
+  drawing,
+  result,
+  label,
+  onClick,
+  takesClick,
+  onRender,
+}: ChartViewProps) {
   const chart = useRef<HercegChart | null>(null);
   const box = useRef<HTMLDivElement | null>(null);
   // A keyboard brush's range, reported once Shift is let go.
@@ -34,7 +43,7 @@ export function ChartView({ drawing, result, label, onClick, onRender }: ChartVi
   const [failure, setFailure] = useState<{ error: unknown; drawing: ChartDrawing } | null>(null);
   const { marks, ...options } = drawing.options;
   const brushes = drawing.brush !== undefined && onClick !== undefined;
-  const context = { result, drawing };
+  const context = { result, drawing, takes: takesClick };
 
   // Herceg names a chart without a drawn title "Chart"; in the page the card
   // draws the title, so the figure takes the question's name instead.
@@ -74,17 +83,16 @@ export function ChartView({ drawing, result, label, onClick, onRender }: ChartVi
   };
 
   // Herceg shows the pointer cursor only where its own clicks act; where
-  // the page's click would name something (a drill, a filter), the page
-  // shows it on the chart's box, which the chart's elements take.
+  // the page takes a click (a drill, a filter), the page shows it on the
+  // chart's box, which the chart's elements take.
   const handleHover = (event: ChartEvents["hover"]) => {
     const element = box.current;
     if (element === null) return;
-    const names =
+    const taken =
       onClick !== undefined &&
       event.pointer !== undefined &&
-      clickEvent("item", { target: event.target }, context, () => pointAt(0, 0), "pointer") !==
-        null;
-    const cursor = names ? "pointer" : "";
+      takenValues({ target: event.target }, context) !== null;
+    const cursor = taken ? "pointer" : "";
     if (element.style.cursor !== cursor) element.style.cursor = cursor;
   };
 

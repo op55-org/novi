@@ -1,0 +1,392 @@
+{
+  "visualization": "sankey",
+  "documents": [
+    {
+      "name": "none",
+      "stored": { "type": "sankey", "settings": {} },
+      "account": {
+        "type": "sankey",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "sankey": {
+              "click": "(a function)",
+              "dimensions": ["channel", "product__category"],
+              "measures": ["count"],
+              "table": {
+                "rows": 12,
+                "fields": {
+                  "channel": "category 395455e5",
+                  "count": "number f08a3402",
+                  "product__category": "category 45646cf8"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Channel", "match": "channel" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "channel" },
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" },
+              {
+                "mappings": [
+                  { "text": "(empty)", "value": "(empty)→" },
+                  { "text": "(empty)", "value": "(empty)" }
+                ],
+                "match": "product__category"
+              }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "id": "sankey",
+                  "labels": true,
+                  "source": "channel",
+                  "target": "product__category",
+                  "type": "sankey",
+                  "value": "count"
+                },
+                "table": {
+                  "rows": 12,
+                  "fields": {
+                    "channel": "category 395455e5",
+                    "count": "number f08a3402",
+                    "product__category": "category 45646cf8"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": [
+                  "Search",
+                  "Social",
+                  "Email",
+                  "Direct",
+                  "Kitchen",
+                  "Outdoor",
+                  "Books",
+                  "Toys",
+                  "Garden"
+                ],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Direct": "#e0464f",
+                  "Email": "#c4489b",
+                  "Garden": "#1f8fc8",
+                  "Kitchen": "#3266d6",
+                  "Outdoor": "#109e7f",
+                  "Search": "#7651d8",
+                  "Social": "#c18300",
+                  "Toys": "#e0464f"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC"
+          },
+          "series": [
+            { "color": "#7651d8", "key": "Search", "label": "Search" },
+            { "color": "#c18300", "key": "Social", "label": "Social" },
+            { "color": "#c4489b", "key": "Email", "label": "Email" },
+            { "color": "#e0464f", "key": "Direct", "label": "Direct" },
+            { "color": "#3266d6", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#109e7f", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#e0464f", "key": "Toys", "label": "Toys" },
+            { "color": "#1f8fc8", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "labels true",
+      "stored": { "type": "sankey", "settings": { "labels": true } },
+      "account": {
+        "type": "sankey",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "sankey": {
+              "click": "(a function)",
+              "dimensions": ["channel", "product__category"],
+              "measures": ["count"],
+              "table": {
+                "rows": 12,
+                "fields": {
+                  "channel": "category 395455e5",
+                  "count": "number f08a3402",
+                  "product__category": "category 45646cf8"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Channel", "match": "channel" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "channel" },
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" },
+              {
+                "mappings": [
+                  { "text": "(empty)", "value": "(empty)→" },
+                  { "text": "(empty)", "value": "(empty)" }
+                ],
+                "match": "product__category"
+              }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "id": "sankey",
+                  "labels": true,
+                  "source": "channel",
+                  "target": "product__category",
+                  "type": "sankey",
+                  "value": "count"
+                },
+                "table": {
+                  "rows": 12,
+                  "fields": {
+                    "channel": "category 395455e5",
+                    "count": "number f08a3402",
+                    "product__category": "category 45646cf8"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": [
+                  "Search",
+                  "Social",
+                  "Email",
+                  "Direct",
+                  "Kitchen",
+                  "Outdoor",
+                  "Books",
+                  "Toys",
+                  "Garden"
+                ],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Direct": "#e0464f",
+                  "Email": "#c4489b",
+                  "Garden": "#1f8fc8",
+                  "Kitchen": "#3266d6",
+                  "Outdoor": "#109e7f",
+                  "Search": "#7651d8",
+                  "Social": "#c18300",
+                  "Toys": "#e0464f"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC"
+          },
+          "series": [
+            { "color": "#7651d8", "key": "Search", "label": "Search" },
+            { "color": "#c18300", "key": "Social", "label": "Social" },
+            { "color": "#c4489b", "key": "Email", "label": "Email" },
+            { "color": "#e0464f", "key": "Direct", "label": "Direct" },
+            { "color": "#3266d6", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#109e7f", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#e0464f", "key": "Toys", "label": "Toys" },
+            { "color": "#1f8fc8", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "labels false",
+      "stored": { "type": "sankey", "settings": { "labels": false } },
+      "account": {
+        "type": "sankey",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "sankey": {
+              "click": "(a function)",
+              "dimensions": ["channel", "product__category"],
+              "measures": ["count"],
+              "table": {
+                "rows": 12,
+                "fields": {
+                  "channel": "category 395455e5",
+                  "count": "number f08a3402",
+                  "product__category": "category 45646cf8"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Channel", "match": "channel" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "channel" },
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" },
+              {
+                "mappings": [
+                  { "text": "(empty)", "value": "(empty)→" },
+                  { "text": "(empty)", "value": "(empty)" }
+                ],
+                "match": "product__category"
+              }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "id": "sankey",
+                  "labels": false,
+                  "source": "channel",
+                  "target": "product__category",
+                  "type": "sankey",
+                  "value": "count"
+                },
+                "table": {
+                  "rows": 12,
+                  "fields": {
+                    "channel": "category 395455e5",
+                    "count": "number f08a3402",
+                    "product__category": "category 45646cf8"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": [
+                  "Search",
+                  "Social",
+                  "Email",
+                  "Direct",
+                  "Kitchen",
+                  "Outdoor",
+                  "Books",
+                  "Toys",
+                  "Garden"
+                ],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Direct": "#e0464f",
+                  "Email": "#c4489b",
+                  "Garden": "#1f8fc8",
+                  "Kitchen": "#3266d6",
+                  "Outdoor": "#109e7f",
+                  "Search": "#7651d8",
+                  "Social": "#c18300",
+                  "Toys": "#e0464f"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC"
+          },
+          "series": [
+            { "color": "#7651d8", "key": "Search", "label": "Search" },
+            { "color": "#c18300", "key": "Social", "label": "Social" },
+            { "color": "#c4489b", "key": "Email", "label": "Email" },
+            { "color": "#e0464f", "key": "Direct", "label": "Direct" },
+            { "color": "#3266d6", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#109e7f", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#e0464f", "key": "Toys", "label": "Toys" },
+            { "color": "#1f8fc8", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    }
+  ]
+}

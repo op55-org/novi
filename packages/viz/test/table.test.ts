@@ -215,8 +215,8 @@ describe("fieldRules", () => {
     expect(fieldKind({ baseType: "boolean" })).toBe("category");
     expect(fieldKind({ baseType: "string" })).toBe("category");
     expect(fieldKind({ baseType: "json" })).toBe("category");
-    // Integers too large for a double travel as their digits: text, not numbers.
-    expect(fieldKind({ baseType: "integer", encoding: "string" })).toBe("category");
+    // Integers too large for a double travel as their digits, and are numbers still.
+    expect(fieldKind({ baseType: "integer", encoding: "string" })).toBe("number");
     expect(fieldKind({ baseType: "integer", encoding: "f64" })).toBe("number");
   });
 });

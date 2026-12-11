@@ -1,4 +1,5 @@
 import type { ResultSet } from "@novi/core";
+import { renderToSVG } from "herceg";
 import { createPivotGridModel } from "herceg/grid/pivot";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../src/fixtures.ts";
@@ -12,6 +13,7 @@ import {
   type MarkInfo,
   pivotCellClick,
   pivotModelOptions,
+  type StoredSettings,
   toHercegTable,
 } from "../src/index.ts";
 import { draw, itemClick, render, rowWhere, staticContext } from "./helpers.ts";
@@ -378,6 +380,156 @@ describe("a missing key of a grouping", () => {
     );
     expect(drawing.series.find((entry) => entry.key === EMPTY)?.label).toBe("(leer)");
   });
+});
+
+/**
+ * Texts that read alike: no value, the empty group's key's own characters,
+ * a text beginning with them, and "(empty)" and "null" as a database
+ * holds them. Each is named as itself, no value as the empty group.
+ */
+const ALIKE: readonly (string | null)[] = [null, EMPTY, `${EMPTY}genuine`, "(empty)", "null"];
+const NAMED: readonly string[] = ["(empty)", EMPTY, `${EMPTY}genuine`, "(empty)", "null"];
+
+/** `category, region, total`: the five, each in the East, of 10 to 14. */
+const alike = (encoding: "string" | "dict") =>
+  fixtures.makeResult(
+    [
+      { ...CATEGORY, encoding },
+      { name: "region", displayName: "Region", baseType: "string", encoding },
+      TOTAL,
+    ],
+    ALIKE.map((value, index) => [value, "East", 10 + index]),
+  );
+
+/** A count of each text in a list, by text. */
+const tally = (list: readonly string[]): Record<string, number> =>
+  Object.fromEntries(
+    [...new Set(list)].map((text) => [text, list.filter((t) => t === text).length]),
+  );
+
+describe("groups that read alike", () => {
+  // Each chart that draws a group of a text grouping, and with what settings.
+  const charts: [string, StoredSettings][] = [
+    ["bar", {}],
+    ["row", {}],
+    ["line", {}],
+    ["area", {}],
+    ["pie", {}],
+    ["funnel", {}],
+    ["treemap", {}],
+    ["radar", {}],
+    ["waterfall", {}],
+    ["heatmap", {}],
+    ["sankey", {}],
+    ["bar", { x: "region", series: "category" }],
+  ];
+  for (const encoding of ["string", "dict"] as const) {
+    for (const [type, settings] of charts) {
+      it(`are five groups of a ${type} ${JSON.stringify(settings)}, each itself (${encoding})`, async () => {
+        const result = alike(encoding);
+        const drawing = chart((await draw(type, result, settings)).drawing);
+        // Drawn and clicked: every item of a mark grouping by category names its own text.
+        const { items, unlisted } = renderToSVG(
+          { ...drawing.options, width: 640, height: 360 },
+          { report: "items" },
+        );
+        const clicked = new Set<string>();
+        for (const [id, info] of Object.entries(drawing.marks)) {
+          if (!info.dimensions.includes("category")) continue;
+          const listed = !unlisted.some((entry) => entry.markId === id);
+          const each = listed
+            ? items.filter((item) => item.markId === id && item.rowTable === "data")
+            : Array.from({ length: info.table.length }, (_, row) => ({ row, rows: [row] }));
+          for (const item of each) {
+            const positions = [...item.rows];
+            const row = item.row ?? positions[0];
+            if (row === undefined) continue;
+            // The groupings its rows share, as Herceg's provenance names them.
+            const groups = info.dimensions.flatMap((field) => {
+              const value = info.table.value(field, row);
+              return positions.every((at) => info.table.value(field, at) === value)
+                ? [{ field, value }]
+                : [];
+            });
+            const click = itemClick(info.table, { markId: id, row, groups, positions });
+            const own = clickedValues(click, { result, drawing }).find(
+              (value) => value.column === "category",
+            );
+            if (own && "value" in own) clicked.add(JSON.stringify(own.value));
+          }
+        }
+        expect([...clicked].sort()).toEqual(ALIKE.map((value) => JSON.stringify(value)).sort());
+        // Named: the drawing writes each one's name, on the chart or in an item's tooltip.
+        let titled = "";
+        try {
+          titled = renderToSVG(
+            { ...drawing.options, width: 640, height: 360 },
+            { tooltip: "title" },
+          );
+        } catch {
+          // Herceg titles only bars, points, lines, areas, heatmaps, pies, and funnels.
+        }
+        const titles = [...titled.matchAll(/<title>([^<]*)<\/title>/g)].flatMap((match) =>
+          (match[1] ?? "").split(/\n|, |: /),
+        );
+        // A node writes its amount after its name ("null 14").
+        const written = tally(
+          [...texts(drawing), ...titles].map((text) => text.replace(/ [\d,.]+$/, "")),
+        );
+        for (const [name, count] of Object.entries(tally(NAMED))) {
+          expect([name, written[name] ?? 0], type).toEqual([name, expect.any(Number)]);
+          expect(
+            written[name] ?? 0,
+            `${type} writes ${JSON.stringify(name)}`,
+          ).toBeGreaterThanOrEqual(count);
+        }
+        // Colored: where its series are the groups, the empty group's neutral, and the
+        // others each their own, or one measure's one color, never the neutral.
+        const series = drawing.series.filter((entry) => !entry.key.includes("total"));
+        if (series.length === ALIKE.length) {
+          expect(series.map((entry) => entry.label).sort()).toEqual([...NAMED].sort());
+          const empty = series.find((entry) => entry.key === EMPTY);
+          expect(empty?.color).toBe(emptyColor("light"));
+          const named = new Set(series.filter((entry) => entry !== empty).map((e) => e.color));
+          expect([1, ALIKE.length - 1]).toContain(named.size);
+          expect(named.has(emptyColor("light"))).toBe(false);
+        }
+      });
+    }
+  }
+});
+
+describe("cells that read alike", () => {
+  for (const encoding of ["string", "dict"] as const) {
+    it(`each click as itself in a table and a pivot (${encoding})`, async () => {
+      const result = alike(encoding);
+      const table = (await draw("table", result)).drawing;
+      const cells = ALIKE.map((_, row) =>
+        clickedValues({ kind: "cell", row, column: "category" }, { result, drawing: table }).find(
+          (value) => value.column === "category",
+        ),
+      );
+      expect(cells).toEqual(ALIKE.map((value) => ({ column: "category", value })));
+      const { drawing } = await draw("pivot", result);
+      if (drawing.kind !== "pivot") throw new Error("not a pivot");
+      const options = pivotModelOptions(drawing, toHercegTable(result));
+      const model = createPivotGridModel(options);
+      const named: unknown[] = [];
+      for (let rowIndex = 0; rowIndex < model.rowCount; rowIndex++) {
+        if (model.row(rowIndex).kind !== "group") continue;
+        const cell = pivotCellClick(options.data, model, { rowIndex, column: "category" });
+        if (cell) {
+          named.push(
+            clickedValues(cell, { result, drawing }).find((value) => value.column === "category"),
+          );
+        }
+      }
+      expect(named).toHaveLength(ALIKE.length);
+      expect(named).toEqual(
+        expect.arrayContaining(ALIKE.map((value) => ({ column: "category", value }))),
+      );
+    });
+  }
 });
 
 describe("a missing position", () => {

@@ -1,0 +1,279 @@
+{
+  "visualization": "candlestick",
+  "documents": [
+    {
+      "name": "none",
+      "stored": { "type": "candlestick", "settings": {} },
+      "account": {
+        "type": "candlestick",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "candles": {
+              "dimensions": ["week"],
+              "measures": ["close"],
+              "table": {
+                "rows": 30,
+                "fields": {
+                  "close": "number 3f0aab51",
+                  "high": "number d9ed012e",
+                  "low": "number 54d62eae",
+                  "open": "number 546a4d4c",
+                  "week": "time b509af92"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "format": { "time": "%b %-d, %Y" }, "label": "Week", "match": "week" },
+              { "label": "Open", "match": "open" },
+              { "expectMissing": true, "match": "open" },
+              { "label": "High", "match": "high" },
+              { "expectMissing": true, "match": "high" },
+              { "label": "Low", "match": "low" },
+              { "expectMissing": true, "match": "low" },
+              { "label": "Close", "match": "close" },
+              { "expectMissing": true, "match": "close" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "close": "close",
+                  "high": "high",
+                  "id": "candles",
+                  "low": "low",
+                  "open": "open",
+                  "type": "candlestick",
+                  "x": "week"
+                },
+                "table": {
+                  "rows": 30,
+                  "fields": {
+                    "close": "number 3f0aab51",
+                    "high": "number d9ed012e",
+                    "low": "number 54d62eae",
+                    "open": "number 546a4d4c",
+                    "week": "time b509af92"
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "format": { "time": "%b %-d, %Y" }, "ticks": "(a function)" },
+            "y": { "zero": false }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "style \"candles\"",
+      "stored": { "type": "candlestick", "settings": { "style": "candles" } },
+      "account": {
+        "type": "candlestick",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "candles": {
+              "dimensions": ["week"],
+              "measures": ["close"],
+              "table": {
+                "rows": 30,
+                "fields": {
+                  "close": "number 3f0aab51",
+                  "high": "number d9ed012e",
+                  "low": "number 54d62eae",
+                  "open": "number 546a4d4c",
+                  "week": "time b509af92"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "format": { "time": "%b %-d, %Y" }, "label": "Week", "match": "week" },
+              { "label": "Open", "match": "open" },
+              { "expectMissing": true, "match": "open" },
+              { "label": "High", "match": "high" },
+              { "expectMissing": true, "match": "high" },
+              { "label": "Low", "match": "low" },
+              { "expectMissing": true, "match": "low" },
+              { "label": "Close", "match": "close" },
+              { "expectMissing": true, "match": "close" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "close": "close",
+                  "high": "high",
+                  "id": "candles",
+                  "low": "low",
+                  "open": "open",
+                  "type": "candlestick",
+                  "x": "week"
+                },
+                "table": {
+                  "rows": 30,
+                  "fields": {
+                    "close": "number 3f0aab51",
+                    "high": "number d9ed012e",
+                    "low": "number 54d62eae",
+                    "open": "number 546a4d4c",
+                    "week": "time b509af92"
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "format": { "time": "%b %-d, %Y" }, "ticks": "(a function)" },
+            "y": { "zero": false }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "style \"bars\"",
+      "stored": { "type": "candlestick", "settings": { "style": "bars" } },
+      "account": {
+        "type": "candlestick",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "candles": {
+              "dimensions": ["week"],
+              "measures": ["close"],
+              "table": {
+                "rows": 30,
+                "fields": {
+                  "close": "number 3f0aab51",
+                  "high": "number d9ed012e",
+                  "low": "number 54d62eae",
+                  "open": "number 546a4d4c",
+                  "week": "time b509af92"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "format": { "time": "%b %-d, %Y" }, "label": "Week", "match": "week" },
+              { "label": "Open", "match": "open" },
+              { "expectMissing": true, "match": "open" },
+              { "label": "High", "match": "high" },
+              { "expectMissing": true, "match": "high" },
+              { "label": "Low", "match": "low" },
+              { "expectMissing": true, "match": "low" },
+              { "label": "Close", "match": "close" },
+              { "expectMissing": true, "match": "close" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "close": "close",
+                  "high": "high",
+                  "id": "candles",
+                  "low": "low",
+                  "open": "open",
+                  "type": "candlestick",
+                  "variant": "ohlc",
+                  "x": "week"
+                },
+                "table": {
+                  "rows": 30,
+                  "fields": {
+                    "close": "number 3f0aab51",
+                    "high": "number d9ed012e",
+                    "low": "number 54d62eae",
+                    "open": "number 546a4d4c",
+                    "week": "time b509af92"
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "format": { "time": "%b %-d, %Y" }, "ticks": "(a function)" },
+            "y": { "zero": false }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    }
+  ]
+}

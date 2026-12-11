@@ -1,5 +1,6 @@
 import {
   type CardWiring,
+  type ClickedValue,
   type Dashboard,
   type DownloadFormat,
   dashboardRoutes,
@@ -11,12 +12,19 @@ import {
   type ParameterValue,
   type Question,
   questionRoutes,
-  type ResultColumn,
+  type ResultSet,
   routeUrl,
   runRoutes,
   type CardQuestion as ShownQuestion,
 } from "@novi/core";
-import { applyParameters, type Drill, drills, hasValue, type ParameterWiring } from "@novi/query";
+import {
+  applyParameters,
+  canDrill,
+  type Drill,
+  drills,
+  hasValue,
+  type ParameterWiring,
+} from "@novi/query";
 import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import {
@@ -1015,6 +1023,59 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     if (state.revision === null) return routeOf(card).kind === "query" ? entry : undefined;
     return entry.question.revision === state.revision ? entry : undefined;
   };
+  const answerOf = (state: CardRunState): ResultSet | undefined => {
+    const snapshot = state.run;
+    return snapshot && snapshot.status !== "failed" ? snapshot.result : undefined;
+  };
+  /** The filters wired to a card, as the dashboard saved them. */
+  const wiringOf = (cardId: string) => {
+    const saved = savedCards.get(cardId);
+    return saved?.kind === "question" ? saved.wiring : [];
+  };
+  /** Each wired filter with the field its target on the card's question reads, where known. */
+  const wiredOf = (wiring: ReturnType<typeof wiringOf>, entry: CardQuestion) =>
+    wiring.flatMap((wire) => {
+      const parameter = parametersById.get(wire.parameterId);
+      if (!parameter) return [];
+      const choice = targetsFor(entry.question, entry.metadata, parameter.type).find(
+        (each) => JSON.stringify(each.target) === JSON.stringify(wire.target),
+      );
+      return [{ parameter, field: choice?.field }];
+    });
+  /**
+   * Whether a click standing for these values on a card does anything: a
+   * drill its question offers for the kind of target, asked first as it
+   * is cheap, or a filter wired to the card that takes one of the values.
+   */
+  const takesFor = (cardId: string, values: readonly ClickedValue[]): boolean => {
+    const card = draft.cards.find(
+      (each): each is QuestionCardData => each.id === cardId && each.kind === "question",
+    );
+    if (!card) return false;
+    const state = runner.snapshot(cardId);
+    const entry = readingFor(card, state);
+    // Until the reading comes, the menu a click opens waits for it.
+    if (!entry) return true;
+    const query = entry.question.query;
+    if (
+      canExplore(entry) &&
+      query.type === "structured" &&
+      canDrill(query, { clicked: values, metadata: entry.metadata.provider })
+    )
+      return true;
+    const wiring = wiringOf(cardId);
+    if (wiring.length === 0) return false;
+    const columns = answerOf(state)?.columns ?? [];
+    return (
+      clickFilters(
+        values,
+        columns,
+        wiredOf(wiring, entry),
+        () => "",
+        () => "",
+      ).length > 0
+    );
+  };
   /** What a click on a card's answer offers, from the answer and the reading it is for. */
   const offersFor = (cardId: string, event: VisualizationClickEvent): Offers => {
     const card = draft.cards.find(
@@ -1029,23 +1090,12 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         ? { waiting: true }
         : { waiting: false, drills: [], filters: [], failed };
     }
-    const snapshot = state.run;
-    const answered = snapshot && snapshot.status !== "failed" ? snapshot.result : undefined;
-    const columns: readonly ResultColumn[] = answered?.columns ?? [];
-    const saved = savedCards.get(card.id);
-    const wiring = saved?.kind === "question" ? saved.wiring : [];
-    const wired = wiring.flatMap((wire) => {
-      const parameter = parametersById.get(wire.parameterId);
-      if (!parameter) return [];
-      const choice = targetsFor(entry.question, entry.metadata, parameter.type).find(
-        (each) => JSON.stringify(each.target) === JSON.stringify(wire.target),
-      );
-      return [{ parameter, field: choice?.field }];
-    });
+    const answered = answerOf(state);
+    const wiring = wiringOf(card.id);
     const filters = clickFilters(
       event.values,
-      columns,
-      wired,
+      answered?.columns ?? [],
+      wiredOf(wiring, entry),
       (value) => (typeof value === "boolean" ? (value ? t("Yes") : t("No")) : String(value)),
       // A range is written in the zone of the answer it was brushed on.
       (from, to) => rangeWords(from, to, answered?.timeZone ?? timeZone),
@@ -1238,11 +1288,20 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   const [expandedBox, setExpandedBox] = useState<HTMLElement | null>(null);
 
   // The page's actions as cards see them: one object, reading the page's latest state.
-  const latest = useRef({ onClick, onDownload, editOwned, editing, removeCard, expandCard });
-  latest.current = { onClick, onDownload, editOwned, editing, removeCard, expandCard };
+  const latest = useRef({
+    onClick,
+    takesFor,
+    onDownload,
+    editOwned,
+    editing,
+    removeCard,
+    expandCard,
+  });
+  latest.current = { onClick, takesFor, onDownload, editOwned, editing, removeCard, expandCard };
   const actions = useMemo<CardActions>(
     () => ({
       click: (cardId, event) => latest.current.onClick(cardId, event),
+      takes: (cardId, values) => latest.current.takesFor(cardId, values),
       download: (cardId, format) => latest.current.onDownload(cardId, format),
       openFilter: (id) => {
         if (latest.current.editing) setPanel({ kind: "filter", id });

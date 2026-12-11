@@ -1,0 +1,660 @@
+{
+  "visualization": "trend",
+  "documents": [
+    {
+      "name": "none",
+      "stored": { "type": "trend", "settings": {} },
+      "account": {
+        "type": "trend",
+        "drawing": {
+          "issues": [],
+          "kind": "tile",
+          "source": { "column": "sum_total", "row": 34 },
+          "tile": {
+            "change": 0.28566927398377967,
+            "changeText": "+29%",
+            "compact": "67.9K",
+            "direction": "up",
+            "good": true,
+            "label": "Sum of Total",
+            "period": "Nov 2026",
+            "previous": 52811.63,
+            "previousPeriod": "Oct 2026",
+            "previousText": "52,811.63",
+            "sparkline": {
+              "animation": false,
+              "fields": [
+                {
+                  "format": { "time": "%b %Y" },
+                  "label": "Created at: Month",
+                  "match": "created_at_month"
+                },
+                {
+                  "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                  "label": "Sum of Total",
+                  "match": "sum_total"
+                },
+                { "expectMissing": true, "match": "sum_total" }
+              ],
+              "legend": false,
+              "locale": "en-US",
+              "marks": [
+                {
+                  "mark": {
+                    "color": "#3266d6",
+                    "id": "sparkline",
+                    "type": "line",
+                    "x": "created_at_month",
+                    "y": "sum_total"
+                  },
+                  "table": {
+                    "rows": 35,
+                    "fields": {
+                      "created_at_month": "time 678082ab",
+                      "sum_total": "number e0dbe1e3"
+                    }
+                  }
+                }
+              ],
+              "padding": 2,
+              "theme": {
+                "extends": "light",
+                "style": {
+                  "crosshair": { "stroke": "#7f9195" },
+                  "text": {
+                    "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                  },
+                  "title": { "fontSize": 16, "fontWeight": 650 },
+                  "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+                },
+                "tokens": {
+                  "axis": "#d8dfde",
+                  "background": "#ffffff",
+                  "grid": "#d8dfde",
+                  "muted": "#51666b",
+                  "text": "#10262b"
+                }
+              },
+              "timeZone": "UTC",
+              "x": { "nice": false, "padding": { "px": 2 }, "show": false },
+              "y": { "nice": false, "padding": { "px": 2 }, "show": false }
+            },
+            "text": "67,898.29",
+            "type": "trend",
+            "value": 67898.29
+          },
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "compact \"auto\"",
+      "stored": { "type": "trend", "settings": { "compact": "auto" } },
+      "account": {
+        "type": "trend",
+        "drawing": {
+          "issues": [],
+          "kind": "tile",
+          "source": { "column": "sum_total", "row": 34 },
+          "tile": {
+            "change": 0.28566927398377967,
+            "changeText": "+29%",
+            "compact": "67.9K",
+            "direction": "up",
+            "good": true,
+            "label": "Sum of Total",
+            "period": "Nov 2026",
+            "previous": 52811.63,
+            "previousPeriod": "Oct 2026",
+            "previousText": "52,811.63",
+            "sparkline": {
+              "animation": false,
+              "fields": [
+                {
+                  "format": { "time": "%b %Y" },
+                  "label": "Created at: Month",
+                  "match": "created_at_month"
+                },
+                {
+                  "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                  "label": "Sum of Total",
+                  "match": "sum_total"
+                },
+                { "expectMissing": true, "match": "sum_total" }
+              ],
+              "legend": false,
+              "locale": "en-US",
+              "marks": [
+                {
+                  "mark": {
+                    "color": "#3266d6",
+                    "id": "sparkline",
+                    "type": "line",
+                    "x": "created_at_month",
+                    "y": "sum_total"
+                  },
+                  "table": {
+                    "rows": 35,
+                    "fields": {
+                      "created_at_month": "time 678082ab",
+                      "sum_total": "number e0dbe1e3"
+                    }
+                  }
+                }
+              ],
+              "padding": 2,
+              "theme": {
+                "extends": "light",
+                "style": {
+                  "crosshair": { "stroke": "#7f9195" },
+                  "text": {
+                    "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                  },
+                  "title": { "fontSize": 16, "fontWeight": 650 },
+                  "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+                },
+                "tokens": {
+                  "axis": "#d8dfde",
+                  "background": "#ffffff",
+                  "grid": "#d8dfde",
+                  "muted": "#51666b",
+                  "text": "#10262b"
+                }
+              },
+              "timeZone": "UTC",
+              "x": { "nice": false, "padding": { "px": 2 }, "show": false },
+              "y": { "nice": false, "padding": { "px": 2 }, "show": false }
+            },
+            "text": "67,898.29",
+            "type": "trend",
+            "value": 67898.29
+          },
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "compact \"on\"",
+      "stored": { "type": "trend", "settings": { "compact": "on" } },
+      "account": {
+        "type": "trend",
+        "drawing": {
+          "issues": [],
+          "kind": "tile",
+          "source": { "column": "sum_total", "row": 34 },
+          "tile": {
+            "change": 0.28566927398377967,
+            "changeText": "+29%",
+            "compact": "67.9K",
+            "direction": "up",
+            "good": true,
+            "label": "Sum of Total",
+            "period": "Nov 2026",
+            "previous": 52811.63,
+            "previousPeriod": "Oct 2026",
+            "previousText": "52.8K",
+            "sparkline": {
+              "animation": false,
+              "fields": [
+                {
+                  "format": { "time": "%b %Y" },
+                  "label": "Created at: Month",
+                  "match": "created_at_month"
+                },
+                {
+                  "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                  "label": "Sum of Total",
+                  "match": "sum_total"
+                },
+                { "expectMissing": true, "match": "sum_total" }
+              ],
+              "legend": false,
+              "locale": "en-US",
+              "marks": [
+                {
+                  "mark": {
+                    "color": "#3266d6",
+                    "id": "sparkline",
+                    "type": "line",
+                    "x": "created_at_month",
+                    "y": "sum_total"
+                  },
+                  "table": {
+                    "rows": 35,
+                    "fields": {
+                      "created_at_month": "time 678082ab",
+                      "sum_total": "number e0dbe1e3"
+                    }
+                  }
+                }
+              ],
+              "padding": 2,
+              "theme": {
+                "extends": "light",
+                "style": {
+                  "crosshair": { "stroke": "#7f9195" },
+                  "text": {
+                    "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                  },
+                  "title": { "fontSize": 16, "fontWeight": 650 },
+                  "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+                },
+                "tokens": {
+                  "axis": "#d8dfde",
+                  "background": "#ffffff",
+                  "grid": "#d8dfde",
+                  "muted": "#51666b",
+                  "text": "#10262b"
+                }
+              },
+              "timeZone": "UTC",
+              "x": { "nice": false, "padding": { "px": 2 }, "show": false },
+              "y": { "nice": false, "padding": { "px": 2 }, "show": false }
+            },
+            "text": "67.9K",
+            "type": "trend",
+            "value": 67898.29
+          },
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "compact \"off\"",
+      "stored": { "type": "trend", "settings": { "compact": "off" } },
+      "account": {
+        "type": "trend",
+        "drawing": {
+          "issues": [],
+          "kind": "tile",
+          "source": { "column": "sum_total", "row": 34 },
+          "tile": {
+            "change": 0.28566927398377967,
+            "changeText": "+29%",
+            "compact": "67.9K",
+            "direction": "up",
+            "good": true,
+            "label": "Sum of Total",
+            "period": "Nov 2026",
+            "previous": 52811.63,
+            "previousPeriod": "Oct 2026",
+            "previousText": "52,811.63",
+            "sparkline": {
+              "animation": false,
+              "fields": [
+                {
+                  "format": { "time": "%b %Y" },
+                  "label": "Created at: Month",
+                  "match": "created_at_month"
+                },
+                {
+                  "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                  "label": "Sum of Total",
+                  "match": "sum_total"
+                },
+                { "expectMissing": true, "match": "sum_total" }
+              ],
+              "legend": false,
+              "locale": "en-US",
+              "marks": [
+                {
+                  "mark": {
+                    "color": "#3266d6",
+                    "id": "sparkline",
+                    "type": "line",
+                    "x": "created_at_month",
+                    "y": "sum_total"
+                  },
+                  "table": {
+                    "rows": 35,
+                    "fields": {
+                      "created_at_month": "time 678082ab",
+                      "sum_total": "number e0dbe1e3"
+                    }
+                  }
+                }
+              ],
+              "padding": 2,
+              "theme": {
+                "extends": "light",
+                "style": {
+                  "crosshair": { "stroke": "#7f9195" },
+                  "text": {
+                    "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                  },
+                  "title": { "fontSize": 16, "fontWeight": 650 },
+                  "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+                },
+                "tokens": {
+                  "axis": "#d8dfde",
+                  "background": "#ffffff",
+                  "grid": "#d8dfde",
+                  "muted": "#51666b",
+                  "text": "#10262b"
+                }
+              },
+              "timeZone": "UTC",
+              "x": { "nice": false, "padding": { "px": 2 }, "show": false },
+              "y": { "nice": false, "padding": { "px": 2 }, "show": false }
+            },
+            "text": "67,898.29",
+            "type": "trend",
+            "value": 67898.29
+          },
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "increaseIsGood true",
+      "stored": { "type": "trend", "settings": { "increaseIsGood": true } },
+      "account": {
+        "type": "trend",
+        "drawing": {
+          "issues": [],
+          "kind": "tile",
+          "source": { "column": "sum_total", "row": 34 },
+          "tile": {
+            "change": 0.28566927398377967,
+            "changeText": "+29%",
+            "compact": "67.9K",
+            "direction": "up",
+            "good": true,
+            "label": "Sum of Total",
+            "period": "Nov 2026",
+            "previous": 52811.63,
+            "previousPeriod": "Oct 2026",
+            "previousText": "52,811.63",
+            "sparkline": {
+              "animation": false,
+              "fields": [
+                {
+                  "format": { "time": "%b %Y" },
+                  "label": "Created at: Month",
+                  "match": "created_at_month"
+                },
+                {
+                  "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                  "label": "Sum of Total",
+                  "match": "sum_total"
+                },
+                { "expectMissing": true, "match": "sum_total" }
+              ],
+              "legend": false,
+              "locale": "en-US",
+              "marks": [
+                {
+                  "mark": {
+                    "color": "#3266d6",
+                    "id": "sparkline",
+                    "type": "line",
+                    "x": "created_at_month",
+                    "y": "sum_total"
+                  },
+                  "table": {
+                    "rows": 35,
+                    "fields": {
+                      "created_at_month": "time 678082ab",
+                      "sum_total": "number e0dbe1e3"
+                    }
+                  }
+                }
+              ],
+              "padding": 2,
+              "theme": {
+                "extends": "light",
+                "style": {
+                  "crosshair": { "stroke": "#7f9195" },
+                  "text": {
+                    "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                  },
+                  "title": { "fontSize": 16, "fontWeight": 650 },
+                  "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+                },
+                "tokens": {
+                  "axis": "#d8dfde",
+                  "background": "#ffffff",
+                  "grid": "#d8dfde",
+                  "muted": "#51666b",
+                  "text": "#10262b"
+                }
+              },
+              "timeZone": "UTC",
+              "x": { "nice": false, "padding": { "px": 2 }, "show": false },
+              "y": { "nice": false, "padding": { "px": 2 }, "show": false }
+            },
+            "text": "67,898.29",
+            "type": "trend",
+            "value": 67898.29
+          },
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "increaseIsGood false",
+      "stored": { "type": "trend", "settings": { "increaseIsGood": false } },
+      "account": {
+        "type": "trend",
+        "drawing": {
+          "issues": [],
+          "kind": "tile",
+          "source": { "column": "sum_total", "row": 34 },
+          "tile": {
+            "change": 0.28566927398377967,
+            "changeText": "+29%",
+            "compact": "67.9K",
+            "direction": "up",
+            "good": false,
+            "label": "Sum of Total",
+            "period": "Nov 2026",
+            "previous": 52811.63,
+            "previousPeriod": "Oct 2026",
+            "previousText": "52,811.63",
+            "sparkline": {
+              "animation": false,
+              "fields": [
+                {
+                  "format": { "time": "%b %Y" },
+                  "label": "Created at: Month",
+                  "match": "created_at_month"
+                },
+                {
+                  "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                  "label": "Sum of Total",
+                  "match": "sum_total"
+                },
+                { "expectMissing": true, "match": "sum_total" }
+              ],
+              "legend": false,
+              "locale": "en-US",
+              "marks": [
+                {
+                  "mark": {
+                    "color": "#3266d6",
+                    "id": "sparkline",
+                    "type": "line",
+                    "x": "created_at_month",
+                    "y": "sum_total"
+                  },
+                  "table": {
+                    "rows": 35,
+                    "fields": {
+                      "created_at_month": "time 678082ab",
+                      "sum_total": "number e0dbe1e3"
+                    }
+                  }
+                }
+              ],
+              "padding": 2,
+              "theme": {
+                "extends": "light",
+                "style": {
+                  "crosshair": { "stroke": "#7f9195" },
+                  "text": {
+                    "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                  },
+                  "title": { "fontSize": 16, "fontWeight": 650 },
+                  "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+                },
+                "tokens": {
+                  "axis": "#d8dfde",
+                  "background": "#ffffff",
+                  "grid": "#d8dfde",
+                  "muted": "#51666b",
+                  "text": "#10262b"
+                }
+              },
+              "timeZone": "UTC",
+              "x": { "nice": false, "padding": { "px": 2 }, "show": false },
+              "y": { "nice": false, "padding": { "px": 2 }, "show": false }
+            },
+            "text": "67,898.29",
+            "type": "trend",
+            "value": 67898.29
+          },
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "sparkline true",
+      "stored": { "type": "trend", "settings": { "sparkline": true } },
+      "account": {
+        "type": "trend",
+        "drawing": {
+          "issues": [],
+          "kind": "tile",
+          "source": { "column": "sum_total", "row": 34 },
+          "tile": {
+            "change": 0.28566927398377967,
+            "changeText": "+29%",
+            "compact": "67.9K",
+            "direction": "up",
+            "good": true,
+            "label": "Sum of Total",
+            "period": "Nov 2026",
+            "previous": 52811.63,
+            "previousPeriod": "Oct 2026",
+            "previousText": "52,811.63",
+            "sparkline": {
+              "animation": false,
+              "fields": [
+                {
+                  "format": { "time": "%b %Y" },
+                  "label": "Created at: Month",
+                  "match": "created_at_month"
+                },
+                {
+                  "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                  "label": "Sum of Total",
+                  "match": "sum_total"
+                },
+                { "expectMissing": true, "match": "sum_total" }
+              ],
+              "legend": false,
+              "locale": "en-US",
+              "marks": [
+                {
+                  "mark": {
+                    "color": "#3266d6",
+                    "id": "sparkline",
+                    "type": "line",
+                    "x": "created_at_month",
+                    "y": "sum_total"
+                  },
+                  "table": {
+                    "rows": 35,
+                    "fields": {
+                      "created_at_month": "time 678082ab",
+                      "sum_total": "number e0dbe1e3"
+                    }
+                  }
+                }
+              ],
+              "padding": 2,
+              "theme": {
+                "extends": "light",
+                "style": {
+                  "crosshair": { "stroke": "#7f9195" },
+                  "text": {
+                    "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                  },
+                  "title": { "fontSize": 16, "fontWeight": 650 },
+                  "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+                },
+                "tokens": {
+                  "axis": "#d8dfde",
+                  "background": "#ffffff",
+                  "grid": "#d8dfde",
+                  "muted": "#51666b",
+                  "text": "#10262b"
+                }
+              },
+              "timeZone": "UTC",
+              "x": { "nice": false, "padding": { "px": 2 }, "show": false },
+              "y": { "nice": false, "padding": { "px": 2 }, "show": false }
+            },
+            "text": "67,898.29",
+            "type": "trend",
+            "value": 67898.29
+          },
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "sparkline false",
+      "stored": { "type": "trend", "settings": { "sparkline": false } },
+      "account": {
+        "type": "trend",
+        "drawing": {
+          "issues": [
+            {
+              "column": "created_at_month",
+              "message": "33 earlier periods are not shown.",
+              "reason": "earlier",
+              "rows": 33,
+              "source": "{count} earlier periods are not shown."
+            }
+          ],
+          "kind": "tile",
+          "source": { "column": "sum_total", "row": 34 },
+          "tile": {
+            "change": 0.28566927398377967,
+            "changeText": "+29%",
+            "compact": "67.9K",
+            "direction": "up",
+            "good": true,
+            "label": "Sum of Total",
+            "period": "Nov 2026",
+            "previous": 52811.63,
+            "previousPeriod": "Oct 2026",
+            "previousText": "52,811.63",
+            "sparkline": null,
+            "text": "67,898.29",
+            "type": "trend",
+            "value": 67898.29
+          },
+          "truncated": false
+        },
+        "notices": ["33 earlier periods are not shown."],
+        "setAside": []
+      }
+    }
+  ]
+}

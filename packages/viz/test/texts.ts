@@ -1,15 +1,10 @@
 import type { ResultSet } from "@novi/core";
 import { type ChartConfig, renderToSVG } from "herceg";
-import {
-  type ChartDrawing,
-  columnNamed,
-  EMPTY,
-  isAdditive,
-  type StoredSettings,
-} from "../src/index.ts";
+import { type ChartDrawing, columnNamed, EMPTY, type StoredSettings } from "../src/index.ts";
 import type { HercegTable } from "../src/table.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
 import { fieldOf, fieldsOf, type Spec } from "./accounting.ts";
+import { addsUp } from "./adds.ts";
 import type { DrawingRead, Writing } from "./drawn.ts";
 import { decoded } from "./omissions.ts";
 import {
@@ -83,8 +78,14 @@ function balances(spec: Spec, result: ResultSet, stored: StoredSettings): number
   return out;
 }
 
-/** Whether a number written stands for a value: within half its last digit, and a hair. */
+/**
+ * Whether a number written stands for a value: within half its last digit,
+ * and a hair. A format may round, but never to zero for a value that is
+ * not, nor to the other side of zero: those are faults at any tolerance.
+ */
 export function says(written: { value: number; half: number }, value: number): boolean {
+  if (value !== 0 && written.value === 0) return false;
+  if (Math.sign(written.value) * Math.sign(value) < 0) return false;
   return Math.abs(written.value - value) <= written.half * (1 + 1e-9) + Math.abs(value) * 1e-12;
 }
 
@@ -159,7 +160,7 @@ function keysByValue(
   falling: boolean,
 ): string[] {
   const column = columnNamed(result.columns, measure);
-  const adds = column !== undefined && isAdditive(column);
+  const adds = column !== undefined && addsUp(column);
   const totals = new Map<string, number>();
   for (const key of keysInOrder(result, field)) totals.set(key, Number.NEGATIVE_INFINITY);
   for (let row = 0; row < result.rowCount; row++) {
@@ -250,12 +251,19 @@ export function categoryFaults(
  */
 function onMarks(read: DrawingRead): Writing[] {
   const legend = new Set(read.legend.map((entry) => `${entry.x},${entry.y}`));
+  // Values inside a stack's segments are written over them, in a color
+  // that stands out from the segment, with no group of the plot's.
+  const inPlot = (writing: Writing) =>
+    read.plots.some(
+      (plot) =>
+        writing.x > plot.x0 && writing.x < plot.x1 && writing.y > plot.y0 && writing.y < plot.y1,
+    );
   return read.writings.filter(
     (writing) =>
       !writing.axis &&
       !writing.muted &&
       writing.text.trim() !== "" &&
-      (writing.plot !== undefined || writing.halo) &&
+      (writing.plot !== undefined || writing.halo || inPlot(writing)) &&
       !legend.has(`${writing.x},${writing.y}`),
   );
 }
@@ -304,6 +312,12 @@ export function markTextFaults(
   }
   // The wholes of parts of a whole: the positive amounts each draws.
   const wholes: number[] = [];
+  // Each amount as the suite writes it in its field's format: a format a
+  // person chose may write a value short of its last digit as 0.
+  const ownWords = new Set<string>();
+  const write = (field: string, values: readonly number[]) => {
+    for (const value of values) ownWords.add(naming.written(field, value));
+  };
   for (const { spec } of marks) {
     const type = String(spec.type);
     // The numbers it draws: along the value axis of marks along an axis, else its value channels.
@@ -321,6 +335,7 @@ export function markTextFaults(
     for (const field of fields) {
       allowedNames.add(naming.measure(field));
       allowedNames.add(naming.written(field, Number.NaN));
+      write(field, valuesOf(result, [field]));
     }
     if (spec.stack === "fill") shares.push(...stackShares(spec, result));
     if (["pie", "funnel", "treemap", "sunburst"].includes(type)) {
@@ -337,12 +352,18 @@ export function markTextFaults(
         allowedNames.add(naming.value(field, key, true));
       }
       // A part's whole: the amounts of its rows added (a node's flows, a group's leaves).
-      for (const measure of fields) amounts.push(...partTotals(result, field, measure));
+      for (const measure of fields) {
+        amounts.push(...partTotals(result, field, measure));
+        write(measure, partTotals(result, field, measure));
+      }
     }
     if (type === "gauge") {
       for (const end of [spec.min, spec.max]) if (typeof end === "number") amounts.push(end);
     }
-    if (type === "waterfall") amounts.push(...balances(spec, result, stored));
+    if (type === "waterfall") {
+      amounts.push(...balances(spec, result, stored));
+      for (const field of fieldsOf(spec, "y")) write(field, balances(spec, result, stored));
+    }
   }
   const positive = amounts.filter((value) => value > 0);
   const whole = wholes.length > 0;
@@ -383,7 +404,9 @@ export function markTextFaults(
                 positive.some((of) => of > 0 && says(number, value / of)),
               ))));
       const sum = wholes.some((of) => says(number, of));
-      if (!share && !sum && !amounts.some((value) => says(number, value))) {
+      // A step's rise is written with its sign.
+      const own = ownWords.has(part) || ownWords.has(part.replace(/^\+/, ""));
+      if (!share && !sum && !own && !amounts.some((value) => says(number, value))) {
         faults.push(`it writes ${part} on its marks, which is no value of its rows`);
       }
     }
@@ -451,18 +474,14 @@ const MOST_TITLES = /at most \d+ items/;
  * gathers), a sector's share after it. Marks of other kinds take Herceg's
  * own tooltips, of their table's fields as the field rules write them: one
  * given words of its own fails, since they cannot be read. A chart of more
- * items than Herceg titles in one SVG has none read. `written` is the
- * tooltips of a drawing of the whole chart, where Herceg wrote them
- * (`reported`); without it, the chart's titled marks are drawn alone to
- * write them.
+ * items than Herceg titles in one SVG has none read. `tooltips` are what
+ * Herceg wrote (`tooltipsOf`).
  */
 export function tooltipFaults(
-  drawing: ChartDrawing,
   marks: readonly DataMark[],
   result: ResultSet,
   naming: Naming,
-  size: { width: number; height: number },
-  written?: readonly string[],
+  tooltips: Tooltips,
 ): string[] {
   const faults: string[] = [];
   const titled = marks.filter(({ spec }) => TITLED.has(String(spec.type)));
@@ -478,29 +497,9 @@ export function tooltipFaults(
     }
   }
   if (titled.length === 0) return faults;
-  // Only bars, lines, and points take titles: in a chart of others too,
-  // they are drawn apart.
-  let titles: readonly string[];
-  if (written !== undefined) titles = written;
-  else {
-    const ids = new Set(titled.map(({ spec }) => spec.id));
-    const marksDrawn = drawing.options.marks.filter((mark) => {
-      const own = (mark as { spec?: { id?: unknown; type?: unknown } }).spec;
-      return own !== undefined && (ids.has(own.id) || own.type === "rule");
-    });
-    try {
-      const svg = renderToSVG(
-        { ...drawing.options, marks: marksDrawn, ...size },
-        { tooltip: "title" },
-      );
-      titles = [...svg.matchAll(/<title>([^<]*)<\/title>/g)].map((match) =>
-        decoded(match[1] ?? ""),
-      );
-    } catch (error) {
-      if (MOST_TITLES.test(String(error))) return faults;
-      return [...faults, `its tooltips cannot be written: ${String(error)}`];
-    }
-  }
+  if ("fault" in tooltips) return [...faults, tooltips.fault];
+  const titles = tooltips.titles;
+  if (titles === undefined) return faults;
   // What each row of each mark says: its series' name and its value
   // written, and its place's name.
   const rows: { label: string; value: string; place: string | undefined }[] = [];
@@ -621,6 +620,129 @@ export function tooltipFaults(
 }
 
 /**
+ * The tooltips Herceg writes for a chart's titled marks (`TITLED`): those
+ * of a drawing of the whole chart where Herceg wrote them (`written`),
+ * else of its titled marks drawn alone, with its rules. `titles` is
+ * undefined for a chart with none, or with more than Herceg titles in
+ * one SVG; `fault` where Herceg could not write them.
+ */
+export type Tooltips = { titles: readonly string[] | undefined } | { fault: string };
+
+export function tooltipsOf(
+  drawing: ChartDrawing,
+  marks: readonly DataMark[],
+  size: { width: number; height: number },
+  written?: readonly string[],
+): Tooltips {
+  const titled = marks.filter(({ spec }) => TITLED.has(String(spec.type)));
+  if (titled.length === 0) return { titles: undefined };
+  if (written !== undefined) return { titles: written };
+  // Only bars, lines, and points take titles: in a chart of others too,
+  // they are drawn apart.
+  const ids = new Set(titled.map(({ spec }) => spec.id));
+  const marksDrawn = drawing.options.marks.filter((mark) => {
+    const own = (mark as { spec?: { id?: unknown; type?: unknown } }).spec;
+    return own !== undefined && (ids.has(own.id) || own.type === "rule");
+  });
+  try {
+    const svg = renderToSVG(
+      { ...drawing.options, marks: marksDrawn, width: size.width, height: size.height },
+      { tooltip: "title" },
+    );
+    return {
+      titles: [...svg.matchAll(/<title>([^<]*)<\/title>/g)].map((match) => decoded(match[1] ?? "")),
+    };
+  } catch (error) {
+    if (MOST_TITLES.test(String(error))) return { titles: undefined };
+    return { fault: `its tooltips cannot be written: ${String(error)}` };
+  }
+}
+
+/** A number written in a text ("€1,234.50", "-30", "33.6%", "1.2K"), anywhere in it. */
+const NUMBER_IN_TEXT = /[-+−]?[$€£¥]?\d[\d,]*(?:\.\d+)?(?:\s?[KMBT%])?/g;
+
+/** The numbers a text writes, each as written and as read. */
+function numbersIn(text: string): { text: string; value: number; half: number }[] {
+  return [...text.matchAll(NUMBER_IN_TEXT)].flatMap((match) => {
+    const own = match[0].replace(/,$/, "");
+    const read = writtenNumber(own);
+    return read === undefined ? [] : [{ text: own, ...read }];
+  });
+}
+
+/**
+ * Faults of a value written on a mark against its tooltip: where a
+ * tooltip writes the same value (to the coarser of the two texts' last
+ * digits), the mark writes it in the same words ("33.6%", never "0.336").
+ * The tooltips are Herceg's for titled marks (`tooltipsOf`); a mark of
+ * another kind writes its tooltip's values as its value field's display
+ * writes them (Herceg's guide, "Fields": tooltips and labels read the
+ * field's display), so its values are held to that writing of every
+ * value it draws. A number on a mark no tooltip writes (a first stage's
+ * 100%), or an annotation's (a donut's total, `annotated`), has nothing to
+ * read the same as, and other checks hold it to the rows.
+ */
+export function labelTooltipFaults(
+  read: DrawingRead,
+  marks: readonly DataMark[],
+  result: ResultSet,
+  naming: Naming,
+  stored: StoredSettings,
+  tooltips: Tooltips,
+  annotated: ReadonlySet<string> = new Set(),
+): string[] {
+  const said: { text: string; value: number; half: number }[] = [];
+  if ("titles" in tooltips && tooltips.titles !== undefined) {
+    for (const title of tooltips.titles) said.push(...numbersIn(title));
+  }
+  for (const { spec } of marks) {
+    if (TITLED.has(String(spec.type))) continue;
+    const type = String(spec.type);
+    const fields = [
+      ...(type === "waterfall" ? fieldsOf(spec, "y") : []),
+      ...["value", "size", "weight"].flatMap((key) => fieldsOf(spec, key)),
+    ].filter((field) => columnNamed(result.columns, field) !== undefined);
+    for (const field of fields) {
+      const values = [...valuesOf(result, [field])];
+      for (const named of namedFields(spec)) {
+        if (columnNamed(result.columns, named) !== undefined) {
+          values.push(...partTotals(result, named, field));
+        }
+      }
+      if (type === "waterfall") values.push(...balances(spec, result, stored));
+      for (const value of values) said.push(...numbersIn(naming.written(field, value)));
+    }
+  }
+  if (said.length === 0) return [];
+  const faults: string[] = [];
+  for (const writing of onMarks(read)) {
+    // An annotation's words (a donut's total) are its own.
+    if (annotated.has(writing.text.trim())) continue;
+    for (const part of writing.text.split(" · ")) {
+      const own = writtenNumber(part);
+      if (own === undefined) continue;
+      const text = part.trim().replaceAll("−", "-");
+      // A share written on a mark ("100%") is no reading of a value its
+      // tooltip writes plain ("1"); a plain number on a mark is held to a
+      // share its tooltip writes ("0.336" for "33.6%").
+      const share = text.endsWith("%");
+      const same = said.filter(
+        (one) =>
+          (!share || one.text.endsWith("%")) &&
+          Math.abs(one.value - own.value) <= Math.max(one.half, own.half) * (1 + 1e-9),
+      );
+      // A step's rise is written with its sign, as its tooltip writes it.
+      const bare = text.startsWith("+") ? text.slice(1) : text;
+      if (same.length === 0 || same.some((one) => one.text.replaceAll("−", "-") === bare)) continue;
+      faults.push(
+        `it writes ${part.trim()} on its marks where its tooltip writes ${same[0]?.text ?? ""}`,
+      );
+    }
+  }
+  return faults;
+}
+
+/**
  * What a heatmap's cells, a pie's sectors, or a funnel's stages say in
  * their tooltips, worked out from the result's rows: each part's value
  * written, under its name, headed by its place (a heatmap's column) or
@@ -664,9 +786,12 @@ function partRows(
     parts.set(`${at}\u0000${key}`, part);
   }
   const summed = !heatmap || spec.reduce === "sum";
+  // A cell writes its value as its display does; a slice or a stage, its
+  // amount (`Naming.amount`).
+  const write = heatmap ? naming.written.bind(naming) : naming.amount.bind(naming);
   return [...parts.values()].map((part) => ({
     label: part.name,
-    value: naming.written(
+    value: write(
       value,
       summed ? part.values.reduce((sum, one) => sum + one, 0) : (part.values.at(-1) ?? 0),
     ),
@@ -789,7 +914,10 @@ export function shortenedFaults(
   let written = titles;
   if (written === undefined) {
     try {
-      const svg = renderToSVG({ ...options, ...size }, { tooltip: "title" });
+      const svg = renderToSVG(
+        { ...options, width: size.width, height: size.height },
+        { tooltip: "title" },
+      );
       written = [...svg.matchAll(/<title>([^<]*)<\/title>/g)].map((match) =>
         decoded(match[1] ?? ""),
       );

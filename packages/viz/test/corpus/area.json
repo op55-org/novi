@@ -1,0 +1,2321 @@
+{
+  "visualization": "area",
+  "documents": [
+    {
+      "name": "none",
+      "stored": { "type": "area", "settings": {} },
+      "account": {
+        "type": "area",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "area": {
+              "dimensions": ["created_at_month", "product__category"],
+              "filled": "(Uint8Array 91d13d39)",
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 175,
+                "fields": {
+                  "created_at_month": "time 1ce6e003",
+                  "product__category": "category 8be01171",
+                  "sum_total": "number 3658db23"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "continuity": { "maxGap": { "milliseconds": 4185000000 } },
+                  "curve": "linear",
+                  "id": "area",
+                  "markers": false,
+                  "series": "product__category",
+                  "stack": true,
+                  "type": "area",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 175,
+                  "fields": {
+                    "created_at_month": "time 1ce6e003",
+                    "product__category": "category 8be01171",
+                    "sum_total": "number 3658db23"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total"
+            }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "stack \"none\"",
+      "stored": { "type": "area", "settings": { "stack": "none" } },
+      "account": {
+        "type": "area",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "area": {
+              "dimensions": ["created_at_month", "product__category"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 175,
+                "fields": {
+                  "created_at_month": "time 1ce6e003",
+                  "product__category": "category 8be01171",
+                  "sum_total": "number 3658db23"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "continuity": { "maxGap": { "milliseconds": 4185000000 } },
+                  "curve": "linear",
+                  "id": "area",
+                  "markers": false,
+                  "series": "product__category",
+                  "type": "area",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 175,
+                  "fields": {
+                    "created_at_month": "time 1ce6e003",
+                    "product__category": "category 8be01171",
+                    "sum_total": "number 3658db23"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total"
+            }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "stack \"stacked\"",
+      "stored": { "type": "area", "settings": { "stack": "stacked" } },
+      "account": {
+        "type": "area",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "area": {
+              "dimensions": ["created_at_month", "product__category"],
+              "filled": "(Uint8Array 91d13d39)",
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 175,
+                "fields": {
+                  "created_at_month": "time 1ce6e003",
+                  "product__category": "category 8be01171",
+                  "sum_total": "number 3658db23"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "continuity": { "maxGap": { "milliseconds": 4185000000 } },
+                  "curve": "linear",
+                  "id": "area",
+                  "markers": false,
+                  "series": "product__category",
+                  "stack": true,
+                  "type": "area",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 175,
+                  "fields": {
+                    "created_at_month": "time 1ce6e003",
+                    "product__category": "category 8be01171",
+                    "sum_total": "number 3658db23"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total"
+            }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "stack \"normalized\"",
+      "stored": { "type": "area", "settings": { "stack": "normalized" } },
+      "account": {
+        "type": "area",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "area": {
+              "dimensions": ["created_at_month", "product__category"],
+              "filled": "(Uint8Array 91d13d39)",
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 175,
+                "fields": {
+                  "created_at_month": "time 1ce6e003",
+                  "product__category": "category 8be01171",
+                  "sum_total": "number 3658db23"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "continuity": { "maxGap": { "milliseconds": 4185000000 } },
+                  "curve": "linear",
+                  "id": "area",
+                  "markers": false,
+                  "series": "product__category",
+                  "stack": "fill",
+                  "type": "area",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 175,
+                  "fields": {
+                    "created_at_month": "time 1ce6e003",
+                    "product__category": "category 8be01171",
+                    "sum_total": "number 3658db23"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 0, "style": "percent" },
+              "show": true,
+              "title": "Sum of Total",
+              "tooltipFormat": { "maximumSignificantDigits": 3, "style": "percent" }
+            }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "missing \"gap\"",
+      "stored": { "type": "area", "settings": { "missing": "gap" } },
+      "account": {
+        "type": "area",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "area": {
+              "dimensions": ["created_at_month", "product__category"],
+              "filled": "(Uint8Array 91d13d39)",
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 175,
+                "fields": {
+                  "created_at_month": "time 1ce6e003",
+                  "product__category": "category 8be01171",
+                  "sum_total": "number 3658db23"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "continuity": { "maxGap": { "milliseconds": 4185000000 } },
+                  "curve": "linear",
+                  "id": "area",
+                  "markers": false,
+                  "series": "product__category",
+                  "stack": true,
+                  "type": "area",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 175,
+                  "fields": {
+                    "created_at_month": "time 1ce6e003",
+                    "product__category": "category 8be01171",
+                    "sum_total": "number 3658db23"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total"
+            }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "missing \"zero\"",
+      "stored": { "type": "area", "settings": { "missing": "zero" } },
+      "account": {
+        "type": "area",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "area": {
+              "dimensions": ["created_at_month", "product__category"],
+              "filled": "(Uint8Array 91d13d39)",
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 175,
+                "fields": {
+                  "created_at_month": "time 1ce6e003",
+                  "product__category": "category 8be01171",
+                  "sum_total": "number 3658db23"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "curve": "linear",
+                  "id": "area",
+                  "markers": false,
+                  "series": "product__category",
+                  "stack": true,
+                  "type": "area",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 175,
+                  "fields": {
+                    "created_at_month": "time 1ce6e003",
+                    "product__category": "category 8be01171",
+                    "sum_total": "number 3658db23"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total"
+            }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "missing \"connect\"",
+      "stored": { "type": "area", "settings": { "missing": "connect" } },
+      "account": {
+        "type": "area",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "area": {
+              "dimensions": ["created_at_month", "product__category"],
+              "filled": "(Uint8Array 91d13d39)",
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 175,
+                "fields": {
+                  "created_at_month": "time 1ce6e003",
+                  "product__category": "category 8be01171",
+                  "sum_total": "number 3658db23"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "curve": "linear",
+                  "id": "area",
+                  "markers": false,
+                  "series": "product__category",
+                  "stack": true,
+                  "type": "area",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 175,
+                  "fields": {
+                    "created_at_month": "time 1ce6e003",
+                    "product__category": "category 8be01171",
+                    "sum_total": "number 3658db23"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total"
+            }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "markers true",
+      "stored": { "type": "area", "settings": { "markers": true } },
+      "account": {
+        "type": "area",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "area": {
+              "dimensions": ["created_at_month", "product__category"],
+              "filled": "(Uint8Array 91d13d39)",
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 175,
+                "fields": {
+                  "created_at_month": "time 1ce6e003",
+                  "product__category": "category 8be01171",
+                  "sum_total": "number 3658db23"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "continuity": { "maxGap": { "milliseconds": 4185000000 } },
+                  "curve": "linear",
+                  "id": "area",
+                  "markers": true,
+                  "series": "product__category",
+                  "stack": true,
+                  "type": "area",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 175,
+                  "fields": {
+                    "created_at_month": "time 1ce6e003",
+                    "product__category": "category 8be01171",
+                    "sum_total": "number 3658db23"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total"
+            }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "markers false",
+      "stored": { "type": "area", "settings": { "markers": false } },
+      "account": {
+        "type": "area",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "area": {
+              "dimensions": ["created_at_month", "product__category"],
+              "filled": "(Uint8Array 91d13d39)",
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 175,
+                "fields": {
+                  "created_at_month": "time 1ce6e003",
+                  "product__category": "category 8be01171",
+                  "sum_total": "number 3658db23"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "continuity": { "maxGap": { "milliseconds": 4185000000 } },
+                  "curve": "linear",
+                  "id": "area",
+                  "markers": false,
+                  "series": "product__category",
+                  "stack": true,
+                  "type": "area",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 175,
+                  "fields": {
+                    "created_at_month": "time 1ce6e003",
+                    "product__category": "category 8be01171",
+                    "sum_total": "number 3658db23"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total"
+            }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "labels true",
+      "stored": { "type": "area", "settings": { "labels": true } },
+      "account": {
+        "type": "area",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "area": {
+              "dimensions": ["created_at_month", "product__category"],
+              "filled": "(Uint8Array 91d13d39)",
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 175,
+                "fields": {
+                  "created_at_month": "time 1ce6e003",
+                  "product__category": "category 8be01171",
+                  "sum_total": "number 3658db23"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "description": "Values are not written on stacked areas.",
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "continuity": { "maxGap": { "milliseconds": 4185000000 } },
+                  "curve": "linear",
+                  "id": "area",
+                  "markers": false,
+                  "series": "product__category",
+                  "stack": true,
+                  "type": "area",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 175,
+                  "fields": {
+                    "created_at_month": "time 1ce6e003",
+                    "product__category": "category 8be01171",
+                    "sum_total": "number 3658db23"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total"
+            }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": ["Values are not written on stacked areas."],
+        "setAside": ["labels: Values are not written on stacked areas."]
+      }
+    },
+    {
+      "name": "labels false",
+      "stored": { "type": "area", "settings": { "labels": false } },
+      "account": {
+        "type": "area",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "area": {
+              "dimensions": ["created_at_month", "product__category"],
+              "filled": "(Uint8Array 91d13d39)",
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 175,
+                "fields": {
+                  "created_at_month": "time 1ce6e003",
+                  "product__category": "category 8be01171",
+                  "sum_total": "number 3658db23"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "continuity": { "maxGap": { "milliseconds": 4185000000 } },
+                  "curve": "linear",
+                  "id": "area",
+                  "markers": false,
+                  "series": "product__category",
+                  "stack": true,
+                  "type": "area",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 175,
+                  "fields": {
+                    "created_at_month": "time 1ce6e003",
+                    "product__category": "category 8be01171",
+                    "sum_total": "number 3658db23"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total"
+            }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "legend \"top\"",
+      "stored": { "type": "area", "settings": { "legend": "top" } },
+      "account": {
+        "type": "area",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "area": {
+              "dimensions": ["created_at_month", "product__category"],
+              "filled": "(Uint8Array 91d13d39)",
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 175,
+                "fields": {
+                  "created_at_month": "time 1ce6e003",
+                  "product__category": "category 8be01171",
+                  "sum_total": "number 3658db23"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "continuity": { "maxGap": { "milliseconds": 4185000000 } },
+                  "curve": "linear",
+                  "id": "area",
+                  "markers": false,
+                  "series": "product__category",
+                  "stack": true,
+                  "type": "area",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 175,
+                  "fields": {
+                    "created_at_month": "time 1ce6e003",
+                    "product__category": "category 8be01171",
+                    "sum_total": "number 3658db23"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total"
+            }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "legend \"bottom\"",
+      "stored": { "type": "area", "settings": { "legend": "bottom" } },
+      "account": {
+        "type": "area",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "area": {
+              "dimensions": ["created_at_month", "product__category"],
+              "filled": "(Uint8Array 91d13d39)",
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 175,
+                "fields": {
+                  "created_at_month": "time 1ce6e003",
+                  "product__category": "category 8be01171",
+                  "sum_total": "number 3658db23"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "bottom" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "continuity": { "maxGap": { "milliseconds": 4185000000 } },
+                  "curve": "linear",
+                  "id": "area",
+                  "markers": false,
+                  "series": "product__category",
+                  "stack": true,
+                  "type": "area",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 175,
+                  "fields": {
+                    "created_at_month": "time 1ce6e003",
+                    "product__category": "category 8be01171",
+                    "sum_total": "number 3658db23"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total"
+            }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "legend \"right\"",
+      "stored": { "type": "area", "settings": { "legend": "right" } },
+      "account": {
+        "type": "area",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "area": {
+              "dimensions": ["created_at_month", "product__category"],
+              "filled": "(Uint8Array 91d13d39)",
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 175,
+                "fields": {
+                  "created_at_month": "time 1ce6e003",
+                  "product__category": "category 8be01171",
+                  "sum_total": "number 3658db23"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "right" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "continuity": { "maxGap": { "milliseconds": 4185000000 } },
+                  "curve": "linear",
+                  "id": "area",
+                  "markers": false,
+                  "series": "product__category",
+                  "stack": true,
+                  "type": "area",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 175,
+                  "fields": {
+                    "created_at_month": "time 1ce6e003",
+                    "product__category": "category 8be01171",
+                    "sum_total": "number 3658db23"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total"
+            }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "legend \"none\"",
+      "stored": { "type": "area", "settings": { "legend": "none" } },
+      "account": {
+        "type": "area",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "area": {
+              "dimensions": ["created_at_month", "product__category"],
+              "filled": "(Uint8Array 91d13d39)",
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 175,
+                "fields": {
+                  "created_at_month": "time 1ce6e003",
+                  "product__category": "category 8be01171",
+                  "sum_total": "number 3658db23"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "continuity": { "maxGap": { "milliseconds": 4185000000 } },
+                  "curve": "linear",
+                  "id": "area",
+                  "markers": false,
+                  "series": "product__category",
+                  "stack": true,
+                  "type": "area",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 175,
+                  "fields": {
+                    "created_at_month": "time 1ce6e003",
+                    "product__category": "category 8be01171",
+                    "sum_total": "number 3658db23"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total"
+            }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "showXAxis true",
+      "stored": { "type": "area", "settings": { "showXAxis": true } },
+      "account": {
+        "type": "area",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "area": {
+              "dimensions": ["created_at_month", "product__category"],
+              "filled": "(Uint8Array 91d13d39)",
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 175,
+                "fields": {
+                  "created_at_month": "time 1ce6e003",
+                  "product__category": "category 8be01171",
+                  "sum_total": "number 3658db23"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "continuity": { "maxGap": { "milliseconds": 4185000000 } },
+                  "curve": "linear",
+                  "id": "area",
+                  "markers": false,
+                  "series": "product__category",
+                  "stack": true,
+                  "type": "area",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 175,
+                  "fields": {
+                    "created_at_month": "time 1ce6e003",
+                    "product__category": "category 8be01171",
+                    "sum_total": "number 3658db23"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total"
+            }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "showXAxis false",
+      "stored": { "type": "area", "settings": { "showXAxis": false } },
+      "account": {
+        "type": "area",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "area": {
+              "dimensions": ["created_at_month", "product__category"],
+              "filled": "(Uint8Array 91d13d39)",
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 175,
+                "fields": {
+                  "created_at_month": "time 1ce6e003",
+                  "product__category": "category 8be01171",
+                  "sum_total": "number 3658db23"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "continuity": { "maxGap": { "milliseconds": 4185000000 } },
+                  "curve": "linear",
+                  "id": "area",
+                  "markers": false,
+                  "series": "product__category",
+                  "stack": true,
+                  "type": "area",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 175,
+                  "fields": {
+                    "created_at_month": "time 1ce6e003",
+                    "product__category": "category 8be01171",
+                    "sum_total": "number 3658db23"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": false, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total"
+            }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "showYAxis true",
+      "stored": { "type": "area", "settings": { "showYAxis": true } },
+      "account": {
+        "type": "area",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "area": {
+              "dimensions": ["created_at_month", "product__category"],
+              "filled": "(Uint8Array 91d13d39)",
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 175,
+                "fields": {
+                  "created_at_month": "time 1ce6e003",
+                  "product__category": "category 8be01171",
+                  "sum_total": "number 3658db23"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "continuity": { "maxGap": { "milliseconds": 4185000000 } },
+                  "curve": "linear",
+                  "id": "area",
+                  "markers": false,
+                  "series": "product__category",
+                  "stack": true,
+                  "type": "area",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 175,
+                  "fields": {
+                    "created_at_month": "time 1ce6e003",
+                    "product__category": "category 8be01171",
+                    "sum_total": "number 3658db23"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "title": "Sum of Total"
+            }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "showYAxis false",
+      "stored": { "type": "area", "settings": { "showYAxis": false } },
+      "account": {
+        "type": "area",
+        "drawing": {
+          "annotations": [],
+          "brush": "created_at_month",
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "area": {
+              "dimensions": ["created_at_month", "product__category"],
+              "filled": "(Uint8Array 91d13d39)",
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 175,
+                "fields": {
+                  "created_at_month": "time 1ce6e003",
+                  "product__category": "category 8be01171",
+                  "sum_total": "number 3658db23"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %Y" },
+                "label": "Created at: Month",
+                "match": "created_at_month"
+              },
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "continuity": { "maxGap": { "milliseconds": 4185000000 } },
+                  "curve": "linear",
+                  "id": "area",
+                  "markers": false,
+                  "series": "product__category",
+                  "stack": true,
+                  "type": "area",
+                  "x": "created_at_month",
+                  "y": "sum_total"
+                },
+                "table": {
+                  "rows": 175,
+                  "fields": {
+                    "created_at_month": "time 1ce6e003",
+                    "product__category": "category 8be01171",
+                    "sum_total": "number 3658db23"
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "ticks": { "finest": "month" } },
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": false,
+              "title": "Sum of Total"
+            }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    }
+  ]
+}

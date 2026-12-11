@@ -359,6 +359,7 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
           settings.legend,
           series.length > 0 ? series.map((one) => one.label) : keys,
           context,
+          color ? { issues, column: color.name, rows: result.rowCount } : undefined,
         ),
         size,
         context,

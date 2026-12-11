@@ -1,0 +1,135 @@
+{
+  "visualization": "progress",
+  "documents": [
+    {
+      "name": "none",
+      "stored": { "type": "progress", "settings": {} },
+      "account": {
+        "type": "progress",
+        "drawing": {
+          "issues": [],
+          "kind": "tile",
+          "source": { "column": "sum_total", "row": 0 },
+          "tile": {
+            "color": "#3266d6",
+            "goal": 2000000,
+            "goalText": "2,000,000.00",
+            "label": "Sum of Total",
+            "share": 0.68412655,
+            "shareText": "68%",
+            "text": "1,368,253.10",
+            "type": "progress",
+            "value": 1368253.1
+          },
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "its example's",
+      "stored": { "type": "progress", "settings": { "goal": 1500000 } },
+      "account": {
+        "type": "progress",
+        "drawing": {
+          "issues": [],
+          "kind": "tile",
+          "source": { "column": "sum_total", "row": 0 },
+          "tile": {
+            "color": "#3266d6",
+            "goal": 1500000,
+            "goalText": "1,500,000.00",
+            "label": "Sum of Total",
+            "share": 0.9121687333333334,
+            "shareText": "91%",
+            "text": "1,368,253.10",
+            "type": "progress",
+            "value": 1368253.1
+          },
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "compact \"auto\"",
+      "stored": { "type": "progress", "settings": { "goal": 1500000, "compact": "auto" } },
+      "account": {
+        "type": "progress",
+        "drawing": {
+          "issues": [],
+          "kind": "tile",
+          "source": { "column": "sum_total", "row": 0 },
+          "tile": {
+            "color": "#3266d6",
+            "goal": 1500000,
+            "goalText": "1,500,000.00",
+            "label": "Sum of Total",
+            "share": 0.9121687333333334,
+            "shareText": "91%",
+            "text": "1,368,253.10",
+            "type": "progress",
+            "value": 1368253.1
+          },
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "compact \"on\"",
+      "stored": { "type": "progress", "settings": { "goal": 1500000, "compact": "on" } },
+      "account": {
+        "type": "progress",
+        "drawing": {
+          "issues": [],
+          "kind": "tile",
+          "source": { "column": "sum_total", "row": 0 },
+          "tile": {
+            "color": "#3266d6",
+            "goal": 1500000,
+            "goalText": "1,500,000.00",
+            "label": "Sum of Total",
+            "share": 0.9121687333333334,
+            "shareText": "91%",
+            "text": "1.4M",
+            "type": "progress",
+            "value": 1368253.1
+          },
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "compact \"off\"",
+      "stored": { "type": "progress", "settings": { "goal": 1500000, "compact": "off" } },
+      "account": {
+        "type": "progress",
+        "drawing": {
+          "issues": [],
+          "kind": "tile",
+          "source": { "column": "sum_total", "row": 0 },
+          "tile": {
+            "color": "#3266d6",
+            "goal": 1500000,
+            "goalText": "1,500,000.00",
+            "label": "Sum of Total",
+            "share": 0.9121687333333334,
+            "shareText": "91%",
+            "text": "1,368,253.10",
+            "type": "progress",
+            "value": 1368253.1
+          },
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    }
+  ]
+}

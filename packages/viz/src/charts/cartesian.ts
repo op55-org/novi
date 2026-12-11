@@ -77,6 +77,7 @@ import {
   axisTitle,
   baseOptions,
   categoryValues,
+  firstTime,
   isSmall,
   legendOption,
   requireColumn,
@@ -756,7 +757,8 @@ function repeats(source: HercegTable, field: string): boolean {
 /**
  * The order of categories along their axis by the first measure: by each
  * category's total where the measure adds up, else by its largest value,
- * which needs no adding.
+ * which needs no adding. Ties keep the axis's own order (`categoryValues`:
+ * as rows first hold them, the empty group last).
  */
 function sortedCategories(
   source: HercegTable,
@@ -766,6 +768,7 @@ function sortedCategories(
 ): string[] {
   const { codes, dictionary } = source.categories(x);
   const totals = new Map<string, number>();
+  const place = new Map(categoryValues(source, x).map((label, index) => [label, index]));
   const values = source.numbers(measure.name);
   const adds = isAdditive(measure);
   for (let row = 0; row < source.length; row++) {
@@ -784,7 +787,7 @@ function sortedCategories(
   }
   // Categories with no value at all (−∞) tie, after the others.
   const sorted = [...totals.entries()].sort((a, b) => {
-    if (a[1] === b[1]) return 0;
+    if (a[1] === b[1]) return (place.get(a[0]) ?? 0) - (place.get(b[0]) ?? 0);
     if (a[1] === Number.NEGATIVE_INFINITY) return 1;
     if (b[1] === Number.NEGATIVE_INFINITY) return -1;
     return order === "descending" ? b[1] - a[1] : a[1] - b[1];
@@ -799,6 +802,8 @@ interface AxisOptions {
   format?: Format;
   type?: "log";
   domain?: [number, number] | string[];
+  /** Whether the axis runs through zero (bars' value axes do by Herceg's default). */
+  zero?: boolean;
 }
 
 interface Drawn {
@@ -1154,8 +1159,13 @@ export function buildCartesian(
             ? ("fill" as const)
             : true;
     // Values on bars, which a person turned on, are written as their
-    // column writes them, as the tooltips and the table give them.
-    const labels = settings.labels ? true : undefined;
+    // column writes them, as the tooltips and the table give them; a
+    // stack to 100% writes each bar's share, as its tooltip does.
+    const labels = settings.labels
+      ? settings.stack === "normalized"
+        ? { format: SHARE_FORMAT }
+        : true
+      : undefined;
     if (kind === "bar") {
       drawn.marks.push(
         bar(data, {
@@ -1305,6 +1315,8 @@ export function buildCartesian(
     show: kind === "row" ? settings.showXAxis : settings.showYAxis,
     ...axisTitle(kind === "row" ? settings.xTitle : settings.yTitle, context),
     ...(valueFormat ? { format: valueFormat } : {}),
+    // Its tooltips write a share as the bars' values write it.
+    ...(settings.stack === "normalized" ? { tooltipFormat: SHARE_FORMAT } : {}),
     ...(settings.yScale === "log" ? { type: "log" as const } : {}),
     ...wholeTicks(left, {
       log: settings.yScale === "log",
@@ -1315,7 +1327,7 @@ export function buildCartesian(
   const groupAxis: AxisOptions = {
     show: kind === "row" ? settings.showYAxis : settings.showXAxis,
     ...axisTitle(kind === "row" ? settings.yTitle : settings.xTitle, context),
-    ...timeAxisFormat(input.fields, x),
+    ...timeAxisFormat(input.fields, x, firstTime(data, x.name), input.result.timeZone),
   };
   if (categoryX && settings.sort !== "data" && (kind === "bar" || kind === "row") && measures[0]) {
     groupAxis.domain = sortedCategories(data, x.name, measures[0], settings.sort);
@@ -1329,6 +1341,11 @@ export function buildCartesian(
     settings.legend,
     seriesInfo.map((one) => one.label),
     context,
+    {
+      issues,
+      column: seriesColumn?.name ?? measures[0]?.name ?? x.name,
+      rows: result.rowCount,
+    },
   );
   const options: ChartConfig = {
     ...baseOptions(input, settings),
@@ -1363,10 +1380,15 @@ export function buildCartesian(
   if (right.length > 0) {
     const rightTitle =
       right.length === 1 && right[0] ? columnTitle(columns, settings.columns, right[0].name) : "";
+    // Beside another value axis, each runs through zero, bars' and lines'
+    // alike, so equal heights are equal shares of their axes' wholes: the
+    // left unless a person set its range or made it logarithmic.
+    if (domain === undefined && settings.yScale !== "log") valueAxis.zero = true;
     options.yRight = {
       ...axisTitle(rightTitle, context),
       ...(rightFormat ? { format: rightFormat } : {}),
       ...wholeTicks(right),
+      zero: true,
     };
   }
   return {
@@ -1384,6 +1406,13 @@ export function buildCartesian(
     issues: issues.issues,
   };
 }
+
+/**
+ * How a share of a stack to 100% is written, on its bars and in its
+ * tooltips alike: to three significant digits, so a share that is not
+ * zero is never written as 0%.
+ */
+const SHARE_FORMAT = { style: "percent", maximumSignificantDigits: 3 } as const;
 
 /** Where each row is drawn along the value axis: its lowest and highest point, NaN for none. */
 interface Extents {

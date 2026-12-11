@@ -36,8 +36,9 @@ import { numberLiteral } from "./types.ts";
  * Drills: the questions a click on a result can lead to. A click gives the
  * values the clicked item stands for, column by column: a value, or a range
  * for a time bucket or a bin. From those come filters by the value, the rows
- * behind a summary, a zoom into a time bucket or bin, and a breakdown of a
- * summary by another column.
+ * behind a summary, a zoom into a time bucket or bin, a breakdown of a
+ * summary by another column, and the rows a click on unsummarized rows
+ * stands for where no one filter says them (a bin or a point a chart made).
  */
 
 export type DrillKind = "filter" | "underlying" | "zoom" | "breakout";
@@ -84,16 +85,108 @@ const FINER: Partial<Record<TimeUnit, TimeUnit>> = {
   hour: "minute",
 };
 
-/**
- * Whether anything of a question's result can be drilled: a filter by a
- * clicked value, the rows behind a summary, a zoom, a breakdown. Only a
- * structured question's can, as Novi reads what each of its columns comes
- * from; a native one's cannot, whatever is clicked. A structured result
- * may still offer nothing for one item; `drills` says so, given it.
- */
-export function canDrill(query: Pick<Query, "type">): boolean {
-  return query.type === "structured";
+/** A kind of target on a question's result, as `canDrill` asks of it. */
+export interface DrillTarget {
+  /**
+   * What a click on the target stands for. Only its columns are read, and
+   * whether each is a value or a range: not the values themselves.
+   */
+  clicked: readonly ClickedValue[];
+  metadata: MetadataProvider;
+  options?: ResolveOptions | undefined;
 }
+
+/**
+ * Whether a click can lead anywhere. Given a question alone: whether
+ * anything of its result can be drilled, which only a structured
+ * question's can, as Novi reads what each of its columns comes from; a
+ * native one's cannot, whatever is clicked.
+ *
+ * Given a kind of target too: whether `drills` builds anything for a click
+ * on it. That is decided by the columns the click names and whether each
+ * is a value or a range, so a chart asks it as the pointer moves over its
+ * items; the question is resolved once for a metadata provider. A target
+ * it answers yes for can still offer nothing for one value `drills` cannot
+ * compare (a time not on the calendar), or on a question whose every
+ * drill is broken.
+ */
+export function canDrill(query: Pick<Query, "type">): boolean;
+export function canDrill(query: Query, target: DrillTarget): boolean;
+export function canDrill(query: Pick<Query, "type"> | Query, target?: DrillTarget): boolean {
+  if (query.type !== "structured") return false;
+  if (target === undefined) return true;
+  if (!isStructured(query)) return false;
+  return offersAny(query, clicksOf(resolvedOnce(query, target), target.clicked));
+}
+
+const isStructured = (query: Pick<Query, "type"> | Query): query is StructuredQuery =>
+  query.type === "structured" && "stages" in query;
+
+/** Each question's resolution for the last provider it was asked with. */
+const resolutions = new WeakMap<
+  StructuredQuery,
+  { metadata: MetadataProvider; options: ResolveOptions | undefined; resolved: ResolvedQuery }
+>();
+
+function resolvedOnce(query: StructuredQuery, target: DrillTarget): ResolvedQuery {
+  const known = resolutions.get(query);
+  if (known?.metadata === target.metadata && known.options === target.options)
+    return known.resolved;
+  const resolved = resolve(query, target.metadata, target.options);
+  resolutions.set(query, { metadata: target.metadata, options: target.options, resolved });
+  return resolved;
+}
+
+/** The clicked values the last stage outputs, each with where its column comes from. */
+function clicksOf(resolved: ResolvedQuery, clicked: readonly ClickedValue[]): Click[] {
+  const lastIndex = resolved.stages.length - 1;
+  const last = resolved.stages[lastIndex];
+  if (!last) return [];
+  const clicks: Click[] = [];
+  for (const entry of clicked) {
+    const index = last.outputs.findIndex((output) => output.name === entry.column);
+    const output = last.outputs[index];
+    if (!output) continue;
+    clicks.push({
+      clicked: entry,
+      column: output.column,
+      origin: trace(resolved, lastIndex, index),
+    });
+  }
+  return clicks;
+}
+
+/**
+ * Whether `drills` builds anything for these clicks, short of their values:
+ * a filter by a value, the rows behind a summary (with which come its
+ * zoom and breakdowns), or the rows a click on unsummarized rows stands for.
+ */
+function offersAny(query: StructuredQuery, clicks: readonly Click[]): boolean {
+  if (clicks.some((click) => "value" in click.clicked)) return true;
+  if (groupingStage(clicks) !== undefined) return true;
+  return standsForRows(query, clicks);
+}
+
+/**
+ * Whether a click on unsummarized rows stands for rows no one filter by a
+ * value says: a range (a bin a chart made of the rows' numbers), values of
+ * several columns at once (a point of a scatter plot), or any value of
+ * rows a limit chose, where a filter would let the limit choose others.
+ */
+function standsForRows(query: StructuredQuery, clicks: readonly Click[]): boolean {
+  if (clicks.length === 0 || clicks.some((click) => click.origin.kind !== "raw")) return false;
+  return (
+    clicks.length > 1 ||
+    clicks.some((click) => !("value" in click.clicked)) ||
+    limited(query, clicks)
+  );
+}
+
+/** Whether a limit at or after the stages the clicks come from chooses among their rows. */
+const limited = (query: StructuredQuery, clicks: readonly Click[]): boolean =>
+  query.stages
+    .slice(Math.min(...clicks.map((click) => click.origin.stage)))
+    .some((stage) => stage.limit !== undefined);
 
 /**
  * The follow-up questions a click on a result of `query` allows. Only drills
@@ -108,21 +201,7 @@ export function drills(
   options?: DrillOptions,
 ): Drill[] {
   const resolved = resolve(query, metadata, options);
-  const lastIndex = resolved.stages.length - 1;
-  const last = resolved.stages[lastIndex];
-  if (!last) return [];
-
-  const clicks: Click[] = [];
-  for (const entry of clicked) {
-    const index = last.outputs.findIndex((output) => output.name === entry.column);
-    const output = last.outputs[index];
-    if (!output) continue;
-    clicks.push({
-      clicked: entry,
-      column: output.column,
-      origin: trace(resolved, lastIndex, index),
-    });
-  }
+  const clicks = clicksOf(resolved, clicked);
   if (clicks.length === 0) return [];
 
   const grouping = groupingStage(clicks);
@@ -171,6 +250,10 @@ export function drills(
       if (choices.length > 0)
         result.push({ kind: "breakout", label: "Split by…", options: choices });
     }
+  } else if (standsForRows(query, clicks)) {
+    const rows = clickedRows(query, clicks, timeZone);
+    if (rows && check(rows))
+      result.push({ kind: "underlying", label: `See these ${sourceName(resolved)}`, query: rows });
   }
   return result;
 }
@@ -283,9 +366,16 @@ function isField(expr: Expr): boolean {
 /**
  * The condition a click puts on its column: equal to the value, or inside
  * the range. `timeZone` is the zone the clicked result's buckets were cut in.
+ * The column is the expression it stands for in the stage it comes from,
+ * or `subject` where the condition goes elsewhere.
  */
-function condition(query: StructuredQuery, click: Click, timeZone: string): Expr | undefined {
-  const expr = originExpr(query, click.origin);
+function condition(
+  query: StructuredQuery,
+  click: Click,
+  timeZone: string,
+  subject?: Expr,
+): Expr | undefined {
+  const expr = subject ?? originExpr(query, click.origin);
   if (!expr) return undefined;
   const entry = click.clicked;
   if ("value" in entry) {
@@ -344,14 +434,53 @@ function condition(query: StructuredQuery, click: Click, timeZone: string): Expr
   ]);
 }
 
-/** The conditions of several clicks; undefined when one of them has none, so no drill widens the click. */
+/**
+ * The conditions of several clicks; undefined when one of them has none, so
+ * no drill widens the click. With `asNamed`, each is put on its column as
+ * the last stage outputs it, for a stage after the last.
+ */
 function conditions(
   query: StructuredQuery,
   clicks: readonly Click[],
   timeZone: string,
+  asNamed = false,
 ): Expr[] | undefined {
-  const exprs = clicks.map((click) => condition(query, click, timeZone));
+  const exprs = clicks.map((click) =>
+    condition(
+      query,
+      click,
+      timeZone,
+      asNamed ? { type: "column", name: click.column.name } : undefined,
+    ),
+  );
   return exprs.every((expr) => expr !== undefined) ? (exprs as Expr[]) : undefined;
+}
+
+/**
+ * The rows a click on unsummarized rows stands for (`standsForRows`): the
+ * question with each click's condition in the stage its column comes from.
+ * Where a limit at or after that stage chooses among the rows, filtering
+ * there would let it choose others; the conditions then go in a stage after
+ * the last, on the columns as the result names them, so the rows are among
+ * those the result held.
+ */
+function clickedRows(
+  query: StructuredQuery,
+  clicks: readonly Click[],
+  timeZone: string,
+): StructuredQuery | undefined {
+  if (limited(query, clicks)) {
+    const filters = conditions(query, clicks, timeZone, true);
+    return filters ? { ...query, stages: [...query.stages, { filters }] } : undefined;
+  }
+  let next = query;
+  for (const index of new Set(clicks.map((click) => click.origin.stage))) {
+    const own = clicks.filter((click) => click.origin.stage === index);
+    const filters = conditions(query, own, timeZone);
+    if (!filters) return undefined;
+    next = withStage(next, index, narrowTo(next.stages[index] ?? {}, filters, timeZone));
+  }
+  return next;
 }
 
 const withStage = (query: StructuredQuery, index: number, stage: Stage): StructuredQuery => ({

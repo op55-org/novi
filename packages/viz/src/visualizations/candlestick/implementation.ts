@@ -1,6 +1,7 @@
 import { type ChartConfig, candlestick } from "herceg";
 import {
   baseOptions,
+  firstTime,
   requireColumn,
   timeAxisFormat,
   valueAxisFormat,
@@ -171,7 +172,7 @@ export const implementation: VisualizationImplementation<CandlestickSettings> = 
           ...(settings.style === "bars" ? { variant: "ohlc" as const } : {}),
         }),
       ],
-      x: timeAxisFormat(input.fields, x),
+      x: timeAxisFormat(input.fields, x, firstTime(input.table, x.name), input.result.timeZone),
       y: { zero: false, ...(format ? { format } : {}), ...wholeTicks(prices) },
     };
     return {

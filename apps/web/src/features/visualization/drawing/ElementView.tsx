@@ -8,7 +8,7 @@ import {
 } from "@novi/viz";
 import { useLayoutEffect, useRef, useState } from "react";
 import { locale } from "../../../i18n/index.ts";
-import type { VisualizationClickEvent } from "../contracts.ts";
+import type { TakesClick, VisualizationClickEvent } from "../contracts.ts";
 import { clickEvent } from "./clicks.ts";
 import { DrawFailure } from "./DrawFailure.tsx";
 
@@ -22,6 +22,7 @@ export interface ElementViewProps {
   /** The drawing's accessible name: the question's. */
   label: string | undefined;
   onClick: ((event: VisualizationClickEvent) => void) | undefined;
+  takesClick?: TakesClick | undefined;
   onRender: (() => void) | undefined;
   /**
    * The id of the notice beside the drawing (what it does not show, and
@@ -48,14 +49,15 @@ export function ElementView({
   size,
   label,
   onClick,
+  takesClick,
   onRender,
   describedBy,
 }: ElementViewProps) {
   const box = useRef<HTMLElement>(null);
   const mounted = useRef<{ renderer: ElementRenderer; view: MountedView } | null>(null);
   const [failure, setFailure] = useState<{ error: unknown; drawing: ElementDrawing } | null>(null);
-  const latestClick = useRef(onClick);
-  latestClick.current = onClick;
+  const latestClick = useRef({ onClick, takesClick });
+  latestClick.current = { onClick, takesClick };
   const clickable = onClick !== undefined;
   const { width, height } = size;
   const failed = failure !== null && failure.drawing === drawing;
@@ -73,14 +75,15 @@ export function ElementView({
       locale: locale(),
       onClick: clickable
         ? (report) => {
+            const { onClick: heard, takesClick: takes } = latestClick.current;
             const event = clickEvent(
               "item",
               { kind: "element", values: report.values },
-              { result, drawing },
+              { result, drawing, takes },
               () => report.at,
               report.cause,
             );
-            if (event) latestClick.current?.(event);
+            if (event) heard?.(event);
           }
         : undefined,
     };

@@ -11,6 +11,7 @@ import {
   drawsAsPicture,
   drawWith,
   fieldKind,
+  type Notice,
   noticeTexts,
   offeredColumns,
   type PanelControl,
@@ -24,14 +25,16 @@ import {
   type VisualizationImplementation,
   type VisualizationRegistry,
 } from "../src/index.ts";
-import { account, PRIVATE_KEY, readText, specOf } from "./accounting.ts";
+import { ISSUE_MESSAGES } from "../src/issues.ts";
+import { account, readText, specOf, writesKey } from "./accounting.ts";
 import { crossBases, crossResults } from "./cross.ts";
+import { readDrawing } from "./drawn.ts";
 import { fixtureResults, render, staticContext } from "./helpers.ts";
-import { KNOWN, type KnownFault } from "./known.ts";
+import { KNOWN, type KnownFault, knows } from "./known.ts";
 import { NOTICES } from "./notices.ts";
 import { decoded, reported } from "./omissions.ts";
 import { colorScaleOf } from "./placed.ts";
-import { drawingFaults, MARKS_READ, SIZE } from "./read.ts";
+import { drawingFaults, MARK_KINDS, MARKS_READ, SIZE } from "./read.ts";
 import { columnsRead, roleFaults } from "./roles.ts";
 
 /** Said where a column a picker chose is gone, or cannot be used there. */
@@ -58,8 +61,9 @@ const said = new Set<string>();
  *   result's values (`read.ts`), and no mark it does not declare;
  * - writes no key, such as `EMPTY`, as text.
  *
- * Its marks are read from its drawing, or it is named in `unread` with why
- * they cannot be; every control of its panel, those set for each series
+ * Each kind of mark it draws is read from its drawing, or registered with
+ * why not (`MARK_KINDS`), and one that draws itself is named in `unread`
+ * with why; every control of its panel, those set for each series
  * and each column among them, is set by some setting tried, and the
  * numbers and bands, which only it knows the ranges of, by its variations.
  *
@@ -75,14 +79,15 @@ export interface SuiteOptions {
   /** Hold only these of the registry's visualizations to the suite. */
   only?: readonly string[];
   /**
-   * Hold these of the built-in visualizations in this run, as one part of
-   * the whole suite run in several files (`PARTS`), so test workers share
-   * it; the built-in lists of unread and known faults apply.
+   * Hold this part of the registry's visualizations in this run, of the
+   * whole suite run in `PARTS` files so test workers share it; the
+   * built-in list of known faults applies.
    */
-  part?: readonly string[];
+  part?: number;
   /**
-   * The visualizations whose marks the suite cannot read from their
-   * drawing, each with why; the built-in ones' are `UNREAD`.
+   * The visualizations that draw themselves (an element), each with why
+   * the suite does not read what they draw. A chart's marks are known by
+   * their kind (`MARK_KINDS`), not by the visualization drawing them.
    */
   unread?: Readonly<Record<string, string>>;
   /**
@@ -92,22 +97,6 @@ export interface SuiteOptions {
    */
   known?: readonly KnownFault[];
 }
-
-/**
- * The built-in visualizations whose marks the suite does not read from
- * their drawing, and why. Their rows are still accounted for by Herceg's
- * rules of what each mark places (`account`), and their values held by
- * what each mark hands Herceg, digit for digit (`prepared.ts`): a cell's
- * color, a box's values, a flow's amount, a spoke's value, and a point's
- * place and size are the result's, though their pixels are not read.
- */
-export const UNREAD: Readonly<Record<string, string>> = {
-  boxplot:
-    "A box stands for its rows' quartiles, which Herceg computes; reading them back needs its method of quartiles.",
-  sankey: "A flow is a band between nodes whose width the reader does not yet measure.",
-  radar: "A radar's points lie on spokes about a center the reader does not yet find.",
-  map: "Points stand on a projection of the earth the reader does not invert.",
-};
 
 /** One setting of each option of the panel's choices and toggles, as the suite tries them. */
 export function panelVariations(implementation: VisualizationImplementation): StoredSettings[] {
@@ -720,7 +709,7 @@ export function examine(
     // A chart is drawn once, as `render` draws it, with Herceg's report.
     drawnChart = drawn.drawing.kind === "chart" ? reported(drawn.drawing, SIZE) : undefined;
     markup = drawnChart?.svg ?? render(drawn.drawing, result, drawn.settings);
-    if (PRIVATE_KEY.test(readText(markup))) failures.push("a key is written as text");
+    if (writesKey(readText(markup), result)) failures.push("a key is written as text");
   } catch (error) {
     for (const entry of staleSettings(error) ?? [])
       said.add(entry.reason === "gone" ? GONE : UNFIT);
@@ -793,14 +782,22 @@ function pictureFaults(
     ];
   }
   const faults: string[] = [];
-  const said = noticeTexts(drawn.notices);
-  const pictured = noticeTexts(picture.notices);
+  // That a legend is left out depends on the size drawn at: the picture
+  // says it where its own drawing leaves it out, and only there.
+  const sized = (notices: readonly Notice[]) =>
+    noticeTexts(notices.filter((notice) => notice.source !== ISSUE_MESSAGES.unnamed));
+  const said = sized(drawn.notices);
+  const pictured = sized(picture.notices);
+  const unnamed = picture.notices.some((notice) => notice.source === ISSUE_MESSAGES.unnamed);
+  if (unnamed && readDrawing(picture.svg).legend.length > 0) {
+    faults.push("its picture says its series are unnamed, and draws a legend");
+  }
   for (const text of said)
     if (!pictured.includes(text)) faults.push(`its picture does not say "${text}"`);
   for (const text of pictured)
     if (!said.includes(text)) faults.push(`its picture says "${text}", which its drawing does not`);
   const written = words(decoded(readText(picture.svg)));
-  for (const text of pictured) {
+  for (const text of noticeTexts(picture.notices)) {
     if (!written.includes(words(text))) faults.push(`its picture does not write "${text}"`);
   }
   return faults;
@@ -844,16 +841,24 @@ function colorFaults(drawn: Drawn, stored: StoredSettings): string[] {
   return faults;
 }
 
-/** Whether the suite reads a drawing's marks: tiles, tables, pivots, and charts of marks it reads. */
-function marksRead(drawn: Drawn): boolean {
+/** What a visualization that draws itself draws, which the suite does not read. */
+export const ITSELF = "a drawing of its own";
+
+/**
+ * The kinds of data mark a drawing draws that the suite does not read
+ * (`MARK_KINDS`); `ITSELF` for one that draws itself. Tiles, tables, and
+ * pivots are read whole.
+ */
+function unreadMarks(drawn: Drawn): string[] {
   const { drawing } = drawn;
-  if (drawing.kind === "element") return false;
-  if (drawing.kind !== "chart") return true;
+  if (drawing.kind === "element") return [ITSELF];
+  if (drawing.kind !== "chart") return [];
   const annotations = new Set(drawing.annotations ?? []);
-  return drawing.options.marks.every((mark) => {
+  return drawing.options.marks.flatMap((mark) => {
     const spec = specOf(mark);
     const id = typeof spec?.id === "string" ? spec.id : undefined;
-    return (id !== undefined && annotations.has(id)) || MARKS_READ.has(String(spec?.type));
+    const kind = String(spec?.type);
+    return (id !== undefined && annotations.has(id)) || MARKS_READ.has(kind) ? [] : [kind];
   });
 }
 
@@ -864,8 +869,8 @@ export interface Held {
   tried: StoredSettings[];
   /** The visualization's own variations, over every result. */
   declared: StoredSettings[];
-  /** Whether the suite read the marks of every drawing. */
-  read: boolean;
+  /** The kinds of mark drawn that the suite does not read (`ITSELF` for a drawing of its own). */
+  unread: Set<string>;
 }
 
 /**
@@ -879,7 +884,7 @@ export function heldToSuite(
   results: readonly { name: string; result: ResultSet; settings?: readonly StoredSettings[] }[],
   fits: (result: ResultSet, stats: ResultStats) => boolean,
 ): Held {
-  const held: Held = { faults: [], tried: [], declared: [], read: true };
+  const held: Held = { faults: [], tried: [], declared: [], unread: new Set() };
   const moved = new Set<string>();
   // The column pickers a person sees over some result: one with no choice
   // to make there (`shownWhen`) cannot be moved, and is not held to.
@@ -897,7 +902,7 @@ export function heldToSuite(
     let first: Drawn | undefined;
     try {
       first = drawWith(implementation, id, result, {}, staticContext(), stats);
-      held.read &&= marksRead(first);
+      for (const kind of unreadMarks(first)) held.unread.add(kind);
     } catch {
       // Its failure is reported where it is tried.
     }
@@ -974,29 +979,13 @@ const EXAMPLES = new WeakMap<
 >();
 
 /**
- * The built-in visualizations in parts of about equal time, each held to
- * the suite in a file of its own (`accounting*.test.ts`) so test workers
- * share the run; `accounting.test.ts` holds that they are every one.
+ * The files the built-in visualizations are held to the suite in
+ * (`accounting*.test.ts`), so test workers share the run: part `n` holds
+ * every `PARTS`-th visualization of the registry from the `n`th, so the
+ * charts that take longest, which the registry lists together, fall in
+ * parts apart, and one added falls in a part with no list to edit.
  */
-export const PARTS: readonly (readonly string[])[] = [
-  ["area"],
-  ["bar"],
-  ["line", "combo"],
-  ["row", "heatmap", "radar", "sankey", "histogram", "boxplot", "candlestick", "map", "waterfall"],
-  [
-    "scatter",
-    "table",
-    "pivot",
-    "number",
-    "trend",
-    "gauge",
-    "progress",
-    "pie",
-    "funnel",
-    "treemap",
-    "sunburst",
-  ],
-];
+export const PARTS = 5;
 
 /** Describes the suite every visualization of a registry is held to (`SuiteOptions`). */
 export function describeEveryVisualization(
@@ -1004,15 +993,15 @@ export function describeEveryVisualization(
   options: SuiteOptions = {},
 ): void {
   const { only } = options;
-  const unread = options.unread ?? UNREAD;
+  const named = options.unread ?? {};
   const known = options.known ?? (only === undefined ? KNOWN : []);
   const { part } = options;
   const definitions = registry
     .list()
     .filter(
-      (definition) =>
+      (definition, index) =>
         (only === undefined || only.includes(definition.id)) &&
-        (part === undefined || part.includes(definition.id)),
+        (part === undefined || index % PARTS === part),
     );
   const results = [...fixtureResults(), ...crossResults()];
 
@@ -1044,11 +1033,11 @@ export function describeEveryVisualization(
         );
         const failures: string[] = [];
         for (const { label, fault } of held.faults) {
-          const entry = own.find((one) => one.fault.test(fault));
+          const entry = own.find((one) => knows(one, label, fault));
           if (entry === undefined) failures.push(`${label}: ${fault}`);
           else shown.add(entry);
         }
-        const { tried, declared, read } = held;
+        const { tried, declared, unread } = held;
         const { panel } = implementation;
         expect(failures).toEqual([]);
         // A known fault nothing shows any more is mended: take it out of the list.
@@ -1067,13 +1056,23 @@ export function describeEveryVisualization(
           declared,
         ).filter((path) => ranged.includes(path));
         expect(unset, "numbers and bands of the panel no variation sets").toEqual([]);
-        // Its marks are read, or it is named with why not; never named once they are.
-        if (read) {
-          expect(unread[definition.id], "named as unread, yet its marks are read").toBeUndefined();
-        } else {
-          expect(unread[definition.id], "its marks are not read, and it is not named").toBeTypeOf(
-            "string",
-          );
+        // Each kind of mark it draws is read, or registered with why not; a
+        // drawing of its own is named with why, and only such a one.
+        for (const kind of unread) {
+          if (kind === ITSELF) {
+            expect(named[definition.id], "it draws itself, and is not named").toBeTypeOf("string");
+          } else {
+            expect(
+              MARK_KINDS[kind],
+              `a ${kind} mark is drawn, which the suite neither reads nor says why not`,
+            ).toBeTypeOf("string");
+          }
+        }
+        if (!unread.has(ITSELF)) {
+          expect(
+            named[definition.id],
+            "named as drawing itself, yet it draws marks",
+          ).toBeUndefined();
         }
       }, 300_000);
     }

@@ -1,0 +1,82 @@
+{
+  "visualization": "histogram",
+  "documents": [
+    {
+      "name": "none",
+      "stored": { "type": "histogram", "settings": {} },
+      "account": {
+        "type": "histogram",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "histogram": {
+              "dimensions": ["total_bins"],
+              "measures": ["count"],
+              "table": {
+                "rows": 16,
+                "fields": { "count": "number 004fc27a", "total_bins": "number 704e6f55" }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Total: 20 bins",
+                "match": "total_bins"
+              },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "bins": { "start": 0, "step": 20 },
+                  "fill": "#3266d6",
+                  "fillOpacity": 0.9,
+                  "id": "histogram",
+                  "type": "histogram",
+                  "weight": "count",
+                  "x": "total_bins"
+                },
+                "table": {
+                  "rows": 16,
+                  "fields": { "count": "number 004fc27a", "total_bins": "number 704e6f55" }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "format": { "maximumFractionDigits": 2 }, "title": "Total: 20 bins" },
+            "y": { "ticks": { "finest": 1 }, "title": "Count" }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    }
+  ]
+}

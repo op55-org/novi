@@ -1,4 +1,4 @@
-import type { DownloadFormat } from "@novi/core";
+import type { ClickedValue, DownloadFormat } from "@novi/core";
 import { createContext, type Dispatch, useContext } from "react";
 import type { VisualizationClickEvent } from "../visualization/index.ts";
 import type { EditorAction } from "./editor.ts";
@@ -13,6 +13,13 @@ import type { DashboardRunner, Visibility } from "./runs.ts";
 export interface CardActions {
   /** A click on a card's visualization: its menu, or a filter set at once (a brush). */
   click(cardId: string, event: VisualizationClickEvent): void;
+  /**
+   * Whether a click standing for these values on a card does anything: a
+   * drill its question offers for the kind of target, or a filter wired to
+   * the card that takes one of the values. Yes while the card's reading is
+   * still coming, as its menu then waits for it.
+   */
+  takes(cardId: string, values: readonly ClickedValue[]): boolean;
   download(cardId: string, format: DownloadFormat): void;
   /** Opens a filter's control in the bar (its settings while editing). */
   openFilter(parameterId: string): void;

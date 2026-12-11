@@ -262,7 +262,11 @@ the input:
   "(empty)", `colorScale` gives it a neutral color, `categoryValues` lists
   it last, `valueNames(input.fields, column)` names series values as the
   legend does, and `clickedValues` reports a click on it as a missing
-  value. Never compare a value with `EMPTY` to leave it out.
+  value. Never compare a value with `EMPTY` to leave it out. A text is
+  held as its key (`chartKey`: one beginning with `MARK`, the private
+  character Novi's own keys begin with, takes another), and `input.fields`
+  write it as itself; a key a chart makes of its own (a pie's "Other")
+  begins with `MARK` once, so no text reads as it.
 - What a mark must place (a time, a number on a number axis, coordinates,
   a size, a part's amount) a row can lack. Count what is left out with an
   `IssueList` and `rowsMeeting(table, needs, issues)` (`needs` say what
@@ -299,6 +303,8 @@ the input:
 
 Every kind reports clicks through the page's one callback as values of the
 result's columns and a place on screen; the page turns them into drills.
+A click the page offers nothing for (it asks `canDrill` of the kind of
+target) is not reported, and a chart's target shows no pointer.
 
 | Kind | How a click is read |
 | --- | --- |
@@ -422,13 +428,40 @@ Whose each setting keyed by a value or a name is:
 | A gauge's `bands` | Their ends along the dial | The dial, as its ends are: they stay when its number changes |
 | A map's regions | | Nothing is set for one: the countries are the ground the points stand on |
 
+### What stored settings draw
+
+`packages/viz/test/corpus/` keeps, for each built-in visualization,
+settings as a question stores them (none, its example's, and each option
+of its panel's choices and toggles) and the suite's account of what each
+draws on the visualization's own example: the drawing as data, with each
+table Herceg is handed written as its fields, their kinds, a digest of
+their values, and its rows; the notices in their words; and the settings
+set aside. No pixels.
+
+A change that draws a stored document otherwise fails
+`test/corpus/corpus.test.ts`, naming the document and the first place
+its account parts from the one kept. When the change is meant, either:
+
+- step the visualization's `settingsVersion`, with an upgrade, so that
+  settings stored before still draw as they did; or
+- write the corpus again, and say in the commit which stored settings
+  draw otherwise, and why:
+
+  ```sh
+  pnpm --filter @novi/viz corpus
+  ```
+
+A visualization added gets its corpus the same way; one without a file
+fails until it has one.
+
 ### Tests
 
 Every visualization in a registry is held to one suite without a test of
 its own: `describeEveryVisualization(registry)` in
 `packages/viz/test/every.ts`. The built-in ones run in five parts
 (`PARTS`, one file each: `test/accounting*.test.ts`) so test workers
-share the run.
+share the run: each part every fifth of the registry's visualizations,
+so a chart added falls in one with no list to edit.
 
 **What is drawn.** Every result a visualization says it fits, of:
 
@@ -436,10 +469,17 @@ share the run.
 - a cross of what goes wrong (`test/cross.ts`): names, times, numbers,
   and bins as groupings, alone and in pairs, two times among them; one or
   two measures, both adding up, one, or neither; a value missing in each
-  column in turn; negative and zero values; both signs in every stack; a
-  group on two rows; a row left out, so series do not cover the same
-  positions; a period with no rows; a result cut short; and places named
-  two ways, with where each lies;
+  column in turn, at the end, and in every row of one series; negative
+  and zero values; 1e-12 beside 1e18; both signs in every stack; a group
+  on two rows; a group of no value beside groups named "(empty)" and
+  "null"; names alike but for case or a trailing space; one row, and
+  none; a row left out, so series do not cover the same positions; a
+  period with no rows; a result cut short; and places named two ways,
+  with where each lies;
+- results hard by their size or their times, each once: 5,000 groups,
+  200 series, a grouping of dates, days and hours across New York's clock
+  change in its own zone, weeks from a Sunday with one missing, and one
+  week;
 - every registered visualization's own `example`, its own drawn with the
   settings the example gives.
 
@@ -555,20 +595,30 @@ For all that, a definition declares:
 | An element's own count in `issues` | Account for it: the suite cannot read a drawing it does not know, so an element's own test checks what it draws |
 
 The suite reads Herceg's bars, histograms, lines, areas, points, pies,
-funnels, treemaps, sunbursts, gauges, candles, and heatmaps of up to
-4,096 cells, and tiles, tables, and pivots. A visualization drawn with
-other marks is named, with why, in the `unread` list the suite is given
-(`UNREAD` for the built-in ones: a box plot's quartiles need Herceg's
-method, a Sankey's flows, a radar's spokes, and a map's projection are
-not measured); one named there whose marks are read fails, as does one
-not named whose marks are not. Its rows are still accounted for and its
-values held by what it hands Herceg.
+funnels, treemaps, sunbursts, gauges, candles, waterfalls, and heatmaps
+of up to 4,096 cells, and tiles, tables, and pivots. What it knows of a
+kind of Herceg mark is registered once, in `MARK_KINDS`
+(`test/read.ts`): read, or why not (a box plot's quartiles need
+Herceg's method; a Sankey's flows, a radar's spokes, and a map's
+projection are not measured). A chart drawing a kind of mark not
+registered fails, whichever chart it is; a chart adds nothing to the
+list. Marks not read still have their rows accounted for and their
+values held by what they hand Herceg. A visualization that draws itself
+is named, with why, in the `unread` list the suite is given; one named
+there that draws Herceg marks fails, as does one not named that draws
+itself.
 
 **Known faults.** A fault the suite finds that is not mended yet is
 listed in `test/known.ts` (and `KNOWN_SMALL` in `test/sizes.ts`) with
 why it is left and an example that shows it; `test/known.test.ts` keeps
 each as a skipped test under its name. A listed fault is left out of its
-visualization's failures, and a failure itself once nothing shows it.
+visualization's failures, under the results and settings its `where`
+names if it names any, and is a failure itself once nothing shows it.
+
+**Too small for any screen.** A part a billionth or less of the largest
+its axis or mark draws (a bar of 1e-12 beside one of 1e18) is drawn true
+to its size, short of a pixel at any size: the suite neither looks for
+it nor refuses it where Herceg lists it.
 
 **The checker is tested** by charts made to be wrong
 (`test/mutants.test.ts`), each failing for its own reason: one that

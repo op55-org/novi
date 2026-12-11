@@ -4,7 +4,8 @@ import type { Drawn } from "../../src/index.ts";
 import { gauge } from "../../src/visualizations/gauge/definition.ts";
 import { specOf } from "../accounting.ts";
 import { describeVisualization, GONE, namesOnly } from "../conformance.ts";
-import { draw } from "../helpers.ts";
+import { faultsOf } from "../every.ts";
+import { draw, render } from "../helpers.ts";
 
 describeVisualization(gauge, {
   fits: fixtures.totalRevenue,
@@ -12,6 +13,21 @@ describeVisualization(gauge, {
   stored: { value: "sum_total", min: 0, max: 2_000_000 },
   resolvesTo: { value: "sum_total", min: 0, max: 2_000_000 },
   gone: { value: GONE },
+});
+
+describe("a gauge of no rows", () => {
+  it("hands Herceg no row and draws its dial empty", async () => {
+    const implementation = await gauge.load();
+    const none = fixtures.makeResult(
+      [{ name: "score", displayName: "Score", baseType: "integer", kind: "aggregation" }],
+      [],
+    );
+    expect(faultsOf(implementation, "gauge", none, {})).toEqual([]);
+    const drawn = await draw("gauge", none, { min: 0, max: 100 });
+    if (drawn.drawing.kind !== "chart") throw new Error("not a chart");
+    expect(drawn.drawing.marks.gauge?.table.length).toBe(0);
+    expect(render(drawn.drawing, none, drawn.settings)).toContain(">–<");
+  });
 });
 
 describe("a gauge's bands", () => {

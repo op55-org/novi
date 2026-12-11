@@ -1,4 +1,5 @@
 import { type ColumnData, type ResultSet, valueAt } from "@novi/core";
+import { carriedAsDigits, exactColumn } from "./exact.ts";
 
 /** Distinct values are counted up to this many; past it a column is "many-valued". */
 export const DISTINCT_CAP = 1000;
@@ -43,7 +44,12 @@ export function resultStats(result: ResultSet): ResultStats {
   result.columns.forEach((column, index) => {
     const data = result.data[index];
     columns[column.name] =
-      data === undefined ? emptyStats(result.rowCount) : columnStats(data, result.rowCount);
+      data === undefined
+        ? emptyStats(result.rowCount)
+        : carriedAsDigits(column)
+          ? // Numbers carried as digits, at the doubles a drawing places them at.
+            columnStats(Array.from(exactColumn(data, result.rowCount).values), result.rowCount)
+          : columnStats(data, result.rowCount);
   });
   return {
     rowCount: result.rowCount,

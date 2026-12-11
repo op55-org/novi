@@ -287,6 +287,9 @@ importers:
       '@modelcontextprotocol/client':
         specifier: 2.5.0
         version: 2.5.0
+      '@novi/viz':
+        specifier: workspace:*
+        version: link:../../packages/viz
       '@types/node':
         specifier: 'catalog:'
         version: 22.20.7
@@ -296,6 +299,9 @@ importers:
       drizzle-kit:
         specifier: ^0.31.11
         version: 0.31.11
+      herceg:
+        specifier: file:../../vendor/herceg-0.1.0.tgz
+        version: file:vendor/herceg-0.1.0.tgz
       typescript:
         specifier: 'catalog:'
         version: 7.0.2

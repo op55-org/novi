@@ -1,22 +1,21 @@
 import { type ResultSet, valueAt } from "@novi/core";
 import type { ChartConfig } from "herceg";
 import { renderToSVG, rule } from "herceg";
-import { displayOf, type FieldRule } from "herceg/fields";
 import { createGridModel } from "herceg/grid/model";
 import { createPivotGridModel } from "herceg/grid/pivot";
 import {
   columnNamed,
   type Drawing,
-  fieldKind,
+  type DrawingIssue,
   gridModelOptions,
-  isAdditive,
   pairKey,
   pivotModelOptions,
   type StoredSettings,
   toHercegTable,
 } from "../src/index.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
-import { fieldOf, fieldsOf, type Spec, specOf } from "./accounting.ts";
+import { fieldOf, fieldsOf, type Spec, specOf, unseen } from "./accounting.ts";
+import { addsUp } from "./adds.ts";
 import { cellFaults } from "./cells.ts";
 import { chartClickFaults, gridClickFaults, pivotClickFaults, tileClickFaults } from "./clicks.ts";
 import {
@@ -33,6 +32,7 @@ import {
   SYMBOLS,
 } from "./drawn.ts";
 import { handed } from "./handed.ts";
+import { digitsOf, placedResult, writeDigits } from "./numbers.ts";
 import { omissionFaults, reported } from "./omissions.ts";
 import {
   barsByPlace,
@@ -61,12 +61,16 @@ import {
   categoryFaults,
   descriptionFaults,
   keysInOrder,
+  labelTooltipFaults,
   markTextFaults,
   shortenedFaults,
   tileTextFaults,
   tooltipFaults,
+  tooltipsOf,
+  writtenNumber,
 } from "./texts.ts";
 import { wholeTickFaults } from "./whole.ts";
+import { declared, writeCell } from "./written.ts";
 
 /**
  * What a drawing shows, read from what Herceg draws (a chart's SVG, a
@@ -102,22 +106,41 @@ import { wholeTickFaults } from "./whole.ts";
  * | Tables, pivots | Each cell's text, as the result's value written |
  */
 
-/** Herceg's mark types the suite reads from the drawing, as the table above says. */
-export const MARKS_READ: ReadonlySet<string> = new Set([
-  "bar",
-  "heatmap",
-  "histogram",
-  "line",
-  "area",
-  "point",
-  "pie",
-  "funnel",
-  "treemap",
-  "sunburst",
-  "gauge",
-  "candlestick",
-  "waterfall",
-]);
+/**
+ * What the suite knows of each kind of Herceg mark, registered once per
+ * kind: `true` where it reads the mark from the drawing, as the table above
+ * says; otherwise why not. A chart drawing a kind of data mark not here
+ * fails until it is registered. Marks it does not read still have their
+ * rows accounted for and their values held by what they hand Herceg (`account`,
+ * `prepared.ts`): a box's values, a flow's amount, a spoke's value, and a
+ * point's place are the result's, though their pixels are not read.
+ */
+export const MARK_KINDS: Readonly<Record<string, true | string>> = {
+  bar: true,
+  heatmap: true,
+  histogram: true,
+  line: true,
+  area: true,
+  point: true,
+  pie: true,
+  funnel: true,
+  treemap: true,
+  sunburst: true,
+  gauge: true,
+  candlestick: true,
+  waterfall: true,
+  boxplot:
+    "A box stands for its rows' quartiles, which Herceg computes; reading them back needs its method of quartiles.",
+  sankey: "A flow is a band between nodes whose width the reader does not yet measure.",
+  radar: "A radar's points lie on spokes about a center the reader does not yet find.",
+  geopoint: "Points stand on a projection of the earth the reader does not invert.",
+  geoshape: "Shapes stand on a projection of the earth the reader does not invert.",
+};
+
+/** Herceg's mark types the suite reads from the drawing (`MARK_KINDS`). */
+export const MARKS_READ: ReadonlySet<string> = new Set(
+  Object.entries(MARK_KINDS).flatMap(([kind, read]) => (read === true ? [kind] : [])),
+);
 
 /** The size drawings are read at. */
 export const SIZE = { width: 640, height: 360 };
@@ -314,20 +337,23 @@ const short = (value: number) => Number(value.toPrecision(4)).toString();
  */
 export function drawingFaults(
   drawing: Drawing,
-  result: ResultSet,
+  given: ResultSet,
   stored: StoredSettings = {},
   resolved?: unknown,
   drawn?: ReturnType<typeof reported>,
 ): string[] {
+  // Read as a drawing places it: numbers carried as digits at their
+  // doubles, and written as their digits (`numbers.ts`).
+  const result = placedResult(given);
   switch (drawing.kind) {
     case "chart":
       return chartFaults(drawing, result, stored, orderOf(resolved), drawn);
     case "tile":
       return [...tileFaults(drawing, result), ...tileClickFaults(drawing, result)];
     case "grid":
-      return [...gridFaults(drawing, result), ...gridClickFaults(drawing, result)];
+      return [...gridFaults(drawing, result, stored), ...gridClickFaults(drawing, result)];
     case "pivot":
-      return [...pivotFaults(drawing, result), ...pivotClickFaults(drawing, result)];
+      return [...pivotFaults(drawing, result, stored), ...pivotClickFaults(drawing, result)];
     case "element":
       return [];
   }
@@ -356,6 +382,21 @@ function declaredMarks(drawing: Extract<Drawing, { kind: "chart" }>): {
     faults.push(`a ${String(spec.type)} mark is drawn that the drawing does not declare`);
   }
   return { marks, faults };
+}
+
+/** The words a chart's annotations write (a donut's total), each whole. */
+function annotationWords(drawing: Extract<Drawing, { kind: "chart" }>): Set<string> {
+  const annotations = new Set(drawing.annotations ?? []);
+  const out = new Set<string>();
+  for (const mark of drawing.options.marks) {
+    const spec = specOf(mark);
+    if (spec === undefined || typeof spec.id !== "string" || !annotations.has(spec.id)) continue;
+    const label = spec.label;
+    if (label !== null && typeof label === "object" && "text" in label) {
+      if (typeof label.text === "string") out.add(label.text.trim());
+    }
+  }
+  return out;
 }
 
 /**
@@ -387,8 +428,12 @@ function chartFaults(
   faults.push(...legendFaults(read, drawing, marks, result, naming));
   faults.push(...pairScaleFaults(marks, drawing.options, result));
   faults.push(...categoryFaults(read, marks, result, naming, order));
+  const tooltips = tooltipsOf(drawing, marks, SIZE, titles);
   faults.push(...markTextFaults(read, marks, result, naming, stored));
-  faults.push(...tooltipFaults(drawing, marks, result, naming, SIZE, titles));
+  faults.push(
+    ...labelTooltipFaults(read, marks, result, naming, stored, tooltips, annotationWords(drawing)),
+  );
+  faults.push(...tooltipFaults(marks, result, naming, tooltips));
   faults.push(...descriptionFaults(read, marks, result, naming));
   faults.push(...axisTitleFaults(read, marks, naming, stored));
   faults.push(
@@ -396,6 +441,7 @@ function chartFaults(
   );
   faults.push(...chartClickFaults(drawing, marks, result, listed, read.plots[0]));
   faults.push(...wholeTickFaults(read, marks, drawing.options, result));
+  faults.push(...twoAxesFaults(read, drawing.options, stored));
   for (const issue of drawing.issues ?? []) {
     if (!read.description.includes(issue.message)) {
       faults.push(`its text alternative does not say "${issue.message}"`);
@@ -437,7 +483,42 @@ function chartFaults(
   const candles = of("candlestick");
   if (candles.length > 0) faults.push(...candleFaults(read, candles, result));
   const waterfalls = of("waterfall");
-  if (waterfalls.length > 0) faults.push(...waterfallFaults(read, waterfalls, result, stored));
+  if (waterfalls.length > 0) {
+    faults.push(...waterfallFaults(read, waterfalls, result, stored, drawing.issues ?? []));
+  }
+  return faults;
+}
+
+/**
+ * Faults of a chart of two value axes: each runs through zero, so a
+ * height on one is a share of the same whole as on the other, unless a
+ * person set its range (the left's `yMin` or `yMax`) or made it
+ * logarithmic. Read from the ticks each axis writes, at the plot's ends,
+ * to within half a pixel.
+ */
+function twoAxesFaults(read: DrawingRead, options: ChartConfig, stored: StoredSettings): string[] {
+  // A legend on the right writes numbers there too (a year's series): only a declared axis is one.
+  if (options.yRight === undefined) return [];
+  const plot = read.plots[0];
+  const log = logAxis(options, "y");
+  const left = axisMap(read, "left", log);
+  const right = axisMap(read, "right");
+  if (plot === undefined || left === undefined || right === undefined) return [];
+  const set = typeof stored.yMin === "number" || typeof stored.yMax === "number";
+  const faults: string[] = [];
+  for (const [side, map, own] of [
+    ["left", left, set || log],
+    ["right", right, false],
+  ] as const) {
+    if (own) continue;
+    const [low, high] = [map(plot.y1), map(plot.y0)].sort((a, b) => a - b) as [number, number];
+    const half = Math.abs(map(plot.y0 + 0.5) - map(plot.y0));
+    if (low > half || high < -half) {
+      faults.push(
+        `its ${side} axis runs from ${short(low)} to ${short(high)}, beside another, not through zero`,
+      );
+    }
+  }
   return faults;
 }
 
@@ -862,8 +943,9 @@ function barValues(
       ? [`bars ${short(drawnWhole)} long in all are drawn for values of ${short(whole)}`]
       : [];
   }
-  // A box wholly past the plot is not seen.
-  const drawn = boxes.map(length).filter((value) => value > 0);
+  // A box wholly past the plot is not seen, nor one past it but for a
+  // pixel's rounding (a stack's segment ending where the axis starts).
+  const drawn = boxes.map(length).filter((value) => value > unit / 2);
   if (drawn.length < visible.length || drawn.length > visible.length + doubtful) {
     return [`${drawn.length} bars are drawn for ${visible.length} values`];
   }
@@ -1215,8 +1297,12 @@ function areaFaults(
     const byColor = expected.every((own) => own.color !== undefined);
     const groups = new Set(byColor ? expected.map((own) => own.color) : [undefined]);
     for (const color of groups) {
+      // An area of no thickness at a place (a layer an axis' end cuts
+      // away) stands for nothing, as a value of none is not looked for.
       const { drawn: extras, expected: missing } = unmatched(
-        drawn.filter((own) => color === undefined || own.color === color).map((own) => own.value),
+        drawn
+          .filter((own) => (color === undefined || own.color === color) && own.value !== 0)
+          .map((own) => own.value),
         expected
           .filter((own) => color === undefined || own.color === color)
           .map((own) => own.value),
@@ -1266,7 +1352,11 @@ function edgesOf(points: readonly [number, number][]): [number, number, number][
     for (let index = 1; index < lower.length; index++) {
       const [x1, y1] = lower[index] ?? [0, 0];
       const [x0, y0] = lower[index - 1] ?? [0, 0];
-      if (x <= x1 + 0.05) return x1 === x0 ? y1 : y0 + ((x - x0) / (x1 - x0)) * (y1 - y0);
+      // At a point of the edge, its own place: interpolated, a point far
+      // past the plot at the other end would round it away.
+      if (x <= x1 + 0.05) {
+        return x1 === x0 || x >= x1 - 0.05 ? y1 : y0 + ((x - x0) / (x1 - x0)) * (y1 - y0);
+      }
     }
     return lower.at(-1)?.[1] ?? first[1];
   };
@@ -1303,6 +1393,7 @@ function waterfallFaults(
   marks: readonly DataMark[],
   result: ResultSet,
   stored: StoredSettings,
+  issues: readonly DrawingIssue[],
 ): string[] {
   const map = axisMap(read, "left");
   const plot = read.plots[0];
@@ -1315,6 +1406,9 @@ function waterfallFaults(
     const { roles, added } = waterfallRoles(spec, result, stored);
     const expected: { low: number; high: number }[] = [];
     let total = 0;
+    // A balance that follows steps and is not what they add up to: each
+    // is drawn as the row gives it, and said.
+    let unbalanced = 0;
     for (let row = 0; row < result.rowCount; row++) {
       const role = roles[row];
       const amount = rowValue(result, y, row);
@@ -1323,9 +1417,18 @@ function waterfallFaults(
         continue;
       }
       if (typeof amount !== "number" || !Number.isFinite(amount) || role === undefined) continue;
+      if (role === "absolute" && expected.length > 0) {
+        if (Math.abs(amount - total) > 1e-9 * Math.max(1, Math.abs(amount))) unbalanced++;
+      }
       const before = role === "absolute" ? 0 : total;
       total = role === "absolute" ? amount : total + amount;
       expected.push({ low: Math.min(before, total), high: Math.max(before, total) });
+    }
+    const said = issues.filter((issue) => issue.reason === "unbalanced").length;
+    if (said !== unbalanced) {
+      faults.push(
+        `${unbalanced} balances are not what the steps before them add up to, and ${said} are said`,
+      );
     }
     if (added) expected.push({ low: Math.min(0, total), high: Math.max(0, total) });
     const bodies = read.boxes
@@ -1675,8 +1778,12 @@ function funnelFaults(read: DrawingRead, marks: readonly DataMark[], result: Res
       ...[...amountsBy(result, [category], value).values()].filter((amount) => amount > 0),
     );
   }
-  // A stage is a box; the bands between stages are drawn faint, as polygons.
-  const stages = read.boxes.filter((box) => box.x1 - box.x0 > 0.5);
+  // A stage too small for any screen is seen as none.
+  const most = Math.max(0, ...amounts);
+  amounts.splice(0, amounts.length, ...amounts.filter((amount) => !unseen(amount, most)));
+  // A stage is a box; the bands between stages are drawn faint, as
+  // polygons, or as boxes between stages as wide as each other.
+  const stages = read.boxes.filter((box) => box.x1 - box.x0 > 0.5 && box.opacity >= 0.5);
   if (stages.length !== amounts.length) {
     return [`${stages.length} stages are drawn for ${amounts.length} amounts`];
   }
@@ -1861,6 +1968,20 @@ function tileFaults(drawing: Extract<Drawing, { kind: "tile" }>, result: ResultS
     }
     if (before !== undefined && tile.previousText !== null) {
       faults.push(...tileTextFaults(tile.previousText, at(before), "the trend's period before"));
+      // Two values compared are never written alike where they differ.
+      const now = at(last);
+      const then = at(before);
+      if (now !== null && then !== null && now !== then && tile.text === tile.previousText) {
+        faults.push(`the trend writes ${now} and ${then} alike, “${tile.text}”, beside a change`);
+      }
+    }
+    // The change between them, as a share of the period before.
+    const now = at(last);
+    const then = at(before);
+    if (now !== null && then !== null && then !== 0 && tile.changeText !== null) {
+      faults.push(
+        ...tileTextFaults(tile.changeText, (now - then) / Math.abs(then), "the trend's change"),
+      );
     }
     if (tile.sparkline !== null) {
       const sparkline = tile.sparkline;
@@ -1895,11 +2016,24 @@ function tileFaults(drawing: Extract<Drawing, { kind: "tile" }>, result: ResultS
   faults.push(...tileTextFaults(tile.text, expected, "the tile"));
   if (tile.type === "progress") {
     faults.push(...tileTextFaults(tile.goalText, tile.goal, "the tile's goal"));
+    // How far along: never reached, written as reached, nor none, as none.
+    if (expected !== null && tile.goal !== 0 && Number.isFinite(expected / tile.goal)) {
+      const share = expected / tile.goal;
+      faults.push(...tileTextFaults(tile.shareText, share, "the tile's share of its goal"));
+      const read = writtenNumber(tile.shareText);
+      if (share !== 1 && read !== undefined && read.value === 1) {
+        faults.push(`the tile writes ${tile.shareText} for a share of ${share}`);
+      }
+    }
   }
   return faults;
 }
 
-function gridFaults(drawing: Extract<Drawing, { kind: "grid" }>, result: ResultSet): string[] {
+function gridFaults(
+  drawing: Extract<Drawing, { kind: "grid" }>,
+  result: ResultSet,
+  stored: StoredSettings,
+): string[] {
   const model = createGridModel(gridModelOptions(drawing, toHercegTable(result)));
   if (model.rowCount !== result.rowCount) {
     return [`the table shows ${model.rowCount} rows of ${result.rowCount}`];
@@ -1911,17 +2045,19 @@ function gridFaults(drawing: Extract<Drawing, { kind: "grid" }>, result: ResultS
     if (typeof field !== "string") return;
     const found = columnNamed(result.columns, field);
     if (found === undefined || found.encoding !== "f64") return;
-    const display = displayOf(
-      drawing.fields as FieldRule[],
-      { field, kind: "number" },
-      { locale: drawing.locale, timeZone: drawing.timeZone },
-    );
+    const display = declared(found, stored);
+    const where = { locale: drawing.locale ?? "en-US", timeZone: drawing.timeZone ?? "UTC" };
     const values = numbersOf(result, field);
     for (let row = 0; row < model.rowCount; row++) {
       const value = values[model.rowAt(row)] ?? Number.NaN;
       // A missing value is written as the grid writes them all.
       if (!Number.isFinite(value)) continue;
-      const written = display.text(value);
+      // A number carried as digits is written as its digits.
+      const digits = digitsOf(result, field, value);
+      const written =
+        digits !== undefined
+          ? writeDigits(digits, display.format, where.locale)
+          : writeCell(found, display, value, where);
       const shown = model.cellAt(row, index).text;
       if (shown !== written) {
         faults.push(`the table writes ${shown} for ${written} in ${field}`);
@@ -1932,7 +2068,11 @@ function gridFaults(drawing: Extract<Drawing, { kind: "grid" }>, result: ResultS
   return faults;
 }
 
-function pivotFaults(drawing: Extract<Drawing, { kind: "pivot" }>, result: ResultSet): string[] {
+function pivotFaults(
+  drawing: Extract<Drawing, { kind: "pivot" }>,
+  result: ResultSet,
+  stored: StoredSettings,
+): string[] {
   const options = pivotModelOptions(drawing, toHercegTable(result));
   const model = createPivotGridModel(options);
   const faults: string[] = [];
@@ -1949,15 +2089,15 @@ function pivotFaults(drawing: Extract<Drawing, { kind: "pivot" }>, result: Resul
   for (const { column: measure } of drawing.measures) {
     const found = columnNamed(result.columns, measure);
     if (found === undefined) continue;
-    const adds = isAdditive(found);
+    const adds = addsUp(found);
     const values = numbersOf(result, measure);
     // A pivot writes a missing value as the field's missing text, or nothing.
-    const kind = fieldKind(found);
-    const display = displayOf(
-      options.fields as FieldRule[],
-      { field: measure, kind },
-      { locale: drawing.locale, timeZone: drawing.timeZone, missing: "" },
-    );
+    const declaredOwn = declared(found, stored);
+    const where = { locale: drawing.locale ?? "en-US", timeZone: drawing.timeZone ?? "UTC" };
+    const display = {
+      text: (value: string | number | null) => writeCell(found, declaredOwn, value, where),
+      format: (value: number) => writeCell(found, declaredOwn, value, where),
+    };
     const data = result.data[result.columns.indexOf(found)];
     // A value a cell holds, as its field keys it (a boolean as its label); none for missing.
     const heldAt = (row: number): string | number | undefined => {

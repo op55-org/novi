@@ -20,6 +20,8 @@ export interface Rect {
 /** A filled box: a bar, a bin, a rectangle of a tree. */
 export interface Box extends Rect {
   fill: string;
+  /** Its fill's opacity: below 1 for a faint shape (a funnel's band between stages). */
+  opacity: number;
   /** The plot it is drawn in: the rectangle its group is clipped to. */
   plot: Rect;
 }
@@ -191,6 +193,12 @@ const decoded = (text: string): string =>
  */
 const SKEW = 0.15;
 
+/** A shape's fill opacity, 1 where it gives none. */
+function opacityOf(own: string): number {
+  const value = Number(attribute(own, "fill-opacity") ?? "1");
+  return Number.isFinite(value) ? value : 1;
+}
+
 /** Reads a chart's SVG. */
 export function readDrawing(svg: string): DrawingRead {
   const clips = new Map<string, Rect>();
@@ -341,6 +349,7 @@ export function readDrawing(svg: string): DrawingRead {
         x1: x + number(own, "width"),
         y1: y + number(own, "height"),
         fill,
+        opacity: opacityOf(own),
         plot,
       });
     } else if (tag === "path") {
@@ -382,6 +391,7 @@ export function readDrawing(svg: string): DrawingRead {
             x1: Math.max(...xs),
             y1: Math.max(...ys),
             fill,
+            opacity: opacityOf(own),
             plot,
           });
         } else {

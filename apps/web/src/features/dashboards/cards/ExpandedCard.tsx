@@ -1,3 +1,4 @@
+import type { ClickedValue } from "@novi/core";
 import { useNavigate } from "@tanstack/react-router";
 import { ChartColumnBig, Download, ExternalLink, Table2 } from "lucide-react";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
@@ -71,6 +72,10 @@ export function ExpandedCard({
   );
   const onClick = useCallback(
     (event: VisualizationClickEvent) => actions.click(card.id, event),
+    [actions, card.id],
+  );
+  const takesClick = useCallback(
+    (values: readonly ClickedValue[]) => actions.takes(card.id, values),
     [actions, card.id],
   );
   // Opened from an address, the card may be far down the page and not asked for yet: it is now.
@@ -165,6 +170,7 @@ export function ExpandedCard({
               showTable={table}
               label={title}
               onClick={outOfDate || !takesClicks(card) ? undefined : onClick}
+              takesClick={takesClick}
               onRetry={() => runner.retry(card.id)}
               onDownload={downloads ? () => actions.download(card.id, "csv") : undefined}
               emptyDescription={filtered || undefined}

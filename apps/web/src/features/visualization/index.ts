@@ -11,6 +11,7 @@ export type {
   HeaderSort,
   PictureFormat,
   ScreenRect,
+  TakesClick,
   VisualizationClickEvent,
   VisualizationPicture,
   VisualizationRendered,

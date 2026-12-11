@@ -1,0 +1,1343 @@
+{
+  "visualization": "bar",
+  "documents": [
+    {
+      "name": "none",
+      "stored": { "type": "bar", "settings": {} },
+      "account": {
+        "type": "bar",
+        "drawing": {
+          "annotations": [],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar": {
+              "dimensions": ["status"],
+              "measures": ["count"],
+              "table": {
+                "rows": 6,
+                "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Status", "match": "status" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "#3266d6",
+                  "id": "bar",
+                  "labels": true,
+                  "orient": "x",
+                  "type": "bar",
+                  "x": "status",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 6,
+                  "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                }
+              }
+            ],
+            "scales": {
+              "color": { "domain": ["count"], "map": { "count": "#3266d6" }, "type": "ordinal" }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "title": "Status" },
+            "y": { "show": true, "ticks": { "finest": 1 }, "title": "Count" }
+          },
+          "series": [{ "color": "#3266d6", "key": "count", "label": "Count" }],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "stack \"none\"",
+      "stored": { "type": "bar", "settings": { "stack": "none" } },
+      "account": {
+        "type": "bar",
+        "drawing": {
+          "annotations": [],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar": {
+              "dimensions": ["status"],
+              "measures": ["count"],
+              "table": {
+                "rows": 6,
+                "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Status", "match": "status" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "#3266d6",
+                  "id": "bar",
+                  "labels": true,
+                  "orient": "x",
+                  "type": "bar",
+                  "x": "status",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 6,
+                  "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                }
+              }
+            ],
+            "scales": {
+              "color": { "domain": ["count"], "map": { "count": "#3266d6" }, "type": "ordinal" }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "title": "Status" },
+            "y": { "show": true, "ticks": { "finest": 1 }, "title": "Count" }
+          },
+          "series": [{ "color": "#3266d6", "key": "count", "label": "Count" }],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "stack \"stacked\"",
+      "stored": { "type": "bar", "settings": { "stack": "stacked" } },
+      "account": {
+        "type": "bar",
+        "drawing": {
+          "annotations": [],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar": {
+              "dimensions": ["status"],
+              "measures": ["count"],
+              "table": {
+                "rows": 6,
+                "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Status", "match": "status" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "#3266d6",
+                  "id": "bar",
+                  "orient": "x",
+                  "stack": true,
+                  "type": "bar",
+                  "x": "status",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 6,
+                  "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                }
+              }
+            ],
+            "scales": {
+              "color": { "domain": ["count"], "map": { "count": "#3266d6" }, "type": "ordinal" }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "title": "Status" },
+            "y": { "show": true, "ticks": { "finest": 1 }, "title": "Count" }
+          },
+          "series": [{ "color": "#3266d6", "key": "count", "label": "Count" }],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "stack \"normalized\"",
+      "stored": { "type": "bar", "settings": { "stack": "normalized" } },
+      "account": {
+        "type": "bar",
+        "drawing": {
+          "annotations": [],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar": {
+              "dimensions": ["status"],
+              "measures": ["count"],
+              "table": {
+                "rows": 6,
+                "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Status", "match": "status" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "#3266d6",
+                  "id": "bar",
+                  "orient": "x",
+                  "stack": "fill",
+                  "type": "bar",
+                  "x": "status",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 6,
+                  "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                }
+              }
+            ],
+            "scales": {
+              "color": { "domain": ["count"], "map": { "count": "#3266d6" }, "type": "ordinal" }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "title": "Status" },
+            "y": {
+              "format": { "maximumFractionDigits": 0, "style": "percent" },
+              "show": true,
+              "title": "Count",
+              "tooltipFormat": { "maximumSignificantDigits": 3, "style": "percent" }
+            }
+          },
+          "series": [{ "color": "#3266d6", "key": "count", "label": "Count" }],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "sort \"data\"",
+      "stored": { "type": "bar", "settings": { "sort": "data" } },
+      "account": {
+        "type": "bar",
+        "drawing": {
+          "annotations": [],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar": {
+              "dimensions": ["status"],
+              "measures": ["count"],
+              "table": {
+                "rows": 6,
+                "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Status", "match": "status" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "#3266d6",
+                  "id": "bar",
+                  "labels": true,
+                  "orient": "x",
+                  "type": "bar",
+                  "x": "status",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 6,
+                  "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                }
+              }
+            ],
+            "scales": {
+              "color": { "domain": ["count"], "map": { "count": "#3266d6" }, "type": "ordinal" }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "title": "Status" },
+            "y": { "show": true, "ticks": { "finest": 1 }, "title": "Count" }
+          },
+          "series": [{ "color": "#3266d6", "key": "count", "label": "Count" }],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "sort \"descending\"",
+      "stored": { "type": "bar", "settings": { "sort": "descending" } },
+      "account": {
+        "type": "bar",
+        "drawing": {
+          "annotations": [],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar": {
+              "dimensions": ["status"],
+              "measures": ["count"],
+              "table": {
+                "rows": 6,
+                "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Status", "match": "status" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "#3266d6",
+                  "id": "bar",
+                  "labels": true,
+                  "orient": "x",
+                  "type": "bar",
+                  "x": "status",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 6,
+                  "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                }
+              }
+            ],
+            "scales": {
+              "color": { "domain": ["count"], "map": { "count": "#3266d6" }, "type": "ordinal" }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "domain": ["Delivered", "Shipped", "Paid", "Cancelled", "Pending", "Refunded"],
+              "show": true,
+              "title": "Status"
+            },
+            "y": { "show": true, "ticks": { "finest": 1 }, "title": "Count" }
+          },
+          "series": [{ "color": "#3266d6", "key": "count", "label": "Count" }],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "sort \"ascending\"",
+      "stored": { "type": "bar", "settings": { "sort": "ascending" } },
+      "account": {
+        "type": "bar",
+        "drawing": {
+          "annotations": [],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar": {
+              "dimensions": ["status"],
+              "measures": ["count"],
+              "table": {
+                "rows": 6,
+                "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Status", "match": "status" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "#3266d6",
+                  "id": "bar",
+                  "labels": true,
+                  "orient": "x",
+                  "type": "bar",
+                  "x": "status",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 6,
+                  "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                }
+              }
+            ],
+            "scales": {
+              "color": { "domain": ["count"], "map": { "count": "#3266d6" }, "type": "ordinal" }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": {
+              "domain": ["Refunded", "Pending", "Cancelled", "Paid", "Shipped", "Delivered"],
+              "show": true,
+              "title": "Status"
+            },
+            "y": { "show": true, "ticks": { "finest": 1 }, "title": "Count" }
+          },
+          "series": [{ "color": "#3266d6", "key": "count", "label": "Count" }],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "labels true",
+      "stored": { "type": "bar", "settings": { "labels": true } },
+      "account": {
+        "type": "bar",
+        "drawing": {
+          "annotations": [],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar": {
+              "dimensions": ["status"],
+              "measures": ["count"],
+              "table": {
+                "rows": 6,
+                "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Status", "match": "status" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "#3266d6",
+                  "id": "bar",
+                  "labels": true,
+                  "orient": "x",
+                  "type": "bar",
+                  "x": "status",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 6,
+                  "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                }
+              }
+            ],
+            "scales": {
+              "color": { "domain": ["count"], "map": { "count": "#3266d6" }, "type": "ordinal" }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "title": "Status" },
+            "y": { "show": true, "ticks": { "finest": 1 }, "title": "Count" }
+          },
+          "series": [{ "color": "#3266d6", "key": "count", "label": "Count" }],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "labels false",
+      "stored": { "type": "bar", "settings": { "labels": false } },
+      "account": {
+        "type": "bar",
+        "drawing": {
+          "annotations": [],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar": {
+              "dimensions": ["status"],
+              "measures": ["count"],
+              "table": {
+                "rows": 6,
+                "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Status", "match": "status" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "#3266d6",
+                  "id": "bar",
+                  "orient": "x",
+                  "type": "bar",
+                  "x": "status",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 6,
+                  "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                }
+              }
+            ],
+            "scales": {
+              "color": { "domain": ["count"], "map": { "count": "#3266d6" }, "type": "ordinal" }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "title": "Status" },
+            "y": { "show": true, "ticks": { "finest": 1 }, "title": "Count" }
+          },
+          "series": [{ "color": "#3266d6", "key": "count", "label": "Count" }],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "legend \"top\"",
+      "stored": { "type": "bar", "settings": { "legend": "top" } },
+      "account": {
+        "type": "bar",
+        "drawing": {
+          "annotations": [],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar": {
+              "dimensions": ["status"],
+              "measures": ["count"],
+              "table": {
+                "rows": 6,
+                "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Status", "match": "status" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "#3266d6",
+                  "id": "bar",
+                  "labels": true,
+                  "orient": "x",
+                  "type": "bar",
+                  "x": "status",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 6,
+                  "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                }
+              }
+            ],
+            "scales": {
+              "color": { "domain": ["count"], "map": { "count": "#3266d6" }, "type": "ordinal" }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "title": "Status" },
+            "y": { "show": true, "ticks": { "finest": 1 }, "title": "Count" }
+          },
+          "series": [{ "color": "#3266d6", "key": "count", "label": "Count" }],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "legend \"bottom\"",
+      "stored": { "type": "bar", "settings": { "legend": "bottom" } },
+      "account": {
+        "type": "bar",
+        "drawing": {
+          "annotations": [],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar": {
+              "dimensions": ["status"],
+              "measures": ["count"],
+              "table": {
+                "rows": 6,
+                "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Status", "match": "status" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "#3266d6",
+                  "id": "bar",
+                  "labels": true,
+                  "orient": "x",
+                  "type": "bar",
+                  "x": "status",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 6,
+                  "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                }
+              }
+            ],
+            "scales": {
+              "color": { "domain": ["count"], "map": { "count": "#3266d6" }, "type": "ordinal" }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "title": "Status" },
+            "y": { "show": true, "ticks": { "finest": 1 }, "title": "Count" }
+          },
+          "series": [{ "color": "#3266d6", "key": "count", "label": "Count" }],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "legend \"right\"",
+      "stored": { "type": "bar", "settings": { "legend": "right" } },
+      "account": {
+        "type": "bar",
+        "drawing": {
+          "annotations": [],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar": {
+              "dimensions": ["status"],
+              "measures": ["count"],
+              "table": {
+                "rows": 6,
+                "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Status", "match": "status" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "#3266d6",
+                  "id": "bar",
+                  "labels": true,
+                  "orient": "x",
+                  "type": "bar",
+                  "x": "status",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 6,
+                  "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                }
+              }
+            ],
+            "scales": {
+              "color": { "domain": ["count"], "map": { "count": "#3266d6" }, "type": "ordinal" }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "title": "Status" },
+            "y": { "show": true, "ticks": { "finest": 1 }, "title": "Count" }
+          },
+          "series": [{ "color": "#3266d6", "key": "count", "label": "Count" }],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "legend \"none\"",
+      "stored": { "type": "bar", "settings": { "legend": "none" } },
+      "account": {
+        "type": "bar",
+        "drawing": {
+          "annotations": [],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar": {
+              "dimensions": ["status"],
+              "measures": ["count"],
+              "table": {
+                "rows": 6,
+                "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Status", "match": "status" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "#3266d6",
+                  "id": "bar",
+                  "labels": true,
+                  "orient": "x",
+                  "type": "bar",
+                  "x": "status",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 6,
+                  "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                }
+              }
+            ],
+            "scales": {
+              "color": { "domain": ["count"], "map": { "count": "#3266d6" }, "type": "ordinal" }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "title": "Status" },
+            "y": { "show": true, "ticks": { "finest": 1 }, "title": "Count" }
+          },
+          "series": [{ "color": "#3266d6", "key": "count", "label": "Count" }],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "showXAxis true",
+      "stored": { "type": "bar", "settings": { "showXAxis": true } },
+      "account": {
+        "type": "bar",
+        "drawing": {
+          "annotations": [],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar": {
+              "dimensions": ["status"],
+              "measures": ["count"],
+              "table": {
+                "rows": 6,
+                "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Status", "match": "status" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "#3266d6",
+                  "id": "bar",
+                  "labels": true,
+                  "orient": "x",
+                  "type": "bar",
+                  "x": "status",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 6,
+                  "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                }
+              }
+            ],
+            "scales": {
+              "color": { "domain": ["count"], "map": { "count": "#3266d6" }, "type": "ordinal" }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "title": "Status" },
+            "y": { "show": true, "ticks": { "finest": 1 }, "title": "Count" }
+          },
+          "series": [{ "color": "#3266d6", "key": "count", "label": "Count" }],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "showXAxis false",
+      "stored": { "type": "bar", "settings": { "showXAxis": false } },
+      "account": {
+        "type": "bar",
+        "drawing": {
+          "annotations": [],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar": {
+              "dimensions": ["status"],
+              "measures": ["count"],
+              "table": {
+                "rows": 6,
+                "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Status", "match": "status" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "#3266d6",
+                  "id": "bar",
+                  "labels": true,
+                  "orient": "x",
+                  "type": "bar",
+                  "x": "status",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 6,
+                  "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                }
+              }
+            ],
+            "scales": {
+              "color": { "domain": ["count"], "map": { "count": "#3266d6" }, "type": "ordinal" }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": false, "title": "Status" },
+            "y": { "show": true, "ticks": { "finest": 1 }, "title": "Count" }
+          },
+          "series": [{ "color": "#3266d6", "key": "count", "label": "Count" }],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "showYAxis true",
+      "stored": { "type": "bar", "settings": { "showYAxis": true } },
+      "account": {
+        "type": "bar",
+        "drawing": {
+          "annotations": [],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar": {
+              "dimensions": ["status"],
+              "measures": ["count"],
+              "table": {
+                "rows": 6,
+                "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Status", "match": "status" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "#3266d6",
+                  "id": "bar",
+                  "labels": true,
+                  "orient": "x",
+                  "type": "bar",
+                  "x": "status",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 6,
+                  "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                }
+              }
+            ],
+            "scales": {
+              "color": { "domain": ["count"], "map": { "count": "#3266d6" }, "type": "ordinal" }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "title": "Status" },
+            "y": { "show": true, "ticks": { "finest": 1 }, "title": "Count" }
+          },
+          "series": [{ "color": "#3266d6", "key": "count", "label": "Count" }],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "showYAxis false",
+      "stored": { "type": "bar", "settings": { "showYAxis": false } },
+      "account": {
+        "type": "bar",
+        "drawing": {
+          "annotations": [],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "bar": {
+              "dimensions": ["status"],
+              "measures": ["count"],
+              "table": {
+                "rows": 6,
+                "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Status", "match": "status" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "#3266d6",
+                  "id": "bar",
+                  "labels": true,
+                  "orient": "x",
+                  "type": "bar",
+                  "x": "status",
+                  "y": "count"
+                },
+                "table": {
+                  "rows": 6,
+                  "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                }
+              }
+            ],
+            "scales": {
+              "color": { "domain": ["count"], "map": { "count": "#3266d6" }, "type": "ordinal" }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "show": true, "title": "Status" },
+            "y": { "show": false, "ticks": { "finest": 1 }, "title": "Count" }
+          },
+          "series": [{ "color": "#3266d6", "key": "count", "label": "Count" }],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    }
+  ]
+}

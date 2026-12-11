@@ -10,6 +10,7 @@ import type {
   VisualizationImplementation,
   VizContext,
 } from "./contracts.ts";
+import { exactRules } from "./exact.ts";
 import { type ColumnSettings, fieldRules, fieldRulesWithIssues } from "./fields.ts";
 import {
   GONE,
@@ -23,7 +24,7 @@ import {
 import { columnPickers, type SettingsPanel } from "./panel.ts";
 import type { VisualizationRegistry } from "./registry.ts";
 import { type ResultStats, resultStats } from "./stats.ts";
-import { chartTable } from "./table.ts";
+import { chartTable, keyRules } from "./table.ts";
 import { drawingColors } from "./theme.ts";
 import { upgradeSettings } from "./versions.ts";
 import { english, type Translate, wordsOf } from "./words.ts";
@@ -111,9 +112,11 @@ export function drawWith(
       details: { stale: stale.map((entry) => ({ ...entry })) },
     });
   }
-  const rules = fieldRules(result.columns, columnSettingsOf(resolved.settings), {
+  const own = fieldRules(result.columns, columnSettingsOf(resolved.settings), {
     empty: say("(empty)"),
   });
+  // Numbers carried as digits are written as their digits, and texts held as other keys as themselves.
+  const rules = [...own, ...exactRules(result, own, context.locale), ...keyRules(result, own)];
   const drawing = implementation.build({
     result,
     table: chartTable(result),

@@ -1,7 +1,9 @@
 import { type ColumnData, isNoviError, type ResultSet, valueAt } from "@novi/core";
 import type { ChartConfig } from "herceg";
-import { columnNamed, type Drawing, type HercegTable, isAdditive } from "../src/index.ts";
+import { columnNamed, type Drawing, type HercegTable } from "../src/index.ts";
+import { DRAWN_OTHERWISE } from "../src/issues.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
+import { addsUp } from "./adds.ts";
 import { handed } from "./handed.ts";
 
 /**
@@ -53,6 +55,17 @@ export const fieldsOf = (spec: Spec, key: string): string[] => {
   const one = fieldOf(spec, key);
   return one === undefined ? [] : [one];
 };
+
+/**
+ * Whether a part is too small for any screen: a billionth or less of its
+ * mark's largest (a bar of 1e-12 beside one of 1e18), it is drawn true to
+ * its size, short of a pixel at any size a chart is drawn, so there is
+ * nothing to see or point at. The suite neither looks for such a part nor
+ * refuses it where it is drawn.
+ */
+export function unseen(size: number, largest: number): boolean {
+  return Math.abs(size) <= Math.abs(largest) * 1e-9;
+}
 
 /** The fields a mark reads, by its spec. */
 function fieldsRead(spec: Spec): Set<string> {
@@ -344,9 +357,7 @@ function rowsHoldingSeveral(
 /** What a drawing shows of its result's rows, and what its issues say it leaves out. */
 export function account(drawing: Drawing, result: ResultSet): Account {
   // Rows cut off at an end a person set, or gathered into one part, are drawn.
-  const issues = (drawing.issues ?? []).filter(
-    (issue) => !["cut-off", "gathered"].includes(issue.reason),
-  );
+  const issues = (drawing.issues ?? []).filter((issue) => !DRAWN_OTHERWISE.has(issue.reason));
   const left = issues.reduce((sum, issue) => sum + issue.rows, 0);
   const rows = result.rowCount;
   switch (drawing.kind) {
@@ -368,7 +379,7 @@ export function account(drawing: Drawing, result: ResultSet): Account {
                 issue.column === column || !drawing.measures.some((m) => m.column === issue.column),
             )
             .reduce((sum, issue) => sum + issue.rows, 0);
-          const adds = found !== undefined && isAdditive(found);
+          const adds = found !== undefined && addsUp(found);
           const shared = adds
             ? 0
             : rowsHoldingSeveral(result, [drawing.rows, drawing.pivot], column);
@@ -475,7 +486,46 @@ export function readText(rendered: string): string {
 }
 
 /** The character that begins the keys of the empty group and the "Other" slice: never text a person reads. */
-export const PRIVATE_KEY = //;
+export const PRIVATE_KEY = /\uE000/;
+
+/**
+ * The suite's account of how a chart's table holds a text: the keys of
+ * Novi's own (the empty group's, "Other", a flow's empty end) begin with
+ * the private character once, and a text that begins with it is held with
+ * one more, so no text reads as one of them.
+ */
+export const heldAs = (text: string): string =>
+  text.startsWith("\uE000") ? `\uE000${text}` : text;
+
+/** The text a chart's key holds (`heldAs` undone), or undefined for a key of Novi's own. */
+export function heldText(key: string): string | undefined {
+  if (key.startsWith("\uE000\uE000")) return key.slice(1);
+  return key.startsWith("\uE000") ? undefined : key;
+}
+
+/** Whether a chart's key is the empty group's, or a key made from it (a flow's empty end). */
+export const emptyHeld = (key: string): boolean => key.startsWith("\uE000(empty)");
+
+/**
+ * Whether a drawing's text writes a key of Novi's own: the private
+ * character of one, outside the texts the result itself holds, which are
+ * written as they are (a database may hold that character too).
+ */
+export function writesKey(shown: string, result: ResultSet): boolean {
+  const own = new Set<string>();
+  result.data.forEach((data) => {
+    const each = Array.isArray(data) ? data : (data?.dictionary ?? []);
+    for (const value of each)
+      if (typeof value === "string" && PRIVATE_KEY.test(value)) own.add(value);
+  });
+  let rest = shown;
+  for (const text of [...own].sort((a, b) => b.length - a.length)) rest = rest.split(text).join("");
+  // A text cut short to fit ("\uE000(e…") is still the text.
+  rest = rest.replace(/\uE000[^\n…]*…/g, (cut) =>
+    [...own].some((text) => text.startsWith(cut.slice(0, -1))) ? "" : cut,
+  );
+  return PRIVATE_KEY.test(rest);
+}
 
 // Results with missing, negative, and zero values: what the accounting runs over.
 
