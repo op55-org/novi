@@ -36,6 +36,7 @@ import { questionMetadata } from "../../src/features/questions/metadata.ts";
 import { me } from "../admin/harness.tsx";
 import { Gate, resultOf, stream } from "../dashboards/harness.tsx";
 import { BO, PASSWORD } from "../people.ts";
+import { tableFieldsAnswer, tableListAnswer } from "../tables.ts";
 import { registry } from "../visualization/harness.tsx";
 import { type Answer, type Call, messageOf, ok, partOf, refuse, Wire } from "../wire.ts";
 import { customers, DATASOURCE, datasource, orders } from "./fixtures.tsx";
@@ -145,6 +146,8 @@ export class FakeQuestionApi {
   dashboards: Item[] = [];
   tables: TableMetadata[] = [orders, customers];
   datasource: DatasourceSummary = datasource;
+  /** Other data sources the person may use, each with its tables; none of their questions. */
+  others: { source: DatasourceSummary; tables: TableMetadata[] }[] = [];
   collections: CollectionNode[] = [
     {
       id: COLLECTION_ID,
@@ -179,6 +182,8 @@ export class FakeQuestionApi {
    * may build on none of: it answers with no questions and a cursor.
    */
   savedEmptyFirst = false;
+  /** The same for the first part of the tables listed. */
+  tablesEmptyFirst = false;
   /** The values each field lists, by field id. */
   fieldValues = new Map<string, FilterValues>();
   /** What a run the server accepts answers: a result, or an error the server would send. */
@@ -489,37 +494,29 @@ export class FakeQuestionApi {
     }
     if (this.person === null) return refuse(401, "unauthenticated", "Sign in to continue.");
     if (route === "GET /api/v1/me") return ok(this.person);
-    if (route === "GET /api/v1/datasources") return ok({ datasources: [this.datasource] });
-    if (route === `GET /api/v1/datasources/${DATASOURCE}/tables`) {
-      return ok({
-        datasourceId: DATASOURCE,
-        tables: this.tables.filter((table) => table.access.level !== "none"),
-      });
+    if (route === "GET /api/v1/datasources") {
+      return ok({ datasources: [this.datasource, ...this.others.map((other) => other.source)] });
     }
+    const other = this.others.find((each) =>
+      call.path.startsWith(`/api/v1/datasources/${each.source.id}/`),
+    );
     if (route === `GET /api/v1/datasources/${DATASOURCE}/table-list`) {
-      // By name, a part at a time, as the server lists them: a cursor it never gave is refused.
-      const words = call.query?.get("q")?.toLowerCase() ?? "";
-      const found = this.tables
-        .filter((table) => table.access.level !== "none")
-        .filter(
-          (table) =>
-            table.name.toLowerCase().includes(words) ||
-            table.displayName.toLowerCase().includes(words),
-        )
-        .sort((a, b) => a.name.localeCompare(b.name))
-        .map(({ fields: _fields, ...summary }) => summary);
-      const part = partOf(found, call.query);
-      return part
-        ? ok({ tables: part.items, nextCursor: part.nextCursor })
-        : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
+      return tableListAnswer(this.tables, call, { emptyFirst: this.tablesEmptyFirst });
     }
     if (route === `POST /api/v1/datasources/${DATASOURCE}/tables/fields`) {
-      const ids = Array.isArray(body.tableIds) ? body.tableIds : [];
-      return ok({
-        tables: this.tables.filter(
-          (table) => table.access.level !== "none" && ids.includes(table.id),
-        ),
-      });
+      return tableFieldsAnswer(this.tables, call.body);
+    }
+    if (other && route === `GET /api/v1/datasources/${other.source.id}/table-list`) {
+      return tableListAnswer(other.tables, call);
+    }
+    if (other && route === `POST /api/v1/datasources/${other.source.id}/tables/fields`) {
+      return tableFieldsAnswer(other.tables, call.body);
+    }
+    if (other && route === `GET /api/v1/datasources/${other.source.id}/questions`) {
+      const part = partOf([], call.query);
+      return part
+        ? ok({ questions: part.items, nextCursor: part.nextCursor })
+        : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
     }
     if (route === `GET /api/v1/datasources/${DATASOURCE}/questions`) {
       // As the server: the questions the person may build on, by name, those whose names or

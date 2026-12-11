@@ -20,6 +20,7 @@ import {
   type ResultSet,
   type RunEvent,
   type StructuredQuery,
+  type TableMetadata,
 } from "@novi/core";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { render } from "@testing-library/react";
@@ -28,6 +29,7 @@ import { createNoviApp, NoviApp } from "../../src/app/create.tsx";
 import { type Answer, type Call, me, ok, refuse } from "../admin/harness.tsx";
 import { BO, PASSWORD } from "../people.ts";
 import { customers, DATASOURCE, datasource, orders } from "../questions/fixtures.tsx";
+import { tableFieldsAnswer, tableListAnswer } from "../tables.ts";
 import { registry } from "../visualization/harness.tsx";
 import { partOf } from "../wire.ts";
 import { DASHBOARD_ID, dashboard } from "./fixtures.ts";
@@ -322,6 +324,12 @@ export class FakeDashboardApi {
   readsGate = new Gate();
   /** Closed: reads of a question answer once it is released. */
   questionReadsGate = new Gate();
+  /** The data source's tables, as the person may see them. */
+  tables: TableMetadata[] = [orders, customers];
+  /** Closed: reads of tables with their fields answer once it is released. */
+  fieldReadsGate = new Gate();
+  /** Answers every read of tables with their fields with this instead, when set. */
+  refuseFieldReads: Answer | null = null;
   /** Set to make a search's first part hold nothing, with more to come. */
   searchEmptyFirst = false;
   runs: RunCall[] = [];
@@ -385,6 +393,9 @@ export class FakeDashboardApi {
     if (route === `GET /api/v1/dashboards/${DASHBOARD_ID}`) await this.readsGate.pass(signal);
     if (/^GET \/api\/v1\/questions\/[^/]+$/.test(route)) {
       await this.questionReadsGate.pass(signal);
+    }
+    if (route === `POST /api/v1/datasources/${DATASOURCE}/tables/fields`) {
+      await this.fieldReadsGate.pass(signal);
     }
     const answer = this.route(method, url, route, body ?? {});
     return new Response(JSON.stringify(answer.body), {
@@ -631,8 +642,17 @@ export class FakeDashboardApi {
     }
     if (route === "GET /api/v1/me" && this.person) return ok(this.person);
     if (route === "GET /api/v1/datasources") return ok({ datasources: [datasource] });
-    if (route === `GET /api/v1/datasources/${DATASOURCE}/tables`) {
-      return ok({ datasourceId: DATASOURCE, tables: [orders, customers] });
+    if (route === `GET /api/v1/datasources/${DATASOURCE}/table-list`) {
+      return tableListAnswer(this.tables, {
+        method,
+        path: url.pathname,
+        query: url.searchParams,
+        body,
+      });
+    }
+    if (route === `POST /api/v1/datasources/${DATASOURCE}/tables/fields`) {
+      if (this.refuseFieldReads) return this.refuseFieldReads;
+      return tableFieldsAnswer(this.tables, body);
     }
     if (route === "GET /api/v1/settings") {
       return ok({
@@ -1011,3 +1031,17 @@ export function openDashboard(
   const queryClient = app.queryClient();
   return { ...view, router, queryClient, keep: app.keep() };
 }
+
+/** The tables each read of tables with their fields asked for, by name, in the order sent. */
+export function tableReads(api: FakeDashboardApi): string[][] {
+  return api.callsTo("POST", /^\/api\/v1\/datasources\/[^/]+\/tables\/fields$/).map((call) => {
+    const names = Array.isArray(call.body?.tables) ? call.body.tables : [];
+    return names.map((name: { name?: unknown }) => String(name.name));
+  });
+}
+
+/**
+ * How the cards' questions' tables are read: the table they read, then the
+ * one its key leads to, each round one request for every card.
+ */
+export const READ_IN_ROUNDS = [["orders"], ["customers"]];

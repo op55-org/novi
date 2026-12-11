@@ -1,4 +1,4 @@
-import type { Expr, NamedExpr, OrderBy, StructuredQuery } from "@novi/core";
+import type { Expr, NamedExpr, OrderBy, Source, StructuredQuery } from "@novi/core";
 import {
   addAggregation,
   addBreakout,
@@ -29,10 +29,11 @@ import {
   useMemo,
   useState,
 } from "react";
+import { useAttempts } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import { Button, IconButton, Link, NumberField, SegmentedControl } from "../../../ui/index.ts";
 import { DataList, type DataOption } from "../DataList.tsx";
-import { useReadQuestion, withQuestion } from "../sources.ts";
+import { useReadQuestion } from "../sources.ts";
 import { type Choice, ChoiceList } from "./ChoiceList.tsx";
 import { columnChoices, entryOf, useSentenceEnvironment } from "./environment.tsx";
 import { MeasureFormula } from "./formulas.tsx";
@@ -455,42 +456,48 @@ export function SourceEditor({ close }: { close: () => void }) {
   const env = useSentenceEnvironment();
   const navigate = useNavigate();
   const readQuestion = useReadQuestion();
+  const attempts = useAttempts();
   const source = env.query.source;
   const [runFirst, setRunFirst] = useState<{ id: string; name: string } | null>(null);
   const [problem, setProblem] = useState<string | undefined>();
+  // The choice being opened: its tables are read before the question changes.
+  const [working, setWorking] = useState<DataOption | undefined>();
 
   const choose = async (option: DataOption) => {
-    setProblem(undefined);
-    if (option.kind === "table") {
-      const table = option.table;
-      env.apply((query) =>
-        setSource(query, { type: "table", schema: table.schema, table: table.name }, env.context),
-      );
-      close();
-      return;
-    }
-    if (!option.question.columnsKnown) {
+    if (option.kind === "question" && !option.question.columnsKnown) {
       setRunFirst({ id: option.question.id, name: option.question.name });
       return;
     }
-    let context = env.context;
+    const attempt = attempts.start();
+    setProblem(undefined);
+    setWorking(option);
+    const name = option.kind === "table" ? option.table.name : option.question.name;
     try {
-      const question = await readQuestion(option.question.id);
-      // What no longer fits is dropped as the question's own columns say.
-      context = { ...env.context, metadata: withQuestion(env.context.metadata, question) };
+      let next: Source;
+      if (option.kind === "table") {
+        next = { type: "table", schema: option.table.schema, table: option.table.name };
+      } else {
+        // What no longer fits is dropped as the question's own columns say.
+        await readQuestion(option.question.id);
+        next = { type: "question", questionId: option.question.id };
+      }
+      if (!attempt.current()) return;
+      const result = await env.apply(
+        (query, context) => setSource(query, next, context),
+        attempt.signal,
+      );
+      if (!attempt.current() || result === undefined) return;
+      setWorking(undefined);
+      if (result.refused !== undefined) {
+        setProblem(result.refused);
+        return;
+      }
+      close();
     } catch {
-      setProblem(t("Novi could not read “{name}”. Try again.", { name: option.question.name }));
-      return;
+      if (!attempt.current()) return;
+      setWorking(undefined);
+      setProblem(t("Novi could not read “{name}”. Try again.", { name }));
     }
-    const edit = (query: typeof env.query) =>
-      setSource(query, { type: "question", questionId: option.question.id }, context);
-    const result = edit(env.query);
-    if (result.refused !== undefined) {
-      setProblem(result.refused);
-      return;
-    }
-    env.apply(edit);
-    close();
   };
 
   if (runFirst) {
@@ -512,13 +519,8 @@ export function SourceEditor({ close }: { close: () => void }) {
   return (
     <>
       <DataList
-        sources={[
-          {
-            id: env.query.datasourceId,
-            name: env.metadata.datasource?.name ?? "",
-            tables: env.metadata.tables,
-          },
-        ]}
+        sources={[{ id: env.query.datasourceId, name: env.metadata.datasource?.name ?? "" }]}
+        working={working}
         selected={(option) =>
           option.kind === "table"
             ? source.type === "table" &&

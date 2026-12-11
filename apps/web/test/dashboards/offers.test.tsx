@@ -6,7 +6,14 @@ import { apiKey } from "../../src/api/index.ts";
 import { readDraftAddress } from "../../src/features/questions/draft.ts";
 import { useBoxes } from "../visualization/harness.tsx";
 import { columnTarget, DASHBOARD_ID, dashboard, parameter, questionCard } from "./fixtures.ts";
-import { FakeDashboardApi, openDashboard, QUESTIONS, shownOf } from "./harness.tsx";
+import {
+  FakeDashboardApi,
+  openDashboard,
+  QUESTIONS,
+  READ_IN_ROUNDS,
+  shownOf,
+  tableReads,
+} from "./harness.tsx";
 
 /**
  * Everything a card offers from its answer (its drills, and the filter a
@@ -86,9 +93,7 @@ describe("what a card's answer offers", () => {
     const tab = openDashboard(api);
     await figureOf("Orders by status");
     // The page has read the question, at revision 1, for what clicks mean.
-    await waitFor(() =>
-      expect(api.callsTo("GET", /^\/api\/v1\/datasources\/[^/]+\/tables$/)).toHaveLength(1),
-    );
+    await waitFor(() => expect(tableReads(api)).toEqual(READ_IN_ROUNDS));
 
     // Someone filters it; the dashboard is read again, the page's reading of the question is held.
     someoneFiltersIt(api);
@@ -159,6 +164,34 @@ describe("what a card's answer offers", () => {
     const again = await screen.findByRole("menu", { name: "Explore this value" });
     expect(await within(again).findByRole("menuitem", { name: "See these Orders" })).toBeDefined();
     expect(tab.router.state.location.pathname).toBe(`/dashboard/${DASHBOARD_ID}`);
+  });
+
+  it("draws the card from its answer while its tables are read late, round after round", async () => {
+    const api = shop();
+    api.fieldReadsGate.close();
+    openDashboard(api);
+    const figure = await figureOf("Orders by status");
+    // The first round is asked for and held: the card is drawn all the same.
+    await waitFor(() => expect(tableReads(api)).toEqual([["orders"]]));
+    figure.focus();
+    const user = userEvent.setup();
+    await user.keyboard("{ArrowRight}{Enter}");
+    const menu = await screen.findByRole("menu", { name: "Explore this value" });
+    expect(within(menu).getByText("Loading the choices")).toBeDefined();
+    expect(menu.getAttribute("aria-busy")).toBe("true");
+
+    // The first round answers; the second, for the table a key leads to, is held in turn.
+    api.fieldReadsGate.release();
+    api.fieldReadsGate.close();
+    await waitFor(() => expect(tableReads(api)).toEqual(READ_IN_ROUNDS));
+    expect(figure.isConnected).toBe(true);
+    expect(within(menu).getByText("Loading the choices")).toBeDefined();
+    expect(within(menu).queryAllByRole("menuitem")).toEqual([]);
+
+    api.fieldReadsGate.release();
+    expect(await within(menu).findByRole("menuitem", { name: "See these Orders" })).toBeDefined();
+    expect(menu.getAttribute("aria-busy")).toBeNull();
+    expect(figure.isConnected).toBe(true);
   });
 
   it("says a reading that failed, with Retry in the menu's place", async () => {

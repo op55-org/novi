@@ -11,8 +11,25 @@ export interface SentenceEnvironment {
   metadata: QuestionMetadata;
   /** What the query library's edits need. */
   context: EditContext;
-  /** Applies one of the library's edits to the question. */
-  apply: (edit: (query: StructuredQuery) => EditResult) => void;
+  /**
+   * Applies one of the library's edits to the question, once the question
+   * it makes reads no table the page does not hold (`tablesToRead`): until
+   * then those tables are read and the edit is made again with them, in
+   * the context it is given. Resolves with what the edit gave; undefined
+   * when `signal` ended first, and nothing is applied. Without anything to
+   * read it applies at once.
+   */
+  apply: (
+    edit: (query: StructuredQuery, context: EditContext) => EditResult,
+    signal?: AbortSignal,
+  ) => Promise<EditResult | undefined>;
+  /**
+   * Reads what the question `query` would read that the page does not hold,
+   * and gives the context to make an edit with that knows it: for a choice
+   * whose edit depends on the table chosen (a join's condition). Rejects
+   * when `signal` ends first.
+   */
+  prepare: (query: StructuredQuery, signal?: AbortSignal) => Promise<EditContext>;
   /** The report's zone, the one its answers are in: the calendar's days are its days. */
   timeZone: string;
 }

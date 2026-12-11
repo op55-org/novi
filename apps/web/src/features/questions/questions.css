@@ -199,6 +199,8 @@
   margin-top: var(--space-1);
   overflow-y: auto;
   overscroll-behavior: contain;
+  /* The list keeps the person's place itself when a part arrives above it. */
+  overflow-anchor: none;
 }
 
 .question-choices__list > .ui-listbox {

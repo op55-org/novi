@@ -4,7 +4,14 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { useBoxes } from "../visualization/harness.tsx";
 import { columnTarget, dashboard, parameter, questionCard } from "./fixtures.ts";
-import { FakeDashboardApi, openDashboard, QUESTIONS, question, shownOf } from "./harness.tsx";
+import {
+  FakeDashboardApi,
+  openDashboard,
+  QUESTIONS,
+  question,
+  shownOf,
+  tableReads,
+} from "./harness.tsx";
 
 /**
  * Viewing a dashboard: its cards answered in one run, each card's own
@@ -344,9 +351,8 @@ describe("filtering a dashboard", () => {
   it("filters the dashboard by a bar clicked on a card", async () => {
     const { api, search } = await opened();
     // What a click means is read from the cards' questions, loaded once the first answers are in.
-    await waitFor(() =>
-      expect(api.callsTo("GET", /^\/api\/v1\/datasources\/[^/]+\/tables$/)).toHaveLength(1),
-    );
+    // A card reads each table: one request reads them both, and no second round is needed.
+    await waitFor(() => expect(tableReads(api)).toEqual([["orders", "customers"]]));
     const card = screen.getByRole("region", { name: "Orders by status" });
     const figure = await waitFor(() => {
       const found = card.querySelector<HTMLElement>("[role=figure]");
