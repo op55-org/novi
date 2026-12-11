@@ -2689,7 +2689,8 @@ added by Novi ("Total", which a click names nothing of), the result's
 last step as the closing balance, or none. A starting or closing balance
 stands at its own amount, as bar, label, tooltip, description, and click
 (Herceg's "absolute" step); where the steps before a closing balance do
-not add up to it, a notice gives both numbers. A closing step with no
+not add up to it, a notice gives both numbers (with no step before it,
+there is nothing to add up). A closing step with no
 amount draws the total so far. Further settings: values at each step, the running total, or both; lines between
 steps; and colors for increase, decrease, and total, the theme's unless
 chosen. A click on a step stands for its row.

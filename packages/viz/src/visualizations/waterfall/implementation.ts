@@ -292,10 +292,10 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
     // as its tooltips write them: a number carried as digits as its digits.
     const write = valueWriter(named.fields, y, context);
     // A closing balance the steps before it do not add up to is drawn as
-    // given, and both are said.
+    // given, and both are said; one that no step comes before is only a balance.
     const carried = balances.at(-2) ?? 0;
     const closed = closing === undefined ? Number.NaN : (amounts[closing] ?? Number.NaN);
-    if (given && closing !== undefined && !sameAmount(carried, closed)) {
+    if (given && closing !== undefined && kept.length > 1 && !sameAmount(carried, closed)) {
       issues.add("unbalanced", x.name, 1, {
         words: {
           step: valueNames(fields, x.name)(dictionary[codes[closing] ?? -1] ?? ""),

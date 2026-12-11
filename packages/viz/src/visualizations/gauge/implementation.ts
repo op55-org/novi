@@ -97,11 +97,9 @@ export const implementation: VisualizationImplementation<GaugeSettings> = {
     const groupings = result.columns
       .filter((each) => each.role === "dimension" && each.name !== column.name)
       .map((each) => each.name);
-    const columns: Record<string, ColumnInput> = {
-      [column.name]: new Float64Array([value ?? Number.NaN]),
-    };
-    const one =
-      source.length > 0 ? rowsOf(source, [0], [...groupings, column.name]) : table(columns);
+    // Of no rows, none: Herceg draws the dial empty.
+    const none: Record<string, ColumnInput> = { [column.name]: new Float64Array(0) };
+    const one = source.length > 0 ? rowsOf(source, [0], [...groupings, column.name]) : table(none);
     const fields = withLabel(input.fields, column.name, settings.label);
     // A dial shows the first row: the others are counted.
     const issues = new IssueList(input);

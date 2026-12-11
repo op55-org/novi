@@ -120,6 +120,20 @@ describe("a waterfall", () => {
     ]);
     expect(faultsOf(implementation, "waterfall", none, settings)).toEqual([]);
     expect((await draw("waterfall", none, settings)).notices).toEqual([]);
+
+    // A closing balance no step comes before is a balance and nothing else.
+    for (const alone of [
+      steps([["Profit", 50]]),
+      steps([
+        ["Revenue", null],
+        ["Profit", 50],
+      ]),
+    ]) {
+      expect(faultsOf(implementation, "waterfall", alone, settings)).toEqual([]);
+      expect(noticeTexts((await draw("waterfall", alone, settings)).notices)).not.toContainEqual(
+        expect.stringMatching(/add up to/),
+      );
+    }
   });
 
   it("starts from the first step's own amount as a starting balance", async () => {
