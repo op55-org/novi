@@ -2570,10 +2570,18 @@ says how.
 - **Clicks** are read from Herceg's events by one resolver, which gives the
   column values an item stands for (a value, a range for a time bucket
   or a bin, or null for the empty group); `drills` in `@novi/query` turns
-  them into actions. A scatter's point stands for its row: every grouping
-  of a summary, or of rows each row's own values, so a click offers what
-  the library offers for that row (see these rows, or filters by its
-  values).
+  them into actions. A mark's click names every grouping that makes its
+  row its own: a scatter's point and a map's place its row's (a map's
+  name, place, and color grouping), a dial and a tile the row they show,
+  by its groupings, so a click offers what the library offers for that
+  row (see these rows, or filters by its values). The server's suite
+  follows every item of every chart, through `clickedValues`, the
+  library's drills, the compiler, and SQLite, to the rows it selects, and
+  holds them to the rows the item stands for (`chart-clicks.test.ts`),
+  edge cases included: a pie's "Other" and a waterfall's added total
+  name nothing, a stacked segment of none is no item, two series meeting
+  at a place select their own rows, a pivot's total selects its row's
+  group, a histogram's first and last bins their rows.
 - **Series colors are assigned by value**: each value hashes to a color of
   Herceg's palette, and values that land on the same color take the next
   free one, so the series present always differ (up to the palette's

@@ -274,7 +274,9 @@ export const implementation: VisualizationImplementation<MapSettings> = {
       marks: {
         points: {
           table: points,
-          dimensions: [name?.name, latitude.name, longitude.name].filter(
+          // Every grouping that makes a point's row its own: its name, its
+          // place, and the grouping its color shows.
+          dimensions: [name?.name, latitude.name, longitude.name, color?.name].filter(
             (entry): entry is string => entry !== undefined,
           ),
           measures: size ? [size.name] : [],

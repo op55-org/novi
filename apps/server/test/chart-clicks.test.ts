@@ -1,0 +1,794 @@
+import { DatabaseSync } from "node:sqlite";
+import {
+  type BaseType,
+  type ClickedValue,
+  type ColumnInfo,
+  call,
+  col,
+  type Expr,
+  metadataFrom,
+  type NamedExpr,
+  type ResultSet,
+  SQLITE_FUNCTIONS,
+  type StructuredQuery,
+  valueAt,
+} from "@novi/core";
+import { drills, resolve } from "@novi/query";
+import { compile, sqlite } from "@novi/sql";
+import {
+  builtinVisualizations,
+  type ChartDrawing,
+  clickedValues,
+  createVisualizationRegistry,
+  type Drawing,
+  drawVisualization,
+  isEmptyKey,
+  resultStats,
+  type StoredSettings,
+  type VizContext,
+} from "@novi/viz";
+import { makeResult } from "@novi/viz/fixtures";
+import { type ItemTarget, referenceOf, renderToSVG } from "herceg";
+import { describe, expect, it } from "vitest";
+
+/**
+ * Clicks, followed to the rows they select. Every item a chart draws is
+ * clicked as the page reads a click (`clickedValues`), the click is given
+ * to the query library's drills, the drill to the compiler, and its SQL is
+ * run on SQLite over the source table: the rows it selects must be
+ * exactly those the item stands for.
+ *
+ * What an item stands for is this suite's own reading. An item of rows
+ * of a mark's table stands for the result's rows holding the same values
+ * of every column of the result the table holds; a dial and a tile for the
+ * row they show (the first, or the one the tile names). A result's row of
+ * a summary stands for the source rows whose groupings, worked out here
+ * from the source's values, are its own; a row of a question of rows is
+ * its source row. The rows a click selects are those of the drill that
+ * shows them ("See these …").
+ */
+
+const SOURCE = { schema: null, table: "facts" } as const;
+
+interface SourceRow {
+  id: number;
+  name: string | null;
+  other: string | null;
+  region: string | null;
+  latitude: number;
+  longitude: number;
+  amount: number;
+  value: number;
+  at: string;
+}
+
+/**
+ * The hard rows: groups of one row and of several, a missing name and a
+ * missing other, a group whose amounts add up to zero (London's Retail, a
+ * stacked segment of none) and one below zero, two series meeting (Oslo's
+ * Retail and Corporate), a place of two regions, and days in three months.
+ */
+const ROWS: SourceRow[] = [
+  {
+    id: 1,
+    name: "London",
+    other: "x",
+    region: "Retail",
+    latitude: 51.5,
+    longitude: -0.1,
+    amount: 0,
+    value: 1,
+    at: "2026-01-01T09:00:00Z",
+  },
+  {
+    id: 2,
+    name: "London",
+    other: "x",
+    region: "Corporate",
+    latitude: 51.5,
+    longitude: -0.1,
+    amount: 5,
+    value: 2,
+    at: "2026-01-01T18:00:00Z",
+  },
+  {
+    id: 3,
+    name: "London",
+    other: "y",
+    region: "Corporate",
+    latitude: 51.5,
+    longitude: -0.1,
+    amount: 3,
+    value: 3,
+    at: "2026-01-02T09:00:00Z",
+  },
+  {
+    id: 4,
+    name: "Paris",
+    other: "y",
+    region: "Retail",
+    latitude: 48.9,
+    longitude: 2.35,
+    amount: -2,
+    value: 4,
+    at: "2026-01-03T09:00:00Z",
+  },
+  {
+    id: 5,
+    name: "Paris",
+    other: "z",
+    region: "Corporate",
+    latitude: 48.9,
+    longitude: 2.35,
+    amount: 7,
+    value: 5,
+    at: "2026-02-01T09:00:00Z",
+  },
+  {
+    id: 6,
+    name: null,
+    other: "z",
+    region: "Retail",
+    latitude: 40,
+    longitude: 3,
+    amount: 4,
+    value: 6,
+    at: "2026-02-02T09:00:00Z",
+  },
+  {
+    id: 7,
+    name: "Oslo",
+    other: "x",
+    region: "Corporate",
+    latitude: 59.9,
+    longitude: 10.7,
+    amount: 7,
+    value: 7,
+    at: "2026-03-01T09:00:00Z",
+  },
+  {
+    id: 8,
+    name: "Oslo",
+    other: null,
+    region: "Retail",
+    latitude: 59.9,
+    longitude: 10.7,
+    amount: 7,
+    value: 8,
+    at: "2026-03-01T12:00:00Z",
+  },
+];
+
+const COLUMNS: [keyof SourceRow, BaseType, Partial<ColumnInfo>?][] = [
+  ["id", "integer", { semanticType: "key", primaryKey: true }],
+  ["name", "string"],
+  ["other", "string"],
+  ["region", "string"],
+  ["latitude", "float", { semanticType: "latitude" }],
+  ["longitude", "float", { semanticType: "longitude" }],
+  ["amount", "float"],
+  ["value", "float"],
+  ["at", "datetime"],
+];
+
+const metadata = metadataFrom([
+  {
+    schema: null,
+    name: "facts",
+    displayName: "Facts",
+    columns: COLUMNS.map(([name, baseType, extra]) => ({
+      name,
+      displayName: name.replace(/^./, (first) => first.toUpperCase()),
+      baseType,
+      databaseType: null,
+      semanticType: null,
+      temporalStorage: baseType === "datetime" ? "instant" : null,
+      primaryKey: false,
+      foreignKey: null,
+      visibility: "visible",
+      display: null,
+      fingerprint: null,
+      ...extra,
+    })),
+  },
+]);
+
+/** The source, in SQLite with Novi's functions, as the server's SQLite engine runs it. */
+function database(): DatabaseSync {
+  const db = new DatabaseSync(":memory:");
+  const own = { deterministic: true, directOnly: true, useBigIntArguments: true };
+  for (const [name, fn] of Object.entries(SQLITE_FUNCTIONS.scalar)) {
+    db.function(name, own, fn as never);
+  }
+  for (const [name, aggregate] of Object.entries(SQLITE_FUNCTIONS.aggregate)) {
+    db.aggregate(name, { ...own, ...aggregate } as never);
+  }
+  db.exec(
+    "CREATE TABLE facts (id INTEGER, name TEXT, other TEXT, region TEXT, latitude REAL, longitude REAL, amount REAL, value REAL, at TEXT)",
+  );
+  const insert = db.prepare("INSERT INTO facts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+  for (const row of ROWS) {
+    insert.run(
+      row.id,
+      row.name,
+      row.other,
+      row.region,
+      row.latitude,
+      row.longitude,
+      row.amount,
+      row.value,
+      row.at,
+    );
+  }
+  return db;
+}
+
+const db = database();
+const OPTIONS = { reportTimeZone: "UTC", weekStart: 1, maxRows: 10_000 } as const;
+
+/** A question of the source table. */
+function question(stage: StructuredQuery["stages"][number]): StructuredQuery {
+  return {
+    type: "structured",
+    version: 1,
+    datasourceId: "0193a000-0000-7000-8000-000000000001",
+    source: { type: "table", ...SOURCE },
+    stages: [stage],
+  } as StructuredQuery;
+}
+
+const sum = (name: string): NamedExpr => ({ name, expr: call("sum", [col(name)]) });
+const by = (name: string): NamedExpr => ({ name, expr: col(name) });
+
+/** Runs a question: its columns and rows, times as instants. */
+function run(query: StructuredQuery): { result: ResultSet } {
+  const resolved = resolve(query, metadata);
+  const compiled = compile(resolved, sqlite, OPTIONS);
+  const statement = db.prepare(compiled.request.text);
+  statement.setReturnArrays(true);
+  const rows = statement.all(...(compiled.request.params as never[])) as unknown as unknown[][];
+  const values = rows.map((row) =>
+    row.map((value, index) => {
+      const column = compiled.columns[index];
+      if (typeof value === "bigint") return Number(value);
+      if (column?.baseType === "datetime" && typeof value === "string") return Date.parse(value);
+      return value as string | number | null;
+    }),
+  );
+  return { result: makeResult(compiled.columns, values) };
+}
+
+/** The ids of the source rows a drill's question selects. */
+function selected(query: StructuredQuery): number[] {
+  const resolved = resolve(query, metadata);
+  const compiled = compile(resolved, sqlite, OPTIONS);
+  const statement = db.prepare(compiled.request.text);
+  statement.setReturnArrays(true);
+  const rows = statement.all(...(compiled.request.params as never[])) as unknown as unknown[][];
+  const at = compiled.columns.findIndex((column) => column.name === "id");
+  if (at < 0) throw new Error("the drill's question shows no id");
+  return rows.map((row) => Number(row[at])).sort((a, b) => a - b);
+}
+
+/** A grouping's value of a source row, worked out here: a column, a month or a day, a bin. */
+function groupingOf(expr: Expr, row: SourceRow): string | number | null {
+  if (expr.type === "column") return row[expr.name as keyof SourceRow] ?? null;
+  if (expr.type === "call" && expr.fn === "time-bucket") {
+    const [of] = expr.args;
+    if (of?.type !== "column") throw new Error("a bucket of no column");
+    const time = new Date(String(row[of.name as keyof SourceRow]));
+    const unit = (expr.options as { unit?: string } | undefined)?.unit;
+    if (unit === "month") return Date.UTC(time.getUTCFullYear(), time.getUTCMonth(), 1);
+    if (unit === "day") {
+      return Date.UTC(time.getUTCFullYear(), time.getUTCMonth(), time.getUTCDate());
+    }
+  }
+  if (expr.type === "call" && expr.fn === "bin") {
+    const [of] = expr.args;
+    if (of?.type !== "column") throw new Error("a bin of no column");
+    const { width, origin } = expr.options as { width: number; origin: number };
+    const value = Number(row[of.name as keyof SourceRow]);
+    return Math.floor((value - origin) / width) * width + origin;
+  }
+  throw new Error(`no reading of ${JSON.stringify(expr)}`);
+}
+
+/** Two values alike: equal, numbers but for a double's rounding, or a number and its digits as a chart names it. */
+function alike(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  const number = (value: unknown) =>
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && value.trim() !== ""
+        ? Number(value)
+        : Number.NaN;
+  if (typeof a !== "number" && typeof b !== "number") return false;
+  const [x, y] = [number(a), number(b)];
+  return (
+    Number.isFinite(x) && Number.isFinite(y) && Math.abs(x - y) <= 1e-9 * Math.max(1, Math.abs(x))
+  );
+}
+
+/** The source rows each row of a question's result stands for. */
+function sourcesOf(query: StructuredQuery, result: ResultSet): (row: number) => number[] {
+  const stage = query.stages[0];
+  const breakouts = stage?.breakouts ?? [];
+  if (breakouts.length === 0) {
+    // A question of rows: each row is its source row, by its id.
+    const ids = result.columns.findIndex((column) => column.name === "id");
+    return (row) => {
+      const data = result.data[ids];
+      return data === undefined ? [] : [Number(valueAt(data, row))];
+    };
+  }
+  return (row) => {
+    const own = breakouts.map((breakout) => {
+      const index = result.columns.findIndex((column) => column.name === breakout.name);
+      const data = result.data[index];
+      return data === undefined ? null : valueAt(data, row);
+    });
+    return ROWS.filter((source) =>
+      breakouts.every((breakout, index) => alike(groupingOf(breakout.expr, source), own[index])),
+    ).map((source) => source.id);
+  };
+}
+
+const registry = createVisualizationRegistry(builtinVisualizations());
+const CONTEXT: VizContext = {
+  mode: "static",
+  theme: "light",
+  width: 640,
+  height: 360,
+  locale: "en-US",
+  timeZone: "UTC",
+};
+
+/** A result's rows holding a mark table's row's values of every column of the result it holds. */
+function heldBy(
+  result: ResultSet,
+  table: ChartDrawing["marks"][string]["table"],
+  position: number,
+): number[] {
+  const shared = result.columns.filter((column) => {
+    try {
+      table.kind(column.name);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  const read = (name: string): unknown => {
+    const value = table.value(name, position);
+    if (isEmptyKey(value)) return null;
+    return typeof value === "number" && Number.isNaN(value) ? null : value;
+  };
+  const rows: number[] = [];
+  for (let row = 0; row < result.rowCount; row++) {
+    const holds = shared.every((column) => {
+      const index = result.columns.indexOf(column);
+      const data = result.data[index];
+      const own = data === undefined ? null : valueAt(data, row);
+      const theirs = read(column.name);
+      if (typeof own === "boolean") return String(own) === theirs;
+      return alike(own, theirs);
+    });
+    if (holds) rows.push(row);
+  }
+  return rows;
+}
+
+/** One click: what the page reads of it, and the source rows its item stands for. */
+interface Clicked {
+  what: string;
+  values: ClickedValue[];
+  want: number[];
+  /**
+   * Source rows the chart leaves out (a flow below zero, a row with no
+   * value) holding every grouping the item's rows share: a click on the
+   * group may show them, since nothing it names tells them apart.
+   */
+  apart: number[];
+}
+
+/** The items of a chart, each clicked: Herceg's list where it lists a mark's items, else a row each. */
+function chartClicks(
+  drawing: ChartDrawing,
+  result: ResultSet,
+  sources: (row: number) => number[],
+): Clicked[] {
+  const out: Clicked[] = [];
+  const size = { width: CONTEXT.width, height: CONTEXT.height };
+  const { items, unlisted } = renderToSVG({ ...drawing.options, ...size }, { report: "items" });
+  const marks = drawing.options.marks;
+  for (const [id, info] of Object.entries(drawing.marks)) {
+    const index = marks.findIndex((mark) => (mark as { spec?: { id?: unknown } }).spec?.id === id);
+    const listed = !unlisted.some((entry) => entry.markId === id);
+    const clicks: { what: string; values: ClickedValue[]; rows: number[] }[] = [];
+    const own = listed
+      ? items.filter((item) => item.markId === id && item.rowTable === "data")
+      : Array.from({ length: info.table.length }, (_, row) => ({
+          key: null,
+          seriesKey: undefined,
+          row,
+          rows: [row],
+        }));
+    for (const item of own) {
+      const positions = [...item.rows];
+      const groups: unknown[] = [];
+      const reference =
+        item.key === null ? undefined : (referenceOf("item", item.key, marks)?.item ?? []);
+      const interval = reference?.find(
+        (part): part is [number, number] => Array.isArray(part) && part.length === 2,
+      );
+      for (const field of info.dimensions) {
+        if (interval !== undefined && spec(drawing, id)?.type === "histogram") {
+          const last = Math.max(
+            ...items
+              .filter((one) => one.markId === id)
+              .map((one) => {
+                const own = referenceOf("item", one.key ?? "", marks)?.item?.find(Array.isArray);
+                return Array.isArray(own) ? Number(own[1]) : Number.NEGATIVE_INFINITY;
+              }),
+          );
+          groups.push({
+            field,
+            from: interval[0],
+            to: interval[1],
+            closed: interval[1] === last,
+          } as never);
+          continue;
+        }
+        const values = positions.map((position) => info.table.value(field, position));
+        if (values.length > 0 && values.every((value) => alike(value, values[0]))) {
+          groups.push({ field, value: values[0] } as never);
+        }
+      }
+      const target = {
+        kind: "item",
+        mark: index,
+        markId: id,
+        item: item.key ?? undefined,
+        series: item.seriesKey,
+        row: item.row,
+        panel: "",
+        box: { x: 0, y: 0, width: 1, height: 1 },
+        provenance: { groups, condition: null },
+        rows: () => ({ table: info.table, positions: Uint32Array.from(positions) }),
+      } as unknown as ItemTarget;
+      const values = clickedValues({ target }, { drawing, result });
+      // A dial shows the first row; a bin the rows in its range (closed at
+      // the last bin's end); any other item the rows its table's rows hold.
+      const bin = groups.find(
+        (group): group is { field: string; from: number; to: number; closed: boolean } =>
+          group !== null && typeof group === "object" && "from" in group,
+      );
+      const rows =
+        spec(drawing, id)?.type === "gauge"
+          ? result.rowCount > 0
+            ? [0]
+            : []
+          : bin !== undefined
+            ? inRange(result, bin)
+            : [...new Set(positions.flatMap((position) => heldBy(result, info.table, position)))];
+      clicks.push({ what: `${id} ${item.key ?? `row ${item.row}`}`, values, rows });
+    }
+    // The result's rows the mark draws in none of its items.
+    const drawn = new Set(clicks.flatMap((click) => click.rows));
+    const left = Array.from({ length: result.rowCount }, (_, row) => row).filter(
+      (row) => !drawn.has(row),
+    );
+    const groupings = result.columns.filter((column) => column.role === "dimension");
+    const at = (name: string, row: number) => {
+      const data = result.data[result.columns.findIndex((column) => column.name === name)];
+      return data === undefined ? null : valueAt(data, row);
+    };
+    for (const click of clicks) {
+      const shared = groupings.filter((column) =>
+        click.rows.every((row) => alike(at(column.name, row), at(column.name, click.rows[0] ?? 0))),
+      );
+      const apart = left.filter(
+        (row) =>
+          click.rows.length > 0 &&
+          shared.every((column) =>
+            alike(at(column.name, row), at(column.name, click.rows[0] ?? 0)),
+          ),
+      );
+      out.push({
+        what: click.what,
+        values: click.values,
+        want: [...new Set(click.rows.flatMap(sources))].sort((a, b) => a - b),
+        apart: apart.flatMap(sources),
+      });
+    }
+  }
+  return out;
+}
+
+/** The result's rows whose value of a column lies in a bin. */
+function inRange(
+  result: ResultSet,
+  bin: { field: string; from: number; to: number; closed: boolean },
+): number[] {
+  const data = result.data[result.columns.findIndex((column) => column.name === bin.field)];
+  const rows: number[] = [];
+  for (let row = 0; data !== undefined && row < result.rowCount; row++) {
+    const value = valueAt(data, row);
+    if (
+      typeof value === "number" &&
+      value >= bin.from &&
+      (value < bin.to || (bin.closed && value === bin.to))
+    ) {
+      rows.push(row);
+    }
+  }
+  return rows;
+}
+
+function spec(drawing: ChartDrawing, id: string): { type?: unknown } | undefined {
+  for (const mark of drawing.options.marks) {
+    const own = (mark as { spec?: { id?: unknown; type?: unknown } }).spec;
+    if (own?.id === id) return own;
+  }
+  return undefined;
+}
+
+/** A result's value of a column at a row. */
+function valueIn(result: ResultSet, name: string, row: number): string | number | boolean | null {
+  const data = result.data[result.columns.findIndex((column) => column.name === name)];
+  return data === undefined ? null : valueAt(data, row);
+}
+
+/** The clicks of a pivot: each cell of a value, each total, and each row's name. */
+function pivotClicks(
+  drawing: Extract<Drawing, { kind: "pivot" }>,
+  result: ResultSet,
+  sources: (row: number) => number[],
+): Clicked[] {
+  const out: Clicked[] = [];
+  const all = Array.from({ length: result.rowCount }, (_, row) => row);
+  const keys = (name: string) => [
+    ...new Map(
+      all.map((row) => [JSON.stringify(valueIn(result, name, row)), valueIn(result, name, row)]),
+    ).values(),
+  ];
+  const holding = (name: string, value: unknown) =>
+    all.filter((row) => alike(valueIn(result, name, row), value));
+  const click = (what: string, own: Record<string, unknown>, rows: number[]) =>
+    out.push({
+      what,
+      values: clickedValues({ kind: "pivot-cell", ...own } as never, { drawing, result }),
+      want: [...new Set(rows.flatMap(sources))].sort((a, b) => a - b),
+      apart: [],
+    });
+  for (const down of keys(drawing.rows)) {
+    const rows = holding(drawing.rows, down);
+    click(`the row named ${String(down)}`, { rows: down }, rows);
+    for (const { column: measure } of drawing.measures) {
+      click(`the total of ${String(down)}`, { rows: down, measure }, rows);
+      for (const across of keys(drawing.pivot)) {
+        const cell = rows.filter((row) => alike(valueIn(result, drawing.pivot, row), across));
+        if (cell.length === 0) continue;
+        click(
+          `the cell ${String(down)}, ${String(across)}`,
+          { rows: down, pivot: across, measure },
+          cell,
+        );
+      }
+    }
+  }
+  return out;
+}
+
+/** The clicks of a table of a summary: every cell stands for its row. */
+function gridClicks(
+  drawing: Extract<Drawing, { kind: "grid" }>,
+  result: ResultSet,
+  sources: (row: number) => number[],
+): Clicked[] {
+  if (!result.columns.some((column) => column.kind === "aggregation")) return [];
+  return result.columns.flatMap((column) =>
+    Array.from({ length: result.rowCount }, (_, row) => ({
+      what: `the cell of ${column.name} in row ${row}`,
+      values: clickedValues({ kind: "cell", row, column: column.name }, { drawing, result }),
+      want: sources(row),
+      apart: [],
+    })),
+  );
+}
+
+/** The clicks of any drawing: a chart's items, a table's cells, a pivot's, a tile's value. */
+function clicksOf(
+  drawing: Drawing,
+  result: ResultSet,
+  sources: (row: number) => number[],
+): Clicked[] {
+  if (drawing.kind === "chart") return chartClicks(drawing, result, sources);
+  if (drawing.kind === "pivot") return pivotClicks(drawing, result, sources);
+  if (drawing.kind === "grid") return gridClicks(drawing, result, sources);
+  if (drawing.kind === "tile") {
+    const values = clickedValues({ kind: "tile" }, { drawing, result });
+    return [
+      {
+        what: "the tile",
+        values,
+        want: drawing.source ? sources(drawing.source.row) : [],
+        apart: [],
+      },
+    ];
+  }
+  return [];
+}
+
+/** The rows a click selects: those of the drill that shows them; none where it offers none. */
+function follow(query: StructuredQuery, values: readonly ClickedValue[]): number[] | undefined {
+  if (values.length === 0) return [];
+  const offered = drills(query, values, metadata, { timeZone: "UTC" });
+  const these = offered.find((drill) => drill.kind === "underlying");
+  return these?.query === undefined ? undefined : selected(these.query);
+}
+
+/** Questions of the source, as people ask them: by one grouping, two, a place, a time, a bin. */
+const QUESTIONS: {
+  name: string;
+  query: StructuredQuery;
+  settings?: Record<string, StoredSettings>;
+}[] = [
+  {
+    name: "amount by name",
+    query: question({ breakouts: [by("name")], aggregations: [sum("amount")] }),
+    // Two slices, the rest gathered as "Other", which stands for no row.
+    settings: { pie: { maxSlices: 2 } },
+  },
+  {
+    name: "amount and value by name",
+    query: question({ breakouts: [by("name")], aggregations: [sum("amount"), sum("value")] }),
+  },
+  {
+    name: "amount by name and region",
+    query: question({ breakouts: [by("name"), by("region")], aggregations: [sum("amount")] }),
+    settings: { bar: { stack: "stacked" }, area: { stack: "stacked" } },
+  },
+  {
+    name: "amount by name and other",
+    query: question({ breakouts: [by("name"), by("other")], aggregations: [sum("amount")] }),
+  },
+  {
+    name: "amount by place",
+    query: question({
+      breakouts: [by("name"), by("latitude"), by("longitude"), by("region")],
+      aggregations: [sum("amount")],
+    }),
+    settings: { map: { color: "region", name: "name" } },
+  },
+  {
+    name: "amount by month",
+    query: question({
+      breakouts: [{ name: "at", expr: call("time-bucket", [col("at")], { unit: "month" }) }],
+      aggregations: [sum("amount")],
+    }),
+  },
+  {
+    name: "prices by day",
+    query: question({
+      breakouts: [{ name: "at", expr: call("time-bucket", [col("at")], { unit: "day" }) }],
+      aggregations: [
+        { name: "open", expr: call("min", [col("amount")]) },
+        { name: "high", expr: call("max", [col("value")]) },
+        { name: "low", expr: call("min", [col("amount")]) },
+        { name: "close", expr: call("max", [col("amount")]) },
+      ],
+    }),
+  },
+  {
+    name: "count by bins of amount",
+    query: question({
+      breakouts: [{ name: "bin", expr: call("bin", [col("amount")], { width: 2, origin: 0 }) }],
+      aggregations: [{ name: "count", expr: call("count", []) }],
+    }),
+  },
+];
+
+describe("a click on a chart, followed to the rows it selects", () => {
+  for (const { name, query, settings } of QUESTIONS) {
+    describe(name, () => {
+      const { result } = run(query);
+      const sources = sourcesOf(query, result);
+      for (const definition of builtinVisualizations()) {
+        if (!definition.suitability(result.columns, resultStats(result)).fits) continue;
+        it(`selects exactly the rows each item of ${definition.id} stands for`, async () => {
+          const drawn = await drawVisualization(
+            registry,
+            result,
+            { type: definition.id, settings: settings?.[definition.id] ?? {} },
+            CONTEXT,
+          );
+          const wrong: string[] = [];
+          for (const click of clicksOf(drawn.drawing, result, sources)) {
+            const got = follow(query, click.values);
+            if (got === undefined) {
+              if (click.want.length > 0) wrong.push(`${click.what}: no drill shows its rows`);
+              continue;
+            }
+            const missing = click.want.filter((id) => !got.includes(id));
+            const extra = got.filter((id) => !click.want.includes(id) && !click.apart.includes(id));
+            if (missing.length > 0 || extra.length > 0) {
+              wrong.push(
+                `${click.what} (${JSON.stringify(click.values)}): selects ${JSON.stringify(got)}, stands for ${JSON.stringify(click.want)}`,
+              );
+            }
+          }
+          expect(wrong).toEqual([]);
+        });
+      }
+    });
+  }
+});
+
+/** A question drawn as a visualization, each of its clicks with the rows it selects. */
+async function followed(
+  query: StructuredQuery,
+  type: string,
+  settings: StoredSettings = {},
+): Promise<(Clicked & { got: number[] | undefined })[]> {
+  const { result } = run(query);
+  const drawn = await drawVisualization(registry, result, { type, settings }, CONTEXT);
+  return clicksOf(drawn.drawing, result, sourcesOf(query, result)).map((click) => ({
+    ...click,
+    got: follow(query, click.values),
+  }));
+}
+
+const byName = QUESTIONS[0]?.query ?? question({});
+const byNameAndRegion = QUESTIONS[2]?.query ?? question({});
+const byBins = QUESTIONS[7]?.query ?? question({});
+
+describe("the clicks at the edges", () => {
+  it("a pie's Other stands for no row, and names none", async () => {
+    const clicks = await followed(byName, "pie", { maxSlices: 2 });
+    const other = clicks.filter((click) => click.values.length === 0);
+    expect(other).toHaveLength(1);
+    expect(other[0]).toMatchObject({ want: [], got: [] });
+  });
+
+  it("a stacked segment of zero is no item, and its neighbors select their own rows", async () => {
+    const clicks = await followed(byNameAndRegion, "bar", { stack: "stacked" });
+    // London's Retail, row 1 alone, adds up to zero: Herceg lists no segment of it.
+    expect(clicks.some((click) => click.want.length === 1 && click.want[0] === 1)).toBe(false);
+    for (const click of clicks) expect(click.got).toEqual(click.want);
+  });
+
+  it("two series meeting at a place select their own rows each", async () => {
+    const clicks = await followed(byNameAndRegion, "line");
+    const oslo = clicks.filter((click) =>
+      click.values.some((value) => "value" in value && value.value === "Oslo"),
+    );
+    expect(oslo.map((click) => click.got)).toEqual(expect.arrayContaining([[7], [8]]));
+  });
+
+  it("a waterfall's added total stands for no row, and names none", async () => {
+    const clicks = await followed(byName, "waterfall", { closing: "added" });
+    const total = clicks.at(-1);
+    expect(total).toMatchObject({ values: [], want: [], got: [] });
+  });
+
+  it("the ground of a map, where no place stands, names nothing", async () => {
+    const query = QUESTIONS[4]?.query ?? question({});
+    const { result } = run(query);
+    const drawn = await drawVisualization(registry, result, { type: "map", settings: {} }, CONTEXT);
+    if (drawn.drawing.kind !== "chart") throw new Error("not a chart");
+    const target = { kind: "item", markId: "countries", row: 0, provenance: { groups: [] } };
+    expect(clickedValues({ target } as never, { drawing: drawn.drawing, result })).toEqual([]);
+  });
+
+  it("a pivot's total stands for every row of its row's group", async () => {
+    const clicks = await followed(byNameAndRegion, "pivot");
+    const total = clicks.find((click) => click.what === "the total of London");
+    expect(total).toMatchObject({ want: [1, 2, 3], got: [1, 2, 3] });
+  });
+
+  it("a histogram's first bin, of one value, and its last select the rows in them", async () => {
+    const clicks = await followed(byBins, "histogram");
+    expect(clicks[0]).toMatchObject({ want: [4], got: [4] });
+    expect(clicks.at(-1)).toMatchObject({ want: [5, 7, 8], got: [5, 7, 8] });
+  });
+});
