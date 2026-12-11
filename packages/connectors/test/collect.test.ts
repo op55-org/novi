@@ -550,3 +550,75 @@ describe("the run's signal and time limit", () => {
     expect(ticks).toBeGreaterThan(0);
   });
 });
+
+describe("asking for room as rows arrive", () => {
+  const columns = [column("integer", "id"), column("string", "name")];
+  // Each row is 24 bytes of number and 6 of "row N" text in quotes: 32 for N below 10.
+  const batch = (from: number, count: number): DriverValue[][] =>
+    Array.from({ length: count }, (_, at) => [from + at, `row ${from + at}`]);
+
+  it("asks before it takes in each batch, for what the result holds with it", async () => {
+    const { handle } = fakeHandle(columns, [batch(0, 2), batch(2, 3)]);
+    const asked: number[] = [];
+    const result = await collect(handle, {
+      ...defaults,
+      room: (bytes) => {
+        asked.push(bytes);
+        return undefined;
+      },
+    });
+    expect(result.rowCount).toBe(5);
+    expect(asked).toEqual([64, 160]);
+    expect(asked.at(-1)).toBe(result.bytes);
+  });
+
+  it("reads the driver no further while it waits, and takes the rows in once it has room", async () => {
+    const { handle, state } = fakeHandle(columns, [batch(0, 2), batch(2, 2), batch(4, 2)]);
+    let given: (() => void) | null = null;
+    // Room for the first batch is there; the second waits; then there is room for all.
+    const reading = collect(handle, {
+      ...defaults,
+      room: (bytes) =>
+        bytes <= 64 || given !== null
+          ? undefined
+          : new Promise<void>((resolve) => {
+              given = resolve;
+            }),
+    });
+    while (given === null) await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    // The second batch is in hand; the third is not read while the run waits.
+    expect(state.batchesRead).toBe(2);
+    (given as () => void)();
+    const result = await reading;
+    expect([result.rowCount, result.truncated]).toEqual([6, false]);
+  });
+
+  it("stops with what the room refuses, never cutting the rows, and releases the handle", async () => {
+    const { handle, state } = fakeHandle(columns, [batch(0, 2), batch(2, 2), batch(4, 2)]);
+    const refusal = new Error("no room");
+    await expect(
+      collect(handle, {
+        ...defaults,
+        room: (bytes) => (bytes <= 64 ? undefined : Promise.reject(refusal)),
+      }),
+    ).rejects.toBe(refusal);
+    expect(state.released).toBe(true);
+    expect(state.batchesRead).toBe(2);
+  });
+
+  it("asks for the rows taken before a limit ends them, and no further", async () => {
+    const { handle } = fakeHandle(columns, [batch(0, 3), batch(3, 3)]);
+    const asked: number[] = [];
+    const result = await collect(handle, {
+      ...defaults,
+      maxRows: 4,
+      room: (bytes) => {
+        asked.push(bytes);
+        return undefined;
+      },
+    });
+    expect([result.rowCount, result.truncated]).toEqual([4, true]);
+    expect(asked).toEqual([96, 128]);
+  });
+});

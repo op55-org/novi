@@ -42,7 +42,22 @@ export interface CollectOptions {
   signal?: AbortSignal | undefined;
   /** When the run's time is up, as `Date.now()` milliseconds: reading stops with `query-timeout`. */
   deadline?: number | undefined;
+  /**
+   * Asks for room before rows are taken in (`ResultRoom`); nothing is asked
+   * without it.
+   */
+  room?: ResultRoom | undefined;
 }
+
+/**
+ * Asked for room before a reader takes in a batch's rows: `bytes` is what
+ * the result will hold with them, in all, as `maxBytes` counts them. The
+ * reader waits for it, so the driver is read no further meanwhile (what it
+ * holds is the batch it handed over, as the driver contract bounds it),
+ * and stops with what it throws, releasing the handle: rows are never cut
+ * for want of room. It returns nothing when the room is there already.
+ */
+export type ResultRoom = (bytes: number) => Promise<void> | undefined;
 
 /** One column of a collected result: what it is, and its values in their encoding. */
 export interface CollectedColumn {
@@ -83,7 +98,8 @@ export interface Collected {
  * when it stops early, and when reading fails. Between batches it
  * checks the run's signal and deadline, and lets the event loop turn, so a
  * large result read from a fast source starves neither heartbeats nor
- * cancellation.
+ * cancellation. Before it takes in a batch's rows it asks for room for
+ * them (`room`).
  */
 export async function collect(handle: RunHandle, options: CollectOptions): Promise<Collected> {
   const { columns } = handle;
@@ -106,7 +122,7 @@ export async function collect(handle: RunHandle, options: CollectOptions): Promi
   let finished = false;
   const iterator = handle.batches[Symbol.asyncIterator]();
   try {
-    reading: while (true) {
+    while (true) {
       const next = await iterator.next();
       if (next.done) {
         finished = true;
@@ -119,10 +135,15 @@ export async function collect(handle: RunHandle, options: CollectOptions): Promi
       if (options.deadline !== undefined && Date.now() >= options.deadline) {
         throw stoppedError("timeout");
       }
-      for (const row of next.value) {
-        if (rowCount >= options.maxRows) {
-          truncated = true;
-          break reading;
+      const rows = next.value;
+      // The rows of the batch that are taken in, and their bytes; past them the rows end.
+      let taken = 0;
+      let batchBytes = 0;
+      let ends = false;
+      for (const row of rows) {
+        if (rowCount + taken >= options.maxRows) {
+          ends = true;
+          break;
         }
         // Counted as collected: binary as its placeholder; a value the driver
         // did not hand over because it was too large ends the rows here.
@@ -133,13 +154,26 @@ export async function collect(handle: RunHandle, options: CollectOptions): Promi
           if (isOversize(value)) oversize = true;
           rowBytes += valueBytes(value);
         }
-        if (oversize || bytes + rowBytes > options.maxBytes) {
-          truncated = true;
-          break reading;
+        if (oversize || bytes + batchBytes + rowBytes > options.maxBytes) {
+          ends = true;
+          break;
         }
-        bytes += rowBytes;
+        batchBytes += rowBytes;
+        taken++;
+      }
+      if (taken > 0) {
+        const asked = options.room?.(bytes + batchBytes);
+        if (asked !== undefined) await asked;
+      }
+      for (let r = 0; r < taken; r++) {
+        const row = rows[r] as DriverValue[];
         for (let c = 0; c < builders.length; c++) builders[c]?.add(row[c] ?? null);
-        rowCount++;
+      }
+      rowCount += taken;
+      bytes += batchBytes;
+      if (ends) {
+        truncated = true;
+        break;
       }
     }
   } finally {

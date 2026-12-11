@@ -7,6 +7,7 @@ import {
   zonedToEpoch,
 } from "@novi/core";
 import { binaryText, valueBytes } from "./batch-bytes.ts";
+import type { ResultRoom } from "./collect.ts";
 import { stoppedError } from "./run-control.ts";
 import type { DriverValue, RunHandle } from "./types.ts";
 
@@ -125,6 +126,8 @@ export interface KeepOptions {
   signal?: AbortSignal | undefined;
   /** As `Date.now()` milliseconds. */
   deadline?: number | undefined;
+  /** As `HoldOptions.room`. */
+  room?: ResultRoom | undefined;
 }
 
 /** Reads a run's rows into kept columns, and always releases the handle. */
@@ -161,6 +164,12 @@ export interface HoldOptions {
   signal?: AbortSignal | undefined;
   /** As `Date.now()` milliseconds. */
   deadline?: number | undefined;
+  /**
+   * Asks for room before a batch's rows are kept, with what they come to
+   * in all as `Kept.bytes` counts them (`ResultRoom`); nothing is asked
+   * without it.
+   */
+  room?: ResultRoom | undefined;
 }
 
 /**
@@ -226,7 +235,7 @@ async function readColumns(
   let bytes = 0;
   let ended: KeptEnd | undefined;
   try {
-    reading: while (true) {
+    while (true) {
       const next = await iterator.next();
       if (next.done) {
         const end = next.value;
@@ -244,10 +253,13 @@ async function readColumns(
         ended = "cap";
         break;
       }
-      for (const row of rows) {
-        if (rowCount >= options.maxRows) {
+      // The batch's rows as kept, and their bytes, up to where the rows end.
+      const taken: (KeptValue | undefined)[][] = [];
+      let batchBytes = 0;
+      batch: for (const row of rows) {
+        if (rowCount + taken.length >= options.maxRows) {
           ended = "rows";
-          break reading;
+          break;
         }
         let rowBytes = 0;
         const values: (KeptValue | undefined)[] = [];
@@ -255,20 +267,29 @@ async function readColumns(
           const value = row[c] ?? null;
           if (value !== null && typeof value === "object" && "oversize" in value) {
             ended = "bytes";
-            break reading;
+            break batch;
           }
           const kept = (keepers[c] as ColumnReader).read(value);
           values.push(kept);
           rowBytes += Math.max(valueBytes(value), heldBytes(kept ?? null));
         }
-        if (bytes + rowBytes > options.maxBytes) {
+        if (bytes + batchBytes + rowBytes > options.maxBytes) {
           ended = "bytes";
-          break reading;
+          break;
         }
-        bytes += rowBytes;
-        for (let c = 0; c < keepers.length; c++) keepers[c]?.add(values[c]);
-        rowCount++;
+        batchBytes += rowBytes;
+        taken.push(values);
       }
+      if (taken.length > 0) {
+        const asked = options.room?.(bytes + batchBytes);
+        if (asked !== undefined) await asked;
+      }
+      for (const values of taken) {
+        for (let c = 0; c < keepers.length; c++) keepers[c]?.add(values[c]);
+      }
+      rowCount += taken.length;
+      bytes += batchBytes;
+      if (ended !== undefined) break;
     }
   } finally {
     if (ended !== "all") await iterator.return?.().catch(() => undefined);
