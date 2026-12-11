@@ -408,6 +408,16 @@ describe("drills", () => {
     expect(last?.query?.stages[0]?.filters?.at(-1)).toEqual(
       call("and", [call(">=", [col("total"), lit(4.5)]), call("<=", [col("total"), lit(5)])]),
     );
+    // Values 0 to 4 in two bins: each offers its rows, the second its end.
+    const [low] = these([{ column: "total", from: 0, to: 2 }]);
+    const [high] = these([{ column: "total", from: 2, to: 4, closed: true }]);
+    expect([
+      low?.query?.stages[0]?.filters?.at(-1),
+      high?.query?.stages[0]?.filters?.at(-1),
+    ]).toEqual([
+      call("and", [call(">=", [col("total"), lit(0)]), call("<", [col("total"), lit(2)])]),
+      call("and", [call(">=", [col("total"), lit(2)]), call("<=", [col("total"), lit(4)])]),
+    ]);
     // A brushed range of instants is the rows inside it.
     const [brushed] = these([
       { column: "created_at", from: "2026-03-01T00:00:00Z", to: "2026-04-01T00:00:00Z" },

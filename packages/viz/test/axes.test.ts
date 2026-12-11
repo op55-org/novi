@@ -1,3 +1,4 @@
+import type { ResultSet } from "@novi/core";
 import { renderToSVG } from "herceg";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../src/fixtures.ts";
@@ -96,8 +97,13 @@ describe("a second axis chosen for measures of sizes far apart", () => {
  * What each value axis of a chart of `peaks` spans, read from the ticks it
  * writes at the plot's ends; `right` is undefined for a chart of one axis.
  */
-async function spans(type: string, peaks: readonly number[], stored: StoredSettings = {}) {
-  const drawing = (await draw(type, measures(peaks), stored)).drawing as ChartDrawing;
+async function spans(
+  type: string,
+  peaks: readonly number[] | ResultSet,
+  stored: StoredSettings = {},
+) {
+  const result = "columns" in peaks ? peaks : measures(peaks);
+  const drawing = (await draw(type, result, stored)).drawing as ChartDrawing;
   const read = readDrawing(renderToSVG({ ...drawing.options, width: 640, height: 360 }));
   const plot = read.plots[0];
   const span = (side: "left" | "right") => {
@@ -140,6 +146,22 @@ describe("two value axes", () => {
       expect(throughZero(right)).toBe(true);
     });
   }
+
+  it("combo: bars from 100 to 110 beside a line from 10 to 11 stand on two axes through zero", async () => {
+    const months = [0, 1].map((month) => Date.UTC(2025, month, 1));
+    const result = fixtures.makeResult(
+      [
+        { name: "month", displayName: "Month", baseType: "datetime", unit: "month" },
+        { name: "m1", displayName: "M1", baseType: "float", kind: "aggregation" },
+        { name: "m2", displayName: "M2", baseType: "float", kind: "aggregation" },
+      ],
+      months.map((month, at) => [month, 100 + at * 10, 10 + at]),
+    );
+    const { left, right } = await spans("combo", result, {
+      seriesSettings: { m1: { display: "bar" }, m2: { display: "line" } },
+    });
+    expect([throughZero(left), throughZero(right)]).toEqual([true, true]);
+  });
 
   it("combo: the right runs through zero for bars and lines alike", async () => {
     for (const display of ["bar", "line"]) {

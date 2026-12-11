@@ -85,6 +85,17 @@ const ITEMS = 120;
  * reads its own way are exactly those, and none is skipped by a list of
  * the suite's. Where Herceg refuses a chart's list whole (past its budget
  * of items or rows), every mark is read the suite's own way.
+ *
+ * Of a mark Herceg does not list (candles, waterfall steps, a radar's
+ * points, a gauge's dial, a map's points and shapes, bars too crowded to
+ * stand apart), what the suite's model shares with the implementation:
+ *
+ * | Shared | The suite's own |
+ * | --- | --- |
+ * | The table handed Herceg and the mark's spec: which fields place, size, color, and name a series or an item (held to the result digit for digit by `prepared.ts`, and row for row by `account`) | Which rows make an item, as Herceg's guide says of each kind (`itemsOf`); the click Herceg would carry for it (`targetOf`); which of the result's rows a row of the table stands for, by the values the two share (`heldRows`); and what the click must name |
+ *
+ * What is not held: the click Herceg itself carries for such a mark,
+ * which only a browser gives; the suite's is made from the guide.
  */
 export function chartClickFaults(
   drawing: ChartDrawing,
