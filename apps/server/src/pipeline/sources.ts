@@ -100,6 +100,7 @@ export async function resolveSources(
   root: Query,
   options: GraphOptions,
 ): Promise<SourceGraph> {
+  if (joinsAnotherSource(root)) throw cannotCombine();
   const datasourceId = root.datasourceId;
   const metadata = scope.metadata(datasourceId);
   const nodes = new Map<string, QuestionNode>();
@@ -145,6 +146,7 @@ export async function resolveSources(
         details: { questionId: row.id },
       });
     }
+    if (joinsAnotherSource(row.query)) throw cannotCombine();
     if (row.query.datasourceId !== datasourceId) {
       throw refuse(
         "invalid-query",
@@ -189,6 +191,25 @@ export async function resolveSources(
   checkSize(graph);
   return graph;
 }
+
+/**
+ * Whether a query joins a table of another data source. This server does
+ * not combine data sources, so such a query is refused wherever it is read:
+ * its join would otherwise be read as a table of the query's own source.
+ */
+function joinsAnotherSource(query: Query): boolean {
+  return (
+    query.type === "structured" &&
+    query.stages.some((stage) =>
+      (stage.joins ?? []).some(
+        (join) => join.source.type === "table" && join.source.datasourceId !== undefined,
+      ),
+    )
+  );
+}
+
+const cannotCombine = () =>
+  new NoviError("unsupported", "This server cannot combine data sources.");
 
 const unknownQuestion = () =>
   new NoviError(
