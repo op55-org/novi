@@ -298,7 +298,7 @@ describe("several numbers split by a grouping", () => {
 });
 
 describe("a stack to 100% with its values written", () => {
-  /** Shares at two places: a third and two thirds, and one too small to round to a tenth of a percent. */
+  /** Shares at two places: a third and two thirds, and one too small to write, beside one too near the whole. */
   const shares = (format?: Record<string, string>) =>
     fixtures.makeResult(
       [
@@ -341,14 +341,16 @@ describe("a stack to 100% with its values written", () => {
           { tooltip: "title" },
         );
         const written = readDrawing(svg).writings.map((writing) => writing.text);
-        expect(written).toEqual(expect.arrayContaining(["33.6%", "66.4%"]));
+        // A share short of the whole is written as short of it, not as 100%.
+        expect(written).toEqual(expect.arrayContaining(["33.6%", "66.4%", ">99.999%"]));
         expect(written).not.toContain("0.336");
         const tooltips = [...svg.matchAll(/<title>([^<]*)<\/title>/g)].map((match) => match[1]);
         expect(tooltips).toEqual(
           expect.arrayContaining([
             expect.stringContaining("First: 33.6% share"),
             // A share that is not zero is never written 0%.
-            expect.stringContaining("Tiny: 0.00000001% share"),
+            expect.stringContaining("Tiny: &#60;0.001% share"),
+            expect.stringContaining("Big: &#62;99.999% share"),
           ]),
         );
       });

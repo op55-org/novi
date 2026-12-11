@@ -341,8 +341,9 @@ export function chartToSVG(
   const options = { ...drawing.options, width: size.width, height: size.height };
   const settings = measureText === undefined ? {} : { measureText };
   // Each item carries its tooltip as a title, which viewers show under the
-  // pointer; Herceg refuses titles for a map, a custom mark, and more items
-  // than it titles, and such a chart is written without them.
+  // pointer; Herceg refuses titles for a custom mark, candles that merge
+  // into pixel columns, and more items than it titles, and such a chart is
+  // written without them.
   try {
     return renderToSVG(options, { ...settings, tooltip: "title" });
   } catch (error) {

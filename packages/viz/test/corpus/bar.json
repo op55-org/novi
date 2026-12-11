@@ -307,8 +307,7 @@
             "y": {
               "format": { "maximumFractionDigits": 0, "style": "percent" },
               "show": true,
-              "title": "Count",
-              "tooltipFormat": { "maximumSignificantDigits": 3, "style": "percent" }
+              "title": "Count"
             }
           },
           "series": [{ "color": "#3266d6", "key": "count", "label": "Count" }],

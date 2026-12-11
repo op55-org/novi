@@ -471,8 +471,7 @@
             "y": {
               "format": { "maximumFractionDigits": 0, "style": "percent" },
               "show": true,
-              "title": "Sum of Total",
-              "tooltipFormat": { "maximumSignificantDigits": 3, "style": "percent" }
+              "title": "Sum of Total"
             }
           },
           "series": [
