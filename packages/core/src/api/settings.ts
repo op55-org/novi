@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { defineRoute } from "../route.ts";
-import { timeZoneSchema, weekStartSchema } from "../types.ts";
+import { jsonSchema, timeZoneSchema, weekStartSchema } from "../types.ts";
 import { entityNameSchema } from "./common.ts";
 
 /** Instance settings an administrator may change while the server runs. */
@@ -33,6 +33,31 @@ export const instanceSettingsSchema = z.strictObject({
   auditKeptDays: auditKeptDaysSchema,
 });
 export type InstanceSettings = z.infer<typeof instanceSettingsSchema>;
+
+/**
+ * Whether each instance setting holds a secret. The audit trail records a
+ * secret one as changed and never its value, old or new; any other with
+ * the value it had and the one it was given. Every setting is named here,
+ * so one added to the schema is declared one or the other.
+ */
+export const INSTANCE_SETTING_SECRETS: { readonly [K in keyof InstanceSettings]: boolean } = {
+  siteName: false,
+  reportTimeZone: false,
+  weekStart: false,
+  runsKeptDays: false,
+  auditKeptDays: false,
+};
+
+/**
+ * One setting an update changed, as the audit trail records it (the
+ * `changed` of a `settings.update` event): what it was and what it became,
+ * or, for a secret, that it changed.
+ */
+export const settingChangeSchema = z.union([
+  z.strictObject({ setting: instanceSettingsSchema.keyof(), from: jsonSchema, to: jsonSchema }),
+  z.strictObject({ setting: instanceSettingsSchema.keyof(), secret: z.literal(true) }),
+]);
+export type SettingChange = z.infer<typeof settingChangeSchema>;
 
 /** What a new installation starts with. */
 export const DEFAULT_INSTANCE_SETTINGS: InstanceSettings = {

@@ -252,18 +252,20 @@ export const UNSEEN_CHANGE =
 
 /**
  * Refuses a question whose query and drawing take more than
- * `MAX_QUESTION_BYTES`. Only for someone who may see the question: it
+ * `MAX_QUESTION_BYTES`, naming it by `name` (null for one a dashboard's
+ * draft holds without one). Only for someone who may see the question: it
  * reads what is stored with what was sent.
  */
 export function checkQuestionSize(
-  name: string,
+  name: string | null,
   parts: { query: Query; visualization?: Visualization | undefined },
 ): void {
   const bytes = Buffer.byteLength(JSON.stringify(parts), "utf8");
   if (bytes <= MAX_QUESTION_BYTES) return;
+  const question = name === null ? "A question of this dashboard" : `The question “${name}”`;
   throw new NoviError(
     "invalid-request",
-    `The question “${name}” is too large to save: its query and chart settings take ${kilobytes(bytes)}, and a question can take up to ${kilobytes(MAX_QUESTION_BYTES)}. Make it smaller.`,
+    `${question} is too large to save: its query and chart settings take ${kilobytes(bytes)}, and a question can take up to ${kilobytes(MAX_QUESTION_BYTES)}. Make it smaller.`,
   );
 }
 

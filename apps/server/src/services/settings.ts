@@ -1,10 +1,13 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   DEFAULT_INSTANCE_SETTINGS,
+  INSTANCE_SETTING_SECRETS,
   type InstanceLimits,
   type InstanceSettings,
   instanceSettingsSchema,
   type Json,
   NoviError,
+  type SettingChange,
   type SettingsRead,
 } from "@novi/core";
 import { eq, inArray, sql } from "drizzle-orm";
@@ -66,12 +69,14 @@ export function readSettings(db: Database, limits: InstanceLimits): Promise<Sett
 /**
  * Changes the settings given, naming the revision they were read at, and
  * raises it. Refused with `conflict` when someone changed them since.
+ * Returns each setting whose value it changed, as the audit trail records
+ * it (`settingChanges`).
  */
 export async function updateSettings(
   executor: Executor,
   input: { revision: number } & Partial<InstanceSettings>,
   by: { userId: string | null; at: Date },
-): Promise<void> {
+): Promise<SettingChange[]> {
   const { revision, ...changes } = input;
   if (!(await bumpCounter(executor, SETTINGS_REVISION, revision, by.at))) {
     throw new NoviError(
@@ -79,7 +84,32 @@ export async function updateSettings(
       "Someone changed the settings while you were editing. Reload them and make your changes again.",
     );
   }
+  // Read after raising the revision: whoever raises it next waits for this transaction.
+  const before = await readInstanceSettings(executor);
   await writeInstanceSettings(executor, changes, by);
+  return settingChanges(before, changes);
+}
+
+/**
+ * Each setting `changes` gives a value other than the one it had, with
+ * both, or only its name for one core declares a secret
+ * (`INSTANCE_SETTING_SECRETS`), so neither value of a secret is written
+ * anywhere it is passed.
+ */
+export function settingChanges(
+  before: InstanceSettings,
+  changes: Partial<InstanceSettings>,
+): SettingChange[] {
+  const changed: SettingChange[] = [];
+  for (const setting of Object.keys(KEYS) as (keyof InstanceSettings)[]) {
+    const to = changes[setting];
+    const from = before[setting];
+    if (to === undefined || isDeepStrictEqual(from, to)) continue;
+    changed.push(
+      INSTANCE_SETTING_SECRETS[setting] ? { setting, secret: true } : { setting, from, to },
+    );
+  }
+  return changed;
 }
 
 export async function writeInstanceSettings(

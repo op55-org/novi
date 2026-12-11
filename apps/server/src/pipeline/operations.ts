@@ -243,16 +243,14 @@ async function runDraftCards(
   values: ParameterValues,
   choices: RunChoices,
 ): Promise<void> {
-  const judge = await draftRunJudge(env.services, env.scope.checker, dashboardId, draft.parameters);
+  const judge = await draftRunJudge(env.services, env.scope.checker, dashboardId, draft);
   const parameters = new Map(draft.parameters.map((parameter) => [parameter.id, parameter]));
   const unknown = Object.keys(values).find((id) => !parameters.has(id));
   if (unknown !== undefined) {
     throw new NoviError("invalid-request", `This dashboard has no filter "${unknown}".`);
   }
+  // The judge has held the draft to the save's bounds: its cards' ids among them.
   const byId = new Map(draft.cards.map((card) => [card.id, card]));
-  if (byId.size !== draft.cards.length) {
-    throw new NoviError("invalid-request", "Two cards have the same id.");
-  }
   const wanted = [...new Set(cardIds)];
 
   const runCard = async (cardId: string) => {

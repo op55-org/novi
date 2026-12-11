@@ -8,8 +8,10 @@ import {
   type DashboardDocument,
   type DashboardDraftRun,
   type DataAudience,
+  type Draft,
   type FieldOrigin,
   type FilterValues,
+  idSchema,
   type Me,
   type OwnedQuestion,
   type Parameter,
@@ -345,6 +347,14 @@ export class FakeDashboardApi {
   /** What a composed query answers. */
   answerQuery: (query: Query) => ResultSet = () => QUESTIONS.orders.answer(1);
   saves: DashboardDocument[] = [];
+  /** The agent's draft each save named (`draftId`), or null, in the order of `saves`. */
+  savedDrafts: (string | null)[] = [];
+  /**
+   * The person's drafts from agents, by id, as `GET /api/v1/drafts/:id`
+   * answers them: one saved is done, and answers as none, as the server
+   * does.
+   */
+  drafts = new Map<string, Draft>();
   calls: Call[] = [];
 
   callsTo(method: string, path: RegExp): Call[] {
@@ -882,8 +892,24 @@ export class FakeDashboardApi {
       };
       return ok(this.board);
     }
-    if (route === `PUT /api/v1/dashboards/${DASHBOARD_ID}`)
-      return this.save(body as unknown as DashboardDocument);
+    const draft = /^GET \/api\/v1\/drafts\/([^/]+)$/.exec(route);
+    if (draft?.[1]) {
+      const found = this.drafts.get(draft[1]);
+      return found
+        ? ok(found)
+        : refuse(404, "not-found", "There is no such draft, or it has expired.");
+    }
+    if (route === `PUT /api/v1/dashboards/${DASHBOARD_ID}`) {
+      const { draftId, ...document } = body;
+      if (draftId !== undefined && !idSchema.safeParse(draftId).success) {
+        return refuse(400, "invalid-request", "The request is not valid: draftId (body).");
+      }
+      const answer = this.save(document as unknown as DashboardDocument);
+      this.savedDrafts.push(typeof draftId === "string" ? draftId : null);
+      // As the server: the save finishes the person's own draft it names.
+      if (answer.status === 200 && typeof draftId === "string") this.drafts.delete(draftId);
+      return answer;
+    }
     void method;
     return refuse(404, "not-found", `The fake has no ${route}.`);
   }

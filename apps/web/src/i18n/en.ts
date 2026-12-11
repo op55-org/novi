@@ -9,6 +9,22 @@ import type { Catalog } from "./translate.ts";
 export const en: Catalog = {
   ...VIZ_MESSAGES,
   "{count} rows": { one: "{count} row", other: "{count} rows" },
+  "{name} changed their password and kept {count} tokens": {
+    one: "{name} changed their password and kept {count} token",
+    other: "{name} changed their password and kept {count} tokens",
+  },
+  "{name} set a password with a recovery link and kept {count} tokens": {
+    one: "{name} set a password with a recovery link and kept {count} token",
+    other: "{name} set a password with a recovery link and kept {count} tokens",
+  },
+  "{name} set a new password with a reset link and kept {count} tokens": {
+    one: "{name} set a new password with a reset link and kept {count} token",
+    other: "{name} set a new password with a reset link and kept {count} tokens",
+  },
+  "{name} signed out everywhere and kept {count} tokens": {
+    one: "{name} signed out everywhere and kept {count} token",
+    other: "{name} signed out everywhere and kept {count} tokens",
+  },
   "Download up to {count} rows": {
     one: "Download up to {count} row",
     other: "Download up to {count} rows",

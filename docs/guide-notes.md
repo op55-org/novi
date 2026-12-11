@@ -257,7 +257,8 @@ sampled yet is sampled after the next sync, if sampling is on.
   the agent's next request.
 - *Used … by …* names the client as it names itself.
 - A draft an agent saved opens from the link it gives you, as unsaved
-  changes; nothing is saved until you save it. Your drafts are listed
+  changes; nothing is saved until you save it, and once you save it, it
+  is no longer a draft. Your drafts are listed
   under your tokens, newest first, while you have any: each opens from
   there, or is discarded after you confirm. Nobody else sees them, an
   administrator included. A draft nobody opens for 30 days is removed. An

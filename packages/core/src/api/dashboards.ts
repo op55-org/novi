@@ -354,10 +354,13 @@ export const dashboardRoutes = {
     method: "PUT",
     path: "/api/v1/dashboards/:id",
     params: idParamsSchema,
-    body: dashboardDocumentSchema,
+    body: dashboardDocumentSchema.extend({
+      /** The agent's draft the editor opened these changes from, which saving them finishes. */
+      draftId: idSchema.optional(),
+    }),
     response: dashboardSchema,
     summary:
-      "Saves the whole document and writes a revision. Refused with `conflict` when someone saved since `revision`.",
+      "Saves the whole document and writes a revision. Refused with `conflict` when someone saved since `revision`. With `draftId`, finishes the person's own draft of that id, if it is still open; any other id changes nothing.",
   }),
   movePreview: defineRoute({
     method: "GET",

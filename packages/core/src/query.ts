@@ -414,6 +414,48 @@ export const parameterSchema = z.strictObject({
 });
 export type Parameter = z.infer<typeof parameterSchema>;
 
+/** How a parameter compares a column with its value: its operator, or its type's default. */
+export function parameterOperator(
+  parameter: Pick<Parameter, "type" | "operator">,
+): (typeof PARAMETER_OPERATORS)[number] {
+  return parameter.operator ?? (parameter.type === "date-range" ? "between" : "equals");
+}
+
+/**
+ * The properties of a parameter that decide what it asks of a column it is
+ * wired to: the condition its value writes (its type, its operator, whether
+ * it takes several values), and whether its values are listed from the
+ * column (a list of its own asks nothing of it; without one, the filter's
+ * values are the distinct values of the columns it is wired to).
+ */
+export const PARAMETER_ASKS = ["type", "operator", "multiple", "values"] as const;
+
+/**
+ * The properties of a parameter that ask nothing of a column: what it is
+ * called, where it is in the address, whether it needs a value, and the
+ * value it starts with. Every property of `parameterSchema` is in this list
+ * or in `PARAMETER_ASKS`, so one added later is decided, not forgotten.
+ */
+export const PARAMETER_ASKS_NOTHING = ["id", "name", "slug", "required", "default"] as const;
+
+/**
+ * What a parameter asks of the columns it is wired to, as one value: two
+ * parameters ask alike exactly when theirs are equal (`PARAMETER_ASKS`; an
+ * absent operator is its type's default, an absent `multiple` one value).
+ * A wire is the one it was when it was judged only while its parameter
+ * asks what it asked then: the save of a dashboard and the run of its
+ * draft judge it anew otherwise.
+ */
+export function parameterAsks(parameter: Parameter): string {
+  const asks: Record<(typeof PARAMETER_ASKS)[number], unknown> = {
+    type: parameter.type,
+    operator: parameterOperator(parameter),
+    multiple: parameter.multiple === true,
+    values: parameter.values?.source === "list" ? "list" : "columns",
+  };
+  return JSON.stringify(PARAMETER_ASKS.map((key) => asks[key]));
+}
+
 /**
  * What a parameter does to one query: adds a filter on a column to a stage of
  * a structured query (the column is read in that stage's input scope, so a

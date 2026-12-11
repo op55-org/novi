@@ -7,7 +7,7 @@ import {
   publishDraftOutput,
   visualizationInputSchema,
 } from "@novi/core";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { createDashboardWith, saveDashboard } from "../../content/dashboards.ts";
 import { createQuestion, updateQuestion, type WithinChange } from "../../content/questions.ts";
@@ -17,6 +17,7 @@ import { appLink } from "../answers.ts";
 import {
   type DraftRow,
   dashboardDocumentOf,
+  finishDraft,
   noDraft,
   ownDraft,
   questionDocumentOf,
@@ -46,13 +47,14 @@ function requireNames(parsed: { success: boolean; error?: z.ZodError }): void {
   );
 }
 
-/** Thrown inside a save's transaction when another call published the draft first; undoes the save. */
+/** Thrown inside a save's transaction when another save finished the draft first; undoes the save. */
 class PublishedMeanwhile extends Error {}
 
 /**
- * Marks the draft published by the save `changed` is, in that save's
- * transaction, and records the change's description with its revision.
- * Another call that published it first makes this one undo its save.
+ * Finishes the draft with the save `changed` is, in that save's
+ * transaction (`finishDraft`), and records the change's description with
+ * its revision. Another save that finished it first, another call's or its
+ * person's on the page, makes this one undo its save.
  */
 function markPublished(
   context: ToolContext,
@@ -61,16 +63,9 @@ function markPublished(
   done: () => void,
 ): WithinChange {
   return async (tx, changed) => {
-    const marked = await tx
-      .update(drafts)
-      .set({
-        publishedAt: new Date(context.now),
-        publishedId: changed.id,
-        publishedRevision: changed.revision,
-      })
-      .where(and(eq(drafts.id, row.id), isNull(drafts.publishedAt)))
-      .returning({ id: drafts.id });
-    if (marked.length === 0) throw new PublishedMeanwhile();
+    if (!(await finishDraft(tx, row.id, changed, new Date(context.now)))) {
+      throw new PublishedMeanwhile();
+    }
     await noteRevision(tx, context, row.kind, changed, change);
     done();
   };

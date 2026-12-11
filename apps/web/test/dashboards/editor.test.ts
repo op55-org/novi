@@ -1,12 +1,13 @@
 import { type Dashboard, dashboardDocumentSchema } from "@novi/core";
 import { describe, expect, it } from "vitest";
-import { documentOf } from "../../src/features/dashboards/document.ts";
+import { documentOf, draftOf } from "../../src/features/dashboards/document.ts";
 import {
   type EditorAction,
   type EditorState,
   editorReducer,
   initialEditor,
   isDirty,
+  restoredEditor,
 } from "../../src/features/dashboards/editor.ts";
 import {
   columnTarget,
@@ -628,5 +629,47 @@ describe("the dashboard's own questions", () => {
     expect(changed.present.cards[0]).toMatchObject({ question: { name: "Every week" } });
     expect(changed.saved.cards[0]).toMatchObject({ question: read });
     expect(run(changed, { type: "undo" }).present.cards[0]).toMatchObject({ question: read });
+  });
+});
+
+describe("the agent's draft changes were opened from", () => {
+  const DRAFT = "0193b000-0000-7000-8000-0000000a9004";
+  const opened = () => {
+    const { board } = shop();
+    const drafted = { ...draftOf(board), name: "Shop, as drafted" };
+    return {
+      board,
+      drafted,
+      state: restoredEditor(
+        { revision: board.revision, base: draftOf(board), draft: drafted, fromDraft: DRAFT },
+        board,
+      ),
+    };
+  };
+
+  it("stays through edits, undo, and someone else's save the changes are put on", () => {
+    const { board, state } = opened();
+    expect(state.fromDraft).toBe(DRAFT);
+    const theirs: Dashboard = { ...board, revision: 2, description: "Theirs" };
+    const next = run(
+      state,
+      { type: "rename", name: "Shop, mine" },
+      { type: "undo" },
+      { type: "rebase", dashboard: theirs },
+    );
+    expect(next.fromDraft).toBe(DRAFT);
+  });
+
+  it("goes once the changes are saved, or dropped", () => {
+    const { board, drafted, state } = opened();
+    const saved: Dashboard = { ...board, revision: 2, name: drafted.name };
+    expect(run(state, { type: "saved", dashboard: saved, sent: drafted }).fromDraft).toBeNull();
+    // Saved while more changes were made: what is left is the person's own.
+    const more = run(state, { type: "rename", name: "Shop, more" });
+    const left = run(more, { type: "saved", dashboard: saved, sent: drafted });
+    expect(isDirty(left)).toBe(true);
+    expect(left.fromDraft).toBeNull();
+    expect(run(state, { type: "discard" }).fromDraft).toBeNull();
+    expect(run(state, { type: "discard", dashboard: board }).fromDraft).toBeNull();
   });
 });

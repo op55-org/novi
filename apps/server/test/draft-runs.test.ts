@@ -436,6 +436,63 @@ describe("each wire the draft holds that is not the stored card's own", () => {
     expect(missing).toEqual(refused);
   });
 
+  it("a question of the dashboard's own whose query the draft changes: each of its wires is judged with the new query, by the run and the save alike", async () => {
+    const analyst = world.clients.analyst;
+    const ownId = newId();
+    const byStatus: Query = {
+      ...world.table("orders"),
+      stages: [
+        {
+          breakouts: [{ name: "status", expr: col("status") }],
+          aggregations: [{ name: "count", expr: call("count", []) }],
+        },
+      ],
+    };
+    const own: OwnedQuestion = {
+      id: ownId,
+      name: "Own orders",
+      description: null,
+      query: byStatus,
+      visualization: AUTO_VISUALIZATION,
+    };
+    const cardId = newId();
+    const parameters = [text("status", "Status")];
+    const id = await dashboardWith(
+      analyst,
+      world.ids.shared,
+      parameters,
+      [{ id: cardId, questionId: ownId, wiring: [statusWire] }],
+      [own],
+    );
+    // The draft makes it a question of customers, which have no status: the stored wire no
+    // longer fits what the card runs, and is not kept unjudged by either.
+    const byPlan: Query = {
+      ...world.table("customers"),
+      stages: [
+        {
+          breakouts: [{ name: "plan", expr: col("plan") }],
+          aggregations: [{ name: "count", expr: call("count", []) }],
+        },
+      ],
+    };
+    const draft: DraftCard[] = [
+      { id: cardId, questionId: ownId, query: byPlan, wiring: [statusWire] },
+    ];
+    const refused = outcome(await draftRun(analyst, id, parameters, draft), cardId);
+    expect(refused).toMatchObject({
+      error: { code: "invalid-query", details: { parameterId: "status" } },
+    });
+    expect(
+      await save(
+        analyst,
+        id,
+        parameters,
+        [{ id: cardId, questionId: ownId, wiring: [statusWire] }],
+        [{ ...own, query: byPlan, revision: 1 }],
+      ),
+    ).toEqual(refused.error);
+  });
+
   it("a wire to a column a row policy covers runs within the person's rows", async () => {
     const who = world.clients.regional;
     const cardId = newId();
@@ -528,6 +585,100 @@ describe("each wire the draft holds that is not the stored card's own", () => {
   });
 });
 
+describe("a stored wire whose filter asks something else", () => {
+  // Each filter as an administrator stored it, its wire to the card, a value for it, the filter
+  // changed in what it asks of the column, and a value for that.
+  const kinds: [
+    string,
+    Parameter,
+    CardWiring,
+    ParameterValues[string],
+    Parameter,
+    ParameterValues[string]?,
+  ][] = [
+    [
+      "text, from is to starts with",
+      text("status", "Status"),
+      statusWire,
+      "S",
+      { ...text("status", "Status"), operator: "starts-with" },
+    ],
+    [
+      "text, from one value to several",
+      text("status", "Status"),
+      statusWire,
+      "Shipped",
+      { ...text("status", "Status"), multiple: true },
+      ["Shipped", "Pending"],
+    ],
+    [
+      "text, from values of its own to the column's",
+      { ...text("status", "Status"), values: { source: "list", options: [{ value: "Shipped" }] } },
+      statusWire,
+      "Shipped",
+      text("status", "Status"),
+    ],
+    [
+      "number, from is to more than",
+      { id: "total", name: "Total", slug: "total", type: "number" },
+      { parameterId: "total", target: { type: "column", stage: 0, column: col("total") } },
+      100,
+      { id: "total", name: "Total", slug: "total", type: "number", operator: "greater-than" },
+    ],
+    [
+      "date, from on to before",
+      { id: "day", name: "Day", slug: "day", type: "date" },
+      { parameterId: "day", target: { type: "column", stage: 0, column: col("created_at") } },
+      "2025-06-01",
+      { id: "day", name: "Day", slug: "day", type: "date", operator: "less-than" },
+    ],
+  ];
+  // Who changes it, and the answer: someone who may see the card's question and not query its
+  // table is making the wire anew, and is refused it; someone who may query it is not.
+  const people: [Person, "refused" | "ok"][] = [
+    ["viewer", "refused"],
+    ["analyst", "ok"],
+  ];
+
+  for (const [kind, stored, wire, value, changed, changedValue = value] of kinds) {
+    for (const [who, expected] of people) {
+      it(`${kind}, by the ${who}: ${expected}, in the run of the draft and in its save alike`, async () => {
+        const client = world.clients[who];
+        const collectionId = who === "viewer" ? await ownCollection(client) : world.ids.shared;
+        const cardId = newId();
+        const card = { id: cardId, questionId: world.ids.questions.byStatus, wiring: [wire] };
+        const id = await dashboardWith(world.clients.admin, collectionId, [stored], [card]);
+        // As stored, the wire runs for both: it was judged when the administrator saved it.
+        const kept = outcome(
+          await draftRun(client, id, [stored], [card], { [stored.id]: value }),
+          cardId,
+        );
+        expect(kept).toMatchObject({ rows: expect.anything() });
+        // Renamed, it asks the same, and is kept as it was judged.
+        const renamed = { ...stored, name: `${stored.name} again` };
+        expect(
+          outcome(await draftRun(client, id, [renamed], [card], { [stored.id]: value }), cardId),
+        ).toMatchObject({ rows: expect.anything() });
+
+        const ran = outcome(
+          await draftRun(client, id, [changed], [card], { [stored.id]: changedValue }),
+          cardId,
+        );
+        const saved = await save(client, id, [changed], [card]);
+        if (expected === "refused") {
+          expect(ran).toMatchObject({
+            error: { code: "forbidden", details: { parameterId: stored.id } },
+          });
+          expect(saved).toEqual(ran.error);
+        } else {
+          expect(ran).toMatchObject({ rows: expect.anything() });
+          expect(saved).toBeNull();
+        }
+      });
+    }
+  }
+});
+
 describe("each card is judged as what it is", () => {
   it("a saved question the person may not see: refused where the dashboard shows it, one that does not exist where it does not", async () => {
     const builder = world.clients.builder;
@@ -580,7 +731,7 @@ describe("each card is judged as what it is", () => {
     expect(unseen).toEqual(nothing);
   });
 
-  it("refuses a value for a filter the draft does not have, and a wire to one", async () => {
+  it("refuses a value for a filter the draft does not have, and a wire to one, whole", async () => {
     const analyst = world.clients.analyst;
     const cardId = world.ids.cards.byStatus;
     const events = await draftRun(
@@ -591,14 +742,20 @@ describe("each card is judged as what it is", () => {
       { nowhere: "x" },
     );
     expect(wholeRefusal(events)).toMatchObject({ code: "invalid-request" });
+    // A wire to one is a draft the save would refuse whole, and the run refuses it so, before
+    // any card is judged or run.
     const wired = [{ id: cardId, questionId: world.ids.questions.byStatus, wiring: [createdWire] }];
-    const refused = outcome(
-      await draftRun(analyst, world.ids.dashboard, [text("status", "Status")], wired),
-      cardId,
+    const wiredEvents = await draftRun(
+      analyst,
+      world.ids.dashboard,
+      [text("status", "Status")],
+      wired,
     );
-    expect(refused).toMatchObject({ error: { code: "invalid-request" } });
+    const refused = wholeRefusal(wiredEvents);
+    expect(refused).toMatchObject({ code: "invalid-request" });
+    expect(wiredEvents.some((event) => event.type === "started")).toBe(false);
     expect(await save(analyst, world.ids.dashboard, [text("status", "Status")], wired)).toEqual(
-      refused.error,
+      refused,
     );
   });
 });
