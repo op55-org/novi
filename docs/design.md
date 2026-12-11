@@ -425,7 +425,7 @@ alone, and its one action.
 | No results | "No rows match", with the filters that caused it |
 | Error | What failed, why, and Retry; technical detail behind "Show details". In a box too small for that (a small card), the title and Retry on one line, why behind "Why?" |
 | No access | What is restricted and who can grant it |
-| Truncated | "Showing the first 2,000 rows" with a way to download all |
+| Truncated | "Showing the first 2,000 rows" with a way to download all; under a table whose rows come in no particular order, "2,000 of about 1.2 billion rows, in no particular order", or "The first 2,000 rows the database returned" where the count is not known |
 | Rows not shown | Under a drawing, the rows it leaves out and why: "3 rows have no Created at and are not shown" |
 | Made by a newer version | A chart whose settings a newer version of Novi saved: "This chart was made by a newer version of Novi", "Update Novi to draw it.", and Show as table |
 
