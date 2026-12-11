@@ -174,6 +174,11 @@ export class FakeQuestionApi {
   /** Whether a person (by id) can open a collection (by id); by default, one everyone can. */
   opens: (personId: string, collectionId: string) => boolean = (_person, collectionId) =>
     this.collections.find((node) => node.id === collectionId)?.audience.kind === "everyone";
+  /**
+   * Whether the server judged a first part of saved questions the person
+   * may build on none of: it answers with no questions and a cursor.
+   */
+  savedEmptyFirst = false;
   /** The values each field lists, by field id. */
   fieldValues = new Map<string, FilterValues>();
   /** What a run the server accepts answers: a result, or an error the server would send. */
@@ -517,12 +522,16 @@ export class FakeQuestionApi {
       });
     }
     if (route === `GET /api/v1/datasources/${DATASOURCE}/questions`) {
-      // As the server: the questions the person may build on, by name, those whose names hold
-      // the words; a part at a time, and a cursor it never gave is refused.
+      // As the server: the questions the person may build on, by name, those whose names or
+      // descriptions hold the words; a part at a time, and a cursor it never gave is refused.
       const words = call.query?.get("q")?.toLowerCase() ?? "";
       const listed = [...this.questions.values()]
         .filter((question) => !question.archived && question.dashboardId === null)
-        .filter((question) => question.name.toLowerCase().includes(words))
+        .filter(
+          (question) =>
+            question.name.toLowerCase().includes(words) ||
+            (question.description ?? "").toLowerCase().includes(words),
+        )
         .filter((question) => this.mayBuildOn(question))
         .sort((a, b) => a.name.localeCompare(b.name))
         .map((question) => ({
@@ -532,7 +541,7 @@ export class FakeQuestionApi {
           native: question.query.type === "native",
           columnsKnown: question.query.type !== "native" || question.resultColumns.length > 0,
         }));
-      const part = partOf(listed, call.query);
+      const part = partOf(listed, call.query, undefined, { emptyFirst: this.savedEmptyFirst });
       return part
         ? ok({ questions: part.items, nextCursor: part.nextCursor })
         : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");

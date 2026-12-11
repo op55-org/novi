@@ -193,10 +193,18 @@
   color: var(--ink-3);
 }
 
+/* The choices scroll here, with what reads more of them at their end. */
 .question-choices__list {
   max-height: min(320px, calc(var(--radix-popover-content-available-height, 480px) - 140px));
   margin-top: var(--space-1);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.question-choices__list > .ui-listbox {
+  max-height: none;
   padding: 0;
+  overflow: visible;
 }
 
 .question-choices .ui-item__end {
@@ -649,6 +657,7 @@
 
 .question-picker__list .question-choices__list {
   max-height: none;
+  overflow: visible;
 }
 
 .question-picker__list .question-choices__search {

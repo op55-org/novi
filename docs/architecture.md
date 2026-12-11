@@ -362,6 +362,9 @@ is offered as the data, or to join, beside the tables: `GET
 the source's questions the person may build on (`query` on every table
 each reads; for one in SQL, SQL on the source), and says of one in SQL
 whose columns are not known until it runs again (`columnsKnown: false`).
+The builder's list of data reads it as every list in parts: each source's
+first part, the next as the list is scrolled to its end, and what is
+typed in its search from the first part again.
 It lists none on a source whose engine builds no questions (no dialect),
 and no question written in another of the engine's languages. The builder
 offers a source to build on only when its summary says the engine builds

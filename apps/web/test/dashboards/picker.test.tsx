@@ -2,6 +2,7 @@ import { newId } from "@novi/core";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { observers } from "../observers.ts";
 import { useBoxes } from "../visualization/harness.tsx";
 import { DASHBOARD_ID, dashboard, questionCard } from "./fixtures.ts";
 import { FakeDashboardApi, openDashboard, QUESTIONS, question, shownOf } from "./harness.tsx";
@@ -16,42 +17,6 @@ import { FakeDashboardApi, openDashboard, QUESTIONS, question, shownOf } from ".
 afterEach(() => {
   vi.unstubAllGlobals();
 });
-
-/** Intersection observers the test fires itself. */
-function observers() {
-  const made: { callback: IntersectionObserverCallback; elements: Element[] }[] = [];
-  const Observer = class {
-    readonly #entry: { callback: IntersectionObserverCallback; elements: Element[] };
-    constructor(callback: IntersectionObserverCallback) {
-      this.#entry = { callback, elements: [] };
-      made.push(this.#entry);
-    }
-    observe(element: Element) {
-      this.#entry.elements.push(element);
-    }
-    unobserve() {}
-    disconnect() {
-      this.#entry.elements = [];
-    }
-    takeRecords() {
-      return [];
-    }
-  };
-  return {
-    Observer,
-    /** Brings the element matching `selector` into view, for whoever observes it. */
-    show(selector: string) {
-      for (const entry of made) {
-        const element = entry.elements.find((each) => each.matches(selector));
-        if (!element) continue;
-        entry.callback(
-          [{ target: element, isIntersecting: true } as unknown as IntersectionObserverEntry],
-          {} as IntersectionObserver,
-        );
-      }
-    },
-  };
-}
 
 /** Records every scroll of an element into view, with the element. */
 function watchScrolls() {

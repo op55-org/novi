@@ -7,7 +7,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { questionMetadata } from "../../src/features/questions/metadata.ts";
 import { sentenceText } from "../../src/features/questions/naming.ts";
 import { newQuestionSearch } from "../../src/features/questions/start.ts";
+import { observers } from "../observers.ts";
 import { useBoxes } from "../visualization/harness.tsx";
+import { refuse } from "../wire.ts";
 import { customers, DATASOURCE, datasource, orders, ordersQuery } from "./fixtures.tsx";
 import { FakeQuestionApi, openQuestion, savedQuestion } from "./harness.tsx";
 
@@ -279,6 +281,105 @@ describe("data from another table", () => {
     expect(
       within(popover).getByRole("link", { name: "Open “Refunds by hand”" }).getAttribute("href"),
     ).toBe(`/question/${WRITTEN}`);
+  });
+});
+
+describe("the saved questions offered as data", () => {
+  useBoxes(1200, 800);
+
+  /** The shop with `count` more saved questions on Customers, "Customers 001" on. */
+  function withMany(count: number): FakeQuestionApi {
+    const api = shop();
+    const query: StructuredQuery = {
+      type: "structured",
+      version: 1,
+      datasourceId: DATASOURCE,
+      source: { type: "table", schema: null, table: "customers" },
+      stages: [{}],
+    };
+    for (let n = 1; n <= count; n++) {
+      const id = `0193b000-0000-7000-8000-${String(n).padStart(12, "0")}`;
+      const name = `Customers ${String(n).padStart(3, "0")}`;
+      api.questions.set(id, savedQuestion(id, name, query));
+    }
+    return api;
+  }
+
+  it("are read a part at a time: the first, the next as the list's end comes into view, the rest by search", async () => {
+    const api = withMany(120);
+    const seen = observers();
+    vi.stubGlobal("IntersectionObserver", seen.Observer);
+    const { user } = await onOrders(api);
+    const popover = await add(user, "Data from another table");
+    await within(popover).findByRole("group", { name: "Saved questions" });
+    // The group is drawn again as the list changes: found each time.
+    const listed = () =>
+      within(within(popover).getByRole("group", { name: "Saved questions" }))
+        .getAllByRole("option")
+        .map((option) => option.textContent);
+    const asked = () =>
+      api
+        .callsTo("GET", /\/datasources\/[^/]+\/questions/)
+        .map((call) => call.query?.get("cursor") ?? null);
+    // Big customers and the first 49 of 120, by name: one part.
+    await waitFor(() => expect(listed()).toHaveLength(50));
+    expect(listed().at(-1)).toBe("Customers 049");
+    expect(asked()).toEqual([null]);
+
+    // The end of the list comes into view: the next part, then the last.
+    seen.show(".ui-load-more");
+    await waitFor(() => expect(listed()).toHaveLength(100));
+    seen.show(".ui-load-more");
+    await waitFor(() => expect(listed()).toHaveLength(121));
+    expect(listed().at(-1)).toBe("Customers 120");
+    expect(asked()).toEqual([null, "at-50", "at-100"]);
+    expect(within(popover).queryByRole("button", { name: "Show more" })).toBeNull();
+
+    // A search asks the server, from its first part again.
+    await user.type(within(popover).getByRole("combobox"), "Customers 11");
+    await waitFor(() =>
+      expect(
+        api
+          .callsTo("GET", /\/datasources\/[^/]+\/questions/)
+          .at(-1)
+          ?.query?.get("q"),
+      ).toBe("Customers 11"),
+    );
+    await waitFor(() => expect(listed()).toHaveLength(10));
+    expect(listed()[0]).toBe("Customers 110");
+  });
+
+  it("are read on past a part that holds none, and say so when the next part fails, with Retry", async () => {
+    const api = withMany(60);
+    api.savedEmptyFirst = true;
+    const seen = observers();
+    vi.stubGlobal("IntersectionObserver", seen.Observer);
+    const { user } = await onOrders(api);
+    const popover = await add(user, "Data from another table");
+    await within(popover).findByRole("group", { name: "Saved questions" });
+    const options = () =>
+      within(within(popover).getByRole("group", { name: "Saved questions" })).getAllByRole(
+        "option",
+      );
+    await waitFor(() => expect(options()).toHaveLength(50));
+    expect(
+      api
+        .callsTo("GET", /\/datasources\/[^/]+\/questions/)
+        .map((call) => call.query?.get("cursor") ?? null),
+    ).toEqual([null, "at-0"]);
+
+    const restore = api.wire.failWhile("GET", /\/datasources\/[^/]+\/questions/, () =>
+      refuse(500, "internal", "Something went wrong."),
+    );
+    seen.show(".ui-load-more");
+    expect(await within(popover).findByRole("alert")).toHaveProperty(
+      "textContent",
+      "The rest of the list could not be loaded.",
+    );
+    expect(options()).toHaveLength(50);
+    restore();
+    await user.click(within(popover).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(options()).toHaveLength(61));
   });
 });
 
