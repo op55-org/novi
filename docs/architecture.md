@@ -2460,7 +2460,10 @@ view; the database does the work.
   which reads again past the cache. A reading that ended says "These rows
   are out of date." with Refresh; a part that could not be read says
   "Some rows could not be read." and why, with Retry; where a list cannot
-  be read on past a row, the line says why, and the rows read stay.
+  be read on past a row, the line says why, and the rows read stay. The
+  line is the one place these are said: Herceg's own notice under the
+  rows, which says them in fixed English with a button of its own, is
+  not shown.
 - Do so on the question page, a dashboard's card and the card opened
   large, Browse data, and the SQL editor. A table whose answer holds every
   row is drawn from that answer, with everything the table does.

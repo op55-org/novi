@@ -102,6 +102,17 @@
   min-height: 0;
 }
 
+/*
+ * The line under the table says when rows could not be read or are out of
+ * date, in Novi's words, with Retry or Refresh. Herceg's own notice says the
+ * same in fixed English with a second button, so it is not shown; hidden, it
+ * takes no room from the rows. Three classes, to outrank Herceg's rule,
+ * which it adds to the page after Novi's styles.
+ */
+.viz-reading__grid .herceg-grid .hg-status {
+  display: none;
+}
+
 /* A visualization that draws itself: its own content, kept in its box. */
 .viz-element {
   margin: 0;
