@@ -3019,8 +3019,9 @@ too, for scheduled reports.
   in what it asks, or left out, by someone who may not see every card is
   refused whole too, before any card is judged (see "What someone who may
   not see every card may change"). A wire is judged once in
-  a request, a run's or a save's, for each question or query, filter, and
-  target, however many cards repeat it.
+  a request, a run's or a save's, for each query judged (a saved
+  question's as read, so two cards that read it at two revisions are
+  judged apart), filter, and target, however many cards repeat it.
   Each card is judged as what it is: a saved question as a run of it as
   saved, a query of the draft as one the person composed. Each wire that
   is not the stored card's own is judged as the save judges it, by the

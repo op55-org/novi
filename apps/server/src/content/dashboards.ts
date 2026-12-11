@@ -746,7 +746,7 @@ async function checkWiring(
       checker,
       {
         query: question.row.query,
-        runs: runsKey({ questionId: card.questionId }),
+        runs: runsKey(question.row.query),
         wiring: card.wiring ?? [],
       },
       compared,
@@ -787,13 +787,12 @@ function wiredFilters(
 type Judged = Map<string, Promise<void>>;
 
 /**
- * What a card's wires are judged on, as a key: a saved question by its id
- * (one request reads one query for it), a query a person composed by what
- * it is.
+ * What a card's wires are judged on, as a key: the query judged, whether a
+ * saved question's as read or one a person composed. Two cards that read
+ * one question at two revisions in one request are judged apart.
  */
-function runsKey(card: { questionId: string; query?: Query | undefined }): string {
-  if (card.query === undefined) return `question:${card.questionId}`;
-  return `query:${createHash("sha256").update(JSON.stringify(card.query)).digest("base64url")}`;
+function runsKey(query: Query): string {
+  return `query:${createHash("sha256").update(JSON.stringify(query)).digest("base64url")}`;
 }
 
 /**
@@ -935,7 +934,7 @@ export async function draftRunJudge(
       await authorizeCardWires(
         services,
         checker,
-        { query, runs: runsKey(card), wiring: card.wiring },
+        { query, runs: runsKey(query), wiring: card.wiring },
         compared,
         filters,
         judged,
