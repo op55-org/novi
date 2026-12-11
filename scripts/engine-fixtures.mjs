@@ -6,8 +6,9 @@
 // their settings forms, as `GET /api/v1/sign-in-provider-kinds` lists them
 // (less the address each would be given, which depends on what is saved).
 // The compiler's and the drivers' tests hold the engines they run on to the
-// engines the server registers: each engine's driver, dialect, and the
-// languages its questions are written in, with their lexical rules.
+// engines the server registers: each engine's driver, dialect, the
+// languages its questions are written in, with their lexical rules, and
+// how its dialect reads the date-and-time types its driver reports.
 // With `--check`, writes nothing and fails when a fixture is out of date.
 // Run with `pnpm fixtures` and `pnpm fixtures:check`.
 
@@ -35,6 +36,12 @@ const registered = registry.list().map((engine) => ({
   languages: engineLanguages(engine).map((language) => ({
     id: language.id,
     syntax: language.syntax,
+  })),
+  // How the dialect reads each date-and-time type its driver reports (`Dialect.nativeTimes`).
+  nativeTimes: (engine.dialect?.nativeTimes ?? []).map((type) => ({
+    pattern: type.pattern.source,
+    flags: type.pattern.flags,
+    time: type.time,
   })),
 }));
 const kinds = builtinSignInProviders()

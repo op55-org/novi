@@ -1,10 +1,11 @@
 import { DatabaseSync } from "node:sqlite";
-import type {
-  Connection,
-  Driver,
-  DriverValue,
-  IntrospectedTable,
-  RunHandle,
+import {
+  type Connection,
+  DEFAULT_STATEMENT_LIMIT,
+  type Driver,
+  type DriverValue,
+  type IntrospectedTable,
+  type RunHandle,
 } from "@novi/connectors";
 import {
   call,
@@ -93,6 +94,8 @@ function toyDriver(id: string, options: ToyOptions): Driver {
     form: {
       sections: [{ controls: [{ key: "region", kind: "text", label: "Only this region" }] }],
     },
+    defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,
+    statementLimitPerServer: false,
     capabilities: {
       structured: options.structured ?? options.binds,
       native: true,

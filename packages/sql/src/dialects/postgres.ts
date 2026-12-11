@@ -172,6 +172,13 @@ export const postgres: Dialect = {
   id: "postgres",
   displayName: "PostgreSQL",
   maxParams: 65_535,
+  mergesSubqueries: false,
+  maxStatementBytes: null,
+  aggregateConflict: null,
+  orderByOutputs: "alias",
+  orderByInputs: "select",
+  definite: null,
+  session: {},
   // A subquery with an OFFSET is never pulled up into the query around it.
   fence: "OFFSET 0",
   maxInList: 65_535,
@@ -238,6 +245,10 @@ export const postgres: Dialect = {
       }
     },
     ordered: new Set(["instant", "local", "date", "epoch-seconds", "epoch-ms"]),
+    // Microseconds, unless the type names three digits or fewer (`timestamp(3) with time zone`).
+    finerThanMilliseconds: (type) => !/\(\s*[0-3]\s*\)/.test(type),
+    storedInstant: null,
+    zoneRange: null,
     toLocal: (instant, name) => sql`(${instant} AT TIME ZONE ${zone(name)})`,
     fromLocal,
     shownLocal,
@@ -298,4 +309,8 @@ export const postgres: Dialect = {
     placeholders: { question: false, dollarNumber: true, named: [] },
   },
   defaultTemporalStorage: "instant",
+  nativeTimes: [
+    { pattern: /^timestamptz$/, time: "instant" },
+    { pattern: /^timestamp$/, time: "source-local" },
+  ],
 };

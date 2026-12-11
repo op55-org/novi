@@ -44,20 +44,21 @@ import {
   waitedOut,
 } from "../../run-control.ts";
 import { checkStatement } from "../../statement-gate.ts";
-import type {
-  ConnectContext,
-  Connection,
-  Driver,
-  DriverValue,
-  IntrospectedTable,
-  IntrospectOptions,
-  RunColumn,
-  RunEnd,
-  RunHandle,
-  RunOptions,
-  RunRequest,
-  SqlParam,
-  StopOutcome,
+import {
+  type ConnectContext,
+  type Connection,
+  DEFAULT_STATEMENT_LIMIT,
+  type Driver,
+  type DriverValue,
+  type IntrospectedTable,
+  type IntrospectOptions,
+  type RunColumn,
+  type RunEnd,
+  type RunHandle,
+  type RunOptions,
+  type RunRequest,
+  type SqlParam,
+  type StopOutcome,
 } from "../../types.ts";
 import {
   exactNumbers,
@@ -323,6 +324,9 @@ export function influxdbDriver(): Driver {
     id: "influxdb",
     displayName: "InfluxDB",
     form: FORM,
+    // A server, which every server of an installation shares.
+    defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,
+    statementLimitPerServer: false,
     capabilities: {
       structured: true,
       native: true,

@@ -250,6 +250,8 @@ export const POSTGRES: EngineDescriptor = {
     },
   ],
   flagTypes: { lacking: "PostgreSQL keeps true and false in boolean, which holds nothing else" },
+  fineInstant: { type: "timestamptz", storage: "instant", value: (iso) => iso },
+  fineLocal: { type: "timestamp", storage: "local", value: (iso) => iso },
   times: POSTGRES_TIMES,
   rangeIndex: (table, name, column) => `CREATE INDEX ${quote(name)} ON ${table} (${quote(column)})`,
   orderedTable: (table, columns) =>

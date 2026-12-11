@@ -293,10 +293,36 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
     next: (start) => shiftBucket(start, 1, unit, report, weekStart),
   });
 
+  /** Whether a column of `databaseType` holds times finer than milliseconds (`TimeDialect.finerThanMilliseconds`). */
+  const finer = (databaseType: string | undefined): boolean =>
+    databaseType !== undefined && t.finerThanMilliseconds?.(databaseType) === true;
+
+  /**
+   * A comparison with the millisecond `at` names, as a column's values are
+   * shown, from comparisons of the column with instants: `= at` is the
+   * range from `at` to the next millisecond.
+   */
+  const byMillisecond = (
+    operator: Comparison,
+    at: number,
+    compare: (how: Comparison, instant: number) => Sql,
+  ): Sql => {
+    switch (operator) {
+      case "=":
+        return sql`(${compare(">=", at)} AND ${compare("<", at + 1)})`;
+      case "<=":
+        return compare("<", at + 1);
+      case ">":
+        return compare(">=", at + 1);
+      default:
+        return compare(operator, at);
+    }
+  };
+
   /**
    * The one stored value of a column equal to an instant, where the column
    * equal to it is that stored value: undefined where the equality is
-   * written otherwise (a wall-clock reading near a clock change, an instant
+   * written otherwise (a wall-clock reading near a clock change, a time
    * finer than milliseconds, which equals the millisecond as a range), and
    * `none` where no stored value is equal to it (a day, against an instant
    * that is not its midnight).
@@ -307,15 +333,13 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
     databaseType: string | undefined,
   ): ListChoice | "none" | undefined => {
     if (!t.ordered.has(stored.storage)) return undefined;
+    if ((stored.storage === "instant" || stored.storage === "local") && finer(databaseType)) {
+      return undefined;
+    }
     switch (stored.storage) {
       case "instant":
         // In the column's own terms where the dialect has them (`compareStored`).
-        if (
-          t.storedInstant !== undefined ||
-          (databaseType !== undefined && t.finerThanMilliseconds?.(databaseType) === true)
-        ) {
-          return undefined;
-        }
+        if (t.storedInstant !== null) return undefined;
         return databaseType !== undefined && t.instantAs?.(databaseType) === "local"
           ? { value: formatLocal(at, "UTC"), kind: "local" }
           : { value: at, kind: "instant" };
@@ -371,18 +395,7 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
             (local ? param(formatLocal(instant, "UTC"), "local") : param(instant, "instant"));
           return sql`(${column} ${raw(how)} ${bound})`;
         };
-        if (databaseType !== undefined && t.finerThanMilliseconds?.(databaseType) === true) {
-          // The millisecond `at` names, as the column's values are shown.
-          switch (operator) {
-            case "=":
-              return sql`(${compare(">=", at)} AND ${compare("<", at + 1)})`;
-            case "<=":
-              return compare("<", at + 1);
-            case ">":
-              return compare(">=", at + 1);
-          }
-        }
-        return compare(operator, at);
+        return finer(databaseType) ? byMillisecond(operator, at, compare) : compare(operator, at);
       }
       case "epoch-seconds": {
         const seconds = at / 1000;
@@ -393,7 +406,9 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
       case "date":
         return compareDate(operator, column, at, report);
       case "local":
-        return compareLocal(operator, column, at);
+        return finer(databaseType)
+          ? byMillisecond(operator, at, (how, instant) => compareLocal(how, column, instant))
+          : compareLocal(operator, column, at);
       default:
         return undefined;
     }
@@ -540,7 +555,7 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
   const inZoneRange = (written: Sql, condition: Condition, value: Compiled): Sql => {
     const range = t.zoneRange;
     const zoned = report !== "UTC" || (value.time === "source-local" && source !== "UTC");
-    if (range === undefined || !zoned || condition.kind === "none" || value.time === "date") {
+    if (range === null || !zoned || condition.kind === "none" || value.time === "date") {
       return written;
     }
     const [first, last] = range.surely;

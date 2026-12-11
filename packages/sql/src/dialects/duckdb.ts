@@ -335,6 +335,16 @@ export const duckdb: Dialect = {
   id: "duckdb",
   displayName: "DuckDB",
   maxParams: 65_535,
+  // Computes a subquery's columns once: no fence.
+  fence: null,
+  mergesSubqueries: false,
+  maxStatementBytes: null,
+  aggregateConflict: null,
+  orderByOutputs: "alias",
+  orderByInputs: "select",
+  definite: null,
+  freeOrder: null,
+  session: {},
   maxInList: 65_535,
   joinStrategies: new Set(["left", "inner", "right", "full"]),
   functions,
@@ -400,6 +410,10 @@ export const duckdb: Dialect = {
       }
     },
     ordered: new Set(["instant", "local", "date", "epoch-seconds", "epoch-ms"]),
+    // Microseconds (`TIMESTAMPTZ`) or nanoseconds (`TIMESTAMP_NS`); not `TIMESTAMP_MS` or `TIMESTAMP_S`.
+    finerThanMilliseconds: (type) => !/^TIMESTAMP_(?:MS|S)\b/i.test(type),
+    storedInstant: null,
+    zoneRange: null,
     toLocal: (instant, name) => sql`TIMEZONE(${zone(name)}, ${instant})`,
     fromLocal,
     shownLocal,
@@ -472,4 +486,8 @@ export const duckdb: Dialect = {
     placeholders: { question: true, dollarNumber: true, named: ["$"] },
   },
   defaultTemporalStorage: "local",
+  nativeTimes: [
+    { pattern: /^TIMESTAMP(?:_NS)? WITH TIME ZONE$|^TIMESTAMPTZ$|^TIMESTAMP_TZ/, time: "instant" },
+    { pattern: /^(?:TIMESTAMP|DATETIME)/, time: "source-local" },
+  ],
 };

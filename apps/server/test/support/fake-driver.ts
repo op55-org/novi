@@ -2,6 +2,7 @@ import {
   type ConnectContext,
   type Connection,
   createConnectContext,
+  DEFAULT_STATEMENT_LIMIT,
   type Driver,
   type IntrospectedColumn,
   type IntrospectedTable,
@@ -98,6 +99,8 @@ export function createFakeDriver(state: FakeState, id = "fake"): Driver {
         },
       ],
     },
+    defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,
+    statementLimitPerServer: false,
     capabilities: {
       structured: true,
       native: true,

@@ -1,13 +1,14 @@
 import { NoviError } from "@novi/core";
 import type pg from "pg";
-import type {
-  Connection,
-  Driver,
-  IntrospectedTable,
-  IntrospectOptions,
-  RunHandle,
-  RunOptions,
-  RunRequest,
+import {
+  type Connection,
+  DEFAULT_STATEMENT_LIMIT,
+  type Driver,
+  type IntrospectedTable,
+  type IntrospectOptions,
+  type RunHandle,
+  type RunOptions,
+  type RunRequest,
 } from "../../types.ts";
 import { readServerSettings, type ServerFormOptions, serverForm } from "../server-settings.ts";
 import {
@@ -36,6 +37,9 @@ export function postgresDriver(): Driver {
     id: "postgres",
     displayName: "PostgreSQL",
     form: serverForm(FORM_OPTIONS),
+    // A server, which every server of an installation shares.
+    defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,
+    statementLimitPerServer: false,
     capabilities: {
       structured: true,
       native: true,

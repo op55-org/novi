@@ -92,3 +92,4 @@ export {
 } from "./synced/sync.ts";
 export type * from "./synced/types.ts";
 export type * from "./types.ts";
+export { DEFAULT_STATEMENT_LIMIT } from "./types.ts";

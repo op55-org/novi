@@ -242,7 +242,7 @@ forEachDialect(({ id, dialect }) => {
       // copy each definition into its uses and double its work at each level:
       // where the dialect fences one (`Dialect.fence`), each is fenced.
       const fence = dialect.fence;
-      if (fence !== undefined) expect(text.split(`${fence})`).length - 1).toBe(30);
+      if (fence !== null) expect(text.split(`${fence})`).length - 1).toBe(30);
     });
 
     it("keep a limit for the stage's own select under a filter on a custom column", () => {

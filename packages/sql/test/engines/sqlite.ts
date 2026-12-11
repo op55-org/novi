@@ -100,6 +100,9 @@ export const SQLITE: EngineDescriptor = {
     lacking:
       "Not described for SQLite: it keeps true and false as the whole numbers 1 and 0, in a type of no kind of its own",
   },
+  // Text, which its driver reports for a type named for times (`DATETIME`).
+  fineInstant: { type: "DATETIME", storage: "iso-text", value: (iso) => iso },
+  fineLocal: { lacking: "SQLite's times are text, which its driver reads one way (`fineInstant`)" },
   times: {
     instant: (s) => `STRFTIME('%Y-%m-%dT%H:%M:%fZ', ${s}, 'unixepoch')`,
     local: (s) => `STRFTIME('%Y-%m-%d %H:%M:%S', ${s}, 'unixepoch')`,

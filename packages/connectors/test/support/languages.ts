@@ -30,3 +30,13 @@ export function syntaxOf(id: string, language: string = SQL_LANGUAGE): NativeSyn
 /** A connect context for the engine `id` as the server makes one: its languages, and `options`. */
 export const contextFor = (id: string, options: ConnectContextOptions = {}): ConnectContext =>
   createConnectContext({ languages: languagesOf(id), ...options });
+
+/**
+ * The patterns of the date-and-time types the engine `id`'s dialect
+ * classifies (`Dialect.nativeTimes`), as the server registers them.
+ */
+export function nativeTimesOf(id: string): RegExp[] {
+  const engine = registered.find((each) => each.id === id);
+  if (engine === undefined) throw new Error(`The server registers no engine named ${id}.`);
+  return engine.nativeTimes.map((type) => new RegExp(type.pattern, type.flags));
+}

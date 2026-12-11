@@ -22,6 +22,7 @@ import {
   type RunRead,
   type StopOutcome,
 } from "../../src/index.ts";
+import { nativeTimesOf } from "./languages.ts";
 
 declare module "vitest" {
   export interface TaskMeta {
@@ -419,7 +420,7 @@ async function notObserved(context: TestContext, what: string, why: Lacking): Pr
  * The suite on one engine, in a block marked with its name (`meta.engine`)
  * for the run's summary (`scripts/engine-cases-reporter.mjs`).
  */
-export function describeConformance(instance: ConformanceInstance): void {
+export function describeConformance(id: string, instance: ConformanceInstance): void {
   const { name } = instance;
   describe(`${name} conformance`, { timeout: 60_000, meta: { engine: name } }, () => {
     let engine: Engine;
@@ -524,6 +525,27 @@ export function describeConformance(instance: ConformanceInstance): void {
         const wide = column("wide");
         expect(wide.lossy).toBe(true);
         expect(at(wide.data, 0)).toBe(Number("12345678901234567890.123"));
+      }
+    });
+
+    it("reports only date-and-time types its dialect classifies (Dialect.nativeTimes)", async () => {
+      const classified = nativeTimesOf(id);
+      const reported: { name: string; databaseType: string }[] = [];
+      // `orders.created_at` too, where the fixture has the common shape (`Engine.listing`).
+      const asked = [engine.typesDemo ?? "SELECT * FROM types_demo ORDER BY id"];
+      if (engine.listing === undefined) asked.push("SELECT created_at FROM orders");
+      for (const text of asked) {
+        const handle = await run(connection, text);
+        reported.push(...handle.columns.filter((column) => column.baseType === "datetime"));
+        await handle.batches[Symbol.asyncIterator]().return?.();
+      }
+      expect(reported.length).toBeGreaterThan(0);
+      for (const column of reported) {
+        expect({
+          column: column.name,
+          type: column.databaseType,
+          classified: classified.some((pattern) => pattern.test(column.databaseType)),
+        }).toEqual({ column: column.name, type: column.databaseType, classified: true });
       }
     });
 

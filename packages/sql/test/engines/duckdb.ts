@@ -132,6 +132,8 @@ export const DUCKDB: EngineDescriptor = {
     { name: "uid", type: "UUID", values: UUIDS, foreign: ["nope", LOUD_UUID], stored: true },
   ],
   flagTypes: { lacking: "DuckDB keeps true and false in BOOLEAN, which holds nothing else" },
+  fineInstant: { type: "TIMESTAMPTZ", storage: "instant", value: (iso) => iso },
+  fineLocal: { type: "TIMESTAMP", storage: "local", value: (iso) => iso },
   times: {
     instant: (s) => `TIMESTAMPTZ '1970-01-01 00:00:00+00' + to_seconds(${s})`,
     local: (s) => `TIMESTAMP '1970-01-01 00:00:00' + to_seconds(${s})`,

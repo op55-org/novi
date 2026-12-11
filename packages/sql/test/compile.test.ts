@@ -1,10 +1,10 @@
-import type { Json } from "@novi/core";
+import type { Json, NativeQuery, QueryColumn, StructuredQuery } from "@novi/core";
 import { call, col, isNoviError, lit, metadataFrom } from "@novi/core";
 import { builtinFunctions, resolve } from "@novi/query";
 import { describe, expect, it } from "vitest";
 import { compile, tryCompile } from "../src/index.ts";
 import { forEachDialect } from "./engines.ts";
-import { relations, tableQuery } from "./fixtures.ts";
+import { DATASOURCE, relations, tableQuery } from "./fixtures.ts";
 
 /**
  * What every dialect's compiler refuses, and how. The SQL each dialect
@@ -93,6 +93,45 @@ forEachDialect((descriptor) => {
       expect(() => compile(resolve(query, metadata), dialect, settings)).toThrow(
         "There is no column named nope here.",
       );
+    });
+
+    it("refuses a hand-written question's date and time of a type it does not classify, where it is read", () => {
+      const native: NativeQuery = {
+        type: "native",
+        version: 1,
+        language: "sql",
+        datasourceId: DATASOURCE,
+        text: "select 1 as n, null as t",
+        tags: [],
+      };
+      const column = (name: string, baseType: QueryColumn["baseType"], databaseType: string) => ({
+        name,
+        displayName: name,
+        baseType,
+        kind: "raw" as const,
+        role: "dimension" as const,
+        databaseType,
+      });
+      const columns: QueryColumn[] = [
+        column("n", "integer", "integer"),
+        column("t", "datetime", "a time of no known kind"),
+      ];
+      const named = metadataFrom(relations(descriptor.id), { native: { name: "Native", columns } });
+      const asking = (field: string): StructuredQuery => ({
+        type: "structured",
+        version: 1,
+        datasourceId: DATASOURCE,
+        source: { type: "question", questionId: "native" },
+        stages: [{ fields: [col(field)] }],
+      });
+      const questions = { native: { type: "native" as const, query: native, values: {} } };
+      expect(() =>
+        compile(resolve(asking("t"), named), dialect, { ...settings, questions }),
+      ).toThrow(/of the type a time of no known kind/);
+      // A question that does not read it is not refused.
+      expect(() =>
+        compile(resolve(asking("n"), named), dialect, { ...settings, questions }),
+      ).not.toThrow();
     });
 
     it("refuses a row limit that is not a whole number", () => {

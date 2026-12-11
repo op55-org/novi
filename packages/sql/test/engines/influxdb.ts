@@ -268,6 +268,16 @@ export const INFLUXDB: EngineDescriptor = {
     lacking: "InfluxDB keeps true and false in a boolean field, which holds nothing else",
   },
   // Its tables hold times only in `time`: days, instants, and readings are text.
+  // Only a table's `time` holds instants; its nanoseconds, as `create` takes them.
+  fineInstant: {
+    type: "Timestamp(ns)",
+    storage: "instant",
+    value: (iso) =>
+      (BigInt(Date.parse(iso)) * 1_000_000n + BigInt(iso.slice(23, 26)) * 1000n).toString(),
+  },
+  fineLocal: {
+    lacking: "InfluxDB's one column of times, `time`, holds instants; wall-clock readings are text",
+  },
   times: {
     instant: (s) => `to_char(to_timestamp_seconds(${s}), '%Y-%m-%dT%H:%M:%S%.3fZ')`,
     local: (s) => `to_char(to_timestamp_seconds(${s}), '%Y-%m-%d %H:%M:%S')`,

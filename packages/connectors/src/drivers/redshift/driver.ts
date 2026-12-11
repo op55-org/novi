@@ -7,14 +7,15 @@ import {
   redact,
   unavailable,
 } from "../../errors.ts";
-import type {
-  Connection,
-  Driver,
-  IntrospectedTable,
-  IntrospectOptions,
-  RunHandle,
-  RunOptions,
-  RunRequest,
+import {
+  type Connection,
+  DEFAULT_STATEMENT_LIMIT,
+  type Driver,
+  type IntrospectedTable,
+  type IntrospectOptions,
+  type RunHandle,
+  type RunOptions,
+  type RunRequest,
 } from "../../types.ts";
 import { type WireEngine, WirePool } from "../postgres/wire.ts";
 import {
@@ -252,6 +253,9 @@ export function redshiftDriver(): Driver {
     id: "redshift",
     displayName: "Amazon Redshift",
     form: serverForm(FORM_OPTIONS),
+    // A cluster, which queues statements past its own slots (WLM).
+    defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,
+    statementLimitPerServer: false,
     capabilities: {
       structured: true,
       native: true,

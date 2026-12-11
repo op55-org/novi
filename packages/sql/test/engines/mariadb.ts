@@ -3,6 +3,8 @@ import { mariadb } from "../../src/index.ts";
 import { INDEX_READ, OWN_SCHEMA } from "./common.ts";
 import type { Engine, EngineDescriptor, Lacking } from "./descriptor.ts";
 import {
+  FAMILY_FINE_INSTANT,
+  FAMILY_FINE_LOCAL,
   FAMILY_FLAG_TYPES,
   FAMILY_NUMBERS,
   FAMILY_REFUSED_NUMBERS,
@@ -42,6 +44,8 @@ export const MARIADB: EngineDescriptor = {
   sequence: (from, to) => ({ from: `\`${OWN_SCHEMA}\`.seq_${from}_to_${to}`, n: "seq" }),
   textTypes: FAMILY_TEXT_TYPES,
   flagTypes: FAMILY_FLAG_TYPES,
+  fineInstant: FAMILY_FINE_INSTANT,
+  fineLocal: FAMILY_FINE_LOCAL,
   times: FAMILY_TIMES,
   rangeIndex: familyIndex,
   orderedTable: familyOrderedTable,

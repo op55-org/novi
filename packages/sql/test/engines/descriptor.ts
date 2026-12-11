@@ -1,3 +1,4 @@
+import type { TemporalStorage } from "@novi/core";
 import type { Dialect, NativeLanguage, ParamKind, SqlParam } from "../../src/index.ts";
 import type { PlanRequest, PlanShape } from "../plans.ts";
 
@@ -70,6 +71,15 @@ export interface EngineDescriptor {
   /** SQL a person writes for times: made from whole numbers, read, and moved. */
   times: TimeSql;
   /**
+   * A type of instant finer than the millisecond, or why the engine's
+   * instants stop at the millisecond. `fine-times.test.ts` holds a filter
+   * on a time as shown, cut to the millisecond, to select the rows it
+   * stands for.
+   */
+  fineInstant: FineTime | Lacking;
+  /** The same for wall-clock readings. */
+  fineLocal: FineTime | Lacking;
+  /**
    * SQL that makes an index named `name` by which the engine reads a range
    * of `column` of `table` (a name as `nativeTable` writes it), made before
    * the table has rows; or why it keeps none.
@@ -116,6 +126,19 @@ export interface TimeSql {
   read(column: string): string;
   /** `column`, read as `read` reads it, moved by `days` days and then `hours` hours with no zone. */
   add(column: string, days: number, hours: number): string;
+}
+
+/** A type of time finer than the millisecond (`EngineDescriptor.fineInstant`). */
+export interface FineTime {
+  /** The engine's type, as a column of it is made and as its driver reports it. */
+  type: string;
+  /** How its driver says the type stores a time. */
+  storage: TemporalStorage;
+  /**
+   * The value a row is given for the instant `iso` names (ISO 8601 in UTC,
+   * six digits of a second), or for its UTC reading.
+   */
+  value(iso: string): SqlParam;
 }
 
 /** A type a column offered as true or false is stored in that holds numbers. */

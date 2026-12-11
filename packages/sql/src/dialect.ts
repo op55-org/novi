@@ -368,15 +368,17 @@ export interface TimeDialect {
    */
   instantAs?: ((databaseType: string) => "instant" | "local") | undefined;
   /**
-   * Whether a column of `databaseType` stored as instants holds them finer
-   * than milliseconds (InfluxDB's nanoseconds), which Novi carries cut to
-   * the millisecond. A comparison of such a column as stored with an
-   * instant then compares the millisecond the instant names, the time a
-   * person was shown: `= t` is the range from `t` to the next millisecond,
-   * so a click on a shown time selects the rows it stands for. False where
-   * absent.
+   * Whether a column of `databaseType` stored as instants or as wall-clock
+   * readings holds them finer than milliseconds (PostgreSQL's microseconds,
+   * InfluxDB's nanoseconds), which Novi carries cut to the millisecond. A
+   * comparison of such a column as stored with an instant then compares the
+   * millisecond the instant names, the time a person was shown: `= t` is
+   * the range from `t` to the next millisecond, so a click on a shown time
+   * selects the rows it stands for (`fine-times.test.ts`). True is never
+   * wrong, only a range where an equality would do; null where no column
+   * is compared as stored, or none holds such times.
    */
-  finerThanMilliseconds?: ((databaseType: string) => boolean) | undefined;
+  finerThanMilliseconds: ((databaseType: string) => boolean) | null;
   /**
    * An instant as the engine compares it with a column stored as instants
    * of `databaseType`, where a bound instant (`ParamKind` `instant`) is of
@@ -384,12 +386,12 @@ export interface TimeDialect {
    * other, wrongly past the narrower one's range and without an error
    * (InfluxDB's nanosecond column beside its millisecond constants):
    * `before` or `after` where the instant lies past every value the column
-   * can hold, so the comparison is decided without a constant. A bound
-   * instant where absent.
+   * can hold, so the comparison is decided without a constant. Null where
+   * a bound instant is compared as it is.
    */
-  storedInstant?:
+  storedInstant:
     | ((at: number, databaseType: string | undefined) => Sql | "before" | "after")
-    | undefined;
+    | null;
   /**
    * Where a conversion with a zone other than UTC holds only a range of
    * instants (MySQL's and MariaDB's `CONVERT_TZ`, InfluxDB's zone data),
@@ -405,24 +407,22 @@ export interface TimeDialect {
    * its range reaches outside `surely`, so it selects exactly the rows
    * whose bucket is shown; and a bucket that holds `surely`'s first
    * instant but starts before it keeps the first moment core works out for
-   * it, where the engine would read it as missing. Leave it out where every
-   * instant converts.
+   * it, where the engine would read it as missing. Null where every instant
+   * converts.
    */
-  zoneRange?:
-    | {
-        surely: readonly [number, number];
-        /**
-         * Whether no server converts more than `surely`, so a condition all
-         * of whose instants lie outside it holds nowhere and is written as
-         * false, never as an empty range of the stored column (InfluxDB
-         * refuses a statement with one).
-         */
-        exact?: boolean | undefined;
-        from: Sql;
-        to: Sql;
-        readings(zone: string): { from: Sql; to: Sql };
-      }
-    | undefined;
+  zoneRange: {
+    surely: readonly [number, number];
+    /**
+     * Whether no server converts more than `surely`, so a condition all
+     * of whose instants lie outside it holds nowhere and is written as
+     * false, never as an empty range of the stored column (InfluxDB
+     * refuses a statement with one).
+     */
+    exact?: boolean | undefined;
+    from: Sql;
+    to: Sql;
+    readings(zone: string): { from: Sql; to: Sql };
+  } | null;
   /** An instant as wall-clock time in `zone`. */
   toLocal(instant: Sql, zone: string): Sql;
   /** Wall-clock time in `zone` as an instant, by the rule in the interface's comment. */
@@ -481,17 +481,17 @@ export interface Dialect extends RenderTarget {
    * merging it into the query around it, such as PostgreSQL's `OFFSET 0`.
    * Custom columns built on each other are computed one level per subquery;
    * merged back, a planner copies each definition into every use and its
-   * work doubles at each level. Leave it out when the engine computes a
+   * work doubles at each level. Null where the engine computes a
    * subquery's columns once without one.
    */
-  fence?: string | undefined;
+  fence: string | null;
   /**
    * Whether the engine's planner may merge a subquery into the query around
    * it, copying each of its columns into each use, and no `fence` stops it.
    * A statement whose size so copied passes `MAX_MERGED_SIZE` is refused
    * before it runs.
    */
-  mergesSubqueries?: boolean | undefined;
+  mergesSubqueries: boolean;
   /** The longest list one `IN` holds; longer lists are split into several joined by `OR`. */
   maxInList: number;
   /**
@@ -516,9 +516,9 @@ export interface Dialect extends RenderTarget {
   /**
    * The longest statement text, in UTF-8 bytes, where the engine's
    * transport limits it below `MAX_STATEMENT_SIZE`. A longer one is refused
-   * before it is sent.
+   * before it is sent. Null where nothing but `MAX_STATEMENT_SIZE` limits it.
    */
-  maxStatementBytes?: number | undefined;
+  maxStatementBytes: number | null;
   /** The join strategies it can write. */
   joinStrategies: ReadonlySet<Join["strategy"]>;
   /** The registry functions it writes itself; others are written through their expansions, or unsupported. */
@@ -528,11 +528,11 @@ export interface Dialect extends RenderTarget {
    * Aggregates the engine cannot compute together in one step of a
    * question: given the registry names of every aggregate a step computes,
    * two that cannot be asked together, or undefined. The step is refused
-   * before it runs, naming the two measures.
+   * before it runs, naming the two measures. Null where any can be.
    */
-  aggregateConflict?:
+  aggregateConflict:
     | ((functions: ReadonlySet<string>) => readonly [string, string] | undefined)
-    | undefined;
+    | null;
   /** A sort key with missing values last, in either direction. */
   orderKey(value: Sql, direction: "asc" | "desc"): Sql;
   /**
@@ -541,9 +541,9 @@ export interface Dialect extends RenderTarget {
    * which the engine must accept there), for an engine where an alias
    * inside an expression there names a column of the input with the same
    * name first (`orderKey` writes one, `(c0 IS NULL)`), or that refuses an
-   * aggregate's alias there. `alias` where absent.
+   * aggregate's alias there.
    */
-  orderByOutputs?: "alias" | "expression" | undefined;
+  orderByOutputs: "alias" | "expression";
   /**
    * Where `ORDER BY` reads a sort key that is not a column of the select
    * (a column of the input, a time sorted by its instant): in the same
@@ -552,9 +552,8 @@ export interface Dialect extends RenderTarget {
    * engine that finds an output's name ambiguous beside a column of the
    * input with that name which it sorts by but does not output
    * (DataFusion: `SELECT CAST(t2.c0 AS VARCHAR) AS c0 … ORDER BY t2.c0`).
-   * `select` where absent.
    */
-  orderByInputs?: "select" | "subquery" | undefined;
+  orderByInputs: "select" | "subquery";
   /**
    * A table's column offered as text whose stored type does not behave as
    * text in every operation (an enum sorts by its declaration, an address
@@ -651,11 +650,12 @@ export interface Dialect extends RenderTarget {
   textMatch(text: Sql, needle: Compiled, where: TextMatch, caseSensitive: boolean): Sql;
   /**
    * A condition made true or false for every row: true where `condition`
-   * holds, or with `negate` true where it does not hold or is missing. Absent,
-   * the compiler writes `IS TRUE` and `IS NOT TRUE`; an engine that takes
-   * those only in a `WHERE` clause writes them another way.
+   * holds, or with `negate` true where it does not hold or is missing. Null
+   * where the engine takes `IS TRUE` and `IS NOT TRUE` anywhere, which the
+   * compiler then writes; an engine that takes those only in a `WHERE`
+   * clause writes them another way.
    */
-  definite?: ((condition: Sql, negate: boolean) => Sql) | undefined;
+  definite: ((condition: Sql, negate: boolean) => Sql) | null;
   /** Text joined, missing when any part is missing. */
   joinText(parts: readonly Sql[]): Sql;
   /** A value in the final select list: how the driver receives booleans and the like. */
@@ -669,10 +669,10 @@ export interface Dialect extends RenderTarget {
    * engine keeps the rows in, or an index it reads in that order and stops
    * at a limit. Some rows of a table (`ResolvedStage.someRows`) are taken
    * in this order where it has one, so a table with such a key answers
-   * with the same rows each time; elsewhere in none. Absent or empty where
-   * no order is free.
+   * with the same rows each time; elsewhere in none. Null where no order is
+   * ever free.
    */
-  freeOrder?: ((table: RelationInfo) => readonly string[]) | undefined;
+  freeOrder: ((table: RelationInfo) => readonly string[]) | null;
   /** The engine's error as a Novi error, with a code and a message a person can act on. */
   mapError(error: unknown): NoviError;
   /**
@@ -688,17 +688,26 @@ export interface Dialect extends RenderTarget {
    * the engine itself: functions to register (SQLite's, from
    * `SQLITE_FUNCTIONS` of `@novi/core`), settings its meaning depends on
    * (ClickHouse's). The server hands it to the engine's driver, which
-   * applies exactly this. Absent when it needs nothing.
+   * applies exactly this. Empty when it needs nothing.
    */
-  session?: SessionNeeds | undefined;
+  session: SessionNeeds;
   /**
    * How a native question's date-and-time column reads when a question is
-   * built on it, from the type its driver reported: as instants, or as
-   * wall-clock times on the source zone. Absent, a type that names a time
-   * zone (`timestamp with time zone`, `timestamptz`) holds instants and any
-   * other holds wall-clock times.
+   * built on it, from the type its driver reported (`QueryColumn.databaseType`):
+   * the first entry whose pattern the type matches. A type no entry matches
+   * is refused where such a column is read, naming the type: Novi never
+   * guesses whether a type holds instants. Plain data, so the drivers'
+   * tests hold every time type their fixtures report to it.
    */
-  nativeTime?: ((databaseType: string) => "instant" | "source-local") | undefined;
+  nativeTimes: readonly NativeTimeType[];
+}
+
+/** How the values of one kind of date-and-time type a driver reports read (`Dialect.nativeTimes`). */
+export interface NativeTimeType {
+  /** The types, as the driver names them. */
+  pattern: RegExp;
+  /** As instants, or as wall-clock times on the source zone. */
+  time: "instant" | "source-local";
 }
 
 /**

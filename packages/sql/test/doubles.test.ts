@@ -561,7 +561,7 @@ forEachEngine(({ engines, it }) => {
         for (const engine of engines) {
           // A dialect without a fence may refuse a chain its planner would copy out (`MAX_MERGED_SIZE`).
           const refused = refusal(engine, "pairs", perGroup(chain(steps)));
-          if (refused !== undefined && engine.dialect.fence === undefined) {
+          if (refused !== undefined && engine.dialect.fence === null) {
             expect(refused).toMatch(/too deeply for .* Use fewer steps in one formula/);
             continue;
           }

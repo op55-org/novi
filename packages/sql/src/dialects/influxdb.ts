@@ -841,6 +841,15 @@ export const influxdb: Dialect = {
   // takes up to 10 MB of (`--max-http-request-size`); the driver refuses a
   // larger request before sending it.
   maxParams: 65_535,
+  // Computes a subquery's columns once: no fence.
+  fence: null,
+  mergesSubqueries: false,
+  maxStatementBytes: null,
+  aggregateConflict: null,
+  orderByOutputs: "alias",
+  definite: null,
+  freeOrder: null,
+  session: {},
   maxInList: 65_535,
   joinStrategies: new Set(["left", "inner", "right", "full"]),
   functions,
@@ -1066,7 +1075,8 @@ export const influxdb: Dialect = {
   },
   defaultTemporalStorage: "instant",
   // InfluxDB's timestamps without a zone are instants on UTC, its `time` among them.
-  nativeTime: (databaseType) => (/^Timestamp/.test(databaseType) ? "instant" : "source-local"),
+  // A timestamp, with a zone or without: InfluxDB reads one without a zone on UTC.
+  nativeTimes: [{ pattern: /^Timestamp\b/, time: "instant" }],
 };
 
 /** The smallest whole number InfluxQL takes as a parameter: a signed 64-bit one. */

@@ -6,6 +6,7 @@ import {
   decimal,
   type Engine,
   type EngineDescriptor,
+  type FineTime,
   FLOAT32,
   FLOAT64,
   type FlagType,
@@ -227,6 +228,20 @@ export const MYSQL_CASE = {
   letters:
     /[\u019b\u0264\u0282\u10d0-\u10fa\u10fd-\u10ff\u1c89\u1c8a\u1c90-\u1cba\u1cbd-\u1cbf\u1d8e\u2c2f\u2c5f\ua794\ua7b8-\ua7dc\ua7f5\ua7f6\u{10570}-\u{105bc}\u{10d50}-\u{10d85}\u{16e40}-\u{16e7f}\u{16ea0}-\u{16ed3}]/u,
   why: "MySQL maps case by Unicode 9.0's tables (the utf8mb4_0900_bin collation)",
+};
+
+/** A family engine's wall-clock readings to the microsecond. */
+export const FAMILY_FINE_LOCAL: FineTime = {
+  type: "datetime(6)",
+  storage: "local",
+  value: (iso) => iso,
+};
+
+/** A family engine's instants to the microsecond. */
+export const FAMILY_FINE_INSTANT: FineTime = {
+  type: "timestamp(6)",
+  storage: "instant",
+  value: (iso) => iso,
 };
 
 /** The family's SQL for times; its sessions' zone is UTC. */

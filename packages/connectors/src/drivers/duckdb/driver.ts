@@ -30,17 +30,18 @@ import {
   RunControl,
 } from "../../run-control.ts";
 import { lex } from "../../sql-lexer.ts";
-import type {
-  ConnectContext,
-  Connection,
-  Driver,
-  IntrospectedTable,
-  IntrospectOptions,
-  RunHandle,
-  RunOptions,
-  RunRequest,
-  SqlParam,
-  StopOutcome,
+import {
+  type ConnectContext,
+  type Connection,
+  DEFAULT_STATEMENT_LIMIT,
+  type Driver,
+  type IntrospectedTable,
+  type IntrospectOptions,
+  type RunHandle,
+  type RunOptions,
+  type RunRequest,
+  type SqlParam,
+  type StopOutcome,
 } from "../../types.ts";
 import { chunkRows, duckdbColumnType } from "./types.ts";
 
@@ -152,6 +153,9 @@ export function duckdbDriver(options: DuckdbDriverOptions = {}): Driver {
     id: "duckdb",
     displayName: "DuckDB",
     form,
+    // A file each server opens, which may be on storage they share.
+    defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,
+    statementLimitPerServer: false,
     capabilities: {
       structured: true,
       native: true,

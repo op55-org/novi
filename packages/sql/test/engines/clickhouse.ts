@@ -228,6 +228,8 @@ export const CLICKHOUSE: EngineDescriptor = {
     native: { type: `Nullable(${type.type})`, stored: type.stored },
   })),
   flagTypes: { lacking: "ClickHouse keeps true and false in Bool, which holds nothing else" },
+  fineInstant: { type: "DateTime64(6, 'UTC')", storage: "instant", value: (iso) => iso },
+  fineLocal: { type: "DateTime64(6, 'UTC')", storage: "local", value: (iso) => iso },
   times: {
     instant: (s) => `toDateTime(${s})`,
     local: (s) => `toDateTime64(${s}, 3, 'UTC')`,

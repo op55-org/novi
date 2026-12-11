@@ -156,6 +156,8 @@ export const REDSHIFT: EngineDescriptor = {
     },
   ],
   flagTypes: { lacking: "Redshift keeps true and false in BOOLEAN, which holds nothing else" },
+  fineInstant: { type: "timestamptz", storage: "instant", value: (iso) => iso },
+  fineLocal: { type: "timestamp", storage: "local", value: (iso) => iso },
   times: POSTGRES_TIMES,
   rangeIndex: {
     lacking:

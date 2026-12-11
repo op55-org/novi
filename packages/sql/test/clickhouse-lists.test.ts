@@ -26,6 +26,12 @@ interface TypeCase {
   choices: string[];
   /** Choices as the constants of a question: a number, exact digits, a day, or an instant. */
   as: "number" | "exact" | "date" | "datetime";
+  /**
+   * Whether the type holds times finer than milliseconds, so each choice
+   * is the millisecond it names (`TimeDialect.finerThanMilliseconds`): a
+   * range, compared one at a time rather than bound in one array.
+   */
+  fine?: boolean;
 }
 
 const range = (bits: number, signed: boolean): [bigint, bigint] =>
@@ -144,6 +150,7 @@ const TIMES: TypeCase[] = [
     type: "DateTime64(6, 'UTC')",
     stored: ["2024-01-01T12:00:00.000500Z", "2024-01-01T12:00:00.001Z"],
     choices: ["2024-01-01T12:00:00Z", "2024-01-01T12:00:00.001Z"],
+    fine: true,
   },
 ].map((each) => ({
   ...each,
@@ -158,10 +165,8 @@ function equal(stored: string, choice: string, each: TypeCase): boolean {
     case "date":
       return stored === choice;
     case "datetime":
-      // Microseconds are past what a choice holds: such a value equals no choice.
-      return /\.\d{4,}/.test(stored) && !/\.\d{3}0+Z$/.test(stored)
-        ? false
-        : parseTime(stored, "UTC") === parseTime(choice, "UTC");
+      // A time finer than milliseconds equals the millisecond it is shown at (`parseTime` cuts it).
+      return parseTime(stored, "UTC") === parseTime(choice, "UTC");
     default: {
       if (each.baseType === "float") {
         const value = each.type === "Float32" ? Math.fround(Number(stored)) : Number(stored);
@@ -214,8 +219,9 @@ forEachEngine(
           ];
           const constant = (text: string) =>
             each.as === "date" || each.as === "datetime" ? lit(text, each.as) : exact(text);
-          // Padded past the 1,000 values a request may carry with choices no row holds.
-          const padding = Array.from({ length: 1001 }, (_, n) =>
+          // Padded past the 1,000 values a request may carry with choices no row holds,
+          // where the choices are bound in one array.
+          const padding = Array.from({ length: each.fine === true ? 3 : 1001 }, (_, n) =>
             each.as === "date"
               ? lit(new Date(Date.UTC(2000, 0, 1 + n)).toISOString().slice(0, 10), "date")
               : each.as === "datetime"
@@ -242,8 +248,12 @@ forEachEngine(
               missing,
               ids: want,
             });
-            expect(compiled.request.params.length).toBe(1);
-            expect(compiled.request.text).toMatch(/`x` IN \{p1:Array\(/);
+            if (each.fine === true) {
+              expect(compiled.request.text).not.toMatch(/ IN \{/);
+            } else {
+              expect(compiled.request.params.length).toBe(1);
+              expect(compiled.request.text).toMatch(/`x` IN \{p1:Array\(/);
+            }
           }
         });
       }

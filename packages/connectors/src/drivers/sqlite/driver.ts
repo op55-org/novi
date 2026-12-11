@@ -9,18 +9,19 @@ import {
   CONFIRMED,
   RunControl,
 } from "../../run-control.ts";
-import type {
-  ConnectContext,
-  Connection,
-  Driver,
-  DriverValue,
-  IntrospectedTable,
-  IntrospectOptions,
-  RunColumn,
-  RunHandle,
-  RunOptions,
-  RunRequest,
-  SqlParam,
+import {
+  type ConnectContext,
+  type Connection,
+  DEFAULT_STATEMENT_LIMIT,
+  type Driver,
+  type DriverValue,
+  type IntrospectedTable,
+  type IntrospectOptions,
+  type RunColumn,
+  type RunHandle,
+  type RunOptions,
+  type RunRequest,
+  type SqlParam,
 } from "../../types.ts";
 import { SqliteFailure, SqliteWorker, WorkerStopped } from "./pool.ts";
 import { checkSqliteStatement } from "./statement.ts";
@@ -69,6 +70,9 @@ export function sqliteDriver(): Driver {
     id: "sqlite",
     displayName: "SQLite",
     form,
+    // A file each server opens, which may be on storage they share.
+    defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,
+    statementLimitPerServer: false,
     capabilities: {
       structured: true,
       native: true,

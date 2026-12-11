@@ -20,6 +20,10 @@
           "placeholders": { "question": false, "dollarNumber": true, "named": [] }
         }
       }
+    ],
+    "nativeTimes": [
+      { "pattern": "^timestamptz$", "flags": "", "time": "instant" },
+      { "pattern": "^timestamp$", "flags": "", "time": "source-local" }
     ]
   },
   {
@@ -43,6 +47,10 @@
           "placeholders": { "question": true, "dollarNumber": false, "named": [] }
         }
       }
+    ],
+    "nativeTimes": [
+      { "pattern": "^timestamp\\b", "flags": "i", "time": "instant" },
+      { "pattern": "^datetime\\b", "flags": "i", "time": "source-local" }
     ]
   },
   {
@@ -66,6 +74,10 @@
           "placeholders": { "question": true, "dollarNumber": false, "named": [] }
         }
       }
+    ],
+    "nativeTimes": [
+      { "pattern": "^timestamp\\b", "flags": "i", "time": "instant" },
+      { "pattern": "^datetime\\b", "flags": "i", "time": "source-local" }
     ]
   },
   {
@@ -89,6 +101,9 @@
           "placeholders": { "question": true, "dollarNumber": false, "named": [":", "@", "$"] }
         }
       }
+    ],
+    "nativeTimes": [
+      { "pattern": "^(?:DATETIME|TIMESTAMP)\\b", "flags": "i", "time": "source-local" }
     ]
   },
   {
@@ -112,6 +127,14 @@
           "placeholders": { "question": true, "dollarNumber": true, "named": ["$"] }
         }
       }
+    ],
+    "nativeTimes": [
+      {
+        "pattern": "^TIMESTAMP(?:_NS)? WITH TIME ZONE$|^TIMESTAMPTZ$|^TIMESTAMP_TZ",
+        "flags": "",
+        "time": "instant"
+      },
+      { "pattern": "^(?:TIMESTAMP|DATETIME)", "flags": "", "time": "source-local" }
     ]
   },
   {
@@ -136,6 +159,13 @@
           "placeholders": { "question": false, "dollarNumber": false, "named": [], "braces": true }
         }
       }
+    ],
+    "nativeTimes": [
+      {
+        "pattern": "^(?:(?:Nullable|LowCardinality)\\()*DateTime(?:64)?\\b",
+        "flags": "",
+        "time": "instant"
+      }
     ]
   },
   {
@@ -158,6 +188,14 @@
           "executableComments": false,
           "placeholders": { "question": false, "dollarNumber": true, "named": [] }
         }
+      }
+    ],
+    "nativeTimes": [
+      { "pattern": "^(?:timestamptz|timestamp with time zone)$", "flags": "i", "time": "instant" },
+      {
+        "pattern": "^(?:timestamp|timestamp without time zone)$",
+        "flags": "i",
+        "time": "source-local"
       }
     ]
   },
@@ -220,7 +258,8 @@
           "placeholders": { "question": false, "dollarNumber": true, "named": ["$"] }
         }
       }
-    ]
+    ],
+    "nativeTimes": [{ "pattern": "^Timestamp\\b", "flags": "", "time": "instant" }]
   },
   {
     "id": "azure-devops-boards",
@@ -243,6 +282,14 @@
           "placeholders": { "question": true, "dollarNumber": true, "named": ["$"] }
         }
       }
+    ],
+    "nativeTimes": [
+      {
+        "pattern": "^TIMESTAMP(?:_NS)? WITH TIME ZONE$|^TIMESTAMPTZ$|^TIMESTAMP_TZ",
+        "flags": "",
+        "time": "instant"
+      },
+      { "pattern": "^(?:TIMESTAMP|DATETIME)", "flags": "", "time": "source-local" }
     ]
   },
   {
@@ -266,6 +313,14 @@
           "placeholders": { "question": true, "dollarNumber": true, "named": ["$"] }
         }
       }
+    ],
+    "nativeTimes": [
+      {
+        "pattern": "^TIMESTAMP(?:_NS)? WITH TIME ZONE$|^TIMESTAMPTZ$|^TIMESTAMP_TZ",
+        "flags": "",
+        "time": "instant"
+      },
+      { "pattern": "^(?:TIMESTAMP|DATETIME)", "flags": "", "time": "source-local" }
     ]
   }
 ]
