@@ -1984,7 +1984,43 @@ server; it is authorized as any run.
 | Bytes of a result, as sent: each value's JSON text in UTF-8, counted in full (held in memory, at most about twice that) | 64 MB (`NOVI_QUERY_MAX_RESULT_MB`) |
 | Time of a run, from when it starts: loading, resolving, compiling, executing, and reading rows (waiting for a place at the source does not count; it has its own limit) | 5 minutes (`NOVI_QUERY_TIMEOUT_SECONDS`) |
 | Runs at once | 4 per person on each server, so 4 × N with N servers; a data source's statement limit, all servers together (below) |
+| Runs preparing at once | 4 per person on each server: what a run does before it takes a place (below) |
 | Waiting for a turn | Up to 15 seconds for all of a run's own waits together (a place, room in memory, its server current), then `rate-limited` with the reason. Time it waits on another run's execution of its statement does not count, so a run that takes over a statement whose runner stopped has its own time to wait. A run waits only on the limit that is full: for its person's place in that person's queue (20), then for the source's place in the source's queue (50). A run in a source's queue holds its person's place, so one person holds at most 4 of a source's 50 places in each server's queue. |
+
+**Preparing in turns.** What a run does before it takes a place at its
+data source (loading, judging a draft's card, resolving, authorizing,
+compiling, and looking in the cache) is done in its person's turn
+(`pipeline/turns.ts`, `PrepareTurns`): at most as many of one person's
+runs prepare at once on a server as may hold a place, 4, whatever
+requests they come in. The rest wait in that person's line, in order of
+arrival, and nobody else waits in it.
+
+- The turn is taken in the pipeline's own entry points (`runHeld`,
+  `openDownload`, `compileOnly` in `pipeline/run.ts`) and ends when the
+  run reaches its execution or ends, before it waits for a place. A
+  route that runs through them takes part with nothing of its own: a
+  question, a query, a dashboard's cards, value lists, downloads, and
+  the SQL of a query. A route's own preparing for its runs together
+  (loading a dashboard and its cards, judging a draft's filters, planning
+  a filter's value lists) is done in a turn too, with `inTurn`.
+- A caller that prepares part of one run itself takes the turn with
+  `takeTurn` and passes it on the run's environment
+  (`RunEnvironment.turn`), and the run prepares in it and ends it: a
+  draft's card is judged in the turn its run then prepares in. The checks
+  that judge a card (`authorizeOnly`, `checkOnly`) take no turn, since
+  they are called in one.
+- A turn begins only once the server has seen to what else is waiting
+  (a `setImmediate`). With the application database inside the process
+  (PGlite), whose work never waits on anything outside it, one person's
+  runs would otherwise prepare one after another without letting another
+  request in; so a draft's cards, judged one turn at a time, let others
+  in between them.
+- A run that waits for its turn leaves the line when its request ends
+  (the person stopped waiting) or the server stops. Its wait counts
+  toward its 15 seconds of waiting, and the line holds at most 100 of a
+  person's runs: past either, it is refused (`rate-limited`) with how many
+  they have running and to try again.
+- The system's work and refreshes of kept results take no person's turn.
 
 A data source's **statement limit** is how many statements Novi runs on it
 at once, all servers together: set by an administrator per source
