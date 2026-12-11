@@ -1,6 +1,7 @@
 import { type ColumnData, type ColumnDecoding, valueAt, zonedToEpoch } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import {
+  BATCH_BYTES,
   type CollectedColumn,
   type CollectOptions,
   collect,
@@ -557,29 +558,31 @@ describe("asking for room as rows arrive", () => {
   const batch = (from: number, count: number): DriverValue[][] =>
     Array.from({ length: count }, (_, at) => [from + at, `row ${from + at}`]);
 
-  it("asks before it takes in each batch, for what the result holds with it", async () => {
+  it("asks for a batch's room before it reads one, and for each batch's rows before it takes them in", async () => {
     const { handle } = fakeHandle(columns, [batch(0, 2), batch(2, 3)]);
     const asked: number[] = [];
-    const result = await collect(handle, {
-      ...defaults,
-      room: (bytes) => {
-        asked.push(bytes);
-        return undefined;
-      },
-    });
+    const room = (bytes: number) => {
+      asked.push(bytes);
+      return undefined;
+    };
+    const result = await collect(handle, { ...defaults, room });
     expect(result.rowCount).toBe(5);
-    expect(asked).toEqual([64, 160]);
-    expect(asked.at(-1)).toBe(result.bytes);
+    expect(asked).toEqual([BATCH_BYTES, 64, 64 + BATCH_BYTES, 160, 160 + BATCH_BYTES]);
+    // Never more than the result may hold.
+    asked.length = 0;
+    const small = fakeHandle(columns, [batch(0, 2), batch(2, 3)]);
+    await collect(small.handle, { ...defaults, maxBytes: 1_000, room });
+    expect(asked).toEqual([1_000, 64, 1_000, 160, 1_000]);
   });
 
   it("reads the driver no further while it waits, and takes the rows in once it has room", async () => {
     const { handle, state } = fakeHandle(columns, [batch(0, 2), batch(2, 2), batch(4, 2)]);
     let given: (() => void) | null = null;
-    // Room for the first batch is there; the second waits; then there is room for all.
+    // Room for the first batch is there; the second's waits; then there is room for all.
     const reading = collect(handle, {
       ...defaults,
       room: (bytes) =>
-        bytes <= 64 || given !== null
+        bytes <= BATCH_BYTES || given !== null
           ? undefined
           : new Promise<void>((resolve) => {
               given = resolve;
@@ -587,8 +590,8 @@ describe("asking for room as rows arrive", () => {
     });
     while (given === null) await new Promise((resolve) => setImmediate(resolve));
     await new Promise((resolve) => setTimeout(resolve, 20));
-    // The second batch is in hand; the third is not read while the run waits.
-    expect(state.batchesRead).toBe(2);
+    // The second batch is not read while the run waits for its room.
+    expect(state.batchesRead).toBe(1);
     (given as () => void)();
     const result = await reading;
     expect([result.rowCount, result.truncated]).toEqual([6, false]);
@@ -600,11 +603,11 @@ describe("asking for room as rows arrive", () => {
     await expect(
       collect(handle, {
         ...defaults,
-        room: (bytes) => (bytes <= 64 ? undefined : Promise.reject(refusal)),
+        room: (bytes) => (bytes <= BATCH_BYTES ? undefined : Promise.reject(refusal)),
       }),
     ).rejects.toBe(refusal);
     expect(state.released).toBe(true);
-    expect(state.batchesRead).toBe(2);
+    expect(state.batchesRead).toBe(1);
   });
 
   it("asks for the rows taken before a limit ends them, and no further", async () => {
@@ -619,6 +622,6 @@ describe("asking for room as rows arrive", () => {
       },
     });
     expect([result.rowCount, result.truncated]).toEqual([4, true]);
-    expect(asked).toEqual([96, 128]);
+    expect(asked).toEqual([BATCH_BYTES, 96, 96 + BATCH_BYTES, 128]);
   });
 });

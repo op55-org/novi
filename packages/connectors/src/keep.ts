@@ -6,8 +6,8 @@ import {
   zonedParts,
   zonedToEpoch,
 } from "@novi/core";
-import { binaryText, valueBytes } from "./batch-bytes.ts";
-import type { ResultRoom } from "./collect.ts";
+import { BATCH_BYTES, binaryText, valueBytes } from "./batch-bytes.ts";
+import { askRoom, type ResultRoom } from "./collect.ts";
 import { stoppedError } from "./run-control.ts";
 import type { DriverValue, RunHandle } from "./types.ts";
 
@@ -165,8 +165,8 @@ export interface HoldOptions {
   /** As `Date.now()` milliseconds. */
   deadline?: number | undefined;
   /**
-   * Asks for room before a batch's rows are kept, with what they come to
-   * in all as `Kept.bytes` counts them (`ResultRoom`); nothing is asked
+   * Asks for room as rows are read, as `collect` does (`ResultRoom`), with
+   * what they come to in all as `Kept.bytes` counts them; nothing is asked
    * without it.
    */
   room?: ResultRoom | undefined;
@@ -236,6 +236,7 @@ async function readColumns(
   let ended: KeptEnd | undefined;
   try {
     while (true) {
+      await askRoom(options.room, Math.min(bytes + BATCH_BYTES, options.maxBytes));
       const next = await iterator.next();
       if (next.done) {
         const end = next.value;
@@ -280,10 +281,7 @@ async function readColumns(
         batchBytes += rowBytes;
         taken.push(values);
       }
-      if (taken.length > 0) {
-        const asked = options.room?.(bytes + batchBytes);
-        if (asked !== undefined) await asked;
-      }
+      if (taken.length > 0) await askRoom(options.room, bytes + batchBytes);
       for (const values of taken) {
         for (let c = 0; c < keepers.length; c++) keepers[c]?.add(values[c]);
       }

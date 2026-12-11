@@ -9,7 +9,7 @@ import {
   zonedParts,
   zonedToEpoch,
 } from "@novi/core";
-import { binaryText, valueBytes } from "./batch-bytes.ts";
+import { BATCH_BYTES, binaryText, valueBytes } from "./batch-bytes.ts";
 import { stoppedError } from "./run-control.ts";
 import type { DriverValue, RunColumn, RunHandle } from "./types.ts";
 
@@ -50,14 +50,24 @@ export interface CollectOptions {
 }
 
 /**
- * Asked for room before a reader takes in a batch's rows: `bytes` is what
- * the result will hold with them, in all, as `maxBytes` counts them. The
- * reader waits for it, so the driver is read no further meanwhile (what it
- * holds is the batch it handed over, as the driver contract bounds it),
- * and stops with what it throws, releasing the handle: rows are never cut
- * for want of room. It returns nothing when the room is there already.
+ * Asked for room as a reader takes in a run's rows: `bytes` is what the
+ * result is to hold, in all, as `maxBytes` counts it. Before the driver is
+ * read for a batch, a reader asks for room for a whole batch
+ * (`BATCH_BYTES`) beyond what it has taken in, within `maxBytes`, so the
+ * batch the driver builds is counted while it is built; once a batch is in
+ * hand, for what its rows come to, where a row past the batch's end made
+ * it larger. The reader waits for it, reading the driver no further
+ * meanwhile, and stops with what it throws, releasing the handle: rows are
+ * never cut for want of room. It returns nothing when the room is there
+ * already.
  */
 export type ResultRoom = (bytes: number) => Promise<void> | undefined;
+
+/** Asks `room`, where there is one, for `bytes` in all, and waits for it. */
+export async function askRoom(room: ResultRoom | undefined, bytes: number): Promise<void> {
+  const asked = room?.(bytes);
+  if (asked !== undefined) await asked;
+}
 
 /** One column of a collected result: what it is, and its values in their encoding. */
 export interface CollectedColumn {
@@ -98,8 +108,8 @@ export interface Collected {
  * when it stops early, and when reading fails. Between batches it
  * checks the run's signal and deadline, and lets the event loop turn, so a
  * large result read from a fast source starves neither heartbeats nor
- * cancellation. Before it takes in a batch's rows it asks for room for
- * them (`room`).
+ * cancellation. It asks for room for a batch before it reads one, and for
+ * a batch's rows before it takes them in (`room`).
  */
 export async function collect(handle: RunHandle, options: CollectOptions): Promise<Collected> {
   const { columns } = handle;
@@ -123,6 +133,7 @@ export async function collect(handle: RunHandle, options: CollectOptions): Promi
   const iterator = handle.batches[Symbol.asyncIterator]();
   try {
     while (true) {
+      await askRoom(options.room, Math.min(bytes + BATCH_BYTES, options.maxBytes));
       const next = await iterator.next();
       if (next.done) {
         finished = true;
@@ -161,10 +172,7 @@ export async function collect(handle: RunHandle, options: CollectOptions): Promi
         batchBytes += rowBytes;
         taken++;
       }
-      if (taken > 0) {
-        const asked = options.room?.(bytes + batchBytes);
-        if (asked !== undefined) await asked;
-      }
+      if (taken > 0) await askRoom(options.room, bytes + batchBytes);
       for (let r = 0; r < taken; r++) {
         const row = rows[r] as DriverValue[];
         for (let c = 0; c < builders.length; c++) builders[c]?.add(row[c] ?? null);

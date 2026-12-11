@@ -412,35 +412,39 @@ describe("asking for room as values are kept", () => {
   const rows = (from: number, count: number) =>
     Array.from({ length: count }, (_, i): DriverValue[] => [`v${from + i}`]);
 
-  it("asks before each batch is kept, for what the values hold with it, as Kept.bytes counts", async () => {
+  it("asks for a batch's room before it reads one, and for its values before they are kept, as Kept.bytes counts", async () => {
     const asked: number[] = [];
     const room = (bytes: number) => {
       asked.push(bytes);
       return undefined;
     };
+    // Within what the values may hold (1 MB here, less than a batch).
     const input = handleOf([["c0", "VARCHAR"]], [rows(0, 2), rows(2, 2)]);
     const kept = await keep(input.handle, options([{ baseType: "string" }], { room }));
     expect(kept.rowCount).toBe(4);
-    expect(asked.at(-1)).toBe(kept.bytes);
-    expect(asked).toHaveLength(2);
+    expect(asked).toEqual([1_000_000, kept.bytes / 2, 1_000_000, kept.bytes, 1_000_000]);
     asked.length = 0;
     const answer = handleOf([["c0", "VARCHAR"]], [rows(0, 2), rows(2, 2)]);
     const held = await holdRows(answer.handle, { maxRows: 10, maxBytes: 1_000_000, room });
-    expect(asked).toEqual([held.bytes / 2, held.bytes]);
+    expect(asked).toEqual([1_000_000, held.bytes / 2, 1_000_000, held.bytes, 1_000_000]);
   });
 
   it("stops with what the room refuses, keeping no part, and lets the rows go", async () => {
     const refusal = new Error("no room");
-    const room = (bytes: number) => (bytes <= 64 ? undefined : Promise.reject(refusal));
+    // Room for the first batch and its values; the second batch's is refused.
+    const refusing = () => {
+      let asks = 0;
+      return () => (++asks <= 2 ? undefined : Promise.reject(refusal));
+    };
     const input = handleOf([["c0", "VARCHAR"]], [rows(0, 2), rows(2, 2), rows(4, 2)]);
-    await expect(keep(input.handle, options([{ baseType: "string" }], { room }))).rejects.toBe(
-      refusal,
-    );
+    await expect(
+      keep(input.handle, options([{ baseType: "string" }], { room: refusing() })),
+    ).rejects.toBe(refusal);
     expect(input.released()).toBe(true);
     const answer = handleOf([["c0", "VARCHAR"]], [rows(0, 2), rows(2, 2), rows(4, 2)]);
-    await expect(holdRows(answer.handle, { maxRows: 10, maxBytes: 1_000_000, room })).rejects.toBe(
-      refusal,
-    );
+    await expect(
+      holdRows(answer.handle, { maxRows: 10, maxBytes: 1_000_000, room: refusing() }),
+    ).rejects.toBe(refusal);
     expect(answer.released()).toBe(true);
   });
 });
