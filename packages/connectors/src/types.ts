@@ -2,6 +2,7 @@ import type {
   BaseType,
   FormSpec,
   FormValue,
+  NativeSyntax,
   ParamKind,
   SessionNeeds,
   TemporalStorage,
@@ -192,6 +193,15 @@ export interface ConnectContext {
    * this, and refuses (in `test`, and in `run`) a name it does not know.
    */
   session: SessionNeeds;
+  /**
+   * How a language of the engine (`sql`, or one of its own) writes strings,
+   * quoted names, and comments, as the engine's dialect declares it
+   * (`NativeSyntax`): what the driver's check of a statement reads, so the
+   * check and the template reader read one declaration. Throws a
+   * `NoviError` where the server gave none for the language: a statement
+   * is refused, never read by rules of the driver's own.
+   */
+  syntax(language: string): NativeSyntax;
   /**
    * A folder of this data source's own under Novi's data directory, for
    * drivers that let an engine write temporary files (DuckDB's spill

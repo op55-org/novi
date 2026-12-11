@@ -1,4 +1,4 @@
-import { NoviError } from "@novi/core";
+import { NoviError, SQL_LANGUAGE } from "@novi/core";
 import pg from "pg";
 import Cursor from "pg-cursor";
 import { BATCH_BYTES, ByteMeter } from "../../batch-bytes.ts";
@@ -26,7 +26,6 @@ import {
   untilStopped,
   waitedOut,
 } from "../../run-control.ts";
-import type { LexerDialect } from "../../sql-lexer.ts";
 import { checkStatement } from "../../statement-gate.ts";
 import type {
   ConnectContext,
@@ -81,7 +80,6 @@ const RECORD_ASK_MS = 10_000;
 export interface WireEngine {
   /** The engine's name, in messages ("PostgreSQL"). */
   displayName: string;
-  lexer: LexerDialect;
   /** Leading keywords of statements that only read. */
   reads: ReadonlySet<string>;
   /** The parser for a value of type `oid` in text format. */
@@ -450,7 +448,7 @@ export class WirePool {
     }
     const text = request.text;
     const params = request.params as SqlParam[];
-    checkStatement(text, { lexer: engine.lexer, reads: engine.reads });
+    checkStatement(text, { syntax: this.#context.syntax(SQL_LANGUAGE), reads: engine.reads });
     const label = runLabel(options.runId);
     const startedAt = Date.now();
     const control = new RunControl(options);

@@ -1,6 +1,5 @@
 import { NoviError } from "@novi/core";
 import type pg from "pg";
-import { POSTGRES_LEXER } from "../../sql-lexer.ts";
 import type {
   Connection,
   Driver,
@@ -92,7 +91,6 @@ function preamble(timeoutMs: number, label: string): string {
 /** What PostgreSQL is to the module the engines of its protocol share. */
 export const POSTGRES: WireEngine = {
   displayName: "PostgreSQL",
-  lexer: POSTGRES_LEXER,
   reads: new Set(["SELECT", "VALUES", "TABLE", "SHOW", "EXPLAIN"]),
   parser: postgresTypeParser,
   column: (oid) => ({ databaseType: postgresTypeName(oid), baseType: postgresBaseType(oid) }),

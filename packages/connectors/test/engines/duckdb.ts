@@ -3,8 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DuckDBInstance } from "@duckdb/node-api";
 import { afterAll, beforeAll } from "vitest";
-import { createConnectContext, duckdbDriver } from "../../src/index.ts";
+import { duckdbDriver } from "../../src/index.ts";
 import type { ConformanceDescriptor, Engine } from "../support/conformance.ts";
+import { contextFor } from "../support/languages.ts";
 
 /**
  * DuckDB's part in the drivers' tests: a database file made with the
@@ -78,7 +79,7 @@ beforeAll(async () => {
 });
 
 /** What the server gives the driver: the roots. */
-export const context = createConnectContext({ fileRoots: [root] });
+export const context = contextFor("duckdb", { fileRoots: [root] });
 
 export const DUCKDB: ConformanceDescriptor = {
   id: "duckdb",

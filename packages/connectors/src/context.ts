@@ -1,7 +1,7 @@
 import { lookup as dnsLookup } from "node:dns/promises";
 import { realpath, stat } from "node:fs/promises";
 import { isAbsolute, resolve, sep } from "node:path";
-import { NoviError, type SessionNeeds } from "@novi/core";
+import { type NativeSyntax, NoviError, type SessionNeeds } from "@novi/core";
 import {
   type AddressBlock,
   formatAddress,
@@ -39,6 +39,12 @@ export interface ConnectContextOptions {
   sourceTimeZone?: string | undefined;
   /** What the engine's dialect needs on every connection or statement. None when absent. */
   session?: SessionNeeds | undefined;
+  /**
+   * The syntax of each of the engine's languages, by the language's id, as
+   * its dialect declares them (`ConnectContext.syntax`). None when absent:
+   * then the driver refuses every statement it checks.
+   */
+  languages?: Readonly<Record<string, NativeSyntax>> | undefined;
   /** The data source's own folder for temporary files (`ConnectContext.workDirectory`). */
   workDirectory?: (() => Promise<string>) | undefined;
   /** Name resolution, for tests. The system resolver when absent. */
@@ -253,6 +259,16 @@ export function createConnectContext(options: ConnectContextOptions = {}): Conne
     resolveFile,
     sourceTimeZone: options.sourceTimeZone ?? "UTC",
     session: options.session ?? {},
+    syntax(language) {
+      const found = options.languages?.[language];
+      if (found === undefined) {
+        throw new NoviError(
+          "unsupported",
+          `Novi was not told how this engine writes ${language === "sql" ? "SQL" : language}, so it cannot check a statement in it. The engine's registration must give its dialect's syntax.`,
+        );
+      }
+      return found;
+    },
     ...(options.workDirectory === undefined ? {} : { workDirectory: options.workDirectory }),
   };
 }

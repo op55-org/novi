@@ -6,6 +6,7 @@ import {
   NoviError,
   type ParamKind,
   type SessionNeeds,
+  SQL_LANGUAGE,
 } from "@novi/core";
 import { ByteMeter } from "../../batch-bytes.ts";
 import {
@@ -42,7 +43,6 @@ import {
   untilStopped,
   waitedOut,
 } from "../../run-control.ts";
-import { POSTGRES_LEXER } from "../../sql-lexer.ts";
 import { checkStatement } from "../../statement-gate.ts";
 import type {
   ConnectContext,
@@ -722,8 +722,9 @@ class InfluxdbConnection implements Connection {
     checkSession(this.#context.session);
     const kinds = Array.isArray(request.kinds) ? (request.kinds as ParamKind[]) : [];
     const params = sentParams(request.params as SqlParam[], kinds, language);
-    if (language === "sql") checkStatement(request.text, { lexer: POSTGRES_LEXER, reads: READS });
-    else checkInfluxql(request.text);
+    if (language === SQL_LANGUAGE) {
+      checkStatement(request.text, { syntax: this.#context.syntax(language), reads: READS });
+    } else checkInfluxql(request.text);
     // A SHOW statement's columns are its answer's, which its plan may not say.
     const answered = language === "influxql" ? showColumns(request.text) : undefined;
     const label = runLabel(options.runId);

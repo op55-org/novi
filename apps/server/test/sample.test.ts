@@ -30,12 +30,13 @@ async function realServer(dataDir: string, shared?: DatabaseHandle) {
     db: database.db,
     ready: database.ready,
     engines: builtinEngines(),
-    connectContext: ({ sourceTimeZone, session }) =>
+    connectContext: ({ sourceTimeZone, session, languages }) =>
       createConnectContext({
         fileRoots: [config.filesDir, ...config.fileRoots],
         deniedDirectories: [config.dataDir],
         sourceTimeZone,
         session,
+        languages,
       }),
     logger: memoryLogger("debug"),
     secrets: createSecretBox([TEST_KEY]),

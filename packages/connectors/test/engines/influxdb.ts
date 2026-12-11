@@ -1,6 +1,7 @@
 import { expect, inject } from "vitest";
-import { createConnectContext, type IntrospectedTable, influxdbDriver } from "../../src/index.ts";
+import { type IntrospectedTable, influxdbDriver } from "../../src/index.ts";
 import type { ConformanceDescriptor, Engine, Lacking } from "../support/conformance.ts";
+import { contextFor } from "../support/languages.ts";
 
 /**
  * InfluxDB's part in the drivers' tests: an InfluxDB 3 Core started for
@@ -192,7 +193,7 @@ async function start(): Promise<Engine | Lacking> {
   return {
     driver: influxdbDriver(),
     config: settings(database),
-    context: createConnectContext(),
+    context: contextFor("influxdb"),
     param: (n, kind) => `CAST($${n} AS ${CASTS[kind] ?? "VARCHAR"})`,
     // Adds numbers up for many seconds, and returns one row at the end.
     slowQuery: "SELECT sum(value) AS s FROM generate_series(1, 5000000000)",
@@ -232,7 +233,7 @@ async function start(): Promise<Engine | Lacking> {
       {
         name: "a host the operator does not allow",
         config: settings(database),
-        context: createConnectContext({ allowedHosts: ["db.internal"] }),
+        context: contextFor("influxdb", { allowedHosts: ["db.internal"] }),
         code: "forbidden",
         message: /NOVI_ALLOWED_HOSTS/,
       },

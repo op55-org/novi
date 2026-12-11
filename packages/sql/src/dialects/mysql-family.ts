@@ -742,6 +742,7 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
       dashCommentNeedsSpace: true,
       hashComments: true,
       nestedBlockComments: false,
+      executableComments: true,
       placeholders: { question: true, dollarNumber: false, named: [] },
     },
     defaultTemporalStorage: "local",

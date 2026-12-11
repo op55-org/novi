@@ -3,8 +3,9 @@ import { createServer } from "node:net";
 import type { FormValue } from "@novi/core";
 import pg from "pg";
 import { inject } from "vitest";
-import { createConnectContext, postgresDriver, runLabel } from "../../src/index.ts";
+import { postgresDriver, runLabel } from "../../src/index.ts";
 import type { ConformanceDescriptor, Engine, Lacking } from "../support/conformance.ts";
+import { contextFor } from "../support/languages.ts";
 import { startPglite } from "../support/pglite.ts";
 
 /**
@@ -178,7 +179,7 @@ async function conformanceOn(fixture: Fixture, server: boolean): Promise<Engine>
   return {
     driver: postgresDriver(),
     config: fixture.settings(),
-    context: createConnectContext(),
+    context: contextFor("postgres"),
     param: (n) => `$${n}`,
     slowQuery: "SELECT pg_sleep(2)",
     engineLimit: "SELECT setting::integer AS ms FROM pg_settings WHERE name = 'statement_timeout'",
@@ -218,7 +219,7 @@ async function conformanceOn(fixture: Fixture, server: boolean): Promise<Engine>
       {
         name: "a host the operator does not allow",
         config: fixture.settings(),
-        context: createConnectContext({ allowedHosts: ["db.internal"] }),
+        context: contextFor("postgres", { allowedHosts: ["db.internal"] }),
         code: "forbidden",
         message: /NOVI_ALLOWED_HOSTS/,
       },

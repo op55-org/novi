@@ -1,6 +1,7 @@
 import { inject } from "vitest";
-import { clickhouseDriver, createConnectContext, runLabel } from "../../src/index.ts";
+import { clickhouseDriver, runLabel } from "../../src/index.ts";
 import type { ConformanceDescriptor, Engine, Lacking } from "../support/conformance.ts";
+import { contextFor } from "../support/languages.ts";
 
 /**
  * ClickHouse's part in the drivers' tests: the server started for the run
@@ -124,7 +125,7 @@ async function start(): Promise<Engine | Lacking> {
   return {
     driver: clickhouseDriver(),
     config: settings(database, user),
-    context: createConnectContext(),
+    context: contextFor("clickhouse"),
     param: (n, kind) => `{p${n}:${TYPES[kind] ?? "String"}}`,
     // Reads numbers all along, for many seconds, and returns one row at the end.
     slowQuery: "SELECT sum(sipHash64(number)) FROM numbers(5000000000)",
@@ -171,7 +172,7 @@ async function start(): Promise<Engine | Lacking> {
       {
         name: "a host the operator does not allow",
         config: settings(database, user),
-        context: createConnectContext({ allowedHosts: ["db.internal"] }),
+        context: contextFor("clickhouse", { allowedHosts: ["db.internal"] }),
         code: "forbidden",
         message: /NOVI_ALLOWED_HOSTS/,
       },

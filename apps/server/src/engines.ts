@@ -13,7 +13,7 @@ import {
   sqliteDriver,
   syncedDriver,
 } from "@novi/connectors";
-import { type SessionNeeds, SQL_LANGUAGE } from "@novi/core";
+import { type NativeSyntax, type SessionNeeds, SQL_LANGUAGE } from "@novi/core";
 import {
   clickhouse,
   type Dialect,
@@ -173,6 +173,17 @@ export function languageNames(engine: EngineDefinition): string | null {
   if (names.length === 0) return null;
   const last = names.pop() as string;
   return names.length === 0 ? last : `${names.join(", ")} or ${last}`;
+}
+
+/**
+ * How each of an engine's languages writes strings, quoted names, and
+ * comments, by the language's id, as its dialect declares them: what its
+ * driver's check of a statement reads (`ConnectContext.syntax`).
+ */
+export function languageSyntax(engine: EngineDefinition): Record<string, NativeSyntax> {
+  return Object.fromEntries(
+    engineLanguages(engine).map((language) => [language.id, language.syntax]),
+  );
 }
 
 /** What an engine's dialect needs of the sessions its driver opens; nothing when it takes no SQL. */

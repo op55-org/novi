@@ -2,8 +2,9 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { valueAt } from "@novi/core";
 import { describe, expect, it } from "vitest";
-import { collect, createConnectContext, type StopOutcome, sqliteDriver } from "../src/index.ts";
+import { collect, type StopOutcome, sqliteDriver } from "../src/index.ts";
 import { ALL_FUNCTIONS, context, path, root } from "./engines/sqlite.ts";
+import { contextFor } from "./support/languages.ts";
 import { TEST_RUN } from "./support/run-id.ts";
 
 const limits = { maxRows: 100, maxBytes: 1_000_000, timeZone: "UTC", sourceTimeZone: "UTC" };
@@ -71,7 +72,7 @@ describe("SQLite specifics", () => {
   });
 
   it("registers only what the session names, and refuses a name it does not have", async () => {
-    const own = createConnectContext({ fileRoots: [root], session: { functions: ["novi_fold"] } });
+    const own = contextFor("sqlite", { fileRoots: [root], session: { functions: ["novi_fold"] } });
     const connection = await sqliteDriver().connect({ path }, own);
     try {
       const listed = await collect(
@@ -90,7 +91,7 @@ describe("SQLite specifics", () => {
     } finally {
       await connection.close();
     }
-    const unknown = createConnectContext({ fileRoots: [root], session: { functions: ["nope"] } });
+    const unknown = contextFor("sqlite", { fileRoots: [root], session: { functions: ["nope"] } });
     await expect(sqliteDriver().connect({ path }, unknown)).rejects.toMatchObject({
       code: "unsupported",
     });

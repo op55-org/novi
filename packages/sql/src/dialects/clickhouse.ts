@@ -600,6 +600,7 @@ export const clickhouse: Dialect = {
     dashCommentNeedsSpace: false,
     hashComments: true,
     nestedBlockComments: true,
+    executableComments: false,
     placeholders: { question: false, dollarNumber: false, named: [], braces: true },
   },
   defaultTemporalStorage: "instant",

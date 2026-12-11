@@ -4,8 +4,9 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { SQLITE_FUNCTIONS } from "@novi/core";
 import { afterAll } from "vitest";
-import { createConnectContext, sqliteDriver } from "../../src/index.ts";
+import { sqliteDriver } from "../../src/index.ts";
 import type { ConformanceDescriptor, Engine } from "../support/conformance.ts";
+import { contextFor } from "../support/languages.ts";
 
 /**
  * SQLite's part in the drivers' tests: a database file in a folder of the
@@ -60,7 +61,7 @@ export const ALL_FUNCTIONS = [
   ...Object.keys(SQLITE_FUNCTIONS.aggregate),
 ];
 /** What the server gives the driver: the roots, and every function the dialect asks for. */
-export const context = createConnectContext({
+export const context = contextFor("sqlite", {
   fileRoots: [root],
   session: { functions: ALL_FUNCTIONS },
 });

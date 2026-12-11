@@ -1,5 +1,5 @@
 import { isIP } from "node:net";
-import { type Json, NoviError, type SessionNeeds } from "@novi/core";
+import { type Json, NoviError, type SessionNeeds, SQL_LANGUAGE } from "@novi/core";
 import mysql from "mysql2";
 import { ByteMeter } from "../../batch-bytes.ts";
 import {
@@ -25,7 +25,6 @@ import {
   untilStopped,
   waitedOut,
 } from "../../run-control.ts";
-import { MYSQL_LEXER } from "../../sql-lexer.ts";
 import { checkStatement } from "../../statement-gate.ts";
 import type {
   ConnectContext,
@@ -99,8 +98,9 @@ export interface MysqlFamilyServer {
 
 /**
  * The SQL mode a run's session has where the dialect asks for none. The
- * statement gate's lexer reads a backslash in a string as an escape and
- * double quotes as a string, so a mode that changes either
+ * family's syntax, which the statement gate reads (`ConnectContext.syntax`),
+ * says a backslash in a string escapes and double quotes hold a string, so
+ * a mode that changes either
  * (`NO_BACKSLASH_ESCAPES`, `ANSI_QUOTES`, and the modes that include it)
  * is refused: a string could end where the lexer thinks it goes on and
  * hide a second statement.
@@ -674,7 +674,7 @@ class MysqlFamilyConnection implements Connection {
       throw new NoviError("unsupported", `${this.#server.product} runs SQL statements only.`);
     }
     checkStatement(request.text, {
-      lexer: MYSQL_LEXER,
+      syntax: this.#context.syntax(SQL_LANGUAGE),
       reads: READS,
       refusedWords: REFUSED_WORDS,
     });

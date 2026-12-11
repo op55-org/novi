@@ -606,6 +606,7 @@ export const redshift: Dialect = {
     dashCommentNeedsSpace: false,
     hashComments: false,
     nestedBlockComments: true,
+    executableComments: false,
     placeholders: { question: false, dollarNumber: true, named: [] },
   },
   defaultTemporalStorage: "instant",

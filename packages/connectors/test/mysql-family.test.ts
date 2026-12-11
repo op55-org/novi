@@ -19,8 +19,9 @@ import {
   mysqlValue,
   namesADay,
 } from "../src/drivers/mysql-family/types.ts";
-import { createConnectContext, mariadbDriver, mysqlDriver } from "../src/index.ts";
+import { mariadbDriver, mysqlDriver } from "../src/index.ts";
 import { RunControl } from "../src/run-control.ts";
+import { contextFor } from "./support/languages.ts";
 import { TEST_RUN } from "./support/run-id.ts";
 
 /**
@@ -49,9 +50,9 @@ const config = (port: number) => ({
 });
 
 describe.each([
-  { name: "MySQL", driver: mysqlDriver },
-  { name: "MariaDB", driver: mariadbDriver },
-])("the $name driver", ({ driver: makeDriver }) => {
+  { id: "mysql", name: "MySQL", driver: mysqlDriver },
+  { id: "mariadb", name: "MariaDB", driver: mariadbDriver },
+])("the $name driver", ({ id, driver: makeDriver }) => {
   it("says it is experimental in its name only where it has not run against a server", () => {
     const driver = makeDriver();
     expect(driver.displayName.includes("experimental")).toBe(driver.id === "mysql");
@@ -59,7 +60,7 @@ describe.each([
   });
 
   it("refuses statements that do not only read, before connecting", async () => {
-    const source = await makeDriver().connect(config(await closedPort()), createConnectContext());
+    const source = await makeDriver().connect(config(await closedPort()), contextFor(id));
     try {
       for (const text of [
         "SELECT 1; SELECT 2",
@@ -84,7 +85,7 @@ describe.each([
 
   it("explains a port nothing listens on", async () => {
     const port = await closedPort();
-    const source = await makeDriver().connect(config(port), createConnectContext());
+    const source = await makeDriver().connect(config(port), contextFor(id));
     try {
       const error = await source
         .test()
@@ -100,7 +101,7 @@ describe.each([
   it("refuses cloud metadata addresses", async () => {
     const source = await makeDriver().connect(
       { ...config(3306), host: "169.254.169.254" },
-      createConnectContext(),
+      contextFor(id),
     );
     try {
       await expect(source.test()).rejects.toMatchObject({ code: "forbidden" });
@@ -112,7 +113,7 @@ describe.each([
   it("stops waiting for a connection when the run is cancelled", async () => {
     const source = await makeDriver().connect(
       { ...config(3306), host: "169.254.169.254" },
-      createConnectContext(),
+      contextFor(id),
     );
     const controller = new AbortController();
     controller.abort();

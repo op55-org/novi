@@ -1,4 +1,5 @@
-import { leadingKeyword, SQLITE_LEXER, type Statement } from "../../sql-lexer.ts";
+import type { NativeSyntax } from "@novi/core";
+import { leadingKeyword, type Statement } from "../../sql-lexer.ts";
 import { checkStatement } from "../../statement-gate.ts";
 
 /**
@@ -29,10 +30,11 @@ const READS = new Set(["SELECT", "VALUES"]);
  * pragma that only reads. The connection is also opened read-only with
  * `query_only` on, so this is the first of two locks: it keeps out what a
  * read-only connection still allows, such as `ATTACH`, `VACUUM INTO`,
- * temporary tables, and settings.
+ * temporary tables, and settings. `syntax` is SQLite's SQL as its dialect
+ * declares it (`ConnectContext.syntax`).
  */
-export function checkSqliteStatement(text: string): void {
-  checkStatement(text, { lexer: SQLITE_LEXER, reads: READS, other: readsOtherwise });
+export function checkSqliteStatement(text: string, syntax: NativeSyntax): void {
+  checkStatement(text, { syntax, reads: READS, other: readsOtherwise });
 }
 
 function readsOtherwise(statement: Statement): boolean {

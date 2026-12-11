@@ -26,15 +26,10 @@ import {
   redshiftTypeParser,
 } from "../src/drivers/redshift/types.ts";
 import { readRecorded, recordedRead } from "../src/drivers/redshift/usage.ts";
-import {
-  collect,
-  createConnectContext,
-  type RunRead,
-  redshiftDriver,
-  runLabel,
-} from "../src/index.ts";
+import { collect, type RunRead, redshiftDriver, runLabel } from "../src/index.ts";
 import { DIALECT_SETTINGS } from "./engines/redshift.ts";
 import { checkCapabilities } from "./support/conformance.ts";
+import { contextFor } from "./support/languages.ts";
 import { startPglite } from "./support/pglite.ts";
 
 /**
@@ -636,7 +631,7 @@ INSERT INTO sys_query_detail VALUES
   });
 
   it("reaches the run's report once its statement has ended", async () => {
-    const wire = new WirePool({ ...local, port }, createConnectContext(), {
+    const wire = new WirePool({ ...local, port }, contextFor("redshift"), {
       ...POSTGRES,
       recordedRead: readRecorded,
     });
@@ -670,8 +665,12 @@ INSERT INTO sys_query_detail VALUES
 describe("Redshift's hosts", () => {
   it("connects only where the operator allows", async () => {
     for (const [host, context, message] of [
-      ["169.254.169.254", createConnectContext(), /link-local/],
-      ["127.0.0.1", createConnectContext({ allowedHosts: ["db.internal"] }), /NOVI_ALLOWED_HOSTS/],
+      ["169.254.169.254", contextFor("redshift"), /link-local/],
+      [
+        "127.0.0.1",
+        contextFor("redshift", { allowedHosts: ["db.internal"] }),
+        /NOVI_ALLOWED_HOSTS/,
+      ],
     ] as const) {
       const connection = await redshiftDriver().connect(
         { ...settings({ host }), tls: "disable" },
@@ -688,7 +687,7 @@ describe("Redshift's hosts", () => {
   it("refuses at once what the dialect needs and the driver cannot set", async () => {
     const connection = await redshiftDriver().connect(
       settings(),
-      createConnectContext({ session: { settings: { nonsense: 1 } } }),
+      contextFor("redshift", { session: { settings: { nonsense: 1 } } }),
     );
     await expect(connection.test()).rejects.toMatchObject({ code: "unsupported" });
     await connection.close();

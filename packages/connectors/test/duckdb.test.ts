@@ -4,14 +4,9 @@ import { join } from "node:path";
 import { DuckDBVarCharVector } from "@duckdb/node-api";
 import { valueAt } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import {
-  type Connection,
-  collect,
-  createConnectContext,
-  duckdbDriver,
-  type IntrospectedTable,
-} from "../src/index.ts";
+import { type Connection, collect, duckdbDriver, type IntrospectedTable } from "../src/index.ts";
 import { base, context, csv, json, other, parquet, path, root } from "./engines/duckdb.ts";
+import { contextFor } from "./support/languages.ts";
 import { TEST_RUN } from "./support/run-id.ts";
 
 describe("DuckDB's reading of large values", { timeout: 30_000 }, () => {
@@ -233,7 +228,7 @@ describe("DuckDB data files and lockdown", { timeout: 30_000 }, () => {
 
 describe("DuckDB's disk for queries that outgrow memory", { timeout: 120_000 }, () => {
   const work = join(base, "work");
-  const spilling = createConnectContext({
+  const spilling = contextFor("duckdb", {
     fileRoots: [root],
     workDirectory: async () => {
       mkdirSync(work, { recursive: true });
@@ -293,7 +288,7 @@ describe("DuckDB's disk for queries that outgrow memory", { timeout: 120_000 }, 
   it("uses no disk when the server gives the source no folder", async () => {
     const connection = await duckdbDriver().connect(
       { path, memoryLimitMb: 128, spill: true },
-      createConnectContext({ fileRoots: [root] }),
+      contextFor("duckdb", { fileRoots: [root] }),
     );
     try {
       const dir = await run(connection, "SELECT current_setting('temp_directory') AS dir");

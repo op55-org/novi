@@ -16,6 +16,7 @@
           "dashCommentNeedsSpace": false,
           "hashComments": false,
           "nestedBlockComments": true,
+          "executableComments": false,
           "placeholders": { "question": false, "dollarNumber": true, "named": [] }
         }
       }
@@ -38,6 +39,7 @@
           "dashCommentNeedsSpace": true,
           "hashComments": true,
           "nestedBlockComments": false,
+          "executableComments": true,
           "placeholders": { "question": true, "dollarNumber": false, "named": [] }
         }
       }
@@ -60,6 +62,7 @@
           "dashCommentNeedsSpace": true,
           "hashComments": true,
           "nestedBlockComments": false,
+          "executableComments": true,
           "placeholders": { "question": true, "dollarNumber": false, "named": [] }
         }
       }
@@ -82,6 +85,7 @@
           "dashCommentNeedsSpace": false,
           "hashComments": false,
           "nestedBlockComments": false,
+          "executableComments": false,
           "placeholders": { "question": true, "dollarNumber": false, "named": [":", "@", "$"] }
         }
       }
@@ -104,6 +108,7 @@
           "dashCommentNeedsSpace": false,
           "hashComments": false,
           "nestedBlockComments": false,
+          "executableComments": false,
           "placeholders": { "question": true, "dollarNumber": true, "named": ["$"] }
         }
       }
@@ -127,6 +132,7 @@
           "dashCommentNeedsSpace": false,
           "hashComments": true,
           "nestedBlockComments": true,
+          "executableComments": false,
           "placeholders": { "question": false, "dollarNumber": false, "named": [], "braces": true }
         }
       }
@@ -149,6 +155,7 @@
           "dashCommentNeedsSpace": false,
           "hashComments": false,
           "nestedBlockComments": true,
+          "executableComments": false,
           "placeholders": { "question": false, "dollarNumber": true, "named": [] }
         }
       }
@@ -171,6 +178,7 @@
           "dashCommentNeedsSpace": false,
           "hashComments": false,
           "nestedBlockComments": true,
+          "executableComments": false,
           "placeholders": { "question": false, "dollarNumber": true, "named": ["$"] }
         }
       },
@@ -187,6 +195,7 @@
           "dashCommentNeedsSpace": false,
           "hashComments": false,
           "nestedBlockComments": false,
+          "executableComments": false,
           "regexes": {
             "afterWords": ["SELECT", "FROM", "WHERE", "BY", "AND", "OR"],
             "afterSigns": [
@@ -230,6 +239,7 @@
           "dashCommentNeedsSpace": false,
           "hashComments": false,
           "nestedBlockComments": false,
+          "executableComments": false,
           "placeholders": { "question": true, "dollarNumber": true, "named": ["$"] }
         }
       }
@@ -252,6 +262,7 @@
           "dashCommentNeedsSpace": false,
           "hashComments": false,
           "nestedBlockComments": false,
+          "executableComments": false,
           "placeholders": { "question": true, "dollarNumber": true, "named": ["$"] }
         }
       }

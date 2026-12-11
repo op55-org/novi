@@ -7,7 +7,6 @@ import {
   redact,
   unavailable,
 } from "../../errors.ts";
-import type { LexerDialect } from "../../sql-lexer.ts";
 import type {
   Connection,
   Driver,
@@ -66,19 +65,6 @@ const FORM_OPTIONS: ServerFormOptions = {
   host: "examplecluster.abc123xyz789.us-east-1.redshift.amazonaws.com",
   database: "dev",
   connections: 4,
-};
-
-/**
- * Redshift's SQL as the statement gate reads it: backslash escapes in every
- * string, `$$` strings, and nested block comments.
- */
-const REDSHIFT_LEXER: LexerDialect = {
-  backslashEscapes: "always",
-  dollarQuotes: true,
-  nestedComments: true,
-  mysqlComments: false,
-  bracketNames: false,
-  backtickNames: false,
 };
 
 const READS = new Set(["SELECT", "SHOW", "EXPLAIN"]);
@@ -297,7 +283,6 @@ export function redshiftDriver(): Driver {
       }
       const engine: WireEngine = {
         displayName: "Redshift",
-        lexer: REDSHIFT_LEXER,
         reads: READS,
         parser: redshiftTypeParser,
         column: (oid) => ({ databaseType: redshiftTypeName(oid), baseType: redshiftBaseType(oid) }),

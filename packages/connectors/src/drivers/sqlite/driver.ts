@@ -1,4 +1,4 @@
-import { type FormSpec, NoviError, SQLITE_FUNCTIONS } from "@novi/core";
+import { type FormSpec, NoviError, SQL_LANGUAGE, SQLITE_FUNCTIONS } from "@novi/core";
 import { integerSetting, requiredText } from "../../config.ts";
 import { notReadOnly, queryFailed, unavailable } from "../../errors.ts";
 import { ResourcePool } from "../../pool.ts";
@@ -164,8 +164,10 @@ export function bindable(
 
 class SqliteConnection implements Connection {
   readonly #pool: ResourcePool<SqliteWorker>;
+  readonly #context: ConnectContext;
 
   constructor(path: string, size: number, context: ConnectContext) {
+    this.#context = context;
     this.#pool = new ResourcePool(size, {
       usable: (worker) => !worker.stopped,
       destroy: (worker) => worker.stop(),
@@ -252,7 +254,7 @@ class SqliteConnection implements Connection {
       request.params as SqlParam[],
       Array.isArray(request.kinds) ? request.kinds : [],
     );
-    checkSqliteStatement(text);
+    checkSqliteStatement(text, this.#context.syntax(SQL_LANGUAGE));
     const control = new RunControl(options);
     let worker: SqliteWorker;
     try {

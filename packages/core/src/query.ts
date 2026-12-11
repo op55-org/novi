@@ -335,6 +335,11 @@ export const nativeSyntaxSchema = z.strictObject({
   /** `/* … *\/` comments nest. */
   nestedBlockComments: z.boolean(),
   /**
+   * `/*! … *\/` and `/*M! … *\/` are not comments: the server runs the SQL
+   * in them. A driver refuses them, since what they run is not read.
+   */
+  executableComments: z.boolean(),
+  /**
    * Where `/…/` is a regular expression, with a backslash escaping the next
    * character (InfluxQL): at the start of the text, after one of
    * `afterWords` (compared ignoring case), and after a run of signs that

@@ -332,6 +332,7 @@ export const sqlite: Dialect = {
     dashCommentNeedsSpace: false,
     hashComments: false,
     nestedBlockComments: false,
+    executableComments: false,
     placeholders: { question: true, dollarNumber: false, named: [":", "@", "$"] },
   },
   defaultTemporalStorage: "iso-text",

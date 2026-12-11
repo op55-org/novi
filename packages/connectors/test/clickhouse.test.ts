@@ -6,13 +6,13 @@ import {
   type Connection,
   clickhouseDriver,
   collect,
-  createConnectContext,
   type ReadReport,
   type RunRead,
   runLabel,
   type StopOutcome,
 } from "../src/index.ts";
 import { admin, fixture, PASSWORD, port, server, settings } from "./engines/clickhouse.ts";
+import { contextFor } from "./support/languages.ts";
 
 /**
  * The ClickHouse driver against a real server, started for the run from
@@ -50,7 +50,7 @@ if (server.url === null) {
       connection = await clickhouseDriver().connect(
         settings(database, user, { settings: "max_threads = 2\nmax_block_size = 1000" }),
         // Settings a dialect declares, as the server hands them over.
-        createConnectContext({
+        contextFor("clickhouse", {
           session: { settings: { join_use_nulls: 1, session_timezone: "UTC" } },
         }),
       );
@@ -131,13 +131,13 @@ if (server.url === null) {
       await expect(
         driver.connect(
           settings(database, user, { settings: "readonly = 0" }),
-          createConnectContext(),
+          contextFor("clickhouse"),
         ),
       ).rejects.toMatchObject({ code: "invalid-request", message: /Novi sets readonly itself/ });
       await expect(
         driver.connect(
           settings(database, user, { settings: "not a setting" }),
-          createConnectContext(),
+          contextFor("clickhouse"),
         ),
       ).rejects.toMatchObject({ code: "invalid-request" });
     });
@@ -274,7 +274,7 @@ if (server.url === null) {
       );
       const on = await clickhouseDriver().connect(
         settings(database, capped),
-        createConnectContext(),
+        contextFor("clickhouse"),
       );
       try {
         expect(await value("SELECT count() FROM numbers(1000)", on)).toBe(1000);
@@ -308,7 +308,7 @@ if (server.url === null) {
       );
       const on = await clickhouseDriver().connect(
         settings(database, unlogged),
-        createConnectContext(),
+        contextFor("clickhouse"),
       );
       try {
         const controller = new AbortController();
@@ -398,7 +398,7 @@ describe("ClickHouse's error framing", () => {
     const server = await standIn(headers, body);
     const connection = await clickhouseDriver().connect(
       { host: "127.0.0.1", port: server.port, user: "novi", tls: "disable" },
-      createConnectContext(),
+      contextFor("clickhouse"),
     );
     try {
       const handle = await connection.run(
@@ -489,7 +489,7 @@ describe("ClickHouse's account of a stop it did not confirm", { timeout: 20_000 
         user: "novi",
         tls: "disable",
       },
-      createConnectContext(),
+      contextFor("clickhouse"),
     );
     try {
       const reads: RunRead[] = [];

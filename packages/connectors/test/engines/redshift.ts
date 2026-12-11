@@ -1,7 +1,8 @@
 import { createServer } from "node:net";
 import pg from "pg";
-import { createConnectContext, redshiftDriver } from "../../src/index.ts";
+import { redshiftDriver } from "../../src/index.ts";
 import type { ConformanceDescriptor, Engine } from "../support/conformance.ts";
+import { contextFor } from "../support/languages.ts";
 
 /**
  * Redshift's part in the drivers' tests: the conformance suite on a cluster
@@ -108,7 +109,7 @@ INSERT INTO types_demo VALUES
     maxConnections: 1,
   };
   // The fixture's schema first, so its tables are found by their names alone.
-  const context = createConnectContext({
+  const context = contextFor("redshift", {
     session: { settings: { ...DIALECT_SETTINGS, search_path: schema } },
   });
   // Eight digits a row: 10^9 rows to count, which takes a cluster several seconds.
@@ -144,7 +145,7 @@ INSERT INTO types_demo VALUES
       {
         name: "a port nothing listens on",
         config: { ...config, host: "127.0.0.1", port: unused, tls: "disable" },
-        context: createConnectContext({ session: { settings: DIALECT_SETTINGS } }),
+        context: contextFor("redshift", { session: { settings: DIALECT_SETTINGS } }),
         code: "datasource-unavailable",
         message: new RegExp(`127.0.0.1:${unused}`),
       },
@@ -157,7 +158,7 @@ INSERT INTO types_demo VALUES
       {
         name: "a host the operator does not allow",
         config,
-        context: createConnectContext({ allowedHosts: ["db.internal"] }),
+        context: contextFor("redshift", { allowedHosts: ["db.internal"] }),
         code: "forbidden",
         message: /NOVI_ALLOWED_HOSTS/,
       },

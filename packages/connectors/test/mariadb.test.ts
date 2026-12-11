@@ -4,7 +4,6 @@ import { PROBES } from "../src/drivers/mysql-family/driver.ts";
 import {
   type Connection,
   collect,
-  createConnectContext,
   type IntrospectedTable,
   type StopOutcome,
 } from "../src/index.ts";
@@ -17,6 +16,7 @@ import {
   running,
   settings,
 } from "./engines/mysql-family.ts";
+import { contextFor } from "./support/languages.ts";
 
 /**
  * The MariaDB driver against a real server, started for the run
@@ -59,7 +59,7 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
     });
     continue;
   }
-  const context = () => createConnectContext({ session: target.session });
+  const context = () => contextFor(target.id, { session: target.session });
 
   describe(`${target.name}: the server's own behaviour`, { timeout: 60_000 }, () => {
     let base: Awaited<ReturnType<typeof fixture>>;
@@ -476,7 +476,7 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
       "encrypts, and verifies the server against an authority",
       async () => {
         // localhost is the server's loopback address, as its certificate says.
-        const loopback = createConnectContext({
+        const loopback = contextFor(target.id, {
           session: target.session,
           lookup: async () => [{ address: "127.0.0.1", family: 4 }],
         });

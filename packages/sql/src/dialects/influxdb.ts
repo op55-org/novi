@@ -1061,6 +1061,7 @@ export const influxdb: Dialect = {
     dashCommentNeedsSpace: false,
     hashComments: false,
     nestedBlockComments: true,
+    executableComments: false,
     placeholders: { question: false, dollarNumber: true, named: ["$"] },
   },
   defaultTemporalStorage: "instant",
@@ -1165,6 +1166,7 @@ export const influxql: NativeLanguage = {
     dashCommentNeedsSpace: false,
     hashComments: false,
     nestedBlockComments: false,
+    executableComments: false,
     // A regular expression is an operand (`unary_expr`) and a measurement's
     // name in InfluxQL's grammar, so one begins wherever an operand may.
     regexes: INFLUXQL_REGEXES,

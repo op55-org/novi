@@ -468,6 +468,7 @@ export const duckdb: Dialect = {
     dashCommentNeedsSpace: false,
     hashComments: false,
     nestedBlockComments: false,
+    executableComments: false,
     placeholders: { question: true, dollarNumber: true, named: ["$"] },
   },
   defaultTemporalStorage: "local",

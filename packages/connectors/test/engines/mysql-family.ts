@@ -2,14 +2,9 @@ import type { FormValue, SessionNeeds } from "@novi/core";
 import mysql from "mysql2/promise";
 import { inject } from "vitest";
 import { GATE_SQL_MODE } from "../../src/drivers/mysql-family/driver.ts";
-import {
-  createConnectContext,
-  type Driver,
-  mariadbDriver,
-  mysqlDriver,
-  runLabel,
-} from "../../src/index.ts";
+import { type Driver, mariadbDriver, mysqlDriver, runLabel } from "../../src/index.ts";
 import type { Engine, Lacking } from "../support/conformance.ts";
+import { contextFor } from "../support/languages.ts";
 
 /**
  * The MySQL family's part in the drivers' tests: the MariaDB server started
@@ -40,6 +35,8 @@ export const PASSWORD = "secret-password";
 
 /** A server of the family the tests reach, and how the product differs. */
 export interface Target {
+  /** The engine's id, as the server registers it. */
+  id: "mariadb" | "mysql";
   name: "MariaDB" | "MySQL";
   driver: () => Driver;
   /** The other product's driver, which must refuse this server. */
@@ -63,6 +60,7 @@ export function mariadbTarget(): Target | string {
   const server = provided.server;
   if (server === null) return provided.reason ?? "No MariaDB server.";
   return {
+    id: "mariadb",
     name: "MariaDB",
     driver: mariadbDriver,
     other: mysqlDriver,
@@ -93,6 +91,7 @@ export function mysqlTarget(): Target | string {
   const parsed = new URL(url);
   const digits = (letter: string) => `(SELECT d FROM digits) AS ${letter}`;
   return {
+    id: "mysql",
     name: "MySQL",
     driver: mysqlDriver,
     other: mariadbDriver,
@@ -219,7 +218,7 @@ export async function running(admin: mysql.Connection, id: string): Promise<numb
 export async function startFamily(found: Target | string): Promise<Engine | Lacking> {
   if (typeof found === "string") return { lacking: found };
   const target = found;
-  const context = () => createConnectContext({ session: target.session });
+  const context = () => contextFor(target.id, { session: target.session });
   const { database, user, admin, drop } = await fixture(target, "conformance", CONFORMANCE);
   return {
     driver: target.driver(),
@@ -262,7 +261,7 @@ export async function startFamily(found: Target | string): Promise<Engine | Lack
       {
         name: "a host the operator does not allow",
         config: settings(target, database, user),
-        context: createConnectContext({ allowedHosts: ["db.internal"], session: target.session }),
+        context: contextFor(target.id, { allowedHosts: ["db.internal"], session: target.session }),
         code: "forbidden",
         message: /NOVI_ALLOWED_HOSTS/,
       },
@@ -281,7 +280,7 @@ export async function startFamily(found: Target | string): Promise<Engine | Lack
       {
         name: "a dialect setting the driver does not know",
         config: settings(target, database, user),
-        context: createConnectContext({ session: { settings: { autocommit: 0 } } }),
+        context: contextFor(target.id, { session: { settings: { autocommit: 0 } } }),
         code: "unsupported",
         message: /cannot set autocommit/,
       },

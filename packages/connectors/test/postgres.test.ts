@@ -2,14 +2,9 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { type FormValue, valueAt } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import {
-  type Connection,
-  collect,
-  createConnectContext,
-  postgresDriver,
-  type StopOutcome,
-} from "../src/index.ts";
+import { type Connection, collect, postgresDriver, type StopOutcome } from "../src/index.ts";
 import { type Fixture, pgliteFixture, provided, serverFixture } from "./engines/postgres.ts";
+import { contextFor } from "./support/languages.ts";
 import { TEST_RUN } from "./support/run-id.ts";
 
 /**
@@ -53,7 +48,7 @@ function describeSpecifics(name: string, open: () => Promise<Fixture>, server: b
 
     beforeAll(async () => {
       fixture = await open();
-      connection = await postgresDriver().connect(fixture.settings(), createConnectContext());
+      connection = await postgresDriver().connect(fixture.settings(), contextFor("postgres"));
     }, 30_000);
     afterAll(async () => {
       await connection?.close();
@@ -193,7 +188,7 @@ function describeSpecifics(name: string, open: () => Promise<Fixture>, server: b
       "encrypts, and verifies the server against an authority",
       async () => {
         // localhost is the server's loopback address, as its certificate says.
-        const loopback = createConnectContext({
+        const loopback = contextFor("postgres", {
           lookup: async () => [{ address: "127.0.0.1", family: 4 }],
         });
         const encrypted = async (extra: FormValue) => {

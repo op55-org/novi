@@ -9,7 +9,7 @@ import {
   type DuckDBType,
   StatementType,
 } from "@duckdb/node-api";
-import { type FormSpec, type FormValue, NoviError } from "@novi/core";
+import { type FormSpec, type FormValue, NoviError, SQL_LANGUAGE } from "@novi/core";
 import { ByteMeter } from "../../batch-bytes.ts";
 import { integerSetting, textSetting } from "../../config.ts";
 import {
@@ -29,7 +29,7 @@ import {
   CONFIRMED,
   RunControl,
 } from "../../run-control.ts";
-import { lex, SQLITE_LEXER } from "../../sql-lexer.ts";
+import { lex } from "../../sql-lexer.ts";
 import type {
   ConnectContext,
   Connection,
@@ -485,7 +485,8 @@ class DuckdbSource implements Connection {
     }
     const text = request.text;
     const params = request.params as SqlParam[];
-    if (lex(text, SQLITE_LEXER).statements.length === 0) throw emptyStatement();
+    if (lex(text, this.#context.syntax(SQL_LANGUAGE)).statements.length === 0)
+      throw emptyStatement();
     const control = new RunControl(options);
     let connection: DuckDBConnection;
     try {

@@ -13,12 +13,12 @@ import {
 import {
   type Connection,
   collect,
-  createConnectContext,
   influxdbDriver,
   type RunOptions,
   type StopOutcome,
 } from "../src/index.ts";
 import { admin, fixture, server, settings, write } from "./engines/influxdb.ts";
+import { contextFor } from "./support/languages.ts";
 
 /**
  * The InfluxDB driver against a real InfluxDB 3 Core, started for the run
@@ -152,7 +152,7 @@ describe("InfluxDB's refusals", () => {
     const { port } = fake.address() as AddressInfo;
     const connection = await influxdbDriver().connect(
       { host: "127.0.0.1", port, database: "sensors", token: "apiv3_x", tls: "disable" },
-      createConnectContext(),
+      contextFor("influxdb"),
     );
     try {
       const error = await connection
@@ -229,7 +229,7 @@ if (server.url === null || server.token === null) {
       await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
       const connection = await influxdbDriver().connect(
         { ...settings(database), port: (proxy.address() as AddressInfo).port },
-        createConnectContext(),
+        contextFor("influxdb"),
       );
       try {
         const names: string[] = [];
@@ -285,7 +285,7 @@ if (server.url === null || server.token === null) {
       const fixed = await fixture("runs");
       made = fixed.database;
       drop = fixed.drop;
-      connection = await influxdbDriver().connect(settings(made), createConnectContext());
+      connection = await influxdbDriver().connect(settings(made), contextFor("influxdb"));
       const { version } = await connection.test();
       expect(version).toMatch(/^InfluxDB 3 Core 3\./);
     });
