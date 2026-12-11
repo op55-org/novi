@@ -191,6 +191,8 @@ export const questionRoutes = {
         dashboardId: idSchema.optional(),
         query: querySchema,
         visualization: visualizationInputSchema.optional(),
+        /** The agent's draft the page opened this from, which saving it finishes (`draftRoutes`). */
+        draftId: idSchema.optional(),
       })
       .refine((body) => (body.collectionId === undefined) !== (body.dashboardId === undefined), {
         message: "A question goes in a collection or on a dashboard: give one of the two.",
@@ -198,7 +200,7 @@ export const questionRoutes = {
       }),
     response: questionSchema,
     summary:
-      "Saves a new question in a collection. Needs `edit` there and `query` on the data it reads (`native` for SQL). A question that belongs to a dashboard is made by the dashboard's save; one given `dashboardId` is refused.",
+      "Saves a new question in a collection. Needs `edit` there and `query` on the data it reads (`native` for SQL). A question that belongs to a dashboard is made by the dashboard's save; one given `dashboardId` is refused. With `draftId`, finishes the person's own draft of that id, if it is still open; any other id changes nothing.",
   }),
   get: defineRoute({
     method: "GET",
@@ -218,10 +220,12 @@ export const questionRoutes = {
       description: descriptionSchema.optional(),
       query: querySchema.optional(),
       visualization: visualizationInputSchema.optional(),
+      /** The agent's draft the page opened these changes from, which saving them finishes. */
+      draftId: idSchema.optional(),
     }),
     response: changedQuestionSchema,
     summary:
-      "Saves changes and writes a revision. Refused with `conflict` when it changed since `revision`.",
+      "Saves changes and writes a revision. Refused with `conflict` when it changed since `revision`. With `draftId`, finishes the person's own draft of that id, if it is still open; any other id changes nothing.",
   }),
   dependents: defineRoute({
     method: "GET",

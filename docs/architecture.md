@@ -3703,8 +3703,20 @@ may hold rows and the person may write SQL) under `data`.
   editor; a saved SQL question is not replaced by a draft yet), a
   dashboard's in its editor (a new
   dashboard is made first, named as the draft says). The person saves it
-  as they save anything. A draft of a dashboard that changed since it was
-  made does not open over the change.
+  as they save anything, and the save names the draft (`draftId` of the
+  question's create or change, or of the dashboard's save), so it
+  finishes the draft in its own transaction. A draft of a dashboard that
+  changed since it was made does not open over the change.
+- A draft is done once a save finishes it, whoever saved it: its token's
+  `publish_draft`, or its person's save from its link
+  (`agents/drafts.ts`, `finishDraft`). A done draft is listed no more,
+  opens no more, counts toward no bound, and publishing it answers with
+  what that save saved. A save naming any other draft (someone else's,
+  one expired or done, one of the other kind, or none that was) is saved
+  alike and finishes nothing, so a save tells nothing of others' drafts.
+  The page names the draft only in the save of the changes it opened
+  with; changes discarded, or taken over by someone else's in a
+  conflict, leave it waiting.
 - A draft that replaces something names the revision it was read at.
   `publish_draft` refuses with `conflict` when the item moved on, and
   only the token that made a draft may publish it.
@@ -3718,9 +3730,10 @@ may hold rows and the person may write SQL) under `data`.
   link, with the save's own reason under `data.reason`. Any other refusal
   (a card's question in the trash, a name taken) is said as the save says
   it, and a wait that ran out or a lost connection is `unavailable`.
-- Publishing is idempotent: the draft is marked published inside the
+- Publishing is idempotent: the draft is finished inside the
   transaction of the save it makes, so a publish called twice, or twice
-  at once, saves once and answers the same. A new dashboard is made with
+  at once, or at once with the person's save from the page, saves once
+  and answers the same. A new dashboard is made with
   its whole document in that one transaction, so a publish refused or
   failed at any point leaves no dashboard, and publishing again makes
   one.
