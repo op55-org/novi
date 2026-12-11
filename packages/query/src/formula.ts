@@ -9,6 +9,7 @@ import type {
   Stage,
   StructuredQuery,
 } from "@novi/core";
+import { MAX_CALL_ARGS, MAX_EXPR_DEPTH } from "@novi/core";
 import { type Diagnostic, formatPath, parsePath, pathWithin } from "./diagnostics.ts";
 import type { EditContext } from "./edits.ts";
 import { sameExpr } from "./equal.ts";
@@ -529,6 +530,7 @@ export function parseFormula(
   try {
     const parser = new Parser(text, tokenize(text), columns, functionsByName(functions));
     const node = parser.formula();
+    bounded(node, text);
     const spans = new Map<string, FormulaSpan>();
     return { expr: toExpr(node, "", spans), problems: [], spans };
   } catch (error) {
@@ -540,12 +542,46 @@ export function parseFormula(
   }
 }
 
+/**
+ * Refuses a formula whose calls nest deeper, or take more values, than an
+ * expression may (`MAX_EXPR_DEPTH`, `MAX_CALL_ARGS`), which the server would
+ * refuse; measured without recursion, so a long chain of `-` is measured
+ * before anything walks it.
+ */
+function bounded(root: Node, text: string): void {
+  const stack: { node: Node; depth: number }[] = [{ node: root, depth: 1 }];
+  while (stack.length > 0) {
+    const { node, depth } = stack.pop() as { node: Node; depth: number };
+    if (node.kind === "paren") {
+      stack.push({ node: node.inner, depth });
+      continue;
+    }
+    if (node.kind !== "call") continue;
+    // As core counts it: the call's level, and one more for its values.
+    if (depth + (node.args.length > 0 ? 1 : 0) > MAX_EXPR_DEPTH) {
+      throw new FormulaError(
+        `This formula nests more than ${MAX_EXPR_DEPTH} levels deep: write part of it as a column of your own, and use that column here.`,
+        { from: 0, to: text.length },
+      );
+    }
+    if (node.args.length > MAX_CALL_ARGS) {
+      throw new FormulaError(
+        `This gives more than ${MAX_CALL_ARGS.toLocaleString("en-US")} values at once: write some of them as a column of your own, and use that column here.`,
+        { from: node.from, to: node.to },
+      );
+    }
+    for (const arg of node.args) stack.push({ node: arg, depth: depth + 1 });
+  }
+}
+
 /** A name as people may type it: `->` for `→`, spaces collapsed, any case. */
 const looseName = (name: string): string =>
   name.replace(/->/g, "→").replace(/\s+/g, " ").trim().toLowerCase();
 
 class Parser {
   private at = 0;
+  /** How many parentheses, calls, and signs are open where the parser is. */
+  private open = 0;
   private readonly text: string;
   private readonly tokens: Token[];
   private readonly columns: readonly FormulaColumn[];
@@ -571,6 +607,26 @@ class Parser {
     const token = this.peek();
     if (this.at < this.tokens.length - 1) this.at += 1;
     return token;
+  }
+
+  /**
+   * Reads what is inside a parenthesis, a call, or a sign at `token`; one
+   * nested deeper than an expression may is refused there, before reading
+   * it can come near the stack's limit.
+   */
+  private nested<T>(token: Token, read: () => T): T {
+    this.open += 1;
+    try {
+      if (this.open > MAX_EXPR_DEPTH) {
+        throw new FormulaError(
+          `This formula nests more than ${MAX_EXPR_DEPTH} levels deep: write part of it as a column of your own, and use that column here.`,
+          token,
+        );
+      }
+      return read();
+    } finally {
+      this.open -= 1;
+    }
   }
 
   private isWord(token: Token, word: string): boolean {
@@ -662,7 +718,7 @@ class Parser {
     const token = this.peek();
     if (this.isWord(token, "not") && !this.argumentsAt(this.at + 1)) {
       this.next();
-      const operand = this.not();
+      const operand = this.nested(token, () => this.not());
       return { kind: "call", fn: "not", args: [operand], from: token.from, to: operand.to };
     }
     return this.comparison();
@@ -751,7 +807,7 @@ class Parser {
         this.next();
         return { kind: "number", text: `-${after.text}`, from: token.from, to: after.to };
       }
-      const operand = this.unary();
+      const operand = this.nested(token, () => this.unary());
       return { kind: "call", fn: "-", args: [operand], from: token.from, to: operand.to };
     }
     return this.primary();
@@ -772,7 +828,7 @@ class Parser {
       case "column":
         return { kind: "column", ref: this.column(token), from: token.from, to: token.to };
       case "(": {
-        const inner = this.or();
+        const inner = this.nested(token, () => this.or());
         const close = this.next();
         if (close.kind !== ")") {
           if (close.kind === "end") {
@@ -883,7 +939,7 @@ class Parser {
               start,
             );
           }
-          args.push(this.or());
+          args.push(this.nested(token, () => this.or()));
         }
         const separator = this.next();
         if (separator.kind === ")") break;

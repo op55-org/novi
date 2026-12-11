@@ -1,5 +1,5 @@
 import type { Expr, Json, StructuredQuery } from "@novi/core";
-import { call, col, custom, lit } from "@novi/core";
+import { call, col, custom, exprSchema, lit } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import {
   addCustomColumn,
@@ -254,6 +254,44 @@ describe("reading", () => {
       expect(parsed.problems[0]?.message, text).toBe(message);
       expect(at(text, parsed.problems[0] ?? { from: 0, to: 0 }), text).toBe(where);
     }
+  });
+});
+
+describe("a formula past what an expression may hold", () => {
+  const deep =
+    "This formula nests more than 64 levels deep: write part of it as a column of your own, and use that column here.";
+
+  it("is read up to the depth the server takes, and refused past it, in words", () => {
+    const deepest = read(`[Total]${" - 0".repeat(63)}`);
+    expect(deepest.problems).toEqual([]);
+    expect(exprSchema.safeParse(deepest.expr).success).toBe(true);
+    const past = read(`[Total]${" - 0".repeat(64)}`);
+    expect(past.expr).toBeUndefined();
+    expect(past.problems[0]?.message).toBe(deep);
+  });
+
+  it("is refused without coming near the stack's limit, however it nests", () => {
+    for (const text of [
+      `[Total]${" - 0".repeat(100_000)}`,
+      `${"(".repeat(100_000)}1${")".repeat(100_000)}`,
+      `${"-".repeat(100_000)}[Total]`,
+      `${"not ".repeat(50_000)}true`,
+      `${"abs(".repeat(50_000)}1${")".repeat(50_000)}`,
+    ]) {
+      const parsed = read(text);
+      expect(parsed.expr, text.slice(0, 20)).toBeUndefined();
+      expect(parsed.problems[0]?.message, text.slice(0, 20)).toBe(deep);
+    }
+  });
+
+  it("takes as many values in one call as the server does, and says so past them", () => {
+    const most = read(`[Total]${" + 0".repeat(999)}`);
+    expect(most.problems).toEqual([]);
+    expect(exprSchema.safeParse(most.expr).success).toBe(true);
+    const past = read(`[Total]${" + 0".repeat(1000)}`);
+    expect(past.problems[0]?.message).toBe(
+      "This gives more than 1,000 values at once: write some of them as a column of your own, and use that column here.",
+    );
   });
 });
 

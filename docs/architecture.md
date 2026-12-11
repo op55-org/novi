@@ -736,7 +736,8 @@ the widest type the dialect computes it in holds:
 
 | Limit | Value | Where |
 | --- | --- | --- |
-| Nesting of one expression | 64 levels | `MAX_EXPR_DEPTH`, `core/src/expr.ts`: refused when the query is parsed |
+| Nesting of one expression | 64 levels | `MAX_EXPR_DEPTH`, `core/src/expr.ts`: refused when the query is parsed, and by the formula reader as it reads, in words |
+| Values of one call | 1,000 | `MAX_CALL_ARGS`, `core/src/expr.ts`: refused when the query is parsed, and by the formula reader |
 | One statement's text and bound values | 4,000,000 characters | `MAX_STATEMENT_SIZE`, `sql/src/sql.ts`: refused the moment a fragment would pass it |
 | Saved question bodies one statement holds, repeats counted | 64 | `MAX_QUESTION_READS`, `sql/src/compile/query.ts` |
 | Reads of tables in one statement, repeats counted | 256 | `MAX_TABLE_READS`, `sql/src/compile/query.ts` |
