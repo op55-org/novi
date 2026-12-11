@@ -1,4 +1,5 @@
 import type { ClickedValue, ResultSet } from "@novi/core";
+import type { WindowReader } from "@novi/viz";
 
 /**
  * What the page knows of a query's run, as a `Visualization` is given it.
@@ -103,4 +104,21 @@ export interface ColumnSort {
 export interface HeaderSort {
   sorted: readonly ColumnSort[];
   onSort?: ((sorted: ColumnSort[]) => void) | undefined;
+}
+
+/**
+ * How a table the row limit cut reads on: windows of the answer shown,
+ * which the page asks the server for. `key` names what is read (the
+ * question, card, or query, at what revision and with what values);
+ * another key is another table, read from its start.
+ */
+export interface TableReads {
+  key: string;
+  read: WindowReader;
+}
+
+/** A table that reads on, as a drawing is given it: its windows, and a sort a header chose first. */
+export interface TableReading {
+  reads: TableReads;
+  sort?: readonly ColumnSort[] | undefined;
 }

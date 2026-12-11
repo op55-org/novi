@@ -1,6 +1,6 @@
 import type { ClickedValue, DownloadFormat } from "@novi/core";
 import { createContext, type Dispatch, useContext } from "react";
-import type { VisualizationClickEvent } from "../visualization/index.ts";
+import type { TableReads, VisualizationClickEvent } from "../visualization/index.ts";
 import type { EditorAction } from "./editor.ts";
 import type { DashboardRunner, Visibility } from "./runs.ts";
 
@@ -21,6 +21,14 @@ export interface CardActions {
    */
   takes(cardId: string, values: readonly ClickedValue[]): boolean;
   download(cardId: string, format: DownloadFormat): void;
+  /**
+   * How a card's table the row limit cut reads on: windows of the card as
+   * the dashboard saved it, under the filters' values the page runs it
+   * with; undefined while editing and for a card the page cannot read so.
+   * The same object while what it reads is the same. Ask only for an
+   * answer that is not out of date.
+   */
+  reads(cardId: string): TableReads | undefined;
   /** Opens a filter's control in the bar (its settings while editing). */
   openFilter(parameterId: string): void;
   /** Opens the drawer that changes how a card is drawn, here only. */

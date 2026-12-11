@@ -1,5 +1,5 @@
 import "./visualization.css";
-import type { Json } from "@novi/core";
+import type { Json, ResultSet } from "@novi/core";
 import {
   isNewerThan,
   type Notice,
@@ -34,7 +34,10 @@ import {
   PopoverTrigger,
 } from "../../ui/index.ts";
 import type {
+  ColumnSort,
   HeaderSort,
+  TableReading,
+  TableReads,
   TakesClick,
   VisualizationClickEvent,
   VisualizationPicture,
@@ -98,6 +101,21 @@ export interface VisualizationProps {
    * Give one object per change.
    */
   headerSort?: HeaderSort | undefined;
+  /**
+   * How a table the row limit cut reads on: windows of the answer shown,
+   * which the page asks for. With it, a table whose answer the server says
+   * reads on (`ResultSet.readsOn`) is read in the database as the person
+   * scrolls, and one whose rows came in no particular order reads on once
+   * a header sorts it; one that cannot says why in its line. Without it
+   * (a page that cannot ask), a table cut short stays the rows it holds.
+   */
+  reads?: TableReads | undefined;
+  /**
+   * Hears whether a table that reads on is drawn, when that changes: its
+   * own line then says how many rows and since when, and the page's line
+   * about the answer that was cut gives way to it.
+   */
+  onReading?: ((reading: boolean) => void) | undefined;
   /** What the "No rows match" state says under its title: the filters that caused it. */
   emptyDescription?: ReactNode;
   /** The drawing is on screen: each frame Herceg draws, and each tile drawn. */
@@ -139,6 +157,8 @@ export const Visualization = memo(function Visualization({
   onDownload,
   onEditSettings,
   headerSort,
+  reads,
+  onReading,
   emptyDescription,
   onRender,
   onPicture,
@@ -225,6 +245,60 @@ export const Visualization = memo(function Visualization({
       state.stats,
     );
   }, [state, module, implementation, drawnSettings, size, timeZone, read, newer]);
+
+  // A table the row limit cut, on a page that can ask for its windows: it reads on where the
+  // server says it can, or, where its rows came in no particular order, once a header sorts it.
+  const [chosenSort, setChosenSort] = useState<{
+    result: ResultSet;
+    reads: string;
+    sort: ColumnSort[];
+  } | null>(null);
+  const cutTable =
+    reads !== undefined &&
+    state.kind === "draw" &&
+    outcome?.status === "drawn" &&
+    outcome.drawn.drawing.kind === "grid" &&
+    outcome.drawn.drawing.truncated
+      ? state.result
+      : null;
+  const readsOn = cutTable?.readsOn;
+  const sortedFirst =
+    chosenSort !== null && chosenSort.result === cutTable && chosenSort.reads === reads?.key
+      ? chosenSort.sort
+      : undefined;
+  const reading = useMemo((): TableReading | undefined => {
+    if (cutTable === null || reads === undefined) return undefined;
+    if (readsOn === true) return { reads };
+    if (sortedFirst !== undefined && readsOn?.code === NO_ORDER)
+      return { reads, sort: sortedFirst };
+    return undefined;
+  }, [cutTable, reads, readsOn, sortedFirst]);
+  // Rows in no particular order, under headers that are the table's own: a header sorts them
+  // in the database, which is when the table reads on.
+  const drawnHeaderSort = useMemo((): HeaderSort | undefined => {
+    if (
+      cutTable === null ||
+      reads === undefined ||
+      reading !== undefined ||
+      readsOn === undefined ||
+      readsOn === true ||
+      readsOn.code !== NO_ORDER ||
+      headerSort?.onSort !== undefined
+    ) {
+      return headerSort;
+    }
+    const key = reads.key;
+    return {
+      sorted: headerSort?.sorted ?? [],
+      onSort: (sort) => setChosenSort({ result: cutTable, reads: key, sort }),
+    };
+  }, [cutTable, reads, reading, readsOn, headerSort]);
+  const isReading = reading !== undefined;
+  const latestOnReading = useRef(onReading);
+  latestOnReading.current = onReading;
+  useEffect(() => {
+    latestOnReading.current?.(isReading);
+  }, [isReading]);
 
   const drawnKind = outcome?.status === "drawn" ? outcome.drawn.drawing.kind : undefined;
   const drawnType = state.kind === "draw" ? state.type : undefined;
@@ -394,7 +468,7 @@ export const Visualization = memo(function Visualization({
         );
       } else if (module.status === "ready") {
         const { DrawingView } = module.value;
-        notices = outcome.drawn.notices;
+        notices = readingNotices(outcome.drawn.notices, reading !== undefined, readsOn);
         content = (
           <DrawingView
             describedBy={notices.length > 0 ? noticeId : undefined}
@@ -404,7 +478,8 @@ export const Visualization = memo(function Visualization({
             size={size ?? { width: 0, height: 0 }}
             onClick={onClick}
             takesClick={takesClick}
-            headerSort={headerSort}
+            headerSort={drawnHeaderSort}
+            reading={reading}
             onRender={rendered}
           />
         );
@@ -431,6 +506,26 @@ export const Visualization = memo(function Visualization({
 });
 
 const EMPTY: StoredSettings = {};
+
+/** The server's code for rows that came in no particular order: sorting them reads on. */
+const NO_ORDER = "no-order";
+
+/**
+ * A drawing's notices where its table may read on: a table that reads on
+ * says how many rows in its own line, not that it shows the first ones;
+ * one that cannot read on says why after saying it is cut short.
+ */
+function readingNotices(
+  notices: readonly Notice[],
+  reading: boolean,
+  readsOn: ResultSet["readsOn"],
+): readonly Notice[] {
+  if (reading) return notices.filter((notice) => notice.kind !== "truncated");
+  if (readsOn === undefined || readsOn === true) return notices;
+  return notices.map((notice) =>
+    notice.kind === "truncated" ? { ...notice, text: `${notice.text} ${readsOn.message}` } : notice,
+  );
+}
 
 /**
  * The stored settings as the visualization they were stored for reads

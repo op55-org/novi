@@ -1,0 +1,316 @@
+import { NoviError, type ResultColumn, type ResultSet, type TableMetadata } from "@novi/core";
+import { WindowsFixture } from "@novi/viz/fixtures";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { newQuestionSearch } from "../../src/features/questions/start.ts";
+import { column, resultOf } from "../dashboards/harness.tsx";
+import { useBoxes } from "../visualization/harness.tsx";
+import { DATASOURCE, orders, ordersQuery } from "./fixtures.tsx";
+import { FakeQuestionApi, openQuestion, savedQuestion } from "./harness.tsx";
+
+/**
+ * A table the row limit cut reads on: its rows are read a window at a
+ * time through the question's window route, in the order the headers
+ * show, and the line under it says how many rows and since when. A
+ * header sorts through the question where the page edits it, and through
+ * the table where it only shows it. A reading that ended says so with
+ * Refresh; a part that failed says why with Retry; a window nobody waits
+ * for is stopped, and one that answers late for a reading the table left
+ * is not shown.
+ */
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+const ID = "0193b000-0000-7000-8000-00000000b501";
+const LIMIT = 2_000;
+const ROWS = 3_000;
+const STATUSES = ["Paid", "Shipped", "Refunded"];
+
+const COLUMNS: ResultColumn[] = [
+  column("id", "ID", "breakout", "integer", { schema: null, table: "orders", column: "id" }),
+  column("status", "Status", "breakout", "string", {
+    schema: null,
+    table: "orders",
+    column: "status",
+  }),
+];
+
+/** Every order: the id, and a status taking turns. */
+const ALL = Array.from({ length: ROWS }, (_, index) => ({
+  id: index + 1,
+  status: STATUSES[index % 3] ?? null,
+}));
+
+/** The answer the row limit cut: its first rows, and what the server says of reading on. */
+function cut(readsOn: ResultSet["readsOn"]): ResultSet {
+  return {
+    ...resultOf(
+      COLUMNS,
+      ALL.slice(0, LIMIT).map((row) => [row.id, row.status ?? ""]),
+    ),
+    truncated: true,
+    readsOn,
+  };
+}
+
+/** Orders as a table, saved; a run is cut at the limit, and windows read every order. */
+function shop(readsOn: ResultSet["readsOn"] = true, viewOnly = false) {
+  const api = new FakeQuestionApi();
+  const seeOnly = (table: TableMetadata): TableMetadata => ({
+    ...table,
+    access: { level: "view", rowsLimited: false },
+  });
+  api.tables = [viewOnly ? seeOnly(orders) : orders];
+  api.questions.set(ID, {
+    ...savedQuestion(ID, "Every order", ordersQuery()),
+    visualization: { type: "table", settings: {} },
+  });
+  api.answer = () => cut(readsOn);
+  const windows = new WindowsFixture({ columns: COLUMNS, rows: ALL, estimate: ROWS });
+  api.windows = windows;
+  return { api, windows };
+}
+
+const answerRegion = () => screen.findByRole("region", { name: "Answer" });
+
+/** The ids of the grid's rows in view, once some are read. */
+async function idsShown(): Promise<string[]> {
+  const answer = await answerRegion();
+  return waitFor(() => {
+    const ids = [...answer.querySelectorAll("[role=row]")]
+      .map((row) => row.querySelector("[role=gridcell]")?.textContent ?? "")
+      .filter((text) => /^\d/.test(text));
+    if (ids.length === 0) throw new Error("No rows read yet.");
+    return ids;
+  });
+}
+
+/** The line under the table. */
+async function lineSays(pattern: RegExp): Promise<HTMLElement> {
+  const answer = await answerRegion();
+  return within(answer).findByText(pattern);
+}
+
+function header(name: string): HTMLElement {
+  const found = [...document.querySelectorAll<HTMLElement>("[role=columnheader]")].find((element) =>
+    element.textContent?.startsWith(name),
+  );
+  if (!found) throw new Error(`No header ${name}.`);
+  return found;
+}
+
+const press = (element: HTMLElement) => {
+  const at = { button: 0, clientX: 10, clientY: 10 };
+  fireEvent.pointerDown(element, at);
+  fireEvent.pointerUp(element, at);
+  fireEvent.click(element, at);
+};
+
+describe("a table the row limit cut", () => {
+  useBoxes(1200, 800);
+
+  it("reads its rows a window at a time from the saved question, and says how many and since when", async () => {
+    const { api, windows } = shop();
+    openQuestion(api, `/question/${ID}`);
+    expect((await idsShown()).slice(0, 3)).toEqual(["1", "2", "3"]);
+    expect(api.windowCalls[0]).toMatchObject({
+      path: `/api/v1/questions/${ID}/window`,
+      body: {
+        revision: 1,
+        reading: null,
+        view: { version: 1, sort: [] },
+        window: { part: "rows", parent: [], after: null, skip: 0, limit: 512 },
+      },
+    });
+    // The block after it, read on from where the first ended, in the same reading.
+    await waitFor(() => expect(windows.asked.length).toBeGreaterThanOrEqual(2));
+    expect(windows.asked[1]?.window).toMatchObject({ part: "rows", skip: 0, limit: 512 });
+    expect(windows.asked[1]?.placeAt).toBe(512);
+    expect(windows.asked[1]?.readingId).toBe(windows.asked[0]?.readingId);
+    // Its own line says how many rows and since when; the answer's line about the cut gives way.
+    const line = await lineSays(/About 3 thousand rows · Read since/);
+    expect(line.closest("[role=note]")?.textContent).toContain("Refresh");
+    const answer = await answerRegion();
+    expect(within(answer).queryByText(/^Showing the first/)).toBeNull();
+    expect(within(answer).queryByText(/^Ran /)).toBeNull();
+  });
+
+  it("reads a table opened from Browse data through the window route of the query composed", async () => {
+    const { api } = shop();
+    const browsed = new URLSearchParams(
+      newQuestionSearch(DATASOURCE, { schema: null, name: "orders" }),
+    );
+    openQuestion(api, `/question/new?${browsed}`);
+    expect((await idsShown()).slice(0, 2)).toEqual(["1", "2"]);
+    const sent = api.windowCalls[0];
+    expect(sent?.path).toBe("/api/v1/queries/window");
+    expect(sent?.body?.query).toMatchObject({
+      type: "structured",
+      source: { type: "table", table: "orders" },
+    });
+    expect(sent?.body).not.toHaveProperty("columns");
+    await lineSays(/Read since/);
+  });
+
+  it("sorts by a header through the question where the page edits it", async () => {
+    const { api } = shop();
+    openQuestion(api, `/question/${ID}`);
+    await idsShown();
+    const runs = api.runs.length;
+    press(header("Status"));
+    // A new run of the question sorted so, whose table reads on in the question's own order.
+    await waitFor(() => expect(api.runs.length).toBe(runs + 1));
+    const sorted = api.runs.at(-1)?.query?.stages[0]?.orderBy;
+    expect(sorted?.[0]).toMatchObject({ direction: "asc" });
+    await waitFor(() =>
+      expect(
+        api.windowCalls.find((call) => call.path === "/api/v1/queries/window"),
+        JSON.stringify(api.windowCalls.map((call) => call.path)),
+      ).toMatchObject({ body: { view: { sort: [] }, reading: null } }),
+    );
+  });
+
+  it("sorts by a header through the table where the person may only see the question", async () => {
+    const { api, windows } = shop(true, true);
+    openQuestion(api, `/question/${ID}`);
+    await idsShown();
+    const runs = api.runs.length;
+    press(header("Status"));
+    const sorted = () => windows.asked.filter((ask) => ask.view.sort.length > 0);
+    await waitFor(() =>
+      expect(sorted()[0]?.view.sort).toEqual([{ column: "status", direction: "asc" }]),
+    );
+    // A new reading, in the database's order by Status; the question is not run again.
+    expect(sorted()[0]?.reading).toBeNull();
+    expect(sorted()[0]?.readingId).not.toBe(windows.asked[0]?.readingId);
+    expect(api.runs.length).toBe(runs);
+    await waitFor(async () => {
+      const ids = await idsShown();
+      const byStatus = [...ALL]
+        .sort((a, b) => (a.status ?? "").localeCompare(b.status ?? "") || a.id - b.id)
+        .slice(0, 3)
+        .map((row) => String(row.id));
+      expect(ids.slice(0, 3)).toEqual(byStatus);
+    });
+  });
+
+  it("stays the rows it holds where they come in no particular order, saying why, until a header sorts them", async () => {
+    const reason =
+      "These rows are in no particular order. Sort a column to read on: the database then sorts every row.";
+    const { api, windows } = shop({ code: "no-order", message: reason }, true);
+    openQuestion(api, `/question/${ID}`);
+    const answer = await answerRegion();
+    await waitFor(() =>
+      expect(answer.querySelector(".viz__notice")?.textContent).toBe(
+        `Showing the first 2,000 rows. ${reason}`,
+      ),
+    );
+    expect(windows.asked).toHaveLength(0);
+    press(header("ID"));
+    // Sorted, it reads on in the database, in that order.
+    await waitFor(() =>
+      expect(windows.asked[0]?.view.sort).toEqual([{ column: "id", direction: "asc" }]),
+    );
+    await lineSays(/Read since/);
+    expect(answer.querySelector(".viz__notice")?.textContent).toMatch(/^About 3 thousand rows/);
+  });
+
+  it("says why it cannot read on where the server says so, and reads nothing", async () => {
+    const reason =
+      "This question keeps only some of its rows, which can be different rows each time it runs, so the table cannot read on. Sort the question, or remove its limit.";
+    const { api, windows } = shop({ code: "limited", message: reason }, true);
+    openQuestion(api, `/question/${ID}`);
+    const answer = await answerRegion();
+    await waitFor(() =>
+      expect(answer.querySelector(".viz__notice")?.textContent).toBe(
+        `Showing the first 2,000 rows. ${reason}`,
+      ),
+    );
+    press(header("ID"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(windows.asked).toHaveLength(0);
+  });
+
+  it("says a reading that ended is out of date, and Refresh reads it again past the cache", async () => {
+    const { api, windows } = shop();
+    windows.fail(
+      new NoviError(
+        "conflict",
+        "The data this table reads changed since it was read. Refresh the table to read it again.",
+        { details: { reading: "expired" } },
+      ),
+    );
+    openQuestion(api, `/question/${ID}`);
+    const line = await lineSays(/^These rows are out of date\.$/);
+    const refresh = within(line.closest("[role=note]") as HTMLElement).getByRole("button", {
+      name: "Refresh",
+    });
+    fireEvent.click(refresh);
+    expect((await idsShown()).slice(0, 2)).toEqual(["1", "2"]);
+    // A new reading, every window of it past the cache.
+    const from = windows.asked.findIndex((ask) => ask.fresh);
+    const after = windows.asked.slice(from);
+    expect(from).toBeGreaterThanOrEqual(0);
+    expect(after[0]?.reading).toBeNull();
+    expect(after.every((ask) => ask.fresh && ask.readingId === after[0]?.readingId)).toBe(true);
+    await lineSays(/Read since/);
+  });
+
+  it("says why a part could not be read, and Retry asks for it again", async () => {
+    const { api, windows } = shop();
+    windows.fail(new NoviError("rate-limited", "You already have 4 queries running."));
+    openQuestion(api, `/question/${ID}`);
+    const line = await lineSays(
+      /^Some rows could not be read\. You already have 4 queries running\.$/,
+    );
+    const calls = api.windowCalls.length;
+    fireEvent.click(
+      within(line.closest("[role=note]") as HTMLElement).getByRole("button", { name: "Retry" }),
+    );
+    await idsShown();
+    expect(api.windowCalls.length).toBeGreaterThan(calls);
+    await lineSays(/Read since/);
+  });
+
+  it("stops a window nobody waits for, and shows no answer that comes for a reading it left", async () => {
+    const { api, windows } = shop(true, true);
+    // The first reading's first window waits; the grid asks nothing more of it meanwhile.
+    const first = [windows.hold()];
+    const tab = openQuestion(api, `/question/${ID}`);
+    await waitFor(() => expect(api.windowCalls).toHaveLength(1));
+    const firstSignals = api.fetch.mock.calls
+      .filter(([input]) => /\/window$/.test(String(input)))
+      .map(([, init]) => init?.signal);
+    // Sorted while they wait: the table reads anew, and that answers first.
+    press(header("Status"));
+    await waitFor(() => expect(windows.asked.length).toBeGreaterThanOrEqual(1));
+    expect(windows.asked.every((ask) => ask.view.sort.length === 1)).toBe(true);
+    // The first reading's windows are no one's now: stopped.
+    await waitFor(() => expect(firstSignals.every((signal) => signal?.aborted)).toBe(true));
+    for (const release of first) release();
+    const byStatus = [...ALL]
+      .sort((a, b) => (a.status ?? "").localeCompare(b.status ?? "") || a.id - b.id)
+      .slice(0, 3)
+      .map((row) => String(row.id));
+    await waitFor(async () => expect((await idsShown()).slice(0, 3)).toEqual(byStatus));
+    // Leaving the page stops a window still on its way.
+    windows.hold();
+    press(header("ID"));
+    const asked = () =>
+      api.fetch.mock.calls.filter(([input]) => /\/window$/.test(String(input))).at(-1)?.[1]?.signal;
+    await waitFor(() =>
+      expect(windows.asked.some((ask) => ask.view.sort[0]?.column === "id")).toBe(false),
+    );
+    await waitFor(() =>
+      expect(
+        (api.windowCalls.at(-1)?.body?.view as { sort?: { column: string }[] })?.sort?.[0]?.column,
+      ).toBe("id"),
+    );
+    const waiting = asked();
+    expect(waiting?.aborted).toBe(false);
+    tab.unmount();
+    await waitFor(() => expect(waiting?.aborted).toBe(true));
+  });
+});

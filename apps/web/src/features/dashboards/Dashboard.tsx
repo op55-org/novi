@@ -76,9 +76,10 @@ import { type MovedAlong, ShareDialog } from "../collections/ShareDialog.tsx";
 import { DrillMenu } from "../drills/index.ts";
 import { fieldValuesSource, useReportZone, type ValuesSource } from "../filters/index.ts";
 import { draftAddress, draftOf as questionDraft } from "../questions/draft.ts";
-import { downloadRun } from "../runs/index.ts";
+import { downloadRun, tableReads } from "../runs/index.ts";
 import {
   preloadDrawing,
+  type TableReads,
   useVisualizationRegistry,
   type VisualizationClickEvent,
 } from "../visualization/index.ts";
@@ -1230,6 +1231,33 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     );
   };
 
+  // One reader per card while it reads the same: a card drawn again keeps its table.
+  const cardReads = useRef(new Map<string, TableReads>());
+  /**
+   * How a card's table reads on: windows of the card as the dashboard saved
+   * it, under the filters' values its answer ran with, at the revisions the
+   * page read, so the server refuses them once either has changed. None
+   * while editing, where cards run as the draft holds them.
+   */
+  const onReads = (cardId: string): TableReads | undefined => {
+    if (editing) return undefined;
+    const saved = savedCards.get(cardId);
+    const question = saved?.kind === "question" && saved.question.available ? saved.question : null;
+    if (!question) return undefined;
+    const made = tableReads({
+      kind: "card",
+      dashboardId: dashboard.id,
+      cardId,
+      revision: state.revision,
+      questionRevision: question.revision,
+      parameters: runValues,
+    });
+    const known = cardReads.current.get(cardId);
+    if (known?.key === made.key) return known;
+    cardReads.current.set(cardId, made);
+    return made;
+  };
+
   /**
    * Removes a card from the draft and says so, with Undo that puts that card
    * back whatever was changed since; for the dashboard's own question, how
@@ -1324,17 +1352,28 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     onClick,
     takesFor,
     onDownload,
+    onReads,
     editOwned,
     editing,
     removeCard,
     expandCard,
   });
-  latest.current = { onClick, takesFor, onDownload, editOwned, editing, removeCard, expandCard };
+  latest.current = {
+    onClick,
+    takesFor,
+    onDownload,
+    onReads,
+    editOwned,
+    editing,
+    removeCard,
+    expandCard,
+  };
   const actions = useMemo<CardActions>(
     () => ({
       click: (cardId, event) => latest.current.onClick(cardId, event),
       takes: (cardId, values) => latest.current.takesFor(cardId, values),
       download: (cardId, format) => latest.current.onDownload(cardId, format),
+      reads: (cardId) => latest.current.onReads(cardId),
       openFilter: (id) => {
         if (latest.current.editing) setPanel({ kind: "filter", id });
         else setOpened((current) => ({ id, nonce: (current?.nonce ?? 0) + 1 }));

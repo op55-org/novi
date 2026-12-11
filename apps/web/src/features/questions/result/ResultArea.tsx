@@ -34,12 +34,19 @@ import {
   useToast,
 } from "../../../ui/index.ts";
 import { DrillMenu } from "../../drills/index.ts";
-import { formatDuration, RunStatus, useDownloadLimitLabel } from "../../runs/index.ts";
+import {
+  formatDuration,
+  queryTarget,
+  RunStatus,
+  tableReads,
+  useDownloadLimitLabel,
+} from "../../runs/index.ts";
 import {
   type ColumnSort,
   type HeaderSort,
   pictureEntries,
   storedVisualization,
+  type TableReads,
   Visualization,
   type VisualizationClickEvent,
   VisualizationPicker,
@@ -196,11 +203,30 @@ export function ResultArea({
   );
   const truncated = result?.truncated === true;
   const canSort = onEdit !== undefined && query.type === "structured";
+  // A table the row limit cut reads on: windows of the answer shown, of what its request asked.
+  const answers = snapshot.answers;
+  const reads = useMemo((): TableReads | undefined => {
+    if (answers === null || result === null || !result.truncated) return undefined;
+    return tableReads(
+      answers.kind === "question"
+        ? {
+            kind: "question",
+            questionId: answers.questionId,
+            revision: answers.revision,
+            ...(answers.parameters === undefined ? {} : { parameters: answers.parameters }),
+          }
+        : queryTarget(answers.query, answers.parameters, result),
+    );
+  }, [answers, result]);
+  // Whether the table on screen reads on: its own line then says what the footer would.
+  const [reading, setReading] = useState(false);
   const headerSort = useMemo<HeaderSort>(() => {
     // An answer that is out of date takes no clicks: a header neither changes the question
     // as it stands now nor sorts rows that answer another one. Rows cut short are sorted by
-    // the question or not at all, never on screen, where the rows left out would be missed.
-    if (!current || (truncated && !canSort)) return { sorted, onSort: () => {} };
+    // the database or not at all, never on screen, where the rows left out would be missed:
+    // by the question where the page edits it, else by the table as it reads on.
+    if (!current) return { sorted, onSort: () => {} };
+    if (truncated && !canSort) return reads ? { sorted } : { sorted, onSort: () => {} };
     return truncated
       ? {
           sorted,
@@ -214,7 +240,7 @@ export function ResultArea({
           },
         }
       : { sorted };
-  }, [sorted, truncated, canSort, current]);
+  }, [sorted, truncated, canSort, current, reads]);
 
   // "No rows match", with the filters that left every row out; nothing more when there are none.
   const emptyDescription = useMemo(
@@ -285,6 +311,8 @@ export function ResultArea({
         onTypeChange={onVisualizationChange ? onTypeChange : undefined}
         onEditSettings={onVisualizationChange ? () => setPanel("settings") : undefined}
         headerSort={headerSort}
+        reads={reads}
+        onReading={setReading}
         emptyDescription={emptyDescription}
         onPicture={setPicture}
       />
@@ -402,10 +430,12 @@ export function ResultArea({
       </div>
       {result && !notice && run?.status !== "failed" ? (
         current ? (
-          <ResultFooter
-            result={result}
-            onRefresh={snapshot.busy ? undefined : () => runner.retry(true)}
-          />
+          reading ? null : (
+            <ResultFooter
+              result={result}
+              onRefresh={snapshot.busy ? undefined : () => runner.retry(true)}
+            />
+          )
         ) : stale && snapshot.cancelled && request ? (
           <StoppedFooter onRun={runNow} />
         ) : null

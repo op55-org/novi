@@ -1,6 +1,7 @@
 import { EditorSelection } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { type NativeQuery, type Question, querySchema } from "@novi/core";
+import { WindowsFixture } from "@novi/viz/fixtures";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -131,6 +132,37 @@ describe("a new SQL query", () => {
     expect(await within(await answer()).findByText("120")).toBeDefined();
     // The answer is a table first.
     expect(within(await answer()).getByRole("grid")).toBeDefined();
+  });
+
+  it("reads on a table the row limit cut, with the columns its run described", async () => {
+    const api = shop();
+    const columns = [
+      column("id", "id", "breakout", "integer"),
+      column("total", "total", "aggregation", "decimal"),
+    ];
+    const rows = Array.from({ length: 3_000 }, (_, index) => ({ id: index + 1, total: index }));
+    api.answer = () => ({
+      ...resultOf(
+        columns,
+        rows.slice(0, 2_000).map((row) => [row.id, row.total]),
+      ),
+      truncated: true,
+      readsOn: true,
+    });
+    api.windows = new WindowsFixture({ columns, rows });
+    openQuestion(api, NEW_SQL);
+    const user = userEvent.setup();
+    type(await sqlEditor(), "SELECT id, total FROM orders");
+    await user.click(await screen.findByRole("button", { name: "Run" }));
+    await waitFor(() => expect(api.windowCalls.length).toBeGreaterThan(0));
+    const sent = api.windowCalls[0];
+    expect(sent?.path).toBe("/api/v1/queries/window");
+    expect(sent?.body?.query).toMatchObject({ text: "SELECT id, total FROM orders" });
+    // Its columns as the run described them, without how their values travelled.
+    expect(sent?.body?.columns).toEqual(
+      columns.map(({ encoding: _encoding, ...described }) => described),
+    );
+    expect(await within(await answer()).findByText(/Read since/)).toBeDefined();
   });
 
   it("runs with Ctrl or Cmd and Enter from the editor", async () => {

@@ -81,12 +81,25 @@
 
 .viz-chart,
 .viz-grid,
+.viz-reading,
 .viz-tile,
 .viz-element,
 .viz-state,
 .viz-skeleton {
   position: absolute;
   inset: 0;
+}
+
+/* A table that reads on: the grid, and under it the line that says where its reading stands. */
+.viz-reading {
+  display: flex;
+  flex-direction: column;
+}
+
+.viz-reading__grid {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 /* A visualization that draws itself: its own content, kept in its box. */

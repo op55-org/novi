@@ -14,6 +14,7 @@ import {
   type FilterValues,
   idSchema,
   type Me,
+  NoviError,
   type OwnedQuestion,
   type Parameter,
   type ParameterValues,
@@ -26,6 +27,7 @@ import {
   type StructuredQuery,
   type TableMetadata,
 } from "@novi/core";
+import type { WindowsFixture } from "@novi/viz/fixtures";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { render } from "@testing-library/react";
 import { onTestFinished, vi } from "vitest";
@@ -35,6 +37,7 @@ import { BO, PASSWORD } from "../people.ts";
 import { customers, DATASOURCE, datasource, orders } from "../questions/fixtures.tsx";
 import { tableFieldsAnswer, tableListAnswer } from "../tables.ts";
 import { registry } from "../visualization/harness.tsx";
+import { readOf, windowAsk, windowStream } from "../windows.ts";
 import { partOf } from "../wire.ts";
 import { DASHBOARD_ID, dashboard } from "./fixtures.ts";
 
@@ -345,6 +348,14 @@ export class FakeDashboardApi {
   /** Set to make a search's first part hold nothing, with more to come. */
   searchEmptyFirst = false;
   runs: RunCall[] = [];
+  /**
+   * The rows a card's table that reads on reads a window at a time, by
+   * card id; a card without is answered as a server whose engine cannot
+   * window (`unsupported`).
+   */
+  windows = new Map<string, WindowsFixture>();
+  /** Every card window asked for, the refused ones included. */
+  windowCalls: { cardId: string; body: Record<string, unknown> | undefined }[] = [];
   questionRuns: string[] = [];
   /** The queries run as composed: a card whose question the dashboard's draft made or changed. */
   queryRuns: Query[] = [];
@@ -402,6 +413,38 @@ export class FakeDashboardApi {
     }
     const dashboardRun = /^POST \/api\/v1\/dashboards\/([^/]+)\/run$/.exec(route);
     if (dashboardRun) return this.streamCards(body ?? {}, signal);
+    const cardWindow = /^POST \/api\/v1\/dashboards\/([^/]+)\/cards\/([^/]+)\/window$/.exec(route);
+    if (cardWindow?.[1] && cardWindow[2]) {
+      const [dashboardId, cardId] = [cardWindow[1], cardWindow[2]];
+      this.windowCalls.push({ cardId, body });
+      // As the server: the card as the dashboard saved it, at the revisions the page read.
+      return windowStream(async () => {
+        const card = this.board.cards.find((each) => each.id === cardId);
+        if (dashboardId !== this.board.id || card?.kind !== "question") {
+          throw new NoviError(
+            "not-found",
+            "There is no such card, or you do not have access to it.",
+          );
+        }
+        if (body?.revision !== this.board.revision) {
+          throw new NoviError(
+            "conflict",
+            "This dashboard changed since you opened it. Reload it to read what it is now.",
+          );
+        }
+        if (body?.questionRevision !== this.questions.get(card.questionId)?.revision) {
+          throw new NoviError(
+            "conflict",
+            "This card's question changed since you opened it. Reload the dashboard to read it.",
+          );
+        }
+        const fixture = this.windows.get(cardId);
+        if (fixture === undefined) {
+          throw new NoviError("unsupported", "This data source's engine cannot read a table on.");
+        }
+        return readOf(fixture, windowAsk(body), signal);
+      }, signal);
+    }
     const questionRun = /^POST \/api\/v1\/questions\/([^/]+)\/run$/.exec(route);
     if (questionRun?.[1]) {
       const id = questionRun[1];

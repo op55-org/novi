@@ -2,6 +2,7 @@ import type {
   CollectionNode,
   DataAudience,
   DatasourceSummary,
+  ErrorCode,
   FilterValues,
   Item,
   Me,
@@ -15,7 +16,7 @@ import type {
   StructuredQuery,
   TableMetadata,
 } from "@novi/core";
-import { idSchema, nativeQuerySchema, querySchema } from "@novi/core";
+import { idSchema, NoviError, nativeQuerySchema, querySchema } from "@novi/core";
 import {
   extraStatement,
   hasErrors,
@@ -26,6 +27,7 @@ import {
   resolve,
   templateTags,
 } from "@novi/query";
+import type { WindowsFixture } from "@novi/viz/fixtures";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { render } from "@testing-library/react";
 import { onTestFinished, vi } from "vitest";
@@ -38,6 +40,7 @@ import { Gate, resultOf, stream } from "../dashboards/harness.tsx";
 import { BO, PASSWORD } from "../people.ts";
 import { tableFieldsAnswer, tableListAnswer } from "../tables.ts";
 import { registry } from "../visualization/harness.tsx";
+import { readOf, windowAsk, windowStream } from "../windows.ts";
 import { type Answer, type Call, messageOf, ok, partOf, refuse, Wire } from "../wire.ts";
 import { customers, DATASOURCE, datasource, orders } from "./fixtures.tsx";
 
@@ -202,6 +205,14 @@ export class FakeQuestionApi {
   heartbeats: RunEvent[] = [];
   /** Every run asked for, the refused ones included. */
   runs: QuestionRunCall[] = [];
+  /**
+   * The rows a table that reads on reads a window at a time, through the
+   * window routes; null answers every window as a server whose engine
+   * cannot window (`unsupported`).
+   */
+  windows: WindowsFixture | null = null;
+  /** Every window asked for, as its route and body arrived, the refused ones included. */
+  windowCalls: { path: string; body: Record<string, unknown> | undefined }[] = [];
   /** The bodies of every change of a question sent, in the order they arrived. */
   updates: Record<string, unknown>[] = [];
   /** The bodies of every new question sent. */
@@ -246,6 +257,47 @@ export class FakeQuestionApi {
         status: refused.status,
         headers: { "Content-Type": "application/json" },
       });
+    }
+    const savedWindow = /^POST \/api\/v1\/questions\/([^/]+)\/window$/.exec(route);
+    const queryWindow = route === "POST /api/v1/queries/window";
+    if ((savedWindow || queryWindow) && this.person === null) {
+      const refused = refuse(401, "unauthenticated", "Sign in to continue.");
+      return new Response(JSON.stringify(refused.body), {
+        status: refused.status,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    if (savedWindow || queryWindow) {
+      this.windowCalls.push({ path: url.pathname, body });
+      const run = runOf(queryWindow ? (body?.query as Query | undefined) : null, {
+        questionId: savedWindow?.[1] ?? null,
+        parameters: body?.parameters as ParameterValues | undefined,
+      });
+      // As the server: a window is refused what running its question is refused, at another
+      // revision than the question's, and, for SQL composed in the editor, without its columns.
+      return windowStream(async () => {
+        const refused = this.refusal(run);
+        if (refused) {
+          const { code, message } = (
+            refused.body as { error: { code: ErrorCode; message: string } }
+          ).error;
+          throw new NoviError(code, message);
+        }
+        const saved = run.questionId === null ? undefined : this.questions.get(run.questionId);
+        if (saved && body?.revision !== saved.revision) {
+          throw new NoviError(
+            "conflict",
+            "This question changed since you opened it. Reload it to read what it is now.",
+          );
+        }
+        if (run.sql && !Array.isArray(body?.columns)) {
+          throw new NoviError("invalid-request", "A table of SQL reads on with its columns.");
+        }
+        if (this.windows === null) {
+          throw new NoviError("unsupported", "This data source's engine cannot read a table on.");
+        }
+        return readOf(this.windows, windowAsk(body), signal);
+      }, signal);
     }
     if (savedRun || adHoc) {
       const run = runOf(adHoc ? (body?.query as Query | undefined) : null, {
