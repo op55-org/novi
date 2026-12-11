@@ -1,0 +1,774 @@
+import type {
+  BaseType,
+  ColumnDecoding,
+  ColumnInfo,
+  NativeQuery,
+  QueryColumn,
+  RelationInfo,
+  Stage,
+  StructuredQuery,
+  TableView,
+  ViewGroupValue,
+} from "@novi/core";
+import { call, col, metadataFrom, TABLE_VIEW_VERSION } from "@novi/core";
+import {
+  isViewRefusal,
+  outputColumns,
+  type Place,
+  placeAfter,
+  type ReadingOrder,
+  type ResolvedQuery,
+  readingOrder,
+  resolve,
+  VIEW_SOURCE,
+  type WindowQuery,
+  windowQuery,
+} from "@novi/query";
+import { beforeAll, describe, expect, it } from "vitest";
+import { compile, type NestedQuestion, type SqlParam } from "../src/index.ts";
+import { isLacking } from "./engines/descriptor.ts";
+import { decode, type Engine, forEachDialect, forEachEngine, type Value } from "./engines.ts";
+import { DATASOURCE, nativeTable, schemaOf } from "./fixtures.ts";
+
+/**
+ * Windows of a question's rows (`windowQuery`), read a window at a time
+ * from places, are the rows the same view reads at once, value for value,
+ * on every engine: sorted by each column both ways, with ties in the sort
+ * key, missing values, doubles stored infinite or not a number, whole
+ * numbers past a double's, and times finer than the millisecond they are
+ * shown to; and a table without a key, whose rows repeat in every column.
+ */
+
+const TABLE = "windowed";
+const ALIKE = "alike";
+const ZONES = { reportTimeZone: "UTC", sourceTimeZone: "UTC" };
+const SETTINGS = { ...ZONES, weekStart: 1 as const };
+
+/** Whole numbers past 2^53: their digits, as a result holds them. */
+const BIG = ["9007199254740993", "9007199254740992", "-9007199254740993", "12", null];
+const TEXT = ["b", "a", null, "B", "a", "é", "a "];
+const DOUBLES = [
+  1.5,
+  -2,
+  0,
+  null,
+  1.5,
+  Number.NaN,
+  Number.POSITIVE_INFINITY,
+  Number.NEGATIVE_INFINITY,
+  3,
+];
+const ROWS = 40;
+
+function info(name: string, baseType: BaseType, databaseType: string, key = false): ColumnInfo {
+  return {
+    name,
+    displayName: name,
+    baseType,
+    databaseType,
+    semanticType: null,
+    temporalStorage: null,
+    primaryKey: key,
+    foreignKey: null,
+    visibility: "visible",
+    display: null,
+    fingerprint: null,
+  };
+}
+
+/** The keyed table as its engine describes it. */
+function windowed(engine: Engine): RelationInfo {
+  const types = engine.descriptor.types;
+  const fine = engine.descriptor.fineInstant;
+  // `time`, the one name InfluxDB gives its nanoseconds, which no row may lack there.
+  const time = info("time", "datetime", isLacking(fine) ? types.instant : fine.type);
+  if (!isLacking(fine)) time.temporalStorage = fine.storage;
+  return {
+    schema: schemaOf(engine.id),
+    name: TABLE,
+    displayName: TABLE,
+    columns: [
+      info("id", "integer", types.integer, true),
+      info("grp", "string", types.text),
+      info("x", "float", types.double),
+      info("big", "integer", types.bigint),
+      time,
+      info("seen", "datetime", types.instant),
+      info("day", "date", types.date),
+      info("flag", "boolean", types.boolean),
+    ],
+  };
+}
+
+/** The table without a key, as its engine describes it. */
+function alike(engine: Engine): RelationInfo {
+  const types = engine.descriptor.types;
+  return {
+    schema: schemaOf(engine.id),
+    name: ALIKE,
+    displayName: ALIKE,
+    columns: [
+      info("a", "string", types.text),
+      info("n", "integer", types.integer),
+      info("x", "float", types.double),
+    ],
+  };
+}
+
+/** A double as an engine is given it: missing where its tables hold none that is not finite. */
+function double(engine: Engine, value: number | null): SqlParam {
+  return value !== null && !Number.isFinite(value) && isLacking(engine.descriptor.nonFinite)
+    ? null
+    : value;
+}
+
+async function create(engine: Engine): Promise<void> {
+  const fine = engine.descriptor.fineInstant;
+  const rows: SqlParam[][] = [];
+  for (let i = 1; i <= ROWS; i++) {
+    // Three rows to a millisecond, a tenth of one apart: one shown time each.
+    const micros = Math.floor(i / 3) * 1000 + (i % 3) * 100;
+    const iso = new Date(Date.UTC(2026, 0, 1) + Math.floor(micros / 1000)).toISOString();
+    const fraction = `${iso.slice(0, 19)}.${String(micros % 1_000_000).padStart(6, "0")}Z`;
+    rows.push([
+      i,
+      TEXT[i % TEXT.length] ?? null,
+      double(engine, DOUBLES[i % DOUBLES.length] ?? null),
+      BIG[i % BIG.length] ?? null,
+      isLacking(fine) ? iso : fine.value(fraction),
+      i % 7 === 0 ? null : new Date(Date.UTC(2026, 1, 1 + (i % 4))).toISOString(),
+      i % 5 === 0 ? null : `2026-0${1 + (i % 3)}-1${i % 4}`,
+      i % 3 === 0 ? null : i % 2 === 0,
+    ]);
+  }
+  const relation = windowed(engine);
+  await engine.create(
+    TABLE,
+    relation.columns.map((column) => [column.name, column.databaseType ?? ""]),
+    rows,
+  );
+  const repeated: SqlParam[][] = [];
+  const add = (count: number, row: SqlParam[]) => {
+    for (let i = 0; i < count; i++) repeated.push(row);
+  };
+  add(9, ["p", 1, 1.5]);
+  add(4, [null, 2, null]);
+  add(3, ["q", null, double(engine, Number.NaN)]);
+  add(3, ["q", null, double(engine, Number.POSITIVE_INFINITY)]);
+  add(5, ["q", null, null]);
+  add(2, ["p", 1, 2.5]);
+  await engine.create(
+    ALIKE,
+    alike(engine).columns.map((column) => [column.name, column.databaseType ?? ""]),
+    repeated,
+  );
+}
+
+/** A value as a result holds it: whole numbers past a double's as their digits. */
+function exact(value: unknown, decoding: ColumnDecoding): Value {
+  if (decoding.baseType === "integer" && decoding.time === undefined && value !== null) {
+    const text = typeof value === "bigint" ? value.toString() : String(value);
+    if (/^-?\d+$/.test(text)) {
+      const number = Number(text);
+      return Number.isSafeInteger(number) ? number : text;
+    }
+  }
+  return decode(value, decoding, ZONES);
+}
+
+/** A question of the whole table, as the server would run it. */
+function questionOf(engine: Engine, relation: RelationInfo, stage: Stage = {}): ResolvedQuery {
+  const query: StructuredQuery = {
+    type: "structured",
+    version: 1,
+    datasourceId: DATASOURCE,
+    source: { type: "table", schema: schemaOf(engine.id), table: relation.name },
+    stages: [stage],
+  };
+  const resolved = resolve(query, metadataFrom([relation]));
+  expect(resolved.diagnostics).toEqual([]);
+  return resolved;
+}
+
+/** A question to read a view of: its columns, and the questions its statement reads. */
+interface Question {
+  /** Its query, resolved; null for one written in SQL. */
+  resolved: ResolvedQuery | null;
+  columns: QueryColumn[];
+  questions: Record<string, NestedQuestion>;
+}
+
+const structured = (
+  resolved: ResolvedQuery,
+  more: Record<string, NestedQuestion> = {},
+): Question => ({
+  resolved,
+  columns: outputColumns(resolved),
+  questions: { ...more, [VIEW_SOURCE]: { type: "structured", resolved } },
+});
+
+/** The table's question, and a question built on it that lists it as it is. */
+function builtOn(engine: Engine, relation: RelationInfo): Question {
+  const inner = questionOf(engine, relation);
+  const outer = resolve(
+    {
+      type: "structured",
+      version: 1,
+      datasourceId: DATASOURCE,
+      source: { type: "question", questionId: "inner" },
+      stages: [{}],
+    },
+    metadataFrom([relation], { inner: { name: "Inner", columns: outputColumns(inner) } }),
+  );
+  expect(outer.diagnostics).toEqual([]);
+  return structured(outer, { inner: { type: "structured", resolved: inner } });
+}
+
+/**
+ * The table, as a question written in SQL lists it, its columns as its
+ * engine's driver describes them: those of times the dialect cannot tell
+ * the kind of from their type (text) left out, as a question built on it
+ * would refuse them.
+ */
+function written(engine: Engine, relation: RelationInfo): Question {
+  const quote = (name: string) => engine.dialect.quoteIdentifier(name);
+  const typeOf = (column: ColumnInfo) => engine.descriptor.nullable(column.databaseType ?? "");
+  const listed = relation.columns.filter(
+    (column) =>
+      column.baseType !== "datetime" ||
+      engine.dialect.nativeTimes.some((each) => each.pattern.test(typeOf(column))),
+  );
+  const names = listed.map((column) => quote(column.name)).join(", ");
+  const query: NativeQuery = {
+    type: "native",
+    version: 1,
+    language: "sql",
+    datasourceId: DATASOURCE,
+    text: `SELECT ${names} FROM ${nativeTable(engine, relation.name)}`,
+    tags: [],
+  };
+  const columns = listed.map(
+    (column): QueryColumn => ({
+      name: column.name,
+      displayName: column.name,
+      baseType: column.baseType,
+      kind: "raw",
+      role: "dimension",
+      databaseType: typeOf(column),
+    }),
+  );
+  return {
+    resolved: null,
+    columns,
+    questions: { [VIEW_SOURCE]: { type: "native", query, values: {} } },
+  };
+}
+
+interface Reading {
+  engine: Engine;
+  question: Question;
+  view: TableView;
+  order: ReadingOrder;
+}
+
+/** The order a view of a question is read in, or why it is not read on. */
+function orderOf(engine: Engine, question: Question, view: TableView) {
+  return readingOrder(
+    { resolved: question.resolved, columns: question.columns, unconditioned: true },
+    view,
+    {
+      freeOrder: engine.dialect.freeOrder ?? (() => []),
+      textOrderTotal: engine.dialect.textOrderTotal,
+    },
+  );
+}
+
+function reading(engine: Engine, question: Question, view: TableView): Reading {
+  const order = orderOf(engine, question, view);
+  if (isViewRefusal(order)) throw new Error(order.message);
+  return { engine, question, view, order };
+}
+
+interface Window {
+  rows: Value[][];
+  more: boolean;
+  next: Place | null;
+}
+
+async function read(
+  subject: Reading,
+  place: Place | null,
+  skip: number,
+  limit: number,
+  part: { part: "rows" | "groups"; parent: ViewGroupValue[] } = { part: "rows", parent: [] },
+): Promise<Window> {
+  const { engine, question } = subject;
+  const columns = question.columns;
+  const built = windowQuery({
+    datasourceId: DATASOURCE,
+    columns,
+    view: subject.view,
+    order: subject.order,
+    window: { ...part, after: null, skip, limit },
+    place,
+  });
+  if (built === null) throw new Error("The place's values are not of their types.");
+  return { ...(await runWindow(engine, question, built, limit, place, skip)) };
+}
+
+/** A window's statement run: its rows (one more than its limit, to tell whether more follow), and its place after. */
+async function runWindow(
+  engine: Engine,
+  question: Question,
+  built: WindowQuery,
+  limit: number,
+  place: Place | null,
+  skip: number,
+): Promise<Window> {
+  const columns = question.columns;
+  const resolved = resolve(
+    built.query,
+    metadataFrom([], { [VIEW_SOURCE]: { name: "Question", columns } }),
+  );
+  expect(resolved.diagnostics).toEqual([]);
+  const compiled = compile(resolved, engine.dialect, {
+    ...SETTINGS,
+    maxRows: limit + 1,
+    offset: built.offset,
+    questions: question.questions,
+  });
+  const raw = await engine.raw(
+    compiled.request.text,
+    compiled.request.params,
+    compiled.request.kinds,
+  );
+  const rows = raw.map((row) =>
+    row.map((value, index) => exact(value, compiled.decoding[index] ?? { baseType: "unknown" })),
+  );
+  const more = rows.length > limit;
+  const kept = rows.slice(0, limit);
+  const at = built.keys.map((key) =>
+    compiled.columns.findIndex((column) => column.name === key.column),
+  );
+  const types = at.map((index) => compiled.columns[index]?.baseType ?? "unknown");
+  const next = more
+    ? placeAfter(
+        kept.map((row) => at.map((index) => row[index] ?? null)),
+        types,
+        place,
+        skip,
+      )
+    : null;
+  return { rows: kept, more, next };
+}
+
+/** Every row of the reading at once. */
+const whole = async (subject: Reading): Promise<Value[][]> =>
+  (await read(subject, null, 0, 1000)).rows;
+
+/**
+ * Every row, a window of `size` at a time, each from the last place given,
+ * or from the last before it with the rows since skipped, as the table's
+ * source in the browser reads them; and the places given, by how many rows
+ * came before each.
+ */
+async function readAll(
+  subject: Reading,
+  size: number,
+): Promise<{ rows: Value[][]; places: [number, Place][] }> {
+  const rows: Value[][] = [];
+  const places: [number, Place][] = [];
+  let anchor: Place | null = null;
+  let since = 0;
+  for (let round = 0; round < 1000; round++) {
+    const window = await read(subject, anchor, since, size);
+    rows.push(...window.rows);
+    if (!window.more) return { rows, places };
+    if (window.next !== null) {
+      anchor = window.next;
+      places.push([rows.length, anchor]);
+      since = 0;
+    } else since += window.rows.length;
+  }
+  throw new Error("The reading did not end.");
+}
+
+/** Every row or group of a part of the reading, a window of `size` at a time. */
+async function readAllOf(
+  subject: Reading,
+  size: number,
+  part: { part: "rows" | "groups"; parent: ViewGroupValue[] },
+): Promise<Value[][]> {
+  const rows: Value[][] = [];
+  let anchor: Place | null = null;
+  let since = 0;
+  for (let round = 0; round < 1000; round++) {
+    const window = await read(subject, anchor, since, size, part);
+    rows.push(...window.rows);
+    if (!window.more) return rows;
+    if (window.next !== null) {
+      anchor = window.next;
+      since = 0;
+    } else since += window.rows.length;
+  }
+  throw new Error("The reading did not end.");
+}
+
+/**
+ * Holds windows read in turn, of several sizes, to the rows read at once;
+ * and windows read anywhere, from the last place before them past the rows
+ * between, as a jump down the table reads them.
+ */
+async function expectWindows(subject: Reading, sizes: readonly number[]): Promise<void> {
+  const all = await whole(subject);
+  const label = JSON.stringify(subject.view.sort);
+  for (const size of sizes) {
+    const { rows } = await readAll(subject, size);
+    expect({ label, size, rows }).toEqual({ label, size, rows: all });
+  }
+  const { places } = await readAll(subject, 3);
+  for (let start = 0; start < all.length; start += 4) {
+    const before = places.filter(([at]) => at <= start).at(-1);
+    const skip = start - (before?.[0] ?? 0);
+    const window = await read(subject, before?.[1] ?? null, skip, 5);
+    expect({ label, start, rows: window.rows }).toEqual({
+      label,
+      start,
+      rows: all.slice(start, start + 5),
+    });
+  }
+}
+
+const sortsOf = (columns: readonly QueryColumn[]): TableView[] =>
+  columns.flatMap((column) =>
+    (["asc", "desc"] as const).map((direction) => ({
+      version: TABLE_VIEW_VERSION,
+      sort: [{ column: column.name, direction }],
+    })),
+  );
+
+const NO_SORT: TableView = { version: TABLE_VIEW_VERSION, sort: [] };
+
+forEachEngine(({ engines, it: test }) => {
+  beforeAll(async () => {
+    for (const engine of engines) await create(engine);
+  });
+
+  /** Skips the case where the engine compares text loosely, and so reads on no table without a key. */
+  const keylessOrSkip = (engine: Engine, question: Question, skip: (note: string) => void) => {
+    if (engine.dialect.textOrderTotal) return;
+    const order = orderOf(engine, question, sortsOf(question.columns)[0] ?? NO_SORT);
+    expect(isViewRefusal(order) && order.code).toBe("unsortable");
+    skip(
+      `${engine.dialect.displayName} compares text by a collation: a table without a key does not read on.`,
+    );
+  };
+
+  describe("windows of a table with a key", () => {
+    test("read every row once, in the order the view reads them at once, by each column both ways", async () => {
+      for (const engine of engines) {
+        const question = structured(questionOf(engine, windowed(engine)));
+        for (const view of sortsOf(question.columns)) {
+          const subject = reading(engine, question, view);
+          expect(await whole(subject)).toHaveLength(ROWS);
+          await expectWindows(subject, [1, 2, 7, 16]);
+        }
+      }
+    }, 300_000);
+
+    test("read on in the question's own order where the view has none", async () => {
+      for (const engine of engines) {
+        const question = structured(
+          questionOf(engine, windowed(engine), {
+            orderBy: [{ by: col("grp"), direction: "desc" }],
+          }),
+        );
+        const subject = reading(engine, question, NO_SORT);
+        expect(subject.order.keys).toEqual([
+          { column: "grp", direction: "desc" },
+          { column: "id", direction: "asc", present: true },
+        ]);
+        await expectWindows(subject, [3]);
+      }
+    });
+
+    test("read a view of a question with its own sort and limit within its rows", async () => {
+      for (const engine of engines) {
+        const question = structured(
+          questionOf(engine, windowed(engine), {
+            orderBy: [{ by: col("id"), direction: "desc" }],
+            limit: 25,
+          }),
+        );
+        const subject = reading(engine, question, {
+          version: TABLE_VIEW_VERSION,
+          sort: [{ column: "time", direction: "asc" }],
+        });
+        const all = await whole(subject);
+        expect(all.map((row) => row[0]).sort((a, b) => Number(a) - Number(b))).toEqual(
+          Array.from({ length: 25 }, (_, index) => 16 + index),
+        );
+        await expectWindows(subject, [1, 4]);
+      }
+    });
+
+    test("read a summarized question's groups on, by its groupings", async () => {
+      for (const engine of engines) {
+        const question = structured(
+          questionOf(engine, windowed(engine), {
+            breakouts: [
+              { name: "grp", expr: col("grp") },
+              { name: "flag", expr: col("flag") },
+            ],
+            aggregations: [{ name: "count", expr: call("count", []) }],
+          }),
+        );
+        const subject = reading(engine, question, NO_SORT);
+        expect(subject.order.unique).toBe(true);
+        await expectWindows(subject, [1, 2]);
+      }
+    });
+  });
+
+  describe("windows of groups and totals", () => {
+    /** The rows of the keyed table, read at once in the order of their ids. */
+    const rowsOf = async (engine: Engine, question: Question) =>
+      whole(
+        reading(engine, question, {
+          version: TABLE_VIEW_VERSION,
+          sort: [{ column: "id", direction: "asc" }],
+        }),
+      );
+    const COLUMN = { id: 0, big: 3, time: 4, day: 6, flag: 7 } as const;
+    const VIEW: TableView = {
+      version: TABLE_VIEW_VERSION,
+      sort: [],
+      groups: {
+        by: [
+          { kind: "value", column: "flag" },
+          { kind: "value", column: "day" },
+        ],
+        aggregates: [
+          { name: "ids", of: { kind: "column", function: "sum", column: "id" } },
+          { name: "mean", of: { kind: "column", function: "avg", column: "id" } },
+          { name: "largest", of: { kind: "column", function: "max", column: "big" } },
+          { name: "first", of: { kind: "column", function: "min", column: "time" } },
+          { name: "listed", of: { kind: "rows" } },
+        ],
+        sort: [{ by: { kind: "aggregate", name: "ids" }, direction: "desc" }],
+      },
+      totals: [
+        { name: "ids", of: { kind: "column", function: "sum", column: "id" } },
+        { name: "largest", of: { kind: "column", function: "max", column: "big" } },
+        { name: "first", of: { kind: "column", function: "min", column: "time" } },
+      ],
+    };
+
+    /** Missing last, false before true, numbers by value, text by its digits' value. */
+    const compare = (a: Value, b: Value): number => {
+      if (a === b) return 0;
+      if (a === null) return 1;
+      if (b === null) return -1;
+      if (typeof a === "string" && typeof b === "string" && /^-?\d+$/.test(a) && /^-?\d+$/.test(b))
+        return BigInt(a) < BigInt(b) ? -1 : 1;
+      return Number(a) < Number(b) ? -1 : 1;
+    };
+    const largest = (values: Value[]): Value =>
+      values.reduce<Value>(
+        (best, value) =>
+          value !== null && (best === null || compare(value, best) > 0) ? value : best,
+        null,
+      );
+    const smallest = (values: Value[]): Value =>
+      values.reduce<Value>(
+        (best, value) =>
+          value !== null && (best === null || compare(value, best) < 0) ? value : best,
+        null,
+      );
+
+    /** A level's groups as the rows say: value, rows, subgroups (above the last level), and the aggregates. */
+    function expected(rows: Value[][], at: number, under: number | undefined): Value[][] {
+      const groups = new Map<Value, Value[][]>();
+      for (const row of rows) {
+        const key = row[at] ?? null;
+        groups.set(key, [...(groups.get(key) ?? []), row]);
+      }
+      const listed = [...groups.entries()].map(([value, members]) => {
+        const ids = members.map((row) => Number(row[COLUMN.id]));
+        const sum = ids.reduce((total, id) => total + id, 0);
+        const children =
+          under === undefined ? [] : [new Set(members.map((row) => row[under] ?? null)).size];
+        return [
+          value,
+          members.length,
+          ...children,
+          sum,
+          sum / ids.length,
+          largest(members.map((row) => row[COLUMN.big] ?? null)),
+          smallest(members.map((row) => row[COLUMN.time] ?? null)),
+          members.length,
+        ];
+      });
+      return listed.sort(
+        (a, b) =>
+          compare(
+            b[2 + (under === undefined ? 0 : 1)] ?? null,
+            a[2 + (under === undefined ? 0 : 1)] ?? null,
+          ) || compare(a[0] ?? null, b[0] ?? null),
+      );
+    }
+
+    test("read a level of groups in windows, as the rows say, under each group above it", async () => {
+      for (const engine of engines) {
+        const question = structured(questionOf(engine, windowed(engine)));
+        const rows = await rowsOf(engine, question);
+        const subject = reading(engine, question, VIEW);
+        const top = { part: "groups" as const, parent: [] };
+        const level = (await read(subject, null, 0, 1000, top)).rows;
+        expect(level).toEqual(expected(rows, COLUMN.flag, COLUMN.day));
+        for (const size of [1, 2]) {
+          const read1 = await readAllOf(subject, size, top);
+          expect({ size, rows: read1 }).toEqual({ size, rows: level });
+        }
+        for (const flag of [true, false, null]) {
+          const under = { part: "groups" as const, parent: [flag] };
+          const members = rows.filter((row) => row[COLUMN.flag] === flag);
+          const days = (await read(subject, null, 0, 1000, under)).rows;
+          expect({ flag, days }).toEqual({ flag, days: expected(members, COLUMN.day, undefined) });
+          expect({ flag, days: await readAllOf(subject, 2, under) }).toEqual({ flag, days });
+          // The rows of one group, in windows.
+          const day = days[0]?.[0] ?? null;
+          const inGroup = { part: "rows" as const, parent: [flag, day] };
+          const listed = (await read(subject, null, 0, 1000, inGroup)).rows;
+          expect(listed.map((row) => row[COLUMN.id])).toEqual(
+            members.filter((row) => row[COLUMN.day] === day).map((row) => row[COLUMN.id]),
+          );
+          expect(await readAllOf(subject, 1, inGroup)).toEqual(listed);
+        }
+      }
+    }, 120_000);
+
+    test("total every row", async () => {
+      for (const engine of engines) {
+        const question = structured(questionOf(engine, windowed(engine)));
+        const rows = await rowsOf(engine, question);
+        const built = windowQuery({
+          datasourceId: DATASOURCE,
+          columns: question.columns,
+          view: VIEW,
+          order: { keys: [], unique: true },
+          window: { part: "totals" },
+          place: null,
+        });
+        if (built === null) throw new Error("No totals.");
+        const totals = await runWindow(engine, question, built, 1, null, 0);
+        expect(totals.rows).toEqual([
+          [
+            rows.length,
+            rows.reduce((total, row) => total + Number(row[COLUMN.id]), 0),
+            largest(rows.map((row) => row[COLUMN.big] ?? null)),
+            smallest(rows.map((row) => row[COLUMN.time] ?? null)),
+          ],
+        ]);
+      }
+    });
+  });
+
+  describe("windows of a table without a key", () => {
+    test("read rows that repeat in every column across a window's edge, once each", async ({
+      skip,
+    }) => {
+      for (const engine of engines) {
+        const question = structured(questionOf(engine, alike(engine)));
+        keylessOrSkip(engine, question, skip);
+        for (const view of sortsOf(question.columns)) {
+          const subject = reading(engine, question, view);
+          expect(subject.order.unique).toBe(false);
+          expect(await whole(subject)).toHaveLength(26);
+          await expectWindows(subject, [1, 2, 4, 5, 10]);
+        }
+      }
+    }, 120_000);
+
+    test("read a question built on a question, which has no key", async ({ skip }) => {
+      for (const engine of engines) {
+        const question = builtOn(engine, windowed(engine));
+        keylessOrSkip(engine, question, skip);
+        for (const view of sortsOf(question.columns).filter((_, index) => index % 3 === 0)) {
+          const subject = reading(engine, question, view);
+          expect(subject.order.unique).toBe(false);
+          await expectWindows(subject, [3]);
+        }
+      }
+    }, 120_000);
+
+    test("read a question written in SQL", async ({ skip }) => {
+      for (const engine of engines) {
+        const question = written(engine, windowed(engine));
+        keylessOrSkip(engine, question, skip);
+        for (const view of sortsOf(question.columns).filter((_, index) => index % 3 === 1)) {
+          const subject = reading(engine, question, view);
+          await expectWindows(subject, [3]);
+        }
+      }
+    }, 120_000);
+  });
+});
+
+forEachDialect(({ dialect }) => {
+  it("skips a window's rows after its limit, after its order", () => {
+    const relation: RelationInfo = {
+      schema: null,
+      name: "t",
+      displayName: "t",
+      columns: [info("id", "integer", "integer", true), info("x", "float", "double")],
+    };
+    const question = resolve(
+      {
+        type: "structured",
+        version: 1,
+        datasourceId: DATASOURCE,
+        source: { type: "table", schema: null, table: "t" },
+        stages: [{}],
+      },
+      metadataFrom([relation]),
+    );
+    const columns = outputColumns(question);
+    const order: ReadingOrder = {
+      keys: [
+        { column: "x", direction: "desc" },
+        { column: "id", direction: "asc", present: true },
+      ],
+      unique: true,
+    };
+    const built = windowQuery({
+      datasourceId: DATASOURCE,
+      columns,
+      view: { version: TABLE_VIEW_VERSION, sort: [{ column: "x", direction: "desc" }] },
+      order,
+      window: { part: "rows", parent: [], after: null, skip: 3, limit: 50 },
+      place: { values: [1.5, 7], types: ["float", "integer"], equal: 1 },
+    });
+    if (built === null) throw new Error("No window.");
+    expect(built.offset).toBe(4);
+    const resolved = resolve(
+      built.query,
+      metadataFrom([relation], { [VIEW_SOURCE]: { name: "Q", columns } }),
+    );
+    expect(resolved.diagnostics).toEqual([]);
+    const compiled = compile(resolved, dialect, {
+      ...SETTINGS,
+      maxRows: 51,
+      offset: built.offset,
+      questions: { [VIEW_SOURCE]: { type: "structured", resolved: question } },
+    });
+    const text = compiled.request.text;
+    expect(text).toMatch(/LIMIT 51 OFFSET 4\s*$/);
+    // The place's values are bound, never written.
+    expect(text).not.toMatch(/1\.5/);
+    // Some drivers are given a double as its text.
+    const bound = compiled.request.params.map(String);
+    expect(bound).toContain("1.5");
+    expect(bound).toContain("7");
+  });
+});

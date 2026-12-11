@@ -64,10 +64,26 @@ export interface StatementOptions {
   /** The current time, for native queries' relative dates. Epoch milliseconds. */
   now?: number | undefined;
   /**
+   * Rows the statement skips before its first, after its order and before
+   * its limit: a window of its rows (`Dialect.offset`). Only the last
+   * stage's rows are skipped, and only where it has a limit.
+   */
+  offset?: number | undefined;
+  /**
    * What the metadata says of a native question's field-filter column, so a
    * native question nested here reads its fields as it does when run alone.
    */
   field?: ((field: NonNullable<TemplateTag["field"]>) => ColumnInfo | undefined) | undefined;
+}
+
+/** `OFFSET rows` in the dialect's words; refused where the dialect writes none. */
+function offsetOf(dialect: Dialect, rows: number): Sql {
+  if (dialect.offset === null)
+    throw new NoviError(
+      "unsupported",
+      `${dialect.displayName} cannot read a table a part at a time, so this table shows its first rows only.`,
+    );
+  return dialect.offset(rows);
 }
 
 /** How many saved question bodies one statement may hold, repeats counted. */
@@ -701,10 +717,13 @@ export class QueryCompiler {
     const { final, maxRows, depth } = how;
     const { dialect } = this.statement;
     let stage = given;
+    // A window of the statement's rows skips some first (`StatementOptions.offset`): what
+    // finds its first rows finds as many more.
+    const offset = final ? (this.options.offset ?? 0) : 0;
     if (how.groupKeys === undefined && how.narrowed !== true) {
       const rows =
         final && maxRows !== undefined ? Math.min(given.limit ?? maxRows, maxRows) : given.limit;
-      const narrowed = this.storedGroups(given, rows);
+      const narrowed = this.storedGroups(given, rows === undefined ? rows : rows + offset);
       if (narrowed !== undefined) return this.stage(given, narrowed, { ...how, narrowed: true });
     }
     if (how.groupKeys === undefined) {
@@ -880,7 +899,7 @@ export class QueryCompiler {
       !stage.someRows &&
       limit !== undefined
     ) {
-      const branches = this.storedOrder(stage, oneTable, limit, remaining, tableKey);
+      const branches = this.storedOrder(stage, oneTable, limit + offset, remaining, tableKey);
       if (branches !== undefined) {
         items.set("source", branches);
         from = branches.sql;
@@ -1150,7 +1169,12 @@ export class QueryCompiler {
     if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 0)) {
       throw new Error(`A row limit must be a whole number, not ${limit}.`);
     }
-    const limitClause = limit === undefined ? empty : dialect.limit(limit);
+    const limitClause =
+      limit === undefined
+        ? empty
+        : offset > 0
+          ? sql`${dialect.limit(limit)} ${offsetOf(dialect, offset)}`
+          : dialect.limit(limit);
     writeSelect();
     const inner = join(
       [...clauses, ...(around === undefined ? [limitClause] : [])].filter(

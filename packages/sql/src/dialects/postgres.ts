@@ -21,6 +21,7 @@ import {
   NUMBER_GRAMMAR,
   noList,
   nullsLast,
+  offsetClause,
   PAST_MILLISECONDS,
   plainOutput,
   quoted,
@@ -288,6 +289,8 @@ export const postgres: Dialect = {
   joinText: (parts) => sql`(${join(parts, " || ")})`,
   output: (value) => plainOutput(postgres, value),
   limit: limitClause,
+  offset: offsetClause,
+  textOrderTotal: true,
   // A primary key has a B-tree index, which gives the first rows in its
   // order without reading the rest ("Indexes and ORDER BY").
   freeOrder: singleKeyOrder,

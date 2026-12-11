@@ -664,6 +664,20 @@ export interface Dialect extends RenderTarget {
   /** The row limit clause. `rows` is a checked whole number. */
   limit(rows: number): Sql;
   /**
+   * The clause that skips `rows` rows, written after the limit clause: how
+   * a table is read a window at a time. Null where the engine has none; its
+   * tables then show their first rows only.
+   */
+  offset: ((rows: number) => Sql) | null;
+  /**
+   * Whether the engine's text compares equal only when it is the same text
+   * (its order is of bytes or code points, not a collation that sets case,
+   * accents, or blanks aside), so rows of a table without a key that tie on
+   * every column are the same rows. Where it is not, such a table does not
+   * read on.
+   */
+  textOrderTotal: boolean;
+  /**
    * The columns, in order, by which the engine reads a table's rows at no
    * more cost than in no order, from what its driver reports of the table
    * (its primary key's columns, `RelationInfo.sortKey`): the order the

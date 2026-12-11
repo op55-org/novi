@@ -28,6 +28,7 @@ import {
   noList,
   nullsLast,
   numberOverflow,
+  offsetClause,
   PAST_MILLISECONDS,
   plainOutput,
   quoted,
@@ -462,6 +463,8 @@ export const duckdb: Dialect = {
   joinText: (parts) => sql`(${join(parts, " || ")})`,
   output: (value) => plainOutput(duckdb, value),
   limit: limitClause,
+  offset: offsetClause,
+  textOrderTotal: true,
   // No order is free: a key's index serves lookups and joins, not order.
   // A limit with no order takes rows in the order they were inserted.
   mapError(error) {

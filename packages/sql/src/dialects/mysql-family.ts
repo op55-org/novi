@@ -28,6 +28,7 @@ import {
   limitClause,
   NUMBER_GRAMMAR,
   numberOverflow,
+  offsetClause,
   plainOutput,
   quoted,
   quoteWith,
@@ -719,6 +720,9 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
     joinText: (parts) => sql`CONCAT(${join(parts, ", ")})`,
     output: (value) => plainOutput(dialect, value),
     limit: limitClause,
+    offset: offsetClause,
+    // Its collations set case, accents, and trailing blanks aside.
+    textOrderTotal: false,
     // InnoDB keeps a table in its primary key's order (its clustered index),
     // and other engines' keys have an index read in order.
     freeOrder: singleKeyOrder,

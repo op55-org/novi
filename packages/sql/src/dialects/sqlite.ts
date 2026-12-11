@@ -13,6 +13,7 @@ import {
   limitClause,
   nullsLast,
   numberOverflow,
+  offsetClause,
   plainOutput,
   quoteWith,
   quotientOf,
@@ -309,6 +310,8 @@ export const sqlite: Dialect = {
   joinText: (parts) => sql`(${join(parts, " || ")})`,
   output: (value) => plainOutput(sqlite, value),
   limit: limitClause,
+  offset: offsetClause,
+  textOrderTotal: true,
   // A rowid table is kept in rowid order, which an integer primary key is,
   // and any other key has an index; SQLite reads either in order and drops
   // the sort ("Sorting By Rowid", the query planner's documentation).
