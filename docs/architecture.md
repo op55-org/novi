@@ -1886,7 +1886,9 @@ with) separates people whose rows differ, and every run is authorized
 before it joins. Joining takes no place at the data source
 (places count executions), and at most 1,000 runs of one server wait on
 one. Each waiter leaves on its own (its client goes, or its own time is
-up). The statement is cancelled when no run waits on it on any server
+up). The time the execution waits for a place at the source counts
+against no run waiting on it: each has its time moved by the part of that
+wait it was there for, as the run it runs as has. The statement is cancelled when no run waits on it on any server
 ([Several servers](#several-servers)). It runs as the run that started it,
 within that run's time. A refusal of that run's own (its person's limit,
 the server's memory, the server not current, its wait for a turn running

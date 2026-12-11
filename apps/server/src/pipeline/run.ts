@@ -1034,7 +1034,15 @@ async function execute(context: RunContext): Promise<void> {
   const key = need(context.cacheKey, "cache");
   const { env } = context;
   const { executions } = env.services.pipeline;
-  const waiter = { signal: env.signal, deadline: context.deadline, onState: env.progress };
+  const waiter = {
+    signal: env.signal,
+    deadline: context.deadline,
+    onState: env.progress,
+    // The execution it shares waited for a place while it waited on it: that is not its time.
+    onMoved: (ms: number) => {
+      context.deadline += ms;
+    },
+  };
   const stored = context.stored;
   if (stored !== null) {
     try {
@@ -1406,7 +1414,8 @@ async function executeStatement(
   const source = need(context.datasource, "load");
   const statement = need(context.statement, "compile");
   const zones = need(context.zones, "load");
-  // Waiting for a place has its own limit, so the wait does not count against the run's.
+  // Waiting for a place has its own limit, so the wait counts against neither the run's time nor
+  // that of any run waiting on its execution.
   const waitStarted = Date.now();
   const release = await own(
     gate.enter(admission(context), {
@@ -1415,7 +1424,9 @@ async function executeStatement(
       waitUntil: context.turnBy,
     }),
   );
-  context.deadline += Date.now() - waitStarted;
+  const waitEnded = Date.now();
+  context.deadline += waitEnded - waitStarted;
+  control.waitedForPlace(waitStarted, waitEnded);
   control.setState("running");
   // Work a stopped statement leaves running in the engine; the run keeps its place until it ends.
   const lingering: Promise<unknown>[] = [];
