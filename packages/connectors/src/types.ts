@@ -1,5 +1,6 @@
 import type {
   BaseType,
+  ColumnDecoding,
   FormSpec,
   FormValue,
   NativeSyntax,
@@ -7,6 +8,7 @@ import type {
   SessionNeeds,
   TemporalStorage,
 } from "@novi/core";
+import type { KeptColumn } from "./keep.ts";
 import type { SyncedSourceContext } from "./synced/driver.ts";
 
 /**
@@ -513,4 +515,65 @@ export interface RunHandle {
    * the label it shows); null where it names none.
    */
   engineId: string | null;
+}
+
+/**
+ * An engine that combines the inputs of a question over several data
+ * sources: each run of the rest of such a question opens a database of its
+ * own, loads the inputs into it, runs one statement, and closes it. Declared
+ * by the engine's own files and registered once with it; the server reads
+ * "the engine that combines" and names none.
+ */
+export interface Combiner {
+  /** The engine and its version, as the cache's keys hold it: an answer computed by another is not reused. */
+  version(): Promise<string>;
+  /** A database for one combining step, nothing else in it and nothing outside reachable from it. */
+  open(options: CombiningOptions): Promise<CombiningDatabase>;
+}
+
+/** What a combining step's database may use. */
+export interface CombiningOptions {
+  /** The most memory the database may take, in bytes; a step that needs more fails. */
+  memoryBytes: number;
+  /** The threads it may use. */
+  threads: number;
+}
+
+/** A column of an input to load: its values kept, and what a person calls it, for a refusal. */
+export interface LoadColumn {
+  column: KeptColumn;
+  /** As people read it ("Total from Orders"). */
+  label: string;
+}
+
+export interface LoadOptions {
+  /** Whether to add a column of each row's position, for an input whose order the rest keeps. */
+  position: boolean;
+  signal?: AbortSignal | undefined;
+}
+
+/** How a column of an input was loaded: its type there, and how it reads as a time. */
+export interface LoadedColumn {
+  databaseType: string;
+  time?: ColumnDecoding["time"] | undefined;
+}
+
+/** The database of one combining step (`Combiner.open`). */
+export interface CombiningDatabase {
+  /**
+   * Loads an input into the table `table` (`i1`, `i2`, …), its columns `c0`,
+   * `c1`, … in order, and, where `options.position` is set, one more holding
+   * each row's position, from 1. Refuses a value its column cannot hold
+   * exactly. Says how each column was loaded, the position's last.
+   */
+  load(
+    table: string,
+    columns: readonly LoadColumn[],
+    rowCount: number,
+    options: LoadOptions,
+  ): Promise<LoadedColumn[]>;
+  /** Runs the rest's statement over what was loaded, as a connection runs one. */
+  run(request: RunRequest, options: RunOptions): Promise<RunHandle>;
+  /** Drops everything: called once, whether the step ended, failed, or was stopped. */
+  close(): void;
 }

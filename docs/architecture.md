@@ -2429,21 +2429,32 @@ the dialect the rest is written in), registered once: the server reads
 combined question: "This server cannot combine data sources."
 
 Each input's values are kept as its driver handed them over, never
-through a result's encodings, and loaded column by column, in chunks, in
-the combining engine's types:
+through a result's encodings (`keep`, in the connectors), and loaded
+column by column through the combining engine's appender, in its types,
+each chosen to hold every value of the column exactly:
 
 | An input's column | Loaded as | Refused |
 | --- | --- | --- |
-| Whole number | `HUGEINT` (128 bits) | Past 128 bits |
-| Decimal | `DECIMAL(38, s)`, `s` the most places its values have | Past 38 digits |
+| Whole number | `BIGINT` where every value fits, `HUGEINT` (128 bits) otherwise | Past 128 bits |
+| Decimal | `DECIMAL(18, s)` where every value fits, `DECIMAL(38, s)` otherwise, `s` the most places its values have | Past 38 digits |
 | Double | `DOUBLE`; one that is not finite is missing, as everywhere | |
 | Text | `VARCHAR` as given, blanks and case kept | |
 | True or false | `BOOLEAN` | |
 | Date | `DATE` | |
 | Date and time, an instant | `TIMESTAMPTZ`, floored to the microsecond | Where it had digits finer than a microsecond and the rest uses it `exact` |
 | Date and time without a zone | `TIMESTAMP`, its wall clock, floored likewise; an instant where only passed on from a source whose zone is not the rest's | As above; where the rest computes with it and its source's zone is not another such column's |
-| Time of day | `TIME` | |
+| Time of day | `TIME`, floored likewise | As above |
+| Binary | Its placeholder text, as a result shows it (`<12 bytes>`) | |
 | Anything else (JSON, an identifier, a list) | Its text, passed through, never compared | |
+
+A value the column's type cannot read (a date that is no day) refuses
+the question, naming the column; one the driver handed over that is not
+of the column's type is missing, and the column says so, as a result
+does. The tables are `i1`, `i2`, … and their columns `c0`, `c1`, …, with
+an input's position after its columns where the rest keeps its order:
+names the combiner checks and writes itself, never one a database or a
+person wrote. The only statements besides the rest are the tables'
+definitions, from those names and the types above.
 
 Two columns the rest compares whose types do not compare are refused in
 the library's words when the question is checked, never cast.

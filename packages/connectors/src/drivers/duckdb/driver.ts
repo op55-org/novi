@@ -54,7 +54,7 @@ const PAGE_SIZE = 100;
  * home: a path that names nothing, since external access is off and no
  * secret is stored.
  */
-const NO_HOME = "/nonexistent";
+export const NO_HOME = "/nonexistent";
 
 /** The connection form. What its settings mean is in "Connecting data sources" in docs/running.md. */
 const form: FormSpec = {
@@ -276,7 +276,7 @@ const quoteName = (name: string): string => `"${name.replaceAll('"', '""')}"`;
 const quoteText = (text: string): string => `'${text.replaceAll("'", "''")}'`;
 
 /** What DuckDB's message for a failure means to a person. */
-function translate(error: unknown): unknown {
+export function translate(error: unknown): unknown {
   if (error instanceof NoviError) return error;
   const message = messageOf(error);
   if (/^Permission Error/i.test(message)) {
@@ -499,85 +499,9 @@ class DuckdbSource implements Connection {
       control.dispose();
       throw control.settle(error);
     }
-    // The connection goes back once its query has ended: that is the stop's confirmation.
-    let giveBack: () => void = () => undefined;
-    const given = new Promise<StopOutcome>((resolve) => {
-      giveBack = () => resolve(CONFIRMED);
-    });
-    const release = () => {
-      this.#pool.release(connection, true);
-      giveBack();
-    };
-    control.onStop(() => {
-      connection.interrupt();
-      options.lingering?.(given);
-    });
-    let prepared: DuckDBPreparedStatement | null = null;
-    let result: DuckDBResult | null = null;
-    const cleanUp = () => {
-      result?.closeSync();
-      prepared?.destroySync();
-    };
-    let first: Awaited<ReturnType<DuckDBResult["fetchChunk"]>>;
-    let types: DuckDBType[];
-    try {
-      const extracted = await connection.extractStatements(text);
-      if (extracted.count > 1) throw multipleStatements();
-      if (extracted.count === 0) throw emptyStatement();
-      prepared = await extracted.prepare(0);
-      // DuckDB's own parser says what the statement is: only queries run.
-      if (prepared.statementType !== StatementType.SELECT) throw notReadOnly();
-      if (params.length > 0 || prepared.parameterCount > 0) bindParams(prepared, params);
-      control.throwIfStopped();
-      result = await prepared.stream();
-      types = result.columnTypes();
-      first = await result.fetchChunk();
-    } catch (error) {
-      control.dispose();
-      cleanUp();
-      release();
-      throw control.settle(translate(error));
-    }
-    const columns = result.columnNames().map((name, index) => {
-      const type = types[index];
-      const typeName = type?.toString() ?? "";
-      return { name, databaseType: typeName, baseType: duckdbColumnType(typeName).baseType };
-    });
-    // A chunk's rows are converted a batch at a time; what a batch leaves of
-    // the chunk is converted for the next.
-    const meter = new ByteMeter(options.maxBytes);
-    let chunk = first === null || first.rowCount === 0 ? null : first;
-    let next = 0;
-    let done = chunk === null;
-    const fromChunk = (current: DuckDBDataChunk) => {
-      const taken = chunkRows(current, types, next, meter);
-      next = taken.next;
-      if (next >= current.rowCount) chunk = null;
-      return taken.rows;
-    };
-    const firstRows = chunk === null ? [] : fromChunk(chunk);
-    const open = result;
-    const source: BatchSource = {
-      async read() {
-        if (chunk !== null) return fromChunk(chunk);
-        if (done) return COMPLETE;
-        const fetched = await open.fetchChunk();
-        // An empty chunk is DuckDB's end of the result.
-        if (fetched === null || fetched.rowCount === 0) {
-          done = true;
-          return COMPLETE;
-        }
-        chunk = fetched;
-        next = 0;
-        return fromChunk(fetched);
-      },
-      async release() {
-        cleanUp();
-        release();
-      },
-      translate,
-    };
-    return { columns, batches: new BatchStream(source, control, firstRows), engineId: null };
+    return streamStatement(connection, text, params, control, options, () =>
+      this.#pool.release(connection, true),
+    );
   }
 
   async close(): Promise<void> {
@@ -601,6 +525,102 @@ class DuckdbSource implements Connection {
       if (spill !== null) await empty(spill);
     }
   }
+}
+
+/**
+ * Runs one read-only statement on a connection and streams its rows.
+ * `giveConnection` is called once the statement's query has ended, which
+ * is a stop's confirmation; a statement that is not a query is refused.
+ * `words` says what a failure means to a person.
+ */
+export async function streamStatement(
+  connection: DuckDBConnection,
+  text: string,
+  params: readonly SqlParam[],
+  control: RunControl,
+  options: RunOptions,
+  giveConnection: () => void,
+  words: (error: unknown) => unknown = translate,
+): Promise<RunHandle> {
+  // The connection goes back once its query has ended: that is the stop's confirmation.
+  let giveBack: () => void = () => undefined;
+  const given = new Promise<StopOutcome>((resolve) => {
+    giveBack = () => resolve(CONFIRMED);
+  });
+  const release = () => {
+    giveConnection();
+    giveBack();
+  };
+  control.onStop(() => {
+    connection.interrupt();
+    options.lingering?.(given);
+  });
+  let prepared: DuckDBPreparedStatement | null = null;
+  let result: DuckDBResult | null = null;
+  const cleanUp = () => {
+    result?.closeSync();
+    prepared?.destroySync();
+  };
+  let first: Awaited<ReturnType<DuckDBResult["fetchChunk"]>>;
+  let types: DuckDBType[];
+  try {
+    const extracted = await connection.extractStatements(text);
+    if (extracted.count > 1) throw multipleStatements();
+    if (extracted.count === 0) throw emptyStatement();
+    prepared = await extracted.prepare(0);
+    // DuckDB's own parser says what the statement is: only queries run.
+    if (prepared.statementType !== StatementType.SELECT) throw notReadOnly();
+    if (params.length > 0 || prepared.parameterCount > 0) bindParams(prepared, params);
+    control.throwIfStopped();
+    result = await prepared.stream();
+    types = result.columnTypes();
+    first = await result.fetchChunk();
+  } catch (error) {
+    control.dispose();
+    cleanUp();
+    release();
+    throw control.settle(words(error));
+  }
+  const columns = result.columnNames().map((name, index) => {
+    const type = types[index];
+    const typeName = type?.toString() ?? "";
+    return { name, databaseType: typeName, baseType: duckdbColumnType(typeName).baseType };
+  });
+  // A chunk's rows are converted a batch at a time; what a batch leaves of
+  // the chunk is converted for the next.
+  const meter = new ByteMeter(options.maxBytes);
+  let chunk = first === null || first.rowCount === 0 ? null : first;
+  let next = 0;
+  let done = chunk === null;
+  const fromChunk = (current: DuckDBDataChunk) => {
+    const taken = chunkRows(current, types, next, meter);
+    next = taken.next;
+    if (next >= current.rowCount) chunk = null;
+    return taken.rows;
+  };
+  const firstRows = chunk === null ? [] : fromChunk(chunk);
+  const open = result;
+  const source: BatchSource = {
+    async read() {
+      if (chunk !== null) return fromChunk(chunk);
+      if (done) return COMPLETE;
+      const fetched = await open.fetchChunk();
+      // An empty chunk is DuckDB's end of the result.
+      if (fetched === null || fetched.rowCount === 0) {
+        done = true;
+        return COMPLETE;
+      }
+      chunk = fetched;
+      next = 0;
+      return fromChunk(fetched);
+    },
+    async release() {
+      cleanUp();
+      release();
+    },
+    translate: words,
+  };
+  return { columns, batches: new BatchStream(source, control, firstRows), engineId: null };
 }
 
 /**
