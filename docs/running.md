@@ -1324,8 +1324,7 @@ sign in at all.
 | No way left to sign in: no password, and no identity at a provider that is on (turned off, deleted, or **Disconnect**) | Refused while that lasts. |
 | **Disconnect from** a provider, on their page | Revoked, and stay so when they sign in again. |
 | An administrator ends their sessions: **Sign out everywhere** on their page, or turning off or deleting the provider a session began through | Refused until they sign in again. |
-| They sign out everywhere themselves, or change their password | Revoked, unless they uncheck **Revoke your tokens for agents too**. |
-| Their password is reset by a link | Go on: revoke them on their account page. |
+| They sign out everywhere themselves, change their password, or set one from a reset or invitation link | Revoked, unless they uncheck **Revoke your tokens for agents too**. The audit event says how many were revoked and how many were left live. |
 | Single sign-on becomes required | Go on, even for someone whose only way in was a password. To stop those, revoke them under **Admin → Agents**. |
 
 ### Connecting a client

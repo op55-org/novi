@@ -62,6 +62,35 @@ describe("the sentences", () => {
     expect(sentenceOf(call("retired", null))).toBe("Ana Novak’s agent used retired");
   });
 
+  it("says what a person's answer to a taken session did to their tokens, and a number kept only when there is one", () => {
+    const me = { id: ME_ID, name: "Ana Novak" };
+    const said = (action: string, tokensRevoked: number, tokensLeft?: number) =>
+      sentenceOf(
+        event(action, 0, {
+          entity: me,
+          details: tokensLeft === undefined ? { tokensRevoked } : { tokensRevoked, tokensLeft },
+        }),
+      );
+    expect(said("user.change-password", 2, 0)).toBe(
+      "Ana Novak changed their password and revoked their tokens",
+    );
+    expect(said("user.change-password", 0, 1)).toBe(
+      "Ana Novak changed their password and kept 1 token",
+    );
+    expect(said("user.change-password", 0, 0)).toBe("Ana Novak changed their password");
+    expect(said("user.sign-out-everywhere", 0, 3)).toBe(
+      "Ana Novak signed out everywhere and kept 3 tokens",
+    );
+    expect(said("user.reset-password", 0, 2)).toBe(
+      "Ana Novak set a new password with a reset link and kept 2 tokens",
+    );
+    expect(said("user.recover", 0, 1)).toBe(
+      "Ana Novak set a password with a recovery link and kept 1 token",
+    );
+    // An event recorded before the number left was: as it was said then.
+    expect(said("user.reset-password", 0)).toBe("Ana Novak set a new password with a reset link");
+  });
+
   it("shows a kind it has no words for by its name", () => {
     expect(sentenceOf(event("report.export", 0))).toBe("report.export");
   });

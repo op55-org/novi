@@ -156,7 +156,7 @@ describe("a person's own answer to a session someone took", () => {
       .select({ details: auditEvents.details })
       .from(auditEvents)
       .where(and(eq(auditEvents.action, "user.sign-out-everywhere"), eq(auditEvents.entityId, id)));
-    expect(event?.details).toEqual({ tokensRevoked: 2 });
+    expect(event?.details).toEqual({ tokensRevoked: 2, tokensLeft: 0 });
 
     await client.ok(authRoutes.signIn, { body: { email, password: "a good password" } });
     const kept = await makeToken(client, []);
@@ -226,7 +226,9 @@ describe("a new password from a reset link", () => {
         false,
         false,
       ]);
-      expect((await resets()).map((event) => event.details)).toEqual([{ tokensRevoked: 2 }]);
+      expect((await resets()).map((event) => event.details)).toEqual([
+        { tokensRevoked: 2, tokensLeft: 0 },
+      ]);
 
       const signedIn = server.client();
       await signedIn.ok(authRoutes.signIn, {
@@ -242,11 +244,77 @@ describe("a new password from a reset link", () => {
       });
       expect(await acts(server, kept.secret)).toBe(true);
       expect((await resets()).map((event) => event.details)).toEqual([
-        { tokensRevoked: 2 },
-        { tokensRevoked: 0 },
+        { tokensRevoked: 2, tokensLeft: 0 },
+        { tokensRevoked: 0, tokensLeft: 1 },
       ]);
     },
   );
+});
+
+describe("what the audit trail records of a person's tokens", () => {
+  type Who = Awaited<ReturnType<typeof someone>>;
+  const tokenOf = (url: string) => url.split("#token=")[1] ?? "";
+  /** Each answer to a session someone took, the event it records, and how to give it. */
+  const answers: [string, string, (who: Who, revokeTokens: boolean) => Promise<unknown>][] = [
+    [
+      "signing out everywhere",
+      "user.sign-out-everywhere",
+      (who, revokeTokens) =>
+        who.client.ok(authRoutes.signOutEverywhere, { body: { revokeTokens } }),
+    ],
+    [
+      "changing their password",
+      "user.change-password",
+      (who, revokeTokens) =>
+        who.client.ok(meRoutes.changePassword, {
+          body: {
+            currentPassword: "a good password",
+            newPassword: "a second good password",
+            revokeTokens,
+          },
+        }),
+    ],
+    [
+      "a new password from a reset link",
+      "user.reset-password",
+      async (who, revokeTokens) => {
+        const { url } = await admin.ok(userRoutes.passwordReset, { params: { id: who.id } });
+        return server.client().ok(authRoutes.completeLink, {
+          body: { token: tokenOf(url), password: "a reset password", revokeTokens },
+        });
+      },
+    ],
+  ];
+  // Tokens: none, or two that let an agent in and one expired, which neither count takes.
+  const cases: [string, boolean, boolean, { tokensRevoked: number; tokensLeft: number }][] = [
+    ["no tokens, revoking", false, true, { tokensRevoked: 0, tokensLeft: 0 }],
+    ["no tokens, keeping", false, false, { tokensRevoked: 0, tokensLeft: 0 }],
+    ["two tokens, revoking", true, true, { tokensRevoked: 2, tokensLeft: 0 }],
+    ["two tokens, keeping", true, false, { tokensRevoked: 0, tokensLeft: 2 }],
+  ];
+  for (const [answer, action, give] of answers) {
+    it.each(cases)(
+      `${answer}, with %s: how many were revoked and how many were left`,
+      async (_, tokens, revoke, expected) => {
+        const who = await someone();
+        if (tokens) {
+          await makeToken(who.client, []);
+          await makeToken(who.client, ["data:read"]);
+          const expired = await makeToken(who.client, []);
+          await server.services.db
+            .update(accessTokens)
+            .set({ expiresAt: new Date(server.services.clock.now().getTime() - 1000) })
+            .where(eq(accessTokens.id, expired.id));
+        }
+        await give(who, revoke);
+        const events = await server.services.db
+          .select({ details: auditEvents.details })
+          .from(auditEvents)
+          .where(and(eq(auditEvents.action, action), eq(auditEvents.entityId, who.id)));
+        expect(events.map((event) => event.details)).toEqual([expected]);
+      },
+    );
+  }
 });
 
 describe("the sessions one person holds", () => {

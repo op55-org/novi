@@ -51,6 +51,14 @@ const number = (event: ActivityEvent, key: string): number => {
   return typeof value === "number" ? value : 0;
 };
 
+/**
+ * What a person's answer to a session someone may have taken did to their
+ * tokens: revoked them, or how many still let an agent in after (0 when
+ * none were left, or an event from before the number was recorded).
+ */
+const tokens = (event: ActivityEvent): "revoked" | number =>
+  number(event, "tokensRevoked") > 0 ? "revoked" : number(event, "tokensLeft");
+
 const someone = () => t("someone no longer here");
 const question = (e: ActivityEvent) => what(e, () => t("a deleted question"));
 const dashboard = (e: ActivityEvent) => what(e, () => t("a deleted dashboard"));
@@ -333,10 +341,18 @@ const KINDS: Record<AuditAction, Kind> = {
   },
   "user.change-password": {
     label: () => t("Password changed"),
-    sentence: (e) =>
-      number(e, "tokensRevoked") > 0
-        ? t("{name} changed their password and revoked their tokens", { name: user(e) })
-        : t("{name} changed their password", { name: user(e) }),
+    sentence: (e) => {
+      const done = tokens(e);
+      if (done === "revoked") {
+        return t("{name} changed their password and revoked their tokens", { name: user(e) });
+      }
+      return done > 0
+        ? t("{name} changed their password and kept {count} tokens", {
+            name: user(e),
+            count: done,
+          })
+        : t("{name} changed their password", { name: user(e) });
+    },
   },
   "user.deactivate": {
     label: () => t("Deactivated"),
@@ -367,12 +383,20 @@ const KINDS: Record<AuditAction, Kind> = {
   },
   "user.recover": {
     label: () => t("Recovered"),
-    sentence: (e) =>
-      number(e, "tokensRevoked") > 0
-        ? t("{name} set a password with a recovery link and revoked their tokens", {
+    sentence: (e) => {
+      const done = tokens(e);
+      if (done === "revoked") {
+        return t("{name} set a password with a recovery link and revoked their tokens", {
+          name: user(e),
+        });
+      }
+      return done > 0
+        ? t("{name} set a password with a recovery link and kept {count} tokens", {
             name: user(e),
+            count: done,
           })
-        : t("{name} set a password with a recovery link", { name: user(e) }),
+        : t("{name} set a password with a recovery link", { name: user(e) });
+    },
   },
   "user.recovery-link": {
     label: () => t("Recovery link made"),
@@ -385,12 +409,20 @@ const KINDS: Record<AuditAction, Kind> = {
   },
   "user.reset-password": {
     label: () => t("Password reset"),
-    sentence: (e) =>
-      number(e, "tokensRevoked") > 0
-        ? t("{name} set a new password with a reset link and revoked their tokens", {
+    sentence: (e) => {
+      const done = tokens(e);
+      if (done === "revoked") {
+        return t("{name} set a new password with a reset link and revoked their tokens", {
+          name: user(e),
+        });
+      }
+      return done > 0
+        ? t("{name} set a new password with a reset link and kept {count} tokens", {
             name: user(e),
+            count: done,
           })
-        : t("{name} set a new password with a reset link", { name: user(e) }),
+        : t("{name} set a new password with a reset link", { name: user(e) });
+    },
   },
   "user.sign-in-limited": {
     label: () => t("Sign-ins paused"),
@@ -409,12 +441,20 @@ const KINDS: Record<AuditAction, Kind> = {
   },
   "user.sign-out-everywhere": {
     label: () => t("Signed out everywhere"),
-    sentence: (e) =>
-      themselves(e)
-        ? number(e, "tokensRevoked") > 0
-          ? t("{name} signed out everywhere and revoked their tokens", { name: user(e) })
-          : t("{name} signed out everywhere", { name: user(e) })
-        : t("{who} signed {name} out everywhere", { who: who(e), name: user(e) }),
+    sentence: (e) => {
+      if (!themselves(e))
+        return t("{who} signed {name} out everywhere", { who: who(e), name: user(e) });
+      const done = tokens(e);
+      if (done === "revoked") {
+        return t("{name} signed out everywhere and revoked their tokens", { name: user(e) });
+      }
+      return done > 0
+        ? t("{name} signed out everywhere and kept {count} tokens", {
+            name: user(e),
+            count: done,
+          })
+        : t("{name} signed out everywhere", { name: user(e) });
+    },
   },
   "user.update": {
     label: () => t("Person changed"),

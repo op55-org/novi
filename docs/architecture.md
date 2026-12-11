@@ -3059,8 +3059,10 @@ too, for scheduled reports.
     the recovery command's, is the strongest sign an account was lost: its
     page offers the choice, checked, as a change does, saying how many
     tokens (`liveTokens` of the link's description: whoever holds the link
-    may set the password, so may know), and the audit event records how
-    many were revoked.
+    may set the password, so may know). The audit event of each of these,
+    and of signing out everywhere, records how many live tokens were
+    revoked and how many were left live (`tokensRevoked`, `tokensLeft`);
+    Activity names the number left only when it is not zero.
 - **Sessions.** 32 random bytes in an `HttpOnly`, `SameSite=Lax`, host-only
   cookie (`__Host-` and `Secure` when the site URL is HTTPS); only a hash
   is stored. A new token at each sign-in; an idle and an absolute lifetime

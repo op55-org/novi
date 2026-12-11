@@ -29,7 +29,7 @@ import { transaction } from "../db/transactions.ts";
 import { audit } from "../services/audit.ts";
 import { readSignInRequired, writeInstanceSettings } from "../services/settings.ts";
 import type { RequestInfo, Services } from "../services.ts";
-import { revokePersonTokens } from "./access-tokens.ts";
+import { answerTakenSession } from "./access-tokens.ts";
 import { ADMIN_LOCK, administratorsWhoCanSignIn } from "./administrators.ts";
 import { assertUncommonPassword } from "./common-passwords/index.ts";
 import { consumeLink, findPersonLink, isLiveLink, issueLink, revokePersonLinks } from "./links.ts";
@@ -395,9 +395,7 @@ export async function completePersonLink(
     await tx.update(users).set({ passwordHash, updatedAt: now }).where(eq(users.id, userId));
     await revokePersonLinks(tx, userId);
     await endUserSessions(tx, userId);
-    const tokensRevoked = input.revokeTokens
-      ? await revokePersonTokens(tx, userId, userId, now)
-      : 0;
+    const tokens = await answerTakenSession(tx, userId, input.revokeTokens, now);
     const started = await createSession(services, tx, userId, passwordProvider.id, request);
     await audit(services, tx, userActor(userId, request), {
       action:
@@ -408,7 +406,7 @@ export async function completePersonLink(
             : "user.reset-password",
       entityType: "user",
       entityId: userId,
-      details: { tokensRevoked },
+      details: tokens,
     });
     return { userId, ...started };
   });
@@ -461,9 +459,12 @@ export async function changePassword(
     await revokePersonLinks(tx, subject.userId);
     await endUserSessions(tx, subject.userId);
     // As signing out everywhere does: what a taken session could have made ends too, unless they say not to.
-    const tokensRevoked = input.revokeTokens
-      ? await revokePersonTokens(tx, subject.userId, subject.userId, services.clock.now())
-      : 0;
+    const tokens = await answerTakenSession(
+      tx,
+      subject.userId,
+      input.revokeTokens,
+      services.clock.now(),
+    );
     const started = await createSession(services, tx, subject.userId, passwordProvider.id, request);
     await audit(
       services,
@@ -473,7 +474,7 @@ export async function changePassword(
         action: "user.change-password",
         entityType: "user",
         entityId: subject.userId,
-        details: { tokensRevoked },
+        details: tokens,
       },
     );
     return { userId: subject.userId, ...started };
