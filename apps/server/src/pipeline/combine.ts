@@ -25,6 +25,7 @@ import {
   type StructuredQuery,
 } from "@novi/core";
 import {
+  listingQuery,
   outputColumns,
   type PlannedInput,
   type PlanQuestion,
@@ -196,13 +197,6 @@ export async function planCombined(context: RunContext): Promise<void> {
   if (!graph.combined) return;
   const prepared = need(context.prepared, "prepare");
   if (prepared.root.type !== "structured") return;
-  // A value list reads one input alone (`listedFrom`), never a combination.
-  if (context.spec.kind === "field-values" || context.spec.kind === "parameter-values") {
-    throw new NoviError(
-      "unsupported",
-      "A filter's choices are listed from one data source at a time, and these would combine several.",
-    );
-  }
   const { services } = context.env;
   const combining = services.engines.combining();
   if (combining === undefined) {
@@ -229,15 +223,21 @@ export async function planCombined(context: RunContext): Promise<void> {
     questions.set(id, { datasourceId: node.row.query.datasourceId, name: node.row.name, resolved });
   }
   const scope = context.spec.origin === "saved" ? "all" : "visible";
-  const root = await graph.metadata.resolve(
-    prepared.root,
-    columns,
-    scope,
-    optionsFor(context, context.dialect ?? undefined),
-    others,
-  );
+  const resolveRoot = (query: StructuredQuery) =>
+    graph.metadata.resolve(
+      query,
+      columns,
+      scope,
+      optionsFor(context, context.dialect ?? undefined),
+      others,
+    );
+  const whole = await resolveRoot(prepared.root);
+  // A filter's choices: the answer is the listing's; its inputs are the query's own.
+  const listing = context.spec.listing;
+  const root = listing ? await resolveRoot(listingQuery(prepared.root, listing)) : whole;
+  const listed = root.stages.at(-1)?.breakouts[0]?.expr;
   const planned = plan(
-    { datasourceId: graph.datasourceId, root, questions },
+    { datasourceId: graph.datasourceId, root: whole, questions },
     {
       departures: (id) => dialectOf(context, id)?.departures ?? new Set(),
       combining: combining.dialect.departures,
@@ -246,6 +246,7 @@ export async function planCombined(context: RunContext): Promise<void> {
         return dialect === undefined ? undefined : pipeline.supported(dialect);
       },
     },
+    listing && listed ? { ...listing, resolved: listed } : undefined,
   );
   if (planned.kind !== "combined") return;
 

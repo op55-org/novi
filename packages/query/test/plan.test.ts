@@ -13,7 +13,7 @@ import { describe, expect, it } from "vitest";
 import {
   drills,
   isCombined,
-  listedFrom,
+  listingQuery,
   outputColumns,
   type PlanGraph,
   type PlannedInput,
@@ -882,103 +882,131 @@ describe("resolving joins of another data source", () => {
   });
 });
 
-describe("where a column's values are listed from", () => {
-  const products = {
+describe("a filter's choices", () => {
+  const productsOf = {
     alias: "p",
     strategy: "inner",
     source: { type: "table", schema: "public", table: "products" },
     on: call("=", [col("product_id"), col("id", { join: "p" })]),
   } as const satisfies Join;
-  const root = query(
-    SHOP,
-    ordersTable,
-    { filters: [call("=", [col("status"), lit("Paid")])] },
-    {
-      joins: [products, campaignsOf("right")],
-      custom: [
-        { name: "doubled", expr: call("*", [col("total"), lit(2)]) },
-        { name: "spend", expr: call("*", [col("budget", { join: "c" }), lit(2)]) },
-      ],
-      filters: [
-        call("=", [col("category", { join: "p" }), lit("Gadgets")]),
-        call(">", [col("budget", { join: "c" }), lit(100)]),
-        call(">", [{ type: "custom", name: "doubled" }, lit(10)]),
-      ],
-    },
-    { breakouts: [{ name: "region", expr: col("c__region") }] },
-  );
-  const own = () => "own" as const;
-  const at = (stage: number, column: Expr & { type: "column" | "custom" }) =>
-    listedFrom(root, { stage, column }, own);
-
-  it("lists a column of a step before the first join of another data source from the question cut there", () => {
-    const listed = at(0, col("status"));
-    expect(listed?.kind).toBe("question");
-    if (listed?.kind !== "question") return;
-    expect(listed.query).toEqual(
-      query(SHOP, ordersTable, { filters: [call("=", [col("status"), lit("Paid")])] }),
-    );
+  const region = col("region", { join: "c" });
+  const listing = (column: Expr & { type: "column" | "custom" }, ...filters: Expr[]) => ({
+    name: "value",
+    column,
+    filters: [call("not-null", [column]), ...filters],
+    limit: 101,
   });
+  /** Plans a listing of the question's last step, its column resolved there. */
+  const planListing = (
+    w: ReturnType<typeof world>,
+    root: StructuredQuery,
+    listed: ReturnType<typeof listing>,
+  ) => {
+    const resolved = w.graph(listingQuery(root, listed)).root;
+    const breakout = resolved.stages.at(-1)?.breakouts[0]?.expr;
+    if (breakout === undefined) throw new Error("expected the listed column");
+    return combined(plan(w.graph(root), NONE, { ...listed, resolved: breakout }));
+  };
+  // Summarized by the campaign's region, over orders of gadgets joined with their products.
+  const card = (strategy: Join["strategy"] = "left") =>
+    query(SHOP, ordersTable, {
+      joins: [productsOf, campaignsOf(strategy)],
+      filters: [call("=", [col("category", { join: "p" }), lit("Gadgets")])],
+      breakouts: [{ name: "c__region", expr: region }],
+      aggregations: [{ name: "count", expr: call("count", []) }],
+    });
 
-  it("lists a column of the first input from the first input, with only what it keeps", () => {
-    const listed = at(1, col("category", { join: "p" }));
-    expect(listed?.kind).toBe("question");
-    if (listed?.kind !== "question") return;
-    expect(listed.query.stages).toEqual([
-      { filters: [call("=", [col("status"), lit("Paid")])] },
+  it("lists a question of one data source from its last step, with its joins and filters", () => {
+    const root = query(SHOP, ordersTable, {
+      joins: [productsOf],
+      filters: [call("=", [col("status"), lit("Paid")])],
+      fields: [col("id")],
+      orderBy: [{ by: col("id"), direction: "asc" }],
+    });
+    const category = col("category", { join: "p" });
+    expect(listingQuery(root, listing(category)).stages).toEqual([
       {
-        joins: [products],
-        custom: [{ name: "doubled", expr: call("*", [col("total"), lit(2)]) }],
-        filters: [
-          call("=", [col("category", { join: "p" }), lit("Gadgets")]),
-          call(">", [{ type: "custom", name: "doubled" }, lit(10)]),
-        ],
+        joins: [productsOf],
+        filters: [call("=", [col("status"), lit("Paid")]), call("not-null", [category])],
+        breakouts: [{ name: "value", expr: category }],
+        limit: 101,
       },
     ]);
-    expect(listed.keeps(col("total"))).toBe(true);
-    expect(listed.keeps({ type: "custom", name: "doubled" })).toBe(true);
-    expect(listed.keeps(col("region", { join: "c" }))).toBe(false);
-    expect(listed.keeps({ type: "custom", name: "spend" })).toBe(false);
-    expect(at(1, { type: "custom", name: "doubled" })?.kind).toBe("question");
+    expect(plan(world().graph(root), NONE).kind).toBe("one-source");
   });
 
-  it("lists a column of a join of another data source from its table alone", () => {
-    expect(at(1, col("region", { join: "c" }))).toEqual({
-      kind: "join",
-      source: { type: "table", datasourceId: MARKETING, schema: "ads", table: "campaigns" },
-      column: col("region"),
-    });
-  });
-
-  it("lists nothing that is computed where data sources are combined", () => {
-    expect(at(1, { type: "custom", name: "spend" })).toBeNull();
-    expect(at(2, col("c__region"))).toBeNull();
-    expect(at(3, col("status"))).toBeNull();
-  });
-
-  it("lists a column of a saved question of another data source from it alone, and nothing from a combined one", () => {
-    const joined = (questionId: string): StructuredQuery =>
-      query(SHOP, ordersTable, {
+  it("reads the statements the question itself reads, and lists in the rest", () => {
+    const w = world();
+    const whole = combined(plan(w.graph(card()), NONE));
+    const search = call("contains", [region, lit("north")]);
+    const listed = planListing(w, card(), listing(region, search));
+    expect(listed.inputs.map((input) => input.query)).toEqual(
+      whole.inputs.map((input) => input.query),
+    );
+    // The listing's own conditions stay where data sources are combined, even where they could move.
+    expect(listed.rest.stages).toEqual([
+      {
         joins: [
           {
-            alias: "q",
-            strategy: "left",
-            source: { type: "question", questionId },
-            on: call("=", [col("user_id"), col("id", { join: "q" })]),
+            ...campaignsOf("left"),
+            source: { type: "question", questionId: "input:2" },
           },
         ],
-      });
-    const places = { other: "other", combined: "combined" } as const;
-    const placeOf = (id: string) => places[id as keyof typeof places] ?? "own";
-    const target = { stage: 0, column: col("name", { join: "q" }) };
-    expect(listedFrom(joined("other"), target, placeOf)).toEqual({
-      kind: "join",
-      source: { type: "question", questionId: "other" },
-      column: col("name"),
-    });
-    expect(listedFrom(joined("combined"), target, placeOf)).toBeNull();
-    // A combined question the question starts from lists nothing of it.
-    const built = query(SHOP, { type: "question", questionId: "combined" }, {});
-    expect(listedFrom(built, { stage: 0, column: col("name") }, placeOf)).toBeNull();
+        filters: [call("not-null", [region]), search],
+        breakouts: [{ name: "value", expr: region }],
+        limit: 101,
+      },
+    ]);
+    const rest = resolveRest(listed, w);
+    expect(outputNames(rest)).toEqual(["value"]);
+    expect(listed.inputs[1]?.uses.get("region")).toBe("exact");
+  });
+
+  it("adds the listed column to the one input that holds it where the question does not read it", () => {
+    const w = world();
+    const whole = combined(plan(w.graph(card("inner")), NONE));
+    const title = col("title", { join: "p" });
+    const listed = planListing(w, card("inner"), listing(title));
+    expect(listed.inputs[1]?.query).toEqual(whole.inputs[1]?.query);
+    expect(listed.inputs[0]?.query.stages.at(-1)?.fields).toEqual([
+      ...(whole.inputs[0]?.query.stages.at(-1)?.fields ?? []),
+      title,
+    ]);
+    expect(listed.rest.stages.at(-1)?.breakouts).toEqual([
+      { name: "value", expr: col("p__title") },
+    ]);
+    resolveRest(listed, w);
+    const budget = col("budget", { join: "c" });
+    const byBudget = planListing(w, card("inner"), listing(budget));
+    expect(byBudget.inputs[0]?.query).toEqual(whole.inputs[0]?.query);
+    expect(byBudget.inputs[1]?.query.stages[0]?.fields).toEqual([
+      col("id"),
+      col("budget"),
+      col("region"),
+    ]);
+  });
+
+  it("ends the rest at the step listed, reading no input of a later step", () => {
+    const w = world();
+    const stock = {
+      alias: "s",
+      strategy: "left",
+      source: { type: "table", datasourceId: WAREHOUSE, schema: null, table: "stock" },
+      on: call("=", [col("id"), col("product_id", { join: "s" })]),
+    } as const satisfies Join;
+    const later = query(
+      SHOP,
+      ordersTable,
+      { joins: [campaignsOf("left")], fields: [col("id"), region] },
+      { joins: [stock], breakouts: [{ name: "c__region", expr: col("c__region") }] },
+    );
+    const cut: StructuredQuery = { ...later, stages: later.stages.slice(0, 1) };
+    const whole = combined(plan(w.graph(later), NONE));
+    const listed = planListing(w, cut, listing(region));
+    expect(listed.inputs.map((input) => input.query)).toEqual(
+      whole.inputs.slice(0, 2).map((input) => input.query),
+    );
+    expect(listed.rest.stages).toHaveLength(1);
+    resolveRest(listed, w);
   });
 });

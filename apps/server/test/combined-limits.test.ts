@@ -1,4 +1,14 @@
-import { call, col, type Join, runRoutes, type StructuredQuery } from "@novi/core";
+import {
+  call,
+  col,
+  dashboardRoutes,
+  type Join,
+  newId,
+  type Parameter,
+  questionRoutes,
+  runRoutes,
+  type StructuredQuery,
+} from "@novi/core";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { queryExecutionInputs } from "../src/db/schema.ts";
@@ -148,6 +158,75 @@ describe("the cap on the values a question's inputs hand over", () => {
       [5, null],
       [7, null],
     ]);
+  });
+
+  it("lists no choices of a card whose cut is over it, and says the list could not be made", async () => {
+    const { admin } = world.clients;
+    const save = async (query: StructuredQuery) =>
+      (
+        await admin.ok(questionRoutes.create, {
+          body: { name: "Orders", collectionId: world.ids.shared, query },
+        })
+      ).id;
+    const combined = await save(withAccounts(world));
+    const alone = await save(world.table("shop", "orders"));
+    const status: Parameter = {
+      id: "status",
+      name: "Status",
+      slug: "status",
+      type: "text",
+      values: { source: "targets" },
+    };
+    const target = { type: "column" as const, stage: 0, column: col("status") };
+    const board = async (questionIds: string[]) => {
+      const created = await admin.ok(dashboardRoutes.create, {
+        body: { name: "Orders", collectionId: world.ids.shared },
+      });
+      await admin.ok(dashboardRoutes.save, {
+        params: { id: created.id },
+        body: {
+          revision: created.revision,
+          name: "Orders",
+          description: null,
+          parameters: [status],
+          tabs: [],
+          cards: questionIds.map((questionId, index) => ({
+            id: newId(),
+            tabId: null,
+            kind: "question" as const,
+            questionId,
+            x: 0,
+            y: index * 4,
+            w: 6,
+            h: 4,
+            wiring: [{ parameterId: "status", target }],
+          })),
+        },
+      });
+      return created.id;
+    };
+    // The orders' input with the listed column: 7 rows of 3 values, past 20 alone.
+    const over = await world.clients.builder.call(runRoutes.parameterValues, {
+      params: { id: await board([combined]), parameterId: "status" },
+      body: { parameters: {} },
+    });
+    expect(over.status).toBe(422);
+    expect(JSON.stringify(over.body)).toContain(
+      "Orders has more than 20 values to combine. Filter or summarize it",
+    );
+    // Beside a card that lists, it is a list that could not be made, never a part shown as the whole.
+    const beside = await world.clients.builder.ok(runRoutes.parameterValues, {
+      params: { id: await board([combined, alone]), parameterId: "status" },
+      body: { parameters: {} },
+    });
+    expect(beside).toMatchObject({ someFailed: true });
+    expect(beside.values.map((value) => value.value)).toEqual(["open", "paid", "void"]);
+    const { memory, combining } = world.server.services.pipeline;
+    expect(combining.taken).toBe(0);
+    for (let round = 0; round < 500 && memory.held > 0; round++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(memory.held).toBe(0);
   });
 });
 

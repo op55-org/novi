@@ -1877,15 +1877,26 @@ rows it wrote.
   sees every row of the table. Anyone a row policy limits gets a run.
 - A dashboard filter lists what it says it lists, and nothing else: its
   own list (`list`), nothing for a free-form input (no `values`), and,
-  for `targets`, each wired column on the cards the person may see, as a
-  run of what the card reads, with the other filters' values
-  applied through that card's wiring (its own value is left out; filters
-  on a later step of the card's question than the column do not narrow
-  it). Wired to a SQL question's field filter, it lists that field's
-  values, which the other filters do not narrow. Identical lists of
-  several cards run once. When some cards' lists fail and others do not,
-  the answer says `someFailed`; cards the person may not see add nothing
-  and say nothing. When every list fails, the first failure is the answer.
+  for `targets`, each wired column on the cards the person may see.
+- Each such card is decided first, whole, as running it as saved is: every
+  data source, every table at any depth, a question in SQL anywhere in it.
+  A card that would be refused lists nothing and is a list that failed.
+- A wired column lists the card's question cut at the column's step: that
+  step's rows, with its joins and filters, before it summarizes
+  (`listingQuery` in `@novi/query`), as a run as saved, with the other
+  filters' values applied through that card's wiring (its own value is left
+  out; filters on a later step than the column do not narrow it). Where
+  the cut reads several data sources it is combined as any run is, under
+  the cap, within the list's limits, and reads the very statements the
+  card's question reads, with the listed column added to the one input
+  that holds it where the card does not read it: after the card has run,
+  the cache answers them and only the combining runs, a search included.
+  Wired to a SQL question's field filter, it lists that field's values,
+  which the other filters do not narrow. Identical lists of several cards
+  run once. When some cards' lists fail and others do not, the answer
+  says `someFailed`; cards the person may not see add nothing and say
+  nothing. When every list fails, the first failure is the answer: a cut
+  over the cap is refused as its run is, and the widget takes typed values.
 
 **Transport.** A run answers with a stream of JSON lines: `started` with
 the run's id, `heartbeat` every 10 seconds while the data source works (so
@@ -2575,7 +2586,7 @@ input, and every place that asks what a question reads asks it of each:
 | Moving, the trash | As for one source: decided on every table the question reads; a question in the trash that one of another source is built on refuses its run, as one of its own does. Saving a copy is saving a query the person composed. |
 | "View the SQL" | `native` on every source it reads; it shows each input's statement under its source's name, then the combining statement. Anyone else is answered as for one source whose SQL they may not see. |
 | Downloads, drills, previews | Combined, under the cap, as any run: a drill and a step's preview are queries the person composed, so they need `query` on each source; a download writes the answer from the combining engine within the download's limits. |
-| Value lists | Never combined. A field's values are of one table. A dashboard filter on a combined card lists from one input read alone at its source, as the person (`listedFrom` in `@novi/query`): a column of the first input from the question cut to what that input reads, narrowed by the other filters wired to what it still reads; a column of a joined table or saved question of another source from it alone, which the other filters do not narrow; a column computed where sources are combined, nothing. A filter applied to the card binds before the question is planned, so it moves into an input where the planning rules allow. Wiring one to a joined column is judged as the save judges any wire: the card's query with the condition, composed, on every source. |
+| Value lists | A field's values are of one table, never combined. A dashboard filter's choices are listed only for a card the person may run as saved, decided whole first, and are the question cut at the wired column's step, as on one source ([Value lists](#running-a-query)): a cut that reads several sources is a combined run as saved, as the person, under the cap and the list's limits, reading the card's own inputs. A filter applied to the card binds before the question is planned, so it moves into an input where the planning rules allow. Wiring one to a joined column is judged as the save judges any wire: the card's query with the condition, composed, on every source. |
 
 A person who may not read one input is answered exactly as for a question
 of one source whose table they may not read.

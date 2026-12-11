@@ -9,7 +9,7 @@ import type {
   StructuredQuery,
   TextDeparture,
 } from "@novi/core";
-import { mapExpr, walkExpr } from "@novi/core";
+import { mapExpr } from "@novi/core";
 import type {
   ResolvedExpr,
   ResolvedJoin,
@@ -139,11 +139,18 @@ export type QueryPlan =
 /** How the input ids are written; nothing else the rest reads is named so. */
 export const INPUT_PREFIX = "input:";
 
-/** Plans a question; see the module comment. */
-export function plan(graph: PlanGraph, options: PlanOptions): QueryPlan {
+/**
+ * Plans a question; see the module comment. With `listing`, the rest ends
+ * with the question's last step made to list its values (`listingQuery`),
+ * and the inputs are those the question itself reads, each with the listed
+ * column where it holds it and the question does not read it: so a filter's
+ * choices read the statements its card ran, which the cache answers.
+ * The listing's filters stay in the rest, never moved into an input.
+ */
+export function plan(graph: PlanGraph, options: PlanOptions, listing?: PlanListing): QueryPlan {
   const planner = new Planner(graph, options);
   if (!planner.combined(graph.root, graph.datasourceId)) return { kind: "one-source" };
-  const { query } = planner.question(graph.root, graph.datasourceId);
+  const { query } = planner.question(graph.root, graph.datasourceId, listing);
   return {
     kind: "combined",
     inputs: planner.inputs.map((input) => ({ ...input, uses: input.uses })),
@@ -164,103 +171,45 @@ export function isCombined(graph: PlanGraph): boolean {
 }
 
 /**
- * Where a saved question a question reads is, as the caller knows it:
- * of the question's own data source and of it alone (`own`), of one other
- * data source alone (`other`), or itself combined (`combined`).
+ * A filter's choices: the distinct values of one column in the rows of a
+ * question's last step, before that step summarizes.
  */
-export type QuestionPlace = "own" | "other" | "combined";
+export interface Listing {
+  /** The name of the answer's one column. */
+  name: string;
+  /** The column listed, as the last step reads it. */
+  column: ColumnExpr | CustomExpr;
+  /** Conditions on the rows listed, as the last step reads them: that the column holds a value, a search. */
+  filters: readonly Expr[];
+  /** At most this many values; any ones, in no particular order. */
+  limit?: number | undefined;
+}
 
 /**
- * Where the values of one column of a question are listed from (a
- * dashboard filter's choices): one input read alone, never the question
- * combined.
- *
- * | The column | Is listed from |
- * | --- | --- |
- * | Of a step before the first join of another data source | The question cut at that step (`question`) |
- * | Of that step, of the first input | The first input: that step with the joins before that join, and the custom columns and filters that read only what it keeps (`question`) |
- * | Of that step, of a join of one other data source | Its table or saved question alone (`join`), the column read without the join |
- * | Anything else | Nothing (null): the column is computed where data sources are combined |
- *
- * For `question`, the query's last step holds only the joins, custom
- * columns, and filters kept, whose rows hold the column; `keeps` says
- * whether a column of that step is still there, so the caller applies
- * only the other filters it can. A question of one data source lists its
- * column from the question cut at its step.
+ * A question made to list `listing`'s values: its last step keeps its
+ * joins, custom columns, and filters, adds the listing's filters, and is
+ * grouped by the listed column; the steps before it are kept as they are.
+ * A question of one data source runs it as it is; a combined one is
+ * planned with the listing (`plan`).
  */
-export type ListedFrom =
-  | {
-      kind: "question";
-      query: StructuredQuery;
-      keeps(column: ColumnExpr | CustomExpr): boolean;
-    }
-  | { kind: "join"; source: Join["source"]; column: ColumnExpr }
-  | null;
+export function listingQuery(query: StructuredQuery, listing: Listing): StructuredQuery {
+  const last = query.stages.at(-1) ?? {};
+  return { ...query, stages: [...query.stages.slice(0, -1), listingStage(last, listing)] };
+}
 
-/** Where a column of a question is listed from; see `ListedFrom`. */
-export function listedFrom(
-  query: StructuredQuery,
-  target: { stage: number; column: ColumnExpr | CustomExpr },
-  placeOf: (questionId: string) => QuestionPlace,
-): ListedFrom {
-  const place = (relation: StructuredQuery["source"] | Join["source"]): QuestionPlace => {
-    if (relation.type === "question") return placeOf(relation.questionId);
-    return "datasourceId" in relation && relation.datasourceId !== undefined ? "other" : "own";
+function listingStage(stage: Stage, listing: Listing): Stage {
+  return {
+    ...(stage.joins !== undefined ? { joins: stage.joins } : {}),
+    ...(stage.custom !== undefined ? { custom: stage.custom } : {}),
+    filters: [...(stage.filters ?? []), ...listing.filters],
+    breakouts: [{ name: listing.name, expr: listing.column }],
+    ...(listing.limit !== undefined ? { limit: listing.limit } : {}),
   };
-  const stage = query.stages[target.stage];
-  if (stage === undefined || place(query.source) !== "own") return null;
-  const cut = (last: Stage): StructuredQuery => ({
-    ...query,
-    stages: [...query.stages.slice(0, target.stage), last],
-  });
-  const split = query.stages.findIndex((each) =>
-    (each.joins ?? []).some((join) => place(join.source) !== "own"),
-  );
-  if (split < 0 || target.stage < split) {
-    const last: Stage = {
-      ...(stage.joins !== undefined ? { joins: stage.joins } : {}),
-      ...(stage.custom !== undefined ? { custom: stage.custom } : {}),
-      ...(stage.filters !== undefined ? { filters: stage.filters } : {}),
-    };
-    return { kind: "question", query: cut(last), keeps: () => true };
-  }
-  if (target.stage > split) return null;
+}
 
-  const joins = stage.joins ?? [];
-  const at = joins.findIndex((join) => place(join.source) !== "own");
-  const aliases = new Set(joins.slice(0, at).map((join) => join.alias));
-  const column = target.column;
-  if (column.type === "column" && column.join !== undefined && !aliases.has(column.join)) {
-    const join = joins.find((each) => each.alias === column.join);
-    if (join === undefined || place(join.source) !== "other") return null;
-    return { kind: "join", source: join.source, column: { type: "column", name: column.name } };
-  }
-
-  // The first input's columns: its table's, its kept joins', and custom
-  // columns of only those, each custom column reading those before it.
-  const customs = new Set<string>();
-  const keeps = (ref: ColumnExpr | CustomExpr): boolean =>
-    ref.type === "custom" ? customs.has(ref.name) : ref.join === undefined || aliases.has(ref.join);
-  const reads = (expr: Expr): boolean => {
-    let kept = true;
-    walkExpr(expr, (node) => {
-      if ((node.type === "column" || node.type === "custom") && !keeps(node)) kept = false;
-    });
-    return kept;
-  };
-  const custom = (stage.custom ?? []).filter((part) => {
-    if (!reads(part.expr)) return false;
-    customs.add(part.name);
-    return true;
-  });
-  if (!keeps(column)) return null;
-  const filters = (stage.filters ?? []).filter(reads);
-  const last: Stage = {
-    ...(at > 0 ? { joins: joins.slice(0, at) } : {}),
-    ...(custom.length > 0 ? { custom } : {}),
-    ...(filters.length > 0 ? { filters } : {}),
-  };
-  return { kind: "question", query: cut(last), keeps };
+/** A listing as planning needs it: with the listed column resolved in the question's last step. */
+export interface PlanListing extends Listing {
+  resolved: ResolvedExpr;
 }
 
 /** An input column a value of the rest is, unchanged (or its least or greatest). */
@@ -369,9 +318,18 @@ class Planner {
   question(
     resolved: ResolvedQuery,
     own: string,
+    listing?: PlanListing,
   ): { query: StructuredQuery; traces: ReadonlyMap<string, readonly Traced[]> } {
     const doc = resolved.query;
     const split = this.split(resolved, own);
+    const lastIndex = resolved.stages.length - 1;
+    // The listed column, which the last step's inputs hand over even where the question does not read it.
+    const listed: ScopeColumn[] = [];
+    if (listing !== undefined) {
+      walk(listing.resolved, (node) => {
+        if (node.kind === "column") listed.push(node.column);
+      });
+    }
     const stages: Stage[] = [];
     let reads: StageReads = { joins: new Map() };
     let before: (readonly Traced[])[] = [];
@@ -380,7 +338,13 @@ class Planner {
     let position: string | null = null;
 
     if (split.first) {
-      const first = this.firstInput(resolved, own, split.stage, split.join);
+      const first = this.firstInput(
+        resolved,
+        own,
+        split.stage,
+        split.join,
+        split.stage === lastIndex ? listed : [],
+      );
       source = { type: "question", questionId: first.input.id };
       reads = { first: { id: first.input.id, aliases: first.aliases }, joins: new Map() };
       firstMoved = first.moved;
@@ -399,13 +363,30 @@ class Planner {
       if (index > split.stage) reads = { joins: new Map(), before };
       const from = index === split.stage ? split.join : 0;
       const atSplit = index === split.stage && split.first;
+      const lastOfListing = listing !== undefined && index === lastIndex;
       const { stage: rest, outputs } = this.restStage(stage, docStage, from, reads, own, {
         position: atSplit ? position : null,
         firstInput: atSplit,
         moved: atSplit ? firstMoved : new Set(),
+        listed: lastOfListing ? listed : [],
       });
-      stages.push(rest);
       before = outputs;
+      if (!lastOfListing) {
+        stages.push(rest);
+        return;
+      }
+      const rewrite = (expr: Expr) => this.rewrite(expr, reads);
+      stages.push(
+        listingStage(rest, {
+          name: listing.name,
+          column:
+            listing.column.type === "column"
+              ? this.rewriteColumn(listing.column, reads)
+              : listing.column,
+          filters: listing.filters.map(rewrite),
+          limit: listing.limit,
+        }),
+      );
     });
 
     const traces = new Map<string, readonly Traced[]>();
@@ -445,6 +426,7 @@ class Planner {
     own: string,
     splitStage: number,
     splitJoin: number,
+    listed: readonly ScopeColumn[],
   ): { input: InputDraft; aliases: ReadonlySet<string>; moved: ReadonlySet<number> } {
     const doc = resolved.query;
     const stage = resolved.stages[splitStage];
@@ -474,7 +456,7 @@ class Planner {
     // Columns the rest reads of it, in the order of the stage's scope.
     const read = new Map<string, ColumnExpr>();
     if (stage !== undefined) {
-      for (const column of columnsRead(stage, splitJoin, movedAt)) {
+      for (const column of columnsRead(stage, splitJoin, movedAt, listed)) {
         if (ownColumn(column)) read.set(column.outputName, column.ref);
       }
     }
@@ -553,7 +535,13 @@ class Planner {
     from: number,
     reads: StageReads,
     own: string,
-    at: { position: string | null; firstInput: boolean; moved: ReadonlySet<number> },
+    at: {
+      position: string | null;
+      firstInput: boolean;
+      moved: ReadonlySet<number>;
+      /** Columns of a listing (`plan`) its inputs hand over beside what the stage reads. */
+      listed: readonly ScopeColumn[];
+    },
   ): { stage: Stage; outputs: (readonly Traced[])[] } {
     const joins: Join[] = [];
     const docJoins = doc.joins ?? [];
@@ -573,7 +561,7 @@ class Planner {
         joins.push({ ...docJoin, on: this.rewrite(docJoin.on, reads) });
         return;
       }
-      const input = this.joinInput(stage, j, join, doc, own, movedFilters);
+      const input = this.joinInput(stage, j, join, doc, own, movedFilters, at.listed);
       reads.joins.set(join.alias, { id: input.id });
       joins.push({
         ...docJoin,
@@ -621,7 +609,7 @@ class Planner {
       ...(orderBy.length > 0 ? { orderBy } : {}),
       ...(doc.limit !== undefined ? { limit: doc.limit } : {}),
     };
-    return { stage: rest, outputs: this.uses(stage, from, reads, movedFilters) };
+    return { stage: rest, outputs: this.uses(stage, from, reads, movedFilters, at.listed) };
   }
 
   /** A join of the rest as an input: its table or question, the columns read, the filters that move. */
@@ -632,6 +620,7 @@ class Planner {
     doc: Stage,
     own: string,
     moved: Set<number>,
+    listed: readonly ScopeColumn[],
   ): InputDraft {
     const relation = join.source;
     const datasourceId =
@@ -668,7 +657,7 @@ class Planner {
       filters.push(unjoined(docFilter, join.alias));
     });
     const read = new Map<string, ColumnExpr>();
-    for (const column of columnsRead(stage, j, moved)) {
+    for (const column of columnsRead(stage, j, moved, listed)) {
       if (mine(column)) read.set(column.name, { type: "column", name: column.name });
     }
     const fields = [...read.values()];
@@ -725,6 +714,7 @@ class Planner {
     from: number,
     reads: StageReads,
     moved: ReadonlySet<number>,
+    listed: readonly ScopeColumn[],
   ): (readonly Traced[])[] {
     const traceOf = (column: ScopeColumn): readonly Traced[] => {
       const fromKind = column.from;
@@ -792,6 +782,8 @@ class Planner {
     });
     for (const breakout of stage.breakouts) top(breakout.expr, "exact");
     for (const aggregation of stage.aggregations) visit(aggregation.expr);
+    // A listing groups by its column.
+    for (const column of listed) mark(traceOf(column), "exact");
     for (const order of stage.orderBy) {
       if (order.implied) continue;
       if (order.expr.kind === "output") continue;
@@ -824,15 +816,17 @@ class Planner {
 /**
  * The columns a stage reads from its scope at or after join `from`: in
  * join conditions, custom columns, the filters not in `moved`, groupings,
- * summaries, sorts, and its outputs, each once, in the order of the
- * stage's scope.
+ * summaries, sorts, its outputs, and `listed`, each once, in the order of
+ * the stage's scope.
  */
 function columnsRead(
   stage: ResolvedStage,
   from: number,
   moved: ReadonlySet<number>,
+  listed: readonly ScopeColumn[],
 ): ScopeColumn[] {
   const found = new Map<string, ScopeColumn>();
+  for (const column of listed) found.set(column.outputName, column);
   const add = (expr: ResolvedExpr) =>
     walk(expr, (node) => {
       if (node.kind === "column") found.set(node.column.outputName, node.column);

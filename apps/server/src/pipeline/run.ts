@@ -33,7 +33,14 @@ import {
   type TemplateTag,
   type WeekStart,
 } from "@novi/core";
-import { type ParameterWiring, rawRole, resolveRelativeTimes, rowsOf } from "@novi/query";
+import {
+  type Listing,
+  listingQuery,
+  type ParameterWiring,
+  rawRole,
+  resolveRelativeTimes,
+  rowsOf,
+} from "@novi/query";
 import {
   compile,
   type Dialect,
@@ -178,6 +185,12 @@ export interface RunSpec {
   fresh?: boolean | undefined;
   /** For a refresh: what kind of run found the entry, whose class of work it takes. */
   refreshes?: RunKind | undefined;
+  /**
+   * A filter's choices (`values.ts`): the query's last step made to list
+   * them (`listingQuery`), authorized as the query is. Over several data
+   * sources, it reads the inputs the query itself reads (`plan`).
+   */
+  listing?: Listing | undefined;
 }
 
 /** What a run shares with the request it belongs to. */
@@ -804,9 +817,14 @@ async function load(context: RunContext): Promise<void> {
 
 async function resolveGraph(context: RunContext): Promise<void> {
   const bound = need(context.bound, "load");
+  context.graph = await resolveQuery(context, bound.query);
+}
+
+/** Resolves what a query reads, as the run reads it. */
+function resolveQuery(context: RunContext, query: Query): Promise<SourceGraph> {
   const { engines } = context.env.services;
   const own = need(context.datasource, "load").id;
-  context.graph = await resolveSources(context.env.scope, bound.query, {
+  return resolveSources(context.env.scope, query, {
     rootQuestionId: context.question?.id ?? context.spec.replaces,
     rootScope: context.spec.origin === "saved" ? "all" : "visible",
     // Each query with its own source's functions; without a dialect only a native query runs.
@@ -821,13 +839,29 @@ async function resolveGraph(context: RunContext): Promise<void> {
 
 async function authorize(context: RunContext): Promise<void> {
   const graph = need(context.graph, "resolve");
+  const bound = need(context.bound, "load");
+  context.access = await authorized(context, graph, bound);
+  // A listing reads what its query reads and its column, which may be of another table (through
+  // foreign keys): both are decided, and the tables of both are authorized for the run.
+  const listing = context.spec.listing;
+  if (listing && bound.query.type === "structured") {
+    const listed = await resolveQuery(context, listingQuery(bound.query, listing));
+    const access = await authorized(context, listed, bound);
+    for (const [key, table] of access.tables) context.access.tables.set(key, table);
+  }
+}
+
+/** Decides whether the run may read what `graph` reads, as `authorize` says. */
+async function authorized(
+  context: RunContext,
+  graph: SourceGraph,
+  bound: Bound,
+): Promise<GraphAccess> {
   const access = await inspectAccess(context.env.scope.checker, graph);
-  context.access = access;
   // What was found is authorized first: the diagnostics of what was not can
   // name tables and columns, so only someone who may read the rest gets them.
   requireFound(access, context.spec.origin);
   // What cannot be bound to a table refuses the run; the diagnostics say where.
-  const bound = need(context.bound, "load");
   if (!access.bound)
     throw (
       invalidQuery(graph, bound) ??
@@ -836,6 +870,7 @@ async function authorize(context: RunContext): Promise<void> {
   requireAccess(access, context.spec.origin);
   const invalid = invalidQuery(graph, bound);
   if (invalid) throw invalid;
+  return access;
 }
 
 /**
@@ -908,14 +943,20 @@ async function prepare(context: RunContext): Promise<void> {
   const limits = env.services.pipeline.limits;
   // A download wants every row, up to its own limit; a result shown in the app, fewer.
   let maxRows = spec.kind === "download" ? limits.downloadMaxRows : limits.maxRows;
-  if (bound.query.type === "structured" && spec.kind !== "download") {
+  // A listing groups its last step.
+  if (bound.query.type === "structured" && spec.kind !== "download" && !spec.listing) {
     const last = graph.root.resolved?.stages.at(-1);
     if (last && !last.grouped && last.limit === undefined) maxRows = limits.defaultRows;
   }
   if (spec.rowLimit !== undefined) maxRows = Math.max(1, Math.min(maxRows, spec.rowLimit));
 
+  let root: Query = bound.query.type === "structured" ? relative(bound.query) : bound.query;
+  // Over one data source a listing runs as it is; over several it is planned (`planCombined`).
+  if (spec.listing && root.type === "structured" && !graph.combined) {
+    root = listingQuery(root, spec.listing);
+  }
   context.prepared = {
-    root: bound.query.type === "structured" ? relative(bound.query) : bound.query,
+    root,
     questions: nested,
     policies,
     maxRows,
