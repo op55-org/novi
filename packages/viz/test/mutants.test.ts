@@ -1377,7 +1377,11 @@ describe("values written on marks made to read otherwise than their tooltips", (
         const own = specOf(mark);
         const info = drawing.marks.bar;
         return own?.type === "bar" && info !== undefined
-          ? bar(info.table, { ...optionsOf<Parameters<typeof bar>[1]>(own), labels: true })
+          ? bar(info.table, {
+              ...optionsOf<Parameters<typeof bar>[1]>(own),
+              // A format of the bars' own, in place of the shares Herceg writes on a filled stack.
+              labels: { format: { maximumFractionDigits: 3 } },
+            })
           : mark;
       });
       return { ...drawing, options: { ...drawing.options, marks } };

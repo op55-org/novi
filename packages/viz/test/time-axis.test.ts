@@ -137,12 +137,28 @@ describe("a time axis of several buckets", () => {
 const DAY = 86_400_000;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-/** The calendar days a label writes ("Jan 5, 2025"), as days since 1970, or undefined. */
-function dayOf(label: string): number | undefined {
-  const match = /^([A-Z][a-z]{2}) (\d{1,2}), (\d{4})$/.exec(label);
-  const month = match ? MONTHS.indexOf(match[1] ?? "") : -1;
-  if (!match || month < 0) return undefined;
-  return Date.UTC(Number(match[3]), month, Number(match[2])) / DAY;
+/**
+ * The calendar days an axis of weeks writes, as days since 1970. A label
+ * says its year where the year is new ("Jan 5, 2025", then "Jan 12"), so
+ * one without a year is of the year said before it; and a week that
+ * starts a month or a year is written as that ("Feb", "Feb 2025", "2026"),
+ * which is its first day. Undefined for a label that is none of these, or
+ * that comes before any year was said.
+ */
+function daysOf(labels: readonly string[]): (number | undefined)[] {
+  let year: number | undefined;
+  return labels.map((label) => {
+    if (/^\d{4}$/.test(label)) {
+      year = Number(label);
+      return Date.UTC(year, 0, 1) / DAY;
+    }
+    const match = /^([A-Z][a-z]{2})(?: (\d{1,2})(?:, (\d{4}))?| (\d{4}))?$/.exec(label);
+    const month = match ? MONTHS.indexOf(match[1] ?? "") : -1;
+    if (!match || month < 0) return undefined;
+    const said = match[3] ?? match[4];
+    if (said !== undefined) year = Number(said);
+    return year === undefined ? undefined : Date.UTC(year, month, Number(match[2] ?? 1)) / DAY;
+  });
 }
 
 /**
@@ -197,7 +213,7 @@ describe("a time axis of weeks or quarters ticks at its buckets' starts", () => 
         for (const type of ["bar", "line", "area", "combo"]) {
           for (const width of [640, 300]) {
             const ticks = await ticksOf("week", at, type, width);
-            const days = ticks.map(dayOf);
+            const days = daysOf(ticks);
             expect([type, width, ticks.length > 0]).toEqual([type, width, true]);
             expect([
               type,
@@ -209,6 +225,34 @@ describe("a time axis of weeks or quarters ticks at its buckets' starts", () => 
       });
     }
   }
+
+  it("weeks past a new year: a tick in the new year says it", async () => {
+    // Mondays from November 2024 into March 2025, and two years of them: ticks step over January 1.
+    for (const count of [16, 104]) {
+      const first = Date.UTC(2024, 10, 4);
+      const at = Array.from({ length: count }, (_, index) => first + index * 7 * DAY);
+      const starts = new Set(at.map((value) => value / DAY));
+      for (const type of ["bar", "line"]) {
+        for (const width of [640, 300]) {
+          const ticks = await ticksOf("week", at, type, width);
+          const days = daysOf(ticks);
+          // A tick of 2025 written without its year would be read as a day of 2024, which is no bucket's.
+          expect([
+            type,
+            width,
+            days.filter((day) => day === undefined || !starts.has(day)),
+          ]).toEqual([type, width, []]);
+          expect(days.some((day) => day !== undefined && day >= Date.UTC(2025, 0, 1) / DAY)).toBe(
+            true,
+          );
+          // The year is not written on every tick.
+          if (ticks.length > 2) {
+            expect(ticks.filter((tick) => /\d{4}$/.test(tick)).length).toBeLessThan(ticks.length);
+          }
+        }
+      }
+    }
+  });
 
   it("weeks across New York's clock change: each tick a Sunday there", async () => {
     // Sundays at midnight in New York, before and after March 9, 2025's change.
@@ -222,7 +266,7 @@ describe("a time axis of weeks or quarters ticks at its buckets' starts", () => 
     for (const type of ["bar", "line"]) {
       const ticks = await ticksOf("week", at, type, 640, "America/New_York");
       expect(ticks.length).toBeGreaterThan(0);
-      expect(ticks.filter((tick) => !sundays.has(dayOf(tick) ?? -1))).toEqual([]);
+      expect(daysOf(ticks).filter((day) => !sundays.has(day ?? -1))).toEqual([]);
     }
   });
 
