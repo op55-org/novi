@@ -2740,10 +2740,16 @@ says how.
   significant digits where their format writes them alike, so two
   different values never read the same beside a change; the change is
   written in whole percents from a tenth up, and to two significant digits
-  below. A progress tile's share is in whole percents with more digits
-  where fewer would write a share that is not zero as 0%, or one short of
-  or past the goal as 100%. The suite's reading of a written number allows
-  a format's rounding, never to zero or across it (`says`).
+  below. A progress tile writes its share as Herceg writes the shares it
+  reckons on a pie, a funnel, a treemap (`shareText`): to a tenth of a
+  percent, up to three decimals where fewer would read a share as none
+  or the whole ("0.03%", "99.996%"), then as a bound ("<0.001%",
+  ">99.999%"); a hair past the goal reads 100%. A stack to 100% writes
+  its bars' shares, labels and tooltips alike, to three significant
+  digits (`SHARE_FORMAT`): Herceg's labels on such a stack write
+  fractions, and no format writes its bounds. The suite's reading of a
+  written number allows a format's rounding, never to zero or across it
+  (`says`), and reads a bound as the share it bounds (`shareBound`).
 - **A number is a number however it travels** (`exact.ts`). What a column
   is comes from its base type: whole numbers past 2^53, which a run sends
   as their digits, are measures or groupings as their role says. A

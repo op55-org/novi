@@ -1132,6 +1132,9 @@ export function tileTextFaults(text: string, value: number | null, what: string)
       ? []
       : [`${what} writes “${text}” for ${value}`];
   }
+  // A share too near none or the whole for its digits is written as a bound.
+  const bound = shareBound(text);
+  if (bound !== undefined) return bound(value) ? [] : [`${what} writes “${text}” for ${value}`];
   const number = writtenNumber(text);
   if (number === undefined) return [`${what} writes “${text}” for ${value}`];
   return says(number, value) ? [] : [`${what} writes “${text}” for ${value}`];

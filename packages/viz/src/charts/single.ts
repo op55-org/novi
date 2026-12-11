@@ -169,25 +169,25 @@ export function apartTexts(
 }
 
 /**
- * A share written as a percent: whole percents, with more digits where
- * fewer would write a share that is not zero as 0%, or one short of or
- * past the whole as 100%.
+ * A share written as Herceg writes the shares it reckons (a pie's, a
+ * funnel's, its guide's "Readings"): to one decimal of a percent, and up
+ * to three where fewer would read it as none or the whole ("0.03%",
+ * "99.996%"); past that, as a bound ("<0.001%", ">99.999%", a share below
+ * none ">-0.001%"); a hair past the whole reads "100%". One rule a person
+ * reads wherever a share is written.
  */
 export function shareText(share: number, locale: string | undefined): string {
-  for (let digits = 0; digits <= 6; digits++) {
+  const percent = (digits: number, value = share) =>
+    new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: digits }).format(
+      value,
+    );
+  for (let digits = 1; digits <= 3; digits++) {
     // The percent as that many decimals round it.
     const reads = Math.round(share * 100 * 10 ** digits) / 10 ** digits;
-    if ((share === 0 || reads !== 0) && (share === 1 || reads !== 100)) {
-      return new Intl.NumberFormat(locale, {
-        style: "percent",
-        maximumFractionDigits: digits,
-      }).format(share);
-    }
+    if ((share === 0 || reads !== 0) && (share >= 1 || reads !== 100)) return percent(digits);
   }
-  // Within a millionth of a percent of none or of the whole: its significant digits.
-  return new Intl.NumberFormat(locale, { style: "percent", maximumSignificantDigits: 9 }).format(
-    share,
-  );
+  if (share < 0) return `>${percent(3, -0.00001)}`;
+  return share < 0.5 ? `<${percent(3, 0.00001)}` : `>${percent(3, 0.99999)}`;
 }
 
 /** The text to show, by the `compact` setting and the card's width. */
