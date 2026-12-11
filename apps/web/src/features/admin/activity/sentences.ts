@@ -71,7 +71,10 @@ const KINDS: Record<AuditAction, Kind> = {
   "agent.call": {
     label: () => t("Agent used a tool"),
     sentence: (e) => {
-      const tool = shownName(e.agent?.tool ?? t("a tool"));
+      // By its title; one no longer registered by its name.
+      const title = e.agent?.toolTitle ?? null;
+      const tool =
+        title !== null ? t("“{title}”", { title }) : shownName(e.agent?.tool ?? t("a tool"));
       return e.details.outcome === "ok"
         ? t("{who}’s agent used {tool}", { who: who(e), tool })
         : t("{who}’s agent was refused {tool}", { who: who(e), tool });

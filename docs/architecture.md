@@ -3614,8 +3614,10 @@ checker decides as for the person, then narrows:
   administration (`isAdministrator` is false), and no tool offers any.
 - Each call is recorded: an audit event `agent.call` with how it ended
   (never its input or output), and each statement's execution, both with
-  the token, client, and tool. A revision an agent published records the
-  change it described and its token.
+  the token, client, and tool. Activity names the tool by the title its
+  file declares, given with its name; a tool no longer registered is named
+  by its name. A revision an agent published records the change it
+  described and its token.
 
 ### Tools
 

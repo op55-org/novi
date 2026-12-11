@@ -1,3 +1,4 @@
+import { resultRows } from "@novi/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { type Cluster, startCluster } from "./support/cluster.ts";
 import { opening, run, sleep, waitFor } from "./support/cluster-runs.ts";
@@ -54,7 +55,8 @@ describe("a run that joins another's execution while it waits for a place", () =
     const [started, joined] = await Promise.all([starter, joiner]);
     expect(started.error).toBeNull();
     expect(joined.error).toBeNull();
-    expect(joined.result?.rows).toEqual(started.result?.rows);
+    if (!started.result || !joined.result) throw new Error("No result.");
+    expect(resultRows(joined.result)).toEqual(resultRows(started.result));
     // One statement answered both.
     expect(on.source.received.filter((each) => !each.text.includes("blocker"))).toHaveLength(1);
   });

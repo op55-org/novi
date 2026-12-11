@@ -1,5 +1,13 @@
-import { ADMIN_GROUP_ID, activityRoutes, authRoutes, groupRoutes, userRoutes } from "@novi/core";
+import {
+  ADMIN_GROUP_ID,
+  activityRoutes,
+  authRoutes,
+  groupRoutes,
+  newId,
+  userRoutes,
+} from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { auditEvents } from "../src/db/schema.ts";
 import { createTestServer, makeGroup, type TestClient, type TestServer } from "./support/server.ts";
 
 /**
@@ -59,6 +67,35 @@ describe("what it says", () => {
     // Setting Novi up is the first administrator's doing.
     const setup = events.find((event) => event.action === "instance.setup");
     expect(setup?.actor).toMatchObject({ id: adminId });
+  });
+
+  it("names an agent's tool by its title with its name, and one no longer registered by its name", async () => {
+    const at = server.clock.now();
+    const call = (tool: string) => ({
+      id: newId(at.getTime()),
+      at,
+      actorType: "user",
+      actorId: boId,
+      action: "agent.call",
+      entityType: "tool",
+      entityId: null,
+      details: { outcome: "ok" },
+      agentTokenId: newId(at.getTime()),
+      agentClient: "Desk agent",
+      agentTool: tool,
+    });
+    await server.services.db.insert(auditEvents).values([call("draft_question"), call("retired")]);
+    const { events } = await admin.ok(activityRoutes.list, {
+      query: { kind: "agent.call", limit: 10 },
+    });
+    const agents = events.map((event) => event.agent);
+    expect(agents).toHaveLength(2);
+    expect(agents).toEqual(
+      expect.arrayContaining([
+        { client: "Desk agent", tool: "retired", toolTitle: null },
+        { client: "Desk agent", tool: "draft_question", toolTitle: "Draft a question" },
+      ]),
+    );
   });
 
   it("comes in parts that neither repeat nor skip", async () => {

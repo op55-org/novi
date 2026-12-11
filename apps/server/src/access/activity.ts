@@ -120,7 +120,7 @@ function filterOf(input: { person?: string | undefined; kind?: AuditAction | und
  * `cursor`. Administrators only, decided here.
  */
 export async function listActivity(
-  services: Pick<Services, "db" | "secrets">,
+  services: Pick<Services, "db" | "secrets" | "tools">,
   checker: AccessChecker,
   input: {
     person?: string | undefined;
@@ -192,7 +192,15 @@ export async function listActivity(
       entity: named(row.entityType, row.entityId, text(row.details, "name")),
       person: named("user", personOf(row)),
       provider: named("sign-in-provider", providerOf(row)),
-      agent: row.agentTokenId === null ? null : { client: row.agentClient, tool: row.agentTool },
+      agent:
+        row.agentTokenId === null
+          ? null
+          : {
+              client: row.agentClient,
+              tool: row.agentTool,
+              toolTitle:
+                row.agentTool === null ? null : (services.tools.get(row.agentTool)?.title ?? null),
+            },
       details: row.details,
     })),
     nextCursor: read.length > limit && last ? encodeCursor(last.key, seal) : null,

@@ -101,8 +101,18 @@ export const activityEventSchema = z.strictObject({
   person: namedSchema.nullable(),
   /** The sign-in provider it names, where it names one. */
   provider: namedSchema.nullable(),
-  /** The agent that did it for its person, where one did: the client as it names itself, and the tool. */
-  agent: z.strictObject({ client: z.string().nullable(), tool: z.string().nullable() }).nullable(),
+  /**
+   * The agent that did it for its person, where one did: the client as it
+   * names itself, the tool's name, and the tool's title as its file
+   * declares it (null for a tool no longer registered).
+   */
+  agent: z
+    .strictObject({
+      client: z.string().nullable(),
+      tool: z.string().nullable(),
+      toolTitle: z.string().nullable(),
+    })
+    .nullable(),
   /** What it recorded, as it was written: counts, names, what changed. Never a secret. */
   details: z.record(z.string(), jsonSchema),
 });
