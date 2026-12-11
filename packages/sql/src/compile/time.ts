@@ -293,9 +293,16 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
     next: (start) => shiftBucket(start, 1, unit, report, weekStart),
   });
 
-  /** Whether a column of `databaseType` holds times finer than milliseconds (`TimeDialect.finerThanMilliseconds`). */
-  const finer = (databaseType: string | undefined): boolean =>
-    databaseType !== undefined && t.finerThanMilliseconds?.(databaseType) === true;
+  /**
+   * Whether a column of `databaseType` may hold times finer than
+   * milliseconds (`TimeDialect.finerThanMilliseconds`). A column whose type
+   * is not known may, where the dialect has any that do: comparing it by
+   * the millisecond is never wrong, and an equality could miss its rows.
+   */
+  const finer = (databaseType: string | undefined): boolean => {
+    const classify = t.finerThanMilliseconds;
+    return classify !== null && (databaseType === undefined || classify(databaseType));
+  };
 
   /**
    * A comparison with the millisecond `at` names, as a column's values are

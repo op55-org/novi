@@ -1120,7 +1120,11 @@ to nine digits, optionally `Z` or an offset `±HH`, `±HHMM`, or `±HH:MM` of
 at most 14:59. Nothing before or after it. The day and time must exist on
 the calendar (no 30 February, no hour 24). Novi carries times to the
 millisecond: digits of a fraction past the third are cut, never rounded, on
-every engine, so 23:59:59.9999 is still that day. Constants in queries are read by
+every engine, so 23:59:59.9999 is still that day. A stored column that holds
+finer times, or whose type is not known on an engine that has such types,
+is compared with a constant by the millisecond the constant names
+(`TimeDialect.finerThanMilliseconds`), so a filter on a time as shown
+selects every row shown at it. Constants in queries are read by
 the same grammar (`parseTime`), and rewriting a query never turns an invalid
 constant into a valid one.
 

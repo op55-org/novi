@@ -54,14 +54,20 @@ const info = (
   fingerprint: null,
 });
 
-function relation(engine: Engine, table: string, fine: FineTime): RelationInfo {
+/** Whether the metadata names the time's type as the driver reports it, or holds no type for it. */
+type Named = "named" | "unknown";
+
+function relation(engine: Engine, table: string, fine: FineTime, named: Named): RelationInfo {
   return {
     schema: schemaOf(engine.id),
     name: table,
     displayName: table,
     columns: [
       info("id", "integer", engine.descriptor.types.integer),
-      info("time", "datetime", fine.type, fine.storage),
+      {
+        ...info("time", "datetime", fine.type, fine.storage),
+        ...(named === "unknown" ? { databaseType: null } : {}),
+      },
     ],
   };
 }
@@ -71,6 +77,7 @@ async function idsWhere(
   engine: Engine,
   table: string,
   fine: FineTime,
+  named: Named,
   filter: Expr,
 ): Promise<number[]> {
   const schema = schemaOf(engine.id);
@@ -83,7 +90,7 @@ async function idsWhere(
       { filters: [filter], fields: [col("id")], orderBy: [{ by: col("id"), direction: "asc" }] },
     ],
   };
-  const resolved = resolve(query, metadataFrom([relation(engine, table, fine)]));
+  const resolved = resolve(query, metadataFrom([relation(engine, table, fine, named)]));
   expect(resolved.diagnostics).toEqual([]);
   const compiled = compile(resolved, engine.dialect, {
     reportTimeZone: "UTC",
@@ -132,7 +139,23 @@ forEachEngine(({ engines, descriptor, it }) => {
         }
         for (const engine of engines) {
           const filter = call(operator, [col("time"), lit(SHOWN, "datetime")]);
-          expect(await idsWhere(engine, table, fine, filter), engine.name).toEqual(ids);
+          expect(await idsWhere(engine, table, fine, "named", filter), engine.name).toEqual(ids);
+        }
+      });
+
+      // Where the dialect tells times finer than milliseconds by their type, a type it was not told may be one.
+      it(`compares ${kind} of a type not known by its millisecond: ${operator}`, async (context) => {
+        if (isLacking(fine)) {
+          context.skip(fine.lacking);
+          return;
+        }
+        for (const engine of engines) {
+          if (engine.dialect.time.finerThanMilliseconds === null) {
+            context.skip(`${engine.name} has no time finer than the millisecond to tell`);
+            return;
+          }
+          const filter = call(operator, [col("time"), lit(SHOWN, "datetime")]);
+          expect(await idsWhere(engine, table, fine, "unknown", filter), engine.name).toEqual(ids);
         }
       });
     }

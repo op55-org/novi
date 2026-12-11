@@ -35,7 +35,7 @@ forEachEngine(
        FROM range(50000)`,
           [],
         );
-        const metadata = metadataFrom([timesRelation("main")]);
+        const metadata = metadataFrom([timesRelation("main", duckdb.descriptor.types)]);
         for (const spec of STORAGES.filter((s) => s.storage !== "iso-text")) {
           const query = timesQuery("main", call("=", [col(spec.name), lit("2026-01-15", "date")]));
           const compiled = compile(resolve(query, metadata), duckdb.dialect, {
