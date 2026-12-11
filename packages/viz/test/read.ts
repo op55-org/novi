@@ -69,6 +69,7 @@ import {
   tileTextFaults,
   tooltipFaults,
   tooltipsOf,
+  writtenNumber,
 } from "./texts.ts";
 import { wholeTickFaults } from "./whole.ts";
 
@@ -1886,6 +1887,20 @@ function tileFaults(drawing: Extract<Drawing, { kind: "tile" }>, result: ResultS
     }
     if (before !== undefined && tile.previousText !== null) {
       faults.push(...tileTextFaults(tile.previousText, at(before), "the trend's period before"));
+      // Two values compared are never written alike where they differ.
+      const now = at(last);
+      const then = at(before);
+      if (now !== null && then !== null && now !== then && tile.text === tile.previousText) {
+        faults.push(`the trend writes ${now} and ${then} alike, “${tile.text}”, beside a change`);
+      }
+    }
+    // The change between them, as a share of the period before.
+    const now = at(last);
+    const then = at(before);
+    if (now !== null && then !== null && then !== 0 && tile.changeText !== null) {
+      faults.push(
+        ...tileTextFaults(tile.changeText, (now - then) / Math.abs(then), "the trend's change"),
+      );
     }
     if (tile.sparkline !== null) {
       const sparkline = tile.sparkline;
@@ -1920,6 +1935,15 @@ function tileFaults(drawing: Extract<Drawing, { kind: "tile" }>, result: ResultS
   faults.push(...tileTextFaults(tile.text, expected, "the tile"));
   if (tile.type === "progress") {
     faults.push(...tileTextFaults(tile.goalText, tile.goal, "the tile's goal"));
+    // How far along: never reached, written as reached, nor none, as none.
+    if (expected !== null && tile.goal !== 0 && Number.isFinite(expected / tile.goal)) {
+      const share = expected / tile.goal;
+      faults.push(...tileTextFaults(tile.shareText, share, "the tile's share of its goal"));
+      const read = writtenNumber(tile.shareText);
+      if (share !== 1 && read !== undefined && read.value === 1) {
+        faults.push(`the tile writes ${tile.shareText} for a share of ${share}`);
+      }
+    }
   }
   return faults;
 }

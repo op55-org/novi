@@ -86,22 +86,108 @@ function compactFormat(format: FormatSpec | undefined): FormatSpec | undefined {
   return { ...format, ...compact } as FormatSpec;
 }
 
-/** A column's value written in full and short, as tiles show it. */
+/**
+ * The least magnitude Novi shortens ("1.2K"): below it a value is written
+ * in full, to its significant digits, so shortening never writes a value
+ * that is not zero as zero, nor changes its sign.
+ */
+export const SHORTENED_FROM = 1000;
+
+/**
+ * A column's value written in full, and short where it is large (at least
+ * `SHORTENED_FROM`), as tiles show it; a smaller value's short text is
+ * its full one.
+ */
 export function writeValue(
   input: Pick<BuildInput<unknown>, "fields" | "context" | "result">,
   rules: readonly FieldRule[],
   column: VizColumn,
   value: number | null,
-): { text: string; compact: string } {
+): Written {
   const settings = { locale: input.context.locale, timeZone: input.result.timeZone };
   const kind = fieldKind(column);
   const full = displayOf(rules, { field: column.name, kind }, settings).text(value);
-  const format = compactFormat(formatOf(rules, column.name));
+  const own = formatOf(rules, column.name);
+  const format = compactFormat(own);
   const compact =
-    format === undefined
+    format === undefined || value === null || !(Math.abs(value) >= SHORTENED_FROM)
       ? full
       : displayOf(rules, { field: column.name, kind }, { ...settings, format }).text(value);
-  return { text: full, compact };
+  // Its format with as many significant digits as asked; a pattern as it is.
+  const precise = (digits: number) => {
+    const intl = precisely(own, digits);
+    return intl === undefined || value === null
+      ? full
+      : displayOf(rules, { field: column.name, kind }, { ...settings, format: intl }).text(value);
+  };
+  return { text: full, compact, precise };
+}
+
+/** A value written in full, short, and to a number of significant digits. */
+export interface Written {
+  text: string;
+  compact: string;
+  precise(digits: number): string;
+}
+
+/** A format with `digits` significant digits where it is Intl's (or none); undefined for a pattern. */
+function precisely(format: FormatSpec | undefined, digits: number): FormatSpec | undefined {
+  const significant = { maximumSignificantDigits: digits, minimumSignificantDigits: 1 } as const;
+  if (format === undefined) return significant;
+  if (typeof format !== "object") return undefined;
+  const keys = Object.keys(format);
+  if (keys.some((key) => ["number", "time", "duration", "si", "binary"].includes(key)))
+    return undefined;
+  const {
+    maximumFractionDigits: _max,
+    minimumFractionDigits: _min,
+    ...rest
+  } = format as Intl.NumberFormatOptions;
+  return { ...rest, ...significant } as FormatSpec;
+}
+
+/**
+ * Two values a person compares, each written by `chosenText`: where that
+ * writes two different values alike, in full, and where their format
+ * writes them alike too, to as many significant digits as tell them apart.
+ */
+export function apartTexts(
+  one: { value: number | null; written: Written },
+  other: { value: number | null; written: Written },
+  compact: SingleSettings["compact"],
+  width: number,
+): [string, string] {
+  const first = chosenText(one.written, compact, width);
+  const second = chosenText(other.written, compact, width);
+  if (first !== second || one.value === other.value) return [first, second];
+  if (one.written.text !== other.written.text) return [one.written.text, other.written.text];
+  for (let digits = 2; digits <= 17; digits++) {
+    const [a, b] = [one.written.precise(digits), other.written.precise(digits)];
+    if (a !== b) return [a, b];
+  }
+  return [one.written.text, other.written.text];
+}
+
+/**
+ * A share written as a percent: whole percents, with more digits where
+ * fewer would write a share that is not zero as 0%, or one short of or
+ * past the whole as 100%.
+ */
+export function shareText(share: number, locale: string | undefined): string {
+  for (let digits = 0; digits <= 6; digits++) {
+    // The percent as that many decimals round it.
+    const reads = Math.round(share * 100 * 10 ** digits) / 10 ** digits;
+    if ((share === 0 || reads !== 0) && (share === 1 || reads !== 100)) {
+      return new Intl.NumberFormat(locale, {
+        style: "percent",
+        maximumFractionDigits: digits,
+      }).format(share);
+    }
+  }
+  // Within a millionth of a percent of none or of the whole: its significant digits.
+  return new Intl.NumberFormat(locale, { style: "percent", maximumSignificantDigits: 9 }).format(
+    share,
+  );
 }
 
 /** The text to show, by the `compact` setting and the card's width. */

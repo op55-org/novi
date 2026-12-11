@@ -2,9 +2,10 @@ import { bar, table } from "herceg";
 import { describe, expect, it } from "vitest";
 import { legendDepth } from "../src/charts/common.ts";
 import * as fixtures from "../src/fixtures.ts";
-import { chartToSVG, drawWith, resultStats } from "../src/index.ts";
+import { chartToSVG, drawWith, resultStats, type StoredSettings } from "../src/index.ts";
 import { readDrawing } from "./drawn.ts";
 import { fixtureResults, registry, staticContext } from "./helpers.ts";
+import { drawingFaults } from "./read.ts";
 import { legendRoom } from "./sizes.ts";
 
 /**
@@ -171,4 +172,64 @@ describe("Novi's estimate of a legend's depth", () => {
     }
     expect(faults).toEqual([]);
   });
+});
+
+/**
+ * A size never changes what a number says, only how much of it fits: a
+ * tile reads the same value at every size the suite knows, a value that
+ * is not zero is never written as zero, and two values a trend compares
+ * are never written alike where they differ. The values: the smallest a
+ * double holds near zero, both signs, digits past the third, large ones
+ * shortened, and a value just under a thousand, which is not.
+ */
+describe("a tile at every size", () => {
+  const AMOUNT = {
+    name: "amount",
+    displayName: "Amount",
+    baseType: "float",
+    kind: "aggregation",
+    additive: true,
+  } as const;
+  const VALUES = [1e-12, -1e-12, 0.000123456, 999.95, 12_345_678.9, -12_345_678.9, 1e15];
+  const one = (value: number) => fixtures.makeResult([AMOUNT], [[value]]);
+  const two = (before: number, now: number) =>
+    fixtures.makeResult(
+      [{ name: "month", displayName: "Month", baseType: "datetime", unit: "month" }, AMOUNT],
+      [
+        [Date.UTC(2026, 0, 1), before],
+        [Date.UTC(2026, 1, 1), now],
+      ],
+    );
+  const PAIRS: [number, number][] = [
+    [1e-12, 2e-12],
+    [1_234_000, 1_236_000],
+    [-0.5, 0.5],
+    [1000, 1000.000001],
+  ];
+  const cases: { id: string; result: ReturnType<typeof one>; settings: StoredSettings }[] = [
+    ...VALUES.map((value) => ({ id: "number", result: one(value), settings: {} })),
+    ...VALUES.map((value) => ({ id: "progress", result: one(value), settings: { goal: 1 } })),
+    ...[0.0000001, 0.999999, 1.0000001].map((value) => ({
+      id: "progress",
+      result: one(value),
+      settings: { goal: 1 },
+    })),
+    ...PAIRS.map(([before, now]) => ({
+      id: "trend",
+      result: two(before, now),
+      settings: { sparkline: false },
+    })),
+  ];
+
+  for (const { id, result, settings } of cases) {
+    const values = result.data.at(-1);
+    it(`${id} of ${JSON.stringify(values)} says it at every size`, async () => {
+      const implementation = await registry.load(id);
+      for (const size of SIZES) {
+        const context = { ...staticContext(), width: size.width, height: size.height };
+        const drawn = drawWith(implementation, id, result, settings, context, resultStats(result));
+        expect(drawingFaults(drawn.drawing, result, settings), size.name).toEqual([]);
+      }
+    });
+  }
 });

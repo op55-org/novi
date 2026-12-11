@@ -83,8 +83,14 @@ function balances(spec: Spec, result: ResultSet, stored: StoredSettings): number
   return out;
 }
 
-/** Whether a number written stands for a value: within half its last digit, and a hair. */
+/**
+ * Whether a number written stands for a value: within half its last digit,
+ * and a hair. A format may round, but never to zero for a value that is
+ * not, nor to the other side of zero: those are faults at any tolerance.
+ */
 export function says(written: { value: number; half: number }, value: number): boolean {
+  if (value !== 0 && written.value === 0) return false;
+  if (Math.sign(written.value) * Math.sign(value) < 0) return false;
   return Math.abs(written.value - value) <= written.half * (1 + 1e-9) + Math.abs(value) * 1e-12;
 }
 

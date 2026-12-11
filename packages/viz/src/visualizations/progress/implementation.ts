@@ -5,6 +5,7 @@ import {
   numberAt,
   readSingle,
   type SingleSettings,
+  shareText,
   singleControls,
   writeValue,
 } from "../../charts/single.ts";
@@ -92,13 +93,7 @@ export const implementation: VisualizationImplementation<ProgressSettings> = {
         goal: settings.goal,
         goalText,
         share,
-        shareText:
-          share === null
-            ? "–"
-            : new Intl.NumberFormat(context.locale, {
-                style: "percent",
-                maximumFractionDigits: 0,
-              }).format(share),
+        shareText: share === null ? "–" : shareText(share, context.locale),
         // Past the goal, the palette's viridian; short of it, the accent.
         color: paletteColor(share !== null && share >= 1 ? 2 : 0, context.theme),
       },
