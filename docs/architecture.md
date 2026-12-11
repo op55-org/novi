@@ -2721,7 +2721,8 @@ data sources: a token not given one of its sources is answered as for a
 table it may not see, and nothing is drafted. A `run_query` call takes a
 statement of the day's budget for each input, counted as a run of one
 source is (one for an input the cache answers, as for a run the cache
-answers), all taken before any runs, and the bytes every input read.
+answers), all taken before any runs or none
+([Budgets](#budgets)), and the bytes every input read.
 `check_query`'s sentence names the other data source as the builder's
 does. The descriptions say how a join names another data source, that a
 query is read in parts (at most 16) under the cap and refused over it,
@@ -4372,15 +4373,15 @@ server's.
   counters, and refused (`rate-limited`, with when to try again) when
   either budget is spent. The count is one statement on the counter's
   row, so servers asking at once for a budget's last call pass it once.
-- A statement at a data source is taken from the budgets before it runs,
-  the same way: one conditional statement on the token's counter, then
-  one on the person's, each taking it only while the day's statements are
-  fewer than the budget. Calls at once, on any servers, run no more
-  statements than either budget holds; one the person's budget refuses
-  stays taken from the token's. A question over several data sources
-  runs a statement for each input: the first is taken before the call
-  prepares it, the rest once it is planned, before any runs
-  (`RunEnvironment.statements`).
+- The statements a call runs at data sources are taken from the budgets
+  together once its run is planned, before any runs
+  (`RunEnvironment.statements`): one for a question of one source, one
+  for each input of a question over several, and the same where the
+  cache answers. In one transaction, a conditional statement on the
+  token's counter and one on the person's each take them only while the
+  day's statements stay within the budget; where either has too few
+  left, neither takes any and the call is refused. Calls at once, on any
+  servers, run no more statements than either budget holds.
 - What a call returned and read (rows, bytes returned, bytes read) is
   added when it ends. Calls running at once when one of those budgets
   runs out finish, so those budgets can be passed by what they return.

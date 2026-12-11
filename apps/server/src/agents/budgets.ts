@@ -1,5 +1,6 @@
 import { type AgentBudget, type AgentSettings, NoviError } from "@novi/core";
 import { and, eq, inArray, lt, sql } from "drizzle-orm";
+import type { Executor } from "../db/database.ts";
 import { agentUsage } from "../db/schema.ts";
 import { firstInWindow } from "../identity/rate-limit.ts";
 import type { Services } from "../services.ts";
@@ -13,11 +14,13 @@ import type { Services } from "../services.ts";
  * or late.
  *
  * A call is counted before it runs, in one statement that also reads the
- * counters, and refused when either budget is spent. A statement a call
- * runs at a data source is counted the same way, before it runs: one
- * conditional statement takes it from the token's budget, then one from
- * the person's, and it is refused when either has none left, so calls at
- * once never run more statements than the budgets hold. What a call
+ * counters, and refused when either budget is spent. The statements a call
+ * runs at data sources are counted the same way, all of them together
+ * before the first runs: in one transaction, a conditional statement
+ * takes them from the token's budget and another from the person's, and
+ * when either has too few left the transaction takes none from either and
+ * the call is refused. So calls at once never run more statements than
+ * the budgets hold, and a call refused leaves them as they were. What a call
  * returned and read (rows and bytes returned, and the bytes its statements
  * read where the data source says) is added when it ends: a call already
  * running when one of those runs out finishes, so they can be passed by
@@ -59,13 +62,11 @@ interface Counted {
 /** A call counted against its token's and its person's budgets. */
 export interface CountedCall {
   /**
-   * Takes one statement from the token's budget and then the person's,
-   * before the statement runs; refuses (`BudgetSpent`) when either has
-   * none left. One the person's budget refuses stays taken from the
-   * token's, as a request the person's limit refuses stays counted on the
-   * token's.
+   * Takes `count` statements from the token's budget and the person's,
+   * before any of them runs: all from both, or, when either has fewer
+   * left (`BudgetSpent`), none from either.
    */
-  takeStatement(): Promise<void>;
+  takeStatements(count: number): Promise<void>;
   /** Adds what the call returned and read. Safe to call once; a failure is logged, never thrown. */
   charge(usage: Usage): Promise<void>;
 }
@@ -127,34 +128,35 @@ async function countCall(services: Pick<Services, "db">, key: string): Promise<C
 }
 
 /**
- * Takes one statement from a key's budget in one conditional statement:
- * counted in the key's day as it is now (one begun if it ended, as a call
- * begins one), and only while fewer than `budget` were taken in it. The
- * counter as it is after, or null when none was left.
+ * Takes `count` statements from a key's budget in one conditional
+ * statement: counted in the key's day as it is now (one begun if it ended,
+ * as a call begins one), and only while at most `budget` are taken in it
+ * after. The counter as it is after, or null when too few were left.
  */
-async function takeStatementOf(
-  services: Pick<Services, "db">,
+async function takeStatementsOf(
+  executor: Executor,
   key: string,
   budget: number,
+  count: number,
 ): Promise<Counted | null> {
-  if (budget <= 0) return null;
+  if (count > budget) return null;
   const now = sql`date_trunc('milliseconds', now())`;
   const fresh = sql`${agentUsage.windowStart} <= now() - ${WINDOW}`;
-  const [row] = await services.db
+  const [row] = await executor
     .insert(agentUsage)
-    .values({ key, windowStart: now, calls: 0, statements: 1 })
+    .values({ key, windowStart: now, calls: 0, statements: count })
     .onConflictDoUpdate({
       target: agentUsage.key,
       set: {
         windowStart: sql`case when ${fresh} then ${now} else ${agentUsage.windowStart} end`,
         calls: sql`case when ${fresh} then 0 else ${agentUsage.calls} end`,
-        statements: sql`case when ${fresh} then 1 else ${agentUsage.statements} + 1 end`,
+        statements: sql`case when ${fresh} then ${count} else ${agentUsage.statements} + ${count} end`,
         rows: sql`case when ${fresh} then 0 else ${agentUsage.rows} end`,
         bytes: sql`case when ${fresh} then 0 else ${agentUsage.bytes} end`,
         bytesRead: sql`case when ${fresh} then 0 else ${agentUsage.bytesRead} end`,
       },
       // Decided on the row as it is once locked, so statements at once cannot pass it.
-      setWhere: sql`${fresh} or ${agentUsage.statements} < ${budget}`,
+      setWhere: sql`${fresh} or ${agentUsage.statements} + ${count} <= ${budget}`,
     })
     .returning({
       key: agentUsage.key,
@@ -243,17 +245,31 @@ export async function takeCall(
   if (personSpent) throw new BudgetSpent(person, "Your", personSpent);
   let charged = false;
   return {
-    async takeStatement() {
-      for (const [key, budget, whose] of [
+    async takeStatements(count) {
+      if (count <= 0) return;
+      const budgets = [
         [keys.token, settings.tokenBudget, "This token's"],
         [keys.person, settings.personBudget, "Your"],
-      ] as const) {
-        if (await takeStatementOf(services, key, budget.statements)) continue;
-        // None left: said with when its day ends, as the counter is now.
-        const counted =
-          (await readCounters(services, [key])).get(key) ?? (key === keys.token ? token : person);
-        throw new BudgetSpent(counted, whose, "queries");
-      }
+      ] as const;
+      const refused = await services.db
+        .transaction(async (tx) => {
+          for (const [key, budget, whose] of budgets) {
+            if (await takeStatementsOf(tx, key, budget.statements, count)) continue;
+            // Gives back what the token's took, with the transaction.
+            throw new TooFew(key, whose);
+          }
+          return null;
+        })
+        .catch((error: unknown) => {
+          if (error instanceof TooFew) return error;
+          throw error;
+        });
+      if (!refused) return;
+      // Said with when its day ends, as the counter is now.
+      const counted =
+        (await readCounters(services, [refused.key])).get(refused.key) ??
+        (refused.key === keys.token ? token : person);
+      throw new BudgetSpent(counted, refused.whose, "queries");
     },
     async charge(usage) {
       if (charged) return;
@@ -277,6 +293,18 @@ export async function takeCall(
       }
     },
   };
+}
+
+/** Ends the transaction taking statements, naming the budget that had too few left. */
+class TooFew extends Error {
+  readonly key: string;
+  readonly whose: string;
+
+  constructor(key: string, whose: string) {
+    super(`The budget ${key} has too few statements left.`);
+    this.key = key;
+    this.whose = whose;
+  }
 }
 
 /**

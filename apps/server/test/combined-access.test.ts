@@ -462,48 +462,105 @@ describe("an agent's tools on a question over several data sources", () => {
     });
   });
 
+  /** The statements taken in the day of a budget's counter (`token:…` or `person:…`). */
+  const statementsOf = async (key: string) =>
+    (
+      await world.server.services.db
+        .select({ statements: agentUsage.statements })
+        .from(agentUsage)
+        .where(eq(agentUsage.key, key))
+    )[0]?.statements;
+  /** The orders counted, of Shop alone. */
+  const oneSource = (): StructuredQuery => ({
+    ...world.table("shop", "orders"),
+    stages: [{ aggregations: [{ name: "count", expr: call("count", []) }] }],
+  });
+
   it("takes a statement of the day's budget for each input, as a run of one source takes one", async () => {
     const token = await makeToken(world.clients.builder, ["content:read", "data:read"]);
     const client = await connect(world.server, token.secret);
-    const statements = async () =>
-      (
-        await world.server.services.db
-          .select({ statements: agentUsage.statements })
-          .from(agentUsage)
-          .where(eq(agentUsage.key, `token:${token.id}`))
-      )[0]?.statements;
+    const statements = () => statementsOf(`token:${token.id}`);
     try {
       await tool(client, "run_query", { query: composed() });
       expect(await statements()).toBe(2);
-      const oneSource = { ...world.table("shop", "orders"), stages: [composed().stages[0]] };
-      delete oneSource.stages[0]?.joins;
-      await tool(client, "run_query", { query: oneSource });
+      await tool(client, "run_query", { query: oneSource() });
       expect(await statements()).toBe(3);
+      // The cache answers both again, and each costs what it did: one statement, or one for
+      // each input.
+      expect(await tool(client, "run_query", { query: composed() })).toMatchObject({
+        fromCache: true,
+      });
+      expect(await statements()).toBe(5);
+      expect(await tool(client, "run_query", { query: oneSource() })).toMatchObject({
+        fromCache: true,
+      });
+      expect(await statements()).toBe(6);
     } finally {
       await client.close();
     }
   });
 
-  it("refuses a call whose inputs the budget cannot all hold, before any of them runs", async () => {
+  it("refuses a call whose inputs the token's budget cannot all hold, taking none of them", async () => {
     const before = await turnOnAgents(world.clients.admin);
     await turnOnAgents(world.clients.admin, {
       tokenBudget: { ...before.tokenBudget, statements: 3 },
     });
     const token = await makeToken(world.clients.builder, ["content:read", "data:read"]);
     const client = await connect(world.server, token.secret);
+    const statements = () => statementsOf(`token:${token.id}`);
     const inputsRun = async () =>
       (await world.server.services.db.select().from(queryExecutionInputs)).length;
     try {
       expect(await tool(client, "run_query", { query: composed() })).toMatchObject({
         data: { rows: [[5]] },
       });
+      expect(await statements()).toBe(2);
       const ran = await inputsRun();
-      // One statement is left of three: the call's second input finds none.
+      // One statement is left of three, and the call needs two: it takes neither.
       expect(await tool(client, "run_query", { query: composed() })).toBe("rate-limited");
       expect(await inputsRun()).toBe(ran);
+      expect(await statements()).toBe(2);
+      // The one left is there for a run of one source.
+      expect(await tool(client, "run_query", { query: oneSource() })).toMatchObject({
+        data: { rows: [[expect.anything()]] },
+      });
+      expect(await statements()).toBe(3);
+      expect(await tool(client, "run_query", { query: oneSource() })).toBe("rate-limited");
+      expect(await statements()).toBe(3);
     } finally {
       await client.close();
       await turnOnAgents(world.clients.admin, { tokenBudget: before.tokenBudget });
+    }
+  });
+
+  it("refuses a call whose inputs the person's budget cannot all hold, taking none from the token's", async () => {
+    const before = await turnOnAgents(world.clients.admin);
+    const me = await world.clients.analyst.me();
+    const person = () => statementsOf(`person:${me.user.id}`);
+    const taken = (await person()) ?? 0;
+    await turnOnAgents(world.clients.admin, {
+      personBudget: { ...before.personBudget, statements: taken + 3 },
+    });
+    const token = await makeToken(world.clients.analyst, ["content:read", "data:read"]);
+    const client = await connect(world.server, token.secret);
+    const statements = () => statementsOf(`token:${token.id}`);
+    try {
+      expect(await tool(client, "run_query", { query: composed() })).toMatchObject({
+        data: { rows: [[5]] },
+      });
+      expect(await statements()).toBe(2);
+      expect(await person()).toBe(taken + 2);
+      expect(await tool(client, "run_query", { query: composed() })).toBe("rate-limited");
+      expect(await statements()).toBe(2);
+      expect(await person()).toBe(taken + 2);
+      expect(await tool(client, "run_query", { query: oneSource() })).toMatchObject({
+        data: { rows: [[expect.anything()]] },
+      });
+      expect(await statements()).toBe(3);
+      expect(await person()).toBe(taken + 3);
+    } finally {
+      await client.close();
+      await turnOnAgents(world.clients.admin, { personBudget: before.personBudget });
     }
   });
 
@@ -603,7 +660,11 @@ describe("an agent's tools on a question over several data sources", () => {
       expect(said("check_query")).toContain(`"datasourceId":"<that data source's id>"`);
       expect(said("check_query")).toContain(`at most ${MAX_INPUTS} parts`);
       expect(said("check_query")).toContain("refused, never cut");
-      expect(said("run_query")).toContain("a statement of the day's budget for each part");
+      expect(said("run_query")).toContain(
+        "a statement of the day's budget, or one for each part it is read in",
+      );
+      expect(said("run_query")).toContain("all before any runs, or none");
+      expect(said("run_query")).toContain("One the cache answers costs the same");
       expect(said("draft_question")).toContain("other data sources the person may run queries on");
       expect(said("describe_table")).toContain("a query of another data source may join it");
     } finally {
