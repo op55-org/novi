@@ -7,6 +7,7 @@ import {
   type DriverValue,
   type Kept,
   keep as keepValues,
+  type ResultRoom,
   type RunEnd,
   type RunHandle,
   type RunRead,
@@ -1261,6 +1262,44 @@ export async function own<T>(work: Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * Room for a result as its rows arrive (`ResultRoom`): `hold` grows to what
+ * the rows taken in come to, waiting while the server has no room for them
+ * or their person's share is taken. The waits of one result have
+ * `queueWaitMs` together, beside its waits before its statement started,
+ * and its time runs through them: its statement runs at its source
+ * meanwhile, holding its place, with the engine's own time limit set when
+ * it started. A refusal is the run's own when `own` says so
+ * (`OwnRefusal`); its time running out while it waits is the statement's
+ * (`query-timeout`).
+ */
+export function growing(
+  context: RunContext,
+  hold: MemoryHold,
+  signal: AbortSignal,
+  options: { own: boolean; deadline?: () => number },
+): ResultRoom {
+  const deadline = options.deadline ?? (() => context.deadline);
+  let left = context.env.services.pipeline.limits.queueWaitMs;
+  const grow = async (bytes: number) => {
+    const from = performance.now();
+    try {
+      await hold.grow(bytes, signal, Math.min(from + left, from + (deadline() - Date.now())));
+    } catch (error) {
+      if (isNoviError(error) && error.code === "rate-limited" && Date.now() >= deadline()) {
+        throw stoppedError("timeout");
+      }
+      if (options.own && isNoviError(error) && OWN_REFUSALS.has(error.code)) {
+        throw new OwnRefusal(error);
+      }
+      throw error;
+    } finally {
+      left = Math.max(0, left - (performance.now() - from));
+    }
+  };
+  return (bytes) => (bytes <= hold.bytes ? undefined : grow(bytes));
+}
+
 export async function execute(context: RunContext): Promise<void> {
   if (context.executed) return;
   const key = need(context.cacheKey, "cache");
@@ -1682,10 +1721,11 @@ function refreshAhead(context: RunContext, entry: StoredEntry): void {
 
 /**
  * Executes the statement for every run waiting on it: a place at the data
- * source for its class (and for the person of the run that started it),
- * room for its worst case in the server's result memory, then the driver
- * within the starter's time, under the execution's own signal (aborted when
- * nobody waits on it any more).
+ * source for its class (and for the person of the run that started it), a
+ * first grant of the server's result memory, then the driver within the
+ * starter's time, under the execution's own signal (aborted when nobody
+ * waits on it any more), its result growing its hold as its rows arrive
+ * (`growing`).
  */
 async function executeStatement(
   context: RunContext,
@@ -1698,8 +1738,8 @@ async function executeStatement(
   const source = need(context.datasource, "load");
   const statement = need(context.statement, "compile");
   const zones = need(context.zones, "load");
-  // Waiting for a place, and for room for the result, has its own limit, so neither wait counts
-  // against the time of any run waiting on the execution, this one's included.
+  // Waiting for a place, and for the result's first grant, has its own limit, so neither wait
+  // counts against the time of any run waiting on the execution, this one's included.
   const release = await waitingForTurn(
     control.pause,
     own(
@@ -1720,7 +1760,7 @@ async function executeStatement(
     hold = await waitingForTurn(
       control.pause,
       own(
-        memory.reserveWorstCase(
+        memory.reserveGrowing(
           personOf(context.env, context.spec.kind),
           limits.maxResultBytes,
           signal,
@@ -1759,8 +1799,9 @@ async function executeStatement(
       // A property of the copy the statement read, whatever engine reads it.
       ...(asOf === null ? {} : { asOf: asOf.getTime() }),
     };
+    const room = growing(context, hold, signal, { own: true });
     if (context.input !== null) {
-      const kept = await keepInput(context, handle, signal);
+      const kept = await keepInput(context, handle, signal, room);
       hold.shrink(kept.bytes);
       const result: CachedResult = {
         ...done,
@@ -1778,6 +1819,7 @@ async function executeStatement(
       decodings: statement.decoding ?? undefined,
       signal,
       deadline: context.deadline,
+      room,
     });
     hold.shrink(collected.bytes);
     const result: CachedResult = {
@@ -1810,6 +1852,7 @@ async function keepInput(
   context: RunContext,
   handle: RunHandle,
   signal: AbortSignal,
+  room: ResultRoom,
 ): Promise<Kept> {
   const input = need(context.input, "plan");
   const statement = need(context.statement, "compile");
@@ -1823,6 +1866,7 @@ async function keepInput(
     take: (rows) => input.take(rows),
     signal,
     deadline: context.deadline,
+    room,
   });
   switch (kept.ended) {
     case "all":

@@ -1,43 +1,65 @@
 import { NoviError } from "@novi/core";
 
 /**
- * Bytes of results the whole server holds at once. A run that will execute
- * reserves its worst case (its result limit) before it reads a row, waiting
- * while the reservations held do not leave room, and gives back what its
- * result does not use as soon as the result is read. What it keeps is held
- * until the last run that shares the result has written it to its client;
- * a combined download's answer, until its file is read or its time is up.
+ * Bytes of results the whole server holds at once, and whose they are. A
+ * reservation is a hold on part of them, given back once the result is
+ * written; a combined download's answer, once its file is read or its time
+ * is up.
  *
- * - **What a person keeps is counted as theirs**, as places and turns
- *   are: the person of the run that makes a reservation (`personOf`), the
- *   system's own work counted as one more person. Their count is of bytes
- *   whose size is known: a reservation made at a known size (a kept result
- *   read back, another server's result) from the start, and one made at a
- *   worst case (`reserveWorstCase`: an executing run, a combined answer
- *   being combined) once `shrink` gives the result's size, so a combined
- *   download's answer is theirs while it is held.
- *   Until then a worst case counts against the server's bytes only, so the
- *   share never lowers how many statements one person runs at once.
- * - **One person keeps at most half.** A reservation is admitted when its
- *   person keeps nothing, or keeps no more than half of the server's bytes
- *   with what it asks (its worst case, for an executing run). Past that it
- *   waits, as one waiting for room does, and is then refused in words that
- *   say it is their own open results and downloads that are in the way.
- * - **Who goes first.** Reservations waiting for room are admitted oldest
- *   first while they fit, and a large one is not passed by later small
- *   ones. One waiting for its person's share holds nobody else up; within
- *   one person's, theirs go in the order they came.
+ * - **A result holds what it has grown to.** A run that will execute takes
+ *   a first grant (`reserveGrowing`: `grant` bytes, room for the first
+ *   batch its driver builds), and asks for more as its rows are collected
+ *   (`MemoryHold.grow`, through `ResultRoom` of `@novi/connectors`): room
+ *   for the next batch before its driver is read for it, up to its result
+ *   limit. A run of a small result holds about its first grant until it
+ *   is read, then the result's size. A result whose size is known before
+ *   it is read (a kept result read back, another server's) is reserved
+ *   whole (`reserve`).
+ * - **The bound holds at every moment.** What holds count (`held`) never
+ *   passes the limit. Beyond it, each executing run holds only what the
+ *   driver contract lets a driver hold past the batch it builds: a row
+ *   past the batch's end, while the run asks room for it, and what the
+ *   driver reads ahead (`READ_SLACK`).
+ * - **Every byte held is its person's.** The person of the run that makes a
+ *   reservation (`personOf`) holds it from the start, running results
+ *   included; the system's own work is one more person. **One person holds
+ *   at most half**: a reservation, or a hold's growing, is admitted when
+ *   its person holds nothing else, or holds no more than half of the limit
+ *   with it. Past that it waits, and is then refused in words that say it
+ *   is their own open results and downloads that are in the way.
+ * - **Who goes first.** Holds asking to grow go before reservations asking
+ *   for their first grant or a known size: a server under load finishes
+ *   what it started before it starts more. Among holds asking to grow, the
+ *   oldest hold goes first; among reservations, the first to ask. One
+ *   waiting for its person's share is passed over, with the rest of that
+ *   person's, and holds nobody else up; otherwise the first that does not
+ *   fit stops the line, so a large ask is not passed by later small ones.
+ *   Each wait ends by its own limit (`waitMs`, and its caller's
+ *   `waitUntil`), so nothing waits behind another longer than its own wait.
+ * - **No standstill.** When every byte held is held by holds waiting to
+ *   grow, nothing would be given back: the youngest of them is refused at
+ *   once (`busy`), and gives back what it holds, so the others are
+ *   admitted, oldest first, and refusals stop as soon as the rest fit. The
+ *   same holds for one person at their share: when everything they hold
+ *   waits to grow past it, their youngest is refused (`ownShare`).
  *
  * Bytes are those of results as sent (`valueBytes` in `@novi/connectors`),
  * or what a held answer costs held where that is more (`Kept.bytes`). The
  * bound is this server's: replicas each keep their own.
  */
 
-/** A reservation: resized once the result's size is known, released once it is written. */
+/** A reservation: grown as its result grows, resized once its size is known, released once it is written. */
 export interface MemoryHold {
   /** The bytes it holds now. */
   readonly bytes: number;
-  /** Keeps `bytes` instead of what it held, at most what it reserved. */
+  /**
+   * Holds `bytes` in all, waiting while there is no room or its person's
+   * share is taken. Rejects as a reservation does (`reserve`), and at once
+   * when `bytes` passes the whole limit; a hold refused here holds what it
+   * held until it is released.
+   */
+  grow(bytes: number, signal: AbortSignal, waitUntil?: number): Promise<void>;
+  /** Keeps `bytes` instead of what it held, at most what it holds. */
   shrink(bytes: number): void;
   /** Gives everything back; once only. */
   release(): void;
@@ -46,50 +68,79 @@ export interface MemoryHold {
 /** Whose a reservation is: a person's id, or null for the system's own work. */
 export type MemoryPerson = string | null;
 
-interface Waiter {
+/** A hold's state. */
+interface Hold {
   person: MemoryPerson;
   bytes: number;
-  /** Whether its size is known, so it counts as its person's from the start. */
-  known: boolean;
-  resolve(hold: MemoryHold): void;
+  /** When it was made, in order: the lower, the older. */
+  order: number;
+  /** Its ask to grow, while it waits. */
+  waiting: Waiter | null;
+  released: boolean;
+}
+
+interface Waiter {
+  person: MemoryPerson;
+  /** The bytes it asks for beyond what its hold has. */
+  bytes: number;
+  /** The hold it grows; null for a reservation not made yet. */
+  hold: Hold | null;
+  /** Called once it is admitted, after its bytes are counted. */
+  admitted(): void;
   reject(error: unknown): void;
-  timer: NodeJS.Timeout;
+  timer: NodeJS.Timeout | null;
   signal: AbortSignal;
-  onAbort: () => void;
+  onAbort: (() => void) | null;
 }
 
 export class ResultMemory {
   readonly #limit: number;
   readonly #share: number;
   readonly #waitMs: number;
+  readonly #grant: number;
   #held = 0;
   readonly #heldBy = new Map<MemoryPerson, number>();
-  #waiting: Waiter[] = [];
+  /** Holds that hold bytes, or wait to grow. */
+  readonly #holds = new Set<Hold>();
+  #made = 0;
+  /** Holds asking to grow, oldest hold first. */
+  #growing: Waiter[] = [];
+  /** Reservations asking for room, in the order they asked. */
+  #starting: Waiter[] = [];
 
-  /** `limit`: bytes held at once; `waitMs`: how long a reservation may wait for room. */
-  constructor(limit: number, waitMs: number) {
+  /**
+   * `limit`: bytes held at once; `waitMs`: how long a reservation may wait
+   * for room; `grant`: a growing result's first grant.
+   */
+  constructor(limit: number, waitMs: number, grant = limit) {
     this.#limit = limit;
     this.#share = Math.floor(limit / 2);
     this.#waitMs = waitMs;
+    this.#grant = Math.max(1, Math.min(grant, limit));
   }
 
-  /** The bytes reserved now. */
+  /** The bytes held now. */
   get held(): number {
     return this.#held;
   }
 
-  /** The bytes `person` keeps now: their reservations whose size is known. */
+  /** The bytes `person` holds now, their running results included. */
   heldBy(person: MemoryPerson): number {
     return this.#heldBy.get(person) ?? 0;
   }
 
-  /** How many reservations wait. */
+  /** How many reservations and holds wait for room. */
   get waiting(): number {
-    return this.#waiting.length;
+    return this.#growing.length + this.#starting.length;
+  }
+
+  /** How many holds wait to grow. */
+  get growing(): number {
+    return this.#growing.length;
   }
 
   /**
-   * Reserves `bytes` (at most the whole limit) of a known size as
+   * Reserves `bytes` (at most the whole limit), a result's known size, as
    * `person`'s, waiting while there is no room or their share is taken.
    * Aborting `signal` while waiting gives up with `query-cancelled`;
    * waiting too long, with `rate-limited`, in words of their share where
@@ -102,157 +153,272 @@ export class ResultMemory {
     signal: AbortSignal,
     waitUntil?: number,
   ): Promise<MemoryHold> {
-    return this.#reserve(person, bytes, true, signal, waitUntil);
+    const wanted = Math.max(0, Math.min(bytes, this.#limit));
+    return this.#reserve(person, wanted, signal, waitUntil);
   }
 
   /**
-   * Reserves a worst case of `bytes`, as `reserve` does, for a result whose
-   * size is not known yet: it counts against the server's bytes alone, and
-   * as `person`'s once `shrink` gives the size.
+   * Reserves a first grant, as `reserve` does, for a result whose size is
+   * not known yet, of at most `cap` bytes (its result limit): it grows as
+   * its rows arrive (`MemoryHold.grow`).
    */
-  reserveWorstCase(
+  reserveGrowing(
     person: MemoryPerson,
-    bytes: number,
+    cap: number,
     signal: AbortSignal,
     waitUntil?: number,
   ): Promise<MemoryHold> {
-    return this.#reserve(person, bytes, false, signal, waitUntil);
+    const first = Math.max(0, Math.min(this.#grant, cap, this.#limit));
+    return this.#reserve(person, first, signal, waitUntil);
   }
 
-  async #reserve(
+  #reserve(
     person: MemoryPerson,
     bytes: number,
-    known: boolean,
     signal: AbortSignal,
     waitUntil: number | undefined,
   ): Promise<MemoryHold> {
-    if (signal.aborted) throw new NoviError("query-cancelled", "The query was cancelled.");
-    const wanted = Math.max(0, Math.min(bytes, this.#limit));
-    if (this.#withinShare(person, wanted) && this.#roomNow(wanted)) {
-      return this.#hold(person, wanted, known);
+    return new Promise<MemoryHold>((resolve, reject) => {
+      const waiter = this.#waiter(person, bytes, null, reject, signal);
+      waiter.admitted = () => resolve(this.#hold(person, bytes));
+      this.#starting.push(waiter);
+      this.#wait(waiter, waitUntil);
+    });
+  }
+
+  /** A waiter that admitting resolves (set by its caller), and that leaving rejects. */
+  #waiter(
+    person: MemoryPerson,
+    bytes: number,
+    hold: Hold | null,
+    reject: (error: unknown) => void,
+    signal: AbortSignal,
+  ): Waiter {
+    return {
+      person,
+      bytes,
+      hold,
+      admitted: () => {},
+      reject,
+      timer: null,
+      signal,
+      onAbort: null,
+    };
+  }
+
+  /**
+   * Admits what the line lets in now, `waiter` among them; if it still
+   * waits, arms its limit and its signal, or refuses it at once when it may
+   * not wait at all.
+   */
+  #wait(waiter: Waiter, waitUntil: number | undefined): void {
+    if (waiter.signal.aborted) {
+      this.#remove(waiter);
+      waiter.reject(cancelled());
+      return;
     }
+    this.#admit();
+    if (!this.#isWaiting(waiter)) return;
     const waitMs = Math.min(
       this.#waitMs,
       (waitUntil ?? Number.POSITIVE_INFINITY) - performance.now(),
     );
-    if (waitMs <= 0) throw this.#refusal(person, wanted);
-    return new Promise<MemoryHold>((resolve, reject) => {
-      const waiter: Waiter = {
-        person,
-        bytes: wanted,
-        known,
-        resolve,
-        reject,
-        signal,
-        timer: setTimeout(() => this.#leave(waiter, this.#refusal(person, wanted)), waitMs),
-        onAbort: () =>
-          this.#leave(waiter, new NoviError("query-cancelled", "The query was cancelled.")),
-      };
-      waiter.timer.unref?.();
-      signal.addEventListener("abort", waiter.onAbort, { once: true });
-      this.#waiting.push(waiter);
-    });
-  }
-
-  /** Whether `person` may reserve `bytes` more: they keep nothing, or keep half the limit at most with them. */
-  #withinShare(person: MemoryPerson, bytes: number): boolean {
-    const kept = this.heldBy(person);
-    return kept === 0 || kept + bytes <= this.#share;
-  }
-
-  /** Whether `bytes` fit now, with no earlier reservation waiting for room ahead of them. */
-  #roomNow(bytes: number): boolean {
-    if (this.#held + bytes > this.#limit) return false;
-    const blocked = new Set<MemoryPerson>();
-    for (const waiter of this.#waiting) {
-      if (blocked.has(waiter.person) || !this.#withinShare(waiter.person, waiter.bytes)) {
-        blocked.add(waiter.person);
-        continue;
-      }
-      // An earlier reservation waits for room alone: it goes first.
-      return false;
+    if (waitMs <= 0) {
+      this.#leave(waiter, this.#refusal(waiter));
+      return;
     }
-    return true;
+    waiter.timer = setTimeout(() => this.#leave(waiter, this.#refusal(waiter)), waitMs);
+    waiter.timer.unref?.();
+    waiter.onAbort = () => this.#leave(waiter, cancelled());
+    waiter.signal.addEventListener("abort", waiter.onAbort, { once: true });
   }
 
-  /** The refusal of `person`'s reservation of `bytes` that waited too long. */
-  #refusal(person: MemoryPerson, bytes: number): NoviError {
-    return this.#withinShare(person, bytes) ? busy(this.#waitMs) : ownShare(this.#waitMs);
+  #isWaiting(waiter: Waiter): boolean {
+    return this.#growing.includes(waiter) || this.#starting.includes(waiter);
   }
 
-  #hold(person: MemoryPerson, bytes: number, known: boolean): MemoryHold {
-    this.#held += bytes;
-    let current = bytes;
-    // Whether `current` is counted as the person's.
-    let counted = known;
-    let released = false;
-    const count = (amount: number) => {
-      const kept = this.heldBy(person) + amount;
-      if (kept <= 0) this.#heldBy.delete(person);
-      else this.#heldBy.set(person, kept);
+  /** Makes a hold of `bytes`, counted at once as the person's. */
+  #hold(person: MemoryPerson, bytes: number): MemoryHold {
+    const state: Hold = {
+      person,
+      bytes,
+      order: this.#made++,
+      waiting: null,
+      released: false,
     };
-    if (counted) count(bytes);
+    this.#holds.add(state);
+    this.#count(person, bytes);
+    this.#held += bytes;
     return {
       get bytes() {
-        return current;
+        return state.bytes;
       },
+      grow: (target, signal, waitUntil) => this.#grow(state, target, signal, waitUntil),
       shrink: (next) => {
-        if (released) return;
-        const kept = Math.max(0, Math.min(current, next));
-        this.#held -= current - kept;
-        // The size is known now: it is the person's.
-        if (counted) count(kept - current);
-        else count(kept);
-        counted = true;
-        current = kept;
+        if (state.released || state.waiting !== null) return;
+        const kept = Math.max(0, Math.min(state.bytes, next));
+        this.#take(state, kept - state.bytes);
         this.#admit();
       },
       release: () => {
-        if (released) return;
-        released = true;
-        this.#held -= current;
-        if (counted) count(-current);
-        current = 0;
+        if (state.released) return;
+        state.released = true;
+        if (state.waiting !== null) this.#leave(state.waiting, cancelled(), false);
+        this.#take(state, -state.bytes);
+        this.#holds.delete(state);
         this.#admit();
       },
     };
   }
 
+  #grow(
+    hold: Hold,
+    target: number,
+    signal: AbortSignal,
+    waitUntil: number | undefined,
+  ): Promise<void> {
+    if (hold.released || hold.waiting !== null) {
+      return Promise.reject(new Error("A hold grows once at a time, and only while it is held."));
+    }
+    if (target <= hold.bytes) return Promise.resolve();
+    // More than the server ever holds: no wait would give it room.
+    if (target > this.#limit) return Promise.reject(busy(this.#waitMs));
+    return new Promise<void>((resolve, reject) => {
+      const waiter = this.#waiter(hold.person, target - hold.bytes, hold, reject, signal);
+      waiter.admitted = resolve;
+      hold.waiting = waiter;
+      // In the order of the holds' age.
+      const at = this.#growing.findIndex((other) => (other.hold?.order ?? 0) > hold.order);
+      if (at < 0) this.#growing.push(waiter);
+      else this.#growing.splice(at, 0, waiter);
+      this.#wait(waiter, waitUntil);
+    });
+  }
+
+  /** Adds `bytes` (or takes them, when negative) to what `hold` and its person hold. */
+  #take(hold: Hold, bytes: number): void {
+    hold.bytes += bytes;
+    this.#held += bytes;
+    this.#count(hold.person, bytes);
+  }
+
+  #count(person: MemoryPerson, bytes: number): void {
+    const kept = this.heldBy(person) + bytes;
+    if (kept <= 0) this.#heldBy.delete(person);
+    else this.#heldBy.set(person, kept);
+  }
+
   /**
-   * Admits waiting reservations in order: one past its person's share is
-   * passed over, with the rest of that person's; the first that waits for
-   * room alone stops the line until it fits.
+   * Whether `waiter` is within its person's share: they hold nothing but
+   * the hold it grows, or hold half the limit at most with what it asks.
+   */
+  #withinShare(waiter: Waiter): boolean {
+    const kept = this.heldBy(waiter.person);
+    const others = kept - (waiter.hold?.bytes ?? 0);
+    return others <= 0 || kept + waiter.bytes <= this.#share;
+  }
+
+  /** The refusal of a waiter that waited too long, or that a standstill ends. */
+  #refusal(waiter: Waiter): NoviError {
+    return this.#withinShare(waiter) ? busy(this.#waitMs) : ownShare(this.#waitMs);
+  }
+
+  /**
+   * Admits waiters in order (holds asking to grow, oldest first, then
+   * reservations as they came): one past its person's share is passed
+   * over, with the rest of that person's; the first that waits for room
+   * alone stops the line until it fits. Then ends a standstill, if there is
+   * one, by refusing its youngest hold, and goes again.
    */
   #admit(): void {
-    const blocked = new Set<MemoryPerson>();
-    for (let index = 0; index < this.#waiting.length; ) {
-      const next = this.#waiting[index] as Waiter;
-      if (blocked.has(next.person) || !this.#withinShare(next.person, next.bytes)) {
-        blocked.add(next.person);
-        index++;
-        continue;
+    for (;;) {
+      const blocked = new Set<MemoryPerson>();
+      let stopped = false;
+      for (const waiter of [...this.#growing, ...this.#starting]) {
+        if (blocked.has(waiter.person) || !this.#withinShare(waiter)) {
+          blocked.add(waiter.person);
+          continue;
+        }
+        if (this.#held + waiter.bytes > this.#limit) {
+          stopped = true;
+          break;
+        }
+        this.#remove(waiter);
+        this.#settle(waiter);
+        if (waiter.hold === null) {
+          waiter.admitted();
+        } else {
+          waiter.hold.waiting = null;
+          this.#take(waiter.hold, waiter.bytes);
+          waiter.admitted();
+        }
       }
-      if (this.#held + next.bytes > this.#limit) return;
-      this.#waiting.splice(index, 1);
-      this.#settle(next);
-      next.resolve(this.#hold(next.person, next.bytes, next.known));
+      const youngest = this.#standstill(stopped, blocked);
+      if (youngest === null) return;
+      this.#leave(youngest.waiter, youngest.refusal, false);
     }
   }
 
-  #settle(waiter: Waiter): void {
-    clearTimeout(waiter.timer);
-    waiter.signal.removeEventListener("abort", waiter.onAbort);
+  /**
+   * The hold to refuse to end a standstill, and in which words; null when
+   * there is none. One person's comes first: their line is held at their
+   * share (`blocked`) and everything they hold waits to grow. Then the
+   * server's: the line stopped for room, and every byte held waits to grow.
+   */
+  #standstill(
+    stopped: boolean,
+    blocked: ReadonlySet<MemoryPerson>,
+  ): { waiter: Waiter; refusal: NoviError } | null {
+    if (this.#growing.length === 0) return null;
+    const waitingBytes = new Map<MemoryPerson, number>();
+    let waitingAll = 0;
+    for (const waiter of this.#growing) {
+      const bytes = waiter.hold?.bytes ?? 0;
+      waitingBytes.set(waiter.person, (waitingBytes.get(waiter.person) ?? 0) + bytes);
+      waitingAll += bytes;
+    }
+    const youngestOf = (person?: MemoryPerson) => {
+      for (let at = this.#growing.length - 1; at >= 0; at--) {
+        const waiter = this.#growing[at] as Waiter;
+        if (person === undefined || waiter.person === person) return waiter;
+      }
+      return null;
+    };
+    for (const person of blocked) {
+      if (!waitingBytes.has(person)) continue;
+      if ((waitingBytes.get(person) ?? 0) < this.heldBy(person)) continue;
+      const waiter = youngestOf(person);
+      if (waiter !== null) return { waiter, refusal: ownShare(this.#waitMs) };
+    }
+    if (!stopped || waitingAll < this.#held) return null;
+    const waiter = youngestOf();
+    return waiter === null ? null : { waiter, refusal: busy(this.#waitMs) };
   }
 
-  #leave(waiter: Waiter, error: NoviError): void {
-    const index = this.#waiting.indexOf(waiter);
-    if (index < 0) return;
-    this.#waiting.splice(index, 1);
+  #remove(waiter: Waiter): void {
+    const growing = this.#growing.indexOf(waiter);
+    if (growing >= 0) this.#growing.splice(growing, 1);
+    const starting = this.#starting.indexOf(waiter);
+    if (starting >= 0) this.#starting.splice(starting, 1);
+  }
+
+  #settle(waiter: Waiter): void {
+    if (waiter.timer !== null) clearTimeout(waiter.timer);
+    if (waiter.onAbort !== null) waiter.signal.removeEventListener("abort", waiter.onAbort);
+  }
+
+  /** Ends `waiter`'s wait with `error`; then admits what that lets in, unless the line is being admitted already. */
+  #leave(waiter: Waiter, error: NoviError, admit = true): void {
+    if (!this.#isWaiting(waiter)) return;
+    this.#remove(waiter);
     this.#settle(waiter);
+    if (waiter.hold !== null) waiter.hold.waiting = null;
     waiter.reject(error);
-    this.#admit();
+    if (admit) this.#admit();
   }
 }
+
+const cancelled = () => new NoviError("query-cancelled", "The query was cancelled.");
 
 const busy = (waitMs: number) =>
   new NoviError(

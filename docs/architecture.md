@@ -1934,8 +1934,9 @@ within that run's time, and reads only its own signal and time: the run it
 runs as leaving (its client goes) ends nothing of the others', at its place
 at the source, at an input of a question over several sources, at loading
 or combining, or while it waits for a place to combine. A refusal of that run's own (its person's limit,
-the server's memory, the server not current, its wait for a turn running
-out) ends that run alone: the execution passes to the next run waiting on
+the server's memory, before its statement starts or as its result grows,
+the server not current, its wait for a turn running out) ends that run
+alone: the execution passes to the next run waiting on
 it, which starts it as itself and waits what is left of its own time for a
 turn: the time it spent waiting on another run's execution, on this server
 or another, is not counted against it. Only what the statement did (it failed, its source refused it)
@@ -1944,27 +1945,77 @@ read the cache, if there is one.
 
 **Results held.** The server holds at most `NOVI_QUERY_HELD_RESULTS_MB` of
 results at once, across sources and requests (four results at the result
-limit by default). A run executes only once its worst case (the result
-limit) fits, and a run that reads a kept result or another server's only
-once that result's size fits; it keeps what its result uses until every
-run sharing it has written it, and gives back the rest as soon as the
-rows are read. A run that finds no room waits like a run that finds no
-place, then is refused with `rate-limited`. What a person keeps is
-counted as theirs, as places are (the system's own work is one more
-person): the share is of what they keep, not of what their running
-questions might return. A result read back or handed over from another
-server counts as theirs at once; a running statement's worst case counts
-against the server alone, and becomes theirs at its size once its rows
-are read, so the share never lowers how many questions one person runs
-at once. A reservation is admitted when its person keeps nothing, or
-keeps at most half of `NOVI_QUERY_HELD_RESULTS_MB` with what it asks.
-Past that a run of theirs waits and is then refused in words of their
-own: "Your open results and downloads already hold as much of this
-server's memory as one person may. Let a download finish or cancel it,
-or close a dashboard or tab you no longer need, then try again." A
-reservation waiting for its person's share holds nobody else's up; a run
-of someone else that shares its execution waits on it, as it does on
-any wait of the run that started it.
+limit by default), and a result holds what it has grown to, not what it
+might grow to (`pipeline/memory.ts`). So memory is not what bounds how
+many statements a server runs at once: its sources' statement limits and
+each person's runs are.
+
+- **A first grant, then more as rows arrive.** A run that will execute
+  takes a first grant of room before its statement starts: room for the
+  first batch its driver builds (4 MB, `BATCH_BYTES`, at most the result
+  limit). As its rows are read (`collect`, `keep`, `holdRows`) it asks for
+  room for the next batch before its driver is read for it, so a batch is
+  counted while it is built. At 4 MB a first grant, the default 256 MB
+  holds 64 running statements before the next waits. A run that reads a
+  kept result or another server's reserves that result's size whole. A
+  result keeps what it uses until every run sharing it has written it, and
+  gives back the rest as soon as its rows are read.
+- **A result that cannot grow waits, then is refused whole.** Its
+  statement's rows are not read meanwhile (backpressure on the engine),
+  and it keeps its place at its source. Its waits to grow have 15 seconds
+  together (`queueWaitMs`), beside its waits before its statement
+  started, and end sooner at its time limit. Then it is refused with
+  `rate-limited` and `retryAfterSeconds`, in the words of a run that finds
+  no room ("The server is busy holding other large results. Try again in
+  a moment, or narrow the question so its result is smaller.") or of its
+  person's share (below); never cut, never marked truncated. Its statement
+  is stopped at its source and what it held is given back.
+- **A run's time runs while its result waits to grow.** Unlike a wait for
+  a turn, its statement is running: it holds its place at the source, and
+  the engine's own time limit was set when it started. So the time of
+  every run waiting on the execution runs on, and on several servers the
+  claim stays `running`, renewed as usual and ending by its deadline; a
+  run on another server waiting on it is answered when the result is, or
+  takes the statement over as for any refusal of its runner's own
+  (below).
+- **Who goes first.** Results asking to grow go before runs asking for a
+  first grant or a known size, so a server under load finishes what it
+  started before it starts more; among results growing, the oldest first;
+  among the rest, the first to ask. The first that does not fit stops the
+  line, so a large result is not passed by a stream of small ones, and
+  every wait ends by its own limit, so a small one waits behind a large
+  one no longer than its own wait. One waiting for its person's share is
+  passed over, with the rest of that person's.
+- **No standstill.** When every byte held is held by results waiting to
+  grow, nothing would be given back: the youngest is refused at once and
+  gives back what it holds, and the others are admitted, oldest first;
+  refusals stop as soon as the rest fit. When everything one person holds
+  waits to grow past their share, their youngest is refused.
+- **What is held beyond the count.** For each statement running, what its
+  driver holds past the batch counted for it, within what the driver
+  contract allows (`packages/connectors/src/types.ts`): a row past a
+  batch's end, while its run asks room for it, and what the driver has
+  read ahead of its reader (`READ_SLACK`, 64 kB, for MySQL and MariaDB;
+  DuckDB's current chunk is in DuckDB's own memory, within the source's
+  memory limit). An ordinary row is far smaller than a grant; a row of
+  one large value is held whole, up to what the run may still read, until
+  its run has room for it or is refused. PostgreSQL sizes its reads from
+  the rows read so far to about a batch; a read that brings more, as rows
+  grow larger, holds the rest for the next batch, within the same bound.
+
+Every byte held is its person's, as places are (the system's own work is
+one more person): what they keep, and their running questions' results
+as they grow. A reservation, or a result growing, is admitted when its
+person holds nothing else, or holds at most half of
+`NOVI_QUERY_HELD_RESULTS_MB` with it, so a person who holds nothing may
+always start. Past that a run of theirs waits and is then refused in words
+of their own: "Your open results and downloads already hold as much of
+this server's memory as one person may. Let a download finish or cancel
+it, or close a dashboard or tab you no longer need, then try again." A
+result waiting for its person's share holds nobody else up; a run of
+someone else that shares its execution waits on it, as it does on any
+wait of the run that started it, and when that run is refused, the
+execution passes to the next run waiting on it.
 
 **Cache.** Off for a data source unless an administrator sets its cache
 lifetime (`cacheTtlSeconds`). Authorization always comes before a lookup,
@@ -2025,12 +2076,13 @@ server; it is authorized as any run.
 | Time of a run, from when it starts: loading, resolving, compiling, executing, and reading rows (its waits for a turn do not count; they have their own limit) | 5 minutes (`NOVI_QUERY_TIMEOUT_SECONDS`) |
 | Runs at once | 4 per person on each server, so 4 × N with N servers; a data source's statement limit, all servers together (below) |
 | Runs preparing at once | 4 per person on each server: what a run does before it takes a place (below) |
-| Waiting for a turn | Up to 15 seconds for all of a run's own waits together (a place, room in memory, its server current), then `rate-limited` with the reason. Time it waits on another run's execution of its statement does not count, so a run that takes over a statement whose runner stopped has its own time to wait. A run waits only on the limit that is full: for its person's place in that person's queue (20), then for the source's place in the source's queue (50). A run in a source's queue holds its person's place, so one person holds at most 4 of a source's 50 places in each server's queue. |
+| Waiting for a turn | Up to 15 seconds for all of a run's own waits together (a place, its result's first grant, its server current), then `rate-limited` with the reason; a result's waits to grow, while its statement runs, have 15 seconds of their own ([Results held](#running-a-query)). Time it waits on another run's execution of its statement does not count, so a run that takes over a statement whose runner stopped has its own time to wait. A run waits only on the limit that is full: for its person's place in that person's queue (20), then for the source's place in the source's queue (50). A run in a source's queue holds its person's place, so one person holds at most 4 of a source's 50 places in each server's queue. |
 
 **Time stops while a run waits for a turn.** No run's time limit runs
 while it waits for a turn: its person's turn to prepare, its person's
-place or its source's, room for its result, a place to combine, or a
-turn of one of its inputs.
+place or its source's, its result's first grant, a place to combine, or a
+turn of one of its inputs. A result waiting to grow is not waiting for a
+turn: its statement runs (Results held, above).
 
 - The time stops when the wait begins, for every run waiting on that
   execution (`ExecutionControl.pause` in `pipeline/executions.ts`), and
@@ -2509,8 +2561,8 @@ show the filter moved exactly where the rows answer alike.
 
 | Part | Runs at | As |
 | --- | --- | --- |
-| Each input | Its data source, through the pipeline | The person: authorized with the question, its row policies in its own statement, a place at its source's limit and at the person's while its statement runs, the cache and shared executions under its own key, within the run's time. Planning the question is its run's preparing, in the run's turn ([Running a query](#running-a-query), "Preparing in turns"); looking each input up in the cache takes a turn of the person's of its own, and waiting for its place, running it, and combining take none. At most `perUser` of one run's inputs run at once (all, for the system's work): more would only wait on each other. One that fails fails the question, naming it. Its values are held among the server's held results (`memory.ts`) from when they arrive until they are loaded, each counted at the larger of its bytes as sent and what it costs held (below). |
-| The rest | The combining engine, in an in-memory database made for the run | Nothing else is in it, and nothing outside is reachable from it: no file, no network, no extension installed or loaded, its settings locked once it is open. Its memory and threads are bounded on their own (`NOVI_COMBINE_MEMORY_MB`, 256 MB, two threads), beside the server's held results rather than among them, so at most `NOVI_COMBINE_AT_ONCE` times that. A step that needs more, loading its inputs or combining them, is refused, never spilled to a file: "Combining these data sources needs more memory than Novi gives one question. Filter or summarize the largest of them in a question of its own first, then combine that." Room for its answer is held as any result's, once its inputs' values are given back. It is dropped when the run ends, fails, or is stopped. |
+| Each input | Its data source, through the pipeline | The person: authorized with the question, its row policies in its own statement, a place at its source's limit and at the person's while its statement runs, the cache and shared executions under its own key, within the run's time. Planning the question is its run's preparing, in the run's turn ([Running a query](#running-a-query), "Preparing in turns"); looking each input up in the cache takes a turn of the person's of its own, and waiting for its place, running it, and combining take none. At most `perUser` of one run's inputs run at once (all, for the system's work): more would only wait on each other. One that fails fails the question, naming it. Its values are held among the server's held results (`memory.ts`) from when they arrive until they are loaded, growing as any result's, each counted at the larger of its bytes as sent and what it costs held (below). |
+| The rest | The combining engine, in an in-memory database made for the run | Nothing else is in it, and nothing outside is reachable from it: no file, no network, no extension installed or loaded, its settings locked once it is open. Its memory and threads are bounded on their own (`NOVI_COMBINE_MEMORY_MB`, 256 MB, two threads), beside the server's held results rather than among them, so at most `NOVI_COMBINE_AT_ONCE` times that. A step that needs more, loading its inputs or combining them, is refused, never spilled to a file: "Combining these data sources needs more memory than Novi gives one question. Filter or summarize the largest of them in a question of its own first, then combine that." Its answer takes its first grant once its inputs' values are given back, and grows as any result's. It is dropped when the run ends, fails, or is stopped. |
 
 No place is held while another is waited for: every input has given back
 its place at its source and at the person's limit before the place to
@@ -2679,7 +2731,7 @@ input, and every place that asks what a question reads asks it of each:
 | The access a person is shown | Who may see its data: every table of every source, each judged at its own (`access/readers.ts`). |
 | Moving, the trash | As for one source: decided on every table the question reads; a question in the trash that one of another source is built on refuses its run, as one of its own does. Saving a copy is saving a query the person composed. |
 | "View the SQL" | `native` on every source it reads; it shows each input's statement under its source's name, then the combining statement. Anyone else is answered as for one source whose SQL they may not see. |
-| Downloads, drills, previews | Combined, under the cap, as any run: a drill and a step's preview are queries the person composed, so they need `query` on each source; a download's answer is combined whole before its file's first byte, within a run's time (`NOVI_QUERY_TIMEOUT_SECONDS`, within the download's own), and held as an input is kept, a column at a time, counted at what it costs held: within the bytes one result may hold (`NOVI_QUERY_MAX_RESULT_MB`), among the server's held results as its person's, until its file is read or its time is up. Past that it is refused, never cut: "This combined question's answer is larger than Novi holds of one answer to download it. Filter or summarize the question, or download each data source's part as a question of its own." The combining database is dropped and its place given back before the file starts, so a download read slowly, or not at all, holds no place to combine. |
+| Downloads, drills, previews | Combined, under the cap, as any run: a drill and a step's preview are queries the person composed, so they need `query` on each source; a download's answer is combined whole before its file's first byte, within a run's time (`NOVI_QUERY_TIMEOUT_SECONDS`, within the download's own), and held as an input is kept, a column at a time, counted at what it costs held as it grows: within the bytes one result may hold (`NOVI_QUERY_MAX_RESULT_MB`), among the server's held results as its person's, until its file is read or its time is up. Past that it is refused, never cut: "This combined question's answer is larger than Novi holds of one answer to download it. Filter or summarize the question, or download each data source's part as a question of its own." The combining database is dropped and its place given back before the file starts, so a download read slowly, or not at all, holds no place to combine. |
 | Value lists | A field's values are of one table, never combined. A dashboard filter's choices are listed only for a card the person may run as saved, decided whole first, and are the question cut at the wired column's step, as on one source ([Value lists](#running-a-query)): a cut that reads several sources is a combined run as saved, as the person, under the cap and the list's limits, reading the card's own inputs. A filter applied to the card binds before the question is planned, so it moves into an input where the planning rules allow. Wiring one to a joined column is judged as the save judges any wire: the card's query with the condition, composed, on every source. |
 
 A person who may not read one input is answered exactly as for a question
@@ -4954,7 +5006,7 @@ startup.
 | `NOVI_DOWNLOAD_MAX_ROWS` | `1000000` | The most rows a download writes. |
 | `NOVI_DOWNLOAD_TIMEOUT_SECONDS` | `1800` | How long a download may take, from its start to its client's reading of its last byte. |
 | `NOVI_VALUES_TIMEOUT_SECONDS` | `10` | How long listing a filter's values may take; past it the list is incomplete and the widget a search box. |
-| `NOVI_QUERY_HELD_RESULTS_MB` | four times `NOVI_QUERY_MAX_RESULT_MB` | Results the server holds at once, across sources and requests; a run executes only when its result limit fits, and what one person keeps takes at most half. |
+| `NOVI_QUERY_HELD_RESULTS_MB` | four times `NOVI_QUERY_MAX_RESULT_MB` | Results the server holds at once, across sources and requests, counted as they grow, running statements' included; one person holds at most half. It does not bound how many statements run at once. |
 | `NOVI_COMBINE_MAX_VALUES` | `100000` | The values (rows times columns) all inputs of one question over several data sources may hand to the step that combines them, together; past it the run is refused. At most `5000000`. |
 | `NOVI_COMBINE_AT_ONCE` | `2` | Combining steps each server runs at once. |
 | `NOVI_COMBINE_MEMORY_MB` | `256` | The memory one combining step may use, held among the results the server holds. |

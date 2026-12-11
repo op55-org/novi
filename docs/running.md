@@ -7,6 +7,7 @@ modes and lists every setting.
 - [Try it](#try-it)
 - [The first administrator](#the-first-administrator)
 - [With PostgreSQL](#with-postgresql)
+- [Statements at once and memory](#statements-at-once-and-memory)
 - [What data sources may reach](#what-data-sources-may-reach)
 - [Connecting data sources](#connecting-data-sources)
 - [Single sign-on](#single-sign-on)
@@ -146,6 +147,29 @@ still works):
 A server's own `NOVI_QUERY_CACHE_MB` is memory for the small cached
 results it serves most; "Connections at most" in a source's connection
 form is still each server's pool.
+
+## Statements at once and memory
+
+How many statements a server runs at once is bounded by each data
+source's `statementLimit` (all servers together) and each person's runs
+(4 at once on each server), not by memory: a result holds what it has
+grown to, not what it might grow to.
+
+| A server holds at most | Set by |
+| --- | --- |
+| Results as sent (each value's JSON text), counted as they grow: running statements' rows, results being written, and open downloads' answers; in memory, about twice that at most | `NOVI_QUERY_HELD_RESULTS_MB`: four times `NOVI_QUERY_MAX_RESULT_MB` (256 MB) by default. One person holds at most half. |
+| Beyond that, for each statement running: a row past a batch while its run waits for room, and what its driver reads ahead (64 kB) | The data: an ordinary row is small; a row of one large value is held whole while its run waits, up to `NOVI_QUERY_MAX_RESULT_MB`. |
+| Cached results in its own memory | `NOVI_QUERY_CACHE_MB` |
+
+- A statement starts with room for one batch of its rows (4 MB), and asks
+  for more before it reads more. With the defaults, 64 statements run
+  before the next waits for room.
+- A result that finds no room waits up to 15 seconds, its rows unread at
+  the data source meanwhile, and is then refused whole ("The server is
+  busy holding other large results…"), never cut. Its statement is
+  stopped at its source.
+- Raise `NOVI_QUERY_HELD_RESULTS_MB` where many people read large results
+  at once, and give the server the memory for it.
 
 ## What data sources may reach
 

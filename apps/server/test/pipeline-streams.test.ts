@@ -12,7 +12,7 @@ import {
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { dataSources, queryExecutions } from "../src/db/schema.ts";
-import { ResultMemory } from "../src/pipeline/memory.ts";
+import { type MemoryHold, ResultMemory } from "../src/pipeline/memory.ts";
 import { PIECE_BYTES, QUEUE_BYTES } from "../src/pipeline/stream.ts";
 import {
   buildSampleWorld,
@@ -273,7 +273,7 @@ describe("the bound on results the server holds", () => {
   }, 120_000);
   afterAll(() => world?.stop());
 
-  it("admits a run only when its worst case fits", async () => {
+  it("refuses a run while the results held leave no room for its first grant", async () => {
     const pipeline = world.server.services.pipeline;
     // A result larger than the stream queues: it is held until the client reads it.
     const response = await rawRequest(world.server, world.clients.analyst, runRoutes.adHoc, {
@@ -322,13 +322,13 @@ describe("the bound on results the server holds", () => {
   });
 
   /**
-   * What one person keeps (sizes known) takes at most half of what the
-   * server holds (50 of 100 here) with what they ask; a person who keeps
-   * nothing may always take one; the system's own work (null) is one more
-   * person. A running statement's worst case (`running`) is the server's
-   * alone until its result is read (a number: read to that size).
+   * Everything a person holds is theirs, their running results included:
+   * at most half of what the server holds (50 of 100 here) with what they
+   * ask, unless they hold nothing else. A result grows in grants of 5 here
+   * (`growing`, then grown to the size given); `grow` asks the last hold to
+   * grow to the size given; the system's own work (null) is one more person.
    */
-  type Kind = "known" | "running" | number;
+  type Kind = "known" | "growing" | "grow";
   const SHARES: {
     case: string;
     holds: [string | null, number, Kind?][];
@@ -336,41 +336,50 @@ describe("the bound on results the server holds", () => {
     answer: "held" | "their own share" | "the server is busy";
   }[] = [
     {
-      case: "four running statements of one person, as many as they may run",
+      case: "four running results of one person, each at its first grant",
       holds: [
-        ["ada", 25, "running"],
-        ["ada", 25, "running"],
-        ["ada", 25, "running"],
+        ["ada", 5, "growing"],
+        ["ada", 5, "growing"],
+        ["ada", 5, "growing"],
       ],
-      asks: ["ada", 25, "running"],
+      asks: ["ada", 5, "growing"],
       answer: "held",
     },
     {
-      case: "a running statement beside little kept",
+      case: "a running result counted as theirs",
+      holds: [["ada", 40, "growing"]],
+      asks: ["ada", 20],
+      answer: "their own share",
+    },
+    {
+      case: "a running result beside little kept",
       holds: [["ada", 10]],
-      asks: ["ada", 40, "running"],
+      asks: ["ada", 5, "growing"],
       answer: "held",
     },
     {
-      case: "a running statement beside what they keep",
-      holds: [["ada", 40]],
-      asks: ["ada", 20, "running"],
-      answer: "their own share",
-    },
-    {
-      case: "a result read to its size, then more",
-      holds: [["ada", 60, 45]],
-      asks: ["ada", 10],
-      answer: "their own share",
-    },
-    {
-      case: "running statements, then what is kept",
+      case: "a result growing past half beside what they keep",
       holds: [
-        ["ada", 40, "running"],
-        ["ada", 40, "running"],
+        ["ada", 30],
+        ["ada", 15, "growing"],
       ],
-      asks: ["ada", 15],
+      asks: ["ada", 25, "grow"],
+      answer: "their own share",
+    },
+    {
+      case: "a result alone growing past half",
+      holds: [["ada", 40, "growing"]],
+      asks: ["ada", 70, "grow"],
       answer: "held",
+    },
+    {
+      case: "a result growing past the server's room",
+      holds: [
+        ["bo", 60],
+        ["ada", 30, "growing"],
+      ],
+      asks: ["ada", 50, "grow"],
+      answer: "the server is busy",
     },
     { case: "a first reservation past half", holds: [], asks: ["ada", 80], answer: "held" },
     { case: "up to half", holds: [["ada", 30]], asks: ["ada", 20], answer: "held" },
@@ -419,18 +428,22 @@ describe("the bound on results the server holds", () => {
   ];
 
   it.each(SHARES)("for $case: $answer", async ({ holds, asks, answer }) => {
-    const memory = new ResultMemory(100, 1_000);
+    const memory = new ResultMemory(100, 1_000, 5);
     const signal = new AbortController().signal;
-    const reserve = (person: string | null, bytes: number, kind: Kind, until?: number) =>
-      kind === "known"
-        ? memory.reserve(person, bytes, signal, until)
-        : memory.reserveWorstCase(person, bytes, signal, until);
-    for (const [person, bytes, kind = "known"] of holds) {
-      const hold = await reserve(person, bytes, kind);
-      if (typeof kind === "number") hold.shrink(kind);
-    }
+    let last: MemoryHold | null = null;
+    const take = async (person: string | null, bytes: number, kind: Kind, until?: number) => {
+      if (kind === "known") {
+        last = await memory.reserve(person, bytes, signal, until);
+      } else if (kind === "growing") {
+        last = await memory.reserveGrowing(person, 100, signal, until);
+        await last.grow(bytes, signal, until);
+      } else {
+        await last?.grow(bytes, signal, until);
+      }
+    };
+    for (const [person, bytes, kind = "known"] of holds) await take(person, bytes, kind);
     // Waiting no longer than now: the answer is what it would be after any wait.
-    const got = await reserve(asks[0], asks[1], asks[2] ?? "known", performance.now()).then(
+    const got = await take(asks[0], asks[1], asks[2] ?? "known", performance.now()).then(
       () => "held" as const,
       (error: NoviError) =>
         /as one person may/.test(error.message)
@@ -487,6 +500,187 @@ describe("the bound on results the server holds", () => {
         "Your open results and downloads already hold as much of this server's memory as one person may. Let a download finish or cancel it, or close a dashboard or tab you no longer need, then try again.",
     });
     expect(memory.waiting).toBe(0);
+  });
+
+  it("grows a result from its first grant to what it asks", async () => {
+    const memory = new ResultMemory(100, 1_000, 8);
+    const signal = new AbortController().signal;
+    const hold = await memory.reserveGrowing("ada", 30, signal);
+    expect(hold.bytes).toBe(8);
+    // Within what it holds: nothing to ask.
+    await hold.grow(5, signal);
+    expect(hold.bytes).toBe(8);
+    await hold.grow(29, signal);
+    expect(hold.bytes).toBe(29);
+    // A first grant is never more than its result may hold.
+    const small = await memory.reserveGrowing("ada", 3, signal);
+    expect(small.bytes).toBe(3);
+    small.release();
+    // More than the server ever holds is refused at once, and what it held is kept until released.
+    await expect(hold.grow(101, signal)).rejects.toMatchObject({ code: "rate-limited" });
+    hold.shrink(12);
+    expect({ held: memory.held, ada: memory.heldBy("ada") }).toEqual({ held: 12, ada: 12 });
+    hold.release();
+    expect({ held: memory.held, ada: memory.heldBy("ada") }).toEqual({ held: 0, ada: 0 });
+  });
+
+  it("lets a result grow before it starts another, and the oldest result first", async () => {
+    const memory = new ResultMemory(100, 10_000, 10);
+    const signal = new AbortController().signal;
+    const older = await memory.reserveGrowing("ada", 100, signal);
+    const younger = await memory.reserveGrowing("bo", 100, signal);
+    const full = await memory.reserve("cy", 80, signal);
+    const order: string[] = [];
+    const starting = memory.reserveGrowing("dee", 100, signal).then((hold) => {
+      order.push("dee starts");
+      return hold;
+    });
+    const youngerGrows = younger.grow(20, signal).then(() => order.push("bo grows"));
+    const olderGrows = older.grow(20, signal).then(() => order.push("ada grows"));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect({ order, waiting: memory.waiting, growing: memory.growing }).toEqual({
+      order: [],
+      waiting: 3,
+      growing: 2,
+    });
+    // Room for one grant: the oldest result's, though it asked last.
+    full.shrink(70);
+    await olderGrows;
+    expect(order).toEqual(["ada grows"]);
+    full.shrink(50);
+    await Promise.all([youngerGrows, starting]);
+    expect(order).toEqual(["ada grows", "bo grows", "dee starts"]);
+    expect(memory.held).toBe(20 + 20 + 50 + 10);
+  });
+
+  it("ends a standstill: the youngest results are refused, the oldest finish whole", async () => {
+    const memory = new ResultMemory(100, 10_000, 5);
+    const signal = new AbortController().signal;
+    const holds: MemoryHold[] = [];
+    for (const person of ["ada", "bo", "cy", "dee"]) {
+      const hold = await memory.reserveGrowing(person, 100, signal);
+      await hold.grow(25, signal);
+      holds.push(hold);
+    }
+    expect(memory.held).toBe(100);
+    // Each needs 40: they cannot all fit, and none would give back what it holds.
+    const ends = holds.map((hold) =>
+      hold.grow(40, signal).then(
+        () => "whole",
+        (error: NoviError) => {
+          // A refused result gives back what it holds, as its run does.
+          hold.release();
+          return error.code;
+        },
+      ),
+    );
+    const started = performance.now();
+    const outcomes = await Promise.all(
+      ends.map(async (end, at) => {
+        const outcome = await end;
+        if (outcome === "whole") {
+          await new Promise((resolve) => setImmediate(resolve));
+          holds[at]?.release();
+        }
+        return outcome;
+      }),
+    );
+    expect(outcomes).toEqual(["whole", "whole", "whole", "rate-limited"]);
+    // At once, not when the waits run out.
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect({ held: memory.held, waiting: memory.waiting }).toEqual({ held: 0, waiting: 0 });
+  });
+
+  it("ends one person's standstill at their share with their youngest result", async () => {
+    const memory = new ResultMemory(100, 10_000, 5);
+    const signal = new AbortController().signal;
+    // Someone else's result, held while it is written: the server is not at a standstill.
+    const written = await memory.reserve("bo", 40, signal);
+    const theirs: MemoryHold[] = [];
+    for (let n = 0; n < 3; n++) {
+      const hold = await memory.reserveGrowing("ada", 100, signal);
+      await hold.grow(15, signal);
+      theirs.push(hold);
+    }
+    const ends = theirs.map((hold) =>
+      hold.grow(25, signal).then(
+        () => "whole",
+        (error: NoviError) => {
+          hold.release();
+          return error.message;
+        },
+      ),
+    );
+    const [first, second, third] = await Promise.all([
+      ends[0],
+      ends[1]?.then(async (outcome) => {
+        theirs[0]?.release();
+        return outcome;
+      }),
+      ends[2],
+    ]);
+    expect(first).toBe("whole");
+    expect(third).toMatch(/as much of this server's memory as one person may/);
+    expect(second).toBe("whole");
+    expect(memory.heldBy("bo")).toBe(40);
+    for (const hold of [...theirs, written]) hold.release();
+    expect(memory.held).toBe(0);
+  });
+
+  it("never counts more than its limit, whatever grows and gives back, and leaves nothing waiting", async () => {
+    const memory = new ResultMemory(1_000, 2_000, 16);
+    const signal = new AbortController().signal;
+    let most = 0;
+    // A fixed sequence, so a failure is the same on every run.
+    let seed = 7;
+    const next = () => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return seed / 2_147_483_648;
+    };
+    const result = async (person: string, size: number) => {
+      const hold = await memory.reserveGrowing(person, 400, signal);
+      try {
+        for (let bytes = 0; bytes < size; ) {
+          bytes = Math.min(size, bytes + 1 + Math.floor(next() * 60));
+          await hold.grow(bytes, signal);
+          most = Math.max(most, memory.held);
+          await new Promise((resolve) => setImmediate(resolve));
+        }
+        return "whole";
+      } catch (error) {
+        return (error as NoviError).code;
+      } finally {
+        hold.release();
+      }
+    };
+    const people = ["ada", "bo", "cy", "dee", "eve"];
+    const outcomes = await Promise.all(
+      Array.from({ length: 30 }, (_, at) =>
+        result(people[at % people.length] as string, 50 + Math.floor(next() * 350)),
+      ),
+    );
+    expect(most).toBeLessThanOrEqual(1_000);
+    expect(outcomes.filter((outcome) => outcome === "whole").length).toBeGreaterThan(0);
+    expect(new Set(outcomes)).toEqual(
+      new Set(outcomes.filter((outcome) => outcome === "whole" || outcome === "rate-limited")),
+    );
+    expect({ held: memory.held, waiting: memory.waiting }).toEqual({ held: 0, waiting: 0 });
+  });
+
+  it("gives up a wait to grow when its run is cancelled, and gives back what it holds", async () => {
+    const memory = new ResultMemory(100, 10_000, 10);
+    const never = new AbortController().signal;
+    const full = await memory.reserve("bo", 90, never);
+    const hold = await memory.reserveGrowing("ada", 100, never);
+    const stop = new AbortController();
+    const growing = hold.grow(30, stop.signal).catch((error: NoviError) => error.code);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(memory.growing).toBe(1);
+    stop.abort();
+    expect(await growing).toBe("query-cancelled");
+    hold.release();
+    full.release();
+    expect({ held: memory.held, waiting: memory.waiting }).toEqual({ held: 0, waiting: 0 });
   });
 });
 

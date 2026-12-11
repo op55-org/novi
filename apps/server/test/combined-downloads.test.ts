@@ -11,10 +11,10 @@ import { rawRequest, runResult } from "./support/sample-world.ts";
 
 /**
  * A combined download's answer is held as a result is bounded: counted at
- * what it costs held, as its person's, within half of the server's result
- * memory for one person, while their running statements' worst cases are
- * the server's alone; and every download ends at its time limit, its file
- * read to the last byte or broken.
+ * what it costs held, as it grows, as its person's, within half of the
+ * server's result memory for one person, with everything else they hold,
+ * their running statements' results included; and every download ends at
+ * its time limit, its file read to the last byte or broken.
  */
 
 const OWN_SHARE =
@@ -75,6 +75,8 @@ describe("one person's combined downloads", () => {
       runLimits: {
         maxResultBytes: RESULT,
         heldResultBytes: 2 * SHARE,
+        // A tenth of a result, so a result's growing, not its first grant, meets the share.
+        resultGrantBytes: RESULT / 10,
         queueWaitMs: 4_000,
         perUser: 1,
       },
@@ -88,12 +90,12 @@ describe("one person's combined downloads", () => {
     const first = await download(world, numbersOfCustomers(world));
     expect(first.status).toBe(200);
     // What one held answer of 4,286 rows is counted at. While a download runs, its person keeps
-    // what they kept before, the small input's values, and asks a worst case (1 MB) for the
-    // large input, then for the answer: four answers and that fit 4.1 MB; five answers and a
-    // worst case do not.
+    // what they kept before, and the inputs' values as they grow, then the answer as it grows:
+    // four answers and a fifth's inputs, then its answer, fit 4.1 MB; five answers and a sixth's
+    // do not.
     const one = memory.heldBy(builder);
-    expect(one).toBeGreaterThan((SHARE - RESULT) / 5);
-    expect(one).toBeLessThan((SHARE - RESULT - 20_000) / 4);
+    expect(one).toBeGreaterThan(SHARE / 6);
+    expect(one).toBeLessThan(SHARE / 5);
     const open = [first];
     for (let at = 2; at <= 5; at++) {
       const next = await download(world, numbersOfCustomers(world));
@@ -107,17 +109,21 @@ describe("one person's combined downloads", () => {
     for (const reader of readers) await reader.read();
     expect(memory.heldBy(builder)).toBe(5 * one);
 
-    // Their own question waits for their share, and another person's, asked after, runs.
+    // Their own question, whose result grows past their share, waits for it, and another
+    // person's, asked after, runs.
     let theirsAnswered = false;
     const theirs = rawRequest(world.server, world.clients.builder, runRoutes.adHoc, {
-      body: { query: world.table("shop", "orders") },
+      body: { query: numbersOfCustomers(world) },
     })
       .then((response) => response.text())
       .then((text) => {
         theirsAnswered = true;
         return text;
       });
-    await waitUntil(() => memory.waiting === 1, "the builder's question to wait for their share");
+    await waitUntil(
+      () => memory.waiting === 1 && memory.growing === 1,
+      "the builder's question to wait for their share",
+    );
     // A question of its own: one the same as theirs would share their execution, and wait on it.
     const other = await runResult(world.clients.analyst, runRoutes.adHoc, {
       body: { query: world.table("shop", "customers") },
@@ -151,7 +157,7 @@ describe("one person's statements, on the default limits", () => {
   }, 120_000);
   afterAll(() => world?.stop());
 
-  it("run as many at once as their places let, each holding its worst case", async () => {
+  it("run as many at once as their places let, each holding its first grant as theirs", async () => {
     const { memory, limits } = world.server.services.pipeline;
     const builder = (await world.clients.builder.me()).user.id;
     expect(limits.perUser).toBe(4);
@@ -170,10 +176,10 @@ describe("one person's statements, on the default limits", () => {
       }),
     );
     for (const each of held) await each.reached;
-    // Four reservations of the worst case are held together, none of them yet the person's.
+    // Four first grants are held together, each the person's.
     expect({ held: memory.held, theirs: memory.heldBy(builder), waiting: memory.waiting }).toEqual({
-      held: limits.perUser * limits.maxResultBytes,
-      theirs: 0,
+      held: limits.perUser * limits.resultGrantBytes,
+      theirs: limits.perUser * limits.resultGrantBytes,
       waiting: 0,
     });
     for (const each of held) each.release();

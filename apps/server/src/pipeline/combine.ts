@@ -53,6 +53,7 @@ import {
   type CompiledStatement,
   checkWork,
   execute,
+  growing,
   lookUpCache,
   need,
   own,
@@ -1015,10 +1016,10 @@ export async function executeCombined(
       maxRows: need(context.statement, "compile").maxRows + 1,
       maxBytes: limits.maxResultBytes,
       deadline: () => context.deadline,
-      // Room for the answer, asked once the inputs' values are given back.
+      // The answer's first grant, asked once the inputs' values are given back.
       room: async () => {
         hold = await waited(
-          memory.reserveWorstCase(
+          memory.reserveGrowing(
             personOf(context.env, context.spec.kind),
             limits.maxResultBytes,
             control.signal,
@@ -1037,6 +1038,7 @@ export async function executeCombined(
       decodings: statement.decoding ?? undefined,
       signal: control.signal,
       deadline: context.deadline,
+      room: growing(context, hold, control.signal, { own: true }),
     });
     hold.shrink(collected.bytes);
     context.statement = statement;
@@ -1079,10 +1081,10 @@ export interface CombinedDownload {
  * Prepares a combined question's download: its inputs, then the combining
  * step, run to its end as a result is, before the file's first byte. It is
  * finished within a run's time (`timeoutMs`, within the download's own), and
- * held as an input is kept, a column at a time (`holdRows`): room for
- * `maxResultBytes` is taken from the server's result memory as the
- * person's, the answer is counted at what it holds, and one larger than
- * that is refused, never cut. The combining database is closed and its
+ * held as an input is kept, a column at a time (`holdRows`): it holds the
+ * server's result memory as the person's, a grant at a time as it grows,
+ * and one larger than `maxResultBytes`, or than the room it can be given,
+ * is refused, never cut. The combining database is closed and its
  * place given back before this returns, so a download read slowly, or not
  * at all, holds neither; what it holds ends with the download, by its
  * time limit at the latest.
@@ -1137,7 +1139,7 @@ export async function openCombined(
       deadline,
       room: async () => {
         hold = await waited(
-          memory.reserveWorstCase(
+          memory.reserveGrowing(
             personOf(context.env, context.spec.kind),
             limits.maxResultBytes,
             signal,
@@ -1148,12 +1150,13 @@ export async function openCombined(
     });
     if (hold === null) throw new Error("The combining step started without room for its answer.");
     checkWork(context, signal);
-    // Held as an input is kept, a column at a time, and counted at what it holds.
+    // Held as an input is kept, a column at a time, and counted at what it holds as it grows.
     const answer = await holdRows(combining.handle, {
       maxRows: run.maxRows,
       maxBytes: limits.maxResultBytes,
       signal,
       deadline: deadline(),
+      room: growing(context, hold, signal, { own: false, deadline }),
     });
     if (answer.ended === "bytes") throw downloadTooLarge();
     hold.shrink(answer.bytes);
