@@ -938,20 +938,26 @@ export async function executeCombined(
     const times = timesOf(context, read.kept);
     checkTime(context);
     // Every input has ended, and given back its place at its source and at the person's limit.
-    const waitStarted = Date.now();
+    // Each wait below is a wait for a turn: the run's time moves past it, and not past the
+    // loading between them.
     const turnBy = performance.now() + limits.queueWaitMs;
-    control.setState("waiting");
-    placeBack = await own(places.enter(control.signal, turnBy));
+    const waited = async <T>(wait: Promise<T>): Promise<T> => {
+      const from = Date.now();
+      control.setState("waiting");
+      const got = await own(wait);
+      const to = Date.now();
+      context.deadline += to - from;
+      control.waitedForPlace(from, to);
+      control.setState("running");
+      return got;
+    };
+    placeBack = await waited(places.enter(control.signal, turnBy));
     combining = await startCombining(context, read, times, control.signal, {
       maxRows: need(context.statement, "compile").maxRows + 1,
       maxBytes: limits.maxResultBytes,
     });
     // Room for the answer, asked once the inputs' values are given back.
-    hold = await own(memory.reserve(limits.maxResultBytes, control.signal, turnBy));
-    const waitEnded = Date.now();
-    context.deadline += waitEnded - waitStarted;
-    control.waitedForPlace(waitStarted, waitEnded);
-    control.setState("running");
+    hold = await waited(memory.reserve(limits.maxResultBytes, control.signal, turnBy));
     const statement = combining.statement;
     const collected: Collected = await collect(combining.handle, {
       maxRows: statement.maxRows,
