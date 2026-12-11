@@ -1,4 +1,4 @@
-import { type Join, lit, type Source, type StructuredQuery } from "@novi/core";
+import { type Join, type JoinSource, lit, type StructuredQuery } from "@novi/core";
 import {
   addJoin,
   compatible,
@@ -28,18 +28,21 @@ import {
   Link,
   RadioGroup,
 } from "../../../ui/index.ts";
-import { DataList, type DataOption } from "../DataList.tsx";
+import { DataList, type DataListSource, type DataOption } from "../DataList.tsx";
+import { useDatasources } from "../metadata.ts";
 import { useReadQuestion } from "../sources.ts";
+import { buildsQuestions } from "../start.ts";
 import { type EditorProps, Problems, StepHeader } from "./editors.tsx";
 import { ColumnIcon, columnId, useSentenceEnvironment } from "./environment.tsx";
 
 /**
- * Data from another table: a table or a saved question of the same data
- * source, matched on a pair of columns. Where one foreign key links them,
- * the pair is that key's and is added at once; where none does, the person
- * pairs a column of each, offered by type. Which rows are kept is asked in
- * words. What the query library says of the join (that it repeats rows the
- * summaries count) is shown as it is given, before it is added too.
+ * Data from another table: a table or a saved question of the question's
+ * data source, or of another the person may build on, matched on a pair of
+ * columns. Where one foreign key links them, the pair is that key's and is
+ * added at once; where none does (and none links two data sources), the
+ * person pairs a column of each, offered by type. Which rows are kept is
+ * asked in words. What the query library says of the join (that it repeats
+ * rows the summaries count) is shown as it is given, before it is added too.
  */
 
 type Strategy = Join["strategy"];
@@ -65,13 +68,26 @@ const complete = (pairs: readonly PendingPair[]): JoinPair[] | undefined => {
 type Step =
   | { kind: "data" }
   | { kind: "run-first"; name: string; questionId: string }
-  | { kind: "pair"; source: Source; context: EditContext }
+  | { kind: "pair"; source: JoinSource; context: EditContext }
   /** Added through a key: the new join, by its alias, as it is now edited. */
   | { kind: "added"; alias: string };
 
 /** Data from another table: added from the sentence's Add, or changed from its phrase. */
 export function JoinEditor({ stage, at, close }: EditorProps) {
   const env = useSentenceEnvironment();
+  const datasources = useDatasources();
+  // The question's own data source first, then the others the person may build on, each headed.
+  const ownId = env.query.datasourceId;
+  const ownName = env.metadata.datasource?.name ?? "";
+  const sources = useMemo<DataListSource[]>(
+    () => [
+      { id: ownId, name: ownName },
+      ...(datasources.data?.datasources ?? [])
+        .filter((source) => source.id !== ownId && buildsQuestions(source))
+        .map((source) => ({ id: source.id, name: source.name })),
+    ],
+    [datasources.data, ownId, ownName],
+  );
   const readQuestion = useReadQuestion();
   const attempts = useAttempts();
   const [step, setStep] = useState<Step>({ kind: "data" });
@@ -131,12 +147,19 @@ export function JoinEditor({ stage, at, close }: EditorProps) {
     setWorking(option);
     const name = option.kind === "table" ? option.table.name : option.question.name;
     try {
-      let source: Source;
+      let source: JoinSource;
       if (option.kind === "question") {
         await readQuestion(option.question.id);
         source = { type: "question", questionId: option.question.id };
       } else {
-        source = { type: "table", schema: option.table.schema, table: option.table.name };
+        const table = {
+          type: "table" as const,
+          schema: option.table.schema,
+          table: option.table.name,
+        };
+        // A table names its data source only where it is not the question's.
+        source =
+          option.datasourceId === ownId ? table : { ...table, datasourceId: option.datasourceId };
       }
       if (!attempt.current()) return;
       // Whether a key links the data is known once the question that joins it is read.
@@ -172,7 +195,7 @@ export function JoinEditor({ stage, at, close }: EditorProps) {
   return (
     <>
       <DataList
-        sources={[{ id: env.query.datasourceId, name: env.metadata.datasource?.name ?? "" }]}
+        sources={sources}
         working={working}
         emptyText={t("No table or saved question matches.")}
         onChoose={(option) => void choose(option)}
@@ -339,7 +362,7 @@ function PairNewJoin({
   onAdded,
 }: {
   stage: number;
-  source: Source;
+  source: JoinSource;
   context: EditContext;
   onBack: () => void;
   onAdded: () => void;

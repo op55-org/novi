@@ -179,6 +179,9 @@ catalogs:
     '@aws-sdk/credential-provider-web-identity':
       specifier: 3.972.93
       version: 3.972.93
+    '@duckdb/node-api':
+      specifier: 2.0.1-r.1
+      version: 2.0.1-r.1
     '@herceg/react':
       specifier: file:./vendor/herceg-react-0.1.0.tgz
       version: file:./vendor/herceg-react-0.1.0.tgz
@@ -281,6 +284,9 @@ importers:
         specifier: 'catalog:'
         version: 4.6.7
     devDependencies:
+      '@duckdb/node-api':
+        specifier: 'catalog:'
+        version: 2.0.1-r.1
       '@electric-sql/pglite-socket':
         specifier: ^0.3.1
         version: 0.3.1(@electric-sql/pglite-age@0.1.1(@electric-sql/pglite@0.6.1))(@electric-sql/pglite-pg_hashids@0.1.1(@electric-sql/pglite@0.6.1))(@electric-sql/pglite-pg_ivm@0.1.1(@electric-sql/pglite@0.6.1))(@electric-sql/pglite-pg_textsearch@0.1.1(@electric-sql/pglite@0.6.1))(@electric-sql/pglite-pg_uuidv7@0.1.1(@electric-sql/pglite@0.6.1))(@electric-sql/pglite-pgtap@0.1.1(@electric-sql/pglite@0.6.1))(@electric-sql/pglite-pgvector@0.1.1(@electric-sql/pglite@0.6.1))(@electric-sql/pglite@0.6.1)
@@ -302,6 +308,9 @@ importers:
       herceg:
         specifier: file:../../vendor/herceg-0.1.0.tgz
         version: file:vendor/herceg-0.1.0.tgz
+      mysql2:
+        specifier: 'catalog:'
+        version: 3.26.1(@types/node@22.20.7)
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
@@ -439,7 +448,7 @@ importers:
         specifier: ^1.25.0
         version: 1.25.0
       '@duckdb/node-api':
-        specifier: 2.0.1-r.1
+        specifier: 'catalog:'
         version: 2.0.1-r.1
       '@duckdb/node-bindings':
         specifier: 2.0.1-r.1

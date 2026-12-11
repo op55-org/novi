@@ -329,6 +329,11 @@ export function SqlDialog({
     staleTime: Number.POSITIVE_INFINITY,
     retry: false,
   });
+  // A question over several data sources is no one source's SQL: it is not copied as one.
+  const editable =
+    onEditAsSql !== undefined &&
+    statement.data !== undefined &&
+    statement.data.inputs === undefined;
   return (
     <Dialog open={open} onOpenChange={onOpenChange} size="large" title={t("SQL")}>
       {statement.isPending ? (
@@ -342,33 +347,37 @@ export function SqlDialog({
         />
       ) : (
         <div className="question-sql">
-          <pre className="question-sql__text">{statement.data.text}</pre>
-          {statement.data.params.length > 0 ? (
-            <>
-              <h3 className="question-sql__heading">{t("Parameters")}</h3>
-              <ol className="question-sql__params">
-                {statement.data.params.map((param, index) => (
-                  <li key={index}>
-                    <code>{param === null ? "NULL" : JSON.stringify(param)}</code>
-                  </li>
-                ))}
-              </ol>
-            </>
+          {/* Over several data sources: each input as its source receives it, then what combines them. */}
+          {statement.data.inputs?.map((input, index) => (
+            <section key={index} className="question-sql__part">
+              <h3 className="question-sql__heading">
+                {t("{name} from {source}", { name: input.name, source: input.source })}
+              </h3>
+              <StatementText text={input.text} params={input.params} under />
+            </section>
+          ))}
+          {statement.data.inputs ? (
+            <h3 className="question-sql__heading">{t("Combined")}</h3>
           ) : null}
+          <StatementText
+            text={statement.data.text}
+            params={statement.data.params}
+            under={statement.data.inputs !== undefined}
+          />
         </div>
       )}
       <DialogFooter>
-        {onEditAsSql && statement.data ? (
+        {editable ? (
           <p className="question-sql__copy">
             {t("A copy in SQL no longer follows this question.")}
           </p>
         ) : null}
         <Button onClick={() => onOpenChange(false)}>{t("Close")}</Button>
-        {onEditAsSql && statement.data ? (
+        {editable ? (
           <Button
             variant="primary"
             onClick={() => {
-              if (statement.data) onEditAsSql(statement.data);
+              if (statement.data) onEditAsSql?.(statement.data);
             }}
           >
             {t("Edit as SQL")}
@@ -376,6 +385,36 @@ export function SqlDialog({
         ) : null}
       </DialogFooter>
     </Dialog>
+  );
+}
+
+/** A statement's text, and the values bound to its placeholders; `under` a heading of its own. */
+function StatementText({
+  text,
+  params,
+  under = false,
+}: {
+  text: string;
+  params: SqlStatement["params"];
+  under?: boolean;
+}) {
+  const Heading = under ? "h4" : "h3";
+  return (
+    <>
+      <pre className="question-sql__text">{text}</pre>
+      {params.length > 0 ? (
+        <>
+          <Heading className="question-sql__heading">{t("Parameters")}</Heading>
+          <ol className="question-sql__params">
+            {params.map((param, index) => (
+              <li key={index}>
+                <code>{param === null ? "NULL" : JSON.stringify(param)}</code>
+              </li>
+            ))}
+          </ol>
+        </>
+      ) : null}
+    </>
   );
 }
 

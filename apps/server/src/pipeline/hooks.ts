@@ -38,6 +38,8 @@ export interface RunView {
 
 export interface AuthorizedView extends RunView {
   readonly tables: readonly {
+    /** Its data source: the run's own, or another a question over several data sources reads. */
+    readonly datasourceId: string;
     readonly schema: string | null;
     readonly table: string;
     readonly level: DataLevel;

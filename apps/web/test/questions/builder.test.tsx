@@ -1,4 +1,4 @@
-import type { Question, StructuredQuery } from "@novi/core";
+import type { Question, StructuredQuery, TableMetadata } from "@novi/core";
 import { call, col, lit } from "@novi/core";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -8,7 +8,7 @@ import { useBoxes } from "../visualization/harness.tsx";
 import { refuse } from "../wire.ts";
 import { DATASOURCE, datasource, ordersQuery } from "./fixtures.tsx";
 import { type FakeQuestionApi, openQuestion, savedQuestion } from "./harness.tsx";
-import { add, BIG, onOrders, ran, said, shop } from "./shop.tsx";
+import { add, BIG, onOrders, ran, reviews, said, shop } from "./shop.tsx";
 
 /**
  * The rest of the question builder, through the page over a fake as strict
@@ -158,6 +158,82 @@ describe("data from another table", () => {
     expect(within(editor).getByRole("list", { name: "Problems" }).textContent).toBe(
       `Warning: ${warning}`,
     );
+  });
+
+  it("of another data source the person may build on: listed after the question's own, paired by columns, and named in the sentence", async () => {
+    const api = shop();
+    const WAREHOUSE = "0193a000-0000-7000-8000-0000000000aa";
+    const ARCHIVE = "0193a000-0000-7000-8000-0000000000ab";
+    const events: TableMetadata = {
+      ...reviews,
+      id: "0193a000-0000-7000-9000-0000000000e0",
+      datasourceId: WAREHOUSE,
+      name: "events",
+      displayName: "Events",
+      fields: reviews.fields.map((field, at) => ({
+        ...field,
+        id: `0193a000-0000-7000-8000-0000000000e${at + 1}`,
+      })),
+    };
+    api.others = [
+      { source: { ...datasource, id: WAREHOUSE, name: "Warehouse" }, tables: [events] },
+      // Seen, not queried: nothing of it to join.
+      {
+        source: {
+          ...datasource,
+          id: ARCHIVE,
+          name: "Archive",
+          access: { sourceLevel: "view", canQuery: false, canWriteNative: false },
+        },
+        tables: [{ ...events, datasourceId: ARCHIVE, displayName: "Old events" }],
+      },
+    ];
+    const { user } = await onOrders(api);
+    const popover = await add(user, "Data from another table");
+    const list = within(popover).getByRole("listbox", { name: "Data" });
+    const warehouse = await within(list).findByRole("group", { name: "Warehouse" });
+    expect(within(list).queryByRole("group", { name: "Archive" })).toBeNull();
+    expect(within(list).getByRole("group", { name: "Sample data" })).toBeDefined();
+    expect(within(list).queryByRole("option", { name: /^Old events/ })).toBeNull();
+
+    // No key leads from one data source to another: a column of each is asked for.
+    await user.click(within(warehouse).getByRole("option", { name: /^Events/ }));
+    await within(popover).findByRole("button", { name: "Add Events" });
+    await user.click(within(popover).getByRole("combobox", { name: "Column of Orders" }));
+    await user.click(
+      within(await screen.findByRole("listbox", { name: "Column of Orders" })).getByRole("option", {
+        name: /^Customer ID/,
+      }),
+    );
+    await user.click(within(popover).getByRole("combobox", { name: "Column of Events" }));
+    await user.click(
+      within(await screen.findByRole("listbox", { name: "Column of Events" })).getByRole("option", {
+        name: /^Customer ID/,
+      }),
+    );
+    // The server refuses it over the cap on what goes in: its one sentence, as it gives it.
+    const tooLarge =
+      "Events has more than 100,000 values to combine. Filter it, use fewer of its columns, or summarize it in a question of its own first; or ask an administrator to raise the limit.";
+    const plain = api.answer;
+    api.answer = (run) =>
+      run.query?.type === "structured" && run.query.stages[0]?.joins?.length
+        ? { code: "query-too-large", message: tooLarge }
+        : plain(run);
+    await user.click(within(popover).getByRole("button", { name: "Add Events" }));
+    await waitFor(() =>
+      expect(ran(api).stages[0]?.joins?.[0]?.source).toEqual({
+        type: "table",
+        datasourceId: WAREHOUSE,
+        schema: null,
+        table: "events",
+      }),
+    );
+    expect(said(api)).toBe("Orders with Events from Warehouse");
+    expect(
+      await screen.findByRole("button", { name: "Data from another table: Events from Warehouse" }),
+    ).toBeDefined();
+    const answer = screen.getByRole("region", { name: "Answer" });
+    expect(await within(answer).findByText(tooLarge)).toBeDefined();
   });
 
   it("from a saved question, offered beside the tables, through the key to the table it reads", async () => {

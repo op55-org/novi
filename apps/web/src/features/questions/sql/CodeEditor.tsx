@@ -135,11 +135,23 @@ function tagMarks(syntax: NativeSyntax): Extension {
  * policy refuses (`style-src-attr 'none'`). The editor's input handlers
  * (brackets around a selection) see it first, and completion sees typing.
  * Typing at a cursor, and composing text, stay the browser's.
+ *
+ * What is typed over is what the browser says it will replace. The
+ * editor's own selection lags that when a selection is made and typed over
+ * in one go, as a tool filling the field in does: the editor hears of a
+ * selection a task after it is made.
  */
 const typeOverSelection = EditorView.domEventHandlers({
   beforeinput(event, view) {
     const text = event.data;
     if (event.inputType !== "insertText" || text === null || event.isComposing) return false;
+    const replaced = replacedByBrowser(event, view);
+    const heard = view.state.selection.main;
+    if (replaced !== null && (replaced.from !== heard.from || replaced.to !== heard.to))
+      view.dispatch({
+        selection: EditorSelection.range(replaced.from, replaced.to),
+        userEvent: "select",
+      });
     const { state } = view;
     if (state.selection.ranges.every((range) => range.empty)) return false;
     event.preventDefault();
@@ -156,6 +168,43 @@ const typeOverSelection = EditorView.domEventHandlers({
     return true;
   },
 });
+
+/**
+ * The part of the text the browser is about to replace: the range the event
+ * names, or, where it names none (Chrome names none for text put in without
+ * keys), the document's selection, which is what typing replaces. Null when
+ * that is not inside the editor's text.
+ */
+function replacedByBrowser(
+  event: InputEvent,
+  view: EditorView,
+): { from: number; to: number } | null {
+  const named =
+    typeof event.getTargetRanges === "function" ? event.getTargetRanges()[0] : undefined;
+  const selection = view.dom.ownerDocument.getSelection();
+  const ends =
+    named !== undefined
+      ? {
+          startNode: named.startContainer,
+          startOffset: named.startOffset,
+          endNode: named.endContainer,
+          endOffset: named.endOffset,
+        }
+      : selection !== null && selection.anchorNode !== null && selection.focusNode !== null
+        ? {
+            startNode: selection.anchorNode,
+            startOffset: selection.anchorOffset,
+            endNode: selection.focusNode,
+            endOffset: selection.focusOffset,
+          }
+        : null;
+  if (ends === null) return null;
+  const content = view.contentDOM;
+  if (!content.contains(ends.startNode) || !content.contains(ends.endNode)) return null;
+  const start = view.posAtDOM(ends.startNode, ends.startOffset);
+  const end = view.posAtDOM(ends.endNode, ends.endOffset);
+  return { from: Math.min(start, end), to: Math.max(start, end) };
+}
 
 const setProblems = StateEffect.define<readonly number[]>();
 

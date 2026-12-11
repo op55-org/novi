@@ -16,7 +16,7 @@ import { inspectAccess, lowestLevel } from "../pipeline/authorize.ts";
 import { targetKey } from "../pipeline/parameters.ts";
 import { authorizeOnly, type RunEnvironment } from "../pipeline/run.ts";
 import { scopeFor } from "../pipeline/scope.ts";
-import { resolveSources } from "../pipeline/sources.ts";
+import { graphColumns, resolveSources } from "../pipeline/sources.ts";
 import type { Services } from "../services.ts";
 import type { AccessChecker } from "./checker.ts";
 
@@ -60,7 +60,7 @@ export async function queryAccess(
     // question reads, and a run of it says what is wrong.
     const graph = await resolveSources(scopeFor(services, checker), query, {
       rootScope: "all",
-      resolve: {},
+      resolve: () => ({}),
       trash: "read",
     });
     const access = await inspectAccess(checker, graph);
@@ -168,10 +168,11 @@ export async function authorizeWire(
     filters: [...(stage.filters ?? []), call("not-null", [target.column])],
   };
   const graph = await authorizeWired(services, checker, { ...query, stages }, parameter);
-  const columns = new Map(
-    [...graph.questions].map(([id, node]) => [id, { name: node.row.name, columns: node.columns }]),
+  // Every column of every data source the card reads, as its run resolves them.
+  const provider = graph.metadata.provider(graphColumns(graph), "visible", undefined, (id) =>
+    graph.sources.get(id),
   );
-  const offered = filterTargets(query, graph.metadata.provider(columns, "visible"), undefined, {
+  const offered = filterTargets(query, provider, undefined, {
     functions: services.pipeline.functions,
   }).find((candidate) => targetKey({ type: "column", ...candidate }) === targetKey(target));
   if (!offered) throw refuse(`${named} is wired to a column the card's question does not have.`);

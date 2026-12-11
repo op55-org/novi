@@ -6,6 +6,7 @@ import type {
   RelationInfo,
   SessionNeeds,
   TemporalStorage,
+  TextDeparture,
   TimeUnit,
 } from "@novi/core";
 import type { ExpansionBuilder, FunctionRegistry, ResolvedCall, ResolvedExpr } from "@novi/query";
@@ -540,6 +541,13 @@ export interface Dialect extends RenderTarget {
   maxStatementBytes: number | null;
   /** The join strategies it can write. */
   joinStrategies: ReadonlySet<Join["strategy"]>;
+  /**
+   * Where the engine may judge text otherwise than the rules every engine
+   * shares (core's `TextDeparture`). A filter of a question over several
+   * data sources that reads such text does not move into an input on this
+   * engine (`plan`); one the combining engine declares moves nowhere.
+   */
+  departures: ReadonlySet<TextDeparture>;
   /** The registry functions it writes itself; others are written through their expansions, or unsupported. */
   functions: Readonly<Record<string, FunctionWriter>>;
   time: TimeDialect;

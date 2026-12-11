@@ -337,7 +337,7 @@ back as written; MySQL holds 30 digits after the point, MariaDB 38).
 | Reference | Means |
 | --- | --- |
 | `{ type: "column", name }` | A column of the stage's input: the source in the first stage, the previous stage's output after. |
-| `{ type: "column", name, join }` | A column of the explicit join with that alias. |
+| `{ type: "column", name, join }` | A column of the explicit join with that alias. A join may read a table or saved question of another data source ([Questions over several data sources](#questions-over-several-data-sources)). |
 | `{ type: "column", name, via: [fk, …] }` | A column of the table reached by following foreign keys from the source. The compiler adds the left joins, one per distinct path. This is what makes "Orders by product category" one click, and what lets a dashboard filter reach a card through a key. |
 | `{ type: "custom", name }` | A custom column of the same stage. |
 | `{ type: "output", name }` | In `orderBy` of a stage that groups: one of its groupings or aggregations. |
@@ -1877,15 +1877,26 @@ rows it wrote.
   sees every row of the table. Anyone a row policy limits gets a run.
 - A dashboard filter lists what it says it lists, and nothing else: its
   own list (`list`), nothing for a free-form input (no `values`), and,
-  for `targets`, each wired column on the cards the person may see, as a
-  run of what the card reads, with the other filters' values
-  applied through that card's wiring (its own value is left out; filters
-  on a later step of the card's question than the column do not narrow
-  it). Wired to a SQL question's field filter, it lists that field's
-  values, which the other filters do not narrow. Identical lists of
-  several cards run once. When some cards' lists fail and others do not,
-  the answer says `someFailed`; cards the person may not see add nothing
-  and say nothing. When every list fails, the first failure is the answer.
+  for `targets`, each wired column on the cards the person may see.
+- Each such card is decided first, whole, as running it as saved is: every
+  data source, every table at any depth, a question in SQL anywhere in it.
+  A card that would be refused lists nothing and is a list that failed.
+- A wired column lists the card's question cut at the column's step: that
+  step's rows, with its joins and filters, before it summarizes
+  (`listingQuery` in `@novi/query`), as a run as saved, with the other
+  filters' values applied through that card's wiring (its own value is left
+  out; filters on a later step than the column do not narrow it). Where
+  the cut reads several data sources it is combined as any run is, under
+  the cap, within the list's limits, and reads the very statements the
+  card's question reads, with the listed column added to the one input
+  that holds it where the card does not read it: after the card has run,
+  the cache answers them and only the combining runs, a search included.
+  Wired to a SQL question's field filter, it lists that field's values,
+  which the other filters do not narrow. Identical lists of several cards
+  run once. When some cards' lists fail and others do not, the answer
+  says `someFailed`; cards the person may not see add nothing and say
+  nothing. When every list fails, the first failure is the answer: a cut
+  over the cap is refused as its run is, and the widget takes typed values.
 
 **Transport.** A run answers with a stream of JSON lines: `started` with
 the run's id, `heartbeat` every 10 seconds while the data source works (so
@@ -1919,7 +1930,10 @@ up). The time the execution waits for a place at the source counts
 against no run waiting on it: each has its time moved by the part of that
 wait it was there for, as the run it runs as has. The statement is cancelled when no run waits on it on any server
 ([Several servers](#several-servers)). It runs as the run that started it,
-within that run's time. A refusal of that run's own (its person's limit,
+within that run's time, and reads only its own signal and time: the run it
+runs as leaving (its client goes) ends nothing of the others', at its place
+at the source, at an input of a question over several sources, at loading
+or combining, or while it waits for a place to combine. A refusal of that run's own (its person's limit,
 the server's memory, the server not current, its wait for a turn running
 out) ends that run alone: the execution passes to the next run waiting on
 it, which starts it as itself and waits what is left of its own time for a
@@ -1935,7 +1949,22 @@ limit) fits, and a run that reads a kept result or another server's only
 once that result's size fits; it keeps what its result uses until every
 run sharing it has written it, and gives back the rest as soon as the
 rows are read. A run that finds no room waits like a run that finds no
-place, then is refused with `rate-limited`.
+place, then is refused with `rate-limited`. What a person keeps is
+counted as theirs, as places are (the system's own work is one more
+person): the share is of what they keep, not of what their running
+questions might return. A result read back or handed over from another
+server counts as theirs at once; a running statement's worst case counts
+against the server alone, and becomes theirs at its size once its rows
+are read, so the share never lowers how many questions one person runs
+at once. A reservation is admitted when its person keeps nothing, or
+keeps at most half of `NOVI_QUERY_HELD_RESULTS_MB` with what it asks.
+Past that a run of theirs waits and is then refused in words of their
+own: "Your open results and downloads already hold as much of this
+server's memory as one person may. Let a download finish or cancel it,
+or close a dashboard or tab you no longer need, then try again." A
+reservation waiting for its person's share holds nobody else's up; a run
+of someone else that shares its execution waits on it, as it does on
+any wait of the run that started it.
 
 **Cache.** Off for a data source unless an administrator sets its cache
 lifetime (`cacheTtlSeconds`). Authorization always comes before a lookup,
@@ -1993,10 +2022,29 @@ server; it is authorized as any run.
 | Rows of an unaggregated final stage without its own limit | 2,000 |
 | Rows or groups of any result, native results included | 10,000 |
 | Bytes of a result, as sent: each value's JSON text in UTF-8, counted in full (held in memory, at most about twice that) | 64 MB (`NOVI_QUERY_MAX_RESULT_MB`) |
-| Time of a run, from when it starts: loading, resolving, compiling, executing, and reading rows (waiting for a place at the source does not count; it has its own limit) | 5 minutes (`NOVI_QUERY_TIMEOUT_SECONDS`) |
+| Time of a run, from when it starts: loading, resolving, compiling, executing, and reading rows (its waits for a turn do not count; they have their own limit) | 5 minutes (`NOVI_QUERY_TIMEOUT_SECONDS`) |
 | Runs at once | 4 per person on each server, so 4 × N with N servers; a data source's statement limit, all servers together (below) |
 | Runs preparing at once | 4 per person on each server: what a run does before it takes a place (below) |
 | Waiting for a turn | Up to 15 seconds for all of a run's own waits together (a place, room in memory, its server current), then `rate-limited` with the reason. Time it waits on another run's execution of its statement does not count, so a run that takes over a statement whose runner stopped has its own time to wait. A run waits only on the limit that is full: for its person's place in that person's queue (20), then for the source's place in the source's queue (50). A run in a source's queue holds its person's place, so one person holds at most 4 of a source's 50 places in each server's queue. |
+
+**Time stops while a run waits for a turn.** No run's time limit runs
+while it waits for a turn: its person's turn to prepare, its person's
+place or its source's, room for its result, a place to combine, or a
+turn of one of its inputs.
+
+- The time stops when the wait begins, for every run waiting on that
+  execution (`ExecutionControl.pause` in `pipeline/executions.ts`), and
+  for a run on another server waiting on it while its runner waits (the
+  claim's status is `waiting`). When the wait ends, each run's time limit
+  is armed again with what it had left. A run that joins an execution
+  during a wait starts with its time stopped.
+- A statement that starts after a wait has the time left from when it
+  began to run.
+- A question over several data sources stops while any of its inputs, or
+  its combining step, waits for a turn. Each input starts with what is
+  left of its question's time, and its own waits move its own.
+- A wait still ends at once on its own limit (15 seconds, `queueWaitMs`), the
+  person leaving (closing the run, or Stop), or the server stopping.
 
 **Preparing in turns.** What a run does before it takes a place at its
 data source (loading, judging a draft's card, resolving, authorizing,
@@ -2080,14 +2128,17 @@ is what was on screen.
 - A CSV cell that would start a formula (`=`, `+`, `-`, `@`, a tab, or a
   carriage return) gets a leading `'`, unless it is a plain number.
 - Limits of their own: 1,000,000 rows (`NOVI_DOWNLOAD_MAX_ROWS`), about
-  1 GB read, and 30 minutes (`NOVI_DOWNLOAD_TIMEOUT_SECONDS`), not counting
-  the wait for a place at the source. The file ends at the row
-  or byte limit. A download holds a place of the download class at its
-  data source (and its person's) until its last row is written.
+  1 GB read, and 30 minutes (`NOVI_DOWNLOAD_TIMEOUT_SECONDS`) from its
+  start to its client's reading of its last byte, not counting its waits
+  for a turn. The file ends at the row or byte limit. A download holds a
+  place of the download class at its data source (and its person's) until
+  its last row is written; the file is closed only once nothing of it
+  waits to be read.
 - A refusal before the file starts answers as any route does. After that a
   failure, the time limit, or a client that reads nothing for 30 seconds
-  breaks the stream, so the file is not taken for whole. Closing the
-  connection cancels the statement.
+  breaks the stream, so the file is not taken for whole, and everything
+  the download holds is given back. Closing the connection cancels the
+  statement.
 
 **Errors.** A failed run returns one of Novi's error codes and a message a
 person can act on, with the paths of any resolve problems. The database's
@@ -2286,6 +2337,411 @@ their unit's boundaries, computed from the request's one "now", so two
 people asking a moment apart get the same statement, and share an
 execution and an entry, until the unit turns. A time a person gave, and
 `now()`, are kept exact.
+
+### Questions over several data sources
+
+Built: a question whose joins read another data source is built in the
+builder and by an agent, runs, is saved, put on a dashboard, listed, and
+judged as below.
+
+**What a person can do.** In the builder, join a table or a saved
+question of another data source they may query, exactly as they join one
+of the same source; then filter, summarize, sort, limit, chart, save, and
+put the question on a dashboard. Nothing on the page is new but the data
+source's name where it is not the question's ("Orders with Campaigns from
+Marketing"), and, when the inputs are too large to combine, one sentence
+that says which, how large, and what to do. Grafana joins the results of
+several queries on its server under a cap on what goes in; Novi does the
+same, in an embedded engine, with every access rule of each source intact.
+
+**In the query model.**
+
+```jsonc
+{
+  "type": "structured",
+  "version": 1,
+  "datasourceId": "0193…shop",
+  "source": { "type": "table", "schema": "public", "table": "orders" },
+  "stages": [{
+    "joins": [{
+      "alias": "campaigns",
+      "source": { "type": "table", "datasourceId": "0193…marketing", "schema": "ads", "table": "campaigns" },
+      "strategy": "left",
+      "on": { "type": "call", "fn": "=", "args": [
+        { "type": "column", "name": "campaign_id" },
+        { "type": "column", "name": "id", "join": "campaigns" }] }
+    }],
+    "breakouts": [{ "name": "name", "expr": { "type": "column", "name": "name", "join": "campaigns" } }],
+    "aggregations": [{ "name": "sum_total", "expr": { "type": "call", "fn": "sum", "args": [{ "type": "column", "name": "total" }] } }]
+  }]
+}
+```
+
+- A join's table names its data source (`datasourceId`) when it is not
+  the question's, and only then: naming the question's own is refused, so
+  a question has one way to be written, and a question of one data source
+  is the document it is today (`core`'s `joinSourceSchema`).
+- The question's own `source` never names one: a question's data source
+  is that of what it reads first. A question whose source is a saved
+  question is of that question's data source; one whose `datasourceId`
+  says otherwise is refused.
+- A saved question that is joined names no data source: it is of its
+  own, which the server reads from the question when it runs, so a
+  question built on another follows it wherever it reads.
+- The version stays 1. A release that does not know `datasourceId` on a
+  join's table refuses a query that has it, as one saved by a newer
+  version (the schema is strict), as it does `language` on a native
+  query; every query saved before is unchanged.
+- The library learns of other data sources from its metadata:
+  `MetadataProvider.source(id)` gives another data source's name and its
+  tables as the person may see them, and `question(id)` says which data
+  source a saved question is of. A provider without them knows no other
+  data source, and a join of one does not resolve.
+- Everything else reads as it does: a joined column is
+  `{ "type": "column", "name", "join": alias }`, and foreign keys are
+  followed from the first stage's source (`via`), which is of the
+  question's data source.
+- The field a column comes from (`FieldOrigin`) names its data source
+  (`datasourceId`) where it is not the question's: a column of another
+  source's table, or of a question of another source, as the question
+  reading it sees it. A key leads within its own data source, so the
+  builder never follows one, or proposes one as a join's condition,
+  from another source's data, though a table of the question's own has
+  its name; and two fields are the same only on the same data source.
+
+**How a question is planned.** `plan(graph)` in `@novi/query` takes the
+question resolved with the saved questions it is built on, and says how it
+runs. The server runs what it says; neither the server nor the web app
+plans.
+
+- **One data source.** Where every table the question reads, and every
+  question it is built on at any depth, is of one data source, the plan
+  is "one source, as it is": the one statement it compiles to today, byte
+  for byte. A test holds this for every query of the compiler's corpus.
+- **Combined.** Otherwise the plan is a list of *inputs*, each an ordinary
+  structured query on its own data source, and *the rest* of the question
+  over their answers.
+
+| Input | Its query |
+| --- | --- |
+| The first | The question's source, with the stages before the first stage that joins another data source, and in that stage the joins before its first join of another data source (all of the question's own) |
+| Each other join | Its table or saved question |
+| A saved question that is itself combined | None of its own: its inputs are inputs, and its body is part of the rest |
+
+Each input's query holds only the columns the rest reads of it (its
+outputs, where a stage lists none, are listed in the rest) and the filters
+of the question that may move into it without changing the answer. Two
+inputs that are the same query of the same data source are one. The rest
+is the question from the first join of another data source on, each input
+read as a saved question (`input:1`, `input:2`, …), and each combined
+saved question it is built on read whole, its own rest beside it
+(`QueryPlan.questions`). A filter moves whole, and only as follows:
+
+| A filter that reads | Moves into | Only where |
+| --- | --- | --- |
+| Columns of the first input alone (its own, its joins before the split, and those reached through its keys) | The first input | Every join of the stage from the split on is `inner` or `left`: a `right` or `full` join adds rows whose first-input columns are missing, which the filter judges after the join |
+| Columns of one joined input alone | That input | Its join is `inner` or `right`, and every join after it in the stage is `inner` or `left`: under a `left` join, an input row whose matches the filter drops is kept with missing columns instead of dropped |
+| Columns of several inputs, a custom column, a constant alone, or a function the input's engine does not run | Nowhere | It stays in the rest |
+| Text where either engine judges it otherwise than the shared rules | Nowhere | It stays in the rest |
+
+The last row keeps the answer from depending on the planner. Each dialect
+declares where it departs from the rules every engine shares (R6:
+`Dialect.departures`, from core's `TextDeparture`); a filter that orders
+text (`<`, `between`) does not move where either engine declares
+`text-order`, one that compares text for equality or matches it
+(`=`, `in`, `is empty`, `contains`, `length`) where either declares
+`text-equality`, and one that maps or folds case (`lower`, `upper`, a
+match ignoring case) where either declares `case`:
+
+| Engine | Declares | Why |
+| --- | --- | --- |
+| PostgreSQL | `text-order`, `case` | Its database's collation and character tables |
+| Redshift | `text-order`, `text-equality`, `case` | Its collation: trailing spaces, `CASE_INSENSITIVE` databases |
+| MySQL, MariaDB | `case` | Unicode 9.0 and 5.2 case tables |
+| InfluxDB | `case` | The 56 letters whose case arrived in Unicode 17 |
+| SQLite, DuckDB, ClickHouse | None | |
+
+So a filter of equal text, the most common, moves on every engine but
+Redshift. The tests of `plan.test.ts` hold every join kind with a filter
+on each side over rows on which moving it would change the answer, and
+show the filter moved exactly where the rows answer alike.
+
+- **Functions.** What runs at a data source is checked against its
+  engine's functions, as today; what runs where data sources are combined
+  (from the split on) against the combining engine's
+  (`ResolveOptions.combines`), with its own words ("… cannot be computed
+  where data sources are combined").
+- **Time.** Every input runs in the question's report zone and week
+  start, each reading times stored without a zone in its own source's
+  zone. The rest reads such times in one zone: where it computes with such
+  times of inputs whose sources' zones differ, the question is refused,
+  naming both sources and saying to group or filter those times in a
+  question of their own first; one only passed through to the answer is
+  loaded as the instant its source's zone makes of it, as a result reads
+  it, and never refused. How the rest uses each column of each input is
+  the plan's (`PlannedInput.uses`: `passed`, `floored`, or `exact`).
+- **Order.** A step that neither groups nor sorts keeps the order of a
+  sorted step before it (`ResolvedStage.someRows`). Where that step is the
+  split, the first input carries each row's position as it arrived, a
+  column counted against the cap, and the rest sorts by it; nowhere else
+  is a position carried.
+- **Names.** The rest keeps every name of the question: a column the
+  first input reads through a join or keys is read by its name in the
+  input's answer (`alias__name`, `key__name`), which is its name in the
+  question's answer, so the rest's outputs are the question's, name for
+  name. None of these names is written into the combining statement: the
+  compiler reads each input from a table it names `i1`, `i2`, … by
+  position (`c0`, `c1`, …), as it reads a question in SQL today, so no
+  name a database or a person wrote reaches it, and every value in it is
+  bound.
+- **An enum's order.** Every engine reads an enum, and every other type
+  it offers as text, as its text for every operation but equality
+  (`Dialect.storedText`), so a question of one source already sorts and
+  compares one by its text, as the rest does: no column is ordered
+  otherwise at its source, and none is refused for it.
+- **The sentence** names the data source of each join that is not the
+  question's. **Drills** are questions: each the library offers of a
+  combined question is planned as it is, and the tests hold that each
+  plans. The **`join-repeats-rows` warning** reads the joined table's key
+  from its own source's metadata.
+
+**Where each part runs.**
+
+| Part | Runs at | As |
+| --- | --- | --- |
+| Each input | Its data source, through the pipeline | The person: authorized with the question, its row policies in its own statement, a place at its source's limit and at the person's while its statement runs, the cache and shared executions under its own key, within the run's time. Planning the question is its run's preparing, in the run's turn ([Running a query](#running-a-query), "Preparing in turns"); looking each input up in the cache takes a turn of the person's of its own, and waiting for its place, running it, and combining take none. At most `perUser` of one run's inputs run at once (all, for the system's work): more would only wait on each other. One that fails fails the question, naming it. Its values are held among the server's held results (`memory.ts`) from when they arrive until they are loaded, each counted at the larger of its bytes as sent and what it costs held (below). |
+| The rest | The combining engine, in an in-memory database made for the run | Nothing else is in it, and nothing outside is reachable from it: no file, no network, no extension installed or loaded, its settings locked once it is open. Its memory and threads are bounded on their own (`NOVI_COMBINE_MEMORY_MB`, 256 MB, two threads), beside the server's held results rather than among them, so at most `NOVI_COMBINE_AT_ONCE` times that. A step that needs more, loading its inputs or combining them, is refused, never spilled to a file: "Combining these data sources needs more memory than Novi gives one question. Filter or summarize the largest of them in a question of its own first, then combine that." Room for its answer is held as any result's, once its inputs' values are given back. It is dropped when the run ends, fails, or is stopped. |
+
+No place is held while another is waited for: every input has given back
+its place at its source and at the person's limit before the place to
+combine is asked, so a person whose limit is one runs a question of three
+inputs to its end, and two such runs at once both end.
+
+The pipeline gains one phase, **plan**, between prepare and compile. Load
+decides, for each data source the question reads, whether the person may
+use it before it is looked for; resolve reads every saved question by id
+from the database, whatever its source; authorize decides the whole graph
+at once, before anything runs; compile writes each input in its source's
+dialect and the rest in the combining engine's; cache, execute, normalize,
+and record follow, as below. What combines is the DuckDB engine's own
+declaration (`EngineDefinition.combines`, from its driver's folder, beside
+the dialect the rest is written in), registered once: the server reads
+"the engine that combines" and names none. A build without one refuses a
+combined question: "This server cannot combine data sources."
+
+Each input's values are kept as its driver handed them over, never
+through a result's encodings (`keep`, in the connectors), and loaded
+column by column through the combining engine's appender, in its types,
+each chosen to hold every value of the column exactly:
+
+| An input's column | Loaded as | Refused |
+| --- | --- | --- |
+| Whole number | `BIGINT` where every value fits, `HUGEINT` (128 bits) otherwise | Past 128 bits |
+| Decimal | `DECIMAL(18, s)` where every value fits, `DECIMAL(38, s)` otherwise, `s` the most places its values have | Past 38 digits |
+| Double | `DOUBLE`; one that is not finite is missing, as everywhere | |
+| Text | `VARCHAR` as given, blanks and case kept | |
+| True or false | `BOOLEAN` | |
+| Date | `DATE` | |
+| Date and time, an instant | `TIMESTAMPTZ`, floored to the microsecond | Where it had digits finer than a microsecond and the rest uses it `exact` |
+| Date and time without a zone | `TIMESTAMP`, its wall clock, floored likewise; an instant where only passed on from a source whose zone is not the rest's | As above; where the rest computes with it and its source's zone is not another such column's |
+| Time of day | `TIME`, floored likewise | As above |
+| Binary | Its placeholder text, as a result shows it (`<12 bytes>`) | |
+| Anything else (JSON, an identifier, a list) | Its text, passed through, never compared | |
+
+A value the column's type cannot hold (a date that is no day: a 13th
+month, 30 February, an hour of 25, a 60th second; a time of day may be
+24:00:00 exactly) refuses the question when it is kept, before the
+combining engine sees it, naming the column and its input and never the
+value: "Visits from Shop copy: seen_at holds a value that is no date and
+time: a month, a day, or an hour past its last. Correct it at its data
+source, or filter it out, to combine it with other data." One the driver
+handed over that is not of the column's type is missing, and the column
+says so, as a result does. The tables are `i1`, `i2`, … and their columns `c0`, `c1`, …, with
+an input's position after its columns where the rest keeps its order:
+names the combiner checks and writes itself, never one a database or a
+person wrote. The only statements besides the rest are the tables'
+definitions, from those names and the types above.
+
+Two columns the rest compares whose types do not compare are refused in
+the library's words when the question is checked, never cast.
+
+Times are floored, not kept to the nanosecond, because DuckDB 2.0.1's
+`TIMESTAMP_NS` keeps nine digits through equality, order, and interval
+arithmetic, but its `date_trunc` and `time_bucket` round to the
+microsecond first (00:00:59.9999999 falls in the next minute), and its
+cast to `TIMESTAMP` rounds too. Flooring changes no bucket of a
+microsecond or coarser, and no comparison with a constant, which Novi
+writes as a half-open range of whole milliseconds for a time finer than
+milliseconds; its least and greatest value, shown to the millisecond, are
+the same. Where a column's values had digits finer than a microsecond and
+the rest groups or sorts by it as it is, counts its distinct values,
+compares it with another column, or does anything else with it (`exact`),
+the question is refused, saying to group or filter it at its source
+first; passed through, it is shown as one source shows it.
+
+**The cap.** Grafana bounds the cells that go into a join of query
+results, 100,000 by default, and refuses past it. Here:
+
+| Limit | |
+| --- | --- |
+| What goes in | The values (rows times columns, a carried position counted as a column) all inputs of one run hand to the rest, together, each input once: 100,000 by default (`NOVI_COMBINE_MAX_VALUES`), at most a ceiling the server holds when it starts (5,000,000, set from measured times and memory: at it, two inputs of PostgreSQL or ClickHouse take 1.6 to 2.3 s and 170 to 260 MB a run, two at once about half a gigabyte; a million takes 0.4 s and 50 MB; twenty million took 7 to 9 s and 790 MB with every limit raised, and cannot be reached while one result holds 64 MB), shown with the limits the settings page shows (`limits.combineValues`). |
+| Past it | The run is refused, never cut: a join over part of an input is a wrong answer shown as a right one. Each input asks its source for at most ⌊cap ÷ its columns⌋ + 1 rows, so its statement ends at the cap; rows are counted across inputs as they arrive, and when the total passes the cap the run leaves every input's execution, whose statement is stopped at its source once no other run waits on it. Nothing of a refused run is kept: an input stopped or cut is not cached, nor is a combined answer, and every hold is given back. |
+| The refusal | `query-too-large`, in core's words (`combinedTooLargeMessage`): "Orders has more than 100,000 values to combine. Filter it, use fewer of its columns, or summarize it in a question of its own first; or ask an administrator to raise the limit." Inputs that pass it only together: "Orders and Campaigns from Marketing have more than 100,000 values to combine together: 62,000 and at least 41,000. Filter one of them, use fewer of its columns, or summarize it in a question of its own first; or ask an administrator to raise the limit." Its `details` hold the limit and, for each input, its name, its data source's where it is not the question's, the values counted, and whether it ended. |
+| What comes out | A result like any other: the row limit, the size limit, and "in no particular order" hold as for every question. No second cap. |
+| Time | The run's one time limit covers its inputs and the combining. Its waits for a turn (an input's, for a place or room for its values; the combining step's, for a place or room for its answer) stop its time as any run's do: while any of them waits, the run's time is not counted, and each input starts with what is left. No second timer. |
+| Inputs | At most 16 for one question (`MAX_INPUTS` in the query library), each a statement at its source and a place of the person's while it runs; identical reads are one input. A question planned with more is refused when it is checked, in the library's words (`tooManyInputs`): "This question combines 17 reads of its data sources, more than the 16 Novi combines in one question. Join the tables of one data source together in a question of that source first, then join that question here." Below it, one run reads at most 32 saved questions and 256 tables, repeats counted, as any run. |
+| Combining steps at once | At most `NOVI_COMBINE_AT_ONCE` (2) on each server, each within `NOVI_COMBINE_MEMORY_MB` and two threads, set from the same measures. A place is a person's, as a place at a source is: one person (counted as their runs are; the system's work as one more person) holds at most every place but one, and at least one, so two tabs of one person never hold them all. Each person waits in a line of their own, and a free place goes to the people waiting in turn, not to the oldest request; the lines hold what a source's lines hold (50 runs in all, 20 of one person's, `RunLimits.queueLength` and `userQueueLength`), and a run past either is refused at once. A run waits within its wait for a turn, then is refused with `rate-limited`: "You already have a question combining data sources on this server. Wait for it to finish, or close a dashboard or tab you no longer need, then try again." where the person holds their share or fills their line, and "The server is busy combining data sources for other questions. Try again in a moment." only where others hold the places. |
+
+**Memory counted and memory held.** A kept value is counted at the
+larger of its bytes as sent (`valueBytes`, as a result's) and what it
+costs held (`heldBytes`: its slot, a string's header, and its characters
+at a byte each), so what the server counts holds in real memory within
+the factor it states for a result: about the count, at most twice it.
+Measured for a million and five million kept values of one column, the
+process's heap after keeping against the count:
+
+| Kept | Held ÷ counted | The process's peak while keeping (batches read included) ÷ counted |
+| --- | --- | --- |
+| Whole numbers (kept as their digits) | 1.08 | 1.6 to 2.0 |
+| Doubles | 0.44 | 1.3 to 1.6 |
+| Text of 20 characters | 1.09 to 1.12 | 1.4 to 1.6 |
+| Text of 20 characters past Latin-1 (two bytes each) | 1.36 | 2.0 |
+| Text of 200 characters | 1.02 | 1.2 to 1.3 |
+
+A combined download's answer is held the same way: each value as the
+combining step sent it (a whole number as its digits, binary as the text
+that stands for it), a column at a time, counted as kept values are.
+Measured for a million rows, the heap after holding against the count:
+
+| Held, a row | Held ÷ counted | The process's peak while holding ÷ counted |
+| --- | --- | --- |
+| One true or false | 1.33 | 4.9 |
+| One whole number | 1.08 | 1.9 |
+| Six short texts (up to 8 characters) | 1.08 | 1.8 |
+| One double | 0.44 | 1.2 |
+| Text of 20 characters | 1.10 | 1.5 |
+| Text of 20 characters past Latin-1 | 1.34 | 1.8 |
+| Text of 200 characters | 1.02 | 1.3 |
+
+The peak for one true or false a row is the batches read while holding,
+beside 8 MB held.
+
+- An input is a statement like any: its key holds its source, the
+  source's settings version and metadata generation, its text and bound
+  values, each row policy as applied, the zones, its row bound, and that
+  its values are kept for combining. It is kept only when it ended within
+  its bound, for its source's lifetime, and shared by every run whose
+  input is the same statement, whichever question it is for, on this
+  server or another (claimed as any statement is).
+- The combined answer is not kept: a run combines again over its inputs,
+  most of them from the cache, so it is never older than its
+  shortest-lived input, and nothing of it outlives a change of any of
+  its sources. Its key holds the rest's statement and values, the
+  combining limits, and each input's key in order: identical combined
+  runs on one server share one execution, and one person's goes to
+  another only where every input's statement and bound values are the
+  same for both, row policies included.
+- Across servers, inputs are shared, not the combining step: each
+  server combines for its own runs. A server stopped while an input runs
+  gives that input's claim up (killed, its claim lapses with its lease),
+  and a run waiting on another server takes it over; stopped or killed
+  while it combines, its own runs end at once, and no other server waits
+  on it. `pnpm several-servers --only combined` checks both with real
+  processes.
+
+**What is recorded.** One `query_executions` row a run, with what its
+inputs' statements read added together, so what counts a person's reads
+(an agent's budget) counts every input. Each input that started has a
+row of its own in `query_execution_inputs`: its position, data source,
+statement hash, time, rows kept, whether the cache answered, its error,
+and what its statement read. A count or list of runs by data source
+reads those rows for a combined run, one for each source it read, with
+that input's own numbers; nothing in the app counts runs by source yet.
+They go with their run's row.
+
+**What a failure says.** An input's failure is said as its own source
+says it, and the step that combines as itself ("The step that combines
+this question's data sources could not compute it …"). The combining
+engine's own words may quote a value ("Overflow in addition of INT128
+(… + 1)"): they are shown only to people who may write SQL on every
+source of the question, and never logged or recorded. A record holds the
+error's code; a log, a Novi error's code and message, which hold no value.
+
+**What access asks.** A combined question reads every table of every
+input, and every place that asks what a question reads asks it of each:
+
+| Where | Asks |
+| --- | --- |
+| A run | The whole graph at once, before anything runs: a saved question run as saved needs `view` on every table of every source it reads; a query composed (the builder, a drill, an agent) `query` on each; a question in SQL anywhere in it, that question's whole source. A data source the person may not use answers as one that is not there, whichever input it is. |
+| Row policies | Each in its own input's statement, with the person's attributes. |
+| Lists | `questions.read_tables` names each table's data source where it is not the question's (and only then), and a list's statement judges each table at its own source; a question built on one of another source is read as one built on its own. `reads_basis` holds the question's own source's metadata generation alone, and the job that works its tables out again is its own source's: a join of another data source names its table, so what it reads there depends on no metadata, and what it reads through a saved question of another source is that question's row, decided as it is. |
+| Dependents | Questions of every source built on it (`built_on`). |
+| The access a person is shown | Who may see its data: every table of every source, each judged at its own (`access/readers.ts`). |
+| Moving, the trash | As for one source: decided on every table the question reads; a question in the trash that one of another source is built on refuses its run, as one of its own does. Saving a copy is saving a query the person composed. |
+| "View the SQL" | `native` on every source it reads; it shows each input's statement under its source's name, then the combining statement. Anyone else is answered as for one source whose SQL they may not see. |
+| Downloads, drills, previews | Combined, under the cap, as any run: a drill and a step's preview are queries the person composed, so they need `query` on each source; a download's answer is combined whole before its file's first byte, within a run's time (`NOVI_QUERY_TIMEOUT_SECONDS`, within the download's own), and held as an input is kept, a column at a time, counted at what it costs held: within the bytes one result may hold (`NOVI_QUERY_MAX_RESULT_MB`), among the server's held results as its person's, until its file is read or its time is up. Past that it is refused, never cut: "This combined question's answer is larger than Novi holds of one answer to download it. Filter or summarize the question, or download each data source's part as a question of its own." The combining database is dropped and its place given back before the file starts, so a download read slowly, or not at all, holds no place to combine. |
+| Value lists | A field's values are of one table, never combined. A dashboard filter's choices are listed only for a card the person may run as saved, decided whole first, and are the question cut at the wired column's step, as on one source ([Value lists](#running-a-query)): a cut that reads several sources is a combined run as saved, as the person, under the cap and the list's limits, reading the card's own inputs. A filter applied to the card binds before the question is planned, so it moves into an input where the planning rules allow. Wiring one to a joined column is judged as the save judges any wire: the card's query with the condition, composed, on every source. |
+
+A person who may not read one input is answered exactly as for a question
+of one source whose table they may not read.
+
+**In the builder.** The join's list of data is the picker every list of
+data is (`DataList`): the question's own data source first, then each
+other data source the person may build on (`query`, and an engine that
+builds questions), each under its name, its tables and saved questions
+read in parts and searched on the server as anywhere. The routes it reads
+are those of one source (`datasourceRoutes.list`, `metadataRoutes.tableList`
+with `buildable`, `metadataRoutes.questions`), each answering for its
+own source as it does today; nothing new lists another source.
+
+- A table of another source is joined naming its data source; a saved
+  question names none, as in the model. No key leads from one data
+  source to another, so its columns are always paired by hand.
+- The page's metadata (`questionMetadata`) knows each listed data source
+  by name, with the tables of it the question reads, read through the
+  same cache by data source. A column's field is found in its own data
+  source, for its value list and profile; the person may build on the
+  question only where they may query every table of every source it
+  reads, as the server judges.
+- The sentence names the other source ("with matching Channels from
+  Marketing"), and a refusal of the run (over the cap, an input refused)
+  is the server's one sentence, shown where any run's failure is.
+- What the builder offers is checked against the question's own engine:
+  the functions and the rows a join may keep. The combining engine may
+  run more after a join of another source; the server checks what runs
+  where when it plans.
+
+The `combined` walkthrough adds a second embedded source beside the sample
+on a new installation and builds, charts, and saves such a question at a
+laptop's width and a phone's.
+
+**Agents.** `check_query`, `run_query`, and `draft_question` take a
+combined question as they take any, as the person and within the token's
+data sources: a token not given one of its sources is answered as for a
+table it may not see, and nothing is drafted. A `run_query` call takes a
+statement of the day's budget for each input, counted as a run of one
+source is (one for an input the cache answers, as for a run the cache
+answers), all taken before any runs or none
+([Budgets](#budgets)), and the bytes every input read.
+`check_query`'s sentence names the other data source as the builder's
+does. The descriptions say how a join names another data source, that a
+query is read in parts (at most 16) under the cap and refused over it,
+what a call costs, and (`describe_table`) that a table the person may
+query may be joined from a question of another source.
+
+**Not in this piece.**
+
+- SQL written by hand over several sources: it needs an engine locked
+  down for people's own text, and a review of its own.
+- A dashboard's filters reaching inside a saved question used as an
+  input, as for a question built on a question today.
+- Inputs appended one under another.
+- Metrics over several sources, which follow with the semantic layer.
+- Times stored without a zone, from sources whose zones differ, where
+  the rest computes with them: refused, naming both sources and saying
+  to set both to one zone or use a time with a zone (passed through, they
+  are not refused). A limit to lift by reading each as an instant in its
+  own source's zone.
 
 ## Results
 
@@ -3444,8 +3900,12 @@ too, for scheduled reports, and titles a chart's items the same way.
   no), names it after the column most of the questions have as their own,
   and wires it at once to every card that has that field or reaches it one
   foreign key away; a field another filter of the kind already filters
-  comes last. A card that reaches the field by two keys equally near (a
-  shipping and a billing address) is left for the person to wire. A
+  comes last. A field is of one data source: a card joining a table of
+  another data source has that data source's field, and a table of the
+  same name in another data source is another field (`sameColumnAcross`
+  in the query library). A card that reaches the field by two keys
+  equally near (a shipping and a billing address) is left for the person
+  to wire. A
   question added later, or replacing a card's, is fetched with its
   metadata and wired to each filter the same way before its card is
   placed, in the one step Undo takes back. A click
@@ -4104,8 +4564,10 @@ answered to that).
 - **A question keeps what it reads** beside its query: every table its
   query reads itself (its source, its joins' sources, and the tables it
   reaches through foreign keys, as the query pipeline resolves them;
-  `read_tables`), the questions it is built on (`built_on`, null for
-  none), and the longest chain of questions under it (`depth`). The
+  `read_tables`, each table of another data source naming it, and each
+  judged at its own), the questions it is built on, of any data source
+  (`built_on`, null for none), and the longest chain of questions under
+  it (`depth`). The
   questions built on one the person may not read are found once for a
   list, walking up through the index on `built_on`.
 - **What a key reaches can change without a save.** It depends on the
@@ -4389,12 +4851,16 @@ server's.
   counters, and refused (`rate-limited`, with when to try again) when
   either budget is spent. The count is one statement on the counter's
   row, so servers asking at once for a budget's last call pass it once.
-- A statement at a data source is taken from the budgets before it runs,
-  the same way: one conditional statement on the token's counter, then
-  one on the person's, each taking it only while the day's statements are
-  fewer than the budget. Calls at once, on any servers, run no more
-  statements than either budget holds; one the person's budget refuses
-  stays taken from the token's.
+- The statements a call runs at data sources are taken from the budgets
+  together once its run is planned, before any runs
+  (`RunEnvironment.statements`): one for a question of one source, one
+  for each input of a question over several, and the same where the
+  cache answers. In one transaction, a conditional statement on the
+  token's counter and one on the person's each take them only while the
+  day's statements stay within the budget; where either has too few
+  left, neither takes any and the call is refused, saying how many are
+  left and how many it needs. Calls at once, on any servers, run no more
+  statements than either budget holds.
 - What a call returned and read (rows, bytes returned, bytes read) is
   added when it ends. Calls running at once when one of those budgets
   runs out finish, so those budgets can be passed by what they return.
@@ -4966,10 +5432,13 @@ startup.
 | `NOVI_QUERY_SHARED_CACHE_MB` | `1024` | PostgreSQL mode: cached results kept in the application database for every server, as stored (compressed and sealed); between tidies it may hold about a quarter more per server writing. |
 | `NOVI_STOP_NOT_READY_SECONDS` | `2` in PostgreSQL mode, `0` in embedded mode | How long a stopping server answers not ready, still serving, before it stops. |
 | `NOVI_DOWNLOAD_MAX_ROWS` | `1000000` | The most rows a download writes. |
-| `NOVI_DOWNLOAD_TIMEOUT_SECONDS` | `1800` | How long a download may take. |
+| `NOVI_DOWNLOAD_TIMEOUT_SECONDS` | `1800` | How long a download may take, from its start to its client's reading of its last byte. |
 | `NOVI_TABLE_MAX_SKIP_ROWS` | `100000` | The most rows one window of a table's reading skips past the last rows read (a jump down the scrollbar); past it the window is refused with words that say to scroll, sort the other way, or filter. See [Large tables](#large-tables). |
 | `NOVI_VALUES_TIMEOUT_SECONDS` | `10` | How long listing a filter's values may take; past it the list is incomplete and the widget a search box. |
-| `NOVI_QUERY_HELD_RESULTS_MB` | four times `NOVI_QUERY_MAX_RESULT_MB` | Results the server holds at once, across sources and requests; a run executes only when its result limit fits. |
+| `NOVI_QUERY_HELD_RESULTS_MB` | four times `NOVI_QUERY_MAX_RESULT_MB` | Results the server holds at once, across sources and requests; a run executes only when its result limit fits, and what one person keeps takes at most half. |
+| `NOVI_COMBINE_MAX_VALUES` | `100000` | The values (rows times columns) all inputs of one question over several data sources may hand to the step that combines them, together; past it the run is refused. At most `5000000`. |
+| `NOVI_COMBINE_AT_ONCE` | `2` | Combining steps each server runs at once. |
+| `NOVI_COMBINE_MEMORY_MB` | `256` | The memory one combining step may use, held among the results the server holds. |
 
 - **Migrations** run at startup under an advisory lock, or as a separate
   `migrate` step, all of them in one transaction: one that fails leaves
@@ -5076,6 +5545,13 @@ packages named in configuration is on the [roadmap](roadmap.md).
   held between a server's steps, and on a PostgreSQL server, each with
   pools of their own; `pnpm several-servers` runs real server processes on
   one PostgreSQL, stopped, killed, and suspended.
+  A question over several data sources is answered combined and as one
+  source answers it, value for value: on SQLite with DuckDB, and on
+  PostgreSQL with ClickHouse and with MariaDB servers the tests start
+  (numbers at their limits, missing values on each side of each join kind,
+  times of two zones, text with blanks and case). It is stopped and runs
+  out of time at each point it waits or works at, and each statement it
+  ran is seen stopped at its source.
 - `viz`: every visualization runs the conformance tests from its own test
   file (it fits and misfits, resolves, keeps and drops settings, and draws
   as Herceg or its renderer accepts); a visualization defined in a test

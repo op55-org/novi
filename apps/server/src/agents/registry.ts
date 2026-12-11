@@ -57,11 +57,11 @@ export interface ToolContext {
   /** One "now" for the call, in epoch milliseconds. */
   now: number;
   /**
-   * Takes one statement of the day's budgets, before a statement runs at a
-   * data source; refuses the call when the token's or the person's has none
-   * left.
+   * Takes `count` statements of the day's budgets, before any of them runs
+   * at a data source: all of them, or none, refusing the call when the
+   * token's or the person's has fewer left.
    */
-  takeStatement(): Promise<void>;
+  takeStatements(count: number): Promise<void>;
   /** Tells the registry what the call returned and read: rows and bytes. */
   used(usage: Partial<Usage>): void;
 }
@@ -205,6 +205,8 @@ const SAID: Record<ErrorCode, string> = {
   "invalid-query":
     "The query is not valid. data.problems says where and what; correct the query and check it again with check_query.",
   "query-failed": "The data source could not run the query. Check the query, then try again.",
+  "query-too-large":
+    "The query combines more values from its data sources than this installation allows. data.reason says which and how many; summarize or filter the largest in a question of its own first.",
   "query-timeout":
     "The query took longer than this installation allows. Ask for less, or narrow it.",
   "query-cancelled": "The call was cancelled.",
@@ -340,9 +342,9 @@ export async function callTool(
           rowsPerCall: settings.rowsPerCall,
           site: services.config.site.origin,
           now: services.clock.now().getTime(),
-          async takeStatement() {
+          async takeStatements(count) {
             try {
-              await counted.takeStatement();
+              await counted.takeStatements(count);
             } catch (error) {
               // As a spent budget at the call's start: in Novi's words, recorded once in its day.
               if (!(error instanceof BudgetSpent)) throw error;

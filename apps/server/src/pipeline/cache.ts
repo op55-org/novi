@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { Collected } from "@novi/connectors";
+import type { Collected, Kept } from "@novi/connectors";
 import type { ColumnDecoding } from "@novi/core";
 import type { ClaimedWrite } from "./claims.ts";
 
@@ -52,6 +52,12 @@ export interface CacheKeyParts {
   maxRows: number;
   maxBytes: number;
   decodings: readonly ColumnDecoding[] | null;
+  /**
+   * `combining` for an input of a question over several data sources,
+   * whose values are kept exactly rather than collected; absent otherwise,
+   * so no other run's entry is found by it.
+   */
+  purpose?: "combining" | undefined;
 }
 
 /** The key for these parts: a digest, so entries hold no statement text or values as keys. */
@@ -64,7 +70,13 @@ export function cacheKey(parts: CacheKeyParts): string {
 
 /** A result as cached: the collected rows, how long the data source took, and when. */
 export interface CachedResult {
+  /**
+   * The rows as a result holds them; for an input of a question over
+   * several data sources (`kept`), no columns, and its row count and bytes.
+   */
   collected: Collected;
+  /** For an input of a question over several data sources: its values, kept exactly. */
+  kept?: Kept | undefined;
   durationMs: number;
   /** Epoch milliseconds. */
   computedAt: number;
@@ -208,7 +220,7 @@ export class MemoryResultStore implements ResultStore {
     result: CachedResult,
     meta: Pick<StoredEntry, "id" | "datasourceId" | "expiresAt">,
   ): StoredEntry | null {
-    const bytes = resultBytes(result.collected) + key.length + 256;
+    const bytes = resultBytes(result) + key.length + 256;
     if (bytes > this.#largestBytes || this.#maxBytes <= 0) return null;
     this.delete(key);
     const entry: StoredEntry = {
@@ -257,9 +269,14 @@ export class MemoryResultStore implements ResultStore {
   async stop(): Promise<void> {}
 }
 
-/** About how many bytes a collected result takes in memory. */
-function resultBytes(collected: Collected): number {
+/** About how many bytes a result takes in memory. */
+function resultBytes(result: CachedResult): number {
   let bytes = 0;
+  for (const column of result.kept?.columns ?? []) {
+    for (const value of column.values)
+      bytes += typeof value === "string" ? 2 * value.length + 16 : 8;
+  }
+  const collected = result.collected;
   for (const column of collected.columns) {
     const data = column.data;
     if (Array.isArray(data)) {

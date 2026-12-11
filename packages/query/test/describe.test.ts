@@ -458,6 +458,7 @@ group("requiredMetadata", () => {
     expect(requiredMetadata(query)).toEqual({
       tables: [{ schema: "public", table: "orders" }],
       questions: [QUESTION],
+      sources: [],
     });
     expect(requiredMetadata(query, metadata).tables).toEqual([
       { schema: "public", table: "orders" },
@@ -480,7 +481,7 @@ group("requiredMetadata", () => {
           },
         ],
       }),
-    ).toEqual({ tables: [{ schema: "public", table: "orders" }], questions: [] });
+    ).toEqual({ tables: [{ schema: "public", table: "orders" }], questions: [], sources: [] });
   });
 
   it("is used with custom columns that read foreign keys too", () => {

@@ -71,10 +71,30 @@ const valuesRequestShape = {
   limit: z.coerce.number().int().min(1).max(1000).optional(),
 };
 
-/** A statement as the data source receives it: its text, and the values bound to its placeholders. */
+const statementParamsSchema = z.array(z.union([z.string(), z.number(), z.boolean(), z.null()]));
+
+/**
+ * A statement as the data source receives it: its text, and the values
+ * bound to its placeholders. For a question over several data sources,
+ * `inputs` holds each input's statement as its data source receives it,
+ * under that source's name and the input's, and `text` is the statement
+ * that combines them; such a question cannot be converted to SQL.
+ */
 export const sqlStatementSchema = z.strictObject({
   text: z.string(),
-  params: z.array(z.union([z.string(), z.number(), z.boolean(), z.null()])),
+  params: statementParamsSchema,
+  inputs: z
+    .array(
+      z.strictObject({
+        /** The input's data source, as people read it. */
+        source: z.string(),
+        /** The input, as people read it: its table's or saved question's name. */
+        name: z.string(),
+        text: z.string(),
+        params: statementParamsSchema,
+      }),
+    )
+    .optional(),
 });
 export type SqlStatement = z.infer<typeof sqlStatementSchema>;
 
@@ -285,7 +305,7 @@ export const runRoutes = {
     body: z.strictObject({ query: structuredQuerySchema }),
     response: sqlStatementSchema,
     summary:
-      "The statement a structured query compiles to, for “View the SQL” and “Convert to SQL”. Needs `native` on its data source.",
+      "The statement a structured query compiles to, for “View the SQL” and “Convert to SQL”. Needs `native` on its data source; over several data sources, on each, and each input's statement is given too.",
   }),
   fieldValues: defineRoute({
     method: "GET",

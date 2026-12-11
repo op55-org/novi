@@ -773,9 +773,17 @@ export const dashboards = pgTable(
 
 export const QUERY_TYPES = ["structured", "native"] as const;
 
-/** Every table a question's query reads itself, by schema and name. */
+/**
+ * Every table a question's query reads itself, by schema and name, each
+ * of another data source than the question's naming it (and only those,
+ * so a question of one data source is written one way).
+ */
 export const readTablesSchema = z.array(
-  z.strictObject({ schema: z.string().nullable(), table: z.string() }),
+  z.strictObject({
+    datasourceId: z.uuid().optional(),
+    schema: z.string().nullable(),
+    table: z.string(),
+  }),
 );
 
 /**
@@ -1159,6 +1167,45 @@ export const queryExecutions = pgTable(
     index("query_executions_started_idx").on(t.startedAt),
     index("query_executions_user_idx").on(t.userId),
     index("query_executions_reading_idx").on(t.readingId),
+  ],
+);
+
+/**
+ * Each input of a question over several data sources, of one run: the run
+ * is recorded once (`query_executions`, for its person, its history, and an
+ * agent's budget), and each data source it read is here with that input's
+ * own numbers, so whatever counts runs by data source counts it at each.
+ * Removed with its run.
+ */
+export const queryExecutionInputs = pgTable(
+  "query_execution_inputs",
+  {
+    /** The id the input's statement ran under at its source (`RunOptions.runId`). */
+    id: uuid("id").primaryKey(),
+    executionId: uuid("execution_id")
+      .notNull()
+      .references(() => queryExecutions.id, { onDelete: "cascade" }),
+    /** The input's place among the run's, from 1. */
+    position: integer("position").notNull(),
+    datasourceId: uuid("datasource_id").references(() => dataSources.id, {
+      onDelete: "set null",
+    }),
+    startedAt: at("started_at").notNull(),
+    /** A hash of its statement; neither the statement nor its values are stored. */
+    queryHash: text("query_hash"),
+    durationMs: integer("duration_ms"),
+    rowCount: integer("row_count"),
+    /** Whether its rows came from the cache or another run's execution of the same statement. */
+    cacheHit: boolean("cache_hit").notNull().default(false),
+    errorCode: text("error_code"),
+    rowsRead: bigint("rows_read", { mode: "number" }),
+    bytesRead: bigint("bytes_read", { mode: "number" }),
+    bytesBilled: bigint("bytes_billed", { mode: "number" }),
+    readFinal: boolean("read_final"),
+  },
+  (t) => [
+    index("query_execution_inputs_execution_idx").on(t.executionId),
+    index("query_execution_inputs_source_idx").on(t.datasourceId, t.startedAt),
   ],
 );
 

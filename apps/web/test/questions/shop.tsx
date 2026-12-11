@@ -73,9 +73,19 @@ export function ran(api: FakeQuestionApi): StructuredQuery {
   return query;
 }
 
-/** The last query run, as its sentence reads. */
+/** The last query run, as its sentence reads, knowing the other data sources it may join. */
 export const said = (api: FakeQuestionApi) =>
-  sentenceText(sentence(ran(api), questionMetadata(api.datasource, api.tables, {}).provider));
+  sentenceText(
+    sentence(
+      ran(api),
+      questionMetadata(
+        api.datasource,
+        [...api.tables, ...api.others.flatMap((other) => other.tables)],
+        {},
+        [api.datasource, ...api.others.map((other) => other.source)],
+      ).provider,
+    ),
+  );
 
 /** Opens Add and chooses `kind` in it; the popover it opened. */
 export async function add(user: ReturnType<typeof userEvent.setup>, kind: string) {

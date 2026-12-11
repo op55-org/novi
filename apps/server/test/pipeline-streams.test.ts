@@ -1,5 +1,6 @@
 import {
   dashboardRoutes,
+  type NoviError,
   newId,
   questionRoutes,
   ResultAssembler,
@@ -304,9 +305,9 @@ describe("the bound on results the server holds", () => {
   it("waits in order, and gives back what a result does not use", async () => {
     const memory = new ResultMemory(100, 1_000);
     const signal = new AbortController().signal;
-    const first = await memory.reserve(80, signal);
+    const first = await memory.reserve("ada", 80, signal);
     let second = false;
-    const waiting = memory.reserve(80, signal).then((hold) => {
+    const waiting = memory.reserve("bo", 80, signal).then((hold) => {
       second = true;
       return hold;
     });
@@ -318,6 +319,174 @@ describe("the bound on results the server holds", () => {
     hold.release();
     first.release();
     expect(memory.held).toBe(0);
+  });
+
+  /**
+   * What one person keeps (sizes known) takes at most half of what the
+   * server holds (50 of 100 here) with what they ask; a person who keeps
+   * nothing may always take one; the system's own work (null) is one more
+   * person. A running statement's worst case (`running`) is the server's
+   * alone until its result is read (a number: read to that size).
+   */
+  type Kind = "known" | "running" | number;
+  const SHARES: {
+    case: string;
+    holds: [string | null, number, Kind?][];
+    asks: [string | null, number, Kind?];
+    answer: "held" | "their own share" | "the server is busy";
+  }[] = [
+    {
+      case: "four running statements of one person, as many as they may run",
+      holds: [
+        ["ada", 25, "running"],
+        ["ada", 25, "running"],
+        ["ada", 25, "running"],
+      ],
+      asks: ["ada", 25, "running"],
+      answer: "held",
+    },
+    {
+      case: "a running statement beside little kept",
+      holds: [["ada", 10]],
+      asks: ["ada", 40, "running"],
+      answer: "held",
+    },
+    {
+      case: "a running statement beside what they keep",
+      holds: [["ada", 40]],
+      asks: ["ada", 20, "running"],
+      answer: "their own share",
+    },
+    {
+      case: "a result read to its size, then more",
+      holds: [["ada", 60, 45]],
+      asks: ["ada", 10],
+      answer: "their own share",
+    },
+    {
+      case: "running statements, then what is kept",
+      holds: [
+        ["ada", 40, "running"],
+        ["ada", 40, "running"],
+      ],
+      asks: ["ada", 15],
+      answer: "held",
+    },
+    { case: "a first reservation past half", holds: [], asks: ["ada", 80], answer: "held" },
+    { case: "up to half", holds: [["ada", 30]], asks: ["ada", 20], answer: "held" },
+    {
+      case: "past half",
+      holds: [["ada", 30]],
+      asks: ["ada", 30],
+      answer: "their own share",
+    },
+    {
+      case: "past half in several holds",
+      holds: [
+        ["ada", 25],
+        ["ada", 25],
+      ],
+      asks: ["ada", 1],
+      answer: "their own share",
+    },
+    {
+      case: "another's half beside one's own",
+      holds: [["ada", 50]],
+      asks: ["bo", 50],
+      answer: "held",
+    },
+    {
+      case: "within one's share, past the server's room",
+      holds: [
+        ["ada", 50],
+        ["bo", 40],
+      ],
+      asks: ["cy", 20],
+      answer: "the server is busy",
+    },
+    {
+      case: "the system's work, at its own share",
+      holds: [[null, 50]],
+      asks: [null, 10],
+      answer: "their own share",
+    },
+    {
+      case: "a person beside the system's half",
+      holds: [[null, 50]],
+      asks: ["ada", 50],
+      answer: "held",
+    },
+  ];
+
+  it.each(SHARES)("for $case: $answer", async ({ holds, asks, answer }) => {
+    const memory = new ResultMemory(100, 1_000);
+    const signal = new AbortController().signal;
+    const reserve = (person: string | null, bytes: number, kind: Kind, until?: number) =>
+      kind === "known"
+        ? memory.reserve(person, bytes, signal, until)
+        : memory.reserveWorstCase(person, bytes, signal, until);
+    for (const [person, bytes, kind = "known"] of holds) {
+      const hold = await reserve(person, bytes, kind);
+      if (typeof kind === "number") hold.shrink(kind);
+    }
+    // Waiting no longer than now: the answer is what it would be after any wait.
+    const got = await reserve(asks[0], asks[1], asks[2] ?? "known", performance.now()).then(
+      () => "held" as const,
+      (error: NoviError) =>
+        /as one person may/.test(error.message)
+          ? ("their own share" as const)
+          : /busy holding other large results/.test(error.message)
+            ? ("the server is busy" as const)
+            : error.message,
+    );
+    expect(got).toBe(answer);
+  });
+
+  it("passes over a person at their share, and holds no one else up behind them", async () => {
+    const memory = new ResultMemory(100, 10_000);
+    const signal = new AbortController().signal;
+    const first = await memory.reserve("ada", 40, signal);
+    const order: string[] = [];
+    const theirs = memory.reserve("ada", 30, signal).then((hold) => {
+      order.push("ada's second");
+      return hold;
+    });
+    const others = await memory.reserve("bo", 30, signal);
+    order.push("bo's");
+    expect({ order, waiting: memory.waiting, ada: memory.heldBy("ada") }).toEqual({
+      order: ["bo's"],
+      waiting: 1,
+      ada: 40,
+    });
+    // Within their share again once their first result is read.
+    first.shrink(10);
+    const second = await theirs;
+    expect({ order, held: memory.held, ada: memory.heldBy("ada") }).toEqual({
+      order: ["bo's", "ada's second"],
+      held: 70,
+      ada: 40,
+    });
+    for (const hold of [first, second, others]) hold.release();
+    expect({ held: memory.held, ada: memory.heldBy("ada"), bo: memory.heldBy("bo") }).toEqual({
+      held: 0,
+      ada: 0,
+      bo: 0,
+    });
+  });
+
+  it("refuses a person who waited past their share in words of their own results", async () => {
+    const memory = new ResultMemory(100, 10_000);
+    const signal = new AbortController().signal;
+    await memory.reserve("ada", 50, signal);
+    const error = await memory
+      .reserve("ada", 10, signal, performance.now() + 20)
+      .catch((failure: NoviError) => failure);
+    expect(error).toMatchObject({
+      code: "rate-limited",
+      message:
+        "Your open results and downloads already hold as much of this server's memory as one person may. Let a download finish or cancel it, or close a dashboard or tab you no longer need, then try again.",
+    });
+    expect(memory.waiting).toBe(0);
   });
 });
 

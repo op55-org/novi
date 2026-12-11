@@ -28,9 +28,11 @@ export function tableColumn(
   ref: ColumnExpr,
   outputName: string,
   prefix?: string,
+  datasourceId?: string,
 ): ScopeColumn {
   const field: FieldOrigin = { schema: relation.schema, table: relation.name, column: info.name };
   if (from.kind === "via") field.via = [...from.path];
+  if (datasourceId !== undefined) field.datasourceId = datasourceId;
   return {
     ref,
     name: info.name,
@@ -55,6 +57,7 @@ export function describedColumn(
   ref: ColumnExpr,
   outputName: string,
   prefix?: string,
+  field: FieldOrigin | undefined = description.field,
 ): ScopeColumn {
   return {
     ref,
@@ -67,7 +70,7 @@ export function describedColumn(
     visibility: "visible",
     from,
     read: { type: "position", index, description },
-    field: description.field,
+    field,
     display: description.display,
   };
 }
@@ -288,6 +291,8 @@ export function foreignKeyOf(
   column: ScopeColumn,
   metadata: MetadataProvider,
 ): FieldRef | undefined {
+  // A key leads within its own data source: one of another data source's table leads nowhere here.
+  if (column.field?.datasourceId !== undefined) return undefined;
   if (column.read.type === "table") return column.read.info.foreignKey ?? undefined;
   const field = column.field;
   if (!field) return undefined;

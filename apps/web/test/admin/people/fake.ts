@@ -27,7 +27,7 @@ import { partOf } from "../../wire.ts";
 import { type Answer, type Call, field, ok, refuse, table } from "../harness.tsx";
 
 /** The server's limits, as its settings say them. */
-const LIMITS = { downloadRows: 1_000_000 };
+const LIMITS = { downloadRows: 1_000_000, combineValues: 100_000 };
 
 /**
  * Novi's people, groups, permissions, and settings in memory, answering as

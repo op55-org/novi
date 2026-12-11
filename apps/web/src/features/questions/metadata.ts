@@ -6,13 +6,14 @@ import {
   type MetadataProvider,
   metadataFrom,
   type Query,
-  type QueryColumn,
+  type Question,
+  type QuestionInfo,
   questionRoutes,
   type StructuredQuery,
   type TableMetadata,
   toRelationInfo,
 } from "@novi/core";
-import { type EditContext, requiredMetadata, tablesToRead } from "@novi/query";
+import { type EditContext, requiredMetadata, type SourceTableRef, tablesToRead } from "@novi/query";
 import { type QueryClient, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef } from "react";
 import {
@@ -30,14 +31,19 @@ import {
  * What the query library needs to know about a question's data, from the
  * metadata API (which lists only what the person may see), and what the
  * page needs beside it: each field's id (for its values), each table's
- * access, and the data source's.
+ * access, and the data source's. Other data sources the person may use
+ * are known by name, with the tables of theirs the question reads.
  */
 export interface QuestionMetadata {
   provider: MetadataProvider;
   datasource: DatasourceSummary | undefined;
+  /** The tables held, of the question's data source and of others it joins. */
   tables: readonly TableMetadata[];
-  /** The field a column's values come from, by where it is. */
-  field(origin: Pick<FieldOrigin, "schema" | "table" | "column">): Field | undefined;
+  /** The field a column's values come from, by where it is: of its data source, when it names one. */
+  field(
+    origin: Pick<FieldOrigin, "schema" | "table" | "column" | "datasourceId">,
+  ): Field | undefined;
+  /** A table of the question's data source. */
   table(ref: { schema: string | null; table: string }): TableMetadata | undefined;
   /**
    * The functions the data source's engine can run, as its description
@@ -55,18 +61,68 @@ export interface QuestionMetadata {
 
 const nameKey = (schema: string | null, table: string) => `${schema ?? ""}\u0000${table}`;
 
-/** Builds the page's metadata from the API's answers. */
+/** A table's key among the tables of every data source. */
+const sourceKey = (datasourceId: string, schema: string | null, table: string) =>
+  `${datasourceId}\u0000${nameKey(schema, table)}`;
+
+/** Another data source, as the query library knows it: its name, and its tables held. */
+type OtherSources = Record<string, { name: string; tables: ReturnType<typeof toRelationInfo>[] }>;
+
+/**
+ * The data sources `listed` other than `own`, each by its name, with the
+ * tables of it among `tables`: what a question that joins one resolves
+ * against. A data source not listed is not known, and a join of it does
+ * not resolve, as one the person may not use.
+ */
+function otherSources(
+  own: string | undefined,
+  tables: readonly TableMetadata[],
+  listed: readonly { id: string; name: string }[],
+): OtherSources {
+  const others: OtherSources = {};
+  for (const source of listed) {
+    if (source.id !== own) others[source.id] = { name: source.name, tables: [] };
+  }
+  for (const table of tables) {
+    if (table.datasourceId !== own) others[table.datasourceId]?.tables.push(toRelationInfo(table));
+  }
+  return others;
+}
+
+/**
+ * Builds the page's metadata from the API's answers: `tables` of the
+ * question's data source and of others (each says its own), the saved
+ * questions it reads (each saying its data source), and `listed`, the data
+ * sources the person may use, which name the others.
+ */
 export function questionMetadata(
   datasource: DatasourceSummary | undefined,
   tables: readonly TableMetadata[],
-  questions: Readonly<Record<string, { name: string; columns: QueryColumn[] }>>,
+  questions: Readonly<Record<string, QuestionInfo>>,
+  listed: readonly { id: string; name: string }[] = [],
 ): QuestionMetadata {
-  const provider = metadataFrom(tables.map(toRelationInfo), questions);
-  const byTable = new Map(tables.map((table) => [nameKey(table.schema, table.name), table]));
+  const own = datasource?.id;
+  // Without its data source, every table is taken for the question's own, as it reads them.
+  const isOwn = (table: TableMetadata) => own === undefined || table.datasourceId === own;
+  const ownTables = tables.filter(isOwn);
+  const provider = metadataFrom(
+    ownTables.map(toRelationInfo),
+    questions,
+    otherSources(
+      own,
+      tables.filter((table) => !isOwn(table)),
+      listed,
+    ),
+  );
+  const byTable = new Map(ownTables.map((table) => [nameKey(table.schema, table.name), table]));
+  const anywhere = new Map(
+    tables.map((table) => [sourceKey(table.datasourceId, table.schema, table.name), table]),
+  );
   const fields = new Map<string, Field>();
   for (const table of tables) {
     for (const field of table.fields) {
-      fields.set(`${nameKey(table.schema, table.name)}\u0000${field.name}`, field);
+      const at = isOwn(table) ? "" : table.datasourceId;
+      fields.set(`${at}\u0000${nameKey(table.schema, table.name)}\u0000${field.name}`, field);
     }
   }
   const table = (ref: { schema: string | null; table: string }) =>
@@ -77,13 +133,25 @@ export function questionMetadata(
     tables,
     table,
     supports: datasource?.functions ? new Set(datasource.functions) : undefined,
-    field: (origin) => fields.get(`${nameKey(origin.schema, origin.table)}\u0000${origin.column}`),
+    field: (origin) => {
+      // A field names its data source only where it is not the question's own.
+      const at =
+        origin.datasourceId === undefined || origin.datasourceId === own ? "" : origin.datasourceId;
+      return fields.get(`${at}\u0000${nameKey(origin.schema, origin.table)}\u0000${origin.column}`);
+    },
     canQuery(query) {
       if (datasource !== undefined && !datasource.access.canQuery) return false;
       const reads = requiredMetadata(query, provider);
       return (
         reads.questions.every((id) => questions[id] !== undefined) &&
-        reads.tables.every((ref) => table(ref)?.access.level === "query")
+        reads.tables.every((ref) => table(ref)?.access.level === "query") &&
+        reads.sources.every(({ datasourceId, tables: theirs }) =>
+          theirs.every(
+            (ref) =>
+              anywhere.get(sourceKey(datasourceId, ref.schema, ref.table))?.access.level ===
+              "query",
+          ),
+        )
       );
     },
   };
@@ -153,14 +221,27 @@ export function planTables(
   const held = new Map<string, TableMetadata>();
   const named = new Map<string, TableAddress>();
   const missing = new Map<string, TableAddress>();
-  const at = (ref: { schema: string | null; table: string }): TableAddress => ({
-    datasourceId: query.datasourceId,
+  const at = (ref: SourceTableRef): TableAddress => ({
+    datasourceId: ref.datasourceId ?? query.datasourceId,
     schema: ref.schema,
     table: ref.table,
   });
   for (let round = 0; round < ROUNDS; round++) {
-    const tables = metadataFrom([...held.values()].map(toRelationInfo));
-    const provider: MetadataProvider = { table: tables.table, question: questions };
+    const own = [...held.values()].filter((table) => table.datasourceId === query.datasourceId);
+    const others = otherSources(
+      query.datasourceId,
+      [...held.values()].filter((table) => table.datasourceId !== query.datasourceId),
+      [...new Set([...held.values()].map((table) => table.datasourceId))].map((id) => ({
+        id,
+        name: "",
+      })),
+    );
+    const tables = metadataFrom(own.map(toRelationInfo), {}, others);
+    const provider: MetadataProvider = {
+      table: tables.table,
+      question: questions,
+      source: tables.source,
+    };
     const next = tablesToRead(query, provider, (ref) => named.has(addressId(at(ref))));
     let answered = false;
     for (const ref of next) {
@@ -204,17 +285,39 @@ export async function readQuestionTables(
 
 /**
  * `context` knowing `tables` too, as each says the person may use it: for
- * an edit made once the tables of the question it makes are read.
+ * an edit made once the tables of the question it makes are read. Those
+ * of another data source than `datasourceId`, the question's, are known
+ * as that data source's, where `context` knows it.
  */
-export function withTables(context: EditContext, tables: readonly TableMetadata[]): EditContext {
+export function withTables(
+  context: EditContext,
+  tables: readonly TableMetadata[],
+  datasourceId: string,
+): EditContext {
   if (tables.length === 0) return context;
-  const held = metadataFrom(tables.map(toRelationInfo));
+  const held = metadataFrom(
+    tables.filter((table) => table.datasourceId === datasourceId).map(toRelationInfo),
+  );
+  const elsewhere = new Map<string, MetadataProvider["table"]>();
+  for (const id of new Set(tables.map((table) => table.datasourceId))) {
+    if (id === datasourceId) continue;
+    elsewhere.set(
+      id,
+      metadataFrom(tables.filter((table) => table.datasourceId === id).map(toRelationInfo)).table,
+    );
+  }
   const before = context.metadata;
   return {
     ...context,
     metadata: {
       table: (ref) => held.table(ref) ?? before.table(ref),
       question: (id) => before.question(id),
+      source: (id) => {
+        const known = before.source?.(id);
+        const read = elsewhere.get(id);
+        if (!known || !read) return known;
+        return { name: known.name, table: (ref) => read(ref) ?? known.table(ref) };
+      },
     },
   };
 }
@@ -236,9 +339,21 @@ export function withReadQuestions(queryClient: QueryClient, context: EditContext
         const read = queryClient.getQueryData(
           apiQuery(questionRoutes.get, { params: { id } }).queryKey,
         );
-        return read ? { name: read.name, columns: read.resultColumns } : undefined;
+        return read ? questionInfo(read) : undefined;
       },
+      source: (id) => before.source?.(id),
     },
+  };
+}
+
+/** What the query library knows of a saved question the page has read: its data source too. */
+export function questionInfo(
+  question: Pick<Question, "name" | "resultColumns" | "datasourceId">,
+): QuestionInfo {
+  return {
+    name: question.name,
+    columns: question.resultColumns,
+    datasourceId: question.datasourceId,
   };
 }
 
@@ -268,9 +383,9 @@ export function useQuestionMetadata(query: StructuredQuery | null): {
   const questionsReady = questions.every((entry) => entry.data !== undefined || entry.isError);
   const questionsKey = questionData.map((entry) => entry?.id ?? "").join(",");
   const sources = useMemo(() => {
-    const found: Record<string, { name: string; columns: QueryColumn[] }> = {};
+    const found: Record<string, QuestionInfo> = {};
     for (const question of questionData) {
-      if (question) found[question.id] = { name: question.name, columns: question.resultColumns };
+      if (question) found[question.id] = questionInfo(question);
     }
     return found;
   }, [questionsKey]);
@@ -288,8 +403,9 @@ export function useQuestionMetadata(query: StructuredQuery | null): {
 
   const metadata = useMemo(() => {
     if (!complete || !plan || !datasources.data) return undefined;
-    const datasource = datasources.data.datasources.find((entry) => entry.id === datasourceId);
-    return questionMetadata(datasource, plan.held, sources);
+    const listed = datasources.data.datasources;
+    const datasource = listed.find((entry) => entry.id === datasourceId);
+    return questionMetadata(datasource, plan.held, sources, listed);
   }, [complete, entriesKey, datasources.data, datasourceId, sources]);
 
   const failed = entries.find((entry) => entry.isError && entry.data === undefined);

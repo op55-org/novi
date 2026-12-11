@@ -429,6 +429,8 @@ export const redshift: Dialect = {
   fence: null,
   mergesSubqueries: true,
   joinStrategies: new Set(["left", "inner", "right", "full"]),
+  // Equality and order by Redshift's collation (trailing spaces, `CASE_INSENSITIVE`).
+  departures: new Set(["text-order", "text-equality", "case"]),
   functions,
   quoteIdentifier: quoteWith('"'),
   namesParams: true,

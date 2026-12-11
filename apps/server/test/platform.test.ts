@@ -100,6 +100,16 @@ describe("configuration", () => {
     expect(bad).toHaveLength(2);
   });
 
+  it("holds the cap on combined values within its ceiling", () => {
+    expect(loadConfig({}, "/srv/novi").queries.combineValues).toBe(100_000);
+    expect(
+      loadConfig({ NOVI_COMBINE_MAX_VALUES: "5000000" }, "/srv/novi").queries.combineValues,
+    ).toBe(5_000_000);
+    expect(problems({ NOVI_COMBINE_MAX_VALUES: "5000001" })).toEqual([
+      'NOVI_COMBINE_MAX_VALUES is "5000001"; it must be a whole number of values, 1 to 5000000.',
+    ]);
+  });
+
   it("lets synced sources sign in as the server only when the operator says so", () => {
     expect(loadConfig({}, "/srv/novi").syncServerCredentials).toBe(false);
     expect(

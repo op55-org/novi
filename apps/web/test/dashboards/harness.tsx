@@ -741,7 +741,7 @@ export class FakeDashboardApi {
         runsKeptDays: 90,
         auditKeptDays: 730,
         revision: 0,
-        limits: { downloadRows: 1_000_000 },
+        limits: { downloadRows: 1_000_000, combineValues: 100_000 },
       });
     }
     if (route === "GET /api/v1/search" && this.refuseSearch) return this.refuseSearch;

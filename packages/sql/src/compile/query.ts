@@ -53,7 +53,24 @@ export interface TableRef {
  */
 export type NestedQuestion =
   | { type: "structured"; resolved: ResolvedQuery }
-  | { type: "native"; query: NativeQuery; values: ParameterValues };
+  | { type: "native"; query: NativeQuery; values: ParameterValues }
+  /**
+   * An input of a question over several data sources, loaded where they
+   * are combined into the table `table` (`i1`, `i2`, …: a name the
+   * compiler checks, never one a database or a person wrote), whose
+   * columns are `c0`, `c1`, … in the order of the question's columns.
+   */
+  | { type: "input"; table: string; columns: readonly InputColumn[] };
+
+/** A column of an input as it was loaded: its type there, and how it reads as a time. */
+export interface InputColumn {
+  databaseType: string;
+  /** For a date or a date and time: an instant, a reading on a zone's clock, or a day. */
+  time?: TimeRep | undefined;
+}
+
+/** The tables inputs are loaded into: `i` and a number. */
+const INPUT_TABLE = /^i[1-9][0-9]{0,3}$/;
 
 /** What statements need beyond the dialect and times. */
 export interface StatementOptions {
@@ -463,6 +480,7 @@ export class QueryCompiler {
       return { sql: raw("(SELECT 1) AS missing"), alias: "missing" };
     }
     const alias = this.statement.alias();
+    if (nested.type === "input") return this.input(nested, columns, alias);
     if (nested.type === "structured") {
       if (hasErrors(nested.resolved.diagnostics)) {
         this.statement.report(path, "invalid-clause", "A saved question this reads is not valid.");
@@ -519,6 +537,38 @@ export class QueryCompiler {
         widthUnknown: exactNumber(column.baseType) && column.databaseType === undefined,
         stored: true,
       })),
+    };
+  }
+
+  /**
+   * An input read from the table it was loaded into, its columns by
+   * position, each as the type it was loaded as, as a question in SQL's
+   * columns are read.
+   */
+  private input(
+    nested: Extract<NestedQuestion, { type: "input" }>,
+    columns: readonly QueryColumn[],
+    alias: string,
+  ): FromItem {
+    if (!INPUT_TABLE.test(nested.table) || nested.columns.length !== columns.length) {
+      throw new NoviError(
+        "internal",
+        "An input of a question over several data sources was not loaded as its statement reads it.",
+      );
+    }
+    return {
+      sql: sql`${ident(nested.table)} AS ${raw(alias)}`,
+      alias,
+      columns: columns.map((column, index): SubqueryColumn => {
+        const loaded = nested.columns[index];
+        return {
+          alias: `c${index}`,
+          type: column.baseType,
+          ...(loaded?.time !== undefined ? { time: loaded.time } : {}),
+          databaseType: loaded?.databaseType,
+          stored: true,
+        };
+      }),
     };
   }
 

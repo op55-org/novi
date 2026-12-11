@@ -11,7 +11,7 @@ export const runQuery = defineTool({
   name: "run_query",
   title: "Run a query",
   description:
-    "Runs a query document (as check_query takes it), or a saved question as it is saved, and answers with its columns and rows: at most the installation's rows per call, and at most 64 KB of them, with a note of what was left out, which says too where the rows given come in no particular order (a query with no sort): those are not the top or the first of anything. The person's row policies apply. Ask for what matters (filters, groupings, aggregations, a limit) rather than for every row. For a data source Novi copies, `asOf` says when the copy was taken: say so when you answer from it.",
+    "Runs a query document (as check_query takes it), or a saved question as it is saved, and answers with its columns and rows: at most the installation's rows per call, and at most 64 KB of them, with a note of what was left out, which says too where the rows given come in no particular order (a query with no sort): those are not the top or the first of anything. The person's row policies apply. It takes a statement of the day's budget, or one for each part it is read in when it reads several data sources (see check_query): all before any runs, or none when the budget cannot hold them all. One the cache answers costs the same: a statement, or one for each part. Ask for what matters (filters, groupings, aggregations, a limit) rather than for every row. For a data source Novi copies, `asOf` says when the copy was taken: say so when you answer from it.",
   scope: "data:read",
   discloses: "rows",
   effects: { readOnly: true, idempotent: true },
@@ -26,9 +26,10 @@ export const runQuery = defineTool({
       scope: scopeFor(context.services, context.checker),
       signal: context.signal,
       now: context.now,
+      // Taken from the day's budgets once it is planned, before any runs, so calls at once
+      // cannot pass them: one, or one for each input of a question over several data sources.
+      statements: (count: number) => context.takeStatements(count),
     };
-    // Taken from the day's budgets before it runs, so calls at once cannot pass them.
-    await context.takeStatement();
     let held: Awaited<ReturnType<typeof runHeld>>;
     try {
       held = await runHeld(

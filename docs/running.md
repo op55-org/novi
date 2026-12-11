@@ -329,6 +329,7 @@ prints its address, until Ctrl-C.
 | Suite | Runs on the server | Time it adds here |
 | --- | --- | --- |
 | `server` | The cluster tests of several servers (`shared-*.test.ts`), each on a database of its own; the multi-connection cases only a server shows (`shared-postgres.test.ts`) | About 30 seconds |
+| `server`, project `engines` | A question over PostgreSQL and ClickHouse, and over PostgreSQL and MariaDB, answered combined and as one source answers it, value for value (`combined-engines.test.ts`); it starts ClickHouse and MariaDB as their own tests do, only when it runs, and skips a pair whose server is not here | About 25 seconds, starting both |
 | `sql` | Every engine case of PostgreSQL, a second time, on a database of PostgreSQL 17's built-in `C.UTF-8` | None measurable |
 | `connectors` | The driver conformance suite and the driver's specifics (TLS, stopping a statement, the pool) | About 2 seconds |
 

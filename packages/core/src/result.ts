@@ -36,6 +36,12 @@ export const fieldOriginSchema = z.object({
   column: z.string(),
   /** The foreign keys followed from the query's source to reach the table, if any. */
   via: z.array(z.string()).optional(),
+  /**
+   * The data source of the table, where it is not the query's own: a table
+   * a join reads of another data source, or one a question of another data
+   * source reads. Its foreign keys lead within that data source only.
+   */
+  datasourceId: z.string().optional(),
 });
 export type FieldOrigin = z.infer<typeof fieldOriginSchema>;
 

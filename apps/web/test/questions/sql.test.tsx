@@ -213,6 +213,58 @@ describe("a new SQL query", () => {
     });
     view.contentDOM.dispatchEvent(atCursor);
     expect(atCursor.defaultPrevented).toBe(false);
+
+    /** Typing as the browser sends it when it is about to replace `from` to `to` of the editor's nodes. */
+    const typeAt = (from: number, to: number, data: string) => {
+      const content = view.contentDOM;
+      const event = new InputEvent("beforeinput", {
+        inputType: "insertText",
+        data,
+        bubbles: true,
+        cancelable: true,
+      });
+      Object.defineProperty(event, "getTargetRanges", {
+        value: () => [
+          {
+            startContainer: content,
+            startOffset: from,
+            endContainer: content,
+            endOffset: to,
+            collapsed: from === to,
+          },
+        ],
+      });
+      content.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const lines = view.contentDOM.childNodes.length;
+    // A selection made and typed over in one go, before the editor hears of it: what the
+    // browser is about to replace is typed over, not the cursor the editor last knew.
+    expect(view.state.selection.main.empty).toBe(true);
+    expect(typeAt(0, lines, "SELECT 1")).toBe(true);
+    expect(text()).toBe("SELECT 1");
+    // The other way about: the editor still holds a selection where the browser has a cursor.
+    // Typing stays the browser's, and takes nothing of what the editor held.
+    view.dispatch({ selection: EditorSelection.range(0, "SELECT".length) });
+    expect(typeAt(lines, lines, "x")).toBe(false);
+    expect(text()).toBe("SELECT 1");
+    expect(view.state.selection.main).toMatchObject({ from: 8, to: 8 });
+
+    // Where the browser names no range (Chrome names none for text put in without keys), what
+    // the document has selected is what typing replaces, heard of by the editor or not.
+    view.dispatch({ selection: EditorSelection.cursor(0) });
+    document.getSelection()?.setBaseAndExtent(view.contentDOM, 0, view.contentDOM, lines);
+    expect(view.state.selection.main.empty).toBe(true);
+    const unnamed = new InputEvent("beforeinput", {
+      inputType: "insertText",
+      data: "SELECT 2",
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(unnamed, "getTargetRanges", { value: () => [] });
+    view.contentDOM.dispatchEvent(unnamed);
+    expect(unnamed.defaultPrevented).toBe(true);
+    expect(text()).toBe("SELECT 2");
   });
 
   it("finds tags as the server does: not in strings or comments, optional in brackets", async () => {
@@ -603,6 +655,39 @@ describe("a built question", () => {
     );
     await waitFor(() => expect(tagLabels()).toEqual(["Value1"]));
     expect(tagHead("Value1").textContent).toContain("Text");
+  });
+  it("shows each input of a question over several data sources under its source, then what combines them, and offers no copy", async () => {
+    const api = shop();
+    api.questions.set(ID, savedQuestion(ID, "Orders", ordersQuery()));
+    api.statement = () => ({
+      text: 'SELECT "i1"."id", "i2"."name" FROM "i1" LEFT JOIN "i2" ON "i1"."c1" = "i2"."c0"',
+      params: [],
+      inputs: [
+        {
+          source: "Shop",
+          name: "Orders",
+          text: 'SELECT "id", "customer_id" FROM "orders"',
+          params: [],
+        },
+        {
+          source: "CRM",
+          name: "Customers",
+          text: 'SELECT "id", "name" FROM "customers" WHERE "region" = ?',
+          params: ["EU"],
+        },
+      ],
+    });
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "More" }));
+    await user.click(await screen.findByRole("menuitem", { name: "View the SQL" }));
+    const dialog = await screen.findByRole("dialog", { name: "SQL" });
+    expect(
+      (await within(dialog).findAllByRole("heading")).map((heading) => heading.textContent),
+    ).toEqual(["SQL", "Orders from Shop", "Customers from CRM", "Parameters", "Combined"]);
+    expect(within(dialog).getByText(/FROM "i1" LEFT JOIN "i2"/)).toBeDefined();
+    expect(within(dialog).queryByRole("button", { name: "Edit as SQL" })).toBeNull();
+    expect(within(dialog).queryByText("A copy in SQL no longer follows this question.")).toBeNull();
   });
 });
 

@@ -194,6 +194,8 @@ export const postgres: Dialect = {
   fence: "OFFSET 0",
   maxInList: 65_535,
   joinStrategies: new Set(["left", "inner", "right", "full"]),
+  // Text in the database's collation; case by its character tables.
+  departures: new Set(["text-order", "case"]),
   functions,
   quoteIdentifier: quoteWith('"'),
   namesParams: true,

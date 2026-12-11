@@ -94,16 +94,22 @@ async function workOut(
   if (named.readsBasis === null || generation === null) return named;
   scope.read = new Map();
   let basis: ReadsBasis;
-  const tables = new Map(named.readTables.map((ref) => [`${ref.schema}\u0000${ref.table}`, ref]));
+  const keyOf = (ref: QuestionReads["readTables"][number]) =>
+    JSON.stringify([ref.datasourceId ?? null, ref.schema, ref.table]);
+  const tables = new Map(named.readTables.map((ref) => [keyOf(ref), ref]));
   try {
     const graph = await resolveSources(scope, query, {
       rootQuestionId: questionId,
       rootScope: "all",
-      resolve: {},
+      resolve: () => ({}),
       trash: "read",
     });
     for (const ref of graph.root.reads.tables) {
-      tables.set(`${ref.schema}\u0000${ref.table}`, { schema: ref.schema, table: ref.table });
+      const table =
+        ref.datasourceId === query.datasourceId
+          ? { schema: ref.schema, table: ref.table }
+          : { datasourceId: ref.datasourceId, schema: ref.schema, table: ref.table };
+      tables.set(keyOf(table), table);
     }
     basis = { generation, questions: recorded(scope), resolved: true };
   } catch (error) {

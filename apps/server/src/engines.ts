@@ -1,8 +1,10 @@
 import {
   amazonDynamoDb,
   azureDevOpsBoards,
+  type Combiner,
   clickhouseDriver,
   type Driver,
+  duckdbCombiner,
   duckdbDriver,
   influxdbDriver,
   mariadbDriver,
@@ -59,6 +61,20 @@ export interface EngineDefinition {
    * copy (`syncedEngine`).
    */
   synced?: SyncedKind | undefined;
+  /**
+   * Where the engine combines the inputs of questions over several data
+   * sources: its combiner, whose statements its dialect writes. At most one
+   * engine registered combines; a server without one refuses such
+   * questions.
+   */
+  combines?: Combiner | undefined;
+}
+
+/** The engine that combines (`EngineDefinition.combines`): its combiner and the dialect of its statements. */
+export interface CombiningEngine {
+  id: string;
+  combiner: Combiner;
+  dialect: Dialect;
 }
 
 /**
@@ -83,6 +99,8 @@ export interface EngineRegistry {
   /** The engine of a data source, by the id stored on it. */
   get(id: string): EngineDefinition | undefined;
   list(): EngineDefinition[];
+  /** The engine that combines data sources; undefined where none is registered. */
+  combining(): CombiningEngine | undefined;
 }
 
 export function createEngineRegistry(engines: readonly EngineDefinition[] = []): EngineRegistry {
@@ -138,10 +156,31 @@ export function createEngineRegistry(engines: readonly EngineDefinition[] = []):
           );
         }
       }
+      if (engine.combines !== undefined) {
+        if (engine.dialect === undefined) {
+          throw new Error(
+            `The engine "${id}" combines data sources, so it needs the dialect that writes the statements.`,
+          );
+        }
+        const other = [...byId.values()].find((each) => each.combines !== undefined);
+        if (other !== undefined) {
+          throw new Error(
+            `The engine "${id}" combines data sources, and so does "${other.driver.id}": one engine combines.`,
+          );
+        }
+      }
       byId.set(id, engine);
     },
     get: (id) => byId.get(id),
     list: () => [...byId.values()],
+    combining: () => {
+      for (const engine of byId.values()) {
+        if (engine.combines !== undefined && engine.dialect !== undefined) {
+          return { id: engine.driver.id, combiner: engine.combines, dialect: engine.dialect };
+        }
+      }
+      return undefined;
+    },
   };
   for (const engine of engines) registry.register(engine);
   return registry;
@@ -211,7 +250,7 @@ export function builtinEngines(): EngineDefinition[] {
     { driver: mysqlDriver(), dialect: mysql },
     { driver: mariadbDriver(), dialect: mariadb },
     { driver: sqliteDriver(), dialect: sqlite },
-    { driver: duckdbDriver(), dialect: duckdb },
+    { driver: duckdbDriver(), dialect: duckdb, combines: duckdbCombiner() },
     { driver: clickhouseDriver(), dialect: clickhouse },
     { driver: redshiftDriver(), dialect: redshift },
     {

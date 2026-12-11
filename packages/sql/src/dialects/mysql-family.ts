@@ -551,6 +551,8 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
     fence: "LIMIT 18446744073709551615",
     maxInList: 65_535,
     joinStrategies: new Set(["left", "inner", "right"]),
+    // Case by Unicode 9.0 (MySQL) and 5.2 (MariaDB) tables; text by code point.
+    departures: new Set(["case"]),
     functions,
     quoteIdentifier: quoteWith("`"),
     bind(_index, value, type) {

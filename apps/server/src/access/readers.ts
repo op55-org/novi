@@ -17,7 +17,7 @@ import { inIds } from "../db/arrays.ts";
 import { dataGrants, groups } from "../db/schema.ts";
 import { inspectAccess, lowestLevel } from "../pipeline/authorize.ts";
 import { scopeFor } from "../pipeline/scope.ts";
-import { resolveSources } from "../pipeline/sources.ts";
+import { graphTable, resolveSources } from "../pipeline/sources.ts";
 import type { Services } from "../services.ts";
 import { type AccessChecker, type Openers, toDataGrant } from "./checker.ts";
 
@@ -42,9 +42,10 @@ import { type AccessChecker, type Openers, toDataGrant } from "./checker.ts";
 
 /** What one question reads, as far as deciding who may see it goes. */
 interface Reading {
-  datasourceId: string;
-  tables: { tableId: string; schema: string | null }[];
-  native: boolean;
+  /** Each table it reads, at its own data source. */
+  tables: { datasourceId: string; tableId: string; schema: string | null }[];
+  /** The data sources a question in SQL of which it reads, which it then reads whole. */
+  nativeSources: string[];
   /** Where each saved question it is built on is: a collection, or null where it is nowhere. */
   places: (string | null)[];
 }
@@ -61,17 +62,26 @@ async function readingOf(
   try {
     const graph = await resolveSources(scopeFor(services, checker), query, {
       rootScope: "all",
-      resolve: {},
+      resolve: () => ({}),
       trash: "read",
     });
     if (!dataLevels.allows(lowestLevel(await inspectAccess(checker, graph)), "view")) return null;
     const reads = [graph.root.reads, ...[...graph.questions.values()].map((node) => node.reads)];
     if (reads.some((each) => !each.bound)) return null;
-    const tables = new Map<string, { tableId: string; schema: string | null }>();
+    const tables = new Map<string, Reading["tables"][number]>();
     for (const ref of reads.flatMap((each) => each.tables)) {
-      const table = graph.metadata.get(ref);
+      const table = graphTable(graph, ref);
       if (!table) return null;
-      tables.set(table.id, { tableId: table.id, schema: table.schema });
+      tables.set(table.id, {
+        datasourceId: ref.datasourceId,
+        tableId: table.id,
+        schema: table.schema,
+      });
+    }
+    const nativeSources = new Set<string>();
+    if (graph.root.query.type === "native") nativeSources.add(graph.datasourceId);
+    for (const node of graph.questions.values()) {
+      if (node.row.query.type === "native") nativeSources.add(node.row.query.datasourceId);
     }
     const places: (string | null)[] = [];
     for (const node of graph.questions.values()) {
@@ -82,12 +92,7 @@ async function readingOf(
         }),
       );
     }
-    return {
-      datasourceId: graph.datasourceId,
-      tables: [...tables.values()],
-      native: graph.readsNative,
-      places,
-    };
+    return { tables: [...tables.values()], nativeSources: [...nativeSources], places };
   } catch (error) {
     if (isNoviError(error)) return null;
     throw error;
@@ -164,8 +169,14 @@ export async function dataAudience(
   const grants = new Map<string, DataGrant[]>();
   const places = new Map<string, Openers>();
   for (const reading of readings) {
-    if (!grants.has(reading.datasourceId)) {
-      grants.set(reading.datasourceId, await everyDataGrant(services, reading.datasourceId));
+    const sources = [
+      ...reading.tables.map((table) => table.datasourceId),
+      ...reading.nativeSources,
+    ];
+    for (const datasourceId of sources) {
+      if (!grants.has(datasourceId)) {
+        grants.set(datasourceId, await everyDataGrant(services, datasourceId));
+      }
     }
     for (const place of reading.places) {
       if (place !== null && !places.has(place)) places.set(place, await checker.openers(place));
@@ -175,16 +186,16 @@ export async function dataAudience(
   /** Whether a member of `groupId` alone (with Everyone's grants) may see what `reading` reads. */
   const sees = (groupId: string, reading: Reading): boolean => {
     const ids = new Set([EVERYONE_GROUP_ID, groupId]);
-    const held = grants.get(reading.datasourceId) ?? [];
     for (const table of reading.tables) {
-      const access = resolveTableAccess(held, ids, reading.datasourceId, table);
+      const held = grants.get(table.datasourceId) ?? [];
+      const access = resolveTableAccess(held, ids, table.datasourceId, table);
       if (!dataLevels.allows(access.level, "view")) return false;
     }
-    if (
-      reading.native &&
-      !dataLevels.allows(resolveSourceAccess(held, ids, reading.datasourceId).level, "view")
-    ) {
-      return false;
+    for (const datasourceId of reading.nativeSources) {
+      const held = grants.get(datasourceId) ?? [];
+      if (!dataLevels.allows(resolveSourceAccess(held, ids, datasourceId).level, "view")) {
+        return false;
+      }
     }
     return reading.places.every((place) => place !== null && opens(places.get(place), groupId));
   };

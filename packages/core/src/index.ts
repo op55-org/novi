@@ -3,6 +3,7 @@ export * from "./agent-tools.ts";
 export * from "./agents.ts";
 export * from "./api/index.ts";
 export * from "./bins.ts";
+export * from "./combined.ts";
 export * from "./errors.ts";
 export * from "./expr.ts";
 export * from "./form.ts";

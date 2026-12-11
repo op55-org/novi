@@ -380,13 +380,29 @@ export class FakeQuestionApi {
     // names no language as `sql`.
     const query = querySchema.parse(sent);
     if (query.type === "native") return this.nativeRefusal(query, run.parameters ?? {}, !!saved);
+    // As the server judges it: every table it reads, of its data source and of the others it joins.
+    const visible = (tables: readonly TableMetadata[]) =>
+      tables.filter((table) => table.access.level !== "none");
     const known = questionMetadata(
       this.datasource,
-      this.tables.filter((table) => table.access.level !== "none"),
+      [...visible(this.tables), ...this.others.flatMap((other) => visible(other.tables))],
       {},
+      [this.datasource, ...this.others.map((other) => other.source)],
     );
-    for (const ref of requiredMetadata(query, known.provider).tables) {
-      const level = known.table(ref)?.access.level ?? "none";
+    const reads = requiredMetadata(query, known.provider);
+    const levels = [
+      ...reads.tables.map((ref) => known.table(ref)?.access.level ?? "none"),
+      ...reads.sources.flatMap(({ datasourceId, tables }) =>
+        tables.map(
+          (ref) =>
+            this.others
+              .find((other) => other.source.id === datasourceId)
+              ?.tables.find((table) => table.schema === ref.schema && table.name === ref.table)
+              ?.access.level ?? "none",
+        ),
+      ),
+    ];
+    for (const level of levels) {
       const enough = saved ? level !== "none" : level === "query";
       if (enough) continue;
       return refuse(
@@ -603,7 +619,7 @@ export class FakeQuestionApi {
         runsKeptDays: 90,
         auditKeptDays: 730,
         revision: 0,
-        limits: { downloadRows: this.downloadRows },
+        limits: { downloadRows: this.downloadRows, combineValues: 100_000 },
       });
     }
     if (route === "GET /api/v1/recents") return ok({ items: [] });
