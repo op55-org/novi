@@ -37,7 +37,23 @@ const column = (
   fingerprint: null,
 });
 
-/** `keyed`: rows told apart by `id`. `loose`: no key, and rows that differ only in `w`. */
+/** A double, in each engine. */
+const DOUBLE: Record<EngineId, string> = {
+  sqlite: "REAL",
+  duckdb: "DOUBLE",
+  postgres: "double precision",
+  redshift: "double precision",
+  clickhouse: "Float64",
+  mariadb: "double",
+  mysql: "double",
+  influxdb: "Float64",
+};
+
+/**
+ * `keyed`: rows told apart by `id`. `loose`: no key, and rows that differ
+ * only in `w`. `doubles`: kept in the order of the double `x`, its key
+ * and sort key.
+ */
 const relationsFor = (engine: EngineId): RelationInfo[] => [
   {
     schema: SCHEMAS[engine],
@@ -51,7 +67,26 @@ const relationsFor = (engine: EngineId): RelationInfo[] => [
     displayName: "Loose",
     columns: [column("v", "integer"), column("w", "string")],
   },
+  {
+    schema: SCHEMAS[engine],
+    name: "doubles",
+    displayName: "Doubles",
+    // ClickHouse enforces no key: its driver reports the sort key alone.
+    columns: [column("x", "float", engine !== "clickhouse"), column("v", "integer")],
+    sortKey: ["x"],
+  },
 ];
+
+/** The finite doubles of `doubles`, then one missing; each engine adds the infinities it stores. */
+const DOUBLES: [number | null, number][] = [3.5, -1, 2, 10, 0, -0.5, null].map((x, v) => [x, v]);
+
+/** The values that are not finite `engine` stores in a double, as its SQL writes them. */
+function unbounded(engine: EngineId): string[] {
+  if (engine === "sqlite") return ["9e999", "-9e999"];
+  if (engine === "clickhouse") return ["inf", "-inf", "nan"];
+  if (engine === "mariadb" || engine === "mysql" || engine === "influxdb") return [];
+  return ["Infinity", "-Infinity", "NaN"].map((text) => `CAST('${text}' AS ${DOUBLE[engine]})`);
+}
 
 // Statuses z, m, and a once each, b five times: the least frequent tie three ways.
 const KEYED: [number, string, number][] = [
@@ -95,6 +130,18 @@ beforeAll(async () => {
       ],
       LOOSE,
     );
+    await engine.create(
+      "doubles",
+      [
+        ["x", DOUBLE[engine.id]],
+        ["v", INTEGER[engine.id]],
+      ],
+      DOUBLES,
+    );
+    const name = SCHEMAS[engine.id] === null ? "doubles" : `${SCHEMAS[engine.id]}.doubles`;
+    for (const [index, value] of unbounded(engine.id).entries()) {
+      await engine.raw(`INSERT INTO ${name} VALUES (${value}, ${100 + index})`, []);
+    }
   }
 });
 afterAll(async () => {
@@ -132,7 +179,7 @@ async function twiceEverywhere(
 /** One engine's statement and rows for a question on `table`, the rows as the engine gave them. */
 async function on(
   engine: Engine,
-  table: "keyed" | "loose",
+  table: "keyed" | "loose" | "doubles",
   stages: StructuredQuery["stages"],
 ): Promise<{ text: string; rows: Value[][] }> {
   const query: StructuredQuery = {
@@ -206,6 +253,90 @@ describe("some rows", () => {
       expect(text, engine.name).not.toMatch(/ORDER BY/);
       expect(rows, engine.name).toHaveLength(2);
       for (const [v] of rows) expect(v, engine.name).toBe(1);
+    }
+  });
+});
+
+describe("a sort by a stored double the table is kept in order of", () => {
+  it("takes the finite values in order and the missing ones last, in either direction", async () => {
+    for (const engine of engines) {
+      const sorted = (direction: "asc" | "desc", limit: number) =>
+        on(engine, "doubles", [
+          { fields: [col("x"), col("v")], orderBy: [{ by: col("x"), direction }], limit },
+        ]);
+      const missing = 1 + unbounded(engine.id).length;
+      const first = await sorted("asc", 3);
+      expect(
+        first.rows.map(([value]) => value),
+        engine.name,
+      ).toEqual([-1, -0.5, 0]);
+      const last = await sorted("desc", 2);
+      expect(
+        last.rows.map(([value]) => value),
+        engine.name,
+      ).toEqual([10, 3.5]);
+      // Past the finite values, the missing ones, whichever end the engine stores them at.
+      const every = await sorted("asc", 50);
+      expect(
+        every.rows.map(([value]) => value),
+        engine.name,
+      ).toEqual([-1, -0.5, 0, 2, 3.5, 10, ...Array.from({ length: missing }, () => null)]);
+      // Where the engine reads the column in order for nothing and stores what
+      // is not finite, the finite values are one branch read in that order.
+      const branched = keyIsFree(engine) && engine.dialect.storedRead !== undefined;
+      const kept = (engine.dialect.freeOrder?.(relationsFor(engine.id)[2] as RelationInfo) ??
+        [])[0];
+      if (kept === "x" && unbounded(engine.id).length > 0) {
+        expect(first.text, engine.name).toMatch(/\bUNION ALL\b/);
+        expect(last.text, engine.name).toMatch(/x\W* DESC\n/);
+      } else if (!branched) {
+        expect(first.text, engine.name).not.toMatch(/\bUNION ALL\b/);
+      }
+    }
+  });
+});
+
+describe("a grouping by a stored double the table is kept in order of, sorted by it", () => {
+  it("takes the first groups of finite values in order, and the missing ones last as one group", async () => {
+    for (const engine of engines) {
+      const grouped = (direction: "asc" | "desc", limit?: number) =>
+        on(engine, "doubles", [
+          {
+            breakouts: [{ name: "x", expr: col("x") }],
+            aggregations: [{ name: "n", expr: call("count", []) }],
+            orderBy: [{ by: { type: "output", name: "x" }, direction }],
+            ...(limit === undefined ? {} : { limit }),
+          },
+        ]);
+      const missing = 1 + unbounded(engine.id).length;
+      const first = await grouped("asc", 3);
+      expect(first.rows, engine.name).toEqual([
+        [-1, 1],
+        [-0.5, 1],
+        [0, 1],
+      ]);
+      expect((await grouped("desc", 2)).rows, engine.name).toEqual([
+        [10, 1],
+        [3.5, 1],
+      ]);
+      // Under the most a result holds: every finite group, then the missing ones as one.
+      expect((await grouped("asc")).rows, engine.name).toEqual([
+        [-1, 1],
+        [-0.5, 1],
+        [0, 1],
+        [2, 1],
+        [3.5, 1],
+        [10, 1],
+        [null, missing],
+      ]);
+      // Where `x` is the key the engine reads in order (not ClickHouse's sort key, whose values repeat).
+      if (keyIsFree(engine) && unbounded(engine.id).length > 0) {
+        // The rows of the first groups, bounded by the third value of the key read in order.
+        expect(first.text, engine.name).toMatch(/SELECT [^\n]*x[^\n]* AS v FROM/);
+        expect(first.text, engine.name).toMatch(/\bUNION ALL\b/);
+      } else {
+        expect(first.text, engine.name).not.toMatch(/\bUNION ALL\b/);
+      }
     }
   });
 });

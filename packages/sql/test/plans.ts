@@ -139,7 +139,11 @@ function postgresShape(rows: unknown[][]): PlanShape {
     if (node["Relation Name"] !== undefined) shape.scans++;
     shape.narrowed.push(...texts(node["Index Cond"]).flatMap(compared));
     const aggregate = node["Node Type"] === "Aggregate";
-    const { Plans: children, ...own } = node;
+    const children = node.Plans;
+    // An index's conditions choose the rows it reads: no check made of each row.
+    const own = Object.entries(node)
+      .filter(([key]) => key !== "Plans" && key !== "Index Cond" && key !== "Recheck Cond")
+      .map(([, value]) => value);
     if (below) shape.perRow.push(...texts(own).filter((text) => guard.test(text)));
     if (aggregate) {
       const calls = new Set(texts(node.Output).flatMap((text) => callsIn(text, AGGREGATE_NAMES)));
@@ -164,7 +168,8 @@ function postgresShape(rows: unknown[][]): PlanShape {
 function clickhouseShape(rows: unknown[][], indexes: unknown[][]): PlanShape {
   const lines = rows.map((row) => String(row[0]));
   const guard = /ifNotFinite|isFinite|isInfinite|isNaN/;
-  const scans = lines.filter((line) => /ReadFrom(MergeTree|Storage|Memory)/.test(line)).length;
+  // `LazilyReadFromMergeTree` reads the other columns of the rows a limit kept: no table read again.
+  const scans = lines.filter((line) => /\bReadFrom(MergeTree|Storage|Memory)/.test(line)).length;
   const narrowed: string[] = [];
   let read: string[] = [];
   for (const line of indexes.map((row) => String(row[0]))) {
@@ -213,7 +218,14 @@ function sqliteShape(program: unknown[][], plan: unknown[][]): PlanShape {
     .filter(isCheck)
     .map((op) => `${op.opcode} ${op.p4}`.trim());
   const states = new Set(steps.map((op) => op.p3)).size;
-  const scans = plan.filter((row) => /^(SCAN|SEARCH) /.test(String(row[3]))).length;
+  // A subquery's rows read again (`SCAN b3` of `CO-ROUTINE b3`) are no table's.
+  const subqueries = new Set(
+    plan.map((row) => /^(?:CO-ROUTINE|MATERIALIZE) (\S+)/.exec(String(row[3]))?.[1]),
+  );
+  const scans = plan.filter((row) => {
+    const read = /^(?:SCAN|SEARCH) (\S+)/.exec(String(row[3]));
+    return read !== null && !subqueries.has(read[1]);
+  }).length;
   // `SEARCH facts USING INDEX facts_at (at>? AND at<?)`: what the index is read by.
   const narrowed = plan
     .map((row) => /^SEARCH .* INDEX \w+ \((.*)\)$/.exec(String(row[3]))?.[1] ?? "")

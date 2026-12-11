@@ -893,7 +893,26 @@ covers. What most often needs care:
   `present` saying so on the stored column for filters. Text can be read
   here too, as the MySQL family does, with `compare` for one value and
   `key` for joins. The compiler applies it on every path a column is
-  read, times included (before `time.read`).
+  read, times included (before `time.read`). Where `present` is given,
+  give `absent` too: where the column as read is missing, written as
+  ranges the engine's index or sort key reads (`finiteRead` writes both),
+  so a sort by the column can read its missing rows apart as cheaply as
+  its finite ones.
+- **An order that costs nothing** (`freeOrder`): from what the driver
+  reports of a table (its primary key's columns, `RelationInfo.sortKey`),
+  the columns the engine reads the table in at no more cost than in no
+  order: the order it keeps the rows in, or an index it reads in that
+  order and stops at a limit. Some rows of the table (a step with no sort
+  under a limit) are taken in that order, so a small table with a key
+  answers with the same rows each time; elsewhere they are taken in none.
+  Cite the engine's documentation in a comment, and leave it out where
+  every order is a sort of every row read (DuckDB, Redshift, InfluxDB),
+  or where the metadata does not say which order is kept (a key of
+  several columns, whose order the metadata does not give:
+  `singleKeyOrder`). A sort by a stored double the table is kept in order
+  of reads its finite values in that order, a range the key serves, and
+  its missing ones apart (`absent`); so does a grouping by such a double
+  that is the table's key of one column, sorted by it.
 - **Placeholders** (`bind`, `namesParams`): set `namesParams` where a
   placeholder names its parameter by number, so a value bound more than
   once is sent once. State the transport's real limits (`maxParams`,

@@ -98,6 +98,13 @@ export interface StoredRead {
    */
   present?: Sql | undefined;
   /**
+   * Where `present` is given: a condition on the stored column that holds
+   * exactly where the column as read is missing, written as the engine's
+   * index or sort key reads it (ranges of the column where it can be), so a
+   * read of the rows it holds apart is served as `present`'s is.
+   */
+  absent?: Sql | undefined;
+  /**
    * Whether every stored value from the day `from` to the day `to`
    * (`YYYY-MM-DD`, both included; either open) is present, so a range of
    * dates between them needs no `present` beside it. Undefined: a range

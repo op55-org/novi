@@ -301,21 +301,30 @@ export const dateTrunc = (unit: Exclude<TimeUnit, "week">, local: Sql): Sql =>
  * `< +∞` leaves it out. Equality with a constant, which is finite, is
  * equality as stored, and two such columns are equal as stored where one is
  * finite (`present`). `constantAs` writes the constant as the engine
- * compares it with the column best.
+ * compares it with the column best. The values that are missing
+ * (`absent`) are the two ranges past the infinities, which hold not a
+ * number where it sorts above every number; where it compares false
+ * (`nanComparesFalse`), they are what `present` is not, which ClickHouse's
+ * sort key still reads as ranges.
  */
 export function finiteRead(
   column: Sql,
   negative: Sql,
   positive: Sql,
   constantAs: (constant: Compiled) => Sql = (constant) => constant.sql,
+  nanComparesFalse = false,
 ): StoredRead {
+  const present = sql`(${column} > ${negative} AND ${column} < ${positive})`;
   return {
     sql: column,
     column,
     nonFinite: true,
     equalsAsStored: true,
     key: "double",
-    present: sql`(${column} > ${negative} AND ${column} < ${positive})`,
+    present,
+    absent: nanComparesFalse
+      ? sql`(${column} IS NULL OR NOT ${present})`
+      : sql`(${column} IS NULL OR ${column} <= ${negative} OR ${column} >= ${positive})`,
     compare: (operator, constant) => {
       const compared = sql`${column} ${raw(operator)} ${constantAs(constant)}`;
       if (operator === "=") return sql`(${compared})`;
