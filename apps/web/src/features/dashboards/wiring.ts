@@ -9,7 +9,7 @@ import type {
   Question,
   ResultColumn,
 } from "@novi/core";
-import { filterTargets, sameExpr, sameField, sameTableColumn } from "@novi/query";
+import { filterTargets, sameColumnAcross, sameExpr, sameField } from "@novi/query";
 import { t } from "../../i18n/index.ts";
 import type { QuestionMetadata } from "../questions/metadata.ts";
 import { numberValue } from "./filters.ts";
@@ -28,9 +28,17 @@ export interface TargetChoice {
   label: string;
   /** The field the column's values come from, when it comes from one. */
   field?: FieldOrigin | undefined;
+  /** The data source of the card's question: a field that names none is of it. */
+  datasourceId: string;
   /** How a new filter prefers it: a category first, an identifier last. */
   rank: number;
 }
+
+/**
+ * What a filter is wired to on another card, to find on this one: a field
+ * of a data source (`sameColumnAcross`), or a SQL variable by name.
+ */
+export type WiredLike = { field: FieldOrigin; datasourceId: string } | { tag: string };
 
 /** A target as one key, for comparing and for a select's values. */
 export function targetKey(target: ParameterTarget): string {
@@ -68,6 +76,7 @@ export function targetsFor(
           ...(field
             ? { field: { schema: field.schema, table: field.table, column: field.column } }
             : {}),
+          datasourceId: query.datasourceId,
           rank: 1,
         };
       });
@@ -81,6 +90,7 @@ export function targetsFor(
         ? t("{column} (step {step})", { column: entry.label, step: entry.stage + 1 })
         : entry.label,
     field: entry.field,
+    datasourceId: query.datasourceId,
     rank:
       entry.semanticType === "category"
         ? 0
@@ -102,10 +112,22 @@ export interface AutoWiring {
   wiring: Map<string, ParameterTarget>;
 }
 
-/** Whether a target offers the column of `field`'s table that `field` reads, by any path; or the SQL variable `tag`. */
-function offers(choice: TargetChoice, like: { field?: FieldOrigin; tag?: string }): boolean {
-  if (like.field) return sameTableColumn(choice.field, like.field);
+/**
+ * Whether a target, of one card, offers the column another card's field
+ * reads, of the same table of the same data source by any path; or the SQL
+ * variable `tag`.
+ */
+function offers(choice: TargetChoice, like: WiredLike): boolean {
+  if ("field" in like) {
+    return sameColumnAcross(choice.field, choice.datasourceId, like.field, like.datasourceId);
+  }
   return choice.target.type === "tag" && choice.target.name === like.tag;
+}
+
+/** What a target is to find on other cards: its field, or its SQL variable; null for neither. */
+function likeOf(choice: TargetChoice): WiredLike | null {
+  if (choice.field) return { field: choice.field, datasourceId: choice.datasourceId };
+  return choice.target.type === "tag" ? { tag: choice.target.name } : null;
 }
 
 /**
@@ -118,7 +140,7 @@ function offers(choice: TargetChoice, like: { field?: FieldOrigin; tag?: string 
  */
 export function targetFor(
   targets: readonly TargetChoice[],
-  like: { field?: FieldOrigin; tag?: string },
+  like: WiredLike,
 ): TargetChoice | undefined {
   const matching = targets.filter((choice) => offers(choice, like));
   const steps = (choice: TargetChoice) => choice.field?.via?.length ?? 0;
@@ -137,8 +159,11 @@ export function targetFor(
  * those, a category first and an identifier last; one another filter
  * already filters, after the rest), on every card that offers it, the same
  * field or a field one foreign key away (`targetFor`). A SQL question's
- * variables are matched by name. The filter is named after that field's
- * column. Cards in reading order break ties.
+ * variables are matched by name. A field is of one data source: a table
+ * another data source has of the same name is another table, and one a
+ * card joins from another data source is that data source's
+ * (`sameColumnAcross`). The filter is named after that field's column.
+ * Cards in reading order break ties.
  */
 export function autoWire(
   cards: readonly CardTargets[],
@@ -147,19 +172,13 @@ export function autoWire(
   taken: ReadonlyMap<string, readonly ParameterTarget[]> = new Map(),
 ): AutoWiring {
   interface Group {
-    like: { field?: FieldOrigin; tag?: string };
+    like: WiredLike;
     own: number;
     count: number;
     rank: number;
     label: string;
     order: number;
   }
-  const likeOf = (choice: TargetChoice): Group["like"] | null =>
-    choice.field
-      ? { field: choice.field }
-      : choice.target.type === "tag"
-        ? { tag: choice.target.name }
-        : null;
   const used: TargetChoice[] = [];
   for (const card of cards) {
     for (const target of taken.get(card.cardId) ?? []) {
@@ -224,14 +243,14 @@ export function wiringForQuestion(
 ): CardWiring[] {
   const wires: CardWiring[] = [];
   for (const parameter of parameters) {
-    const likes = wired.flatMap(({ entry, wiring }): { field?: FieldOrigin; tag?: string }[] => {
+    const likes = wired.flatMap(({ entry, wiring }): WiredLike[] => {
       const wire = wiring.find((each) => each.parameterId === parameter.id);
       if (!wire) return [];
       const choice = targetsFor(entry.question, entry.metadata, parameter.type).find((each) =>
         sameTarget(each.target, wire.target),
       );
-      if (choice?.field) return [{ field: choice.field }];
-      return choice?.target.type === "tag" ? [{ tag: choice.target.name }] : [];
+      const like = choice ? likeOf(choice) : null;
+      return like ? [like] : [];
     });
     const offered = targetsFor(added.question, added.metadata, parameter.type);
     const mine = likes

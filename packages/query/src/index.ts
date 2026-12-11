@@ -5,7 +5,7 @@ export * from "./diagnostics.ts";
 export * from "./display.ts";
 export * from "./drills.ts";
 export * from "./edits.ts";
-export { sameExpr, sameField, sameTableColumn } from "./equal.ts";
+export { sameColumnAcross, sameExpr, sameField } from "./equal.ts";
 export * from "./filters.ts";
 export * from "./formula.ts";
 export { formulaName } from "./formula-words.ts";

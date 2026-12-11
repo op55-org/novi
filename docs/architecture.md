@@ -3421,8 +3421,12 @@ titles its marks: every chart but a map, and none past 5,000 items.
   no), names it after the column most of the questions have as their own,
   and wires it at once to every card that has that field or reaches it one
   foreign key away; a field another filter of the kind already filters
-  comes last. A card that reaches the field by two keys equally near (a
-  shipping and a billing address) is left for the person to wire. A
+  comes last. A field is of one data source: a card joining a table of
+  another data source has that data source's field, and a table of the
+  same name in another data source is another field (`sameColumnAcross`
+  in the query library). A card that reaches the field by two keys
+  equally near (a shipping and a billing address) is left for the person
+  to wire. A
   question added later, or replacing a card's, is fetched with its
   metadata and wired to each filter the same way before its card is
   placed, in the one step Undo takes back. A click
