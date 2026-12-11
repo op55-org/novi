@@ -13,14 +13,16 @@ import {
   tabSchema,
   visualizationSchema,
 } from "@novi/core";
-import { and, eq, getTableColumns, gt, isNull, lt, type SQL, sql } from "drizzle-orm";
+import { and, eq, getTableColumns, gt, isNotNull, isNull, lt, type SQL, sql } from "drizzle-orm";
 import { z } from "zod";
-import { type AccessChecker, accessFor } from "../access/checker.ts";
+import { type AccessChecker, accessFor, contentAllows } from "../access/checker.ts";
 import { draftCards } from "../content/dashboards.ts";
+import type { QuestionRow } from "../content/items.ts";
 import { listedColumns, visibleItems } from "../content/items.ts";
-import type { WithinChange } from "../content/questions.ts";
+import { canSeeQuestion, type WithinChange } from "../content/questions.ts";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
+import { isUnreadableDocument } from "../db/documents.ts";
 import { cursorSeal, judgedPart, type KeyPart, type Part, readKeyed } from "../db/pages.ts";
 import { dashboards, drafts, questions, users } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
@@ -285,9 +287,13 @@ export async function finishDraft(
 /**
  * What a save through the page does, in its transaction, for the draft the
  * page opened it from (the save's `draftId`): finishes it, when it is the
- * person's own, of the kind saved, and neither expired nor done. Any other
- * id changes nothing and the save answers the same, so a save tells
- * nothing of drafts that are not the person's.
+ * person's own, of the kind saved, and neither expired nor done. One of
+ * theirs that another save already finished as something else (their
+ * agent's publish of a new one, or another page's save) is saved once:
+ * this save is refused, undone with its transaction, saying so
+ * (`draftSavedAlready`); the save that finished it, made again, is taken
+ * as before. Any other id changes nothing and the save answers the same,
+ * so a save tells nothing of drafts that are not the person's.
  */
 export function finishedByPage(
   services: Pick<Services, "clock">,
@@ -298,14 +304,73 @@ export function finishedByPage(
   if (draftId === undefined) return undefined;
   return async (tx, changed) => {
     const now = services.clock.now();
-    await finishDraft(
-      tx,
-      draftId,
-      changed,
-      now,
-      and(eq(drafts.userId, subject.userId), eq(drafts.kind, kind), gt(drafts.expiresAt, now)),
+    const theirs = and(
+      eq(drafts.userId, subject.userId),
+      eq(drafts.kind, kind),
+      gt(drafts.expiresAt, now),
     );
+    if (await finishDraft(tx, draftId, changed, now, theirs)) return;
+    // Read after the update, which waited for any save finishing it at once to end.
+    const [done] = await tx
+      .select({ publishedId: drafts.publishedId })
+      .from(drafts)
+      .where(and(eq(drafts.id, draftId), theirs, isNotNull(drafts.publishedAt)));
+    if (!done?.publishedId || done.publishedId === changed.id) return;
+    throw await draftSavedAlready(tx, subject, kind, done.publishedId);
   };
+}
+
+/**
+ * The refusal of a page save of a draft another save finished as `savedId`:
+ * a `conflict` that says so (`details.draftSaved`), naming what it was
+ * saved as (`details.savedAs`) only where the person may see it now.
+ */
+async function draftSavedAlready(
+  tx: Executor,
+  subject: UserSubject,
+  kind: DraftRow["kind"],
+  savedId: string,
+): Promise<NoviError> {
+  const seen = await seesSaved(tx, accessFor({ db: tx }, subject), kind, savedId);
+  return new NoviError(
+    "conflict",
+    kind === "question"
+      ? "This draft was saved already, as another question, so nothing was saved now."
+      : "This draft was saved already, as another dashboard, so nothing was saved now.",
+    { details: { draftSaved: true, ...(seen ? { savedAs: { kind, id: savedId } } : {}) } },
+  );
+}
+
+/**
+ * Whether `checker`'s subject may see now what a draft was saved as: a
+ * question it may see with its data, or a dashboard in a collection it may
+ * see. A token's checker holds the token's limits too. What it may not see
+ * is not named to it.
+ */
+export async function seesSaved(
+  executor: Executor,
+  checker: AccessChecker,
+  kind: DraftRow["kind"],
+  id: string,
+): Promise<boolean> {
+  if (kind === "question") {
+    let row: QuestionRow | undefined;
+    try {
+      [row] = await executor.select().from(questions).where(eq(questions.id, id));
+    } catch (error) {
+      // One this version cannot read is not decided here, so it is not named.
+      if (isUnreadableDocument(error)) return false;
+      throw error;
+    }
+    return row !== undefined && (await canSeeQuestion({ db: executor }, checker, row));
+  }
+  const [row] = await executor
+    .select({ collectionId: dashboards.collectionId })
+    .from(dashboards)
+    .where(eq(dashboards.id, id));
+  return (
+    row !== undefined && contentAllows(await checker.collectionLevel(row.collectionId), "view")
+  );
 }
 
 /**

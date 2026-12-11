@@ -9,6 +9,7 @@ import {
   type DashboardDraftRun,
   type DataAudience,
   type Draft,
+  dashboardRoutes,
   type FieldOrigin,
   type FilterValues,
   idSchema,
@@ -242,6 +243,10 @@ export class Gate {
 export const STORED_FILTER_REFUSED =
   "This dashboard has cards you do not have access to, and this filter may apply to them. Ask someone who can see every card to change or remove it; you can add a filter of your own.";
 
+/** The server's words for a save naming the person's draft that another save finished as another dashboard. */
+export const DRAFT_SAVED_ALREADY =
+  "This draft was saved already, as another dashboard, so nothing was saved now.";
+
 /**
  * Novi's API in memory for a dashboard page. `answer` says what each
  * question answers, given the parameters sent and the card as saved (for a
@@ -352,6 +357,14 @@ export class FakeDashboardApi {
    * does.
    */
   drafts = new Map<string, Draft>();
+  /**
+   * The drafts a save finished, by id: the dashboard it was saved as, and
+   * whether the person may see that dashboard. A save naming one finished
+   * as another dashboard is refused, as the server refuses it, naming that
+   * dashboard only where the person may see it; the same dashboard's save
+   * (a retry) is taken.
+   */
+  finishedDrafts = new Map<string, { id: string; seen: boolean }>();
   calls: Call[] = [];
 
   callsTo(method: string, path: RegExp): Call[] {
@@ -892,15 +905,37 @@ export class FakeDashboardApi {
         ? ok(found)
         : refuse(404, "not-found", "There is no such draft, or it has expired.");
     }
+    if (route === "POST /api/v1/dashboards") {
+      // The new dashboard takes the place of the one the fake keeps, empty, at its first revision.
+      const parsed = dashboardRoutes.create.body?.safeParse(body);
+      if (!parsed?.success) return refuse(400, "invalid-request", "The request is not valid.");
+      this.board = dashboard({
+        name: parsed.data.name,
+        description: parsed.data.description ?? null,
+        collectionId: parsed.data.collectionId,
+      });
+      return ok(this.board);
+    }
     if (route === `PUT /api/v1/dashboards/${DASHBOARD_ID}`) {
       const { draftId, ...document } = body;
       if (draftId !== undefined && !idSchema.safeParse(draftId).success) {
         return refuse(400, "invalid-request", "The request is not valid: draftId (body).");
       }
+      const finished = typeof draftId === "string" ? this.finishedDrafts.get(draftId) : undefined;
+      if (finished !== undefined && finished.id !== DASHBOARD_ID) {
+        this.saves.push(document as unknown as DashboardDocument);
+        this.savedDrafts.push(draftId as string);
+        return refuse(409, "conflict", DRAFT_SAVED_ALREADY, {
+          draftSaved: true,
+          ...(finished.seen ? { savedAs: { kind: "dashboard", id: finished.id } } : {}),
+        });
+      }
       const answer = this.save(document as unknown as DashboardDocument);
       this.savedDrafts.push(typeof draftId === "string" ? draftId : null);
       // As the server: the save finishes the person's own draft it names.
-      if (answer.status === 200 && typeof draftId === "string") this.drafts.delete(draftId);
+      if (answer.status === 200 && typeof draftId === "string" && this.drafts.delete(draftId)) {
+        this.finishedDrafts.set(draftId, { id: DASHBOARD_ID, seen: true });
+      }
       return answer;
     }
     void method;

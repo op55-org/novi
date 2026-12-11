@@ -21,6 +21,7 @@ import {
   noDraft,
   ownDraft,
   questionDocumentOf,
+  seesSaved,
 } from "../drafts.ts";
 import { defineTool, refuse, type ToolContext } from "../registry.ts";
 
@@ -91,10 +92,41 @@ async function noteRevision(
     );
 }
 
-/** What a published draft answers: what it saved, again and again. */
-function answer(context: ToolContext, row: DraftRow, again: boolean) {
+/**
+ * What a done draft answers, whoever saved it: what was saved, by its id
+ * and link, where this token may see it now (its person's access and the
+ * token's limits, `seesSaved`); otherwise only who saved it. Its person's
+ * save on the page is told apart from this token's publish by the revision
+ * it wrote, which a publish marks with its token.
+ */
+async function answer(context: ToolContext, row: DraftRow, again: boolean) {
   if (row.publishedId === null || row.publishedRevision === null) {
     throw new Error("A draft marked published names nothing it saved.");
+  }
+  const [written] = again
+    ? await context.services.db
+        .select({ tokenId: revisions.agentTokenId })
+        .from(revisions)
+        .where(
+          and(
+            eq(revisions.entityType, row.kind),
+            eq(revisions.entityId, row.publishedId),
+            eq(revisions.revision, row.publishedRevision),
+          ),
+        )
+    : [{ tokenId: context.subject.invocation.tokenId }];
+  const byThisToken = written?.tokenId === context.subject.invocation.tokenId;
+  const note = !again
+    ? "Saved. Everyone who may see where it is can see it now."
+    : byThisToken
+      ? "This draft was published already; nothing was saved again."
+      : "Its person saved this draft themselves; nothing was saved again.";
+  if (!(await seesSaved(context.services.db, context.checker, row.kind, row.publishedId))) {
+    return {
+      note: byThisToken
+        ? "This draft was published already, where this token may not see it now; nothing was saved again."
+        : note,
+    };
   }
   return {
     published: {
@@ -106,9 +138,7 @@ function answer(context: ToolContext, row: DraftRow, again: boolean) {
         `/${row.kind === "question" ? "question" : "dashboard"}/${row.publishedId}`,
       ),
     },
-    note: again
-      ? "This draft was published already; nothing was saved again."
-      : "Saved. Everyone who may see where it is can see it now.",
+    note,
   };
 }
 

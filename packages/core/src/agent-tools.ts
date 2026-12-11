@@ -588,11 +588,14 @@ export const publishDraftInput = z.strictObject({
 });
 
 export const publishDraftOutput = z.strictObject({
-  published: z.strictObject({
-    kind: z.enum(["question", "dashboard"]),
-    id: idSchema,
-    revision: z.number().int().min(1),
-    link: holds("own", z.string()),
-  }),
+  /** What was saved; absent where the token may not see it now (the note says who saved it). */
+  published: z
+    .strictObject({
+      kind: z.enum(["question", "dashboard"]),
+      id: idSchema,
+      revision: z.number().int().min(1),
+      link: holds("own", z.string()),
+    })
+    .optional(),
   note: toolNoteSchema,
 });

@@ -3745,11 +3745,22 @@ may hold rows and the person may write SQL) under `data`.
   changed since it was made does not open over the change.
 - A draft is done once a save finishes it, whoever saved it: its token's
   `publish_draft`, or its person's save from its link
-  (`agents/drafts.ts`, `finishDraft`). A done draft is listed no more,
-  opens no more, counts toward no bound, and publishing it answers with
-  what that save saved. A save naming any other draft (someone else's,
-  one expired or done, one of the other kind, or none that was) is saved
-  alike and finishes nothing, so a save tells nothing of others' drafts.
+  (`agents/drafts.ts`, `finishDraft`). It is saved once. A done draft is
+  listed no more, opens no more, and counts toward no bound.
+  - Publishing a done draft again answers with what was saved where the
+    token may see that now (its collection limits included), and
+    otherwise says only who saved it, the token or its person
+    (`publishDraftOutput.published` is absent).
+  - The person's save naming their own draft that another save finished
+    as another thing (the token published it while the page held it) is
+    refused with `conflict`, in words that say it was saved already:
+    `details.draftSaved`, and `details.savedAs` naming what it was saved
+    as where the person may see it. It saves nothing; the dashboard page
+    shows it with a link to that dashboard. Their save of the same thing
+    again (a retry) is taken.
+  - A save naming any other draft (someone else's, one expired, one of
+    the other kind, or none that was) is saved alike and finishes
+    nothing, so a save tells nothing of others' drafts.
   The page names the draft only in the save of the changes it opened
   with; changes discarded, or taken over by someone else's in a
   conflict, leave it waiting.
@@ -3768,8 +3779,9 @@ may hold rows and the person may write SQL) under `data`.
   it, and a wait that ran out or a lost connection is `unavailable`.
 - Publishing is idempotent: the draft is finished inside the
   transaction of the save it makes, so a publish called twice, or twice
-  at once, or at once with the person's save from the page, saves once
-  and answers the same. A new dashboard is made with
+  at once, saves once and answers the same. At once with the person's
+  save from the page, the save that finishes the draft first stands and
+  the other saves nothing. A new dashboard is made with
   its whole document in that one transaction, so a publish refused or
   failed at any point leaves no dashboard, and publishing again makes
   one.

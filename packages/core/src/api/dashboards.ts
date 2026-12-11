@@ -360,7 +360,7 @@ export const dashboardRoutes = {
     }),
     response: dashboardSchema,
     summary:
-      "Saves the whole document and writes a revision. Refused with `conflict` when someone saved since `revision`. With `draftId`, finishes the person's own draft of that id, if it is still open; any other id changes nothing.",
+      "Saves the whole document and writes a revision. Refused with `conflict` when someone saved since `revision`. With `draftId`, finishes the person's own draft of that id, if it is still open; one another save finished already as another dashboard refuses the save with `conflict` (`details.draftSaved`, and `details.savedAs` where the person may see it); any other id changes nothing.",
   }),
   movePreview: defineRoute({
     method: "GET",
