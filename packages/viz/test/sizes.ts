@@ -85,10 +85,10 @@ export function smallFaults(
     );
     if (names.length > 1 && unnamed.length > 0 && read.legend.length === 0) {
       // A legend may be left out where it would take more than its share.
-      const legend = legendRoom(drawing, size);
-      if (legend <= size.height / 3) {
+      const room = legendRoom(drawing, size);
+      if (!tooLarge(room)) {
         faults.push(
-          `${unnamed.length} of ${names.length} series are named nowhere (${unnamed[0]}), where a legend would take ${Math.round(legend)} of ${size.height} pixels`,
+          `${unnamed.length} of ${names.length} series are named nowhere (${unnamed[0]}), where a legend would take ${Math.round(room.legend)} of ${Math.round(room.room)} pixels`,
         );
       }
     } else if (names.length > 1 && unnamed.length > 0) {
@@ -193,14 +193,29 @@ const LEGEND_ROW = 19;
 
 /**
  * The height a legend above the plot would take in a drawing of this
- * size, drawn to see: how far it moves the plot's top down.
+ * size, drawn to see (how far it moves the plot's top down from where it
+ * stands with no legend at all), and the room the legend and the plot
+ * share (the plot's height with none). A map's key of sizes is part of
+ * its legend and stays where the legend is turned off (`legend: false`),
+ * so the drawing with none is one whose legend may take no share of it.
  */
-export function legendRoom(drawing: ChartDrawing, size: { width: number; height: number }): number {
-  const top = (legend: false | { place: { side: "top" } }) => {
-    const [plot] = readDrawing(renderToSVG({ ...drawing.options, legend, ...size })).plots;
-    return plot?.y0 ?? 0;
+export function legendRoom(
+  drawing: ChartDrawing,
+  size: { width: number; height: number },
+): { legend: number; room: number } {
+  const plot = (legend: { place: { side: "top" }; maxShare?: number }) =>
+    readDrawing(renderToSVG({ ...drawing.options, legend, ...size })).plots[0];
+  const none = plot({ place: { side: "top" }, maxShare: Number.MIN_VALUE });
+  const top = plot({ place: { side: "top" } })?.y0 ?? 0;
+  return {
+    legend: top - (none?.y0 ?? 0),
+    room: (none?.y1 ?? size.height) - (none?.y0 ?? 0),
   };
-  return top({ place: { side: "top" } }) - top(false);
+}
+
+/** Whether a legend may be left out: it would take more than a third of the room it shares with the plot. */
+export function tooLarge({ legend, room }: { legend: number; room: number }): boolean {
+  return legend > room / 3;
 }
 
 /** The side a drawing's legend is placed on: above the plot unless it says. */

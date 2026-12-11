@@ -415,6 +415,12 @@ ClickHouse divides the digits, as a double, by a power of ten. Bins of
 doubles wider than 2^960, or starting more than 2^1000 from zero or 2^1000
 widths from it, are refused: their edges could pass a double's range.
 
+A histogram of numbers the query did not bin is binned by Herceg. A click
+on one of its bins is a range from the bin's start to its end, its end
+left out, but the last bin's, which holds the largest value
+(`ClickedValue.closed`); its drill is `>=` the start and `<` the end, or
+`<=` the last bin's end.
+
 **Rules every engine keeps.** A question gives the same answer on every
 engine Novi supports, or it is refused. R1 to R4 are about times and are in
 [Time](#time).
@@ -894,6 +900,7 @@ every edit on generated queries broken in each of these ways.
 | `filterTargets(query, metadata)` | The columns a dashboard parameter can be wired to, with the field each comes from (custom columns that are a field included). |
 | `applyParameters(query, wiring, values)`, `parameterFilter(parameter, column, value)` | The query with parameter filters added, each made by `buildFilter`, and the values for a native question's tags. A value that does not fit, a required parameter without one, and a wiring to a target the query does not have are diagnostics, never dropped silently (see [Parameters](#parameters)). |
 | `resolveRelativeTimes(query, now, timeZone, weekStart)` | The query with relative periods turned into half-open ranges of instants, and an end a change of the clock crosses back into a comparison of the bucket (R3). It never turns an invalid constant into a valid one; comparisons of buckets and days with constants are left to the compiler (R3, R4). |
+| `canDrill(query)` | Whether anything of a question's result can be drilled: a structured question's can, a native one's never. The question page gives a chart or a tile a click only where it can; a dashboard card, where it can or a filter is wired to the card. A chart shows the pointer where a click names something (Herceg shows it only for its own clicks; the page sets it from what the pointer is on), and one that takes no click shows none. |
 | `drills(query, clicked, metadata)` | The questions a click on a result can lead to: filter by the value, see the rows, zoom into a time bucket, split by a field. A click on a custom column that is a field filters the field. Only drills whose question has no errors are offered, so a partly broken question offers what still applies. Where the range a click adds and a fixed range the stage holds on the same column (`time-range` with fixed ends; a day read in the report's zone) are one inside the other, the narrower alone stays, in the wider one's place (`narrowedFilters`); ranges neither of which holds the other, relative periods, and a click written as the bucket itself rather than a range (a bucket that is not a span of instants, or, outside UTC, one reaching beyond the instants every engine reads in a zone), all stay. |
 
 **Errors and warnings.** A diagnostic is an error (the query cannot run)
@@ -2400,7 +2407,12 @@ says how.
   coordinates). The panel (`offeredColumns`) and `resolve`
   (`SettingsReader`) read the same declaration: a picker does not offer a
   column a picker apart from it stores, and an automatic choice moves off
-  a column a person chose. A map takes any number a person chooses for its
+  a column a person chose. A picker that must hold a column and was so
+  left with none says under itself what to choose: a column there, or,
+  where the pickers apart from it hold all it takes (Split by given a
+  bar chart's only grouping), another column for those, named
+  (`holdersOf`; "Split by holds what fits here: choose another column for
+  Split by."). A map takes any number a person chooses for its
   latitude and longitude; only its automatic choice looks for coordinates.
 - **The browser never combines rows of a measure that does not add up:
   no sum, share of a whole, stack, "Other", or total.** Comparing two
@@ -2428,10 +2440,21 @@ says how.
   value ("Revenue, North"); stacked, each number stacks apart. Lines and
   areas are drawn in the axis's order whatever the rows' order. Bars along
   times need times grouped by a unit: Herceg makes bars as wide as the two
-  closest times allow. A combo's bars on both axes stand side by side,
-  along names, times, and numbers alike. Bars and areas start at zero,
+  closest times allow, so a combo along single times draws its measures
+  as lines unless one is set to bars. A combo's bars on both axes stand
+  side by side, along names, times, and numbers alike. Bars and areas start at zero,
   which a logarithmic axis does not have: an axis with either on it stays
   linear, and the settings say so.
+- **Measures of sizes far apart stand on two axes.** A combo's and a
+  line's measures (unsplit: pairs share one axis) go on the left, but
+  where no one chose an axis for any of them and they fall into two
+  groups whose largest values differ ten times or more (exactly one step
+  that large between neighbours ranked by size), the smaller group goes
+  on the right (`withAxes`); a logarithmic axis takes them on one. A
+  chosen axis is always kept. An axis holding one measure is named by
+  it, on either side; one holding several is named by none, and the
+  legend names them. `test/axes.test.ts` holds the rule, and the suite
+  each axis' name.
 - **A pair of a number and a value** is a series of its own: its key is
   `pairKey(measure, value)` (`["sum_cost","North"]`), and it takes a name
   and a color of its own. Herceg's scale and names take it by its parts
@@ -2450,30 +2473,45 @@ says how.
   and in a small card the legend goes above or below the plot, its names
   wrapped or shortened (`isSmall`); axis titles, a pie's names in place,
   and a scatter's key of sizes give way first. A legend that would take
-  more than a third of the drawing's height (or beside the plot, of its
-  width) is left out of a card, so the marks keep their room; a drawing
-  as tall as an expanded card, on a phone too, always has it
-  (`legendOption`). The legend's room is estimated with Herceg's text
-  estimate, as Herceg exports no measure of a legend. Charts that name
-  their parts where they draw them (funnel, treemap, sunburst, Sankey)
-  need no legend. `test/small.test.ts` and `test/sizes.ts` hold it for
-  every visualization, measuring a legend by drawing one.
+  more than a third of the room it shares with the plot is left out of a
+  card, so the marks keep their room: Herceg measures it as it lays it
+  out, a map's key of sizes included (`maxShare`). A drawing as tall as
+  an expanded card, on a phone too, always has it (`legendOption`). A
+  legend beside the plot wider than a third of the drawing goes below it,
+  by Novi's estimate of its widest entry with Herceg's text estimate.
+  Charts that name their parts where they draw them (funnel, treemap,
+  sunburst, Sankey) need no legend. `test/small.test.ts` and
+  `test/sizes.ts` hold it for every visualization, measuring a legend by
+  drawing one.
 - **An axis may shorten; nothing that names one value does.** A value
   axis of large numbers writes its ticks short ("20K", "1.5M"); a
   tooltip, the keyboard, a value label a person turned on, a table, and a
-  download write each value as its column does, in full (`axisFormats`).
+  download write each value as its column does, in full: Herceg's axis
+  `format` writes its ticks alone (`valueAxisFormat`), and Novi gives no
+  `tooltipFormat`.
+- **An axis of whole numbers ticks at whole numbers** (`wholeTicks`):
+  where every measure on a value axis is whole by its base type (a
+  count, a distinct count, a sum, least, or greatest of whole numbers, a
+  whole-number column), Herceg ticks it no finer than 1 (`ticks: {
+  finest: 1 }`), stepping by 2, 5, 10, ... where labels would meet. Bar,
+  row, line, area, combination, waterfall, a histogram's heights, box
+  plot, scatter, and candlestick axes take it; an average, a log axis,
+  and shares do not. `test/whole.ts` holds every chart to it.
 - **A time axis says its year once, and each bucket reads with it**
-  (`timeAxisFormat`). Minutes, hours, days, and months take Herceg's
-  calendar labels: the first written whole, the others to the unit, a
-  boundary as the larger unit ("Feb 2024 · Mar · Apr", "Mar 10, 2024,
-  09:00 · 10:00"), and a lone bucket as finely as it needs ("Jan 2026",
-  not "2026" under a lone January), ticked by the buckets' count so no
-  tick is finer than the unit. Years ("2026"), quarters ("Q1 2024"),
-  weeks (by their first day), and a format a person chose are written as
-  the column writes them, whole at each tick.
-- **A combined chart writes no values** and offers no "Show values": a
-  bar's values and a line's do not keep off one another, so they would be
-  written over each other wherever a line meets its bars.
+  (`timeAxisFormat`). Minutes, hours, days, months, and years take
+  Herceg's calendar labels: the first written whole, the others to the
+  unit, a boundary as the larger unit ("Feb 2024 · Mar · Apr", "Mar 10,
+  2024, 09:00 · 10:00"), and a lone bucket as it reads ("Jan 2026",
+  "2026"), with no tick finer than the unit (`ticks: { finest }`).
+  Quarters ("Q1 2024"), weeks (by their first day, which the data source
+  sets and Herceg's Monday weeks may not match), and a format a person
+  chose are written as the column writes them, whole at each tick.
+- **Values written on marks keep off one another.** A combined chart's
+  "Show values" writes each bar's value where it stands and moves a
+  line's or an area's off them (one group of labels, Herceg's
+  `overlapGroup`), leaving out one with no free place. A goal's name
+  moves off the values beside it, or gives way where there is no room
+  (a small card's bars).
 - **Lines and a combo's lines and areas** draw a dot at each value ("Dots
   at each value") by default where a series has at most 24 values; an area
   only where it has one series, or series of one value each (an area of one
@@ -2553,12 +2591,12 @@ What a chart leaves out it leaves out itself, before Herceg sees its
 rows: Herceg's own report of what a mark left out (`report: true`) is
 empty for every drawing, but for what Novi draws on purpose, a missing
 measure as a gap or an empty place and an infinite one beside the row's
-other measures (`test/report.test.ts`). A line or an area of one measure
-hands Herceg its missing values as gaps (`continuity.defined`), which
-Herceg neither counts nor names in its description; a bar's, a heatmap
-cell's, a radar vertex's, and a line's of several measures Herceg counts,
-and its description says "Not drawn: 1 row missing Count." where the
-notices say nothing, as Herceg has no option to leave them out.
+other measures (`test/report.test.ts`). A measure's missing value is
+an empty place by Novi's rules (a line's gap, a bar's or a heatmap
+cell's empty place, a radar's spoke at its center): every measure's field
+expects its missing values (`fieldRules`, Herceg's `expectMissing`), so
+Herceg counts none of them, and its description, an export, and a
+picture say of rows left out only what the notices say.
 `packages/viz/test/accounting.ts` reads what each mark hands Herceg by
 Herceg's own rules, `prepared.ts` that it holds the result's values
 exactly, and `read.ts` and `placed.ts` the SVG Herceg draws of it against
@@ -2586,6 +2624,13 @@ result's last step (its amount ignored: Herceg draws the total so far),
 or none; values at each step, the running total, or both; lines between
 steps; and colors for increase, decrease, and total, the theme's unless
 chosen. A click on a step stands for its row.
+
+**A heatmap's colors** run evenly from its lowest value to its highest,
+or, where a person chooses "Color scale: Logarithmic", by the values'
+logarithms (Herceg's `colorType: "log"`), for counts or amounts spanning
+several orders. It is never chosen automatically, and it is refused and
+said where any value is zero or below. A map of points is colored by a
+grouping only, so it has no ramp to make logarithmic.
 
 **A chart as a picture.** "Download" on a question's answer, on a
 dashboard card, and on a card's expanded view offers the drawing on

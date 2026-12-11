@@ -7,7 +7,7 @@ import {
   type ResultSet,
   valueAt,
 } from "@novi/core";
-import type { ItemTarget, ProvenanceGroup } from "herceg";
+import { type DrawnItem, type ItemTarget, type ProvenanceGroup, referenceOf } from "herceg";
 import {
   type ChartDrawing,
   clickedValues,
@@ -17,6 +17,8 @@ import {
 } from "../src/index.ts";
 import { FALSE_LABEL, TRUE_LABEL } from "../src/table.ts";
 import { fieldOf, fieldsOf, type Spec } from "./accounting.ts";
+import type { Rect } from "./drawn.ts";
+import type { ItemList } from "./omissions.ts";
 import type { DataMark } from "./placed.ts";
 import { seriesField, valueFields } from "./placed.ts";
 import { channelFields, NONE, resultKey, tableKey } from "./prepared.ts";
@@ -64,24 +66,53 @@ interface Item {
   row?: number | undefined;
   /** An item of every row sharing its `itemKey` value: no one row's, however many share it. */
   keyed?: boolean | undefined;
+  /** A Sankey node: the flows in and out of it, which no grouping says, so a click names nothing. */
+  node?: boolean | undefined;
 }
 
 /** At most this many items of a mark are clicked, spread over its table. */
 const ITEMS = 120;
 
-/** Faults of the clicks on a chart's data marks. */
+/**
+ * Faults of the clicks on a chart's data marks, and of Herceg's list of
+ * the items it drew (`listed`, the suite's third account). Where Herceg
+ * lists a mark's items, each is held to the suite's own working-out of
+ * what the mark draws (`itemsOf`): its rows are one expected item's rows,
+ * it is drawn inside the plot, and a click carrying its key, series, and
+ * rows stands for them; an item the suite expects and Herceg does not list
+ * fails unless the chart says it cut rows off. The suite clicks items of
+ * its own making only for a mark Herceg names unlisted, so the marks it
+ * reads its own way are exactly those, and none is skipped by a list of
+ * the suite's. Where Herceg refuses a chart's list whole (past its budget
+ * of items or rows), every mark is read the suite's own way.
+ */
 export function chartClickFaults(
   drawing: ChartDrawing,
   marks: readonly DataMark[],
   result: ResultSet,
+  listed: ItemList | undefined,
+  plot: Rect | undefined,
 ): string[] {
   const faults: string[] = [];
+  const unlisted = new Set((listed?.unlisted ?? []).map((entry) => entry.markId));
+  const cutOff = (drawing.issues ?? []).some((issue) => issue.reason === "cut-off");
   for (const mark of marks) {
     const id = String(mark.spec.id);
     const index = drawing.options.marks.findIndex(
       (one) => (one as { spec?: { id?: unknown } }).spec?.id === id,
     );
     const items = itemsOf(mark);
+    if (listed !== undefined && !unlisted.has(id)) {
+      const own = listed.items.filter((item) => item.markId === id && item.rowTable === "data");
+      // Bins Herceg made: the rows each interval its keys name holds.
+      const binned = items ?? binsOf(mark, own, drawing, faults);
+      if (binned === undefined) {
+        faults.push(`Herceg lists ${own.length} items of ${id}, which the suite cannot work out`);
+        continue;
+      }
+      faults.push(...listedFaults(drawing, mark, index, binned, own, result, plot, cutOff));
+      continue;
+    }
     if (items === undefined) continue;
     const rowsOf = heldRows(mark, items, result);
     let nothing = 0;
@@ -105,6 +136,162 @@ export function chartClickFaults(
     }
   }
   return faults;
+}
+
+/** Faults of the items Herceg lists of a mark, against those the suite works out. */
+function listedFaults(
+  drawing: ChartDrawing,
+  mark: DataMark,
+  index: number,
+  items: readonly Item[],
+  own: readonly DrawnItem[],
+  result: ResultSet,
+  plot: Rect | undefined,
+  cutOff: boolean,
+): string[] {
+  const id = String(mark.spec.id);
+  const faults: string[] = [];
+  const byRows = new Map<string, Item[]>();
+  for (const item of items) {
+    const key = JSON.stringify(item.positions);
+    byRows.set(key, [...(byRows.get(key) ?? []), item]);
+  }
+  const matched = new Set<Item>();
+  const pairs: { drawn: DrawnItem; item: Item }[] = [];
+  let stray = 0;
+  let firstStray: string | undefined;
+  let outside = 0;
+  for (const drawn of own) {
+    const candidates = byRows.get(JSON.stringify(drawn.rows)) ?? [];
+    // Of a mark of several value fields, the field its series names.
+    const series = drawn.series?.series;
+    const item =
+      candidates.find((one) => one.shows !== undefined && one.shows === series) ??
+      candidates.find((one) => one.shows === undefined) ??
+      candidates[0];
+    if (item === undefined) {
+      stray++;
+      firstStray ??= `a ${drawn.kind} of rows ${drawn.rows.join(", ") || "none"}`;
+      continue;
+    }
+    // Items alike in their rows are told apart by the field shown, where one is.
+    const field =
+      typeof series === "string"
+        ? series
+        : series !== null && typeof series === "object" && "field" in series
+          ? series.field
+          : undefined;
+    for (const one of candidates) {
+      if (field === undefined || one.shows === undefined || one.shows === field) matched.add(one);
+    }
+    if (plot !== undefined && !within(drawn.box, plot)) outside++;
+    if (drawn.key !== null) pairs.push({ drawn, item });
+  }
+  if (stray > 0) {
+    faults.push(`Herceg lists ${stray} items of ${id} the suite expects none of (${firstStray})`);
+  }
+  const missing = items.filter((item) => !matched.has(item)).length;
+  if (missing > 0 && !cutOff) {
+    faults.push(`${missing} items of ${id} the suite expects Herceg does not list`);
+  }
+  if (outside > 0) faults.push(`Herceg lists ${outside} items of ${id} outside its plot`);
+  // A click as the browser gives it: Herceg's key, series, row, and rows,
+  // with the groups its guide says the item carries.
+  const rowsOf = heldRows(mark, items, result);
+  let nothing = 0;
+  let wrong = 0;
+  let first: string | undefined;
+  for (const { drawn, item } of spread(pairs)) {
+    const target = {
+      kind: "item",
+      mark: index,
+      markId: id,
+      item: drawn.key,
+      series: drawn.seriesKey,
+      row: drawn.row,
+      panel: drawn.panel,
+      box: drawn.box,
+      provenance: { groups: item.groups, condition: null, source: undefined },
+      rows: () => ({ table: mark.table, positions: Uint32Array.from(drawn.rows) }),
+    } as unknown as ItemTarget;
+    const clicked = clickedValues({ target }, { result, drawing });
+    const fault = clickFault(mark, { ...item, row: drawn.row }, clicked, result, rowsOf);
+    if (fault === "nothing") nothing++;
+    else if (fault !== undefined) {
+      wrong++;
+      first ??= `${written(clicked)}: ${fault}`;
+    }
+  }
+  if (nothing > 0) faults.push(`${nothing} clicks on ${id} stand for nothing`);
+  if (wrong > 0) {
+    faults.push(
+      `${wrong} clicks on ${id} stand for other rows than they are drawn from (${first})`,
+    );
+  }
+  return faults;
+}
+
+/**
+ * The bins of a histogram Herceg binned itself, read from the intervals
+ * its items' keys name (its guide: an item's key, read by `referenceOf`):
+ * each holds the rows whose value is in it, the last closed at its end.
+ * A row with a value in no bin listed is a fault.
+ */
+function binsOf(
+  mark: DataMark,
+  own: readonly DrawnItem[],
+  drawing: ChartDrawing,
+  faults: string[],
+): Item[] | undefined {
+  const x = fieldOf(mark.spec, "x");
+  if (mark.spec.type !== "histogram" || x === undefined || !has(mark.table, x)) return undefined;
+  const intervals: [number, number][] = [];
+  for (const drawn of own) {
+    const part =
+      drawn.key === null
+        ? undefined
+        : referenceOf("item", drawn.key, drawing.options.marks)?.item[0];
+    if (!Array.isArray(part) || typeof part[0] !== "number" || typeof part[1] !== "number") {
+      return undefined;
+    }
+    intervals.push([part[0], part[1]]);
+  }
+  const end = Math.max(...intervals.map(([, to]) => to));
+  const numbers = mark.table.numbers(x);
+  const covered = new Set<number>();
+  const items = intervals.map(([from, to]) => {
+    const closed = to === end;
+    const positions: number[] = [];
+    for (let row = 0; row < mark.table.length; row++) {
+      const value = numbers[row] ?? Number.NaN;
+      if (value >= from && (value < to || (closed && value === to))) {
+        positions.push(row);
+        covered.add(row);
+      }
+    }
+    return {
+      fields: [],
+      positions,
+      groups: [{ field: x, from, to, ...(closed ? { closed: true as const } : {}) }],
+    };
+  });
+  let astray = 0;
+  for (let row = 0; row < mark.table.length; row++) {
+    if (Number.isFinite(numbers[row] ?? Number.NaN) && !covered.has(row)) astray++;
+  }
+  if (astray > 0)
+    faults.push(`${astray} rows of ${String(mark.spec.id)} are in no bin Herceg lists`);
+  return items;
+}
+
+/** Whether a listed item's box lies in a plot, within a pixel. */
+function within(box: { x: number; y: number; width: number; height: number }, plot: Rect): boolean {
+  return (
+    box.x >= plot.x0 - 1 &&
+    box.y >= plot.y0 - 1 &&
+    box.x + box.width <= plot.x1 + 1 &&
+    box.y + box.height <= plot.y1 + 1
+  );
 }
 
 /** Faults of the clicks on a table's cells. */
@@ -213,20 +400,47 @@ function itemsOf({ spec, table }: DataMark): Item[] | undefined {
   const series = seriesField(spec);
   const by = (fields: readonly (string | undefined)[], extra?: Partial<Item>) =>
     groupedItems(table, fields.filter(own), extra);
+  // A number or a time places an item where it is finite; a name, always.
+  const placed = (field: string | undefined) => (row: number) =>
+    !own(field) || table.kind(field) === "category" || finite(table, field, row);
+  // A part is drawn where its size, the sum of its rows' values, is above
+  // zero; it stands for all its rows.
+  const value = fieldOf(spec, "value");
+  const sized = (items: Item[]) =>
+    !own(value)
+      ? items
+      : items.filter(
+          (item) =>
+            item.positions.reduce((sum, row) => {
+              const one = table.numbers(value)[row] ?? Number.NaN;
+              return Number.isFinite(one) ? sum + one : sum;
+            }, 0) > 0,
+        );
+  // A bar or a bin of no length is drawn as nothing to point at.
+  const long = (field: string, row: number) =>
+    finite(table, field, row) && table.numbers(field)[row] !== 0;
   switch (String(spec.type)) {
     case "bar": {
       const place = fieldOf(spec, spec.orient === "y" ? "y" : "x");
+      const at = placed(place);
       const values = valueFields(spec);
       const [value] = values;
       if (values.length <= 1) {
-        return groupedItems(table, [place, series].filter(own), {}, (row) =>
-          value === undefined ? true : finite(table, value, row),
+        return groupedItems(
+          table,
+          [place, series].filter(own),
+          {},
+          (row) => at(row) && (value === undefined || long(value, row)),
         );
       }
-      // A bar of each value field at each place: the field is its series.
+      // A bar of each value field at each place and series: the field and
+      // the series' value are its series.
       return values.flatMap((field) =>
-        groupedItems(table, [place].filter(own), { shows: field }, (row) =>
-          finite(table, field, row),
+        groupedItems(
+          table,
+          [place, series].filter(own),
+          { shows: field },
+          (row) => at(row) && long(field, row),
         ),
       );
     }
@@ -241,10 +455,15 @@ function itemsOf({ spec, table }: DataMark): Item[] | undefined {
       // Bins the query made: each row stands in its own.
       const from = typeof start === "number" ? start : 0;
       const numbers = table.numbers(x);
+      const weight = fieldOf(spec, "weight");
       const out = new Map<number, number[]>();
       for (let row = 0; row < table.length; row++) {
         const value = numbers[row] ?? Number.NaN;
         if (!Number.isFinite(value)) continue;
+        // A weight below zero is left out, and a bin of none is not drawn.
+        if (own(weight) && !(finite(table, weight, row) && (table.numbers(weight)[row] ?? 0) > 0)) {
+          continue;
+        }
         const bin = Math.floor((value - from) / step + 1e-9);
         out.set(bin, [...(out.get(bin) ?? []), row]);
       }
@@ -256,13 +475,48 @@ function itemsOf({ spec, table }: DataMark): Item[] | undefined {
     }
     case "pie":
     case "funnel":
-      return by([fieldOf(spec, "category")]);
-    case "heatmap":
-      return by([fieldOf(spec, "x"), fieldOf(spec, "y")]);
-    case "boxplot":
-      return by([fieldOf(spec, "x"), series]);
-    case "sankey":
-      return by([fieldOf(spec, "source"), fieldOf(spec, "target")]);
+      return sized(by([fieldOf(spec, "category")]));
+    case "heatmap": {
+      const color = fieldOf(spec, "color");
+      return groupedItems(
+        table,
+        [fieldOf(spec, "x"), fieldOf(spec, "y")].filter(own),
+        {},
+        (row) => !own(color) || finite(table, color, row),
+      );
+    }
+    case "boxplot": {
+      // A box counts the rows with a value of what it measures.
+      const measured = fieldOf(spec, "y");
+      return groupedItems(
+        table,
+        [fieldOf(spec, "x"), series].filter(own),
+        {},
+        (row) => !own(measured) || finite(table, measured, row),
+      );
+    }
+    case "sankey": {
+      // Each flow, and each node: the flows in and out of it.
+      const from = fieldOf(spec, "source");
+      const to = fieldOf(spec, "target");
+      const flows = by([from, to]);
+      if (!own(from) || !own(to)) return flows;
+      const nodes = new Map<string, number[]>();
+      for (let row = 0; row < table.length; row++) {
+        for (const name of new Set([tableKey(table, from, row), tableKey(table, to, row)])) {
+          nodes.set(name, [...(nodes.get(name) ?? []), row]);
+        }
+      }
+      return [
+        ...flows,
+        ...[...nodes.values()].map((positions) => ({
+          fields: [],
+          positions,
+          groups: [],
+          node: true,
+        })),
+      ];
+    }
     case "radar": {
       // A spoke's point of each series. Herceg's guide gives no groups for
       // a point it sums of several rows, so only a point of one row is
@@ -276,17 +530,33 @@ function itemsOf({ spec, table }: DataMark): Item[] | undefined {
     case "sunburst": {
       // A node at each level: each level's field at its name, from the top.
       const path = fieldsOf(spec, "path").filter(own);
-      return path.flatMap((_, depth) => groupedItems(table, path.slice(0, depth + 1)));
+      return path.flatMap((_, depth) => sized(groupedItems(table, path.slice(0, depth + 1))));
     }
     default: {
       // A row of a mark with `itemKey`: every row sharing its value, named
       // by it. Any other item is a row: no groups, its row. A row is drawn
-      // where each number it is placed or sized by is finite.
+      // where each number or time it is placed or sized by is finite.
       const fields = readFields(spec).filter(own);
       const drawn = (row: number) =>
-        fields.every((field) => table.kind(field) !== "number" || finite(table, field, row));
+        fields.every((field) => table.kind(field) === "category" || finite(table, field, row));
       const key = typeof spec.itemKey === "string" && own(spec.itemKey) ? spec.itemKey : undefined;
       if (key !== undefined) return groupedItems(table, [key], { keyed: true }, drawn);
+      // A line's or area's observation of each value field it draws: a row
+      // missing one draws the others.
+      const values = valueFields(spec).filter(own);
+      if ((spec.type === "line" || spec.type === "area") && values.length > 1) {
+        const others = fields.filter((field) => !values.includes(field));
+        const at = (row: number) =>
+          others.every((field) => table.kind(field) === "category" || finite(table, field, row));
+        return values.flatMap((field) => {
+          const items: Item[] = [];
+          for (let row = 0; row < table.length; row++) {
+            if (!at(row) || !finite(table, field, row)) continue;
+            items.push({ fields: others, positions: [row], groups: [], row, shows: field });
+          }
+          return items;
+        });
+      }
       const items: Item[] = [];
       for (let row = 0; row < table.length; row++) {
         if (!drawn(row)) continue;
@@ -430,6 +700,11 @@ function clickFault(
   held: ReturnType<typeof heldRows>,
 ): string | "nothing" | undefined {
   const { spec, table, info } = mark;
+  if (item.node === true) {
+    return clicked.length === 0
+      ? undefined
+      : `a node names ${written(clicked)}, which no grouping of its flows says`;
+  }
   const filled = item.positions.filter((position) => info.filled?.[position] === 1);
   // A bin the query made: the item's rows are the result's in its range.
   const interval = item.groups.find(
@@ -440,14 +715,23 @@ function clickFault(
   if (interval !== undefined) {
     for (const row of drawn) {
       const value = valueIn(result, interval.field, row);
-      if (typeof value === "number" && value >= interval.from && value < interval.to) rows.add(row);
+      const closed = "closed" in interval && interval.closed === true;
+      if (
+        typeof value === "number" &&
+        value >= interval.from &&
+        (value < interval.to || (closed && value === interval.to))
+      ) {
+        rows.add(row);
+      }
     }
   } else {
     for (const position of item.positions) for (const row of held.rows(position)) rows.add(row);
   }
   const unheld = item.positions.length - filled.length > 0 && rows.size === 0;
   if (unheld) return clicked.length === 0 ? undefined : `its rows are none of the result's`;
-  const measured = (value: ClickedValue) => columnOf(result, value.column)?.role === "measure";
+  // A range is where the rows' values lie, a grouping of them whatever its column.
+  const measured = (value: ClickedValue) =>
+    !("from" in value) && columnOf(result, value.column)?.role === "measure";
   const groupings = clicked.filter((value) => !measured(value));
   if (filled.length > 0 && rows.size === 0) {
     // A row filled in: the groupings it holds, as the result holds them.
@@ -526,7 +810,12 @@ function selects(value: ClickedValue, row: number, result: ResultSet): boolean {
   const own = typeof held === "number" && !Number.isFinite(held) ? null : held;
   if ("value" in value) return resultKey(own) === resultKey(value.value);
   if (typeof own !== "number") return false;
-  return own >= Number(value.from) && (own < Number(value.to) || own === Number(value.from));
+  return (
+    own >= Number(value.from) &&
+    (own < Number(value.to) ||
+      own === Number(value.from) ||
+      (value.closed === true && own === Number(value.to)))
+  );
 }
 
 /** The fields a mark reads: those its channels place, size, or color by, and its rows' `itemKey`. */

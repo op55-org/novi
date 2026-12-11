@@ -21,7 +21,7 @@ import {
   type VisualizationPicture,
 } from "../../visualization/index.ts";
 import { useDashboard } from "../context.ts";
-import type { QuestionCard as QuestionCardData } from "../document.ts";
+import { type QuestionCard as QuestionCardData, takesClicks } from "../document.ts";
 import { cardAnswer } from "./QuestionCard.tsx";
 
 export interface ExpandedCardProps {
@@ -164,7 +164,7 @@ export function ExpandedCard({
               version={visualization.version}
               showTable={table}
               label={title}
-              onClick={outOfDate ? undefined : onClick}
+              onClick={outOfDate || !takesClicks(card) ? undefined : onClick}
               onRetry={() => runner.retry(card.id)}
               onDownload={downloads ? () => actions.download(card.id, "csv") : undefined}
               emptyDescription={filtered || undefined}

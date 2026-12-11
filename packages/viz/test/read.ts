@@ -57,12 +57,16 @@ import {
 } from "./placed.ts";
 import { preparedFaults } from "./prepared.ts";
 import {
+  axisTitleFaults,
   categoryFaults,
+  descriptionFaults,
   keysInOrder,
   markTextFaults,
+  shortenedFaults,
   tileTextFaults,
   tooltipFaults,
 } from "./texts.ts";
+import { wholeTickFaults } from "./whole.ts";
 
 /**
  * What a drawing shows, read from what Herceg draws (a chart's SVG, a
@@ -376,7 +380,7 @@ function chartFaults(
   faults.push(...preparedFaults(drawing, result));
   faults.push(...cutFaults(drawing, marks, result));
   // Drawn once, with Herceg's own account of what each mark left out.
-  const { svg, report, titles } = drawn ?? reported(drawing, SIZE);
+  const { svg, report, titles, listed } = drawn ?? reported(drawing, SIZE);
   faults.push(...omissionFaults(drawing, report, result));
   const read = withHiddenAxesRead(drawing, readDrawing(svg), SIZE);
   const naming = namingOf(result, stored);
@@ -385,7 +389,13 @@ function chartFaults(
   faults.push(...categoryFaults(read, marks, result, naming, order));
   faults.push(...markTextFaults(read, marks, result, naming, stored));
   faults.push(...tooltipFaults(drawing, marks, result, naming, SIZE, titles));
-  faults.push(...chartClickFaults(drawing, marks, result));
+  faults.push(...descriptionFaults(read, marks, result, naming));
+  faults.push(...axisTitleFaults(read, marks, naming, stored));
+  faults.push(
+    ...shortenedFaults(drawing.options, marks, result, naming, read.description, titles, SIZE),
+  );
+  faults.push(...chartClickFaults(drawing, marks, result, listed, read.plots[0]));
+  faults.push(...wholeTickFaults(read, marks, drawing.options, result));
   for (const issue of drawing.issues ?? []) {
     if (!read.description.includes(issue.message)) {
       faults.push(`its text alternative does not say "${issue.message}"`);

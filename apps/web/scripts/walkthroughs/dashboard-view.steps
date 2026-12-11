@@ -14,6 +14,8 @@
   wait=3000
   # The quietest state: answered, nothing open.
   shot=01-viewing
+  # A click on a card's chart leads somewhere: a pointer shows over its bars.
+  pointer=role=region[name="Revenue by channel"] >> css=.viz-chart::shows
   click=role=button[name="Options for Revenue by channel"]
   expect=role=menuitem[name="Show as table"]
   wait=300

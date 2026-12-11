@@ -7,6 +7,7 @@ import type {
 } from "@novi/core";
 import { isNoviError } from "@novi/core";
 import {
+  canDrill,
   type Drill,
   drills,
   type EditResult,
@@ -266,7 +267,7 @@ export function ResultArea({
         version={visualization.version}
         showTable={view === "table"}
         label={label}
-        onClick={onDrill && current ? onClick : undefined}
+        onClick={onDrill && current && answered && canDrill(answered) ? onClick : undefined}
         onRetry={onRetry}
         onDownload={onDownload && current ? downloadCsv : undefined}
         onTypeChange={onVisualizationChange ? onTypeChange : undefined}

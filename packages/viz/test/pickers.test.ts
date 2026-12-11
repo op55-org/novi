@@ -6,6 +6,7 @@ import {
   type ColumnControl,
   columnPickers,
   drawWith,
+  holdersOf,
   offeredColumns,
   resolveSettings,
   resultStats,
@@ -15,6 +16,7 @@ import {
   storedColumns,
   type VisualizationImplementation,
 } from "../src/index.ts";
+import { faultsOf } from "./every.ts";
 import { fixtureResults, registry, staticContext } from "./helpers.ts";
 
 /**
@@ -24,9 +26,11 @@ import { fixtureResults, registry, staticContext } from "./helpers.ts";
  * apart from each other (`apartKeys`) ever hold one column. What a chart
  * then needs of another picker (rows that share a place to be split, a
  * picker left empty by the choice to be filled) it says in place of the
- * drawing, and is not held here; what it refuses of the column itself
- * (single times as bars, a radar's two spokes, a funnel's summed steps of
- * a number that does not add up) it is not offered (`every.ts`).
+ * drawing; a picker so left empty offers a column or names the pickers
+ * holding what it takes (`holdersOf`), which the panel says under it.
+ * What it refuses of the column itself (single times as bars, a radar's
+ * two spokes, a funnel's summed steps of a number that does not add up)
+ * it is not offered (`every.ts`).
  */
 
 /** What resolved settings hold for a picker, as names. */
@@ -128,6 +132,22 @@ describe("a picker offers only what its chart takes", () => {
                 for (const pair of sharing(implementation, after.settings)) {
                   faults.push(`${where}: ${pair}`);
                 }
+                // A picker the choice left empty says in place what to
+                // choose (`holdersOf`): a column of its own, or another
+                // column for a picker holding what it takes.
+                const state = {
+                  panel: implementation.panel,
+                  columns: result.columns,
+                  stats,
+                  stored,
+                  resolved: (key: string) => resolvedOf(after.settings, key),
+                };
+                for (const other of columnPickers(implementation.panel)) {
+                  if (other.min === 0 || held(after.settings, other.key).length > 0) continue;
+                  if (offeredColumns(other, state).length > 0) continue;
+                  if (holdersOf(other, state).length > 0) continue;
+                  faults.push(`${where}: ${other.key} holds nothing and has nothing to say`);
+                }
                 // What a chart needs of another picker it says in its place;
                 // a column it would not take there is refused as stale.
                 try {
@@ -189,4 +209,48 @@ describe("pickers that may not share a column", () => {
       expect(offered(first, { [b]: value(second) })).not.toContain(name);
     });
   }
+});
+
+describe("a combined chart along single times", () => {
+  /** Orders at single times, each time once, or some twice. */
+  const atTimes = (repeat: boolean) =>
+    fixtures.makeResult(
+      [
+        { name: "at", displayName: "At", baseType: "datetime", kind: "raw" },
+        { name: "total", displayName: "Total", baseType: "float", kind: "raw", role: "measure" },
+        { name: "items", displayName: "Items", baseType: "integer", kind: "raw", role: "measure" },
+      ],
+      [0, 1, 2, 3, 4, 5].map((index) => [
+        Date.UTC(2025, 2, 10, 9, repeat ? Math.floor(index / 2) : index),
+        100 + index,
+        1 + (index % 3),
+      ]),
+    );
+  const offeredX = async (result: ResultSet) => {
+    const { panel } = await registry.load("combo");
+    const x = columnPickers(panel).find((picker) => picker.key === "x");
+    if (x === undefined) throw new Error("no x picker");
+    return offeredColumns(x, {
+      panel,
+      columns: result.columns,
+      stats: resultStats(result),
+      stored: {},
+      resolved: () => undefined,
+    }).map((column) => column.name);
+  };
+
+  it("offers times where each is one row's place, and draws them as lines", async () => {
+    const result = atTimes(false);
+    expect(await offeredX(result)).toContain("at");
+    const combo = await registry.load("combo");
+    const drawn = drawWith(combo, "combo", result, { x: "at" }, staticContext());
+    expect(drawn.settings).toMatchObject({
+      seriesSettings: { total: { display: "line" }, items: { display: "line" } },
+    });
+    expect(faultsOf(combo, "combo", result, { x: "at" })).toEqual([]);
+  });
+
+  it("offers no times two rows share: alone along the axis, a place holds one row", async () => {
+    expect(await offeredX(atTimes(true))).not.toContain("at");
+  });
 });

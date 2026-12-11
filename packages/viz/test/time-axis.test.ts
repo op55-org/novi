@@ -100,6 +100,23 @@ describe("a time axis of several buckets", () => {
     expect(labels).toContain("10:00");
   });
 
+  it("ticks a line of years at its years, each written as its column writes it", async () => {
+    const labels = await labelsOf(
+      "year",
+      [2021, 2022, 2023, 2024].map((year) => Date.UTC(year, 0, 1)),
+      "line",
+    );
+    expect(labels.filter((label) => /^20\d\d$/.test(label))).toEqual([
+      "2021",
+      "2022",
+      "2023",
+      "2024",
+    ]);
+    expect(
+      labels.filter((label) => /\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b/.test(label)),
+    ).toEqual([]);
+  });
+
   it("writes each quarter whole, as its column does", async () => {
     const labels = await labelsOf(
       "quarter",

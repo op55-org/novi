@@ -39,6 +39,8 @@ export interface ComboboxProps {
   id?: string;
   className?: string;
   "aria-label"?: string;
+  /** Ids of text that describes it, besides what its `Field` gives. */
+  "aria-describedby"?: string | undefined;
 }
 
 /** Options as they are listed: in groups, keeping the order each group first appears in. */
@@ -75,8 +77,9 @@ export function Combobox({
   id,
   className,
   "aria-label": ariaLabel,
+  "aria-describedby": describedBy,
 }: ComboboxProps) {
-  const field = useFieldControl({ id, invalid, required });
+  const field = useFieldControl({ id, "aria-describedby": describedBy, invalid, required });
   const listId = useId();
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");

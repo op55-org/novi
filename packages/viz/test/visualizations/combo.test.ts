@@ -55,7 +55,9 @@ function besideEachOther(drawing: Drawing, result: ResultSet, places: number): v
 describe("a combo's bars on both axes, along times and numbers", () => {
   it("stand side by side at each month, each against its own axis, and nothing is said", async () => {
     const result = fixtures.revenueByMonth();
-    const drawn = await draw("combo", result, { seriesSettings: { count: { display: "bar" } } });
+    const drawn = await draw("combo", result, {
+      seriesSettings: { count: { display: "bar", axis: "right" } },
+    });
     expect(drawn.changed).toEqual([]);
     besideEachOther(drawn.drawing, result, result.rowCount);
   });

@@ -2,7 +2,7 @@ import { Chart } from "@herceg/react";
 import type { ResultSet } from "@novi/core";
 import type { ChartDrawing } from "@novi/viz";
 import type { ChartEvents, Chart as HercegChart } from "herceg";
-import { type KeyboardEvent, useLayoutEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { VisualizationClickEvent } from "../contracts.ts";
 import { pointAt, rectOf, within } from "./anchor.ts";
 import { causeOf, clickEvent } from "./clicks.ts";
@@ -28,6 +28,7 @@ const BRUSH = { brush: "x" } as const;
  */
 export function ChartView({ drawing, result, label, onClick, onRender }: ChartViewProps) {
   const chart = useRef<HercegChart | null>(null);
+  const box = useRef<HTMLDivElement | null>(null);
   // A keyboard brush's range, reported once Shift is let go.
   const pendingRange = useRef<(() => void) | null>(null);
   const [failure, setFailure] = useState<{ error: unknown; drawing: ChartDrawing } | null>(null);
@@ -44,6 +45,10 @@ export function ChartView({ drawing, result, label, onClick, onRender }: ChartVi
     }
   };
   useLayoutEffect(name);
+  // A chart that takes no click shows no pointer, whatever it showed before.
+  useEffect(() => {
+    if (onClick === undefined && box.current) box.current.style.cursor = "";
+  }, [onClick]);
 
   if (failure !== null && failure.drawing === drawing) {
     return <DrawFailure error={failure.error} />;
@@ -66,6 +71,21 @@ export function ChartView({ drawing, result, label, onClick, onRender }: ChartVi
       causeOf(event.cause),
     );
     if (reported) onClick(reported);
+  };
+
+  // Herceg shows the pointer cursor only where its own clicks act; where
+  // the page's click would name something (a drill, a filter), the page
+  // shows it on the chart's box, which the chart's elements take.
+  const handleHover = (event: ChartEvents["hover"]) => {
+    const element = box.current;
+    if (element === null) return;
+    const names =
+      onClick !== undefined &&
+      event.pointer !== undefined &&
+      clickEvent("item", { target: event.target }, context, () => pointAt(0, 0), "pointer") !==
+        null;
+    const cursor = names ? "pointer" : "";
+    if (element.style.cursor !== cursor) element.style.cursor = cursor;
   };
 
   const handleSelect = (event: ChartEvents["select"]) => {
@@ -115,7 +135,7 @@ export function ChartView({ drawing, result, label, onClick, onRender }: ChartVi
 
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: the keys are the chart's (its figure has the focus); this only hears Shift let go after a keyboard brush.
-    <div className="viz-chart" onKeyUp={brushes ? handleKeyUp : undefined}>
+    <div ref={box} className="viz-chart" onKeyUp={brushes ? handleKeyUp : undefined}>
       <Chart
         {...options}
         marks={marks}
@@ -125,6 +145,7 @@ export function ChartView({ drawing, result, label, onClick, onRender }: ChartVi
         errorMode="throw"
         interaction={brushes ? BRUSH : undefined}
         onClick={onClick ? handleClick : undefined}
+        onHover={onClick ? handleHover : undefined}
         onSelect={brushes ? handleSelect : undefined}
         onRender={() => {
           name();

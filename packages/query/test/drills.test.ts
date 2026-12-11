@@ -1,6 +1,6 @@
 import { call, col, lit, type StructuredQuery } from "@novi/core";
 import { describe, expect, it } from "vitest";
-import { drills, filterText, readFilterExpr, resolve } from "../src/index.ts";
+import { canDrill, drills, filterText, readFilterExpr, resolve } from "../src/index.ts";
 import { metadata, ordersQuery } from "./fixtures.ts";
 
 const MARCH = Date.parse("2026-03-01T00:00:00Z");
@@ -21,6 +21,13 @@ const valid = (query: Parameters<typeof resolve>[0] | undefined) => {
   expect(query).toBeDefined();
   expect(resolve(query as Parameters<typeof resolve>[0], metadata).diagnostics).toEqual([]);
 };
+
+describe("what can be drilled", () => {
+  it("is a structured question's result, and never a native one's", () => {
+    expect(canDrill(ordersQuery())).toBe(true);
+    expect(canDrill({ type: "native" })).toBe(false);
+  });
+});
 
 describe("drills", () => {
   it("offer filters, the rows behind a bar, a zoom, and breakdowns", () => {
@@ -315,6 +322,22 @@ describe("drills", () => {
   it("filter rows of an unsummarized question by a cell", () => {
     const result = drills(ordersQuery(), [{ column: "status", value: "paid" }], metadata);
     expect(result.map((drill) => drill.label)).toEqual(["Status is paid", "Status is not paid"]);
+  });
+
+  it("show the rows behind a bin a chart made of a grouping's numbers, its last bin holding its end", () => {
+    const byTotal = ordersQuery({
+      breakouts: [{ name: "total", expr: col("total") }],
+      aggregations: [{ name: "count", expr: call("count", []) }],
+    });
+    const behind = (clicked: Parameters<typeof drills>[1][number]) =>
+      drills(byTotal, [clicked], metadata).find((drill) => drill.kind === "underlying")?.query
+        ?.stages[0]?.filters;
+    expect(behind({ column: "total", from: 4, to: 4.5 })).toEqual([
+      call("and", [call(">=", [col("total"), lit(4)]), call("<", [col("total"), lit(4.5)])]),
+    ]);
+    expect(behind({ column: "total", from: 4.5, to: 5, closed: true })).toEqual([
+      call("and", [call(">=", [col("total"), lit(4.5)]), call("<=", [col("total"), lit(5)])]),
+    ]);
   });
 
   it("offer what still applies on a partly broken question", () => {

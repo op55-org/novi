@@ -10,6 +10,7 @@ import {
   renderToSVG,
   rule,
   table,
+  text,
   waterfall,
 } from "herceg";
 import type { FieldRule } from "herceg/fields";
@@ -24,6 +25,7 @@ import {
   drawWith,
   resultStats,
   type SettingsPanel,
+  type StoredSettings,
   type VisualizationImplementation,
 } from "../src/index.ts";
 import { specOf } from "./accounting.ts";
@@ -362,6 +364,7 @@ describe("the reviewer's charts made to be wrong", () => {
     expect(faultsOf(mutant, "bar", result, {})).toEqual([
       expect.stringContaining("bar hands Herceg 3 rows the result does not hold"),
       "3 tooltips say what no row is (“A / Count: 100”)",
+      "its text alternative writes no value of its bars as its column does (100.4)",
       "3 clicks on bar stand for other rows than they are drawn from (team A, count 100: its rows are none of the result's)",
     ]);
   });
@@ -889,31 +892,42 @@ describe("controls made to change nothing", () => {
     },
   );
 
-  it("a combined chart that offers Show values it does not write fails: it is moved by no setting", async () => {
-    const result = fixtures.revenueByMonth();
-    const own = await registry.load("combo");
-    const faults = (implementation: VisualizationImplementation) =>
-      unmoved(
-        heldToSuite(implementation, "combo", [{ name: "months", result }], () => true).faults,
-      );
-    expect(faults(own)).not.toContain("“labels” is moved by no setting");
-    const mutant: VisualizationImplementation = {
-      ...own,
-      panel: {
-        sections: own.panel.sections.map((section) =>
-          section.title === "Display"
-            ? {
-                ...section,
-                controls: [
-                  ...section.controls,
-                  { kind: "toggle", key: "labels", label: "Show values" },
-                ],
-              }
-            : section,
-        ),
-      },
+  it("a combined chart whose line writes its values over its bars' fails: the words meet", async () => {
+    // Revenue in bars and a target just above it in a line, whose values
+    // stand where the bars' values do.
+    const revenue = [48_210, 51_200, 47_800, 53_900, 55_100, 58_200];
+    const result = fixtures.makeResult(
+      [
+        { name: "month", displayName: "Month", baseType: "datetime", unit: "month" },
+        { name: "revenue", displayName: "Revenue", baseType: "integer", kind: "aggregation" },
+        { name: "target", displayName: "Target", baseType: "integer", kind: "aggregation" },
+      ],
+      revenue.map((value, index) => [Date.UTC(2025, index, 1), value, value + 400]),
+    );
+    const size = { width: 480, height: 280 };
+    const context = { ...staticContext(), ...size };
+    const settings = {
+      labels: true,
+      seriesSettings: { target: { display: "line" } },
     };
-    expect(faults(mutant)).toContain("“labels” is moved by no setting");
+    const drawing = chart(
+      drawWith(await registry.load("combo"), "combo", result, settings, context).drawing,
+    );
+    expect(smallFaults("combo", drawing, result, settings, size)).toEqual([]);
+    const marks = drawing.options.marks.map((mark) =>
+      specOf(mark)?.id === "values-target"
+        ? text(chartTable(result), {
+            id: "values-target",
+            x: "month",
+            y: { field: "target", offset: -10 },
+            label: { field: "target", overlap: "show" },
+          })
+        : mark,
+    );
+    const written: ChartDrawing = { ...drawing, options: { ...drawing.options, marks } };
+    expect(smallFaults("combo", written, result, settings, size)).toContainEqual(
+      expect.stringMatching(/^“[\d,]+” is written over “[\d,]+”$/),
+    );
   });
 
   it("bars that write their values whatever is set fail: Show values is moved by no setting", async () => {
@@ -963,8 +977,8 @@ describe("drawings the reader once misread", () => {
 });
 
 describe("a gap made to be counted", () => {
-  it("a line that hands Herceg its missing value as a row to count fails: Herceg says what Novi does not", async () => {
-    const result = fixtures.makeResult(
+  const result = () =>
+    fixtures.makeResult(
       [named("team"), summed("count")],
       [
         ["A", 3],
@@ -972,21 +986,22 @@ describe("a gap made to be counted", () => {
         ["C", 6],
       ],
     );
-    const own = await registry.load("line");
-    expect(faultsOf(own, "line", result, {})).toEqual([]);
-    const mutant = await changed("line", (input, build) => {
-      const drawing = chart(build(input));
-      const marks = drawing.options.marks.map((mark) =>
-        specOf(mark)?.id === "line"
-          ? line(input.table, { id: "line", x: "team", y: "count" })
-          : mark,
+  for (const id of ["bar", "line", "radar"]) {
+    it(`${id} that lets Herceg count a measure's missing value fails: Herceg says what Novi does not`, async () => {
+      const own = await registry.load(id);
+      expect(faultsOf(own, id, result(), {})).toEqual([]);
+      const mutant = await changed(id, (input, build) => {
+        const drawing = chart(build(input));
+        const fields = ((drawing.options.fields ?? []) as FieldRule[]).filter(
+          (rule) => rule.expectMissing !== true,
+        );
+        return { ...drawing, options: { ...drawing.options, fields } };
+      });
+      expect(faultsOf(mutant, id, result(), {})).toContainEqual(
+        expect.stringMatching(/^Herceg says 1 rows of \S+ with no count are not drawn/),
       );
-      return { ...drawing, options: { ...drawing.options, marks } };
     });
-    expect(faultsOf(mutant, "line", result, {})).toContainEqual(
-      expect.stringMatching(/^Herceg says 1 rows of line with no count are not drawn/),
-    );
-  });
+  }
 });
 
 describe("clicks made to be wrong", () => {
@@ -1170,19 +1185,63 @@ describe("the new kinds of drawing made to be wrong", () => {
 });
 
 describe("a tooltip made to be wrong", () => {
-  it("one that writes a value as its axis shortens it fails: the tooltip names no row's value", async () => {
+  it("a waterfall that writes its values as its axis shortens them fails: its text alternative says them short", async () => {
+    const result = fixtures.makeResult(
+      [
+        { name: "step", displayName: "Step", baseType: "string" },
+        {
+          name: "amount",
+          displayName: "Amount",
+          baseType: "decimal",
+          kind: "aggregation",
+          additive: true,
+        },
+      ],
+      [
+        ["Revenue", 48_210.46],
+        ["Costs", -21_640.2],
+        ["Refunds", -2_150.75],
+      ],
+    );
+    expect(
+      faultsOf(await registry.load("waterfall"), "waterfall", result, {}).filter((fault) =>
+        fault.includes("short"),
+      ),
+    ).toEqual([]);
+    const mutant = await changed("waterfall", (input, build) => {
+      const drawing = chart(build(input));
+      const y = drawing.options.y ?? {};
+      const format = "format" in y ? y.format : undefined;
+      if (format === undefined) throw new Error("The waterfall's axis writes its ticks in full.");
+      return { ...drawing, options: { ...drawing.options, y: { ...y, tooltipFormat: format } } };
+    });
+    // Herceg titles no waterfall: its text alternative says what a tooltip would.
+    expect(faultsOf(mutant, "waterfall", result, {})).toContainEqual(
+      expect.stringMatching(/^its text alternative writes a value short \(.+\), as its axis does$/),
+    );
+  });
+
+  it("one that writes a value as its axis shortens it fails: its tooltips and its text alternative name no row's value", async () => {
     const result = fixtures.checkoutFunnel();
     expect(faultsOf(await registry.load("bar"), "bar", result, {})).toEqual([]);
     const mutant = await changed("bar", (input, build) => {
       const drawing = chart(build(input));
-      // The measure's own format left out: its tooltips take the axis' "48.2K".
-      const fields = ((drawing.options.fields ?? []) as FieldRule[]).filter(
-        (rule) => !(rule.format !== undefined && "roundingPriority" in Object(rule.format)),
-      );
-      return { ...drawing, options: { ...drawing.options, fields } };
+      // Values inspected as the axis writes its ticks: "48.2K" for 48,210.
+      const y = drawing.options.y;
+      const format = typeof y === "object" && y !== null && "format" in y ? y.format : undefined;
+      if (format === undefined) throw new Error("The bar's value axis writes ticks in full.");
+      return {
+        ...drawing,
+        options: { ...drawing.options, y: { ...drawing.options.y, tooltipFormat: format } },
+      };
     });
-    expect(faultsOf(mutant, "bar", result, {})).toContainEqual(
+    const faults = faultsOf(mutant, "bar", result, {});
+    expect(faults).toContainEqual(
       expect.stringMatching(/^\d+ tooltips say what no row is \(“.*: -?[\d.,]+[KMBT]”\)$/),
+    );
+    // Herceg's text alternative writes values as tooltips do.
+    expect(faults).toContainEqual(
+      expect.stringMatching(/^its text alternative writes no value of its bars as its column does/),
     );
   });
 
@@ -1371,12 +1430,12 @@ describe("charts made to be wrong when small", () => {
     const dropped = { ...drawing, options: { ...drawing.options, legend: false } };
     expect(smallFaults("line", dropped, result, settings, size)).toEqual([
       expect.stringMatching(
-        /^2 of 2 series are named nowhere \(East\), where a legend would take \d+ of 260 pixels$/,
+        /^2 of 2 series are named nowhere \(East\), where a legend would take \d+ of \d+ pixels$/,
       ),
     ]);
   });
 
-  it("a row chart that names its goal among its values in the smallest card fails: the words meet", async () => {
+  it("a row chart whose goal's name keeps off none of its values in the smallest card fails: the words meet", async () => {
     const result = fixtures.revenueByCategory();
     const size = SMALL[SMALL.length - 1] ?? { width: 240, height: 160 };
     const context = { ...staticContext(), width: size.width, height: size.height };
@@ -1416,6 +1475,131 @@ describe("charts made to be wrong when small", () => {
     };
     expect(smallFaults("row", kept, result, {}, size)).toContainEqual(
       expect.stringMatching(/^its legend takes \d+ of 160 pixels$/),
+    );
+  });
+});
+
+describe("value axes of whole numbers made to tick between them", () => {
+  const count = (name: string) =>
+    ({
+      name,
+      displayName: name,
+      baseType: "integer",
+      kind: "aggregation",
+      additive: true,
+    }) as const;
+  const byTeam = fixtures.makeResult(
+    [{ name: "team", displayName: "Team", baseType: "string" }, count("count")],
+    [
+      ["A", 1],
+      ["B", 2],
+      ["C", 1],
+    ],
+  );
+  const steps = fixtures.makeResult(
+    [{ name: "step", displayName: "Step", baseType: "string" }, count("amount")],
+    [
+      ["Opened", 1],
+      ["Won", 1],
+      ["Lost", -1],
+    ],
+  );
+  const quantities = fixtures.makeResult(
+    [
+      {
+        name: "quantity",
+        displayName: "Quantity",
+        baseType: "integer",
+        kind: "raw",
+        role: "measure",
+      },
+      { name: "items", displayName: "Items", baseType: "integer", kind: "raw", role: "measure" },
+    ],
+    [1, 2, 2, 3, 4, 5, 5, 5].map((quantity, index) => [quantity, (index % 3) + 1]),
+  );
+  // Counts of one and two by team: a plot this wide would tick them by
+  // fifths. (A whole-number column of rows is written whole, and Herceg
+  // ticks it so; a count has no format of its own.)
+  const pairs = fixtures.makeResult(
+    [{ name: "team", displayName: "Team", baseType: "string" }, count("orders"), count("items")],
+    [
+      ["A", 1, 1],
+      ["B", 2, 1],
+      ["C", 1, 2],
+      ["D", 2, 2],
+    ],
+  );
+  const prices = fixtures.makeResult(
+    [
+      { name: "day", displayName: "Day", baseType: "date" },
+      { name: "open", displayName: "Open", baseType: "integer", kind: "aggregation" },
+      { name: "high", displayName: "High", baseType: "integer", kind: "aggregation" },
+      { name: "low", displayName: "Low", baseType: "integer", kind: "aggregation" },
+      { name: "close", displayName: "Close", baseType: "integer", kind: "aggregation" },
+    ],
+    [
+      [Date.UTC(2025, 0, 6), 2, 3, 1, 2],
+      [Date.UTC(2025, 0, 7), 2, 3, 2, 3],
+      [Date.UTC(2025, 0, 8), 3, 3, 1, 1],
+    ],
+  );
+  const cases: { id: string; result: ResultSet; settings: StoredSettings; axis: "x" | "y" }[] = [
+    { id: "bar", result: byTeam, settings: {}, axis: "y" },
+    { id: "row", result: byTeam, settings: {}, axis: "x" },
+    { id: "line", result: byTeam, settings: {}, axis: "y" },
+    { id: "area", result: byTeam, settings: {}, axis: "y" },
+    { id: "combo", result: byTeam, settings: {}, axis: "y" },
+    { id: "waterfall", result: steps, settings: {}, axis: "y" },
+    { id: "histogram", result: quantities, settings: { x: "quantity" }, axis: "y" },
+    { id: "boxplot", result: pairs, settings: { x: "team", y: "items" }, axis: "y" },
+    { id: "scatter", result: pairs, settings: { x: "orders", y: "items" }, axis: "x" },
+    { id: "candlestick", result: prices, settings: {}, axis: "y" },
+  ];
+  for (const { id, result, settings, axis } of cases) {
+    it(`${id} that asks its axis of whole numbers for eight ticks fails: some stand between them`, async () => {
+      const own = await registry.load(id);
+      const whole = (faults: string[]) =>
+        faults.filter((fault) => / axis of whole numbers /.test(fault));
+      expect(whole(faultsOf(own, id, result, settings))).toEqual([]);
+      const mutant = await changed(id, (input, build) => {
+        const drawing = chart(build(input));
+        const own = (drawing.options[axis] ?? {}) as Record<string, unknown>;
+        return {
+          ...drawing,
+          options: { ...drawing.options, [axis]: { ...own, ticks: { count: 8 } } },
+        };
+      });
+      expect(whole(faultsOf(mutant, id, result, settings))).toEqual([
+        expect.stringMatching(/axis of whole numbers ticks between them/),
+      ]);
+    });
+  }
+});
+
+describe("two value axes made to be named wrong", () => {
+  it("a combined chart that names its right axis and not its left fails: each holds one measure", async () => {
+    // Revenue in bars and orders, a hundredth as large, in a line on the right.
+    const result = fixtures.makeResult(
+      [
+        { name: "month", displayName: "Month", baseType: "datetime", unit: "month" },
+        { name: "revenue", displayName: "Revenue", baseType: "float", kind: "aggregation" },
+        { name: "orders", displayName: "Orders", baseType: "integer", kind: "aggregation" },
+      ],
+      [48_210, 51_200, 47_800].map((value, index) => [
+        Date.UTC(2025, index, 1),
+        value,
+        Math.round(value / 100),
+      ]),
+    );
+    const settings = {};
+    expect(faultsOf(await registry.load("combo"), "combo", result, settings)).toEqual([]);
+    const mutant = await changed("combo", (input, build) => {
+      const drawing = chart(build(input));
+      const { title: _, ...left } = drawing.options.y ?? {};
+      return { ...drawing, options: { ...drawing.options, y: left } };
+    });
+    expect(faultsOf(mutant, "combo", result, settings)).toContainEqual(
+      expect.stringMatching(/^its left axis holds .+ alone and is not named by it$/),
     );
   });
 });

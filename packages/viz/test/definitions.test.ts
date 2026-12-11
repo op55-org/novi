@@ -63,8 +63,9 @@ describe("defaults people would choose", () => {
     const settings = { xTitle: "Month", yTitle: "Revenue" };
     const small = chart((await draw("line", result, settings, card)).drawing).options;
     const large = chart((await draw("line", result, settings, page)).drawing).options;
-    // Several series are named at every size: the legend stays, its names wrapped or shortened.
-    expect(small.legend).toEqual({ place: { side: "top" } });
+    // Several series are named at every size: the legend stays, its names wrapped or
+    // shortened; in a card, Herceg leaves it out where it would take more than a third.
+    expect(small.legend).toEqual({ place: { side: "top" }, maxShare: 1 / 3 });
     expect(large.legend).toEqual({ place: { side: "top" } });
     expect(small.x).not.toHaveProperty("title");
     expect(small.y).not.toHaveProperty("title");
@@ -100,10 +101,9 @@ describe("defaults people would choose", () => {
     const orders = fixtures.rawOrders(400);
     const settings = { x: "quantity", y: "total" };
     const { options } = chart((await draw("scatter", orders, settings)).drawing);
-    // Quantities 1 to 5: no more ticks than whole numbers between them,
-    // so every round step the axis chooses is whole.
-    expect(options.x).toHaveProperty("ticks", { count: 4 });
-    // Totals span hundreds: the axis chooses its own ticks.
+    // Quantities are whole: no tick between whole numbers.
+    expect(options.x).toHaveProperty("ticks", { finest: 1 });
+    // Totals are amounts to the cent: the axis chooses its own ticks.
     expect(options.y).not.toHaveProperty("ticks");
   });
 

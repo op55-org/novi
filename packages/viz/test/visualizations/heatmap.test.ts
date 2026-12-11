@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../../src/fixtures.ts";
-import { clickedValues, noticeTexts } from "../../src/index.ts";
+import { clickedValues, noticeTexts, type StoredSettings } from "../../src/index.ts";
 import { heatmap } from "../../src/visualizations/heatmap/definition.ts";
+import { specOf } from "../accounting.ts";
 import { describeVisualization, GONE } from "../conformance.ts";
 import { readDrawing } from "../drawn.ts";
+import { faultsOf } from "../every.ts";
 import { draw, itemClick, render } from "../helpers.ts";
 
 describeVisualization(heatmap, {
@@ -74,6 +76,54 @@ describe("rows sharing a heatmap's cell", () => {
     expect(clickedValues(click, { result, drawing: drawn.drawing })).toEqual([
       { column: "team", value: "A" },
       { column: "region", value: "East" },
+    ]);
+  });
+});
+
+describe("a heatmap's colors by logarithm", () => {
+  const COUNT = {
+    name: "count",
+    displayName: "Count",
+    baseType: "integer",
+    kind: "aggregation",
+    additive: true,
+  } as const;
+  const TEAM = { name: "team", displayName: "Team", baseType: "string" } as const;
+  const REGION = { name: "region", displayName: "Region", baseType: "string" } as const;
+  /** Counts from 1 to 1,000: on a logarithmic ramp, 10 and 100 stand at its thirds. */
+  const decades = (lowest = 1) =>
+    fixtures.makeResult(
+      [TEAM, REGION, COUNT],
+      [
+        ["A", "East", lowest],
+        ["B", "East", 10],
+        ["A", "West", 100],
+        ["B", "West", 1000],
+      ],
+    );
+  const colorType = async (result: ReturnType<typeof decades>, settings: StoredSettings) => {
+    const drawn = await draw("heatmap", result, settings);
+    if (drawn.drawing.kind !== "chart") throw new Error("not a chart");
+    const spec = specOf(drawn.drawing.options.marks[0]);
+    return { drawn, colorType: spec?.colorType };
+  };
+
+  it("are drawn where chosen, each cell in its value's color by its logarithm", async () => {
+    const settings = { colorScale: "log" };
+    expect((await colorType(decades(), settings)).colorType).toBe("log");
+    const { implementation } = await import("../../src/visualizations/heatmap/implementation.ts");
+    expect(faultsOf(implementation, "heatmap", decades(), settings)).toEqual([]);
+  });
+
+  it("are never chosen by themselves, however far apart the values are", async () => {
+    expect((await colorType(decades(), {})).colorType).toBeUndefined();
+  });
+
+  it("are refused and said where a value is zero or below", async () => {
+    const { drawn, colorType: type } = await colorType(decades(0), { colorScale: "log" });
+    expect(type).toBeUndefined();
+    expect(noticeTexts(drawn.notices)).toEqual([
+      "Logarithmic colors need values above zero; the colors are linear.",
     ]);
   });
 });

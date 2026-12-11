@@ -1,7 +1,9 @@
 # A waterfall on a new installation, as an administrator: a profit bridge
 # written in SQL, one row a step, run and drawn as a waterfall from the
 # chart types, its total at the end added; then a result with a total row
-# of its own, whose last row the settings take as the total.
+# of its own, whose last row the settings take as the total; kept, and put
+# on a dashboard of its own, where a click on a SQL answer's chart can
+# lead nowhere and no pointer shows over it.
 #
 #   node scripts/screenshot.mjs --base <url> --viewport-only --strict \
 #     --sizes desktop --script scripts/walkthroughs/waterfall.steps
@@ -31,3 +33,24 @@
   expect=css=.viz-chart
   wait=800
   shot=02-last-step
+  # Kept, on a dashboard of its own with no filter: a click on a SQL
+  # answer's chart can lead nowhere, and no pointer shows over it.
+  click=role=button[name="Save" s]
+  expect=role=dialog[name="Save question"]
+  fill=role=dialog[name="Save question"] >> role=textbox[name="Name" s]::Profit bridge
+  click=role=dialog[name="Save question"] >> role=button[name="Save" s]
+  expect=role=textbox[name="Question name"]
+  expect=css=.viz-chart
+  click=role=button[name="More"]
+  click=role=menuitem[name="Add to dashboard"]
+  expect=role=dialog[name="Add to dashboard"]
+  click=role=dialog >> role=button[name="New dashboard"]
+  fill=role=dialog[name="New dashboard"] >> role=textbox[name="Name" s]::Profit
+  click=role=dialog[name="New dashboard"] >> role=button[name="Create dashboard"]
+  expect=role=region[name="Profit bridge"]
+  click=role=button[name="Save" s]
+  expect=role=button[name="Edit"]
+  expect=role=region[name="Profit bridge"] >> css=.viz-chart
+  wait=800
+  pointer=role=region[name="Profit bridge"] >> css=.viz-chart::none
+  shot=03-on-a-dashboard
