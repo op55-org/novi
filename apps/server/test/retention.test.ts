@@ -30,6 +30,14 @@ async function seedRuns(db: Database, now: Date, ages: readonly number[]): Promi
   return rows.map((row) => row.id);
 }
 
+/** The audit trail's records of changes to the settings. */
+function settingsEvents(db: Database) {
+  return db
+    .select({ id: auditEvents.id, details: auditEvents.details })
+    .from(auditEvents)
+    .where(eq(auditEvents.action, "settings.update"));
+}
+
 /** Records one audit event per age, in days before `now`. */
 async function seedEvents(db: Database, now: Date, ages: readonly number[]): Promise<string[]> {
   const rows = ages.map((age) => ({
@@ -163,6 +171,7 @@ describe("how long runs and the audit trail are kept", () => {
         "invalid-request",
       );
     }
+    const earlier = await settingsEvents(server.services.db);
     const changed = await admin.ok(settingsRoutes.update, {
       body: { revision: read.revision, runsKeptDays: 1, auditKeptDays: null },
     });
@@ -176,13 +185,17 @@ describe("how long runs and the audit trail are kept", () => {
       runsKeptDays: 1,
       auditKeptDays: null,
     });
-    const [event] = await server.services.db
-      .select({ details: auditEvents.details })
-      .from(auditEvents)
-      .where(eq(auditEvents.action, "settings.update"))
-      .orderBy(sql`${auditEvents.at} desc`)
-      .limit(1);
-    expect(event?.details).toEqual({ changed: ["runsKeptDays", "auditKeptDays"] });
+    // Events at one moment of the test's clock are told apart by being new, not by time.
+    const recorded = (await settingsEvents(server.services.db)).filter(
+      (event) => !earlier.some((before) => before.id === event.id),
+    );
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]?.details).toEqual({
+      changed: [
+        { setting: "runsKeptDays", from: 90, to: 1 },
+        { setting: "auditKeptDays", from: 730, to: null },
+      ],
+    });
     await keep(90, 730);
   });
 });

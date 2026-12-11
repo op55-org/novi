@@ -170,12 +170,15 @@ export function registerContentRoutes(router: Router, services: Services): void 
   router.route(settingsRoutes.get, async () => readSettings(services.db, limits()));
   router.route(settingsRoutes.update, async ({ subject, actor, body }) => {
     await transaction(services.db, async (tx) => {
-      await updateSettings(tx, body, { userId: subject.userId, at: services.clock.now() });
+      const changed = await updateSettings(tx, body, {
+        userId: subject.userId,
+        at: services.clock.now(),
+      });
       await audit(services, tx, actor, {
         action: "settings.update",
         entityType: "settings",
         entityId: null,
-        details: { changed: Object.keys(body).filter((key) => key !== "revision") },
+        details: { changed },
       });
     });
     return readSettings(services.db, limits());

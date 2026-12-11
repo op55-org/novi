@@ -1,5 +1,11 @@
-import { type ActivityEvent, type AuditAction, withHiddenCharactersAs } from "@novi/core";
-import { t } from "../../../i18n/index.ts";
+import {
+  type ActivityEvent,
+  type AuditAction,
+  type InstanceSettings,
+  settingChangeSchema,
+  withHiddenCharactersAs,
+} from "@novi/core";
+import { locale, t } from "../../../i18n/index.ts";
 
 /**
  * What each kind of audit event says, in a sentence of who did what to
@@ -58,6 +64,69 @@ const number = (event: ActivityEvent, key: string): number => {
  */
 const tokens = (event: ActivityEvent): "revoked" | number =>
   number(event, "tokensRevoked") > 0 ? "revoked" : number(event, "tokensLeft");
+
+/** How long a record is kept, as the settings say it; null keeps all of it. */
+const keptFor = (days: unknown): string | null =>
+  days === null
+    ? t("everything")
+    : typeof days === "number"
+      ? t("{count} days", { count: days })
+      : null;
+
+/**
+ * Each setting by the name the settings page gives it, and how a value of
+ * it is written; null for a value it cannot have.
+ */
+const SETTINGS: Record<
+  keyof InstanceSettings,
+  { label: () => string; value: (value: unknown) => string | null }
+> = {
+  siteName: {
+    label: () => t("Site name"),
+    value: (name) => (typeof name === "string" ? t("“{title}”", { title: shownName(name) }) : null),
+  },
+  reportTimeZone: {
+    label: () => t("Time zone"),
+    value: (zone) => (typeof zone === "string" ? shownName(zone.replaceAll("_", " ")) : null),
+  },
+  weekStart: {
+    label: () => t("Weeks start on"),
+    value: (day) =>
+      typeof day === "number" && Number.isInteger(day) && day >= 0 && day <= 6
+        ? // 4 January 1970 was a Sunday.
+          new Intl.DateTimeFormat(locale(), { weekday: "long", timeZone: "UTC" }).format(
+            new Date(Date.UTC(1970, 0, 4 + day)),
+          )
+        : null,
+  },
+  runsKeptDays: { label: () => t("Runs kept"), value: keptFor },
+  auditKeptDays: { label: () => t("Audit trail kept"), value: keptFor },
+};
+
+/**
+ * What a change of the settings changed, a setting at a time ("Audit trail
+ * kept: 730 days to 30 days"; a secret one only as changed); null for an
+ * event that does not say, as one recorded before the values were.
+ */
+function settingsChanged(event: ActivityEvent): string[] | null {
+  const changed = event.details.changed;
+  if (!Array.isArray(changed) || changed.length === 0) return null;
+  const said: string[] = [];
+  for (const recorded of changed) {
+    const change = settingChangeSchema.safeParse(recorded);
+    if (!change.success) return null;
+    const setting = SETTINGS[change.data.setting];
+    if ("secret" in change.data) {
+      said.push(t("{setting}: changed", { setting: setting.label() }));
+      continue;
+    }
+    const from = setting.value(change.data.from);
+    const to = setting.value(change.data.to);
+    if (from === null || to === null) return null;
+    said.push(t("{setting}: {from} to {to}", { setting: setting.label(), from, to }));
+  }
+  return said;
+}
 
 const someone = () => t("someone no longer here");
 const question = (e: ActivityEvent) => what(e, () => t("a deleted question"));
@@ -266,7 +335,12 @@ const KINDS: Record<AuditAction, Kind> = {
   },
   "settings.update": {
     label: () => t("Settings changed"),
-    sentence: (e) => t("{who} changed the settings", { who: who(e) }),
+    sentence: (e) => {
+      const changed = settingsChanged(e);
+      return changed === null
+        ? t("{who} changed the settings", { who: who(e) })
+        : t("{who} changed the settings ({changes})", { who: who(e), changes: changed.join("; ") });
+    },
   },
   "sign-in-provider.create": {
     label: () => t("Sign-in provider added"),

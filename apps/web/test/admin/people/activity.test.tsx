@@ -1,4 +1,4 @@
-import { type ActivityEvent, ADMIN_GROUP_ID, AUDIT_ACTIONS } from "@novi/core";
+import { type ActivityEvent, ADMIN_GROUP_ID, AUDIT_ACTIONS, type Json } from "@novi/core";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -89,6 +89,37 @@ describe("the sentences", () => {
     );
     // An event recorded before the number left was: as it was said then.
     expect(said("user.reset-password", 0)).toBe("Ana Novak set a new password with a reset link");
+  });
+
+  it("says what a change of the settings changed, from what to what, and a secret one only as changed", () => {
+    const actor = { id: ME_ID, name: "Ana Novak" };
+    const said = (changed: Json) =>
+      sentenceOf(event("settings.update", 0, { actor, details: { changed } }));
+    expect(said([{ setting: "auditKeptDays", from: 730, to: 30 }])).toBe(
+      "Ana Novak changed the settings (Audit trail kept: 730 days to 30 days)",
+    );
+    expect(
+      said([
+        { setting: "siteName", from: "Novi", to: "Acme‮" },
+        { setting: "reportTimeZone", from: "UTC", to: "America/New_York" },
+        { setting: "weekStart", from: 1, to: 0 },
+        { setting: "runsKeptDays", from: 1, to: null },
+      ]),
+    ).toBe(
+      "Ana Novak changed the settings (Site name: “Novi” to “Acme�”; Time zone: UTC to America/New York; Weeks start on: Monday to Sunday; Runs kept: 1 day to everything)",
+    );
+    expect(said([{ setting: "siteName", secret: true }])).toBe(
+      "Ana Novak changed the settings (Site name: changed)",
+    );
+    // Recorded before the values were, or naming what this page does not know: as it was said then.
+    expect(said(["runsKeptDays", "auditKeptDays"])).toBe("Ana Novak changed the settings");
+    expect(said([{ setting: "theme", from: "light", to: "dark" }])).toBe(
+      "Ana Novak changed the settings",
+    );
+    expect(said([{ setting: "weekStart", from: 1, to: "Sunday" }])).toBe(
+      "Ana Novak changed the settings",
+    );
+    expect(said([])).toBe("Ana Novak changed the settings");
   });
 
   it("shows a kind it has no words for by its name", () => {
