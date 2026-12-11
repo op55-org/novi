@@ -299,6 +299,8 @@ the input:
 
 Every kind reports clicks through the page's one callback as values of the
 result's columns and a place on screen; the page turns them into drills.
+A click the page offers nothing for (it asks `canDrill` of the kind of
+target) is not reported, and a chart's target shows no pointer.
 
 | Kind | How a click is read |
 | --- | --- |

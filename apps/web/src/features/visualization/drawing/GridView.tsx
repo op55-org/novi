@@ -21,7 +21,13 @@ import {
 import { createPivotGridModel } from "herceg/grid/pivot";
 import { type PointerEvent, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { t } from "../../../i18n/index.ts";
-import type { ColumnSort, HeaderSort, ScreenRect, VisualizationClickEvent } from "../contracts.ts";
+import type {
+  ColumnSort,
+  HeaderSort,
+  ScreenRect,
+  TakesClick,
+  VisualizationClickEvent,
+} from "../contracts.ts";
 import { focusedRect, pointAt } from "./anchor.ts";
 import { clickEvent } from "./clicks.ts";
 
@@ -33,6 +39,7 @@ interface GridViewProps<D> {
   result: ResultSet;
   label: string | undefined;
   onClick: ((event: VisualizationClickEvent) => void) | undefined;
+  takesClick?: TakesClick | undefined;
   onRender: (() => void) | undefined;
   /**
    * What the notice beside the drawing says (what it does not show, and
@@ -81,6 +88,7 @@ export function GridView({
   result,
   label,
   onClick,
+  takesClick,
   onRender,
   headerSort,
   description,
@@ -129,7 +137,7 @@ export function GridView({
     const reported = clickEvent(
       "cell",
       click,
-      { result, drawing },
+      { result, drawing, takes: takesClick },
       () => place(event.cause),
       event.cause,
     );
@@ -229,6 +237,7 @@ export function PivotView({
   result,
   label,
   onClick,
+  takesClick,
   onRender,
   description,
 }: GridViewProps<PivotDrawing>) {
@@ -255,7 +264,7 @@ export function PivotView({
     const reported = clickEvent(
       "cell",
       click,
-      { result, drawing },
+      { result, drawing, takes: takesClick },
       () => place(event.cause),
       event.cause,
     );

@@ -10,7 +10,7 @@ import {
   type VisualizationImplementation,
   type VizContext,
 } from "@novi/viz";
-import type { HeaderSort, VisualizationClickEvent } from "../contracts.ts";
+import type { HeaderSort, TakesClick, VisualizationClickEvent } from "../contracts.ts";
 import { ChartView } from "./ChartView.tsx";
 import { DrawBoundary } from "./DrawFailure.tsx";
 import { ElementView } from "./ElementView.tsx";
@@ -76,6 +76,8 @@ export interface DrawingViewProps {
   size: { width: number; height: number };
   label: string | undefined;
   onClick: ((event: VisualizationClickEvent) => void) | undefined;
+  /** Which clicks `onClick` hears; see `Visualization`. */
+  takesClick?: TakesClick | undefined;
   onRender: (() => void) | undefined;
   /** How a table's headers sort; tables only. */
   headerSort?: HeaderSort | undefined;
@@ -94,12 +96,13 @@ export function DrawingView({
   size,
   label,
   onClick,
+  takesClick,
   onRender,
   headerSort,
   describedBy,
 }: DrawingViewProps) {
   const { drawing } = drawn;
-  const common = { result, label, onClick, onRender };
+  const common = { result, label, onClick, takesClick, onRender };
   const described = { describedBy };
   // A grid's description is Herceg's to write, from words: the notices', where the page shows any.
   const said = describedBy === undefined ? "" : noticeTexts(drawn.notices).join(" ");

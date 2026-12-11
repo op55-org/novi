@@ -1,4 +1,4 @@
-import { isNoviError, newId } from "@novi/core";
+import { type ClickedValue, isNoviError, newId } from "@novi/core";
 import type { VisualizationRegistry } from "@novi/viz";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -169,6 +169,10 @@ export const QuestionCard = memo(function QuestionCard({
   const shared = useSyncExternalStore(runner.subscribeShared, () => runner.sharedFailure);
   const onClick = useCallback(
     (event: VisualizationClickEvent) => actions.click(card.id, event),
+    [actions, card.id],
+  );
+  const takesClick = useCallback(
+    (values: readonly ClickedValue[]) => actions.takes(card.id, values),
     [actions, card.id],
   );
   const onRetry = useCallback(() => runner.retry(card.id), [runner, card.id]);
@@ -387,6 +391,7 @@ export const QuestionCard = memo(function QuestionCard({
         showTable={table}
         label={title}
         onClick={editing || outOfDate || !takesClicks(card) ? undefined : onClick}
+        takesClick={takesClick}
         onRetry={onRetry}
         onDownload={saved && !editing && !outOfDate ? onDownload : undefined}
         onEditSettings={editing ? () => actions.openVisualization(card.id) : undefined}

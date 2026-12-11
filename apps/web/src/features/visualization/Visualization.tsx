@@ -35,6 +35,7 @@ import {
 } from "../../ui/index.ts";
 import type {
   HeaderSort,
+  TakesClick,
   VisualizationClickEvent,
   VisualizationPicture,
   VisualizationRendered,
@@ -71,6 +72,12 @@ export interface VisualizationProps {
    * nothing is clickable and time axes do not brush.
    */
   onClick?: (event: VisualizationClickEvent) => void;
+  /**
+   * Which clicks `onClick` hears: one standing for values the page offers
+   * nothing for is not reported, and shows no pointer. Every click standing
+   * for values is heard when absent.
+   */
+  takesClick?: TakesClick | undefined;
   /** Runs the query again, offered where the run failed. */
   onRetry?: () => void;
   /**
@@ -126,6 +133,7 @@ export const Visualization = memo(function Visualization({
   showTable = false,
   label,
   onClick,
+  takesClick,
   onRetry,
   onTypeChange,
   onDownload,
@@ -395,6 +403,7 @@ export const Visualization = memo(function Visualization({
             label={label}
             size={size ?? { width: 0, height: 0 }}
             onClick={onClick}
+            takesClick={takesClick}
             headerSort={headerSort}
             onRender={rendered}
           />

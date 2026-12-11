@@ -384,8 +384,8 @@ interface Clicked {
   want: number[];
   /**
    * Source rows the chart leaves out (a flow below zero, a row with no
-   * value) holding every grouping the item's rows share: a click on the
-   * group may show them, since nothing it names tells them apart.
+   * value) holding every value the click names: a drill on the click may
+   * show them, since nothing it names tells them apart.
    */
   apart: number[];
 }
@@ -477,20 +477,16 @@ function chartClicks(
     const left = Array.from({ length: result.rowCount }, (_, row) => row).filter(
       (row) => !drawn.has(row),
     );
-    const groupings = result.columns.filter((column) => column.role === "dimension");
-    const at = (name: string, row: number) => {
-      const data = result.data[result.columns.findIndex((column) => column.name === name)];
-      return data === undefined ? null : valueAt(data, row);
-    };
     for (const click of clicks) {
-      const shared = groupings.filter((column) =>
-        click.rows.every((row) => alike(at(column.name, row), at(column.name, click.rows[0] ?? 0))),
-      );
       const apart = left.filter(
         (row) =>
           click.rows.length > 0 &&
-          shared.every((column) =>
-            alike(at(column.name, row), at(column.name, click.rows[0] ?? 0)),
+          click.values.every((value) =>
+            "value" in value
+              ? alike(valueIn(result, value.column, row), value.value)
+              : inRange(result, { field: value.column, closed: false, ...value } as never).includes(
+                  row,
+                ),
           ),
       );
       out.push({
@@ -605,7 +601,9 @@ function clicksOf(
   if (drawing.kind === "chart") return chartClicks(drawing, result, sources);
   if (drawing.kind === "pivot") return pivotClicks(drawing, result, sources);
   if (drawing.kind === "grid") return gridClicks(drawing, result, sources);
-  if (drawing.kind === "tile") {
+  // A tile of a question of rows shows one cell, whose click filters by its
+  // value, as a table's cell does: it stands for no rows of its own.
+  if (drawing.kind === "tile" && result.columns.some((column) => column.kind === "aggregation")) {
     const values = clickedValues({ kind: "tile" }, { drawing, result });
     return [
       {
@@ -619,11 +617,19 @@ function clicksOf(
   return [];
 }
 
-/** The rows a click selects: those of the drill that shows them; none where it offers none. */
+/**
+ * The rows a click selects: those of the drill that shows them; none where
+ * it offers none. In a question of rows, a click of one value (a box, a
+ * node) is said by its first filter, the rows holding the value.
+ */
 function follow(query: StructuredQuery, values: readonly ClickedValue[]): number[] | undefined {
   if (values.length === 0) return [];
   const offered = drills(query, values, metadata, { timeZone: "UTC" });
-  const these = offered.find((drill) => drill.kind === "underlying");
+  const these =
+    offered.find((drill) => drill.kind === "underlying") ??
+    (values.length === 1 && "value" in (values[0] ?? {})
+      ? offered.find((drill) => drill.kind === "filter")
+      : undefined);
   return these?.query === undefined ? undefined : selected(these.query);
 }
 
@@ -686,6 +692,12 @@ const QUESTIONS: {
       aggregations: [{ name: "count", expr: call("count", []) }],
     }),
   },
+  { name: "the rows", query: question({}) },
+  {
+    // Rows of every amount are left out, so a filter before the limit would choose others.
+    name: "the first five rows",
+    query: question({ orderBy: [{ by: col("id"), direction: "asc" }], limit: 5 }),
+  },
 ];
 
 describe("a click on a chart, followed to the rows it selects", () => {
@@ -741,6 +753,8 @@ async function followed(
 const byName = QUESTIONS[0]?.query ?? question({});
 const byNameAndRegion = QUESTIONS[2]?.query ?? question({});
 const byBins = QUESTIONS[7]?.query ?? question({});
+const rows = QUESTIONS[8]?.query ?? question({});
+const firstFive = QUESTIONS[9]?.query ?? question({});
 
 describe("the clicks at the edges", () => {
   it("a pie's Other stands for no row, and names none", async () => {
@@ -790,5 +804,21 @@ describe("the clicks at the edges", () => {
     const clicks = await followed(byBins, "histogram");
     expect(clicks[0]).toMatchObject({ want: [4], got: [4] });
     expect(clicks.at(-1)).toMatchObject({ want: [5, 7, 8], got: [5, 7, 8] });
+  });
+
+  it("a histogram of rows: each bin selects the rows in it, the last holding its end", async () => {
+    // Eight bins end the last at the largest amount, 7, which three rows hold.
+    const clicks = await followed(rows, "histogram", { x: "amount", bins: 8 });
+    expect(clicks.at(-1)?.values).toEqual([{ column: "amount", from: 6, to: 7, closed: true }]);
+    expect(clicks.at(-1)?.want).toEqual([5, 7, 8]);
+    for (const click of clicks) expect(click.got).toEqual(click.want);
+  });
+
+  it("a histogram of the rows a limit chose: each bin selects its rows among them", async () => {
+    const clicks = await followed(firstFive, "histogram", { x: "amount" });
+    expect(clicks.flatMap((click) => click.want).sort()).toEqual([1, 2, 3, 4, 5]);
+    // The last bin holds Paris's 7 of the five, and not Oslo's two 7s left out.
+    expect(clicks.at(-1)?.want).toEqual([5]);
+    for (const click of clicks) expect(click.got).toEqual(click.want);
   });
 });

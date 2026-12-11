@@ -5,15 +5,16 @@ import { Check, Minus, TrendingDown, TrendingUp } from "lucide-react";
 import type { KeyboardEvent, MouseEvent } from "react";
 import { useLayoutEffect } from "react";
 import { t } from "../../../i18n/index.ts";
-import type { VisualizationClickEvent } from "../contracts.ts";
+import type { TakesClick, VisualizationClickEvent } from "../contracts.ts";
 import { pointAt, rectOf } from "./anchor.ts";
-import { clickEvent } from "./clicks.ts";
+import { clickEvent, takenValues } from "./clicks.ts";
 
 export interface TileViewProps {
   drawing: TileDrawing;
   result: ResultSet;
   label: string | undefined;
   onClick: ((event: VisualizationClickEvent) => void) | undefined;
+  takesClick?: TakesClick | undefined;
   onRender: (() => void) | undefined;
   /**
    * The id of the notice beside the drawing (what it does not show, and
@@ -34,18 +35,20 @@ export function TileView({
   result,
   label,
   onClick,
+  takesClick,
   onRender,
   describedBy,
 }: TileViewProps) {
   const { tile } = drawing;
   useLayoutEffect(() => onRender?.(), [drawing, onRender]);
 
+  const context = { result, drawing, takes: takesClick };
   const report = (cause: "pointer" | "keyboard", at: () => ReturnType<typeof rectOf>) => {
     if (onClick === undefined) return;
-    const reported = clickEvent("tile", { kind: "tile" }, { result, drawing }, at, cause);
+    const reported = clickEvent("tile", { kind: "tile" }, context, at, cause);
     if (reported) onClick(reported);
   };
-  const clickable = onClick !== undefined && drawing.source !== null;
+  const clickable = onClick !== undefined && takenValues({ kind: "tile" }, context) !== null;
   const name = [label, spoken(drawing)].filter(Boolean).join(": ");
 
   const content =

@@ -52,6 +52,14 @@ export interface VisualizationClickEvent {
   cause: "pointer" | "keyboard";
 }
 
+/**
+ * Whether a click standing for these values does anything where the
+ * visualization is shown: the page asks what it offers for a kind of
+ * target (`canDrill`), and what a filter wired to it takes. A click it
+ * says no to is not reported, and its target shows no pointer.
+ */
+export type TakesClick = (values: readonly ClickedValue[]) => boolean;
+
 /** A picture's file: SVG, or PNG drawn from it. */
 export type PictureFormat = "svg" | "png";
 
