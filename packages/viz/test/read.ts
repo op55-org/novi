@@ -393,7 +393,7 @@ function chartFaults(
   const tooltips = tooltipsOf(drawing, marks, SIZE, titles);
   faults.push(...markTextFaults(read, marks, result, naming, stored));
   faults.push(...labelTooltipFaults(read, marks, result, naming, stored, tooltips));
-  faults.push(...tooltipFaults(drawing, marks, result, naming, tooltips));
+  faults.push(...tooltipFaults(marks, result, naming, tooltips));
   faults.push(...descriptionFaults(read, marks, result, naming));
   faults.push(...axisTitleFaults(read, marks, naming, stored));
   faults.push(

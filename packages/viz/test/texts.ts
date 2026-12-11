@@ -458,13 +458,10 @@ const MOST_TITLES = /at most \d+ items/;
  * gathers), a sector's share after it. Marks of other kinds take Herceg's
  * own tooltips, of their table's fields as the field rules write them: one
  * given words of its own fails, since they cannot be read. A chart of more
- * items than Herceg titles in one SVG has none read. `written` is the
- * tooltips of a drawing of the whole chart, where Herceg wrote them
- * (`reported`); without it, the chart's titled marks are drawn alone to
- * write them.
+ * items than Herceg titles in one SVG has none read. `tooltips` are what
+ * Herceg wrote (`tooltipsOf`).
  */
 export function tooltipFaults(
-  drawing: ChartDrawing,
   marks: readonly DataMark[],
   result: ResultSet,
   naming: Naming,
