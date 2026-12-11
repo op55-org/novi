@@ -2605,8 +2605,9 @@ to 2.1 s after a place). So:
   group, whose rows its window of groups counted) can be jumped into, and
   a window then skips from the nearest place. A window skips at most
   `NOVI_TABLE_MAX_SKIP_ROWS` rows (100,000 unless set, at most
-  10,000,000). Past it the window is refused, and the table says so in
-  words with what to do: scroll to the rows, sort the other way, or
+  10,000,000; a million costs from three to ninety times a first window,
+  as measured below). Past it the window is refused, and the table says
+  so in words with what to do: scroll to the rows, sort the other way, or
   filter. Never a wrong row, never a silent stop.
 - A place counts at most as many rows. Where more rows than that are
   alike in everything the list is sorted by, reading on through them
@@ -2810,6 +2811,38 @@ what is left.
 | ClickHouse | 9 to 20 ms | 10 to 12 ms | 3 to 11 ms |
 | DuckDB | 20 to 30 ms | 17 to 19 ms | 1 to 8 ms |
 | SQLite (milliseconds stored as a whole number) | 23 to 25 ms | 37 to 39 ms | 27 to 28 ms |
+
+The skip bound, through the server: on the same 50 million rows, a
+table's windows of 512 rows asked of the window route, each of a reading
+of its own past the cache, the median of three after one to warm. The
+first window of an order, then one 100,000, 1 million, and 10 million
+rows past the place after it. Memory by the engine's own account:
+ClickHouse's `memory_usage`, and PostgreSQL's temporary files
+(`log_temp_files`); DuckDB runs inside the server, whose memory does not
+tell its statements apart.
+
+| Order, engine | First | 100,000 past | 1 million past | 10 million past | Memory, first / past |
+| --- | --- | --- | --- | --- | --- |
+| By the key, PostgreSQL 17 | 7 ms | 13 ms | 65 ms | 603 ms | within `work_mem` |
+| By the key, ClickHouse | 18 ms | 26 ms | 58 ms | 464 ms | 0.3 / 26 to 75 MiB |
+| By the key, DuckDB with disk | 15 ms | 1.2 s | 1.3 s | 2.0 s | |
+| By a column no index serves, PostgreSQL 17 | 4.0 s | 17.4 s | 17.4 s | 19.0 s | none / 2.5 GB of temporary files |
+| By it, ClickHouse | 464 ms | 907 ms | 1.7 s | 2.5 s | 97 MiB / 0.9 to 1.4 GiB |
+| By it, DuckDB with disk | 679 ms | 3.0 s | 3.0 s | 4.4 s | |
+| By it, then every column (no key), PostgreSQL 17 | 6.1 s | 20.3 s | 21.4 s | 21.0 s | none / 3.2 GB of temporary files |
+| By it, then every column, ClickHouse | 324 ms | 622 ms | 1.0 s | 1.7 s | 79 MiB / 1.0 to 1.3 GiB |
+| By it, then every column, DuckDB with disk | 525 ms | 2.0 s | 2.0 s | 2.9 s | |
+
+A million rows past a place costs from three to ninety times the first
+window of its order on every engine, so the bound stays 100,000. Past
+what a top-N sort keeps in memory, PostgreSQL sorts every row on disk
+however far the window is. DuckDB as a data source is set up by default
+(2,048 MB, no disk) refuses every window 100,000 or more past a place on
+50 million rows for memory: its planner takes a place's condition to keep
+a fifth of the rows and, where the rows skipped and kept pass 0.7% of
+that, sorts them all rather than keeping the first; its first windows
+take 15, 574, and 551 ms. With "Use disk when memory runs out", the
+windows above.
 
 ### Summary tables
 
