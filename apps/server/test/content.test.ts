@@ -902,7 +902,7 @@ describe("a filter removed by someone who cannot see every card wired to it", ()
   });
   afterAll(() => world.server.stop());
 
-  it("takes its wires off the cards they cannot see, and keeps their other wires", async () => {
+  it("is refused whole, and the card they cannot see keeps every wire", async () => {
     // Editors may edit Shared, but read data as Everyone does: not salaries.
     const editors = await world.admin.ok(groupRoutes.create, { body: { name: "Editors" } });
     const editor = await world.server.addUser(world.admin, {
@@ -954,29 +954,40 @@ describe("a filter removed by someone who cannot see every card wired to it", ()
       question: { available: false },
     });
     const document = documentOf(seen);
-    await editor.ok(dashboardRoutes.save, {
-      params: { id: world.ids.dashboard },
-      body: {
-        ...document,
-        parameters: document.parameters.filter((parameter) => parameter.id !== "amount"),
-        cards: document.cards.map((card) =>
-          card.kind === "question"
-            ? {
-                ...card,
-                wiring: (card.wiring ?? []).filter((wire) => wire.parameterId !== "amount"),
-              }
-            : card,
-        ),
+    const refused = await editor.fails(
+      dashboardRoutes.save,
+      {
+        params: { id: world.ids.dashboard },
+        body: {
+          ...document,
+          parameters: document.parameters.filter((parameter) => parameter.id !== "amount"),
+          cards: document.cards.map((card) =>
+            card.kind === "question"
+              ? {
+                  ...card,
+                  wiring: (card.wiring ?? []).filter((wire) => wire.parameterId !== "amount"),
+                }
+              : card,
+          ),
+        },
       },
+      "forbidden",
+    );
+    // The filter may apply to the card they cannot see: whether it does is not theirs to learn.
+    expect(refused).toMatchObject({
+      message:
+        "This dashboard has cards you do not have access to, and this filter may apply to them. Ask someone who can see every card to change or remove it; you can add a filter of your own.",
+      details: { parameterId: "amount" },
     });
     expect(wired.revision).toBe(seen.revision);
 
     const after = await world.admin.ok(dashboardRoutes.get, {
       params: { id: world.ids.dashboard },
     });
-    expect(after.parameters.map((parameter) => parameter.id)).toEqual(["region", "grade"]);
+    expect(after.revision).toBe(wired.revision);
+    expect(after.parameters).toEqual(wired.parameters);
     expect(after.cards.find((card) => card.id === salaries.id)).toMatchObject({
-      wiring: [gradeWire],
+      wiring: [amountWire, gradeWire],
     });
     expect(amountWire?.parameterId).toBe("amount");
     // What is stored reads back as a document the dashboard's own save accepts.
