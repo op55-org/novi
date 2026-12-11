@@ -43,6 +43,14 @@ describe("settings", () => {
     ).toBe(true);
   });
 
+  it("shows the values a question may combine from several data sources, which it does not change", async () => {
+    const api = new FakePeopleNovi();
+    openApp("/admin/settings", api);
+    const label = await screen.findByText("Values combined from several data sources");
+    expect(label.nextElementSibling?.textContent).toBe("100,000");
+    expect(screen.queryByRole("spinbutton", { name: /combined/i })).toBeNull();
+  });
+
   it("keeps runs and the audit trail for the days given, or everything", async () => {
     const user = userEvent.setup();
     const api = new FakePeopleNovi();

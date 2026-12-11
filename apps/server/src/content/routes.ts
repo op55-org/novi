@@ -178,7 +178,10 @@ export function registerContentRoutes(router: Router, services: Services): void 
   }));
 
   // The limits a page says, from what this server holds runs to.
-  const limits = () => ({ downloadRows: services.pipeline.limits.downloadMaxRows });
+  const limits = () => ({
+    downloadRows: services.pipeline.limits.downloadMaxRows,
+    combineValues: services.pipeline.limits.combineValues,
+  });
   router.route(settingsRoutes.get, async () => readSettings(services.db, limits()));
   router.route(settingsRoutes.update, async ({ subject, actor, body }) => {
     await transaction(services.db, async (tx) => {

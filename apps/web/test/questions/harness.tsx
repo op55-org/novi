@@ -551,7 +551,7 @@ export class FakeQuestionApi {
         runsKeptDays: 90,
         auditKeptDays: 730,
         revision: 0,
-        limits: { downloadRows: this.downloadRows },
+        limits: { downloadRows: this.downloadRows, combineValues: 100_000 },
       });
     }
     if (route === "GET /api/v1/recents") return ok({ items: [] });
