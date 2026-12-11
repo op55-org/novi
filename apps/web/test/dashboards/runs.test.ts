@@ -27,7 +27,7 @@ const result = (value: number): ResultSet => ({
 
 interface Stream {
   url: string;
-  body: { cardIds?: string[]; parameters?: unknown; fresh?: boolean };
+  body: { cardIds?: string[]; parameters?: unknown; fresh?: boolean; draft?: unknown };
   send: (event: RunStreamEvent) => void;
   /** Ends the stream as the server does after its last event. */
   end: () => void;
@@ -405,21 +405,7 @@ describe("running a dashboard's cards", () => {
     expect(runs.sharedFailure).toBeNull();
   });
 
-  it("asks for a card not saved yet through its question", async () => {
-    const { runs, streams } = runner();
-    const unsaved: PlannedCard = {
-      id: "new",
-      key: "q1",
-      route: { kind: "question", questionId: "q1" },
-    };
-    runs.plan([unsaved], {});
-    runs.setVisibility("new", "visible");
-    await settle();
-    expect(streams[0]?.url).toBe("/api/v1/questions/q1/run");
-    expect(streams[0]?.body).toEqual({});
-  });
-
-  it("asks for a card whose question the draft made or changed by that question's query", async () => {
+  it("asks for the cards of a draft in one stream of the dashboard's run, carrying the draft", async () => {
     const { runs, streams } = runner();
     const query = {
       type: "structured" as const,
@@ -428,11 +414,112 @@ describe("running a dashboard's cards", () => {
       source: { type: "table" as const, schema: null, table: "orders" },
       stages: [{}],
     };
-    runs.plan([{ id: "owned", key: "owned-1", route: { kind: "query", query } }], {});
+    const wiring = [{ parameterId: "status", target: columnTarget("status") }];
+    const filters = [parameter("Status", "text", { id: "status" })];
+    const drafted: PlannedCard[] = [
+      {
+        id: "new",
+        key: "q1",
+        route: { kind: "draft", card: { id: "new", questionId: "q1", wiring } },
+      },
+      {
+        id: "owned",
+        key: "owned-1",
+        route: { kind: "draft", card: { id: "owned", questionId: "q2", query, wiring } },
+      },
+    ];
+    runs.plan(drafted, { status: "Paid" }, [], filters);
+    runs.setVisibility("new", "visible");
     runs.setVisibility("owned", "visible");
     await settle();
-    expect(streams[0]?.url).toBe("/api/v1/queries/run");
-    expect(streams[0]?.body).toEqual({ query });
+    expect(streams).toHaveLength(1);
+    expect(streams[0]?.url).toBe(`/api/v1/dashboards/${DASHBOARD_ID}/run`);
+    expect(streams[0]?.body).toEqual({
+      cardIds: ["new", "owned"],
+      parameters: { status: "Paid" },
+      draft: {
+        parameters: filters,
+        cards: [
+          { id: "new", questionId: "q1", wiring },
+          { id: "owned", questionId: "q2", query, wiring },
+        ],
+      },
+    });
+    streams[0]?.send({ type: "result", key: "new", result: result(4) });
+    streams[0]?.send({
+      type: "error",
+      key: "owned",
+      error: {
+        code: "forbidden",
+        message: "You may not filter this card by “Status”.",
+        details: { parameterId: "status" },
+      },
+    });
+    streams[0]?.send({ type: "done" });
+    streams[0]?.end();
+    await settle();
+    expect(runs.snapshot("new").run?.status).toBe("done");
+    expect(runs.snapshot("owned").run?.status).toBe("failed");
+  });
+
+  it("never mixes cards as saved and cards of a draft in one stream", async () => {
+    const { runs, streams } = runner();
+    const drafted: PlannedCard = {
+      id: "new",
+      key: "q1",
+      route: { kind: "draft", card: { id: "new", questionId: "q1", wiring: [] } },
+    };
+    runs.plan([card("a"), drafted], {});
+    runs.setVisibility("a", "visible");
+    runs.setVisibility("new", "visible");
+    await settle();
+    expect(streams).toHaveLength(1);
+    expect(streams[0]?.body.cardIds).toEqual(["a"]);
+    expect(streams[0]?.body).not.toHaveProperty("draft");
+    answerAll(streams[0]);
+    await settle();
+    expect(streams).toHaveLength(2);
+    expect(streams[1]?.body.cardIds).toEqual(["new"]);
+    expect(streams[1]?.body).toHaveProperty("draft");
+  });
+
+  it("does not take a refused wire for a card gone from sight", async () => {
+    const gone: string[] = [];
+    const streams: Stream[] = [];
+    const runs = new DashboardRunner(DASHBOARD_ID, {
+      onGone: (id) => gone.push(id),
+      stream: (url, body, options) =>
+        new Promise<void>((resolve) => {
+          streams.push({
+            url,
+            body: body as Stream["body"],
+            send: (event) => options.onEvent(event),
+            end: resolve,
+            fail: () => undefined,
+            aborted: () => options.signal?.aborted === true,
+          });
+        }),
+    });
+    const drafted = (id: string): PlannedCard => ({
+      id,
+      key: id,
+      route: { kind: "draft", card: { id, questionId: "q1", wiring: [] } },
+    });
+    runs.plan([drafted("wired"), drafted("hidden")], {});
+    runs.setVisibility("wired", "visible");
+    runs.setVisibility("hidden", "visible");
+    await settle();
+    streams[0]?.send({
+      type: "error",
+      key: "wired",
+      error: { code: "forbidden", message: "No.", details: { parameterId: "status" } },
+    });
+    streams[0]?.send({
+      type: "error",
+      key: "hidden",
+      error: { code: "forbidden", message: "No." },
+    });
+    expect(gone).toEqual(["hidden"]);
   });
 
   it("says an answer for another revision of the card's question is out of date, and tells the page", async () => {

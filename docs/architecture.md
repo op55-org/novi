@@ -2937,14 +2937,20 @@ too, for scheduled reports.
   to dashboard", its cards keeping the wires that still fit it. Coming back after someone else saved puts the draft on their
   save by the same merge, which says the same of what it replaced. What
   is kept belongs to the session, and is forgotten when it ends.
-- **What is not saved yet.** The dashboard's run and value routes read the
-  saved document. While editing, a card added since the last save runs as
-  its question alone, one whose question the draft made or changed runs
-  that question's query, and a filter added or rewired since then filters
-  once saved. Such a card, run without the dashboard's filters, says "Not
-  filtered until the dashboard is saved." while a filter it is wired to
-  holds a value, and shows no filter as applied to it. A filter's default is chosen from the values of the first column it
-  is wired to.
+- **What is not saved yet.** While editing, every card runs as the draft
+  holds it: the dashboard's run route takes the draft (its filters, and
+  each card's question, or the draft's query of a question of the
+  dashboard's own that it made or changed, with the card's wiring), so a
+  filter added or rewired, or a card added or changed, filters before the
+  save. Such a run needs what the save needs (`edit` on the dashboard).
+  Each card is judged as what it is: a saved question as a run of it as
+  saved, a query of the draft as one the person composed. Each wire that
+  is not the stored card's own is judged as the save judges it, by the
+  same function (`authorizeWire`): one refused fails its card alone, in
+  the save's words and naming the filter, before anything of the card
+  runs. A card the draft holds as saved keeps its saved answer when
+  editing begins. The value routes read the saved document. A filter's
+  default is chosen from the values of the first column it is wired to.
 - **Loading.** Cards in view run first, in one stream of the dashboard's
   run route; cards within a window's height of it follow in batches of
   four, one stream at a time, so a dashboard of many cards never starts
@@ -3335,6 +3341,7 @@ and by the admin screens to explain):
 | Move, trash, or restore a collection | `edit` on it, on its parent (and on the destination, to move), and on every collection inside it. |
 | Move something into one's own items (one's personal collection) | What a move needs, and having made it: a question or dashboard (with every question that belongs to the dashboard), or a collection and everything in it at any depth. An administrator moves anything; what is in one's own items already moves within them. Anyone else is refused: "Only the person who made it or an administrator can make this private." Putting a colleague's work in the trash is not limited so: the trash is where others find it. |
 | Rename the root collection | Being an administrator. |
+| Run a dashboard's draft (the editor's cards as it holds them) | What saving it needs: `edit` on the dashboard's collection. Each card then as what it is (a saved question as a run of it as saved, a query of the draft as one composed), and each wire not the stored card's own as wiring it needs. |
 | Wire a dashboard filter to a card (a new or changed wire) | `edit` on the dashboard's collection, and what composing the card's question with that filter needs: `query` on everything it reads, `native` for a SQL question's tag. Seeing the question is not enough. |
 | Choose values in a saved dashboard's filter | What seeing the wired cards needs; values are fetched with the person's row policies. |
 | List field values while building | `query` on the table. |

@@ -318,9 +318,8 @@ describe("one of the dashboard's own questions", () => {
   });
 });
 
-describe("a card that runs without the dashboard's filters until it is saved", () => {
+describe("a card whose question the draft changed", () => {
   useBoxes(1200, 800);
-  const NOT_FILTERED = "Not filtered until the dashboard is saved.";
   const status = parameter("Status", "text", { id: "status" });
 
   /** Weekly orders, the dashboard's own, wired to Status; its changed query finds no rows. */
@@ -351,18 +350,24 @@ describe("a card that runs without the dashboard's filters until it is saved", (
     return api;
   }
 
-  it("says so while a filter holds a value, never shows that filter as applied, and stops once saved", async () => {
+  it("runs the draft's query with the draft's filters before the save, and as the dashboard's card once saved", async () => {
     const api = wiredShop();
     const app = openDashboard(api, `/dashboard/${DASHBOARD_ID}?status=Paid`);
     const user = userEvent.setup();
     const card = await screen.findByRole("region", { name: "Weekly orders" });
     await waitFor(() => expect(within(card).getByText("5")).toBeDefined());
-    // As saved, the card is filtered, and says nothing.
-    expect(within(card).queryByText(NOT_FILTERED)).toBeNull();
+    expect(api.runs.at(-1)).toEqual({
+      cardIds: [OWNED_CARD],
+      parameters: { status: "Paid" },
+      fresh: false,
+    });
+    const viewed = api.runs.length;
     await user.click(screen.getByRole("button", { name: "Edit" }));
     await screen.findByRole("button", { name: "Save" });
+    // The draft holds the card as saved: its answer stands, and nothing runs again.
+    expect(api.runs).toHaveLength(viewed);
 
-    // Back from the question page with its query changed: it runs as its query, unfiltered.
+    // Back from the question page with its query changed: it runs as the draft holds it.
     const query = weekly.query as StructuredQuery;
     const changed: StructuredQuery = { ...query, stages: [{ limit: 10 }] };
     const { revision: _revision, ...asBuilt } = weekly;
@@ -378,39 +383,34 @@ describe("a card that runs without the dashboard's filters until it is saved", (
       }),
     );
     await waitFor(() => expect(api.queryRuns).toEqual([changed]));
+    expect(api.runs.at(-1)).toEqual({
+      cardIds: [OWNED_CARD],
+      parameters: { status: "Paid" },
+      fresh: false,
+      draft: {
+        parameters: [status],
+        cards: [
+          {
+            id: OWNED_CARD,
+            questionId: OWNED,
+            query: changed,
+            wiring: [{ parameterId: status.id, target: columnTarget("status") }],
+          },
+        ],
+      },
+    });
+    // Its answer has no rows, and says the filter it took.
     const unsaved = await screen.findByRole("region", { name: "Weekly orders" });
-    expect(await within(unsaved).findByText(NOT_FILTERED)).toBeDefined();
-    expect(within(unsaved).getAllByText(NOT_FILTERED)).toHaveLength(1);
-    // Its answer has no rows, and "No rows match" names no filter it did not take.
     await waitFor(() => expect(within(unsaved).queryByText("5")).toBeNull());
-    expect(within(unsaved).queryByText(/Status: Paid/)).toBeNull();
+    expect(await within(unsaved).findByText(/Status: Paid/)).toBeDefined();
 
-    // No filter holds a value: nothing to say.
-    await act(() =>
-      app.router.navigate({ to: "/dashboard/$id", params: { id: DASHBOARD_ID }, search: {} }),
-    );
-    await waitFor(() =>
-      expect(
-        within(screen.getByRole("region", { name: "Weekly orders" })).queryByText(NOT_FILTERED),
-      ).toBeNull(),
-    );
-    await act(() =>
-      app.router.navigate({
-        to: "/dashboard/$id",
-        params: { id: DASHBOARD_ID },
-        search: { status: "Paid" },
-      }),
-    );
-    expect(
-      await within(screen.getByRole("region", { name: "Weekly orders" })).findByText(NOT_FILTERED),
-    ).toBeDefined();
-
-    // Saved, it runs as the dashboard's card, filtered, and says nothing.
+    // Saved, it runs as the dashboard's card.
     await user.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByRole("button", { name: "Edit" });
-    await waitFor(() => expect(api.runs.at(-1)?.parameters).toEqual({ status: "Paid" }));
-    expect(
-      within(screen.getByRole("region", { name: "Weekly orders" })).queryByText(NOT_FILTERED),
-    ).toBeNull();
+    await waitFor(() => expect(api.runs.at(-1)?.draft).toBeUndefined());
+    expect(api.runs.at(-1)).toMatchObject({
+      cardIds: [OWNED_CARD],
+      parameters: { status: "Paid" },
+    });
   });
 });

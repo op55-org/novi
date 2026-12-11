@@ -55,11 +55,6 @@ export interface QuestionCardProps {
   /** The filters with values that filter its answer, in words, for "No rows match". */
   filtered: string;
   /**
-   * A filter holds a value it would take once the dashboard is saved, and
-   * its answer is not filtered by it now: it says so.
-   */
-  unfiltered: boolean;
-  /**
    * The key the page plans for it now (`PlannedCard.key`), or null when it
    * is not planned: an answer asked with another key is out of date.
    */
@@ -131,7 +126,11 @@ export function cardAnswer(
     run,
     type,
     outOfDate,
-    refused: isNoviError(failure) && failure.code === "forbidden",
+    // A wire the person may not make names its filter, in the save's words: the card says them.
+    refused:
+      isNoviError(failure) &&
+      failure.code === "forbidden" &&
+      failure.details?.parameterId === undefined,
     failure,
     dataAsOf: result === undefined || outOfDate ? null : dataAsOf(result),
   };
@@ -149,7 +148,6 @@ export const QuestionCard = memo(function QuestionCard({
   saved,
   missing,
   filtered,
-  unfiltered,
   planned,
   onPlace,
 }: QuestionCardProps) {
@@ -402,17 +400,9 @@ export const QuestionCard = memo(function QuestionCard({
   }
 
   const running = state.startedAt !== null && run.status === "running" && !missing;
-  const notFiltered = unfiltered && !missing;
   const status =
-    running || notFiltered ? (
-      <>
-        {notFiltered ? (
-          <p className="dash-card__note">{t("Not filtered until the dashboard is saved.")}</p>
-        ) : null}
-        {running && state.startedAt !== null ? (
-          <RunStatus startedAt={state.startedAt} phase={state.phase} />
-        ) : null}
-      </>
+    running && state.startedAt !== null ? (
+      <RunStatus startedAt={state.startedAt} phase={state.phase} />
     ) : null;
 
   return (

@@ -22,7 +22,6 @@ import {
   canDrill,
   type Drill,
   drills,
-  hasValue,
   type ParameterWiring,
 } from "@novi/query";
 import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
@@ -383,62 +382,60 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   // The order a phone stacks them in, kept while it is the same so cards are not drawn again.
   const orderKey = shown.map((card) => card.id).join(",");
   const cardOrder = useMemo(() => (orderKey === "" ? [] : orderKey.split(",")), [orderKey]);
+  // A card runs with the filters of the document it is run from: the saved dashboard's while
+  // viewing, the draft's while editing, where every card runs as the draft holds it.
+  const filtersNow = editing ? draft.parameters : lastRead.parameters;
+  const valuesNow = editing ? values : runValues;
   const missingFor = useCallback(
     (card: QuestionCardData): { id: string; name: string } | null => {
-      const saved = savedCards.get(card.id);
-      const wiring =
-        saved?.kind === "question" && saved.questionId === card.questionId ? saved.wiring : [];
-      for (const wire of wiring) {
-        const parameter = parametersById.get(wire.parameterId);
-        if (parameter && needsValue(parameter, values))
+      for (const wire of card.wiring) {
+        const parameter = filtersNow.find((each) => each.id === wire.parameterId);
+        if (parameter && needsValue(parameter, valuesNow))
           return { id: parameter.id, name: parameter.name };
       }
       return null;
     },
-    [savedCards, parametersById, values],
+    [filtersNow, valuesNow],
   );
-  // The dashboard's own questions this draft made or changed answer with their query until saved.
+  // The dashboard's own questions this draft made or changed run their query until saved.
   const unsaved = useMemo(
     () => unsavedQueries(draft, lastRead.questions),
     [draft.questions, lastRead.questions],
   );
   const routeOf = useCallback(
     (card: QuestionCardData): CardRoute => {
+      if (!editing) return { kind: "card" };
       const query = unsaved.get(card.questionId);
-      if (query) return { kind: "query", query };
-      const saved = savedCards.get(card.id);
-      return saved?.kind === "question" && saved.questionId === card.questionId
-        ? { kind: "card" }
-        : { kind: "question", questionId: card.questionId };
+      return {
+        kind: "draft",
+        card: {
+          id: card.id,
+          questionId: card.questionId,
+          ...(query ? { query } : {}),
+          wiring: card.wiring,
+        },
+      };
     },
-    [savedCards, unsaved],
+    [editing, unsaved],
   );
   const plan = useMemo(() => {
     const planned: PlannedCard[] = [];
     for (const card of shown) {
       if (card.kind !== "question" || !card.question.available || missingFor(card)) continue;
       const route = routeOf(card);
-      const saved = savedCards.get(card.id);
-      // A saved card runs as the dashboard saved it, with the filters the server has.
-      const keyed = route.kind === "card" && saved?.kind === "question" ? saved : card;
-      const key = cardKey({
-        route,
-        card: keyed,
-        parameters: lastRead.parameters,
-        values: runValues,
-      });
-      const revision =
-        route.kind !== "query" && keyed.question.available ? keyed.question.revision : undefined;
+      const key = cardKey({ route, card, parameters: filtersNow, values: valuesNow });
+      const runsQuery = route.kind === "draft" && route.card.query !== undefined;
+      const revision = !runsQuery && card.question.available ? card.question.revision : undefined;
       planned.push({ id: card.id, route, key, revision });
     }
     return planned;
-  }, [shown, missingFor, routeOf, savedCards, lastRead.parameters, runValues]);
+  }, [shown, missingFor, routeOf, filtersNow, valuesNow]);
   const plannedKeys = useMemo(() => new Map(plan.map((card) => [card.id, card.key])), [plan]);
-  const planKey = JSON.stringify(plan) + JSON.stringify(runValues);
+  const planKey = JSON.stringify(plan) + JSON.stringify(valuesNow) + JSON.stringify(filtersNow);
   // Every card's answer is kept for coming back to its tab; only the planned ones run.
   const cardIds = draft.cards.map((card) => card.id).join(",");
   useEffect(() => {
-    runner.plan(plan, runValues, cardIds.split(","));
+    runner.plan(plan, valuesNow, cardIds.split(","), filtersNow);
   }, [planKey, cardIds]);
 
   // -- Refresh, auto-refresh, full screen --
@@ -1020,7 +1017,10 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   const readingFor = (card: QuestionCardData, state: CardRunState): CardQuestion | undefined => {
     const entry = cardQuestions.byId.get(card.questionId);
     if (!entry) return undefined;
-    if (state.revision === null) return routeOf(card).kind === "query" ? entry : undefined;
+    if (state.revision === null) {
+      const route = routeOf(card);
+      return route.kind === "draft" && route.card.query !== undefined ? entry : undefined;
+    }
     return entry.question.revision === state.revision ? entry : undefined;
   };
   const answerOf = (state: CardRunState): ResultSet | undefined => {
@@ -1423,29 +1423,32 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   const busy = useSyncExternalStore(runner.subscribeBusy, () => runner.busy);
   const shared = useSyncExternalStore(runner.subscribeShared, () => runner.sharedFailure);
   const emptyDashboard = draft.cards.length === 0;
-  // A card runs with the dashboard's filters only as the dashboard saved it: one whose question
-  // the draft made or changed, or that was added since the save, runs without them.
-  const filteredNow = (card: QuestionCardData) => routeOf(card).kind === "card";
   /** The filters with values that filter the card's answer, in words; none when nothing does. */
-  const filtered = (card: QuestionCardData) => {
-    const saved = savedCards.get(card.id);
-    const wiring = filteredNow(card) && saved?.kind === "question" ? saved.wiring : [];
-    return wiring
+  const filtered = (card: QuestionCardData) =>
+    card.wiring
       .flatMap((wire) => {
-        const parameter = parametersById.get(wire.parameterId);
+        const parameter = filtersNow.find((each) => each.id === wire.parameterId);
         if (!parameter) return [];
-        const words = valueWords(parameter, currentValue(parameter, values), timeZone);
+        const words = valueWords(parameter, currentValue(parameter, valuesNow), timeZone);
         return words ? [`${parameter.name}: ${words}`] : [];
       })
       .join(" · ");
+  /**
+   * Whether the answer the card shows is the answer to the card as the
+   * dashboard saved it, so a download (which runs the saved card) gives
+   * its rows: always while viewing; while editing, when the draft's card
+   * decides its answer as the saved one does.
+   */
+  const savedAsIs = (card: QuestionCardData): boolean => {
+    if (!editing) return true;
+    const saved = savedCards.get(card.id);
+    if (saved?.kind !== "question" || unsaved.has(card.questionId)) return false;
+    const asSaved: CardRoute = { kind: "card" };
+    return (
+      cardKey({ route: asSaved, card, parameters: draft.parameters, values }) ===
+      cardKey({ route: asSaved, card: saved, parameters: lastRead.parameters, values: runValues })
+    );
   };
-  /** Whether a filter holds a value the card would take once saved, which it does not take now. */
-  const unfiltered = (card: QuestionCardData) =>
-    !filteredNow(card) &&
-    card.wiring.some((wire) => {
-      const parameter = draft.parameters.find((each) => each.id === wire.parameterId);
-      return parameter !== undefined && hasValue(currentValue(parameter, values));
-    });
 
   const renderCard = (id: string): ReactNode => {
     const card = shown.find((each) => each.id === id);
@@ -1456,10 +1459,9 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
           <QuestionCard
             card={card}
             editing={editing}
-            saved={routeOf(card).kind === "card"}
+            saved={savedAsIs(card)}
             missing={missingFor(card)}
             filtered={filtered(card)}
-            unfiltered={unfiltered(card)}
             planned={plannedKeys.get(card.id) ?? null}
             onPlace={onPlace}
           />
@@ -1852,7 +1854,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         <DashboardContext.Provider value={environment}>
           <ExpandedCard
             card={expanded}
-            saved={routeOf(expanded).kind === "card"}
+            saved={savedAsIs(expanded)}
             filtered={filtered(expanded)}
             planned={plannedKeys.get(expanded.id) ?? null}
             onClose={closeExpanded}

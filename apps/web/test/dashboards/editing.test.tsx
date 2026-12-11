@@ -590,6 +590,51 @@ describe("placing a question on a dashboard that has filters", () => {
     });
   });
 
+  it("runs a card it adds with the draft's filters before the save", async () => {
+    const api = filtered();
+    api.answer = (questionId, values) =>
+      QUESTIONS.orders.answer(questionId === revenue.id && values.status === "Paid" ? 7 : 3);
+    const app = openDashboard(api, `/dashboard/${DASHBOARD_ID}?status=Paid`);
+    await screen.findByRole("region", { name: "Orders" });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await screen.findByRole("button", { name: "Save" });
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("menuitem", { name: "Saved question" }));
+    await choose(user, "Revenue");
+    const added = await screen.findByRole("region", { name: "Revenue" });
+    await waitFor(() => expect(within(added).getByText("7")).toBeDefined());
+    const asked = api.runs.at(-1);
+    expect(asked?.parameters).toEqual({ status: "Paid" });
+    expect(asked?.draft?.cards).toEqual([
+      expect.objectContaining({
+        questionId: revenue.id,
+        wiring: [{ parameterId: status.id, target: columnTarget("status") }],
+      }),
+    ]);
+    expect(app.router.state.location.pathname).toBe(`/dashboard/${DASHBOARD_ID}`);
+  });
+
+  it("fails a card it adds alone, naming the filter, for a wire the person may not make", async () => {
+    const api = filtered();
+    api.unwirable.add(status.id);
+    openDashboard(api, `/dashboard/${DASHBOARD_ID}?status=Paid`);
+    const orders = await screen.findByRole("region", { name: "Orders" });
+    await waitFor(() => expect(within(orders).getByText("1")).toBeDefined());
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await screen.findByRole("button", { name: "Save" });
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("menuitem", { name: "Saved question" }));
+    await choose(user, "Revenue");
+    const refused = await screen.findByRole("region", { name: "Revenue" });
+    expect(
+      await within(refused).findByText(/You may not filter this card by “Status”/),
+    ).toBeDefined();
+    // Orders, wired as saved, keeps its answer.
+    expect(within(orders).getByText("1")).toBeDefined();
+  });
+
   it("wires a question that replaces a card's to the filters the card had", async () => {
     const api = filtered();
     const { user } = await editing(api);
