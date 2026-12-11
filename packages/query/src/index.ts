@@ -23,6 +23,7 @@ export * from "./joins.ts";
 export * from "./listing.ts";
 export * from "./names.ts";
 export * from "./parameters.ts";
+export * from "./plan.ts";
 export * from "./ranges.ts";
 export * from "./relative-time.ts";
 export * from "./required.ts";

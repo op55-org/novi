@@ -63,3 +63,21 @@ function list(words: readonly string[]): string {
   if (words.length <= 2) return words.join(" and ");
   return `${words.slice(0, -1).join(", ")}, and ${words.at(-1)}`;
 }
+
+/**
+ * Where an engine may judge text otherwise than the rules every engine
+ * shares (R6 in `docs/architecture.md`: text ordered by code point, equal
+ * character for character, its case mapped and folded by Unicode's simple
+ * mappings). Each dialect declares its own. A filter of a question over
+ * several data sources moves into an input only where neither the input's
+ * engine nor the combining engine departs on what the filter reads, so the
+ * answer never depends on where the filter ran.
+ *
+ * | Departure | The engine may |
+ * | --- | --- |
+ * | `text-order` | Order text by a collation of its own |
+ * | `text-equality` | Find text equal that is not character for character (trailing spaces, case) |
+ * | `case` | Map or fold case by tables of its own |
+ */
+export const TEXT_DEPARTURES = ["text-order", "text-equality", "case"] as const;
+export type TextDeparture = (typeof TEXT_DEPARTURES)[number];

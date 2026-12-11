@@ -347,6 +347,8 @@ export const duckdb: Dialect = {
   session: {},
   maxInList: 65_535,
   joinStrategies: new Set(["left", "inner", "right", "full"]),
+  // Text in code point order, compared character for character; case by the shared tables.
+  departures: new Set(),
   functions,
   quoteIdentifier: quoteWith('"'),
   namesParams: true,

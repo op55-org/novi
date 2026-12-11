@@ -135,10 +135,16 @@ export function sentenceOf(resolved: ResolvedQuery, options: SentenceOptions = {
     }
     stage.joins.forEach((join, j) => {
       words(joinWords(join.strategy, j === 0));
+      const joined = join.columns[0]?.prefix ?? humanize(join.alias);
+      const elsewhere =
+        join.source.type === "table" || join.source.type === "question"
+          ? join.source.datasource
+          : undefined;
       parts.push(
         phrase(
           "join",
-          join.columns[0]?.prefix ?? humanize(join.alias),
+          // Another data source is named where the question reads it.
+          elsewhere === undefined ? joined : `${joined} from ${elsewhere.name}`,
           join.path,
           index,
           ref("joins", j),

@@ -247,8 +247,7 @@ export interface MetadataProvider {
   table(ref: { schema: string | null; table: string }): RelationInfo | undefined;
   /**
    * A saved question read as a source or joined: its name, the columns it
-   * returns, and its data source where that is not the query's (absent: the
-   * query's own).
+   * returns, and its data source.
    */
   question(id: string): QuestionInfo | undefined;
   /**
@@ -264,8 +263,13 @@ export interface MetadataProvider {
 export interface QuestionInfo {
   name: string;
   columns: QueryColumn[];
-  /** Its data source, where that is not the query's; absent for the query's own. */
+  /** Its data source; absent for one of the query's own. */
   datasourceId?: string | undefined;
+  /**
+   * Whether it reads more than one data source: it is then combined
+   * wherever it is read, and a question that reads it is combined too.
+   */
+  combined?: boolean | undefined;
 }
 
 /** What the query library knows of another data source: its name, and its tables. */

@@ -2332,40 +2332,77 @@ plans.
 | Each other join | Its table or saved question |
 | A saved question that is itself combined | None of its own: its inputs are inputs, and its body is part of the rest |
 
-Each input's query holds only the columns the rest reads of it (every
-visible column, where a stage lists none) and the filters of the question
-that may move into it without changing the answer. Two inputs that are the
-same query of the same data source are one. The rest is the question from
-the first stage that joins another data source on, each input read as a
-table. A filter moves whole, and only as follows:
+Each input's query holds only the columns the rest reads of it (its
+outputs, where a stage lists none, are listed in the rest) and the filters
+of the question that may move into it without changing the answer. Two
+inputs that are the same query of the same data source are one. The rest
+is the question from the first join of another data source on, each input
+read as a saved question (`input:1`, `input:2`, …), and each combined
+saved question it is built on read whole, its own rest beside it
+(`QueryPlan.questions`). A filter moves whole, and only as follows:
 
 | A filter that reads | Moves into | Only where |
 | --- | --- | --- |
-| Columns of the first input alone (its own, and those reached through its keys) | The first input | Every join of the stage is `inner` or `left`: a `right` or `full` join adds rows whose first-input columns are missing, which the filter judges after the join |
+| Columns of the first input alone (its own, its joins before the split, and those reached through its keys) | The first input | Every join of the stage from the split on is `inner` or `left`: a `right` or `full` join adds rows whose first-input columns are missing, which the filter judges after the join |
 | Columns of one joined input alone | That input | Its join is `inner` or `right`, and every join after it in the stage is `inner` or `left`: under a `left` join, an input row whose matches the filter drops is kept with missing columns instead of dropped |
-| Columns of several inputs, a custom column, or a function the input's engine does not run | Nowhere | It stays in the rest |
+| Columns of several inputs, a custom column, a constant alone, or a function the input's engine does not run | Nowhere | It stays in the rest |
+| Text where either engine judges it otherwise than the shared rules | Nowhere | It stays in the rest |
 
-Each rule's tests hold a case where moving the filter would change the
-answer, and show that it is not moved.
+The last row keeps the answer from depending on the planner. Each dialect
+declares where it departs from the rules every engine shares (R6:
+`Dialect.departures`, from core's `TextDeparture`); a filter that orders
+text (`<`, `between`) does not move where either engine declares
+`text-order`, one that compares text for equality or matches it
+(`=`, `in`, `is empty`, `contains`, `length`) where either declares
+`text-equality`, and one that maps or folds case (`lower`, `upper`, a
+match ignoring case) where either declares `case`:
 
-- **Functions.** The stages that run at a data source are checked against
-  its engine's functions, as today; the rest against the combining
-  engine's. In a stage that joins another data source, the builder offers
-  what the combining engine runs.
+| Engine | Declares | Why |
+| --- | --- | --- |
+| PostgreSQL | `text-order`, `case` | Its database's collation and character tables |
+| Redshift | `text-order`, `text-equality`, `case` | Its collation: trailing spaces, `CASE_INSENSITIVE` databases |
+| MySQL, MariaDB | `case` | Unicode 9.0 and 5.2 case tables |
+| InfluxDB | `case` | The 56 letters whose case arrived in Unicode 17 |
+| SQLite, DuckDB, ClickHouse | None | |
+
+So a filter of equal text, the most common, moves on every engine but
+Redshift. The tests of `plan.test.ts` hold every join kind with a filter
+on each side over rows on which moving it would change the answer, and
+show the filter moved exactly where the rows answer alike.
+
+- **Functions.** What runs at a data source is checked against its
+  engine's functions, as today; what runs where data sources are combined
+  (from the split on) against the combining engine's
+  (`ResolveOptions.combines`), with its own words ("… cannot be computed
+  where data sources are combined").
 - **Time.** Every input runs in the question's report zone and week
   start, each reading times stored without a zone in its own source's
-  zone, as a question built on another does today. The rest reads such
-  times in one zone, so where it computes with such times of inputs whose
-  sources' zones differ, the question is refused, naming them.
-- **Order.** Where the rest keeps the order of a stage moved into the
-  first input (the stage after it neither groups nor sorts), the input
-  carries each row's position as it arrived, and the rest sorts by it.
-- **Names.** The rest is written over the compiler's names alone: inputs
-  `i1`, `i2`, …, their columns `c1`, `c2`, …, and every join, custom
-  column, grouping, and summary renamed the same way, with a map back. The
-  answer's columns are the question's own, as `describe()` gives them, by
-  position. No name a database or a person wrote reaches the combining
-  statement, and every value in it is bound.
+  zone. The rest reads such times in one zone: where it computes with such
+  times of inputs whose sources' zones differ, the question is refused,
+  naming both sources and saying to group or filter those times in a
+  question of their own first; one only passed through to the answer is
+  loaded as the instant its source's zone makes of it, as a result reads
+  it, and never refused. How the rest uses each column of each input is
+  the plan's (`PlannedInput.uses`: `passed`, `floored`, or `exact`).
+- **Order.** A step that neither groups nor sorts keeps the order of a
+  sorted step before it (`ResolvedStage.someRows`). Where that step is the
+  split, the first input carries each row's position as it arrived, a
+  column counted against the cap, and the rest sorts by it; nowhere else
+  is a position carried.
+- **Names.** The rest keeps every name of the question: a column the
+  first input reads through a join or keys is read by its name in the
+  input's answer (`alias__name`, `key__name`), which is its name in the
+  question's answer, so the rest's outputs are the question's, name for
+  name. None of these names is written into the combining statement: the
+  compiler reads each input from a table it names `i1`, `i2`, … by
+  position (`c0`, `c1`, …), as it reads a question in SQL today, so no
+  name a database or a person wrote reaches it, and every value in it is
+  bound.
+- **An enum's order.** Every engine reads an enum, and every other type
+  it offers as text, as its text for every operation but equality
+  (`Dialect.storedText`), so a question of one source already sorts and
+  compares one by its text, as the rest does: no column is ordered
+  otherwise at its source, and none is refused for it.
 - **The sentence** names the data source of each join that is not the
   question's. **Drills** are questions: each the library offers of a
   combined question is planned as it is, and the tests hold that each
@@ -2403,13 +2440,27 @@ the combining engine's types:
 | Text | `VARCHAR` as given, blanks and case kept | |
 | True or false | `BOOLEAN` | |
 | Date | `DATE` | |
-| Date and time, an instant | `TIMESTAMPTZ` | Digits finer than a microsecond, where the rest compares or groups by it |
-| Date and time without a zone | `TIMESTAMP`, its wall clock | |
+| Date and time, an instant | `TIMESTAMPTZ`, floored to the microsecond | Where it had digits finer than a microsecond and the rest uses it `exact` |
+| Date and time without a zone | `TIMESTAMP`, its wall clock, floored likewise; an instant where only passed on from a source whose zone is not the rest's | As above; where the rest computes with it and its source's zone is not another such column's |
 | Time of day | `TIME` | |
 | Anything else (JSON, an identifier, a list) | Its text, passed through, never compared | |
 
 Two columns the rest compares whose types do not compare are refused in
 the library's words when the question is checked, never cast.
+
+Times are floored, not kept to the nanosecond, because DuckDB 2.0.1's
+`TIMESTAMP_NS` keeps nine digits through equality, order, and interval
+arithmetic, but its `date_trunc` and `time_bucket` round to the
+microsecond first (00:00:59.9999999 falls in the next minute), and its
+cast to `TIMESTAMP` rounds too. Flooring changes no bucket of a
+microsecond or coarser, and no comparison with a constant, which Novi
+writes as a half-open range of whole milliseconds for a time finer than
+milliseconds; its least and greatest value, shown to the millisecond, are
+the same. Where a column's values had digits finer than a microsecond and
+the rest groups or sorts by it as it is, counts its distinct values,
+compares it with another column, or does anything else with it (`exact`),
+the question is refused, saying to group or filter it at its source
+first; passed through, it is shown as one source shows it.
 
 **The cap.** Grafana bounds the cells that go into a join of query
 results, 100,000 by default, and refuses past it. Here:

@@ -1,4 +1,4 @@
-import type { Expr, MetadataProvider, Query, Source, Stage } from "@novi/core";
+import type { Expr, JoinSource, MetadataProvider, Query, Source, Stage } from "@novi/core";
 import { walkExpr } from "@novi/core";
 import { type ResolveOptions, resolve } from "./resolve.ts";
 import { followedKeys } from "./scope.ts";
@@ -9,11 +9,19 @@ export interface TableRef {
   table: string;
 }
 
+/** A table of the query's data source, or of another where `datasourceId` names it. */
+export interface SourceTableRef extends TableRef {
+  datasourceId?: string | undefined;
+}
+
 /** What a query reads, so a caller can load its metadata (and authorize it). */
 export interface RequiredMetadata {
+  /** Tables of the query's data source. */
   tables: TableRef[];
-  /** Saved questions read as sources or joined. */
+  /** Saved questions read as sources or joined, of any data source. */
   questions: string[];
+  /** Tables of other data sources its joins read, by data source, each data source once. */
+  sources: { datasourceId: string; tables: TableRef[] }[];
 }
 
 /**
@@ -25,17 +33,30 @@ export interface RequiredMetadata {
 export function requiredMetadata(query: Query, metadata?: MetadataProvider): RequiredMetadata {
   const tables = new Map<string, TableRef>();
   const questions = new Set<string>();
-  const addTable = (ref: TableRef) => tables.set(`${ref.schema ?? ""}\u0000${ref.table}`, ref);
-  const addSource = (source: Source) => {
-    if (source.type === "table") addTable({ schema: source.schema, table: source.table });
-    else questions.add(source.questionId);
+  const others = new Map<string, Map<string, TableRef>>();
+  const key = (ref: TableRef) => `${ref.schema ?? ""}\u0000${ref.table}`;
+  const addTable = (ref: TableRef) => tables.set(key(ref), ref);
+  const addSource = (source: Source | JoinSource) => {
+    if (source.type === "question") {
+      questions.add(source.questionId);
+      return;
+    }
+    const ref = { schema: source.schema, table: source.table };
+    const other = "datasourceId" in source ? source.datasourceId : undefined;
+    if (other === undefined) {
+      addTable(ref);
+      return;
+    }
+    const list = others.get(other) ?? new Map<string, TableRef>();
+    list.set(key(ref), ref);
+    others.set(other, list);
   };
 
   if (query.type === "native") {
     for (const tag of query.tags) {
       if (tag.field) addTable({ schema: tag.field.schema, table: tag.field.table });
     }
-    return { tables: [...tables.values()], questions: [] };
+    return { tables: [...tables.values()], questions: [], sources: [] };
   }
 
   addSource(query.source);
@@ -53,7 +74,14 @@ export function requiredMetadata(query: Query, metadata?: MetadataProvider): Req
       }
     }
   }
-  return { tables: [...tables.values()], questions: [...questions] };
+  return {
+    tables: [...tables.values()],
+    questions: [...questions],
+    sources: [...others].map(([datasourceId, list]) => ({
+      datasourceId,
+      tables: [...list.values()],
+    })),
+  };
 }
 
 /**
@@ -72,18 +100,30 @@ export function requiredMetadata(query: Query, metadata?: MetadataProvider): Req
  * two where it follows none (its tables, then the tables one key away).
  * Saved questions it reads are not named here: `requiredMetadata` lists
  * them, and their columns must be in `metadata` for their keys to be.
+ * A table a join reads of another data source is named with its
+ * `datasourceId`; its keys are not followed, since only the question's
+ * own source is (`via`).
  */
 export function tablesToRead(
   query: Query,
   metadata: MetadataProvider,
-  known: (table: TableRef) => boolean,
+  known: (table: SourceTableRef) => boolean,
   options?: ResolveOptions,
-): TableRef[] {
-  const wanted = new Map<string, TableRef>();
-  const want = (table: TableRef) => {
-    if (!known(table)) wanted.set(`${table.schema ?? ""}\u0000${table.table}`, table);
+): SourceTableRef[] {
+  const wanted = new Map<string, SourceTableRef>();
+  const want = (table: SourceTableRef) => {
+    if (!known(table)) {
+      wanted.set(
+        `${table.datasourceId ?? ""}\u0000${table.schema ?? ""}\u0000${table.table}`,
+        table,
+      );
+    }
   };
-  for (const table of requiredMetadata(query, metadata).tables) want(table);
+  const required = requiredMetadata(query, metadata);
+  for (const table of required.tables) want(table);
+  for (const { datasourceId, tables } of required.sources) {
+    for (const table of tables) want({ datasourceId, ...table });
+  }
   if (query.type === "structured") {
     const first = resolve(query, metadata, options).stages[0];
     for (const key of first ? followedKeys(first, metadata) : []) {

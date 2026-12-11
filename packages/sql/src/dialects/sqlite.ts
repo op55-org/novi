@@ -159,6 +159,8 @@ export const sqlite: Dialect = {
   fence: "LIMIT -1 OFFSET 0",
   maxInList: 32_766,
   joinStrategies: new Set(["left", "inner", "right", "full"]),
+  // Text in byte order; case by core's tables (`novi_lower`, `novi_upper`, `novi_fold`).
+  departures: new Set(),
   functions,
   session: {
     functions: [

@@ -441,6 +441,8 @@ export const clickhouse: Dialect = {
   // A list of choices is one `Array` parameter: `x IN {p1:Array(Int64)}`.
   bindList,
   joinStrategies: new Set(["left", "inner", "right", "full"]),
+  // Text in byte order, compared character for character; case one character to one.
+  departures: new Set(),
   functions,
   quoteIdentifier(name) {
     if (name.includes("\u0000")) {
