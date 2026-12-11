@@ -2706,7 +2706,7 @@ packages:
     engines: {node: '>=20.0.0'}
 
   herceg@file:vendor/herceg-0.1.0.tgz:
-    resolution: {integrity: sha512-TFwk6BbObK3vPOhWdwIyblpnK/GX7Zhonml7B/MVSUePLezZwB2C4DzXgYGNlU2QNj4QeHY5yHBoPwQ3VAwBhw==, tarball: file:vendor/herceg-0.1.0.tgz}
+    resolution: {integrity: sha512-DLmQKHlby6qWgSOeRiwpiWr8qeELdD1ybq2ID8q54rnZJOIMQ4S6FQwVMflwnTtbe1JgWvZ4wiMheWXYk9KFCQ==, tarball: file:vendor/herceg-0.1.0.tgz}
     version: 0.1.0
     engines: {node: '>=20'}
 
