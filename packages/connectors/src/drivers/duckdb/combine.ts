@@ -173,10 +173,26 @@ function outOfMemory(error: unknown): NoviError | null {
     : null;
 }
 
-/** Failures of the statement that combines, in words about combining. */
+/**
+ * Failures of the statement that combines, in words about combining. The
+ * engine's own words (which may quote a value) stay in `databaseMessage`,
+ * for whoever may read them.
+ */
 function combiningError(error: unknown): unknown {
   if (error instanceof NoviError) return error;
-  return outOfMemory(error) ?? translate(error);
+  const translated = outOfMemory(error) ?? translate(error);
+  if (
+    translated instanceof NoviError &&
+    translated.code === "query-failed" &&
+    translated.details?.databaseMessage !== undefined
+  ) {
+    return new NoviError(
+      "query-failed",
+      "The step that combines this question's data sources could not compute it. Check its custom columns and filters, or ask someone who may write SQL on each of its data sources to see the error.",
+      { details: translated.details },
+    );
+  }
+  return translated;
 }
 
 class CombiningDuckdb implements CombiningDatabase {

@@ -2600,6 +2600,14 @@ reads those rows for a combined run, one for each source it read, with
 that input's own numbers; nothing in the app counts runs by source yet.
 They go with their run's row.
 
+**What a failure says.** An input's failure is said as its own source
+says it, and the step that combines as itself ("The step that combines
+this question's data sources could not compute it …"). The combining
+engine's own words may quote a value ("Overflow in addition of INT128
+(… + 1)"): they are shown only to people who may write SQL on every
+source of the question, and never logged or recorded. A record holds the
+error's code; a log, a Novi error's code and message, which hold no value.
+
 **What access asks.** A combined question reads every table of every
 input, and every place that asks what a question reads asks it of each:
 

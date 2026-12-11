@@ -1,4 +1,4 @@
-import { call, col, questionRoutes, runRoutes, type StructuredQuery } from "@novi/core";
+import { call, col, custom, questionRoutes, runRoutes, type StructuredQuery } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { queryExecutionInputs, queryExecutions } from "../src/db/schema.ts";
 import { buildCombinedWorld, type CombinedWorld } from "./support/combined-world.ts";
@@ -77,5 +77,43 @@ describe("a value its column's type cannot hold", () => {
       "Visits from Shop copy: seen_at holds a value that is no date and time: a month, a day, or an hour past its last. Correct it at its data source, or filter it out, to combine it with other data.",
     );
     expect(await kept()).not.toMatch(/2024-13|Bluefin/);
+  });
+});
+
+describe("an error the combining engine raises", () => {
+  it("may tell the person their values, and nothing logged or recorded holds them", async () => {
+    // A whole number at the end of 128 bits, added to an order's id: computed where the
+    // sources are combined, as it reads both, and past what the sum can hold.
+    const query: StructuredQuery = {
+      ...world.table("shop", "orders"),
+      stages: [
+        {
+          joins: [
+            {
+              alias: "a",
+              strategy: "inner",
+              source: world.joined("ledger", "accounts"),
+              on: call("=", [col("customer_id"), col("customer_id", { join: "a" })]),
+            },
+          ],
+          custom: [{ name: "over", expr: call("+", [col("big", { join: "a" }), col("id")]) }],
+          fields: [col("id"), custom("over")],
+        },
+      ],
+    };
+    const said =
+      "The step that combines this question's data sources could not compute it. Check its custom columns and filters, or ask someone who may write SQL on each of its data sources to see the error.";
+    const analyst = await runError(world.clients.analyst, runRoutes.adHoc, { body: { query } });
+    const builder = await runError(world.clients.builder, runRoutes.adHoc, { body: { query } });
+    // Nothing logged or recorded holds the value, nor the engine's words.
+    expect(await kept()).not.toMatch(/17014118346046923173|Overflow in addition/);
+    // Someone who may write SQL on each source is told the engine's own words, the value in them.
+    expect(analyst.code).toBe("query-failed");
+    expect(analyst.message).toBe(said);
+    expect(analyst.details?.databaseMessage).toMatch(
+      /Overflow in addition of INT128 \(170141183460469231731687303715884105727 \+ 1\)/,
+    );
+    // Someone who may not is told what failed, without them.
+    expect(builder).toEqual({ code: "query-failed", message: said });
   });
 });
