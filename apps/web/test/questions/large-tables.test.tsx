@@ -21,10 +21,11 @@ import { FakeQuestionApi, openQuestion, savedQuestion } from "./harness.tsx";
  * time through the question's window route, in the order the headers
  * show, and the line under it says how many rows and since when. A
  * header sorts through the question where the page edits it, and through
- * the table where it only shows it. A reading that ended says so with
- * Refresh; a part that failed says why with Retry; a window nobody waits
- * for is stopped, and one that answers late for a reading the table left
- * is not shown.
+ * the table where it only shows it. What went wrong is said once, by the
+ * grid's notice under its rows, and announced once: a reading that ended,
+ * with Refresh; a part that failed and why, with Retry; a window too far,
+ * and how to get there. A window nobody waits for is stopped, and one that
+ * answers late for a reading the table left is not shown.
  */
 
 afterEach(() => {
@@ -99,6 +100,56 @@ async function idsShown(): Promise<string[]> {
 async function lineSays(pattern: RegExp): Promise<HTMLElement> {
   const answer = await answerRegion();
   return within(answer).findByText(pattern);
+}
+
+/** The grid's notice under its rows, once it shows: its words, and its button. */
+async function noticeShown(): Promise<{ words: string; button: HTMLElement | null }> {
+  const answer = await answerRegion();
+  return waitFor(() => {
+    const notice = answer.querySelector<HTMLElement>(".hg-status");
+    if (notice === null || notice.hidden) throw new Error("No notice yet.");
+    const button = notice.querySelector("button");
+    return {
+      words: (notice.firstChild?.textContent ?? "").trim(),
+      button: button === null || button.hidden ? null : button,
+    };
+  });
+}
+
+const listening: MutationObserver[] = [];
+
+afterEach(() => {
+  for (const observer of listening.splice(0)) observer.disconnect();
+});
+
+/** What grids announce through their live regions from now on, in order. */
+function announcements(): string[] {
+  const said: string[] = [];
+  const observer = new MutationObserver((records) => {
+    for (const record of records) {
+      const target = record.target;
+      if (!(target instanceof HTMLElement) || !target.matches(".herceg-grid [aria-live]")) continue;
+      const text = [...record.addedNodes].map((node) => node.textContent ?? "").join("");
+      if (text.trim() !== "") said.push(text.trim());
+    }
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+  listening.push(observer);
+  return said;
+}
+
+/** The elements in `within` whose text matches, as the page shows them: announcements left out. */
+const shown = (inside: HTMLElement, pattern: RegExp): HTMLElement[] =>
+  within(inside)
+    .queryAllByText(pattern)
+    .filter((element) => element.closest("[aria-live]") === null);
+
+/** The first cell of the grid's rows that were not read. */
+async function unreadRows(): Promise<string[]> {
+  const answer = await answerRegion();
+  return [
+    ...answer.querySelectorAll("[role=row][data-state=failed], [role=row][data-state=refused]"),
+  ].map((row) => row.querySelector("[role=gridcell]")?.textContent ?? "");
 }
 
 function header(name: string): HTMLElement {
@@ -282,21 +333,25 @@ describe("a table the row limit cut", () => {
     expect(windows.asked).toHaveLength(0);
   });
 
-  it("says a reading that ended is out of date, and Refresh reads it again past the cache", async () => {
+  it("says a reading that ended is out of date once, and its Refresh reads it again past the cache", async () => {
     const { api, windows } = shop();
-    windows.fail(
-      new NoviError(
-        "conflict",
-        "The data this table reads changed since it was read. Refresh the table to read it again.",
-        { details: { reading: "expired" } },
-      ),
-    );
+    const ended =
+      "The data this table reads changed since it was read. Refresh the table to read it again.";
+    windows.fail(new NoviError("conflict", ended, { details: { reading: "expired" } }));
+    const said = announcements();
     openQuestion(api, `/question/${ID}`);
-    const line = await lineSays(/^These rows are out of date\.$/);
-    const refresh = within(line.closest("[role=note]") as HTMLElement).getByRole("button", {
-      name: "Refresh",
-    });
-    fireEvent.click(refresh);
+    const notice = await noticeShown();
+    expect(notice.words).toBe("These rows are out of date.");
+    expect(notice.button?.textContent).toBe("Refresh");
+    expect(new Set(await unreadRows())).toEqual(new Set(["Unread"]));
+    // The notice offers Refresh, so the line under the table does not offer it again.
+    const answer = await answerRegion();
+    expect(within(answer).getAllByRole("button", { name: "Refresh" })).toHaveLength(1);
+    expect(answer.querySelector(".viz__footer")?.textContent).not.toMatch(/out of date/);
+    expect(said.filter((text) => text.includes(ended))).toEqual([
+      `Some rows could not be read. ${ended}`,
+    ]);
+    fireEvent.click(notice.button as HTMLElement);
     expect((await idsShown()).slice(0, 2)).toEqual(["1", "2"]);
     // A new reading, every window of it past the cache.
     const from = windows.asked.findIndex((ask) => ask.fresh);
@@ -305,22 +360,46 @@ describe("a table the row limit cut", () => {
     expect(after[0]?.reading).toBeNull();
     expect(after.every((ask) => ask.fresh && ask.readingId === after[0]?.readingId)).toBe(true);
     await lineSays(/Read since/);
+    await waitFor(() => expect(answer.querySelector<HTMLElement>(".hg-status")?.hidden).toBe(true));
   });
 
-  it("says why a part could not be read, and Retry asks for it again", async () => {
+  it("says once why a part could not be read, its rows one word each, and Retry asks for it again", async () => {
     const { api, windows } = shop();
-    windows.fail(new NoviError("rate-limited", "You already have 4 queries running."));
+    const busy = "You already have 4 queries running.";
+    windows.fail(new NoviError("rate-limited", busy));
+    const said = announcements();
     openQuestion(api, `/question/${ID}`);
-    const line = await lineSays(
-      /^Some rows could not be read\. You already have 4 queries running\.$/,
-    );
+    const sentence = `Some rows could not be read. ${busy}`;
+    await waitFor(async () => expect((await noticeShown()).words).toBe(sentence));
+    const notice = await noticeShown();
+    expect(notice.button?.textContent).toBe("Retry");
+    expect(new Set(await unreadRows())).toEqual(new Set(["Unread"]));
+    // Said by the notice alone: the line under the table says where the reading stands.
+    const answer = await answerRegion();
+    expect(shown(answer, /could not be read/)).toHaveLength(1);
+    expect(said.filter((text) => text.includes(busy))).toEqual([sentence]);
     const calls = api.windowCalls.length;
-    fireEvent.click(
-      within(line.closest("[role=note]") as HTMLElement).getByRole("button", { name: "Retry" }),
-    );
+    fireEvent.click(notice.button as HTMLElement);
     await idsShown();
     expect(api.windowCalls.length).toBeGreaterThan(calls);
-    await lineSays(/Read since/);
+    await waitFor(() => expect(answer.querySelector<HTMLElement>(".hg-status")?.hidden).toBe(true));
+    expect(said.filter((text) => text.includes(busy))).toHaveLength(1);
+  });
+
+  it("says once why a window too far is not read, offering no Retry", async () => {
+    const { api, windows } = shop();
+    const far =
+      "This table can jump at most 100,000 rows past the last rows it read. Scroll down to these rows, sort the other way, or filter the table.";
+    windows.fail(new NoviError("invalid-request", far, { details: { reading: "too-far" } }));
+    const said = announcements();
+    openQuestion(api, `/question/${ID}`);
+    const notice = await noticeShown();
+    expect(notice.words).toBe(far);
+    expect(notice.button).toBeNull();
+    expect(new Set(await unreadRows())).toEqual(new Set(["Unread"]));
+    const answer = await answerRegion();
+    expect(shown(answer, /jump at most/)).toHaveLength(1);
+    expect(said.filter((text) => text.includes(far))).toEqual([far]);
   });
 
   it("offers on a cell of a row read on what the bounded table's cell offers, from the row the window gave", async () => {

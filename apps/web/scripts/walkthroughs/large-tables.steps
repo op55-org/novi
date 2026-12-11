@@ -3,8 +3,10 @@
 # reads on from the database a window at a time as it is scrolled, the line
 # under it says about how many rows there are and since when they are read,
 # and a cell of a row read on takes a click. A window that cannot be read
-# says so and is read again by Retry; a change to the data source ends the
-# reading, which says its rows are out of date until Refresh. A header
+# is said once, by the grid's notice under its rows, its rows one word
+# each, and is read again by the notice's Retry; a change to the data
+# source ends the reading, which the notice says is out of date until its
+# Refresh. A header
 # sorts every row in the database; the settings turn on the totals row and
 # group the rows in the database, and a group opens, reads on, and stays
 # open through Refresh. Then
@@ -37,28 +39,34 @@
   shot=03-clicked
   press=Escape
   expect-none=role=menu[name="Explore this value"]
-  # A window that cannot be read: the line says so, alone, and Retry reads it.
+  # A window that cannot be read: the notice under the rows says so once, why, and Retry; its rows
+  # say one word each, and the line under the table says where the reading stands.
   api-fail=**/api/v1/questions/*/window
   eval=(async () => { const scroller = document.querySelector(".viz-reading .hg-scroller"); for (let round = 0; round < 50 && !document.body.textContent.includes("Some rows could not be read."); round++) { scroller.scrollTop = scroller.scrollHeight; await new Promise((done) => setTimeout(done, 100)); } })()
-  expect=text=/Some rows could not be read/
-  eval=(() => { const notice = document.querySelector(".viz-reading .hg-status"); if (notice !== null && notice.offsetHeight > 0) throw new Error("A second notice shows beside the line under the table."); })()
+  expect=css=.viz-reading .hg-status:visible:has-text("Some rows could not be read.")
+  eval=(() => { const box = document.querySelector(".viz-reading"); const shown = [...box.querySelectorAll("*")].filter((element) => element.closest("[aria-live]") === null && [...element.childNodes].some((node) => node.nodeType === 3 && node.textContent.includes("Some rows could not be read"))); if (shown.length !== 1) throw new Error("Some rows could not be read is shown " + shown.length + " times."); if (!shown[0].matches(".hg-status")) throw new Error("Some rows could not be read is not said by the notice under the rows."); })()
+  eval=(() => { const unread = [...document.querySelectorAll(".viz-reading .hg-body [role=row][data-state=failed]")]; if (unread.length === 0) throw new Error("No row says it was not read."); const words = new Set(unread.map((row) => row.querySelector("[role=gridcell]").textContent)); if ([...words].join(", ") !== "Unread") throw new Error("Rows not read say " + [...words].join(", ") + "."); })()
+  expect=css=.viz-reading .viz__footer:has-text("Read since")
   wait=400
   shot=04-failed
   api-reset
-  click=css=.viz-reading >> role=button[name="Retry"]
+  click=css=.viz-reading .hg-status >> role=button[name="Retry"]
   expect-none=text=/Some rows could not be read/
   expect-none=css=.viz-reading .hg-body [aria-busy="true"]
   expect=text=/Read since/
   # Someone changes the data source's connection: the rows read so far no longer stand with rows
-  # read now. The next window says so, and Refresh reads again once the source's sync has ended.
+  # read now. The notice says so once, with Refresh, which reads again once the source's sync has
+  # ended; the line under the table offers no second Refresh meanwhile.
   eval=(async () => { const path = "/api/v1/datasources/${LARGE_SOURCE}"; const read = await (await fetch(path)).json(); const changed = await fetch(path, { method: "PATCH", headers: { "Content-Type": "application/json", "X-Novi-Request": "1" }, body: JSON.stringify({ settingsVersion: read.settingsVersion, settings: read.settings }) }); if (!changed.ok) throw new Error("Changing the data source failed: " + changed.status); })()
   eval=(() => { const scroller = document.querySelector(".viz-reading .hg-scroller"); scroller.scrollTop = Math.floor(scroller.scrollHeight / 3); })()
-  expect=text=These rows are out of date.
-  eval=(() => { const notice = document.querySelector(".viz-reading .hg-status"); if (notice !== null && notice.offsetHeight > 0) throw new Error("A second notice shows beside the line under the table."); })()
+  expect=css=.viz-reading .hg-status:visible:has-text("These rows are out of date.")
+  eval=(() => { const box = document.querySelector(".viz-reading"); const shown = [...box.querySelectorAll("*")].filter((element) => element.closest("[aria-live]") === null && [...element.childNodes].some((node) => node.nodeType === 3 && node.textContent.includes("These rows are out of date"))); if (shown.length !== 1) throw new Error("These rows are out of date is shown " + shown.length + " times."); if (!shown[0].matches(".hg-status")) throw new Error("These rows are out of date is not said by the notice under the rows."); })()
+  expect=css=.viz-reading .hg-status >> role=button[name="Refresh"]
+  expect-none=css=.viz-reading .viz__footer >> role=button[name="Refresh"]
   wait=400
   shot=05-out-of-date
   eval=(async () => { for (let round = 0; round < 300; round++) { const read = await (await fetch("/api/v1/datasources/${LARGE_SOURCE}")).json(); if (read.sync.status === "ok") return; if (read.sync.status === "failed") throw new Error("Its sync failed."); await new Promise((done) => setTimeout(done, 200)); } throw new Error("Its sync did not end."); })()
-  click=css=.viz-reading >> role=button[name="Refresh"]
+  click=css=.viz-reading .hg-status >> role=button[name="Refresh"]
   expect-none=text=These rows are out of date.
   expect=text=/Read since/
   expect-none=css=.viz-reading .hg-body [aria-busy="true"]

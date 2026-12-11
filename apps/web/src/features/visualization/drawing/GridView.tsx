@@ -32,6 +32,7 @@ import type {
 import { focusedRect, pointAt } from "./anchor.ts";
 import { clickEvent } from "./clicks.ts";
 import { openGroups, reopen, useOpenGroups } from "./groups.ts";
+import { gridMessages } from "./readingWords.ts";
 
 /** Grids take the charts' theme, so cells, headers, and charts share the page's colors. */
 const THEME = hercegTheme();
@@ -102,7 +103,7 @@ export function GridView({
   // Made once per view, zone, and locale; later options are applied below.
   // The page's order is shown before the first draw: the rows arrived in it.
   const model = useMemo(() => {
-    const made = createGridModel({ ...options, sortMode: "manual" });
+    const made = createGridModel({ ...options, sortMode: "manual", messages: gridMessages() });
     madeWith.set(made, options);
     if (headerSort !== undefined) showPageSort(made, view, headerSort);
     return made;
@@ -279,7 +280,10 @@ export function PivotView({
 }: GridViewProps<PivotDrawing>) {
   const table = toHercegTable(result);
   const options = useMemo(() => pivotModelOptions(drawing, table), [drawing, table]);
-  const model = useMemo(() => createPivotGridModel(options), [options]);
+  const model = useMemo(
+    () => createPivotGridModel({ ...options, messages: gridMessages() }),
+    [options],
+  );
   useEffect(() => {
     // React's strict mode unmounts and mounts again at once: keep the pivot then.
     leaving.delete(options);

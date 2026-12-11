@@ -2915,17 +2915,20 @@ view; the database does the work.
   settings), and the database groups every row: each group's row says its
   value, how many rows it holds, and their totals (Groups, below).
 - Read in one line under the table what it shows: how many rows once the
-  last was read ("300,000 rows"), else the engine's estimate where the
-  question reads one table whole ("About 300 thousand rows"), else no
-  number; since when a database is read ("Read since 5:41 PM"), or when a
-  synced source's copy was taken ("Data as of 5:41 PM"); and Refresh,
-  which reads again past the cache. A reading that ended says "These rows
-  are out of date." with Refresh; a part that could not be read says
-  "Some rows could not be read." and why, with Retry; where a list cannot
-  be read on past a row, the line says why, and the rows read stay. The
-  line is the one place these are said: Herceg's own notice under the
-  rows, which says them in fixed English with a button of its own, is
-  not shown.
+  last was read ("300,000 rows"), else the table's stored estimate where
+  the reading is that table whole for that person ("About 300 thousand
+  rows"; Counting, below), else no number; since when a database is read
+  ("Read since 5:41 PM"), or when a synced source's copy was taken ("Data
+  as of 5:41 PM"); and Refresh, which reads again past the cache. Where a
+  list cannot be read on past a row, the line says why, and the rows read
+  stay.
+- Read what went wrong once, in the grid's notice under its rows, in
+  Novi's words: a part that could not be read says "Some rows could not
+  be read." and why, with Retry; a reading that ended says "These rows
+  are out of date." with Refresh, and the line offers no second Refresh
+  meanwhile; a window too far says why and what to do, with no button,
+  and is asked again as its rows come back into view. Each is announced
+  once, and a row that was not read says one word, "Unread".
 - Do so on the question page, a dashboard's card and the card opened
   large, Browse data, and the SQL editor. A table whose answer holds every
   row is drawn from that answer, with everything the table does.

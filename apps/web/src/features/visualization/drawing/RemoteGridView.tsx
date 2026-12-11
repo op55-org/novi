@@ -7,6 +7,7 @@ import {
   remoteCellClick,
   remoteGridModelOptions,
   type TableSource,
+  tableSchema,
   tableSource,
 } from "@novi/viz";
 import type { SortKey } from "herceg";
@@ -31,7 +32,7 @@ import type {
 import { clickEvent } from "./clicks.ts";
 import { useClickPlace } from "./GridView.tsx";
 import { useOpenGroups } from "./groups.ts";
-import { failedText, outOfDateText, readingLine } from "./readingWords.ts";
+import { gridMessages, readingLine } from "./readingWords.ts";
 
 /** Grids take the charts' theme, so cells, headers, and charts share the page's colors. */
 const THEME = hercegTheme();
@@ -66,8 +67,8 @@ interface LineState {
   reading: ViewReading | null;
   stop: string | null;
   total: number | null;
+  /** The latest failure, until Retry or a new query; an expired reading's until Refresh. */
   error: Error | null;
-  failed: number;
 }
 
 /** Models a view was unmounted from, let go of in the next microtask unless mounted again. */
@@ -79,10 +80,12 @@ const leaving = new Set<object>();
  * cut gives its columns, formats, and totals; its rows are read again a
  * window at a time, in the order the headers show, and a row not read
  * yet says it is loading. The line under it says how many rows, since
- * when they are read, and Refresh; a part that failed says why, with
- * Retry; a reading that ended says so, with Refresh. A cell clicked stands
- * for what the same cell of the bounded table does, read from its row as
- * it is when clicked.
+ * when they are read, and Refresh. What went wrong is said once, by the
+ * grid's notice under its rows, in Novi's words (`gridMessages`): a part
+ * that failed and why, with Retry; a reading that ended, with Refresh; a
+ * window too far, and how to get there. A cell clicked stands for what
+ * the same cell of the bounded table does, read from its row as it is
+ * when clicked, with its digits where its double is not them.
  */
 export function RemoteGridView({
   drawing,
@@ -105,16 +108,23 @@ export function RemoteGridView({
   // The page gives one `reads` per table (this view is keyed by it); the latest asks.
   const latestReads = useRef(reads);
   latestReads.current = reads;
+  // The source's schema holds a grouping column carried as digits as its digits' text (its
+  // groups' keys carry no digits): a source is made anew when that changes, and only then.
+  const grouped = drawing.groupBy ?? [];
+  const groupedRef = useRef(grouped);
+  groupedRef.current = grouped;
+  const schema = tableSchema(result.columns, undefined, result.textEquality, grouped).version;
   const source = useMemo(() => {
     const made = tableSource({
       columns: result.columns,
       textEquality: result.textEquality,
       read: (ask, signal) => latestReads.current.read(ask, signal),
       sorted: pageSort,
+      grouped: groupedRef.current,
       onReading: (state) => setHeard({ source: made, state }),
     });
     return made;
-  }, [result, pageSort]);
+  }, [result, pageSort, schema]);
   const reading = heard?.source === source ? heard.state : null;
   const options = useMemo(
     () =>
@@ -124,10 +134,11 @@ export function RemoteGridView({
       }),
     [drawing, source, sort, pageSort],
   );
-  // Made once per source, zone, and locale; later options are applied below.
+  // Made once per source, zone, and locale; later options and words are applied below.
   const model = useMemo(() => {
-    const made = createRemoteGridModel(options);
+    const made = createRemoteGridModel({ ...options, messages: gridMessages() });
     madeWith.set(made, options);
+    failureSaid.set(made, "");
     return made;
   }, [source, timeZone, locale]);
   useEffect(() => {
@@ -161,6 +172,13 @@ export function RemoteGridView({
   useOpenGroups(model);
 
   const line = useLine(model, reading);
+  // The notice says the latest failure's sentence, which Herceg's words for it do not take.
+  const failure = line.error === null ? "" : errorMessage(line.error);
+  useLayoutEffect(() => {
+    if (failureSaid.get(model) === failure) return;
+    failureSaid.set(model, failure);
+    model.update({ messages: gridMessages(failure) });
+  }, [model, failure]);
 
   const onSortRequest = (request: GridSortRequest) => {
     // Asked of a grid that has changed since: not about what it shows now.
@@ -188,7 +206,7 @@ export function RemoteGridView({
   const { box, onPointerDownCapture, place } = useClickPlace();
   const handleCellClick = (event: GridEvents["cellClick"]) => {
     if (onClick === undefined) return;
-    const click = remoteCellClick(model, event, result.columns);
+    const click = remoteCellClick(model, event, result.columns, source.exact);
     if (click === undefined) return;
     const reported = clickEvent(
       "cell",
@@ -221,48 +239,25 @@ export function RemoteGridView({
           />
         </div>
       </div>
-      <ReadingFooter
-        line={line}
-        timeZone={result.timeZone}
-        onRefresh={refresh}
-        onRetry={() => model.retry()}
-      />
+      <ReadingFooter line={line} timeZone={result.timeZone} onRefresh={refresh} />
     </div>
   );
 }
 
-/** The line under the table: where the reading stands, or what went wrong, and its one action. */
+/**
+ * The line under the table: where the reading stands, and Refresh, except
+ * while the grid's notice offers it for a reading that ended.
+ */
 function ReadingFooter({
   line,
   timeZone,
   onRefresh,
-  onRetry,
 }: {
   line: LineState;
   timeZone: string;
   onRefresh: () => void;
-  onRetry: () => void;
 }) {
   const expired = line.error instanceof GridSourceError && line.error.code === "snapshot-expired";
-  if (expired) {
-    return (
-      <div className="viz__footer" role="note">
-        <span className="viz__notice">{outOfDateText()}</span>
-        <LinkButton onClick={onRefresh}>{t("Refresh")}</LinkButton>
-      </div>
-    );
-  }
-  if (line.error !== null || line.failed > 0) {
-    const reason = line.error === null ? "" : errorMessage(line.error);
-    return (
-      <div className="viz__footer" role="note">
-        <span className="viz__notice" title={reason || undefined}>
-          {failedText(reason)}
-        </span>
-        <LinkButton onClick={onRetry}>{t("Retry")}</LinkButton>
-      </div>
-    );
-  }
   const { rows, when } = readingLine(line.reading, line.total, timeZone);
   const said = [line.stop, rows, when].filter((part): part is string => part !== null);
   return (
@@ -270,7 +265,9 @@ function ReadingFooter({
       <span className="viz__notice" title={line.stop ?? undefined}>
         {said.join(" · ")}
       </span>
-      {line.reading !== null ? <LinkButton onClick={onRefresh}>{t("Refresh")}</LinkButton> : null}
+      {line.reading !== null && !expired ? (
+        <LinkButton onClick={onRefresh}>{t("Refresh")}</LinkButton>
+      ) : null}
     </div>
   );
 }
@@ -278,7 +275,7 @@ function ReadingFooter({
 /**
  * The model's state as the line reads it, one object per change: the
  * reading the source last heard of (the newest; a refresh starts
- * another), how many rows where the end was read, and failures.
+ * another), how many rows where the end was read, and the latest failure.
  */
 function useLine(model: RemoteGridModel, reading: ReadingState | null): LineState {
   const [store] = useState(() => new LineStore());
@@ -290,7 +287,6 @@ function useLine(model: RemoteGridModel, reading: ReadingState | null): LineStat
       stop: reading?.stop ?? null,
       total: model.grouped ? null : status.total,
       error: status.error,
-      failed: status.failed,
     }),
     [reading, status, model],
   );
@@ -299,7 +295,7 @@ function useLine(model: RemoteGridModel, reading: ReadingState | null): LineStat
 /** A model's status as one object while it says the same, for `useSyncExternalStore`. */
 class LineStore {
   #model: RemoteGridModel | null = null;
-  #status: Pick<LineState, "total" | "error" | "failed"> = { total: null, error: null, failed: 0 };
+  #status: Pick<LineState, "total" | "error"> = { total: null, error: null };
   #listeners = new Set<() => void>();
   #stop: (() => void) | null = null;
 
@@ -315,6 +311,8 @@ class LineStore {
     this.#listeners.add(listener);
     if (this.#listeners.size === 1 && this.#model !== null) {
       this.#stop = this.#model.subscribe(this.#changed);
+      // What changed between the render that followed the model and now: React reads it next.
+      this.#take();
     }
     return () => {
       this.#listeners.delete(listener);
@@ -335,10 +333,10 @@ class LineStore {
   #take(): boolean {
     const model = this.#model;
     if (model === null) return false;
-    const { total, error, failed } = model.status;
+    const { total, error } = model.status;
     const before = this.#status;
-    if (before.total === total && before.error === error && before.failed === failed) return false;
-    this.#status = { total, error, failed };
+    if (before.total === total && before.error === error) return false;
+    this.#status = { total, error };
     return true;
   }
 }
@@ -359,3 +357,6 @@ const groupingOf = (group: GridQuery["group"]) =>
 
 /** The options a remote grid model was made with or last given. */
 const madeWith = new WeakMap<object, RemoteGridModelOptions>();
+
+/** The failure's sentence a remote grid model's words were last given (`gridMessages`). */
+const failureSaid = new WeakMap<object, string>();

@@ -144,4 +144,14 @@ export const en: Catalog = {
     one: "Limits no rows for people also in {groups}, which sees every row of {place}.",
     other: "Limits no rows for people also in {groups}, which see every row of {place}.",
   },
+  "{count} rows selected": { one: "{count} row selected", other: "{count} rows selected" },
+  "Copied {count} rows": { one: "Copied {count} row", other: "Copied {count} rows" },
+  "{count} values, all {value}": {
+    one: "{count} value, {value}",
+    other: "{count} values, all {value}",
+  },
+  "{count} values, {low} to {high}, last {last}": {
+    one: "{count} value, {low} to {high}, last {last}",
+    other: "{count} values, {low} to {high}, last {last}",
+  },
 };

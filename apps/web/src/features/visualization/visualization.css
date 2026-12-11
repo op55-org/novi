@@ -103,14 +103,39 @@
 }
 
 /*
- * The line under the table says when rows could not be read or are out of
- * date, in Novi's words, with Retry or Refresh. Herceg's own notice says the
- * same in fixed English with a second button, so it is not shown; hidden, it
- * takes no room from the rows. Three classes, to outrank Herceg's rule,
- * which it adds to the page after Novi's styles.
+ * A grid's notice under its rows says what went wrong, once, in Novi's
+ * words (`gridMessages`): rows that could not be read and why, with Retry;
+ * a reading that ended, with Refresh; a window too far; a pivot that
+ * stopped updating. It reads as the line under a drawing does, its button
+ * as a link. Three classes, to outrank Herceg's rules, which it adds to the
+ * page after Novi's styles; its own rule hides it while it has nothing to say.
  */
-.viz-reading__grid .herceg-grid .hg-status {
-  display: none;
+.viz-grid .herceg-grid :is(.hg-status, .hg-notice) {
+  gap: var(--space-3);
+  min-height: 28px;
+  padding: var(--space-1) var(--space-2);
+  color: var(--ink);
+  font: var(--text-small);
+}
+
+.viz-grid .herceg-grid .hg-status button {
+  flex: none;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-chip);
+  color: var(--bay);
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.viz-grid .herceg-grid .hg-status button:hover {
+  color: var(--bay-strong);
+  text-decoration-thickness: 2px;
 }
 
 /* A visualization that draws itself: its own content, kept in its box. */
