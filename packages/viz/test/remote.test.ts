@@ -301,6 +301,18 @@ describe("a table's source", () => {
     expect(states.length).toBe(server.asked.length);
   });
 
+  it("asks for no sort of its own where the headers show the question's order", async () => {
+    const server = new WindowsFixture({ columns: COLUMNS, rows: ROWS });
+    const sorted = [{ field: "amount", order: "descending" as const }];
+    const source = tableSource({ columns: COLUMNS, read: server.read, sorted });
+    await source.rows(request({ query: { ...QUERY, sort: sorted } }), signal());
+    await source.rows(request({ query: { ...QUERY, sort: [{ field: "amount" }] } }), signal());
+    expect(server.asked.map((ask) => ask.view.sort)).toEqual([
+      [],
+      [{ column: "amount", direction: "asc" }],
+    ]);
+  });
+
   it("writes a query's sort, groups, and totals as a view", () => {
     expect(
       viewOfQuery(

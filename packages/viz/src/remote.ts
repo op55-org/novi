@@ -87,6 +87,12 @@ export interface TableSourceOptions {
   name?: string | undefined;
   /** Hears each reading as its windows arrive. */
   onReading?: ((state: ReadingState) => void) | undefined;
+  /**
+   * The order the answer's rows come in, which its question asks for and
+   * the headers show: a query sorted so asks for no sort of its own, so
+   * the reading is in the question's order, as the answer was.
+   */
+  sorted?: readonly SortKey[] | undefined;
 }
 
 /** A source for Herceg's remote grid over windows of an answer (`tableSource`). */
@@ -201,6 +207,12 @@ export function tableSource(options: TableSourceOptions): TableSource {
   const readings = new Map<string, Reading>();
   let made = 0;
   let freshen = false;
+  const sorted = JSON.stringify(
+    (options.sorted ?? []).map((key) => ({ column: key.field, direction: direction(key) })),
+  );
+  /** The view without a sort that is the answer's own: the question's order is read. */
+  const ownOrder = (view: TableView): TableView =>
+    view.sort.length > 0 && JSON.stringify(view.sort) === sorted ? { ...view, sort: [] } : view;
 
   const begin = (): [string, Reading] => {
     made += 1;
@@ -250,7 +262,7 @@ export function tableSource(options: TableSourceOptions): TableSource {
     },
     async rows(request: RowsRequest, signal: AbortSignal): Promise<RowsWindow> {
       const [snapshot, reading] = opened(request.snapshot);
-      const view = viewOfQuery(request.query);
+      const view = ownOrder(viewOfQuery(request.query));
       const by = view.groups?.by.map((grouping) => grouping.column) ?? [];
       const part = request.parent.length < by.length ? "groups" : "rows";
       const parent = request.parent.map((value, level) =>
@@ -326,7 +338,7 @@ export function tableSource(options: TableSourceOptions): TableSource {
     },
     async totals(request: TotalsRequest, signal: AbortSignal): Promise<TotalsAnswer> {
       const [snapshot, reading] = opened(request.snapshot);
-      const view = viewOfQuery(request.query, request.aggregate);
+      const view = ownOrder(viewOfQuery(request.query, request.aggregate));
       const answer = await ask(reading, view, { part: "totals" }, signal);
       const columns: Record<string, Float64Array> = {};
       for (const aggregate of request.aggregate) {

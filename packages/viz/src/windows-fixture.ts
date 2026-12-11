@@ -31,6 +31,8 @@ export interface WindowsFixtureOptions {
   maxSkip?: number;
   /** The most rows one answer holds, as a cut by the server's byte limit makes it; none by default. */
   cut?: number;
+  /** How many rows the engine's statistics say the answer holds; null (not known) by default. */
+  estimate?: number | null;
 }
 
 /** A window asked of the fixture, as it arrived. */
@@ -50,6 +52,7 @@ export class WindowsFixture {
   readonly asked: AskedWindow[] = [];
   maxSkip: number;
   cut: number | undefined;
+  estimate: number | null;
   #readings = new Map<string, { expired: boolean; startedAt: string }>();
   #made = 0;
   #holds: Hold[] = [];
@@ -59,6 +62,7 @@ export class WindowsFixture {
     this.rows = [...options.rows];
     this.maxSkip = options.maxSkip ?? 100_000;
     this.cut = options.cut;
+    this.estimate = options.estimate ?? null;
   }
 
   /** Every reading so far ends: windows of them are refused as the server refuses an expired reading. */
@@ -95,7 +99,7 @@ export class WindowsFixture {
     const reading = this.#readings.get(readingId);
     const token = `token:${readingId}:${this.asked.length}`;
     const window = ask.window;
-    const end = { startedAt: reading?.startedAt ?? "", estimate: null };
+    const end = { startedAt: reading?.startedAt ?? "", estimate: this.estimate };
     if (window.part === "totals") {
       this.asked.push({ ...ask, readingId, placeAt: 0 });
       const rows = this.#listed(ask.view, []);
