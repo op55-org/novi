@@ -136,6 +136,32 @@ describe("a waterfall", () => {
     expect(read.description).toContain("opening at 500 and closing at 550");
   });
 
+  it("writes its values as its column writes them, as its tooltips do", async () => {
+    const result = fixtures.makeResult(
+      [
+        { name: "line", displayName: "Line", baseType: "string" },
+        {
+          name: "amount",
+          displayName: "Amount",
+          baseType: "float",
+          kind: "aggregation",
+          additive: true,
+          display: { format: { style: "currency", currency: "EUR" } },
+        },
+      ],
+      [
+        ["Revenue", 1200],
+        ["Costs", -450.5],
+      ],
+    );
+    const settings = { labels: "both" };
+    expect(faultsOf(await waterfall.load(), "waterfall", result, settings)).toEqual([]);
+    const { read } = await bodies(settings, result);
+    expect(read.writings.map((writing) => writing.text)).toEqual(
+      expect.arrayContaining(["+€1,200.00 · €1,200.00", "-€450.50 · €749.50", "€749.50"]),
+    );
+  });
+
   it("counts a step with no amount as not shown, and draws the rest", async () => {
     const gap = fixtures.makeResult(
       [

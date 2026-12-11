@@ -6,6 +6,7 @@ import { bar } from "../../src/visualizations/bar/definition.ts";
 import { specOf } from "../accounting.ts";
 import { describeVisualization, GONE } from "../conformance.ts";
 import { axisMap, beyond, readDrawing } from "../drawn.ts";
+import { faultsOf } from "../every.ts";
 import { draw, itemClick, registry, render } from "../helpers.ts";
 
 describeVisualization(bar, {
@@ -294,4 +295,63 @@ describe("several numbers split by a grouping", () => {
       new Set(drawing.series.map((one) => one.color.toLowerCase())),
     );
   });
+});
+
+describe("a stack to 100% with its values written", () => {
+  /** Shares at two places: a third and two thirds, and one too small to round to a tenth of a percent. */
+  const shares = (format?: Record<string, string>) =>
+    fixtures.makeResult(
+      [
+        { name: "x", displayName: "X", baseType: "string" },
+        { name: "series", displayName: "Series", baseType: "string" },
+        {
+          name: "amount",
+          displayName: "Amount",
+          baseType: "float",
+          kind: "aggregation",
+          additive: true,
+          ...(format ? { display: { format } } : {}),
+        },
+      ],
+      [
+        ["A", "First", 6954.61],
+        ["A", "Second", 13743.64],
+        ["B", "Tiny", 0.000001],
+        ["B", "Big", 9999.999999],
+      ],
+    );
+  const settings = { x: "x", series: "series", y: ["amount"], stack: "normalized", labels: true };
+
+  for (const type of ["bar", "row"]) {
+    for (const format of [undefined, { style: "currency", currency: "EUR" }]) {
+      it(`writes each ${type}'s share as its tooltip does${format ? ", whatever its column's format" : ""}`, async () => {
+        const result = shares(format);
+        // Herceg lists no item for an upright segment less than a pixel
+        // tall, though it lists one as narrow lying down: the whole
+        // examination reads the first place alone.
+        const first = fixtures.makeResult(result.columns, [
+          ["A", "First", 6954.61],
+          ["A", "Second", 13743.64],
+        ]);
+        expect(faultsOf(await registry.load(type), type, first, settings)).toEqual([]);
+        const drawn = await draw(type, result, settings);
+        if (drawn.drawing.kind !== "chart") throw new Error("not a chart");
+        const svg = renderToSVG(
+          { ...drawn.drawing.options, width: 640, height: 360 },
+          { tooltip: "title" },
+        );
+        const written = readDrawing(svg).writings.map((writing) => writing.text);
+        expect(written).toEqual(expect.arrayContaining(["33.6%", "66.4%"]));
+        expect(written).not.toContain("0.336");
+        const tooltips = [...svg.matchAll(/<title>([^<]*)<\/title>/g)].map((match) => match[1]);
+        expect(tooltips).toEqual(
+          expect.arrayContaining([
+            expect.stringContaining("First: 33.6% share"),
+            // A share that is not zero is never written 0%.
+            expect.stringContaining("Tiny: 0.00000001% share"),
+          ]),
+        );
+      });
+    }
+  }
 });

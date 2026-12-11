@@ -1269,7 +1269,7 @@ describe("a tooltip made to be wrong", () => {
 });
 
 describe("a waterfall made to be wrong", () => {
-  it("one that walks its steps in another order than the result's fails: its totals are no row's", async () => {
+  it("one that walks its steps in another order than the result's fails: its bodies stand at totals of no row's", async () => {
     const { profitBridge } = await import("../src/visualizations/waterfall/example.ts");
     const result = profitBridge();
     const settings = { labels: "total" };
@@ -1286,7 +1286,91 @@ describe("a waterfall made to be wrong", () => {
       return { ...drawing, options: { ...drawing.options, x: { ...x, domain: reordered } } };
     });
     expect(faultsOf(mutant, "waterfall", result, settings)).toContainEqual(
-      expect.stringMatching(/^it writes .* on its marks, which is no value of its rows$/),
+      expect.stringMatching(/steps do not reach from the total before them/),
+    );
+  });
+});
+
+describe("values written on marks made to read otherwise than their tooltips", () => {
+  /** Two series stacked to 100% at one place, values on: shares of a third and two thirds. */
+  const shares = () =>
+    fixtures.makeResult(
+      [
+        { name: "x", displayName: "X", baseType: "string" },
+        { name: "series", displayName: "Series", baseType: "string" },
+        {
+          name: "amount",
+          displayName: "Amount",
+          baseType: "float",
+          kind: "aggregation",
+          additive: true,
+        },
+      ],
+      [
+        ["A", "First", 6954.61],
+        ["A", "Second", 13743.64],
+      ],
+    );
+
+  it("a stack to 100% whose bars write their shares as fractions fails", async () => {
+    const result = shares();
+    const settings = { x: "x", series: "series", y: ["amount"], stack: "normalized", labels: true };
+    expect(faultsOf(await registry.load("bar"), "bar", result, settings)).toEqual([]);
+    const mutant = await changed("bar", (input, build) => {
+      const drawing = chart(build(input));
+      const marks = drawing.options.marks.map((mark) => {
+        const own = specOf(mark);
+        const info = drawing.marks.bar;
+        return own?.type === "bar" && info !== undefined
+          ? bar(info.table, { ...(own as unknown as Parameters<typeof bar>[1]), labels: true })
+          : mark;
+      });
+      return { ...drawing, options: { ...drawing.options, marks } };
+    });
+    expect(faultsOf(mutant, "bar", result, settings)).toContainEqual(
+      "it writes 0.336 on its marks where its tooltip writes 33.6%",
+    );
+  });
+
+  it("a waterfall whose values Herceg writes in a format of its own fails", async () => {
+    // The shop's month in euros, as its column writes it.
+    const result = fixtures.makeResult(
+      [
+        { name: "line", displayName: "Line", baseType: "string" },
+        {
+          name: "amount",
+          displayName: "Amount",
+          baseType: "float",
+          kind: "aggregation",
+          additive: true,
+          display: { format: { style: "currency", currency: "EUR" } },
+        },
+      ],
+      [
+        ["Revenue", 48_210],
+        ["Cost of goods", -21_640],
+        ["Other income", 1_260],
+      ],
+    );
+    const settings = { labels: "both" };
+    expect(faultsOf(await registry.load("waterfall"), "waterfall", result, settings)).toEqual([]);
+    const mutant = await changed("waterfall", (input, build) => {
+      const drawing = chart(build(input));
+      const info = drawing.marks.waterfall;
+      const own = specOf(drawing.options.marks[0]);
+      if (info === undefined || own === undefined) throw new Error("no waterfall mark");
+      const marks = [
+        waterfall(info.table, {
+          ...(own as unknown as Parameters<typeof waterfall>[1]),
+          labels: { value: "both" },
+        }),
+      ];
+      return { ...drawing, options: { ...drawing.options, marks }, annotations: [] };
+    });
+    expect(faultsOf(mutant, "waterfall", result, settings)).toContainEqual(
+      expect.stringMatching(
+        /^it writes \+48,210 on its marks where its tooltip writes €48,210\.00$/,
+      ),
     );
   });
 });

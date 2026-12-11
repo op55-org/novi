@@ -2516,6 +2516,15 @@ says how.
   Quarters ("Q1 2024"), weeks (by their first day, which the data source
   sets and Herceg's Monday weeks may not match), and a format a person
   chose are written as the column writes them, whole at each tick.
+- **A value written on a mark reads as its tooltip writes it.** Values
+  on bars, lines, areas, stages, and dials are written as their column
+  writes them; a stack to 100% writes each bar's share on the bar and in
+  its tooltip in one format (`SHARE_FORMAT`: three significant digits, so
+  no share above zero reads 0%). Herceg's waterfall labels write numbers
+  in a format of their own, so a waterfall's values are Novi's text over
+  each step, in the column's format. The suite reads every number written
+  on a mark, inside a stack's segments too, and holds it to the tooltip
+  that writes the same value (`labelTooltipFaults`).
 - **Values written on marks keep off one another.** A combined chart's
   "Show values" writes each bar's value where it stands and moves a
   line's or an area's off them (one group of labels, Herceg's

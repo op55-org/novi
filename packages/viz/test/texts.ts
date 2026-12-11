@@ -250,12 +250,19 @@ export function categoryFaults(
  */
 function onMarks(read: DrawingRead): Writing[] {
   const legend = new Set(read.legend.map((entry) => `${entry.x},${entry.y}`));
+  // Values inside a stack's segments are written over them, in a color
+  // that stands out from the segment, with no group of the plot's.
+  const inPlot = (writing: Writing) =>
+    read.plots.some(
+      (plot) =>
+        writing.x > plot.x0 && writing.x < plot.x1 && writing.y > plot.y0 && writing.y < plot.y1,
+    );
   return read.writings.filter(
     (writing) =>
       !writing.axis &&
       !writing.muted &&
       writing.text.trim() !== "" &&
-      (writing.plot !== undefined || writing.halo) &&
+      (writing.plot !== undefined || writing.halo || inPlot(writing)) &&
       !legend.has(`${writing.x},${writing.y}`),
   );
 }
@@ -461,8 +468,7 @@ export function tooltipFaults(
   marks: readonly DataMark[],
   result: ResultSet,
   naming: Naming,
-  size: { width: number; height: number },
-  written?: readonly string[],
+  tooltips: Tooltips,
 ): string[] {
   const faults: string[] = [];
   const titled = marks.filter(({ spec }) => TITLED.has(String(spec.type)));
@@ -478,29 +484,9 @@ export function tooltipFaults(
     }
   }
   if (titled.length === 0) return faults;
-  // Only bars, lines, and points take titles: in a chart of others too,
-  // they are drawn apart.
-  let titles: readonly string[];
-  if (written !== undefined) titles = written;
-  else {
-    const ids = new Set(titled.map(({ spec }) => spec.id));
-    const marksDrawn = drawing.options.marks.filter((mark) => {
-      const own = (mark as { spec?: { id?: unknown; type?: unknown } }).spec;
-      return own !== undefined && (ids.has(own.id) || own.type === "rule");
-    });
-    try {
-      const svg = renderToSVG(
-        { ...drawing.options, marks: marksDrawn, ...size },
-        { tooltip: "title" },
-      );
-      titles = [...svg.matchAll(/<title>([^<]*)<\/title>/g)].map((match) =>
-        decoded(match[1] ?? ""),
-      );
-    } catch (error) {
-      if (MOST_TITLES.test(String(error))) return faults;
-      return [...faults, `its tooltips cannot be written: ${String(error)}`];
-    }
-  }
+  if ("fault" in tooltips) return [...faults, tooltips.fault];
+  const titles = tooltips.titles;
+  if (titles === undefined) return faults;
   // What each row of each mark says: its series' name and its value
   // written, and its place's name.
   const rows: { label: string; value: string; place: string | undefined }[] = [];
@@ -616,6 +602,126 @@ export function tooltipFaults(
   }
   if (strays > 0) {
     faults.push(`${strays} tooltips say what no row is (“${first}”)`);
+  }
+  return faults;
+}
+
+/**
+ * The tooltips Herceg writes for a chart's titled marks (`TITLED`): those
+ * of a drawing of the whole chart where Herceg wrote them (`written`),
+ * else of its titled marks drawn alone, with its rules. `titles` is
+ * undefined for a chart with none, or with more than Herceg titles in
+ * one SVG; `fault` where Herceg could not write them.
+ */
+export type Tooltips = { titles: readonly string[] | undefined } | { fault: string };
+
+export function tooltipsOf(
+  drawing: ChartDrawing,
+  marks: readonly DataMark[],
+  size: { width: number; height: number },
+  written?: readonly string[],
+): Tooltips {
+  const titled = marks.filter(({ spec }) => TITLED.has(String(spec.type)));
+  if (titled.length === 0) return { titles: undefined };
+  if (written !== undefined) return { titles: written };
+  // Only bars, lines, and points take titles: in a chart of others too,
+  // they are drawn apart.
+  const ids = new Set(titled.map(({ spec }) => spec.id));
+  const marksDrawn = drawing.options.marks.filter((mark) => {
+    const own = (mark as { spec?: { id?: unknown; type?: unknown } }).spec;
+    return own !== undefined && (ids.has(own.id) || own.type === "rule");
+  });
+  try {
+    const svg = renderToSVG(
+      { ...drawing.options, marks: marksDrawn, ...size },
+      { tooltip: "title" },
+    );
+    return {
+      titles: [...svg.matchAll(/<title>([^<]*)<\/title>/g)].map((match) => decoded(match[1] ?? "")),
+    };
+  } catch (error) {
+    if (MOST_TITLES.test(String(error))) return { titles: undefined };
+    return { fault: `its tooltips cannot be written: ${String(error)}` };
+  }
+}
+
+/** A number written in a text ("€1,234.50", "-30", "33.6%", "1.2K"), anywhere in it. */
+const NUMBER_IN_TEXT = /[-+−]?[$€£¥]?\d[\d,]*(?:\.\d+)?(?:\s?[KMBT%])?/g;
+
+/** The numbers a text writes, each as written and as read. */
+function numbersIn(text: string): { text: string; value: number; half: number }[] {
+  return [...text.matchAll(NUMBER_IN_TEXT)].flatMap((match) => {
+    const own = match[0].replace(/,$/, "");
+    const read = writtenNumber(own);
+    return read === undefined ? [] : [{ text: own, ...read }];
+  });
+}
+
+/**
+ * Faults of a value written on a mark against its tooltip: where a
+ * tooltip writes the same value (to the coarser of the two texts' last
+ * digits), the mark writes it in the same words ("33.6%", never "0.336").
+ * The tooltips are Herceg's for titled marks (`tooltipsOf`); a mark of
+ * another kind writes its tooltip's values as its value field's display
+ * writes them (Herceg's guide, "Fields": tooltips and labels read the
+ * field's display), so its values are held to that writing of every
+ * value it draws. A number on a mark no tooltip writes (a donut's total,
+ * a first stage's 100%) has nothing to read the same as, and other checks
+ * hold it to the rows.
+ */
+export function labelTooltipFaults(
+  read: DrawingRead,
+  marks: readonly DataMark[],
+  result: ResultSet,
+  naming: Naming,
+  stored: StoredSettings,
+  tooltips: Tooltips,
+): string[] {
+  const said: { text: string; value: number; half: number }[] = [];
+  if ("titles" in tooltips && tooltips.titles !== undefined) {
+    for (const title of tooltips.titles) said.push(...numbersIn(title));
+  }
+  for (const { spec } of marks) {
+    if (TITLED.has(String(spec.type))) continue;
+    const type = String(spec.type);
+    const fields = [
+      ...(type === "waterfall" ? fieldsOf(spec, "y") : []),
+      ...["value", "size", "weight"].flatMap((key) => fieldsOf(spec, key)),
+    ].filter((field) => columnNamed(result.columns, field) !== undefined);
+    for (const field of fields) {
+      const values = [...valuesOf(result, [field])];
+      for (const named of namedFields(spec)) {
+        if (columnNamed(result.columns, named) !== undefined) {
+          values.push(...partTotals(result, named, field));
+        }
+      }
+      if (type === "waterfall") values.push(...balances(spec, result, stored));
+      for (const value of values) said.push(...numbersIn(naming.written(field, value)));
+    }
+  }
+  if (said.length === 0) return [];
+  const faults: string[] = [];
+  for (const writing of onMarks(read)) {
+    for (const part of writing.text.split(" · ")) {
+      const own = writtenNumber(part);
+      if (own === undefined) continue;
+      const text = part.trim().replaceAll("−", "-");
+      // A share written on a mark ("100%") is no reading of a value its
+      // tooltip writes plain ("1"); a plain number on a mark is held to a
+      // share its tooltip writes ("0.336" for "33.6%").
+      const share = text.endsWith("%");
+      const same = said.filter(
+        (one) =>
+          (!share || one.text.endsWith("%")) &&
+          Math.abs(one.value - own.value) <= Math.max(one.half, own.half) * (1 + 1e-9),
+      );
+      // A step's rise is written with its sign, as its tooltip writes it.
+      const bare = text.startsWith("+") ? text.slice(1) : text;
+      if (same.length === 0 || same.some((one) => one.text.replaceAll("−", "-") === bare)) continue;
+      faults.push(
+        `it writes ${part.trim()} on its marks where its tooltip writes ${same[0]?.text ?? ""}`,
+      );
+    }
   }
   return faults;
 }

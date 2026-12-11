@@ -1154,8 +1154,13 @@ export function buildCartesian(
             ? ("fill" as const)
             : true;
     // Values on bars, which a person turned on, are written as their
-    // column writes them, as the tooltips and the table give them.
-    const labels = settings.labels ? true : undefined;
+    // column writes them, as the tooltips and the table give them; a
+    // stack to 100% writes each bar's share, as its tooltip does.
+    const labels = settings.labels
+      ? settings.stack === "normalized"
+        ? { format: SHARE_FORMAT }
+        : true
+      : undefined;
     if (kind === "bar") {
       drawn.marks.push(
         bar(data, {
@@ -1305,6 +1310,8 @@ export function buildCartesian(
     show: kind === "row" ? settings.showXAxis : settings.showYAxis,
     ...axisTitle(kind === "row" ? settings.xTitle : settings.yTitle, context),
     ...(valueFormat ? { format: valueFormat } : {}),
+    // Its tooltips write a share as the bars' values write it.
+    ...(settings.stack === "normalized" ? { tooltipFormat: SHARE_FORMAT } : {}),
     ...(settings.yScale === "log" ? { type: "log" as const } : {}),
     ...wholeTicks(left, {
       log: settings.yScale === "log",
@@ -1389,6 +1396,13 @@ export function buildCartesian(
     issues: issues.issues,
   };
 }
+
+/**
+ * How a share of a stack to 100% is written, on its bars and in its
+ * tooltips alike: to three significant digits, so a share that is not
+ * zero is never written as 0%.
+ */
+const SHARE_FORMAT = { style: "percent", maximumSignificantDigits: 3 } as const;
 
 /** Where each row is drawn along the value axis: its lowest and highest point, NaN for none. */
 interface Extents {

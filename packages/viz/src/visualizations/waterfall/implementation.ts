@@ -2,9 +2,11 @@ import { NoviError } from "@novi/core";
 import {
   axis,
   type ChartConfig,
+  type ChartMark,
   type ColumnInput,
   encodedCategory,
   table,
+  text,
   waterfall,
 } from "herceg";
 import type { FieldRule } from "herceg/fields";
@@ -286,17 +288,19 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
     const balances = runningTotals(
       kept.map((row) => ({ amount: amounts[row] ?? 0, role: roleOf(row) })),
     );
+    // Amounts and balances are written in the column's format, as its
+    // tooltips write them.
+    const write = valueWriter(named.fields, y, context);
     // A closing balance the steps before it do not add up to is drawn as
     // given, and both are said.
     const carried = balances.at(-2) ?? 0;
     const closed = closing === undefined ? Number.NaN : (amounts[closing] ?? Number.NaN);
     if (given && closing !== undefined && !sameAmount(carried, closed)) {
-      const write = valueWriter(named.fields, y, context);
       issues.add("unbalanced", x.name, 1, {
         words: {
           step: valueNames(fields, x.name)(dictionary[codes[closing] ?? -1] ?? ""),
-          amount: write.text(closed),
-          total: write.text(carried),
+          amount: write.amount(closed),
+          total: write.amount(carried),
         },
       });
     }
@@ -307,10 +311,49 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
       ...(settings.decrease ? { fall: chosenColor(settings.decrease, context.theme) } : {}),
       ...(settings.total ? { totalColor: chosenColor(settings.total, context.theme) } : {}),
     };
-    const labels =
-      settings.labels === "none"
-        ? {}
-        : { labels: settings.labels === "step" ? true : { value: settings.labels } };
+    // Herceg's waterfall labels write numbers in a format of their own, so
+    // the values are text over each step: past its body's top, those that
+    // would meet left out.
+    const written: ChartMark[] = [];
+    if (settings.labels !== "none") {
+      const bodies = kept.map((row, at) => ({
+        role: roleOf(row),
+        amount: amounts[row] ?? 0,
+        before: roleOf(row) === "relative" ? (balances[at - 1] ?? 0) : 0,
+        after: balances[at] ?? 0,
+      }));
+      if (added) {
+        bodies.push({ role: "total", amount: 0, before: 0, after: balances.at(-1) ?? 0 });
+      }
+      // A step writes its amount, rises with a plus sign, the balance after
+      // it, or both; a balance or a total writes its balance once.
+      const texts = bodies.map(({ role, amount, after }) => {
+        if (role !== "relative" || settings.labels === "total") return write.amount(after);
+        const step = amount > 0 ? `+${write.amount(amount)}` : write.amount(amount);
+        return settings.labels === "both" ? `${step} · ${write.amount(after)}` : step;
+      });
+      const words = [...new Set(texts)];
+      written.push(
+        text(
+          table({
+            [x.name]: encodedCategory(stepCodes, steps),
+            [VALUE_AT]: Float64Array.from(bodies, ({ before, after }) => Math.max(before, after)),
+            [VALUE_TEXT]: encodedCategory(
+              Int32Array.from(texts, (one) => words.indexOf(one)),
+              words,
+            ),
+          }),
+          {
+            id: "values",
+            x: x.name,
+            y: { field: VALUE_AT, offset: -10 },
+            label: { field: VALUE_TEXT, overlap: "hide" },
+            pick: false,
+            inspect: false,
+          },
+        ),
+      );
+    }
     const options: ChartConfig = {
       ...baseOptions(input, settings),
       fields,
@@ -354,9 +397,9 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
           measure: ROLE,
           connectors: settings.connectors,
           label: labelOf(fields, y),
-          ...labels,
           ...colors,
         }),
+        ...written,
       ],
     };
     return {
@@ -375,6 +418,7 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
             : {}),
         },
       },
+      ...(written.length > 0 ? { annotations: ["values"] } : {}),
       truncated: result.truncated,
       issues: issues.issues,
     };
@@ -383,6 +427,10 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
 
 /** The field of each step's role in the table Herceg is handed: no column of the result is named so. */
 const ROLE = "role";
+
+/** The fields of the values written over the steps: where each stands, and its words. */
+const VALUE_AT = "value at";
+const VALUE_TEXT = "value text";
 
 /** Whether two sums of amounts are one amount, but for a double's rounding. */
 function sameAmount(a: number, b: number): boolean {

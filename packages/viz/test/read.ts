@@ -62,10 +62,12 @@ import {
   categoryFaults,
   descriptionFaults,
   keysInOrder,
+  labelTooltipFaults,
   markTextFaults,
   shortenedFaults,
   tileTextFaults,
   tooltipFaults,
+  tooltipsOf,
 } from "./texts.ts";
 import { wholeTickFaults } from "./whole.ts";
 
@@ -388,8 +390,10 @@ function chartFaults(
   faults.push(...legendFaults(read, drawing, marks, result, naming));
   faults.push(...pairScaleFaults(marks, drawing.options, result));
   faults.push(...categoryFaults(read, marks, result, naming, order));
+  const tooltips = tooltipsOf(drawing, marks, SIZE, titles);
   faults.push(...markTextFaults(read, marks, result, naming, stored));
-  faults.push(...tooltipFaults(drawing, marks, result, naming, SIZE, titles));
+  faults.push(...labelTooltipFaults(read, marks, result, naming, stored, tooltips));
+  faults.push(...tooltipFaults(drawing, marks, result, naming, tooltips));
   faults.push(...descriptionFaults(read, marks, result, naming));
   faults.push(...axisTitleFaults(read, marks, naming, stored));
   faults.push(
