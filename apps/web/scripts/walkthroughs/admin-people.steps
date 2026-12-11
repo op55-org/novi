@@ -16,7 +16,7 @@
   |click=role=button[name="Invite someone"]|expect=role=dialog|shot=invite
   |fill=role=dialog >> role=textbox[name="Name"]::Guest Visitor
   |eval=(() => { const field = document.querySelector('[role="dialog"] input[type="email"]'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set; set.call(field, "guest" + Date.now() + "@example.com"); field.dispatchEvent(new Event("input", { bubbles: true })); })()
-  |click=role=dialog >> role=button[name="Add to a group"]|click=role=option[name="Support"]
+  |click=role=dialog >> role=combobox[name="Add to a group"]|click=role=option[name="Support"]
   |shot=invite-filled
   |click=role=dialog >> role=button[name="Invite" s]|expect=role=textbox[name="Invitation link"]|shot=invitation
   |click=role=button[name="Done"]|expect-none=role=dialog
@@ -68,7 +68,7 @@
   |press=Escape|focus=role=combobox[name="What Finance may do on Sample data"]|press=Enter
   |click=role=option[name="can see saved questions"]|expect=text=1 change not saved|shot=changed
   |click=role=button[name="Different access to a table or schema for Finance"]|expect=role=dialog[name="Different access for Finance"]
-  |click=role=dialog >> role=button[name="Schema or table"]|click=role=option[name="Products"]
+  |click=role=dialog >> role=combobox[name="Schema or table"]|click=role=option[name="Products"]
   |shot=exception
   |click=role=dialog[name="Different access for Finance"] >> role=button[name="Add"]
   |click=role=button[name="Limit the rows of Finance on Orders"]|expect=role=dialog[name="Limit rows"]
@@ -88,11 +88,11 @@
 # An exception that takes SQL away, and one that gives what the wider grant gives; then discarded.
 /admin/permissions|expect=role=list[name="Groups on Sample data"]
   |click=role=button[name="Different access to a table or schema for Analysts"]|expect=role=dialog[name="Different access for Analysts"]
-  |click=role=dialog >> role=button[name="Schema or table"]|click=role=option[name="Orders"]
+  |click=role=dialog >> role=combobox[name="Schema or table"]|click=role=option[name="Orders"]
   |click=role=dialog[name="Different access for Analysts"] >> role=button[name="Add"]
   |expect=text=Different access to a table takes away SQL.|shot=sql-taken
   |click=role=button[name="Different access to a table or schema for Analysts"]|expect=role=dialog[name="Different access for Analysts"]
-  |click=role=dialog >> role=button[name="Schema or table"]|click=role=option[name="Products"]
+  |click=role=dialog >> role=combobox[name="Schema or table"]|click=role=option[name="Products"]
   |click=role=combobox[name="What Analysts may do there"]|click=role=option[name="can build questions"]
   |click=role=dialog[name="Different access for Analysts"] >> role=button[name="Add"]
   |expect=text=Changes nothing|shot=redundant

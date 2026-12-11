@@ -19,9 +19,9 @@
   # yet, so nothing is said of rows that repeat.
   click=role=option[name="Data from another table"]
   click=role=option[name="Reviews"]
-  click=role=button[name="Column of Orders"]
+  click=role=combobox[name="Column of Orders"]
   click=role=option[name="Customer ID"]
-  click=role=button[name="Column of Reviews"]
+  click=role=combobox[name="Column of Reviews"]
   click=role=option[name="Customer ID"]
   expect=role=button[name="Add Reviews"]
   wait=300

@@ -58,13 +58,13 @@ async function build(user: User, api: FakeQuestionApi) {
   // Reviews, paired on the customer.
   let popover = await add(user, "Data from another table");
   await user.click(within(popover).getByRole("option", { name: "Reviews" }));
-  await user.click(await within(popover).findByRole("button", { name: "Column of Orders" }));
+  await user.click(await within(popover).findByRole("combobox", { name: "Column of Orders" }));
   await user.click(
     within(await screen.findByRole("listbox", { name: "Column of Orders" })).getByRole("option", {
       name: /^Customer ID/,
     }),
   );
-  await user.click(within(popover).getByRole("button", { name: "Column of Reviews" }));
+  await user.click(within(popover).getByRole("combobox", { name: "Column of Reviews" }));
   await user.click(
     within(await screen.findByRole("listbox", { name: "Column of Reviews" })).getByRole("option", {
       name: /^Customer ID/,
@@ -254,7 +254,7 @@ describe("the builder's newer editors", () => {
     const runs = api.runs.length;
     const again = await add(user, "Data from another table");
     await user.click(within(again).getByRole("option", { name: "Reviews" }));
-    await user.click(await within(again).findByRole("button", { name: "Column of Orders" }));
+    await user.click(await within(again).findByRole("combobox", { name: "Column of Orders" }));
     await user.click(
       within(await screen.findByRole("listbox", { name: "Column of Orders" })).getByRole("option", {
         name: /^Customer ID/,

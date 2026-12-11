@@ -370,7 +370,7 @@ describe("what was confirmed is what is done", () => {
     const patches = api.hold("PATCH", /\/users\//);
     openApp(`/admin/people/${mia.id}`, api);
     await user.type(await screen.findByRole("textbox", { name: "Name" }), " Novak");
-    await user.click(screen.getByRole("button", { name: "Add to a group" }));
+    await user.click(screen.getByRole("combobox", { name: "Add to a group" }));
     await user.click(await screen.findByRole("option", { name: "Finance" }));
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(patches.count()).toBe(1));
@@ -402,7 +402,7 @@ describe("an edit that failed to save is not lost", () => {
     });
     openApp(`/admin/people/${mia.id}`, api);
     await user.type(await screen.findByRole("textbox", { name: "Name" }), " Novak");
-    await user.click(screen.getByRole("button", { name: "Add to a group" }));
+    await user.click(screen.getByRole("combobox", { name: "Add to a group" }));
     await user.click(await screen.findByRole("option", { name: "Finance" }));
     await user.click(screen.getByRole("button", { name: "Save changes" }));
 

@@ -24,21 +24,22 @@
   expect-focus=role=combobox[name="Search tables and saved questions"]
   type=Reviews
   press=Enter
-  tab-to=role=button[name="Column of Orders"]
+  tab-to=role=combobox[name="Column of Orders"]
   press=Enter
   expect-focus=role=dialog[name="Column of Orders"] >> role=combobox[name="Search columns"]
   tree=02-join-column::role=dialog[name="Column of Orders"]
+  tree=02-join-column-open::role=group[name="Matched on"]
   type=Customer ID
   press=Enter
   expect-none=role=dialog[name="Column of Orders"]
-  expect-focus=role=button[name="Column of Orders"]
-  tab-to=role=button[name="Column of Reviews"]
+  expect-focus=role=combobox[name="Column of Orders"]
+  tab-to=role=combobox[name="Column of Reviews"]
   press=Enter
   expect-focus=role=combobox[name="Search columns"]
   type=Customer ID
   press=Enter
   expect-none=role=dialog[name="Column of Reviews"]
-  expect-focus=role=button[name="Column of Reviews"]
+  expect-focus=role=combobox[name="Column of Reviews"]
   tree=03-join-paired::role=dialog[name="Add"]
   shot=03-join-paired
   tab-to=role=button[name="Add Reviews"]

@@ -11,7 +11,7 @@
   expect=role=list[name="Groups on Sample data"]
   click=role=button[name="Different access to a table or schema for Sales"]
   expect=role=dialog[name="Different access for Sales"]
-  click=role=dialog >> role=button[name="Schema or table"]
+  click=role=dialog >> role=combobox[name="Schema or table"]
   click=role=option[name="Orders"]
   click=role=dialog[name="Different access for Sales"] >> role=combobox[name="What Sales may do there"]
   click=role=option[name="can build questions"]

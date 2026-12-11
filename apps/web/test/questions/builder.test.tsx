@@ -78,10 +78,10 @@ describe("data from another table", () => {
     expect(said(api)).toBe("Orders with Customers");
 
     // Its pair is the key's, and who keeps rows is asked in words.
-    expect(within(popover).getByRole("button", { name: "Column of Orders" }).textContent).toBe(
+    expect(within(popover).getByRole("combobox", { name: "Column of Orders" }).textContent).toBe(
       "Customer ID",
     );
-    expect(within(popover).getByRole("button", { name: "Column of Customers" }).textContent).toBe(
+    expect(within(popover).getByRole("combobox", { name: "Column of Customers" }).textContent).toBe(
       "ID",
     );
     // A row of Orders matches one customer at most: nothing to say about repeated rows.
@@ -120,12 +120,12 @@ describe("data from another table", () => {
     await user.click(within(popover).getByRole("option", { name: "Reviews" }));
     await within(popover).findByRole("button", { name: "Add Reviews" });
 
-    await user.click(within(popover).getByRole("button", { name: "Column of Orders" }));
+    await user.click(within(popover).getByRole("combobox", { name: "Column of Orders" }));
     const left = await screen.findByRole("listbox", { name: "Column of Orders" });
     // Only what pairs with a column of Reviews, all of them numbers: not Status, which is text.
     expect(within(left).queryByRole("option", { name: /^Status/ })).toBeNull();
     await user.click(within(left).getByRole("option", { name: /^Customer ID/ }));
-    await user.click(within(popover).getByRole("button", { name: "Column of Reviews" }));
+    await user.click(within(popover).getByRole("combobox", { name: "Column of Reviews" }));
     const right = await screen.findByRole("listbox", { name: "Column of Reviews" });
     // A whole number pairs with whole numbers only.
     const offered = within(right)
@@ -168,7 +168,7 @@ describe("data from another table", () => {
     // Its ID is Customers' ID, which Orders' Customer ID refers to: added at once.
     await screen.findByRole("button", { name: "Data from another table: Big customers" });
     expect(
-      within(popover).getByRole("button", { name: "Column of Big customers" }).textContent,
+      within(popover).getByRole("combobox", { name: "Column of Big customers" }).textContent,
     ).toBe("ID");
     await waitFor(() =>
       expect(ran(api).stages[0]?.joins?.[0]?.source).toEqual({ type: "question", questionId: BIG }),
