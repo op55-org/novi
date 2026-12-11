@@ -240,3 +240,82 @@ describe("a new password", () => {
     expect(ana.password).toBe("correct horse");
   });
 });
+
+describe("drafts from agents", () => {
+  it("are listed only when there is one, newest first, each opening its draft", async () => {
+    const api = new FakeBrowserNovi();
+    const ana = api.addPerson("Ana");
+    const ben = api.addPerson("Ben");
+    api.addDraft(ben, "Ben's own");
+    api.signedIn = ana.id;
+    const first = openTab(api, "/account");
+    expect(await screen.findByRole("button", { name: "New token" })).toBeTruthy();
+    await waitFor(() =>
+      expect(api.wire.calls.some((call) => call.path === "/api/v1/drafts")).toBe(true),
+    );
+    // Nothing says there are none: not a list, not a word.
+    expect(screen.queryByLabelText("Drafts from agents")).toBeNull();
+    first.view.unmount();
+
+    const older = api.addDraft(ana, "Orders by week");
+    api.addDraft(ana, "Revenue", { id: newId(), name: "Revenue by month" });
+    api.addDraft(ana, "Churn", { id: newId(), name: null });
+    openTab(api, "/account");
+    const list = await screen.findByRole("list", { name: "Drafts from agents" });
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows.map((row) => within(row).getByRole("link").textContent)).toEqual([
+      "Churn",
+      "Revenue",
+      "Orders by week",
+    ]);
+    expect(rows[0]?.textContent).toContain("Replaces a question you no longer see");
+    expect(rows[1]?.textContent).toContain("Replaces Revenue by month");
+    expect(rows[2]?.textContent).toContain("New");
+    expect(rows[2]?.textContent).toContain("Made Dec 1, 2026");
+    expect(rows[2]?.textContent).toContain("Expires Dec 31, 2026");
+    expect(within(list).getByRole("link", { name: "Orders by week" }).getAttribute("href")).toBe(
+      `/drafts/${older.id}`,
+    );
+    expect(screen.queryByText("Ben's own")).toBeNull();
+  });
+
+  it("are discarded after one confirmation, and the list goes with the last", async () => {
+    const user = userEvent.setup();
+    const api = new FakeBrowserNovi();
+    const ana = api.addPerson("Ana");
+    const draft = api.addDraft(ana, "Orders by week");
+    api.signedIn = ana.id;
+    openTab(api, "/account");
+    const list = await screen.findByRole("list", { name: "Drafts from agents" });
+    await user.click(within(list).getByRole("button", { name: "Discard" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Discard “Orders by week”?" });
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(api.wire.calls.filter((call) => call.method === "DELETE")).toHaveLength(0);
+
+    await user.click(within(list).getByRole("button", { name: "Discard" }));
+    await user.click(
+      within(
+        await screen.findByRole("alertdialog", { name: "Discard “Orders by week”?" }),
+      ).getByRole("button", { name: "Discard" }),
+    );
+    await waitFor(() => expect(screen.queryByLabelText("Drafts from agents")).toBeNull());
+    expect(
+      api.wire.calls.filter((call) => call.method === "DELETE").map((call) => call.path),
+    ).toEqual([`/api/v1/drafts/${draft.id}`]);
+    expect(api.drafts).toEqual([]);
+  });
+
+  it("are read a part at a time", async () => {
+    const user = userEvent.setup();
+    const api = new FakeBrowserNovi();
+    const ana = api.addPerson("Ana");
+    for (let index = 0; index < 52; index++) api.addDraft(ana, `Draft ${index}`);
+    api.signedIn = ana.id;
+    openTab(api, "/account");
+    const list = await screen.findByRole("list", { name: "Drafts from agents" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(50);
+    await user.click(screen.getByRole("button", { name: "Show more" }));
+    await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(52));
+    expect(within(list).getAllByRole("link").at(-1)?.textContent).toBe("Draft 0");
+  });
+});

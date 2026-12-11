@@ -1,7 +1,10 @@
 import "./settings.css";
 import {
+  DEFAULT_INSTANCE_SETTINGS,
   type InstanceSettings,
   isNoviError,
+  MAX_KEPT_DAYS,
+  MIN_AUDIT_KEPT_DAYS,
   type SettingsRead,
   settingsRoutes,
   type WeekStart,
@@ -15,13 +18,16 @@ import { ConflictDialog, isAbort, useLeaveSignal, useOneAtATime } from "../../..
 import { locale, t } from "../../../i18n/index.ts";
 import {
   Button,
+  Checkbox,
   Combobox,
   ConfirmDialog,
   DialogError,
   ErrorState,
   Field,
+  FieldSet,
   Loading,
   NoAccess,
+  NumberField,
   PageHeader,
   Select,
   SkeletonText,
@@ -32,7 +38,10 @@ import {
 import { AdminScreen } from "../people/AdminScreen.tsx";
 import { isForbidden } from "../people/data.ts";
 
-/** The instance's settings: its name, the time zone reports are computed in, and the day weeks start. */
+/**
+ * The instance's settings: its name, the time zone reports are computed in,
+ * the day weeks start, and how long runs and the audit trail are kept.
+ */
 export function SettingsPage() {
   const settings = useQuery(apiQuery(settingsRoutes.get));
   return (
@@ -83,33 +92,80 @@ function weekdayOptions() {
   }));
 }
 
+/**
+ * How long something is kept, as the form holds it: the days typed stay
+ * while "Keep everything" is checked, so unchecking it puts them back.
+ */
+interface Kept {
+  all: boolean;
+  days: number | null;
+}
+
+/** The settings as the form holds them. */
+interface Draft {
+  siteName: string;
+  reportTimeZone: string;
+  weekStart: InstanceSettings["weekStart"];
+  runsKept: Kept;
+  auditKept: Kept;
+}
+
+/** Days kept as the form holds them; the default's days stand ready behind "Keep everything". */
+function keptOf(days: number | null, fallback: number | null): Kept {
+  return days === null ? { all: true, days: fallback } : { all: false, days };
+}
+
+/** Days kept as the settings say them: null for everything, undefined while no days are typed. */
+function daysOf(kept: Kept): number | null | undefined {
+  return kept.all ? null : (kept.days ?? undefined);
+}
+
 /** What a draft of the settings started from `base` changes. */
-function changesOf(base: InstanceSettings, draft: InstanceSettings): Partial<InstanceSettings> {
+function changesOf(base: InstanceSettings, draft: Draft): Partial<InstanceSettings> {
   const changes: Partial<InstanceSettings> = {};
   if (draft.siteName.trim() !== base.siteName) changes.siteName = draft.siteName.trim();
   if (draft.reportTimeZone !== base.reportTimeZone) changes.reportTimeZone = draft.reportTimeZone;
   if (draft.weekStart !== base.weekStart) changes.weekStart = draft.weekStart;
+  const runs = daysOf(draft.runsKept);
+  if (runs !== base.runsKeptDays) changes.runsKeptDays = runs;
+  const audit = daysOf(draft.auditKept);
+  if (audit !== base.auditKeptDays) changes.auditKeptDays = audit;
   return changes;
 }
 
 /** A draft started from `base` moved onto newer settings: what it changed stays changed. */
-function rebaseSettings(
-  base: InstanceSettings,
-  draft: InstanceSettings,
-  next: InstanceSettings,
-): InstanceSettings {
+function rebaseSettings(base: InstanceSettings, draft: Draft, next: InstanceSettings): Draft {
   const changes = changesOf(base, draft);
+  const fresh = fieldsOf(next);
   return {
-    siteName: changes.siteName === undefined ? next.siteName : draft.siteName,
-    reportTimeZone:
-      changes.reportTimeZone === undefined ? next.reportTimeZone : draft.reportTimeZone,
-    weekStart: changes.weekStart === undefined ? next.weekStart : draft.weekStart,
+    siteName: "siteName" in changes ? draft.siteName : fresh.siteName,
+    reportTimeZone: "reportTimeZone" in changes ? draft.reportTimeZone : fresh.reportTimeZone,
+    weekStart: "weekStart" in changes ? draft.weekStart : fresh.weekStart,
+    runsKept: "runsKeptDays" in changes ? draft.runsKept : fresh.runsKept,
+    auditKept: "auditKeptDays" in changes ? draft.auditKept : fresh.auditKept,
   };
 }
 
-/** The settings a form edits, without the revision they were read at. */
-function fieldsOf({ revision: _, ...settings }: SettingsRead): InstanceSettings {
-  return settings;
+/** The settings as a form holds them. */
+function fieldsOf(settings: InstanceSettings): Draft {
+  return {
+    siteName: settings.siteName,
+    reportTimeZone: settings.reportTimeZone,
+    weekStart: settings.weekStart,
+    runsKept: keptOf(settings.runsKeptDays, DEFAULT_INSTANCE_SETTINGS.runsKeptDays),
+    auditKept: keptOf(settings.auditKeptDays, DEFAULT_INSTANCE_SETTINGS.auditKeptDays),
+  };
+}
+
+/** What is wrong with days kept, at least `least`; nothing when everything is kept. */
+function keptProblem(kept: Kept, least: number): string | undefined {
+  if (kept.all) return undefined;
+  if (kept.days === null) return t("A number of days is needed.");
+  if (kept.days < least) {
+    return least === 1 ? t("At least a day.") : t("At least {n} days.", { n: least });
+  }
+  if (kept.days > MAX_KEPT_DAYS) return t("At most {n} days.", { n: MAX_KEPT_DAYS });
+  return undefined;
 }
 
 /**
@@ -148,7 +204,7 @@ function SettingsForm({ saved }: { saved: SettingsRead }) {
     setBase(next);
     setDraft((current) => rebaseSettings(from, current, next));
   };
-  const save = (from: SettingsRead, sent: InstanceSettings) =>
+  const save = (from: SettingsRead, sent: Draft) =>
     once.run("save", async () => {
       setError(null);
       const signal = leaving();
@@ -186,11 +242,44 @@ function SettingsForm({ saved }: { saved: SettingsRead }) {
       : {};
   const nameError =
     tried && draft.siteName.trim() === "" ? t("A name is needed.") : server.siteName;
+  const runsProblem = keptProblem(draft.runsKept, 1);
+  const auditProblem = keptProblem(draft.auditKept, MIN_AUDIT_KEPT_DAYS);
+  const runsError = (tried ? runsProblem : undefined) ?? server.runsKeptDays;
+  const auditError = (tried ? auditProblem : undefined) ?? server.auditKeptDays;
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setTried(true);
-    if (draft.siteName.trim() === "" || !dirty) return;
+    if (draft.siteName.trim() === "" || runsProblem || auditProblem || !dirty) return;
     void save(base, draft);
+  };
+  /** Days kept, with "Keep everything". */
+  const kept = (
+    legend: string,
+    which: "runsKept" | "auditKept",
+    least: number,
+    error: string | undefined,
+  ) => {
+    const held = draft[which];
+    const set = (change: Partial<Kept>) => setDraft({ ...draft, [which]: { ...held, ...change } });
+    return (
+      <FieldSet legend={legend} error={error}>
+        <div className="settings-form__kept">
+          <NumberField
+            aria-label={t("Days")}
+            value={held.all ? null : held.days}
+            onValueChange={(days) => set({ days })}
+            disabled={held.all}
+            invalid={error !== undefined}
+            min={least}
+            max={MAX_KEPT_DAYS}
+            integer
+          />
+          <Checkbox checked={held.all} onCheckedChange={(all) => set({ all })}>
+            {t("Keep everything")}
+          </Checkbox>
+        </div>
+      </FieldSet>
+    );
   };
   const blocker = useBlocker({
     shouldBlockFn: () => dirty,
@@ -223,10 +312,10 @@ function SettingsForm({ saved }: { saved: SettingsRead }) {
           options={weekdays}
         />
       </Field>
+      {kept(t("Runs kept (days)"), "runsKept", 1, runsError)}
+      {kept(t("Audit trail kept (days)"), "auditKept", MIN_AUDIT_KEPT_DAYS, auditError)}
       <DialogError
-        error={
-          error !== null && !nameError && !server.reportTimeZone && !server.weekStart ? error : null
-        }
+        error={error !== null && Object.keys(server).length === 0 && !nameError ? error : null}
       />
       <div className="settings-form__actions">
         <Button type="submit" variant="primary" loading={saving} disabled={!dirty}>

@@ -4,7 +4,7 @@ import { useNavigate, useParams } from "@tanstack/react-router";
 import { Ellipsis, RefreshCw, Square } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { apiQuery, call } from "../../../api/index.ts";
-import { formatAsOf, formatRelative } from "../../../i18n/format.ts";
+import { dataAsOf, formatAsOf, formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
 import {
   Button,
@@ -27,6 +27,7 @@ import {
   TextField,
   useToast,
 } from "../../../ui/index.ts";
+import { useReportZone } from "../../filters/index.ts";
 import { formatDuration } from "../../runs/index.ts";
 import { AdminDataPage, DataNoAccess } from "./AdminDataPage.tsx";
 import { DatasourceForm } from "./DatasourceForm.tsx";
@@ -159,6 +160,8 @@ function DatasourceHeader({ detail, unread }: { detail: DatasourceDetail; unread
   const [startingOver, setStartingOver] = useState(false);
   const words = syncWords(detail.sync, detail.tableCount, undefined, detail.schemas);
   const asked = detail.sync.lastSyncedAt !== null && (detail.tableCount ?? 0) > 0;
+  // The zone this source's results are in, so its copy's age reads as their times do.
+  const reportZone = useReportZone(undefined, detail.timeZone ?? undefined);
   return (
     <>
       <PageHeader
@@ -171,7 +174,7 @@ function DatasourceHeader({ detail, unread }: { detail: DatasourceDetail; unread
             </span>
             {words.tone === "danger" || words.detail === null ? null : <span>{words.detail}</span>}
             {detail.copy?.asOf ? (
-              <span>{t("Data as of {when}", { when: formatAsOf(detail.copy.asOf) })}</span>
+              <span>{dataAsOf({ asOf: detail.copy.asOf, timeZone: reportZone })}</span>
             ) : null}
             {unread === null ? null : <span role="status">{errorMessage(unread)}</span>}
           </span>

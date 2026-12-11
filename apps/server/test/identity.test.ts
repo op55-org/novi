@@ -512,9 +512,14 @@ describe("groups", () => {
     await admin.fails(groupRoutes.create, { body: { name: "sales" } }, "conflict");
     const renamed = await admin.ok(groupRoutes.update, {
       params: { id },
-      body: { name: "Sales EMEA", description: "The sales team in Europe" },
+      body: { revision: 1, name: "Sales EMEA", description: "The sales team in Europe" },
     });
-    expect(renamed).toMatchObject({ name: "Sales EMEA", kind: "custom", canDelete: true });
+    expect(renamed).toMatchObject({
+      name: "Sales EMEA",
+      kind: "custom",
+      canDelete: true,
+      revision: 2,
+    });
     await admin.ok(groupRoutes.delete, { params: { id } });
     await admin.fails(groupRoutes.delete, { params: { id } }, "not-found");
   });
@@ -524,7 +529,7 @@ describe("groups", () => {
       await admin.fails(groupRoutes.delete, { params: { id } }, "forbidden");
       await admin.fails(
         groupRoutes.update,
-        { params: { id }, body: { name: "Renamed" } },
+        { params: { id }, body: { revision: 1, name: "Renamed" } },
         "forbidden",
       );
     }
@@ -533,6 +538,28 @@ describe("groups", () => {
       "everyone",
       "administrators",
     ]);
+  });
+
+  it("refuses a change made from a revision someone else's change has passed", async () => {
+    const id = await makeGroup(admin, "Support");
+    // Two changes started from revision 1: the first is made.
+    await admin.ok(groupRoutes.update, { params: { id }, body: { revision: 1, name: "Help" } });
+    const refused = await admin.call(groupRoutes.update, {
+      params: { id },
+      body: { revision: 1, name: "Service" },
+    });
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({
+      error: {
+        code: "conflict",
+        message:
+          "Someone changed Help while you were editing. Reload it and make your changes again.",
+      },
+    });
+    const [kept] = (await admin.ok(groupRoutes.list, {})).groups.filter((each) => each.id === id);
+    expect(kept).toMatchObject({ name: "Help", revision: 2 });
+    // From the revision read again, the change is made.
+    await admin.ok(groupRoutes.update, { params: { id }, body: { revision: 2, name: "Service" } });
   });
 
   it("manages members, but not Everyone's", async () => {

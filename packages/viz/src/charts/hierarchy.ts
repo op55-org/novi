@@ -1,4 +1,4 @@
-import { NoviError } from "@novi/core";
+import { NoviError, SERIES_SETTINGS_KEY } from "@novi/core";
 import { type ChartConfig, type ChartMark, funnel, sunburst, treemap } from "herceg";
 import { colorScale } from "../colors.ts";
 import { isAdditive, isMeasure, isNumber, type VizColumn } from "../columns.ts";
@@ -79,7 +79,7 @@ export function hierarchyPanel(kind: HierarchyKind): SettingsPanel {
             max: levels.max,
             // The outermost grouping's values are what is colored and named:
             // a funnel's steps, a tree's outermost groups.
-            owns: ["seriesSettings"],
+            owns: [SERIES_SETTINGS_KEY],
           },
           {
             kind: "column",

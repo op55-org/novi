@@ -345,6 +345,7 @@ export class FakeSignInNovi {
           canEdit: group.kind === "custom",
           canDelete: group.kind === "custom",
           canManageMembers: group.kind !== "everyone",
+          revision: 1,
         })),
       });
     }

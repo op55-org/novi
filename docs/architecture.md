@@ -106,7 +106,7 @@ The application database holds:
 | User | Email, name, password hash (absent for SSO-only users), attributes (for row policies), active flag, and a revision number raised by every change to what an administrator edits: name, email, attributes, groups, active. |
 | Identity | A user's subject at a sign-in provider: (provider, subject), unique. |
 | Session | Hashed token, created, last seen, expiry. |
-| Group, membership | Built in: *Everyone* (every user, implicit) and *Administrators*. A membership has an origin: an administrator, or a sign-in provider. A person can be in a group for several origins at once, each kept and removed apart, and is a member while any holds. |
+| Group, membership | Built in: *Everyone* (every user, implicit) and *Administrators*. A group has a name, a description, and a revision raised by every change of either; a change names the revision it was started from, and one someone else's change has passed is refused. A membership has an origin: an administrator, or a sign-in provider. A person can be in a group for several origins at once, each kept and removed apart, and is a member while any holds. |
 | Sign-in provider | Type, name, the address of its callback (`slug`), settings, sealed secrets, whether it is on, admission rules, claim-to-group and claim-to-attribute mappings (each a versioned document), and a revision. |
 | Sign-in transaction | One attempt to sign in or try a provider: hashed state, nonce, sealed verifier, return path, hash of the browser's binding, the provider's revision, used and expiry times. |
 | Provided attribute | Which of a person's attributes a provider gives. |
@@ -116,13 +116,18 @@ The application database holds:
 | Question | A saved query, its visualization and settings, the columns it returns, and a revision number. It belongs to a collection, or to one dashboard. |
 | Dashboard, tab, card | Layout on a grid; a card shows a question, text, a heading, or a link; parameters and their wiring to cards; a revision number. |
 | Grants | Content grants (group, collection, level) and data grants (group, data source / schema / table, level, native flag, row policy). |
-| Setting | Instance settings by key: site name, report time zone, week start. Session lifetimes are the operator's configuration; a choice of language is planned. |
+| Setting | Instance settings by key: site name, report time zone, week start, and how many days runs' records and the audit trail are kept. Session lifetimes are the operator's configuration; a choice of language is planned. |
 | Job | Scheduled and queued work (sync, profiling, pruning), claimed by one server at a time. |
 | Revision | A snapshot of a question or dashboard at each of its revisions, creation included, with who made it: its public document in one versioned format per kind (`core`'s `questionSnapshotSchema`, `dashboardSnapshotSchema`). A dashboard's snapshot names the questions that belong to it by id and revision; their documents are in their own history. One thing keeps its last 100 snapshots, and none older than a year but its last; jobs prune them, never a save (`content/history.ts`). The age bound reads only snapshots a newer one follows (`superseded`, set by the next save), from where its batch before ended, so its cost follows what it removes; it never removes a question's snapshot that a dashboard's snapshot still there names. |
-| Audit event | Who did what to which entity, when, from where. Its kind is one of core's `AUDIT_ACTIONS` (the server's `audit` takes no other), and administrators read them on Admin → Activity (`GET /api/v1/activity`, decided in `access/activity.ts`): newest first in parts, by person (who did it, or whom it was done to) and by kind, each with the names of what it names as they are now, or as a deletion recorded them. The page has a sentence for every kind, and shows one it does not know by its name. |
-| Query execution | One row per run: who, what, duration, row count, cache hit, error code, and the rows and bytes the engine read (and billed) where it says. |
+| Audit event | Who did what to which entity, when, from where. Its kind is one of core's `AUDIT_ACTIONS` (the server's `audit` takes no other), and administrators read them on Admin → Activity (`GET /api/v1/activity`, decided in `access/activity.ts`): newest first in parts, by person (who did it, or whom it was done to) and by kind, each with the names of what it names as they are now, or as a deletion recorded them. The page has a sentence for every kind, and shows one it does not know by its name. Kept for the days an administrator sets, at least 30 (730 unless changed; or all of it): Activity, its only reader, goes back no further. |
+| Query execution | One row per run: who, what, duration, row count, cache hit, error code, and the rows and bytes the engine read (and billed) where it says. Kept for the days an administrator sets (90 unless changed; or all of them). Only the run that wrote one reads it back (an agent's `run_query`, for what was read and billed): nothing on a page lists runs, and agents' budgets are counted apart (`agent_usage`), so a shorter time removes only what an operator could query in the database. |
 | Server, share, claim, stored result | What servers on one database share of query work: each server that is up, its part of each source's statement limit, the statements claimed to run once, and results kept for every server ([Several servers](#several-servers)). |
 
+- Runs' records and audit events older than their settings keep are
+  removed by the hourly `prune` job, oldest first, in statements of at most
+  1,000 rows found through the index on their time, each its own
+  transaction; a row another server's sweep holds is skipped, not waited
+  for (`jobs/retention.ts`).
 - Ids are UUIDv7 made by the server.
 - Queries, visualization settings, and parameters are JSON columns checked
   by `core`'s schemas. Queries and revision snapshots carry a `version`; a
@@ -1775,8 +1780,9 @@ Whatever the operation, the run goes through one pipeline of fixed phases:
    are told to nobody else; a saved question they may see is refused with
    `forbidden`, as it names its source already.
 2. **Resolve sources**: load and expand questions used as sources, each
-   once per request, refusing cycles, other data sources, expansions
-   deeper than 8, more than 32 distinct questions, and statements that
+   once per request, refusing cycles, other data sources, a longest chain
+   of questions deeper than 8 (whatever order they are followed in), more
+   than 32 distinct questions, and statements that
    would repeat question bodies more than 64 times or read tables more
    than 256 times. Anything that does not resolve is refused with the
    paths of its problems.
@@ -1896,7 +1902,9 @@ with) separates people whose rows differ, and every run is authorized
 before it joins. Joining takes no place at the data source
 (places count executions), and at most 1,000 runs of one server wait on
 one. Each waiter leaves on its own (its client goes, or its own time is
-up). The statement is cancelled when no run waits on it on any server
+up). The time the execution waits for a place at the source counts
+against no run waiting on it: each has its time moved by the part of that
+wait it was there for, as the run it runs as has. The statement is cancelled when no run waits on it on any server
 ([Several servers](#several-servers)). It runs as the run that started it,
 within that run's time. A refusal of that run's own (its person's limit,
 the server's memory, the server not current, its wait for a turn running
@@ -2250,8 +2258,22 @@ whether its values add up (sums and counts do, averages do not; only such
 columns get totals), the field it came from, and how its values are
 written.
 
-A result from a [synced source](#synced-sources) says when its copy was
-taken (`asOf`).
+Every result says when its data source answered (`computedAt`): for one
+from the cache, when it was computed; for one that shared another run's
+execution, when that execution's source answered. `fromCache` says
+whether its rows were kept from an earlier execution. Each reader says it
+from these two: the question page's footer ("Ran 3 minutes ago", or
+"From the cache, computed 10 minutes ago" with Refresh), a dashboard
+card's Refresh beside an answer from the cache, a chart written as a
+picture (its last line, "Data as of …", in the result's zone), the
+agents' `run_query`, and a field's profile (when it was sampled). A result
+from a [synced source](#synced-sources) also says when its copy was taken
+(`asOf`), which a picture says in place of `computedAt`, and a download
+in its file's name; a download reads its source anew and says no other
+time. "Data as of …" is written in the zone the result's times are in
+(the report's), on a synced source's own page too (the source's zone, else
+the instance's report zone), so it reads as those times do wherever the
+person is.
 
 A result whose rows come in no particular order (a structured question
 whose last stage has no order: [Some rows](#structured-queries)) carries
@@ -2291,7 +2313,7 @@ bounded.
 | Fast approximations are offered, never substituted | An approximate distinct count is its own measure, offered where the engine has one. Novi never swaps an exact function for an approximate one. | In progress |
 | Cost is visible | Where an engine bills by data read: the bytes each run read and was billed for, and, where the engine can enforce one, a limit on what a statement may read. | Planned |
 | Lists are read in parts | Search, a collection's items, the collection tree, the trash, people, and a data source's tables come a part at a time (`cursor` and `limit` in, `nextCursor` out), from where the part before ended in a total order (keyset paging, `db/pages.ts`), each order served by an index that the part's read starts at. Names are ordered as people read them, the same on every database: a name's sort key (`core`'s `nameSortKey`, stored beside the name) sets case and accents aside and compares runs of digits by their value ("Report 9" before "Report 10"), as [Names in order](#names-in-order) describes; ties go by the name itself, then the id. What a part holds and where it stops depend only on what the person may see: it holds the next `limit` things they may see, and its `nextCursor` says that another follows. Lists decide access in their statements, from what the access module gives them (`access/statements.ts`): for a person, each collection that carries a grant of their groups with whether they have the level there (a collection's level is that of the nearest such collection on its stored path, `collections.path`), their own tree, and each data source, schema, and table their data grants name; and every table each question reads, so a question on data the person may not see, at any depth of what it is built on, is not read either ([Lists](#lists) under Access says how). What is read is judged again with the access module, read in batches until the part is full and one more visible thing is found, or candidates run out. Search with words matches part of a name or description, which no index serves in either database without an extension an administrator would install, so it reads each kind's rows not in the trash for each part: at 70,000 collections and 200,000 questions on PostgreSQL, a part took about 0.04 s for an administrator and 0.13 s for others. A list that comes in more than one order is ordered by the server: a collection's items take `sort` (`name`, collections first; `type`; `updated`) and `direction` (`asc`, `desc`), and the web app starts the list again when the order changes. A cursor is sealed with the installation's key, padded to one length whatever it holds, and bound to its list, its order, and the person it was given to: it holds the key of the last candidate judged, which can be something the person may not see, so nobody can read it, and it goes on in no other list or order and for nobody else. Nothing that comes in parts is sorted in the browser, and a part arriving never moves what the person is looking at or where their focus is: a list scrolls only when the keyboard moves its choice. A listing reads only the columns it shows and judges access on, never a dashboard's documents or a question's drawing. A data source's tables are listed without their fields; one table, or a batch of them, comes with its fields. The collection tree comes a level at a time: its tops (the root, each collection whose parent the person may not see, and their own personal collection), then what a collection holds, in parts, each node saying whether it holds one the person may see; the sidebar and the collection picker open it so. Other people's personal collections, and what is in them, are never a list's candidates: search, the trash, and the tree leave them out in the database's own reading, and an administrator opens one by going to it. A list of ids goes to the database as one array, never one parameter each, whatever its length. | Exists; the question builder still reads every table of a source with its fields at once |
-| Documents are bounded | A name holds only characters that are shown, in the direction they are written: no control characters (line breaks, tabs), line or paragraph separators, characters that change the direction of text (embeddings, overrides, isolates, marks), or other format characters (a zero-width space, a soft hyphen), except the joiners scripts and emoji need (U+200C, U+200D) and a subdivision flag's tags; one rule in `core` (`names.ts`) for every name, whose refusal names each character to remove. Names saved before the rule are kept and shown as text. A name's sort key is at most 512 bytes, so a cursor always fits. A question's query and drawing may take up to 256 KB as JSON (someone who may change a question but not see its data is held to the chart settings they send alone, so with its query it may take twice that), a dashboard's document 1 MB (its own questions held to the question's limit), and collections nest at most 30 deep; past a limit, a save is refused saying what the limit is. History is bounded too: a hundred snapshots of one thing, none older than a year but its last, and a dashboard's snapshot holds its own questions by id and revision, so a save of its layout writes about a kilobyte. | Exists |
+| Documents are bounded | A name holds only characters that are shown, in the direction they are written: no control characters (line breaks, tabs), line or paragraph separators, characters that change the direction of text (embeddings, overrides, isolates, marks), or other format characters (a zero-width space, a soft hyphen), except the joiners scripts and emoji need (U+200C, U+200D) and a subdivision flag's tags; one rule in `core` (`names.ts`) for every name, whose refusal names each character to remove. The rule holds names written inside documents too: a filter's label, a tab's name, a card's title, a heading, a column's or a series' name in a chart, a table's and a field's name, and the refusal says which of these it is. Names saved before the rule are kept, run, and shown as text; saving one again asks for it to be changed. A name's sort key is at most 512 bytes, so a cursor always fits. A question's query and drawing may take up to 256 KB as JSON (someone who may change a question but not see its data is held to the chart settings they send alone, so with its query it may take twice that), a dashboard's document 1 MB (its own questions held to the question's limit), and collections nest at most 30 deep; past a limit, a save is refused saying what the limit is. History is bounded too: a hundred snapshots of one thing, none older than a year but its last, and a dashboard's snapshot holds its own questions by id and revision, so a save of its layout writes about a kilobyte. | Exists |
 | Repeated answers are prepared | [Summary tables](#summary-tables) and scheduled refresh of dashboards, spread out so that refreshes do not arrive together. | Planned, after the first release |
 
 ### Names in order
@@ -2959,14 +2981,20 @@ too, for scheduled reports.
   to dashboard", its cards keeping the wires that still fit it. Coming back after someone else saved puts the draft on their
   save by the same merge, which says the same of what it replaced. What
   is kept belongs to the session, and is forgotten when it ends.
-- **What is not saved yet.** The dashboard's run and value routes read the
-  saved document. While editing, a card added since the last save runs as
-  its question alone, one whose question the draft made or changed runs
-  that question's query, and a filter added or rewired since then filters
-  once saved. Such a card, run without the dashboard's filters, says "Not
-  filtered until the dashboard is saved." while a filter it is wired to
-  holds a value, and shows no filter as applied to it. A filter's default is chosen from the values of the first column it
-  is wired to.
+- **What is not saved yet.** While editing, every card runs as the draft
+  holds it: the dashboard's run route takes the draft (its filters, and
+  each card's question, or the draft's query of a question of the
+  dashboard's own that it made or changed, with the card's wiring), so a
+  filter added or rewired, or a card added or changed, filters before the
+  save. Such a run needs what the save needs (`edit` on the dashboard).
+  Each card is judged as what it is: a saved question as a run of it as
+  saved, a query of the draft as one the person composed. Each wire that
+  is not the stored card's own is judged as the save judges it, by the
+  same function (`authorizeWire`): one refused fails its card alone, in
+  the save's words and naming the filter, before anything of the card
+  runs. A card the draft holds as saved keeps its saved answer when
+  editing begins. The value routes read the saved document. A filter's
+  default is chosen from the values of the first column it is wired to.
 - **Loading.** Cards in view run first, in one stream of the dashboard's
   run route; cards within a window's height of it follow in batches of
   four, one stream at a time, so a dashboard of many cards never starts
@@ -3018,7 +3046,14 @@ too, for scheduled reports.
     a lock on their row; a password change is written only over the one it
     checked. A reset in the middle of either wins.
   - Setting a password (accepting an invitation, a reset, a change) ends
-    every other invitation and reset link the person has.
+    every other invitation and reset link the person has, and revokes the
+    person's tokens for agents unless they uncheck it (`revokeTokens`; the
+    API's default is to revoke). A reset by link, an administrator's or
+    the recovery command's, is the strongest sign an account was lost: its
+    page offers the choice, checked, as a change does, saying how many
+    tokens (`liveTokens` of the link's description: whoever holds the link
+    may set the password, so may know), and the audit event records how
+    many were revoked.
 - **Sessions.** 32 random bytes in an `HttpOnly`, `SameSite=Lax`, host-only
   cookie (`__Host-` and `Secure` when the site URL is HTTPS); only a hash
   is stored. A new token at each sign-in; an idle and an absolute lifetime
@@ -3357,6 +3392,7 @@ and by the admin screens to explain):
 | Move, trash, or restore a collection | `edit` on it, on its parent (and on the destination, to move), and on every collection inside it. |
 | Move something into one's own items (one's personal collection) | What a move needs, and having made it: a question or dashboard (with every question that belongs to the dashboard), or a collection and everything in it at any depth. An administrator moves anything; what is in one's own items already moves within them. Anyone else is refused: "Only the person who made it or an administrator can make this private." Putting a colleague's work in the trash is not limited so: the trash is where others find it. |
 | Rename the root collection | Being an administrator. |
+| Run a dashboard's draft (the editor's cards as it holds them) | What saving it needs: `edit` on the dashboard's collection. Each card then as what it is (a saved question as a run of it as saved, a query of the draft as one composed), and each wire not the stored card's own as wiring it needs. |
 | Wire a dashboard filter to a card (a new or changed wire) | `edit` on the dashboard's collection, and what composing the card's question with that filter needs: `query` on everything it reads, `native` for a SQL question's tag. Seeing the question is not enough. |
 | Choose values in a saved dashboard's filter | What seeing the wired cards needs; values are fetched with the person's row policies. |
 | List field values while building | `query` on the table. |
@@ -3478,9 +3514,10 @@ answered to that).
 - **A question keeps what it reads** beside its query: every table its
   query reads itself (its source, its joins' sources, and the tables it
   reaches through foreign keys, as the query pipeline resolves them;
-  `read_tables`), and the questions it is built on (`built_on`, null for
-  none). The questions built on one the person may not read are found
-  once for a list, walking up through the index on `built_on`.
+  `read_tables`), the questions it is built on (`built_on`, null for
+  none), and the longest chain of questions under it (`depth`). The
+  questions built on one the person may not read are found once for a
+  list, walking up through the index on `built_on`.
 - **What a key reaches can change without a save.** It depends on the
   data source's metadata and on the columns of the questions the query is
   built on, so a question that follows a key keeps what its tables were
@@ -3504,14 +3541,16 @@ answered to that).
   its judgment leaves it out, and so is a question built on one. A
   document of this version that does not parse is still left out after
   reading.
-- **A chain deeper than a run follows** (eight questions) is the one thing
-  a list's statements let through that the judgment refuses for everyone
-  but administrators. It is let through only to someone who may see where
-  it is and read every question within nine steps of it; nothing hidden
-  from them beyond those decides it, but the work of judging it is there
-  because the question is, though they may not open it. A run decides
-  depth in the order it follows a question's sources, so a statement
-  cannot yet decide it the same way.
+- **A chain deeper than a run follows** (eight questions) is left out by
+  the statement for everyone but administrators and the question's own
+  person, as a run refuses it: both read the longest chain under it,
+  whatever order a run follows its sources in. A question's depth is
+  written with each change of a question's query, for it and for every
+  question built on it; two saves at once on different servers can leave
+  one out of step with the questions under it, which the question-reads
+  job of its source puts right (the five-minute schedule looks for such
+  rows too). Until then, its own person's list lets it through and judges
+  it after reading.
 - **What is not hidden:** the database still finds, and rejects in the
   statement, what matches a search's words and is hidden, and reads every
   row a part's order passes over: at 4,000 questions matching a search's
@@ -3600,8 +3639,10 @@ checker decides as for the person, then narrows:
   administration (`isAdministrator` is false), and no tool offers any.
 - Each call is recorded: an audit event `agent.call` with how it ended
   (never its input or output), and each statement's execution, both with
-  the token, client, and tool. A revision an agent published records the
-  change it described and its token.
+  the token, client, and tool. Activity names the tool by the title its
+  file declares, given with its name; a tool no longer registered is named
+  by its name. A revision an agent published records the change it
+  described and its token.
 
 ### Tools
 
@@ -3640,7 +3681,12 @@ may hold rows and the person may write SQL) under `data`.
 
 ### Drafts and publishing
 
-- A draft is the person's alone, made by one token, and listed nowhere. Its
+- A draft is the person's alone, made by one token, and listed to them
+  alone: their account page lists their drafts that are neither saved nor
+  expired (`GET /api/v1/drafts`, newest first, in parts, each with what it
+  would replace named as they may see it now), and discards one
+  (`DELETE /api/v1/drafts/:id`). Anyone else's draft, an administrator's
+  ask included, answers as one that never was, by the same statement. Its
   link (`/drafts/:id`) opens the page the person knows holding it as
   unsaved changes: a question's on the question page (a new one suggests
   the agent's name when saved; one written in SQL, which needs a token
@@ -3676,7 +3722,7 @@ may hold rows and the person may write SQL) under `data`.
   drafts they have not opened, across their tokens, counted under a lock
   on their row so drafts saved at once cannot pass it; past it a draft is
   refused (`conflict`) in words that ask the agent to have the person open
-  some. A draft expires 30 days after it was made or last opened, and the
+  or discard some, and give the address of their account page. A draft expires 30 days after it was made or last opened, and the
   pruning job deletes it, published or not. And what a draft keeps (its
   document, as stored) counts against the bytes budgets, as an answer's
   bytes do.
@@ -3829,7 +3875,7 @@ logged by its kind alone.
 | Lifetime | 30 days unless the person chooses (at most the administrator's longest, 90 by default). |
 | At most | 50 live tokens per person, counted under a lock on the person; and 100 made by a person a day (`rate_limits`), revoked ones counted, so making and revoking in a loop cannot grow the rows of tokens (kept 30 days once revoked) and their audit events without bound. |
 | Made | Only once the person shows it is them, since a token outlasts the session it is made in: their password again when they may sign in with one (a password, and single sign-on not required), counted with changing it; otherwise a session begun in the last 10 minutes (`RECENT_SIGN_IN_MS`), and the page sends them through their provider and back. |
-| Ends | Revoked by its person or an administrator, at once on every server; expired; revoked with its person's deactivation or with **Disconnect** from a provider, for good; or revoked when the person signs out everywhere or changes their password, unless they uncheck it (`revokeTokens`; the API's default is to revoke). Revoked and expired tokens are deleted 30 days later. |
+| Ends | Revoked by its person or an administrator, at once on every server; expired; revoked with its person's deactivation or with **Disconnect** from a provider, for good; or revoked when the person signs out everywhere, changes their password, or sets one from a link, unless they uncheck it (`revokeTokens`; the API's default is to revoke). Revoked and expired tokens are deleted 30 days later. |
 | Acts | Only while its person could sign in at all (active, with a password or an identity at a provider that is on; whether single sign-on is required is not asked), and, once an administrator ended their sessions (`users.sessions_ended_at`: **Sign out everywhere** on their page, turning off or deleting the provider a session began through), only after they signed in since. Decided where a token becomes a subject, on every request. |
 
 ## Security

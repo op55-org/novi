@@ -1,3 +1,4 @@
+import { SERIES_SETTINGS_KEY } from "@novi/core";
 import { type ChartConfig, type ChartMark, point, rule } from "herceg";
 import { boundedDomain, passes, usableBounds } from "../../charts/bounds.ts";
 import {
@@ -111,7 +112,7 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
             accepts: { role: "dimension", families: ["string", "boolean"] },
             min: 0,
             max: 1,
-            owns: ["seriesSettings"],
+            owns: [SERIES_SETTINGS_KEY],
           },
         ],
       },

@@ -120,6 +120,8 @@ export const linkInfoSchema = z.strictObject({
   email: z.string(),
   name: z.string(),
   expiresAt: instantSchema,
+  /** How many of the person's tokens for agents still let one in: what using it offers to revoke. */
+  liveTokens: z.number().int().min(0),
 });
 export type LinkInfo = z.infer<typeof linkInfoSchema>;
 
@@ -202,10 +204,15 @@ export const authRoutes = {
     method: "POST",
     path: "/api/v1/auth/link/complete",
     access: "public",
-    body: z.strictObject({ token: linkTokenSchema, password: newPasswordSchema }),
+    body: z.strictObject({
+      token: linkTokenSchema,
+      password: newPasswordSchema,
+      /** Whether their tokens for agents are revoked too; they are unless this is false. */
+      revokeTokens: z.boolean().default(true),
+    }),
     response: meSchema,
     summary:
-      "Sets a password from an invitation or reset link, ends the person's other sessions, and signs them in.",
+      "Sets a password from an invitation or reset link, ends the person's other sessions, signs them in, and revokes their tokens for agents unless `revokeTokens` is false.",
   }),
 };
 

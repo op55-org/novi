@@ -20,7 +20,9 @@ import { english, type Translate, wordsOf } from "./words.ts";
 /**
  * A drawing as a picture: a standalone SVG document of its title, the
  * drawing as it is drawn, and under it what it says of itself
- * (`Drawn.notices`) as text a reader sees, in the drawing's words. The web
+ * (`Drawn.notices`) as text a reader sees, in the drawing's words, and
+ * last the instant its data is of (`dataTime`), since a picture leaves the
+ * app that could say it. The web
  * app writes it as SVG, or draws it on a canvas for PNG; it runs anywhere,
  * so scheduled reports can write the same.
  *
@@ -167,8 +169,12 @@ export function drawPicture(
   );
   const header = title.length * TITLE.line + about.length * DESCRIPTION.line;
   const top = header === 0 ? PAD / 2 : PAD + header + PAD / 2;
+  const say = wordsOf({ translate: options.translate ?? english(), locale: options.locale });
+  const when = dataTime(result, options.locale, say);
   const notesOf = (notices: readonly Notice[]) =>
-    noticeTexts(notices).map((text) => wrap(text, inner, NOTE.size, NOTE.weight, measure));
+    [...noticeTexts(notices), when].map((text) =>
+      wrap(text, inner, NOTE.size, NOTE.weight, measure),
+    );
   const notesHeight = (notes: readonly string[][]) =>
     notes.length === 0
       ? 0
@@ -183,7 +189,6 @@ export function drawPicture(
   const notes = notesOf(drawn.notices);
   const total = Math.max(height, Math.ceil(top + room + notesHeight(notes) + PAD / 2));
   const colors = pictureColors(options.theme);
-  const say = wordsOf({ translate: options.translate ?? english(), locale: options.locale });
 
   const parts: string[] = [];
   let y = PAD;
@@ -211,7 +216,7 @@ export function drawPicture(
   }
 
   const described = drawn.drawing.kind === "tile" ? spoken(drawn.drawing, say) : "";
-  const description = [described, ...noticeTexts(drawn.notices)].filter(Boolean).join(" ");
+  const description = [described, ...noticeTexts(drawn.notices), when].filter(Boolean).join(" ");
   const svg = [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${total}"`,
     ` viewBox="0 0 ${width} ${total}" role="img"`,
@@ -224,6 +229,39 @@ export function drawPicture(
   ].join("");
   refuseActive(svg);
   return { svg, width, height: total, notices: drawn.notices };
+}
+
+/**
+ * The instant a result's data is of, in words: when the copy it read was
+ * taken, for a source Novi copies (`asOf`); else when its data source
+ * answered (`computedAt`). Written in the result's zone, which the picture
+ * names, so a reader anywhere reads the same instant.
+ */
+function dataTime(
+  result: Pick<ResultSet, "asOf" | "computedAt" | "timeZone">,
+  locale: string,
+  say: Translate,
+): string {
+  const instant = new Date(result.asOf ?? result.computedAt);
+  if (Number.isNaN(instant.getTime())) return "";
+  const options: Intl.DateTimeFormatOptions = {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZoneName: "short",
+  };
+  let when: string;
+  try {
+    when = new Intl.DateTimeFormat(locale, { ...options, timeZone: result.timeZone }).format(
+      instant,
+    );
+  } catch {
+    // A zone this runtime does not know: the instant in UTC, named so.
+    when = new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" }).format(instant);
+  }
+  return say("Data as of {when}", { when });
 }
 
 /** A text setting of resolved settings, trimmed; empty where there is none. */

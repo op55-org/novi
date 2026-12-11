@@ -1,11 +1,11 @@
 import {
   type Card,
   type CardQuestion,
+  type DraftRunCard,
   isNoviError,
   NoviError,
   type Parameter,
   type ParameterValues,
-  type Query,
   type ResultSet,
   routeUrl,
   runRoutes,
@@ -45,14 +45,13 @@ import { currentValue } from "./filters.ts";
  */
 
 /**
- * Where a card's answer is asked for: the dashboard's run route; its
- * question alone (a card not saved yet); or, for a question of the
- * dashboard's own that its draft made or changed, that question's query.
+ * How a card's answer is asked for, always from the dashboard's run route:
+ * as the dashboard saved it (`card`), or, while the editor holds a draft,
+ * as the draft holds it (`draft`: its question, or the draft's query of a
+ * question of the dashboard's own it made or changed, with its wiring),
+ * with the draft's filters.
  */
-export type CardRoute =
-  | { kind: "card" }
-  | { kind: "question"; questionId: string }
-  | { kind: "query"; query: Query };
+export type CardRoute = { kind: "card" } | { kind: "draft"; card: DraftRunCard };
 
 /** What the page plans for a card. */
 export interface PlannedCard {
@@ -193,6 +192,8 @@ export class DashboardRunner {
   readonly #onGone: ((cardId: string) => void) | undefined;
   #entries = new Map<string, Entry>();
   #values: ParameterValues = {};
+  /** The draft's filters, which a draft's cards are run with. */
+  #filters: readonly Parameter[] = [];
   /** Raised by each refresh: every answer from before it is stale, and asked for afresh. */
   #generation = 0;
   #batch: Batch | null = null;
@@ -255,11 +256,19 @@ export class DashboardRunner {
    * changed has a stale answer; the stream under way is cancelled when it
    * holds one, or when every card it serves left the plan. `kept` names the
    * cards whose answers are kept for coming back (the dashboard's cards);
-   * every planned card is kept too.
+   * every planned card is kept too. `filters` are the draft's, for cards
+   * run as the draft holds them; what of them decides an answer is in its
+   * card's key.
    */
-  plan(cards: readonly PlannedCard[], values: ParameterValues, kept: Iterable<string> = []): void {
+  plan(
+    cards: readonly PlannedCard[],
+    values: ParameterValues,
+    kept: Iterable<string> = [],
+    filters: readonly Parameter[] = [],
+  ): void {
     this.#stopped = false;
     this.#values = values;
+    this.#filters = filters;
     const planned = new Set<string>();
     this.#planned = planned;
     for (const card of cards) {
@@ -463,15 +472,11 @@ export class DashboardRunner {
     const first = (visible.length > 0 ? visible : waiting)[0];
     if (!first) return;
     const fresh = this.#fresh(first);
-    let chosen: Entry[];
-    if (first.route.kind !== "card") chosen = [first];
-    else {
-      const pool = (visible.length > 0 ? visible : waiting).filter(
-        (entry) => entry.route.kind === "card" && this.#fresh(entry) === fresh,
-      );
-      chosen = visible.length > 0 ? pool : pool.slice(0, this.#nearBatch);
-    }
-    this.#start(chosen, fresh);
+    // A stream runs cards as saved, or cards of the draft, not both.
+    const pool = (visible.length > 0 ? visible : waiting).filter(
+      (entry) => entry.route.kind === first.route.kind && this.#fresh(entry) === fresh,
+    );
+    this.#start(visible.length > 0 ? pool : pool.slice(0, this.#nearBatch), fresh);
   }
 
   /** Whether a card's next answer must skip the cache: it had one from before a refresh. */
@@ -505,23 +510,16 @@ export class DashboardRunner {
       });
     }
     const generation = this.#generation;
-    const single = entries.length === 1 && entries[0]?.route.kind !== "card" ? entries[0] : null;
-    const url =
-      single?.route.kind === "question"
-        ? routeUrl(runRoutes.question.path, { id: single.route.questionId })
-        : single?.route.kind === "query"
-          ? routeUrl(runRoutes.adHoc.path, {})
-          : routeUrl(runRoutes.dashboard.path, { id: this.#dashboardId });
-    const body = single
-      ? {
-          ...(single.route.kind === "query" ? { query: single.route.query } : {}),
-          ...(fresh ? { fresh: true } : {}),
-        }
-      : {
-          cardIds: entries.map((entry) => entry.id),
-          parameters: this.#values,
-          ...(fresh ? { fresh: true } : {}),
-        };
+    const url = routeUrl(runRoutes.dashboard.path, { id: this.#dashboardId });
+    const drafted = entries.flatMap((entry) =>
+      entry.route.kind === "draft" ? [entry.route.card] : [],
+    );
+    const body = {
+      cardIds: entries.map((entry) => entry.id),
+      parameters: this.#values,
+      ...(fresh ? { fresh: true } : {}),
+      ...(drafted.length > 0 ? { draft: { parameters: this.#filters, cards: drafted } } : {}),
+    };
     const live = () => this.#batch === batch && !controller.signal.aborted;
     const settle = (id: string, next: Partial<CardRunState>) => {
       const entry = this.#entries.get(id);
@@ -548,7 +546,7 @@ export class DashboardRunner {
       onEvent: (event: RunStreamEvent) => {
         if (!live()) return;
         const key = "key" in event ? event.key : undefined;
-        const id = key ?? single?.id;
+        const id = key;
         switch (event.type) {
           case "result": {
             if (!id) break;
@@ -567,12 +565,14 @@ export class DashboardRunner {
           }
           case "error": {
             const error = runError(event);
-            if (key === undefined && !single) failAll(error);
+            if (key === undefined) failAll(error);
             else if (id) {
               settle(id, { run: { status: "failed", error }, outOfDate: false });
+              // A wire the person may not make is refused naming its filter: the card is there.
               if (
                 isNoviError(error) &&
-                (error.code === "forbidden" || error.code === "not-found")
+                (error.code === "forbidden" || error.code === "not-found") &&
+                error.details?.parameterId === undefined
               ) {
                 this.#onGone?.(id);
               }
@@ -628,13 +628,12 @@ export type KeyedCard = Pick<
 
 /**
  * A card's key: everything that decides its answer, read from the documents
- * it is run from, so an answer is current only for all of it.
- *
- * - A card run as the dashboard's (`card`): the card, its question as the
- *   dashboard shows it, and each wire's target with the filter it carries
- *   and that filter's value now (its default when the address sets none).
- * - A card not saved yet runs its question alone: the card's question is
- *   all that decides it.
+ * it is run from, so an answer is current only for all of it: the card, its
+ * question as the dashboard (or the draft) shows it, the draft's query of
+ * it where it runs one, and each wire's target with the filter it carries
+ * and that filter's value now (its default when the address sets none).
+ * `parameters` are the filters of the document the card is run from: the
+ * saved dashboard's for `card`, the draft's for `draft`.
  *
  * Each document is taken whole, less what is known not to change the
  * statement: a card's place and what it overrides of the drawing; a
@@ -664,15 +663,16 @@ export function cardKey(input: {
     ...card
   } = input.card;
   const shown = questionDecides(question);
-  if (input.route.kind === "question") return stableJson(["question", card, shown]);
-  if (input.route.kind === "query") return stableJson(["query", card, shown, input.route.query]);
   const wires = [...wiring]
     .sort((a, b) => a.parameterId.localeCompare(b.parameterId))
     .map((wire) => {
       const parameter = input.parameters.find((each) => each.id === wire.parameterId);
       return { ...wire, filter: parameter ? filterDecides(parameter, input.values) : null };
     });
-  return stableJson(["card", card, shown, wires]);
+  // A card of the draft that decides its answer as the saved card does has the saved card's key:
+  // the editor opening runs nothing again.
+  const query = input.route.kind === "draft" ? input.route.card.query : undefined;
+  return stableJson(query ? ["card", card, shown, wires, query] : ["card", card, shown, wires]);
 }
 
 /** What of a card's question decides its answer: all but its words and drawing. */

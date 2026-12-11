@@ -5,10 +5,12 @@ import {
   SIGN_IN_AGAIN,
   signInSettingsRoutes,
   tokenRoutes,
+  userRoutes,
 } from "@novi/core";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { accessTokens, auditEvents, sessions } from "../src/db/schema.ts";
+import { recoveryLink } from "../src/identity/accounts.ts";
 import { MAX_SESSIONS_PER_PERSON } from "../src/identity/sessions.ts";
 import { initializeMessage, makeToken, rawMcp, turnOnAgents } from "./support/agents.ts";
 import { freshDatabase, hasPostgres, ON_REAL_SESSIONS } from "./support/postgres.ts";
@@ -19,8 +21,9 @@ import { elapse } from "./support/time.ts";
 /**
  * A person's own account against someone holding one of their sessions:
  * making a token, which outlasts the session, asks who is asking; signing
- * out everywhere and changing the password end the person's tokens too,
- * unless they say not to; and the sessions one person holds are bounded.
+ * out everywhere, changing the password, and setting one from a reset link
+ * end the person's tokens too, unless they say not to; and the sessions
+ * one person holds are bounded.
  */
 
 /** Whether a token acts at the agents' endpoint now: 200, or 401 when it may not. */
@@ -178,6 +181,72 @@ describe("a person's own answer to a session someone took", () => {
     });
     expect(await acts(server, kept.secret)).toBe(true);
   });
+});
+
+describe("a new password from a reset link", () => {
+  /** The links a reset comes by: an administrator's, and the recovery command's. */
+  const links: [string, (who: { id: string; email: string }) => Promise<string>][] = [
+    [
+      "an administrator's link",
+      async (who) => (await admin.ok(userRoutes.passwordReset, { params: { id: who.id } })).url,
+    ],
+    [
+      "the recovery command's link",
+      async (who) => (await recoveryLink(server.services, who.email)).url,
+    ],
+  ];
+
+  it.each(links)(
+    "by %s revokes the person's tokens, unless they say not to, and records how many",
+    async (_, link) => {
+      const who = await someone();
+      const first = await makeToken(who.client, []);
+      const second = await makeToken(who.client, ["data:read"]);
+      const tokenOf = (url: string) => url.split("#token=")[1] ?? "";
+      const resets = async () =>
+        (
+          await server.services.db
+            .select({ action: auditEvents.action, details: auditEvents.details })
+            .from(auditEvents)
+            .where(eq(auditEvents.entityId, who.id))
+        ).filter(
+          (event) => event.action === "user.reset-password" || event.action === "user.recover",
+        );
+
+      let token = tokenOf(await link(who));
+      // The page offers it, saying how many: the link is the account, so its holder may know.
+      expect(
+        (await server.client().ok(authRoutes.inspectLink, { body: { token } })).liveTokens,
+      ).toBe(2);
+      // Sent as it always was, without the choice: they go.
+      await server
+        .client()
+        .ok(authRoutes.completeLink, { body: { token, password: "a reset password" } });
+      expect([await acts(server, first.secret), await acts(server, second.secret)]).toEqual([
+        false,
+        false,
+      ]);
+      expect((await resets()).map((event) => event.details)).toEqual([{ tokensRevoked: 2 }]);
+
+      const signedIn = server.client();
+      await signedIn.ok(authRoutes.signIn, {
+        body: { email: who.email, password: "a reset password" },
+      });
+      const kept = await makeToken(signedIn, []);
+      token = tokenOf(await link(who));
+      expect(
+        (await server.client().ok(authRoutes.inspectLink, { body: { token } })).liveTokens,
+      ).toBe(1);
+      await server.client().ok(authRoutes.completeLink, {
+        body: { token, password: "another reset password", revokeTokens: false },
+      });
+      expect(await acts(server, kept.secret)).toBe(true);
+      expect((await resets()).map((event) => event.details)).toEqual([
+        { tokensRevoked: 2 },
+        { tokensRevoked: 0 },
+      ]);
+    },
+  );
 });
 
 describe("the sessions one person holds", () => {

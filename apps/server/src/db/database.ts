@@ -11,7 +11,7 @@ import pg from "pg";
 import type { Logger } from "../platform/logger.ts";
 import { applicationDatabaseError, CommitUnknown, isConnectionLost } from "./errors.ts";
 import { DATABASE_LIMITS } from "./limits.ts";
-import { fillQuestionReads } from "./question-reads.ts";
+import { fillQuestionDepths, fillQuestionReads } from "./question-reads.ts";
 import * as schema from "./schema.ts";
 import { noSignals, postgresSignals, type Signals } from "./signals.ts";
 import { fillSortKeys } from "./sort-keys.ts";
@@ -336,6 +336,7 @@ async function migrateChecked(db: Database): Promise<void> {
       // keys before anything reads them, and questions what their queries name.
       await fillSortKeys(tx);
       await fillQuestionReads(tx);
+      await fillQuestionDepths(tx);
       const value = JSON.stringify({ release: RELEASE, migration: expectedMigration().tag });
       await tx.execute(
         sql`insert into settings (key, value, updated_at) values (${SCHEMA_RELEASE_KEY}, ${value}::jsonb, now())

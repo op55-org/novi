@@ -241,7 +241,8 @@ const result = {
   rowCount: 1,
   truncated: false,
   durationMs: 12,
-  cachedAt: null,
+  computedAt: "2026-03-02T09:00:00.000Z",
+  fromCache: false,
 };
 
 /** A streaming answer that sends `chunks` one by one, and records whether it was cancelled. */

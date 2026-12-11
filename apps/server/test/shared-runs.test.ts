@@ -346,15 +346,15 @@ for (const { kind, title } of ON) {
         expect(rowsOf(emea)).toContain("EMEA");
         expect(rowsOf(apac)).toContain("APAC");
         expect(rowsOf(apac)).not.toContain("EMEA");
-        expect(emea.result?.cachedAt).toBeNull();
-        expect(apac.result?.cachedAt).toBeNull();
+        expect(emea.result?.fromCache).toBe(false);
+        expect(apac.result?.fromCache).toBe(false);
         // The same person on another server reads the kept result, with their own rows.
-        expect(emeaAgain.result?.cachedAt).not.toBeNull();
+        expect(emeaAgain.result?.fromCache).toBe(true);
         expect(rowsOf(emeaAgain)).toBe(rowsOf(emea));
-        expect(apacAgain.result?.cachedAt).not.toBeNull();
+        expect(apacAgain.result?.fromCache).toBe(true);
         expect(rowsOf(apacAgain)).toBe(rowsOf(apac));
         // Someone without a policy has a statement of their own.
-        expect(everyone.result?.cachedAt).toBeNull();
+        expect(everyone.result?.fromCache).toBe(false);
         expect(rowsOf(everyone)).not.toContain("EMEA");
         expect(on.source.received).toHaveLength(3);
       });
@@ -369,17 +369,19 @@ for (const { kind, title } of ON) {
         const on = cluster;
         const query = on.native("select 'kept' as n");
         const first = await run(on, 0, "analyst", query);
-        expect(first.result?.cachedAt).toBeNull();
+        expect(first.result?.fromCache).toBe(false);
         const read = await run(on, 1, "analyst", query);
-        expect(read.result?.cachedAt).not.toBeNull();
+        expect(read.result?.fromCache).toBe(true);
         // Server 0 keeps it in memory; a refresh on server 2 replaces it for everyone.
-        expect((await run(on, 0, "analyst", query)).result?.cachedAt).toBe(read.result?.cachedAt);
+        expect((await run(on, 0, "analyst", query)).result?.computedAt).toBe(
+          read.result?.computedAt,
+        );
         await new Promise((resolve) => setTimeout(resolve, 5));
         const fresh = await run(on, 2, "analyst", query, true);
-        expect(fresh.result?.cachedAt).toBeNull();
+        expect(fresh.result?.fromCache).toBe(false);
         const after = await run(on, 0, "analyst", query);
-        expect(after.result?.cachedAt).not.toBeNull();
-        expect(after.result?.cachedAt).not.toBe(read.result?.cachedAt);
+        expect(after.result?.fromCache).toBe(true);
+        expect(after.result?.computedAt).not.toBe(read.result?.computedAt);
         expect(on.source.received).toHaveLength(2);
       });
 
@@ -402,12 +404,12 @@ for (const { kind, title } of ON) {
         const during = await Promise.all(
           Array.from({ length: 30 }, (_, index) => run(on, index % 3, "analyst", query)),
         );
-        for (const answer of during) expect(answer.result?.cachedAt).not.toBeNull();
+        for (const answer of during) expect(answer.result?.fromCache).toBe(true);
         await waitFor(() => on.source.received.length === 2 && on.source.running === 0);
         await new Promise((resolve) => setTimeout(resolve, 300));
         expect(on.source.received).toHaveLength(2);
         const later = await run(on, 1, "analyst", query);
-        expect(later.result?.cachedAt).not.toBe(first.result?.cachedAt);
+        expect(later.result?.computedAt).not.toBe(first.result?.computedAt);
         expect(on.source.received).toHaveLength(2);
       });
     });

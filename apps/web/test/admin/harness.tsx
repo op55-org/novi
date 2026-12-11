@@ -1,6 +1,7 @@
 import {
   type DatasourceDetail,
   DEFAULT_COPY_LIMIT_GB,
+  DEFAULT_INSTANCE_SETTINGS,
   datasourceRoutes,
   type Engine,
   FIELD_EDITS,
@@ -139,6 +140,8 @@ export class FakeNovi {
   syncSteps: (DatasourceDetail["sync"]["status"] | DatasourceDetail["sync"])[] = ["ok"];
   /** Answers the next change to a field instead of the fake, once each. */
   fieldFailures: Answer[] = [];
+  /** The zone reports are in, as the instance's settings give it. */
+  reportTimeZone = "UTC";
 
   get calls(): Call[] {
     return this.wire.calls;
@@ -176,6 +179,14 @@ export class FakeNovi {
       return ok({ setupRequired: false, signedIn: true, siteName: "Novi", methods: [] });
     }
     if (route === "GET /api/v1/me") return ok(me(this.isAdmin));
+    if (route === "GET /api/v1/settings") {
+      return ok({
+        ...DEFAULT_INSTANCE_SETTINGS,
+        reportTimeZone: this.reportTimeZone,
+        revision: 0,
+        limits: { downloadRows: 1_000_000 },
+      });
+    }
     const adminOnly = () => refuse(403, "forbidden", "Only administrators can do this.");
     if (route === "GET /api/v1/engines")
       return this.isAdmin

@@ -78,7 +78,9 @@ for (const kind of CLUSTER_DATABASES) {
       expect(refused).toHaveLength(7);
       for (const refusal of refused) {
         expect(refusal.error.code).toBe("conflict");
-        expect(refusal.error.message).toMatch(/100 drafts they have not opened.*open some/);
+        expect(refusal.error.message).toMatch(
+          /100 drafts they have not opened.*open or discard some.*account page in Novi \(http:\/\/[^)]*\/account\)/,
+        );
       }
       expect(await waiting(userId)).toBe(MAX_DRAFTS_WAITING);
 

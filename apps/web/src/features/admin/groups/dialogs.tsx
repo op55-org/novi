@@ -7,7 +7,7 @@ import {
   type UserDetail,
 } from "@novi/core";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { apiQuery, call } from "../../../api/index.ts";
 import { isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
@@ -28,7 +28,13 @@ import { invalidatePeople, usePeople, useSettled } from "../people/data.ts";
 import { changeMembers } from "../people/memberships.ts";
 import { SearchField } from "../people/PeoplePage.tsx";
 
-/** Making a group, or renaming one: its name, which no other group has. */
+/**
+ * Making a group, or renaming one: its name, which no other group has. A
+ * rename keeps the read of the group it was opened on while its name is
+ * changed, and names that read's revision, so a change someone made
+ * meanwhile is refused rather than written over; without a change it
+ * follows newer reads.
+ */
 export function GroupNameDialog({
   group,
   open,
@@ -47,12 +53,14 @@ export function GroupNameDialog({
   const once = useOneAtATime<"save">();
   const [name, setName] = useState("");
   const [tried, setTried] = useState(false);
+  // The read of the group the rename started from.
+  const [from, setFrom] = useState(group);
   const save = useMutation({
-    mutationFn: (sent: string) =>
-      group
+    mutationFn: ({ sent, of }: { sent: string; of: GroupDetail | undefined }) =>
+      of
         ? call(
             groupRoutes.update,
-            { params: { id: group.id }, body: { name: sent } },
+            { params: { id: of.id }, body: { revision: of.revision, name: sent } },
             { signal: leaving() },
           )
         : call(groupRoutes.create, { body: { name: sent } }, { signal: leaving() }),
@@ -65,14 +73,36 @@ export function GroupNameDialog({
       });
       onSaved?.(saved);
     },
+    // A refusal may be someone else's change: the page reads the group again.
+    onError: () => void invalidatePeople(queryClient),
   });
   const { reset } = save;
+  const opened = useRef(false);
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      opened.current = false;
+      return;
+    }
+    if (opened.current) return;
+    opened.current = true;
+    setFrom(group);
     setName(group?.name ?? "");
     setTried(false);
     reset();
   }, [open, group, reset]);
+  // Unchanged, it follows a newer read of the group; changed, it keeps the one it started from.
+  if (
+    open &&
+    group !== undefined &&
+    from !== undefined &&
+    group !== from &&
+    group.id === from.id &&
+    !save.isPending &&
+    name.trim() === from.name
+  ) {
+    setFrom(group);
+    setName(group.name);
+  }
   const server =
     isNoviError(save.error) && save.error.code === "invalid-request"
       ? serverFieldErrors(save.error.details, "body")
@@ -84,12 +114,12 @@ export function GroupNameDialog({
     event.preventDefault();
     setTried(true);
     if (name.trim() === "") return;
-    if (group && name.trim() === group.name) {
+    if (from && name.trim() === from.name) {
       onOpenChange(false);
       return;
     }
     const sent = name.trim();
-    void once.run("save", () => save.mutateAsync(sent)).catch(() => undefined);
+    void once.run("save", () => save.mutateAsync({ sent, of: from })).catch(() => undefined);
   };
   return (
     <Dialog

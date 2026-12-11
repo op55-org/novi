@@ -35,6 +35,9 @@ import { buildSampleWorld, type SampleWorld } from "./support/sample-world.ts";
  */
 
 const NOTHING = "00000000-0000-7000-8000-00000000dead";
+/** A card of a dashboard's draft, and the question it would make: the same in every request. */
+const DRAFT_CARD = newId();
+const DRAFT_QUESTION = newId();
 
 let world: SampleWorld;
 /** A source the analyst may query, outside the token limited to Shop. */
@@ -271,6 +274,18 @@ const ROUTE_SAMPLES: Record<string, Sample> = {
       },
     };
   },
+  "POST /api/v1/dashboards/:id/run": (named) => ({
+    // The analyst's own dashboard, run as a draft whose one card is a query of the source.
+    body: {
+      cardIds: [DRAFT_CARD],
+      draft: {
+        parameters: [],
+        cards: [
+          { id: DRAFT_CARD, questionId: DRAFT_QUESTION, query: counted(named.source), wiring: [] },
+        ],
+      },
+    },
+  }),
   "POST /api/v1/questions": (named) => ({
     body: { name: "x", collectionId: analystPersonal, query: counted(named.source) },
   }),
@@ -290,6 +305,7 @@ const ROUTE_SAMPLES: Record<string, Sample> = {
 /** Ids in a path that are not a source's, a table's, or a field's: the analyst's own things. */
 const OTHER_PARAMS: Record<string, () => string> = {
   "/api/v1/dashboards/:id": () => ownDashboard.id,
+  "/api/v1/dashboards/:id/run": () => ownDashboard.id,
   "/api/v1/questions/:id": () => ownQuestion.id,
 };
 

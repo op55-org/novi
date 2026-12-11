@@ -1,4 +1,4 @@
-import { bucketEnd, NoviError, type TimeUnit } from "@novi/core";
+import { bucketEnd, NoviError, SERIES_SETTINGS_KEY, type TimeUnit } from "@novi/core";
 import {
   area,
   axis,
@@ -301,7 +301,7 @@ export function resolveCartesian(
       const asPair = pairOf(key) !== undefined || yDrawn.includes(key);
       if (pairsColoredBy === "value" && asPair && own.color !== undefined) {
         reader.issues.push({
-          key: "seriesSettings",
+          key: SERIES_SETTINGS_KEY,
           entry: { name: key, key: "color" },
           message:
             "{setting} could not be used as saved; with this many series, each value's color is shown.",
@@ -443,7 +443,7 @@ export function cartesianPanel(kind: CartesianKind): SettingsPanel {
       min: 0,
       max: 1,
       // Its values are the series: what is set for each is set for them.
-      owns: ["seriesSettings"],
+      owns: [SERIES_SETTINGS_KEY],
       apartFrom: ["x"],
     });
   }

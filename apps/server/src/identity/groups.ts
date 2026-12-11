@@ -39,6 +39,7 @@ async function describeGroups(executor: Executor, id?: string): Promise<GroupDet
       id: groups.id,
       name: groups.name,
       description: groups.description,
+      revision: groups.revision,
       // Written with aliases: Drizzle leaves columns of a one-table query unqualified, which
       // inside the subquery would name its own tables' columns instead of the group's.
       memberCount: sql<number>`(
@@ -111,19 +112,33 @@ export async function updateGroup(
   services: Services,
   actor: Actor,
   id: string,
-  changes: { name?: string; description?: string | null },
+  /** `revision` is the one the change was started from. */
+  changes: { revision: number; name?: string; description?: string | null },
 ): Promise<GroupDetail> {
+  const { revision, ...changed } = changes;
   return transaction(services.db, async (tx) => {
-    await getGroup(tx, id);
-    if (isBuiltIn(id) && changes.name !== undefined) {
+    const [current] = await tx
+      .select({ name: groups.name, revision: groups.revision })
+      .from(groups)
+      .where(eq(groups.id, id))
+      .for("no key update");
+    if (!current) throw new NoviError("not-found", "There is no such group.");
+    if (current.revision !== revision) {
+      throw new NoviError(
+        "conflict",
+        `Someone changed ${current.name} while you were editing. Reload it and make your changes again.`,
+      );
+    }
+    if (isBuiltIn(id) && changed.name !== undefined) {
       throw new NoviError("forbidden", "Built-in groups keep their names.");
     }
     try {
       await tx
         .update(groups)
         .set({
-          ...(changes.name !== undefined ? { name: changes.name } : {}),
-          ...(changes.description !== undefined ? { description: changes.description } : {}),
+          ...(changed.name !== undefined ? { name: changed.name } : {}),
+          ...(changed.description !== undefined ? { description: changed.description } : {}),
+          revision: current.revision + 1,
           updatedAt: services.clock.now(),
         })
         .where(eq(groups.id, id));
@@ -135,7 +150,7 @@ export async function updateGroup(
       action: "group.update",
       entityType: "group",
       entityId: id,
-      details: { changed: Object.keys(changes) },
+      details: { changed: Object.keys(changed) },
     });
     return getGroup(tx, id);
   });

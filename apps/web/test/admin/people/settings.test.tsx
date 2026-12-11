@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { openApp, refuse } from "../harness.tsx";
@@ -41,6 +41,71 @@ describe("settings", () => {
     expect(
       (screen.getByRole("button", { name: "Save changes" }) as HTMLButtonElement).disabled,
     ).toBe(true);
+  });
+
+  it("keeps runs and the audit trail for the days given, or everything", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    openApp("/admin/settings", api);
+    const runs = await screen.findByRole("group", { name: "Runs kept (days)" });
+    const audit = screen.getByRole("group", { name: "Audit trail kept (days)" });
+    const runDays = within(runs).getByRole("spinbutton", { name: "Days" }) as HTMLInputElement;
+    expect(runDays.value).toBe("90");
+    expect(
+      (within(audit).getByRole("spinbutton", { name: "Days" }) as HTMLInputElement).value,
+    ).toBe("730");
+    await user.clear(runDays);
+    await user.type(runDays, "30");
+    await user.click(within(audit).getByRole("checkbox", { name: "Keep everything" }));
+    expect(
+      (within(audit).getByRole("spinbutton", { name: "Days" }) as HTMLInputElement).disabled,
+    ).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    expect(api.callsTo("PATCH", /^\/api\/v1\/settings$/).at(-1)?.body).toEqual({
+      revision: 0,
+      runsKeptDays: 30,
+      auditKeptDays: null,
+    });
+    // Unchecking puts back the days it stood in for: a change from keeping everything.
+    await user.click(within(audit).getByRole("checkbox", { name: "Keep everything" }));
+    expect(
+      (within(audit).getByRole("spinbutton", { name: "Days" }) as HTMLInputElement).value,
+    ).toBe("730");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() =>
+      expect(api.callsTo("PATCH", /^\/api\/v1\/settings$/).at(-1)?.body).toEqual({
+        revision: 1,
+        auditKeptDays: 730,
+      }),
+    );
+  });
+
+  it("asks for days, the audit trail's at least 30, before sending them", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    openApp("/admin/settings", api);
+    const runs = await screen.findByRole("group", { name: "Runs kept (days)" });
+    const audit = screen.getByRole("group", { name: "Audit trail kept (days)" });
+    await user.clear(within(runs).getByRole("spinbutton", { name: "Days" }));
+    const auditDays = within(audit).getByRole("spinbutton", { name: "Days" });
+    await user.clear(auditDays);
+    await user.type(auditDays, "29");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(within(runs).getByText("A number of days is needed.")).toBeTruthy();
+    expect(within(audit).getByText("At least 30 days.")).toBeTruthy();
+    expect(api.callsTo("PATCH", /settings/)).toHaveLength(0);
+    // Keeping everything needs no days.
+    await user.click(within(runs).getByRole("checkbox", { name: "Keep everything" }));
+    await user.clear(auditDays);
+    await user.type(auditDays, "30");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    expect(api.callsTo("PATCH", /settings/).at(-1)?.body).toEqual({
+      revision: 0,
+      runsKeptDays: null,
+      auditKeptDays: 30,
+    });
   });
 
   it("asks for a name, and shows the server's refusal beside what it refuses", async () => {

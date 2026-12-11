@@ -1,4 +1,10 @@
-import { type Json, type ResultSet, someRowsOf } from "@novi/core";
+import {
+  COLUMN_SETTINGS_KEY,
+  type Json,
+  type ResultSet,
+  SERIES_SETTINGS_KEY,
+  someRowsOf,
+} from "@novi/core";
 import { columnNamed, type VizColumn } from "./columns.ts";
 import type { Drawing, DrawingIssue, Notice, SettingIssue, StoredSettings } from "./contracts.ts";
 import { DRAWN_OTHERWISE } from "./issues.ts";
@@ -214,7 +220,7 @@ export function savedName(
     const own = settings[column];
     return own !== null && typeof own === "object" && !Array.isArray(own) ? own : undefined;
   };
-  const own = text(entry("columns")?.title) ?? text(entry("seriesSettings")?.title);
+  const own = text(entry(COLUMN_SETTINGS_KEY)?.title) ?? text(entry(SERIES_SETTINGS_KEY)?.title);
   if (own !== undefined || control?.kind !== "column") return own;
   const picker: ColumnControl = control;
   const chosen = stored[picker.key];

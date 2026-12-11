@@ -1,4 +1,4 @@
-import { NoviError } from "@novi/core";
+import { NoviError, SERIES_SETTINGS_KEY } from "@novi/core";
 import { type ChartConfig, radar } from "herceg";
 import {
   baseOptions,
@@ -73,7 +73,7 @@ export const implementation: VisualizationImplementation<RadarSettings> = {
             accepts: { role: "dimension", families: ["string", "boolean"] },
             min: 0,
             max: 1,
-            owns: ["seriesSettings"],
+            owns: [SERIES_SETTINGS_KEY],
             apartFrom: ["spokes"],
           },
         ],

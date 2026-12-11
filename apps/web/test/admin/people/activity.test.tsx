@@ -51,6 +51,17 @@ describe("the sentences", () => {
     expect(missing).toEqual([]);
   });
 
+  it("names an agent's tool by its title, and one no longer registered by its name", () => {
+    const call = (tool: string, toolTitle: string | null) => ({
+      ...event("agent.call", 0, { details: { outcome: "ok" } }),
+      agent: { client: "Desk agent", tool, toolTitle },
+    });
+    expect(sentenceOf(call("draft_question", "Draft a question"))).toBe(
+      "Ana Novak’s agent used “Draft a question”",
+    );
+    expect(sentenceOf(call("retired", null))).toBe("Ana Novak’s agent used retired");
+  });
+
   it("shows a kind it has no words for by its name", () => {
     expect(sentenceOf(event("report.export", 0))).toBe("report.export");
   });

@@ -5,9 +5,10 @@ import {
   NoviError,
   publishDraftInput,
   publishDraftOutput,
+  visualizationInputSchema,
 } from "@novi/core";
 import { and, eq, isNull } from "drizzle-orm";
-import type { z } from "zod";
+import { z } from "zod";
 import { createDashboardWith, saveDashboard } from "../../content/dashboards.ts";
 import { createQuestion, updateQuestion, type WithinChange } from "../../content/questions.ts";
 import type { Executor } from "../../db/database.ts";
@@ -159,7 +160,11 @@ export const publishDraft = defineTool({
           query: document.query,
           visualization: document.visualization,
         };
-        requireNames(entityNameSchema.safeParse(fields.name));
+        requireNames(
+          z
+            .strictObject({ name: entityNameSchema, visualization: visualizationInputSchema })
+            .safeParse({ name: fields.name, visualization: fields.visualization }),
+        );
         if (row.replacesId === null) {
           await createQuestion(services, checker, actor, { ...fields, collectionId }, { within });
         } else {
@@ -182,7 +187,7 @@ export const publishDraft = defineTool({
           cards: document.cards,
           questions: document.questions,
         };
-        // Its names as the app saves a dashboard's: the dashboard's, its tabs', its questions'.
+        // Its names as the app saves a dashboard's: the dashboard's, its filters', tabs', cards', questions'.
         requireNames(dashboardDocumentSchema.safeParse({ ...fields, revision: 1 }));
         if (row.replacesId !== null) {
           await saveDashboard(

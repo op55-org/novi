@@ -1,9 +1,15 @@
 import { z } from "zod";
 import { idSchema } from "../ids.ts";
-import { parameterValuesSchema, querySchema, structuredQuerySchema } from "../query.ts";
+import {
+  parameterSchema,
+  parameterValuesSchema,
+  querySchema,
+  structuredQuerySchema,
+} from "../query.ts";
 import { runEventSchema } from "../result.ts";
 import { defineRoute } from "../route.ts";
 import { idParamsSchema } from "./common.ts";
+import { cardWiringSchema } from "./dashboards.ts";
 
 /**
  * Running queries. There are three ways to run one, and they are separate
@@ -13,6 +19,7 @@ import { idParamsSchema } from "./common.ts";
  * | --- | --- | --- |
  * | `questions/:id/run` | A saved question exactly as saved, with values for its own parameters | `view` on its collection and on the data it reads |
  * | `dashboards/:id/run` | Cards' questions, with the dashboard's filters through each card's wiring | `view` on the dashboard; each card is then judged as its question |
+ * | `dashboards/:id/run` with `draft` | The cards of the editor's draft as it holds them, with its filters through their wiring | What saving the dashboard needs: `edit` on it; each card judged as what it is, and each wire that is not the stored card's own as a save would judge it |
  * | `queries/run` | A query the client sends (the builder, the SQL editor, a drill) | `query` on every table it reads; `native` on the source for SQL |
  *
  * Runs answer with a stream of `RunEvent`s, one JSON object per line
@@ -73,6 +80,29 @@ export type SqlStatement = z.infer<typeof sqlStatementSchema>;
 export const downloadFormatSchema = z.enum(["csv", "jsonl"]);
 export type DownloadFormat = z.infer<typeof downloadFormatSchema>;
 
+/**
+ * A question card of a dashboard's draft, as a run of the draft takes it:
+ * the card's question by id, run as saved, or, for a question of the
+ * dashboard's own that the draft made or changed, its query as the draft
+ * holds it, run as a query the person composed. `questionId` names the
+ * question either way: a wire is the stored card's own only on the same
+ * card showing the same question.
+ */
+export const draftRunCardSchema = z.strictObject({
+  id: idSchema,
+  questionId: idSchema,
+  query: querySchema.optional(),
+  wiring: z.array(cardWiringSchema).max(100),
+});
+export type DraftRunCard = z.infer<typeof draftRunCardSchema>;
+
+/** A dashboard's draft as a run takes it: its filters, and its question cards as it holds them. */
+export const dashboardDraftRunSchema = z.strictObject({
+  parameters: z.array(parameterSchema).max(50),
+  cards: z.array(draftRunCardSchema).min(1).max(500),
+});
+export type DashboardDraftRun = z.infer<typeof dashboardDraftRunSchema>;
+
 export const runRoutes = {
   question: defineRoute({
     method: "POST",
@@ -94,17 +124,24 @@ export const runRoutes = {
     path: "/api/v1/dashboards/:id/run",
     params: idParamsSchema,
     body: z.strictObject({
-      /** The question cards to run, such as those in view. */
+      /** The question cards to run, such as those in view: the draft's, when it carries one. */
       cardIds: z.array(idSchema).min(1).max(500),
       /** The filters' values, by parameter id. */
       parameters: parameterValuesSchema.optional(),
       /** Skip the cache and replace its entries (Refresh, auto-refresh). Access is decided as always. */
       fresh: z.boolean().optional(),
+      /**
+       * The editor's draft: its filters, and its cards as it holds them,
+       * run in place of the saved ones. Needs what saving the dashboard
+       * needs; a wire that is not the stored card's own fails its card,
+       * in the words the save would refuse it with.
+       */
+      draft: dashboardDraftRunSchema.optional(),
     }),
     response: runEventSchema,
     stream: "ndjson",
     summary:
-      "Runs dashboard cards with the dashboard's filters. Needs `view` on the dashboard; a card whose question the person may not see fails alone with `forbidden`.",
+      "Runs dashboard cards with the dashboard's filters, or the cards of a `draft` with its filters. Needs `view` on the dashboard (`edit`, with a draft); a card whose question the person may not see fails alone with `forbidden`.",
   }),
   adHoc: defineRoute({
     method: "POST",

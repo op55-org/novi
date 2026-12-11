@@ -1,3 +1,4 @@
+import { SERIES_SETTINGS_KEY } from "@novi/core";
 import { type ChartConfig, type ColumnInput, encodedCategory, sankey, table } from "herceg";
 import { displayOf, type FieldRule } from "herceg/fields";
 import {
@@ -58,7 +59,7 @@ export const implementation: VisualizationImplementation<SankeySettings> = {
             min: 1,
             max: 1,
             // The nodes are the values of both ends: what is set for each goes with them.
-            owns: ["seriesSettings"],
+            owns: [SERIES_SETTINGS_KEY],
           },
           {
             kind: "column",
@@ -67,7 +68,7 @@ export const implementation: VisualizationImplementation<SankeySettings> = {
             accepts: { role: "dimension", families: ["string", "boolean"] },
             min: 1,
             max: 1,
-            owns: ["seriesSettings"],
+            owns: [SERIES_SETTINGS_KEY],
             apartFrom: ["source"],
           },
           {

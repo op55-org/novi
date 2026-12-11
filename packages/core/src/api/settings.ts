@@ -5,6 +5,21 @@ import { entityNameSchema } from "./common.ts";
 
 /** Instance settings an administrator may change while the server runs. */
 
+/** The longest any record is kept for, in days, short of keeping all of it. */
+export const MAX_KEPT_DAYS = 36_500;
+/** The shortest the audit trail is kept for, in days. */
+export const MIN_AUDIT_KEPT_DAYS = 30;
+
+/** How many days the record of each run of a question is kept; null keeps every one. */
+export const runsKeptDaysSchema = z.number().int().min(1).max(MAX_KEPT_DAYS).nullable();
+/** How many days the audit trail is kept, at least 30; null keeps all of it. */
+export const auditKeptDaysSchema = z
+  .number()
+  .int()
+  .min(MIN_AUDIT_KEPT_DAYS)
+  .max(MAX_KEPT_DAYS)
+  .nullable();
+
 export const instanceSettingsSchema = z.strictObject({
   /** The name in the browser's title and on the sign-in page. */
   siteName: z.string(),
@@ -12,6 +27,10 @@ export const instanceSettingsSchema = z.strictObject({
   reportTimeZone: z.string(),
   /** The day weeks start on, 0 for Sunday to 6 for Saturday. */
   weekStart: weekStartSchema,
+  /** Days a run's record (`query_executions`) is kept; null keeps every one. */
+  runsKeptDays: runsKeptDaysSchema,
+  /** Days an event of the audit trail is kept; null keeps all of it. */
+  auditKeptDays: auditKeptDaysSchema,
 });
 export type InstanceSettings = z.infer<typeof instanceSettingsSchema>;
 
@@ -20,6 +39,8 @@ export const DEFAULT_INSTANCE_SETTINGS: InstanceSettings = {
   siteName: "Novi",
   reportTimeZone: "UTC",
   weekStart: 1,
+  runsKeptDays: 90,
+  auditKeptDays: 730,
 };
 
 /**
@@ -63,6 +84,8 @@ export const settingsRoutes = {
       siteName: entityNameSchema.optional(),
       reportTimeZone: timeZoneSchema.optional(),
       weekStart: weekStartSchema.optional(),
+      runsKeptDays: runsKeptDaysSchema.optional(),
+      auditKeptDays: auditKeptDaysSchema.optional(),
     }),
     response: settingsReadSchema,
     summary:
