@@ -160,7 +160,7 @@ describe("data from another table", () => {
       "ID",
     );
     // A row of Orders matches one customer at most: nothing to say about repeated rows.
-    expect(within(popover).queryByText(/may count it more than once/)).toBeNull();
+    expect(within(popover).queryByText(/more than once/)).toBeNull();
     await user.click(within(popover).getByRole("radio", { name: "Only rows that match in both" }));
     await waitFor(() => expect(said(api)).toBe("Orders with matching Customers"));
     await user.click(within(popover).getByRole("button", { name: "Done" }));
@@ -186,9 +186,12 @@ describe("data from another table", () => {
     expect(within(popover).queryByRole("radio", { name: "Every row of both" })).toBeNull();
   });
 
-  it("without a key: a column of each, the other's offered by type, and said once that rows may repeat", async () => {
+  it("without a key: a column of each, the other's offered by type, and said once, at the join, which summaries it repeats rows for", async () => {
     const { api, user } = await onOrders();
-    const popover = await add(user, "Data from another table");
+    let popover = await add(user, "Summary");
+    await user.click(within(popover).getByRole("option", { name: "Count of rows" }));
+    await waitFor(() => expect(said(api)).toBe("Count from Orders"));
+    popover = await add(user, "Data from another table");
     await user.click(within(popover).getByRole("option", { name: "Reviews" }));
     await within(popover).findByRole("button", { name: "Add Reviews" });
 
@@ -206,16 +209,29 @@ describe("data from another table", () => {
     expect(offered).toEqual(expect.arrayContaining(["Customer ID", "Rating"]));
     await user.click(within(right).getByRole("option", { name: /^Customer ID/ }));
 
-    expect(
-      within(popover).getByText(
-        "A row of Orders can match several rows of Reviews, so sums and counts of Orders may count it more than once.",
-      ),
-    ).toBeDefined();
+    // The query library's warning, as it gives it, before the join is added.
+    const warning =
+      "Reviews can match a row of Orders several times, so Count counts those rows more than once. To count each row once, join a question that summarizes Reviews instead.";
+    expect(within(popover).getByRole("list", { name: "Problems" }).textContent).toBe(
+      `Warning: ${warning}`,
+    );
     await user.click(within(popover).getByRole("button", { name: "Add Reviews" }));
-    await screen.findByRole("button", { name: "Data from another table: Reviews" });
-    await waitFor(() => expect(said(api)).toBe("Orders with Reviews"));
+    await waitFor(() => expect(said(api)).toBe("Count from Orders with Reviews"));
     expect(ran(api).stages[0]?.joins?.[0]?.on).toEqual(
       call("=", [col("customer_id"), col("customer_id", { join: "reviews" })]),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add" })).toBeNull());
+
+    // Once, at the join: the summary it names carries nothing of its own.
+    const join = screen.getByRole("button", {
+      name: "Data from another table: Reviews, has a warning",
+    });
+    expect(screen.getByRole("button", { name: "Measure: Count" })).toBeDefined();
+    await user.click(join);
+    const editor = await screen.findByRole("dialog", { name: "Data from another table" });
+    expect(within(editor).getAllByRole("list", { name: "Problems" })).toHaveLength(1);
+    expect(within(editor).getByRole("list", { name: "Problems" }).textContent).toBe(
+      `Warning: ${warning}`,
     );
   });
 

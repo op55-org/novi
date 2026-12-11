@@ -15,14 +15,15 @@
   click=role=button[name="Add to the question"]
   expect=role=option[name="Data from another table"]
   shot=01-add
-  # Reviews: no key from Orders, so a column of each, and a line on rows that repeat.
+  # Reviews: no key from Orders, so a column of each. Nothing is summarized
+  # yet, so nothing is said of rows that repeat.
   click=role=option[name="Data from another table"]
   click=role=option[name="Reviews"]
   click=role=button[name="Column of Orders"]
   click=role=option[name="Customer ID"]
   click=role=button[name="Column of Reviews"]
   click=role=option[name="Customer ID"]
-  expect=text=A row of Orders can match several rows of Reviews
+  expect=role=button[name="Add Reviews"]
   wait=300
   shot=02-join-paired
   click=role=button[name="Add Reviews"]
@@ -67,7 +68,13 @@
   expect=text=Gives a number
   shot=08-summary-formula
   click=role=button[name="Add summary"]
-  expect=role=button[name=/^Measure: Sum of Net ÷ Count/]
+  expect=role=button[name="Measure: Sum of Net ÷ Count"]
+  # Reviews repeat rows of Orders: said once, at the join, naming the summary.
+  click=role=button[name="Data from another table: Reviews, has a warning"]
+  expect=text=Reviews can match a row of Orders several times, so Sum of Net ÷ Count counts those rows more than once.
+  wait=300
+  shot=08b-join-warning
+  press=Escape
   click=role=button[name="Add a grouping"]
   click=role=option[name=/^Created at/]
   click=role=option[name=/^Month/]

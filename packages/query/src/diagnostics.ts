@@ -49,8 +49,8 @@ export const DIAGNOSTIC_CODES = [
   /** A question whose statement would pass the compiler's limits on its size. */
   "too-large",
   /**
-   * A warning: a measure reads rows that a join of its stage may repeat, so
-   * it counts some of them more than once.
+   * A warning, at a join: it may match several rows of what its stage
+   * reads, so the summaries it names count some of them more than once.
    */
   "join-repeats-rows",
 ] as const;

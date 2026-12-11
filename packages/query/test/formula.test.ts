@@ -242,7 +242,7 @@ describe("checking a formula where it goes", () => {
     expect(second.expr).toEqual(call("*", [custom("double"), lit(3)]));
   });
 
-  it("warns at a summary that a join repeats rows of", () => {
+  it("leaves a join that repeats rows to the join's own warning", () => {
     const joined = addJoin(
       ordersQuery(),
       0,
@@ -253,10 +253,9 @@ describe("checking a formula where it goes", () => {
       },
       context,
     ).query;
+    // The join names the summaries it changes; the summary's formula is not wrong.
     const reading = readFormula(joined, summary, "sum([Total])", context);
-    expect(reading.problems).toEqual([
-      expect.objectContaining({ severity: "warning", from: 0, to: "sum([Total])".length }),
-    ]);
+    expect(reading.problems).toEqual([]);
   });
 });
 

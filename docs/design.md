@@ -278,8 +278,8 @@ A question is shown, and edited, as a sentence of parts:
   row of Orders" (the default), "Only rows that match in both", and
   "Every row of both" where the engine can. It reads "with Products",
   "with matching Products", "with all Products". Where a row can match
-  several, one line at the join says sums and counts may count it more
-  than once.
+  several and that changes a summary, the join carries the query
+  library's one warning, naming those summaries; no summary carries one.
 - **A column of your own** is a name and a formula; it reads ", adding
   Net". A formula names columns in brackets and calls functions by name:
   `[Total] - coalesce([Discount], 0)`, `sum([Net]) / count()`. Typing

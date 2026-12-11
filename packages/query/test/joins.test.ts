@@ -1,3 +1,4 @@
+import type { StructuredQuery } from "@novi/core";
 import { call, col, lit, metadataFrom } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import {
@@ -5,9 +6,9 @@ import {
   type EditContext,
   joinCondition,
   joinPairs,
-  joinRepeatsRows,
   joinSides,
   pairsCondition,
+  resolve,
 } from "../src/index.ts";
 import { metadata, orders, ordersQuery, people, products, vendors } from "./fixtures.ts";
 
@@ -76,10 +77,14 @@ describe("the columns each side may pair", () => {
 });
 
 describe("whether a join repeats rows", () => {
-  it("is false through the joined table's key, true on any other column", () => {
+  it("is not said through the joined table's key, and is said at the join on any other column", () => {
+    const counted = (query: StructuredQuery): StructuredQuery => ({
+      ...query,
+      stages: [{ ...query.stages[0], aggregations: [{ name: "count", expr: call("count", []) }] }],
+    });
     const byKey = addJoin(ordersQuery(), 0, { source: peopleSource, strategy: "left" }, context);
     expect(joinCondition(ordersQuery(), 0, peopleSource, context)).toBeDefined();
-    expect(joinRepeatsRows(byKey.query, 0, 0, context)).toBe(false);
+    expect(resolve(counted(byKey.query), metadata).diagnostics).toEqual([]);
     const byName = addJoin(
       ordersQuery(),
       0,
@@ -90,7 +95,8 @@ describe("whether a join repeats rows", () => {
       },
       context,
     );
-    expect(joinRepeatsRows(byName.query, 0, 0, context)).toBe(true);
-    expect(joinRepeatsRows(byName.query, 0, 5, context)).toBe(false);
+    expect(
+      resolve(counted(byName.query), metadata).diagnostics.map((d) => [d.path, d.code]),
+    ).toEqual([["stages[0].joins[0]", "join-repeats-rows"]]);
   });
 });
