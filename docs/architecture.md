@@ -106,7 +106,7 @@ The application database holds:
 | User | Email, name, password hash (absent for SSO-only users), attributes (for row policies), active flag, and a revision number raised by every change to what an administrator edits: name, email, attributes, groups, active. |
 | Identity | A user's subject at a sign-in provider: (provider, subject), unique. |
 | Session | Hashed token, created, last seen, expiry. |
-| Group, membership | Built in: *Everyone* (every user, implicit) and *Administrators*. A membership has an origin: an administrator, or a sign-in provider. A person can be in a group for several origins at once, each kept and removed apart, and is a member while any holds. |
+| Group, membership | Built in: *Everyone* (every user, implicit) and *Administrators*. A group has a name, a description, and a revision raised by every change of either; a change names the revision it was started from, and one someone else's change has passed is refused. A membership has an origin: an administrator, or a sign-in provider. A person can be in a group for several origins at once, each kept and removed apart, and is a member while any holds. |
 | Sign-in provider | Type, name, the address of its callback (`slug`), settings, sealed secrets, whether it is on, admission rules, claim-to-group and claim-to-attribute mappings (each a versioned document), and a revision. |
 | Sign-in transaction | One attempt to sign in or try a provider: hashed state, nonce, sealed verifier, return path, hash of the browser's binding, the provider's revision, used and expiry times. |
 | Provided attribute | Which of a person's attributes a provider gives. |

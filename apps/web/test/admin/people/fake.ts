@@ -76,6 +76,8 @@ interface Group {
   id: string;
   name: string;
   kind: "everyone" | "administrators" | "custom";
+  /** Raised by every change of its name, as the server does. */
+  revision: number;
 }
 
 interface MembershipRow {
@@ -87,8 +89,11 @@ interface MembershipRow {
 export class FakePeopleNovi {
   people = new Map<string, Person>();
   groups = new Map<string, Group>([
-    [EVERYONE_GROUP_ID, { id: EVERYONE_GROUP_ID, name: "Everyone", kind: "everyone" }],
-    [ADMIN_GROUP_ID, { id: ADMIN_GROUP_ID, name: "Administrators", kind: "administrators" }],
+    [EVERYONE_GROUP_ID, { id: EVERYONE_GROUP_ID, name: "Everyone", kind: "everyone", revision: 1 }],
+    [
+      ADMIN_GROUP_ID,
+      { id: ADMIN_GROUP_ID, name: "Administrators", kind: "administrators", revision: 1 },
+    ],
   ]);
   memberships: MembershipRow[] = [];
   /** The groups each question of what an invitation gives was asked for, in order. */
@@ -169,7 +174,7 @@ export class FakePeopleNovi {
   /** A group by name, made when missing. */
   group(name: string): Group {
     for (const group of this.groups.values()) if (group.name === name) return group;
-    const made: Group = { id: newId(), name, kind: "custom" };
+    const made: Group = { id: newId(), name, kind: "custom", revision: 1 };
     this.groups.set(made.id, made);
     return made;
   }
@@ -380,6 +385,7 @@ export class FakePeopleNovi {
       canEdit: group.kind === "custom",
       canDelete: group.kind === "custom",
       canManageMembers: group.kind !== "everyone",
+      revision: group.revision,
     };
   }
 
@@ -665,9 +671,17 @@ export class FakePeopleNovi {
       if (!found) return refuse(404, "not-found", "There is no such group.");
       if (method === "GET" && group[2]) return this.members(found);
       if (method === "PATCH") {
+        if (body.revision !== found.revision) {
+          return refuse(
+            409,
+            "conflict",
+            `Someone changed ${found.name} while you were editing. Reload it and make your changes again.`,
+          );
+        }
         if (found.kind !== "custom")
           return refuse(403, "forbidden", "Built-in groups keep their names.");
         found.name = String(body.name ?? found.name);
+        found.revision++;
         return ok(this.groupDetail(found));
       }
       if (method === "DELETE") {

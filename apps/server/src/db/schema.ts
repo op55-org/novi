@@ -331,6 +331,8 @@ export const groups = pgTable(
     id: uuid("id").primaryKey(),
     name: text("name").notNull(),
     description: text("description"),
+    /** Raised by every change of its name or description; a change names the one it read. */
+    revision: integer("revision").notNull().default(1),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
