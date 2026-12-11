@@ -133,6 +133,72 @@ describe("a draft held to the save's bounds before anything is judged", () => {
   });
 });
 
+describe("one filter wired twice to one place on a card", () => {
+  const save = async (id: string, wiring: CardWiring[]) => {
+    const read = await world.clients.analyst.ok(dashboardRoutes.get, { params: { id } });
+    return world.clients.analyst.call(dashboardRoutes.save, {
+      params: { id },
+      body: {
+        revision: read.revision,
+        name: read.name,
+        description: null,
+        parameters: filters,
+        tabs: [],
+        cards: [
+          {
+            id: newId(),
+            tabId: null,
+            kind: "question",
+            questionId: world.ids.questions.byStatus,
+            x: 0,
+            y: 0,
+            w: 6,
+            h: 4,
+            wiring,
+          },
+        ],
+      },
+    });
+  };
+  const twice = "A card is wired to the same filter twice in the same place.";
+
+  it.each<[string, CardWiring]>([
+    ["a column", wire("a", "status")],
+    [
+      "a column through a key",
+      {
+        parameterId: "a",
+        target: { type: "column", stage: 0, column: col("country", { via: ["customer_id"] }) },
+      },
+    ],
+  ])("at %s: refused whole by the draft's run and by the save, judging nothing", async (_, one) => {
+    const id = await emptyDashboard();
+    const events = await draftRun(id, [
+      { id: newId(), questionId: world.ids.questions.byStatus, wiring: [one, one] },
+    ]);
+    expect(events).toEqual([
+      { type: "error", error: { code: "invalid-request", message: twice } },
+      { type: "done" },
+    ]);
+    const saved = await save(id, [one, one]);
+    expect(saved).toMatchObject({
+      status: 400,
+      body: { error: { code: "invalid-request", message: twice } },
+    });
+    expect(judged).not.toHaveBeenCalled();
+  });
+
+  it("on two places of a card, and two filters on one place, it stays", async () => {
+    const id = await emptyDashboard();
+    const wiring = [wire("a", "status"), wire("a", "channel"), wire("b", "status")];
+    const events = await draftRun(id, [
+      { id: newId(), questionId: world.ids.questions.byStatus, wiring },
+    ]);
+    expect(events.filter((event) => event.type === "result")).toHaveLength(1);
+    expect((await save(id, wiring)).status).toBe(200);
+  });
+});
+
 describe("each wire judged once in a request", () => {
   // Three wires on every card: two filters to one column, one to another.
   const wiring = [wire("a", "status"), wire("b", "status"), wire("c", "channel")];

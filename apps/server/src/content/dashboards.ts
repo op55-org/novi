@@ -635,10 +635,11 @@ function checkDocument(document: DashboardDocument): void {
   }
   checkFilters(document.parameters);
   const parameterIds = new Set(document.parameters.map((parameter) => parameter.id));
-  checkWires(
-    parameterIds,
-    document.cards.flatMap((card) => (card.kind === "question" ? [card.wiring ?? []] : [])),
+  const wirings = document.cards.flatMap((card) =>
+    card.kind === "question" ? [card.wiring ?? []] : [],
   );
+  checkWires(parameterIds, wirings);
+  checkRepeatedWires(wirings);
 }
 
 /**
@@ -686,6 +687,7 @@ function checkDraft(draft: DashboardDraftRun): void {
     new Set(draft.parameters.map((parameter) => parameter.id)),
     draft.cards.map((card) => card.wiring),
   );
+  checkRepeatedWires(draft.cards.map((card) => card.wiring));
 }
 
 /** Refuses filters that share an id or a name in the address. */
@@ -696,6 +698,26 @@ function checkFilters(parameters: readonly Parameter[]): void {
   const slugs = new Set(parameters.map((parameter) => parameter.slug));
   if (slugs.size !== parameters.length)
     throw invalid("Two filters have the same name in the address.");
+}
+
+/**
+ * Refuses a card wired to one filter twice at the same target (`targetKey`:
+ * the same tag, or the same column at the same step); one filter on two
+ * targets of a card stays. Held to what a save or a draft sends, so
+ * wiring stored before, on a card the sender may not see, refuses nobody.
+ */
+function checkRepeatedWires(wirings: readonly (readonly CardWiring[])[]): void {
+  for (const wiring of wirings) {
+    const seen = new Set(
+      wiring.map((wire) => JSON.stringify([wire.parameterId, targetKey(wire.target)])),
+    );
+    if (seen.size !== wiring.length) {
+      throw new NoviError(
+        "invalid-request",
+        "A card is wired to the same filter twice in the same place.",
+      );
+    }
+  }
 }
 
 /** Refuses wiring to a filter the dashboard does not have. */

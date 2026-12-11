@@ -2923,7 +2923,8 @@ too, for scheduled reports.
   of that step, of its joins, one foreign key away, or a custom column; or
   a tag of its SQL) and fit the filter's type. It is authorized as the
   card's question composed with that filter, so it needs `query` on what it
-  reads (`native` for a tag). A refusal names the filter
+  reads (`native` for a tag). A card may wire a filter to several places,
+  each once. A refusal names the filter
   (`details.parameterId`). A wire is new or changed when it is on
   another question or card, to another filter or target, on a question of
   the dashboard's own whose query the save makes or changes, or when its
@@ -3014,7 +3015,8 @@ too, for scheduled reports.
   and its draft is held whole to the bounds the save holds a document to
   before anything of it is judged: its size (`MAX_DASHBOARD_BYTES` for
   its cards and filters, each query of it held to a question's bound),
-  its cards' ids, its filters, and its wires to filters it has; one over
+  its cards' ids, its filters, its wires to filters it has, and no
+  filter wired twice to one place on a card; one over
   a bound is refused whole, in the save's words. A stored filter changed
   in what it asks, or left out, by someone who may not see every card is
   refused whole too, before any card is judged (see "What someone who may
