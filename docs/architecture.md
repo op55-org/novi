@@ -2427,8 +2427,9 @@ says how.
   value ("Revenue, North"); stacked, each number stacks apart. Lines and
   areas are drawn in the axis's order whatever the rows' order. Bars along
   times need times grouped by a unit: Herceg makes bars as wide as the two
-  closest times allow. A combo's bars on both axes stand side by side,
-  along names, times, and numbers alike. Bars and areas start at zero,
+  closest times allow, so a combo along single times draws its measures
+  as lines unless one is set to bars. A combo's bars on both axes stand
+  side by side, along names, times, and numbers alike. Bars and areas start at zero,
   which a logarithmic axis does not have: an axis with either on it stays
   linear, and the settings say so.
 - **Measures of sizes far apart stand on two axes.** A combo's and a

@@ -15,6 +15,7 @@ import {
   storedColumns,
   type VisualizationImplementation,
 } from "../src/index.ts";
+import { faultsOf } from "./every.ts";
 import { fixtureResults, registry, staticContext } from "./helpers.ts";
 
 /**
@@ -189,4 +190,48 @@ describe("pickers that may not share a column", () => {
       expect(offered(first, { [b]: value(second) })).not.toContain(name);
     });
   }
+});
+
+describe("a combined chart along single times", () => {
+  /** Orders at single times, each time once, or some twice. */
+  const atTimes = (repeat: boolean) =>
+    fixtures.makeResult(
+      [
+        { name: "at", displayName: "At", baseType: "datetime", kind: "raw" },
+        { name: "total", displayName: "Total", baseType: "float", kind: "raw", role: "measure" },
+        { name: "items", displayName: "Items", baseType: "integer", kind: "raw", role: "measure" },
+      ],
+      [0, 1, 2, 3, 4, 5].map((index) => [
+        Date.UTC(2025, 2, 10, 9, repeat ? Math.floor(index / 2) : index),
+        100 + index,
+        1 + (index % 3),
+      ]),
+    );
+  const offeredX = async (result: ResultSet) => {
+    const { panel } = await registry.load("combo");
+    const x = columnPickers(panel).find((picker) => picker.key === "x");
+    if (x === undefined) throw new Error("no x picker");
+    return offeredColumns(x, {
+      panel,
+      columns: result.columns,
+      stats: resultStats(result),
+      stored: {},
+      resolved: () => undefined,
+    }).map((column) => column.name);
+  };
+
+  it("offers times where each is one row's place, and draws them as lines", async () => {
+    const result = atTimes(false);
+    expect(await offeredX(result)).toContain("at");
+    const combo = await registry.load("combo");
+    const drawn = drawWith(combo, "combo", result, { x: "at" }, staticContext());
+    expect(drawn.settings).toMatchObject({
+      seriesSettings: { total: { display: "line" }, items: { display: "line" } },
+    });
+    expect(faultsOf(combo, "combo", result, { x: "at" })).toEqual([]);
+  });
+
+  it("offers no times two rows share: alone along the axis, a place holds one row", async () => {
+    expect(await offeredX(atTimes(true))).not.toContain("at");
+  });
 });
