@@ -1,0 +1,87 @@
+# A question over two data sources: Orders of the sample data joined with
+# Channels of Marketing, a second data source (DuckDB over a CSV file the
+# preparation writes), on their channel, with no key between them; then
+# counted by Marketing's team, charted, and saved. The join's list of data
+# offers the question's own data source first, then Marketing, each under
+# its name; the sentence names Marketing where the question reads it.
+# Every column of every order is more than the installation's cap on what
+# is combined (100,000 values: rows times columns), so the join alone is
+# refused; two of Orders' columns are under it, and it runs; counted by
+# team, only the channel of each order is read, and it runs.
+# Prepared by combined-prepare.mjs.
+#
+#   node scripts/screenshot.mjs --base <url> --viewport-only --strict \
+#     --sizes desktop,phone --script scripts/walkthroughs/combined.steps
+
+/question/new
+  fill=role=combobox[name="Search tables and saved questions"]::ord
+  click=role=group[name="Sample data"] >> role=option[name="Orders"]
+  expect=css=.viz-grid
+  click=role=button[name="Add to the question"]
+  click=role=option[name="Data from another table"]
+  # The question's own data source first, then the others the person may build on.
+  expect=role=group[name="Sample data"] >> role=option[name="Customers"]
+  expect=role=group[name="Marketing"] >> role=option[name="Channels"]
+  expect-none=text=Looking for tables and saved questions…
+  wait=300
+  shot=01-other-sources
+  # A search asks each data source for what is typed.
+  fill=role=combobox[name="Search tables and saved questions"]::chan
+  expect=role=group[name="Marketing"] >> role=option[name="Channels"]
+  expect-none=role=group[name="Sample data"]
+  expect-none=text=Looking for tables and saved questions…
+  wait=300
+  shot=01b-searched
+  click=role=group[name="Marketing"] >> role=option[name="Channels"]
+  # No key leads from one data source to another: a column of each.
+  click=role=combobox[name="Column of Orders"]
+  click=role=option[name="Channel"]
+  click=role=combobox[name="Column of Channels"]
+  click=role=option[name="Channel"]
+  click=role=radio[name="Only rows that match in both"]
+  expect=role=button[name="Add Channels"]
+  wait=300
+  shot=02-paired
+  click=role=button[name="Add Channels"]
+  expect=role=button[name="Data from another table: Channels from Marketing"]
+  # Refused, never cut: every column of Orders is over the cap.
+  expect=text=Orders has more than 100,000 values to combine.
+  expect=role=button[name="Retry"]
+  wait=400
+  shot=03-over-the-cap
+  # Fewer of its columns: the refusal's middle way, under the cap.
+  click=role=button[name="Add to the question"]
+  click=role=option[name="Which columns to show"]
+  click=role=checkbox[name=/^ID$/]
+  click=role=checkbox[name=/^Customer ID$/]
+  click=role=checkbox[name=/^Status$/]
+  click=role=checkbox[name=/^Created at$/]
+  click=role=checkbox[name=/^Discount$/]
+  click=role=button[name="Show these columns"]
+  expect=role=button[name=/^Columns: /]
+  expect=css=.viz-grid
+  expect-none=text=values to combine
+  wait=400
+  shot=04-fewer-columns
+  # Every column again, then counted by Marketing's team, as any question is.
+  click=role=button[name=/^Columns: /]
+  click=role=button[name="All columns"]
+  expect-none=role=button[name=/^Columns: /]
+  click=role=button[name="Add to the question"]
+  click=role=option[name="Summary"]
+  click=role=option[name="Count of rows"]
+  expect=role=button[name="Measure: Count"]
+  click=role=button[name="Add to the question"]
+  click=role=option[name="Grouping"]
+  click=role=option[name=/^Team/]
+  expect=css=.viz-chart
+  wait=600
+  shot=05-by-team
+  click=role=button[name="Save"]
+  expect=role=dialog[name="Save question"]
+  fill=role=dialog >> role=textbox[name="Name"]::Orders by marketing team
+  click=role=dialog >> role=button[name="Save"]
+  expect=role=textbox[name="Question name"]
+  expect=css=.viz-chart
+  wait=400
+  shot=06-saved

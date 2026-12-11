@@ -15,7 +15,7 @@ layers finished one at a time.
 | 3. Dashboards | Put questions on a dashboard, arrange them, add text, and add filters wired to cards. |
 | 4. SQL | Write SQL with parameters, chart it, and use it on dashboards. |
 | 5. Share safely | Invite people, make groups, grant content and data access, write row policies, and turn on OpenID Connect. |
-| 6. Breadth | The rest of the chart types; MySQL; joins, custom columns, and questions built on questions in the builder; drill-through and cross-filtering; time ranges and auto-refresh. |
+| 6. Breadth | The rest of the chart types; MySQL; joins, custom columns, and questions built on questions in the builder; joins of a table or saved question of another data source, combined on the server under a cap ([Questions over several data sources](architecture.md#questions-over-several-data-sources)); drill-through and cross-filtering; time ranges and auto-refresh. |
 | 7. Warehouses | Connect ClickHouse, Amazon Redshift, and InfluxDB, and work on tables of billions of rows: the first-release rules of [Large data](architecture.md#large-data), proved as it describes. |
 | 8. Run it | Docker image, compose file, AWS templates, backup and restore, the data model and settings screens. |
 

@@ -7,6 +7,7 @@ export {
 } from "./context.ts";
 export * from "./driver-kit.ts";
 export { clickhouseDriver } from "./drivers/clickhouse/driver.ts";
+export { duckdbCombiner } from "./drivers/duckdb/combine.ts";
 export {
   type DuckdbDriverOptions,
   type DuckdbOpenFailure,
@@ -18,6 +19,19 @@ export { mysqlDriver } from "./drivers/mysql/driver.ts";
 export { postgresDriver } from "./drivers/postgres/driver.ts";
 export { redshiftDriver } from "./drivers/redshift/driver.ts";
 export { sqliteDriver } from "./drivers/sqlite/driver.ts";
+export {
+  type HoldOptions,
+  heldBytes,
+  holdRows,
+  type KeepOptions,
+  type Kept,
+  type KeptColumn,
+  type KeptEnd,
+  type KeptValue,
+  keep,
+  keptInstant,
+  plainDecimal,
+} from "./keep.ts";
 export {
   isLoopbackAddress,
   isLoopbackName,

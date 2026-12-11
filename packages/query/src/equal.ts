@@ -32,15 +32,43 @@ export function sameField(a: FieldOrigin | undefined, b: FieldOrigin | undefined
 }
 
 /**
- * Whether two columns read the same column of the same table, however it
- * was reached. Between two questions, whose sources differ, this is all
- * that can be compared: a path of keys means something only from its own
- * source.
+ * Whether a field of one question and a field of another read the same
+ * column of the same table of the same data source, however each was
+ * reached: a path of keys means something only from its own question's
+ * source, so it is not compared. Each field is of the data source it names
+ * (`FieldOrigin.datasourceId`: a table a join reads of another data
+ * source), or else of its own question's (`aSource`, `bSource`). So a
+ * question of Ledger reading `accounts` and a question of Shop joining
+ * Ledger's `accounts` read one column, and two tables of one name in two
+ * data sources are two tables. Within one question, `sameField` says it.
  */
-export function sameTableColumn(a: FieldOrigin | undefined, b: FieldOrigin | undefined): boolean {
+export function sameColumnAcross(
+  a: FieldOrigin | undefined,
+  aSource: string,
+  b: FieldOrigin | undefined,
+  bSource: string,
+): boolean {
   return (
     a !== undefined &&
     b !== undefined &&
+    (a.datasourceId ?? aSource) === (b.datasourceId ?? bSource) &&
+    a.schema === b.schema &&
+    a.table === b.table &&
+    a.column === b.column
+  );
+}
+
+/**
+ * Whether two columns of one query read the same column of the same table,
+ * however it was reached. A table of another data source than the query's
+ * names it (`FieldOrigin.datasourceId`), so it is never one of the query's
+ * own.
+ */
+function sameTableColumn(a: FieldOrigin | undefined, b: FieldOrigin | undefined): boolean {
+  return (
+    a !== undefined &&
+    b !== undefined &&
+    a.datasourceId === b.datasourceId &&
     a.schema === b.schema &&
     a.table === b.table &&
     a.column === b.column

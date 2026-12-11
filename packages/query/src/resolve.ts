@@ -2,6 +2,8 @@ import type {
   ColumnExpr,
   ColumnInfo,
   Expr,
+  FieldOrigin,
+  JoinSource,
   Json,
   MetadataProvider,
   OrderBy,
@@ -63,6 +65,14 @@ export interface ResolveOptions {
    */
   supports?: ReadonlySet<string> | undefined;
   /**
+   * The functions the engine that combines data sources can run, for a
+   * question that reads more than one: what runs in the combining step
+   * (`plan`) is checked against these instead of `supports`, from the
+   * first join of another data source on. Absent, `supports` is checked
+   * throughout.
+   */
+  combines?: ReadonlySet<string> | undefined;
+  /**
    * Whether to offer and accept only what the person may build on: scopes
    * leave out the columns of tables whose metadata says they are not
    * `buildable`, and an edit that would make a query read such a table it
@@ -86,6 +96,7 @@ export function resolve(
     metadata,
     options.functions ?? builtinFunctions(),
     options.supports,
+    options.combines,
   );
   return resolver.query(query);
 }
@@ -133,15 +144,23 @@ class Resolver {
   readonly metadata: MetadataProvider;
   readonly functions: FunctionRegistry;
   readonly supports: ReadonlySet<string> | undefined;
+  readonly combines: ReadonlySet<string> | undefined;
+  /** The functions calls are checked against where the resolver is: `supports`, or `combines` in the combined part. */
+  checking: ReadonlySet<string> | undefined;
+  /** The query's own data source; empty for an expression resolved alone. */
+  own = "";
 
   constructor(
     metadata: MetadataProvider,
     functions: FunctionRegistry,
     supports: ReadonlySet<string> | undefined,
+    combines?: ReadonlySet<string> | undefined,
   ) {
     this.metadata = metadata;
     this.functions = functions;
     this.supports = supports;
+    this.combines = combines;
+    this.checking = supports;
   }
 
   report(path: readonly PathSegment[], code: DiagnosticCode, message: string): void {
@@ -149,7 +168,16 @@ class Resolver {
   }
 
   query(query: StructuredQuery): ResolvedQuery {
+    this.own = query.datasourceId;
     const source = this.relation(query.source, ["source"]);
+    if (source.type === "question" && source.datasource !== undefined) {
+      this.report(
+        ["source"],
+        "invalid-clause",
+        "A question starts from a table or saved question of its own data source. Join this one instead.",
+      );
+    }
+    const split = this.combinedFrom(query, source);
     const stages: ResolvedStage[] = [];
     query.stages.forEach((stage, index) => {
       const previous = stages[index - 1];
@@ -165,7 +193,7 @@ class Resolver {
             ),
           )
         : this.relationColumns(source, { kind: "source" });
-      const resolved = this.stage(stage, index, input, columns, previous === undefined);
+      const resolved = this.stage(stage, index, input, columns, previous === undefined, split);
       // A step that neither groups nor sorts keeps the order of the step before it.
       if (resolved.someRows && !resolved.grouped && previous !== undefined && !previous.someRows) {
         resolved.someRows = false;
@@ -176,18 +204,95 @@ class Resolver {
     return { query, source, stages, diagnostics: this.diagnostics, functions: this.functions };
   }
 
+  /**
+   * Where the combined part of a question begins, as `plan` splits it: the
+   * stage and the join of its first join of another data source (or of a
+   * question that is combined), or the start of the first stage when the
+   * question starts from a combined question. Undefined for a question of
+   * one data source. Only `combines` depends on it.
+   */
+  combinedFrom(
+    query: StructuredQuery,
+    source: ResolvedRelation,
+  ): { stage: number; join: number } | undefined {
+    if (source.type === "question" && source.combined === true) return { stage: 0, join: 0 };
+    for (const [index, stage] of query.stages.entries()) {
+      const join = (stage.joins ?? []).findIndex((each) => this.elsewhere(each.source));
+      if (join >= 0) return { stage: index, join };
+    }
+    return undefined;
+  }
+
+  /** Whether a join's source makes its stage combined: another data source's, or a combined question. */
+  elsewhere(source: JoinSource): boolean {
+    if (source.type === "table") return source.datasourceId !== undefined;
+    const question = this.metadata.question(source.questionId);
+    if (question === undefined) return false;
+    return question.combined === true || this.otherSource(question.datasourceId) !== undefined;
+  }
+
+  /**
+   * A field a question of `datasourceId` (absent: the query's own) says a
+   * column comes from, as this query reads it: a field of its own data
+   * source names none, and one of any other names its own.
+   */
+  fieldFrom(
+    field: FieldOrigin | undefined,
+    datasourceId: string | undefined,
+  ): FieldOrigin | undefined {
+    if (field === undefined || datasourceId === undefined) return field;
+    const of = this.otherSource(field.datasourceId ?? datasourceId);
+    const rebased: FieldOrigin = { ...field };
+    if (of === undefined) delete rebased.datasourceId;
+    else rebased.datasourceId = of;
+    return rebased;
+  }
+
+  /** A data source id when it is not the query's own. */
+  otherSource(datasourceId: string | undefined): string | undefined {
+    return datasourceId === undefined || datasourceId === this.own ? undefined : datasourceId;
+  }
+
   /** Looks up a table or question. */
-  relation(source: Source, path: readonly PathSegment[]): ResolvedRelation {
+  relation(source: Source | JoinSource, path: readonly PathSegment[]): ResolvedRelation {
     if (source.type === "table") {
-      const relation = this.metadata.table({ schema: source.schema, table: source.table });
-      if (relation) return { type: "table", table: source, relation };
       const name = source.schema ? `${source.schema}.${source.table}` : source.table;
+      const other = "datasourceId" in source ? source.datasourceId : undefined;
+      if (other !== undefined) {
+        // Another data source's table: one the person may not use reads as one that is not there.
+        const found = this.metadata.source?.(other);
+        const relation = found?.table({ schema: source.schema, table: source.table });
+        if (found && relation) {
+          return {
+            type: "table",
+            table: { type: "table", schema: source.schema, table: source.table },
+            relation,
+            datasource: { id: other, name: found.name },
+          };
+        }
+      } else {
+        const relation = this.metadata.table({ schema: source.schema, table: source.table });
+        if (relation) return { type: "table", table: source, relation };
+      }
       this.report(path, "unknown-table", `The table ${name} does not exist or you cannot see it.`);
       return { type: "missing" };
     }
     const question = this.metadata.question(source.questionId);
-    if (question) {
-      return { type: "question", questionId: source.questionId, ...question };
+    const other = this.otherSource(question?.datasourceId);
+    // A question of another data source reads as one that is not there to a
+    // provider that knows no other data source.
+    const found = other === undefined ? undefined : this.metadata.source?.(other);
+    if (question && (other === undefined || found !== undefined)) {
+      return {
+        type: "question",
+        questionId: source.questionId,
+        name: question.name,
+        columns: question.columns,
+        ...(other !== undefined && found !== undefined
+          ? { datasource: { id: other, name: found.name } }
+          : {}),
+        ...(question.combined === true ? { combined: true } : {}),
+      };
     }
     this.report(
       path,
@@ -208,12 +313,28 @@ class Resolver {
       from.kind === "join" ? { type: "column", name, join: from.alias } : { type: "column", name };
     if (relation.type === "table") {
       return relation.relation.columns.map((info) =>
-        tableColumn(info, relation.relation, from, ref(info.name), outputName(info.name), prefix),
+        tableColumn(
+          info,
+          relation.relation,
+          from,
+          ref(info.name),
+          outputName(info.name),
+          prefix,
+          relation.datasource?.id,
+        ),
       );
     }
     if (relation.type === "question") {
       return relation.columns.map((column, index) =>
-        describedColumn(column, index, from, ref(column.name), outputName(column.name), prefix),
+        describedColumn(
+          column,
+          index,
+          from,
+          ref(column.name),
+          outputName(column.name),
+          prefix,
+          this.fieldFrom(column.field, relation.datasource?.id),
+        ),
       );
     }
     return [];
@@ -236,8 +357,15 @@ class Resolver {
     input: ResolvedRelation,
     inputColumns: ScopeColumn[],
     first: boolean,
+    split?: { stage: number; join: number } | undefined,
   ): ResolvedStage {
     const at = (...segments: PathSegment[]): PathSegment[] => ["stages", index, ...segments];
+    /** Checks calls from join `j` on against what runs there: the data source, or the combining step. */
+    const checkFrom = (j: number) => {
+      const combined =
+        split !== undefined && (index > split.stage || (index === split.stage && j >= split.join));
+      this.checking = combined && this.combines !== undefined ? this.combines : this.supports;
+    };
     const via = first ? new ViaResolver(this, inputColumns) : undefined;
     const scope = this.scope(index, inputColumns, input.type === "missing", via);
 
@@ -253,6 +381,7 @@ class Resolver {
         );
       }
       aliases.add(join.alias);
+      checkFrom(j);
       const source = this.relation(join.source, at("joins", j, "source"));
       const prefix =
         source.type === "table"
@@ -278,6 +407,7 @@ class Resolver {
       joins.push(resolvedJoin);
     });
     scope.joins = joins;
+    checkFrom(Number.POSITIVE_INFINITY);
 
     // Custom columns, each reading those before it.
     const custom: ResolvedNamed[] = [];
@@ -734,11 +864,13 @@ class Resolver {
     } else if (isAggregate && aggregates === "inside") {
       this.report(path, "aggregate-not-allowed", "A summary cannot contain another summary.");
     }
-    if (this.supports && !this.supports.has(fn.name)) {
+    if (this.checking && !this.checking.has(fn.name)) {
       this.report(
         path,
         "unsupported-function",
-        `This data source cannot compute ${fn.displayName}.`,
+        this.checking === this.combines && this.combines !== this.supports
+          ? `${fn.displayName} cannot be computed where data sources are combined.`
+          : `This data source cannot compute ${fn.displayName}.`,
       );
     }
     const options = this.options(fn, expr.options, path);

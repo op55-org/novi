@@ -227,7 +227,7 @@ export function followedKeys(stage: ResolvedStage, metadata: MetadataProvider): 
       column,
       target: foreignKeyOf(column, metadata),
       origin:
-        column.read.type === "table" || !column.field
+        column.read.type === "table" || !column.field || column.field.datasourceId !== undefined
           ? undefined
           : { schema: column.field.schema, table: column.field.table },
     }));

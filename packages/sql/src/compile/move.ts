@@ -36,7 +36,7 @@ export interface Moved {
 
 /** The saved questions a query reads, by id, as the compiler has them. */
 export type Questions = Readonly<
-  Record<string, { type: "structured"; resolved: ResolvedQuery } | { type: "native" }>
+  Record<string, { type: "structured"; resolved: ResolvedQuery } | { type: "native" | "input" }>
 >;
 
 /** One column of a stage's scope, by where it is read from. */

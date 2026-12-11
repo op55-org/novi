@@ -1877,9 +1877,10 @@ createApp({ ...deps, tools });
 `context` holds the services, the subject (the person with the
 invocation), an `actor` for audit events, a `checker` that decides for this
 call, the call's `signal`, what results may hold (`results`), the rows per
-answer, the site's origin for links, one `now`, and `used()`, which tells
-the budgets what the call used beyond itself (statements, rows, bytes
-read).
+answer, the site's origin for links, one `now`, `takeStatements()`, which
+takes the statements a call is about to run from the budgets, all or
+none, and `used()`, which tells the budgets what the call returned and
+read (rows, bytes).
 
 What every tool must hold to:
 

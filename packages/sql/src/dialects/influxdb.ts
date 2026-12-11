@@ -852,6 +852,8 @@ export const influxdb: Dialect = {
   session: {},
   maxInList: 65_535,
   joinStrategies: new Set(["left", "inner", "right", "full"]),
+  // The 56 letters whose case arrived in Unicode 17 fold otherwise.
+  departures: new Set(["case"]),
   functions,
   quoteIdentifier: quoteWith('"'),
   namesParams: true,

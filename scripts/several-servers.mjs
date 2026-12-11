@@ -17,6 +17,7 @@
 // | takeover-kill   | The same when that server is killed (SIGKILL): the taker waits out the lease. The dead server's statement ends within seconds where PostgreSQL checks for dead clients (14 and later), so never two at once there. |
 // | suspension      | A server stopped (SIGSTOP) for 15 s with statements running survives, joins again, and answers; the limit is passed only by the stopped server's own statements, which the others no longer count (the stated exception). |
 // | lifetime        | Changing a source's cache lifetime again and again while two servers replace its cached results: every change and every run is answered. |
+// | combined        | A question over two data sources on two servers. Server 0 is stopped (SIGTERM) 20 s into an input of 30 s that server 1's same question waits on: server 1 takes the input over, never two at once, and answers. Then server 0 is stopped (SIGTERM), and later killed (SIGKILL), a few seconds into combining a step that takes several times that alone: it ends at once, and server 1 answers the question after it. |
 // | synced          | A synced source on two servers sharing a folder of copies: the server syncing it is suspended (SIGSTOP) just before publishing, the other takes the sync over when its lease runs out, and the first, resumed, publishes nothing and leaves the published copy as it was; questions on both servers are answered. Then the server syncing it is suspended after publishing, before reading the copy's tables: resumed after the other took the sync over, it writes nothing of the source's state. About six minutes: a job's lease is two. |
 //
 // PostgreSQL is the server NOVI_TEST_POSTGRES_URL names (an administrator
@@ -188,21 +189,60 @@ async function installation(url, name) {
       state.revision = answer.revision;
       return answer.id;
     },
+    /** The settings of a PostgreSQL data source on the installation's source database. */
+    sourceSettings: () => ({
+      host: sourceUrl.hostname,
+      port: Number(sourceUrl.port),
+      database: source,
+      user: decodeURIComponent(sourceUrl.username),
+      password: decodeURIComponent(sourceUrl.password),
+      tls: "disable",
+      maxConnections: 10,
+    }),
+    /** Runs `text` on the source database, as its owner. */
+    async sourceSql(text) {
+      const client = new pg.Client({ connectionString: sourceUrl.toString() });
+      await client.connect();
+      try {
+        return await client.query(text);
+      } finally {
+        await client.end();
+      }
+    },
+    /** How many statements run on the source database now whose text holds `fragment`. */
+    async activeWith(fragment) {
+      const { rows } = await admin.query(
+        `select count(*)::int as n from pg_stat_activity
+          where datname = $1 and state = 'active' and strpos(query, $2) > 0
+            and pid <> pg_backend_pid()`,
+        [source, fragment],
+      );
+      return rows[0].n;
+    },
+    /** Waits until data source `id` lists each of `names` as a table. */
+    async tablesOf(id, names) {
+      await until(
+        async () => {
+          const response = await self.request(
+            0,
+            "GET",
+            `/api/v1/datasources/${id}/table-list?limit=100`,
+          );
+          if (response.status !== 200) return false;
+          const listed = new Set((await response.json()).tables.map((table) => table.name));
+          return names.every((name) => listed.has(name));
+        },
+        60_000,
+        `Data source ${id} did not list ${names.join(", ")} within a minute.`,
+      );
+    },
     /** Sets up the first administrator, and adds the data source with these settings. */
     async setUp(settings) {
       await self.setUpAdmin();
       const created = await self.request(0, "POST", "/api/v1/datasources", {
         name: "Counting source",
         engine: "postgres",
-        settings: {
-          host: sourceUrl.hostname,
-          port: Number(sourceUrl.port),
-          database: source,
-          user: decodeURIComponent(sourceUrl.username),
-          password: decodeURIComponent(sourceUrl.password),
-          tls: "disable",
-          maxConnections: 10,
-        },
+        settings: self.sourceSettings(),
         profiling: false,
         access: "query",
         ...settings,
@@ -240,12 +280,20 @@ async function installation(url, name) {
     probe: (seconds, tag) =>
       `select (select count(*) from pg_stat_activity where datname = current_database() and state = 'active' and query like '%novi' || '-probe%')::int as running, pg_sleep(${seconds}) is null as slept, 'novi-probe ${tag}' as tag`,
     /** Runs `text` on server `index`; resolves with the stream's error, or how many were running. */
-    async run(index, text, options = {}) {
+    run(index, text, options = {}) {
+      return self.ask(
+        index,
+        { type: "native", version: 1, datasourceId: state.source, text, tags: [] },
+        options,
+      );
+    },
+    /** Runs `query` on server `index`; resolves with the stream's error, or its first value. */
+    async ask(index, query, options = {}) {
       const asked = Date.now();
       let body = "";
       try {
         const response = await self.request(index, "POST", "/api/v1/queries/run", {
-          query: { type: "native", version: 1, datasourceId: state.source, text, tags: [] },
+          query,
           ...(options.fresh ? { fresh: true } : {}),
         });
         body = await response.text();
@@ -275,6 +323,7 @@ async function installation(url, name) {
             ? null
             : { code: "no-result", message: body.slice(0, 200) },
         running: result?.result?.data?.[0]?.[0] ?? null,
+        value: result?.result?.data?.[0]?.[0] ?? null,
       };
     },
     /** What runs on the source now: each probe statement's tag and when it began. */
@@ -447,6 +496,8 @@ const CHECKS = {
       await on.close(keep);
     }
   },
+
+  combined,
 
   synced,
 
@@ -743,6 +794,170 @@ async function synced(url, keep) {
   } finally {
     await on.close(keep);
     await standIn.stop();
+  }
+}
+
+/** Rows a side of the combining step that takes several seconds alone (two threads). */
+const COMBINED_ROWS = 100_000;
+
+/**
+ * A question over two data sources (two PostgreSQL data sources on the
+ * installation's source database) on two servers, each server stopped in
+ * the middle of it: while an input runs at its source, which the other
+ * server's same question waits on, and while it combines.
+ */
+async function combined(url, keep) {
+  const on = await installation(url, "combined");
+  const lines = [];
+  let ok = true;
+  // Room for both inputs of the combining step below.
+  const env = { NOVI_COMBINE_MAX_VALUES: String(4 * COMBINED_ROWS) };
+  try {
+    await on.sourceSql(`
+      create table orders (id int primary key, customer_id int not null);
+      insert into orders select i, i from generate_series(1, ${COMBINED_ROWS}) i;
+      create table customers (id int primary key);
+      insert into customers select i from generate_series(1, ${COMBINED_ROWS}) i;
+      create function pause(seconds double precision) returns boolean
+        language plpgsql volatile as $$ begin perform pg_sleep(seconds); return true; end $$;
+      -- Its statement runs 30 s, once, whatever reads it.
+      create view slow_orders as
+        with paused as materialized (select pause(30) as paused)
+        select o.id, o.customer_id from orders o, paused where o.id <= 100;
+    `);
+    await on.start(0, { env });
+    await on.start(1, { env });
+    await on.setUpAdmin();
+    const sources = {};
+    for (const name of ["Orders", "Customers"]) {
+      sources[name] = await on.addSource({
+        name,
+        engine: "postgres",
+        settings: on.sourceSettings(),
+        statementLimit: 4,
+        cacheTtlSeconds: 600,
+        profiling: false,
+        access: "query",
+      });
+    }
+    await on.tablesOf(sources.Orders, ["orders", "slow_orders"]);
+    await on.tablesOf(sources.Customers, ["customers"]);
+    const column = (name, join) => ({ type: "column", name, ...(join ? { join } : {}) });
+    const call = (fn, args) => ({ type: "call", fn, args });
+    const question = (table, on) => ({
+      type: "structured",
+      version: 1,
+      datasourceId: sources.Orders,
+      source: { type: "table", schema: "public", table },
+      stages: [
+        {
+          joins: [
+            {
+              alias: "c",
+              strategy: "inner",
+              source: {
+                type: "table",
+                datasourceId: sources.Customers,
+                schema: "public",
+                table: "customers",
+              },
+              on,
+            },
+          ],
+          aggregations: [{ name: "n", expr: call("count", []) }],
+        },
+      ],
+    });
+    const same = call("=", [column("customer_id"), column("id", "c")]);
+    const answered = (answer) =>
+      answer.error
+        ? `refused: ${describeError(answer.error)}`
+        : `answered ${answer.value} after ${answer.ms} ms`;
+
+    // 1. Stopped while an input runs: the other server, waiting on that input, takes it over.
+    {
+      const slow = question("slow_orders", same);
+      const began = Date.now();
+      const runner = on.ask(0, slow);
+      await until(
+        async () => (await on.activeWith("slow_orders")) === 1,
+        10_000,
+        "The slow input did not start.",
+      );
+      await sleep(1_000);
+      const waiter = on.ask(1, slow);
+      await sleep(19_000);
+      const exit = await on.signal(0, "SIGTERM");
+      let most = 0;
+      let sampling = true;
+      const sampler = (async () => {
+        while (sampling) {
+          most = Math.max(most, await on.activeWith("slow_orders"));
+          await sleep(100);
+        }
+      })();
+      const answer = await waiter;
+      sampling = false;
+      await sampler;
+      const ran = await runner;
+      const passed = answer.error === null && Number(answer.value) === 100 && most <= 1;
+      ok &&= passed;
+      lines.push(
+        `SIGTERM to a server 20 s into an input of 30 s that the other server's same question waits on (load ${load()}): it ended ${JSON.stringify({ code: exit?.code, signal: exit?.signal })} in ${exit?.tookMs} ms; its client was told ${ran.error ? describeError(ran.error) : "the answer"}`,
+        `  the waiter, ${Math.round((Date.now() - began) / 1000)} s old, was ${answered(answer)}; the most of that input's statements running at once after the signal: ${most} (at most 1)`,
+        `  the waiter's server logged: ${JSON.stringify(on.warnings(1))}`,
+      );
+    }
+
+    // 2. Stopped, then killed, while it combines: it ends at once; the other server answers.
+    const heavy = question(
+      "orders",
+      call("or", [
+        same,
+        call("=", [
+          call("+", [column("customer_id"), { type: "literal", value: 1 }]),
+          column("id", "c"),
+        ]),
+      ]),
+    );
+    const expected = 2 * COMBINED_ROWS - 1;
+    // Alone, on the other server: its inputs run and are kept, so the runs below read them kept.
+    const alone = await on.ask(1, heavy);
+    const aloneOk = alone.error === null && Number(alone.value) === expected;
+    ok &&= aloneOk;
+    lines.push(
+      `the question combining ${COMBINED_ROWS} rows a side, alone on server 1: ${answered(alone)}`,
+    );
+    for (const signal of ["SIGTERM", "SIGKILL"]) {
+      if (on.servers[0].exited) await on.start(0, { env });
+      const runner = on.ask(0, heavy);
+      // Its inputs are read kept in well under a second; past three, it combines.
+      await sleep(3_000);
+      const atSignal = await on.activeWith('"orders"');
+      const exit = await on.signal(0, signal);
+      const ran = await runner;
+      const after = await on.ask(1, heavy);
+      const logged = signal === "SIGTERM" ? on.warnings(0) : [];
+      // Ended well before the combining step could have: it was stopped, not finished.
+      const passed =
+        aloneOk &&
+        exit?.tookMs !== null &&
+        exit.tookMs < Math.max(1_000, alone.ms - 3_000) / 2 &&
+        ran.error !== null &&
+        atSignal === 0 &&
+        logged.length === 0 &&
+        after.error === null &&
+        Number(after.value) === expected;
+      ok &&= passed;
+      lines.push(
+        `${signal} to server 0 three seconds into the same question, its inputs read kept and none running at its source (${atSignal}) (load ${load()}): it ended ${JSON.stringify({ code: exit?.code, signal: exit?.signal })} in ${exit?.tookMs} ms; its client was told ${ran.error ? describeError(ran.error) : "the answer"}`,
+        ...(signal === "SIGTERM" ? [`  server 0 logged: ${JSON.stringify(logged)}`] : []),
+        `  server 1, asked after: ${answered(after)}`,
+      );
+    }
+    return { ok, lines };
+  } finally {
+    await on.close(keep);
   }
 }
 

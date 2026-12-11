@@ -10,7 +10,7 @@ export const describeTable = defineTool({
   name: "describe_table",
   title: "Describe a table",
   description:
-    "Describes one table the person may see: each field's name, type, and meaning (its semantic type), whether it may be missing, the table's keys and the tables its foreign keys point to, and what its data source's engine supports: whether questions can be built on it, the functions a query document may call there, and the languages a query may be written in by hand. Use the field names in query documents.",
+    "Describes one table the person may see: each field's name, type, and meaning (its semantic type), whether it may be missing, the table's keys and the tables its foreign keys point to, and what its data source's engine supports: whether questions can be built on it, the functions a query document may call there, and the languages a query may be written in by hand. Use the field names in query documents. Where the person may run queries on it, a query of another data source may join it by naming its data source (see check_query).",
   scope: "content:read",
   discloses: "metadata",
   effects: { readOnly: true, idempotent: true },

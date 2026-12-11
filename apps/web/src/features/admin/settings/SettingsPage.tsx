@@ -314,6 +314,11 @@ function SettingsForm({ saved }: { saved: SettingsRead }) {
       </Field>
       {kept(t("Runs kept (days)"), "runsKept", 1, runsError)}
       {kept(t("Audit trail kept (days)"), "auditKept", MIN_AUDIT_KEPT_DAYS, auditError)}
+      {/* Set where the server is started (`docs/running.md`), so shown and not changed. */}
+      <dl className="settings-form__limits">
+        <dt>{t("Values combined from several data sources")}</dt>
+        <dd>{base.limits.combineValues.toLocaleString(locale())}</dd>
+      </dl>
       <DialogError
         error={error !== null && Object.keys(server).length === 0 && !nameError ? error : null}
       />

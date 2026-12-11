@@ -182,7 +182,7 @@ export function QuestionSentence({
           signal,
           metadata.tables,
         );
-        return withTables(known, plan.held);
+        return withTables(known, plan.held, next.datasourceId);
       },
       // One gate for every edit: it is applied when the question it makes reads nothing the
       // page does not hold, made again with each round of tables read until then.
@@ -193,7 +193,7 @@ export function QuestionSentence({
           if (result.refused !== undefined) return result;
           const plan = planTables(queryClient, result.query, questions(given), metadata.tables);
           if (plan.missing.length === 0) {
-            const ready = withTables(given, plan.held);
+            const ready = withTables(given, plan.held, result.query.datasourceId);
             focusAfter.current ??= "any";
             onEdit((current) => edit(current, ready));
             return result;
@@ -206,7 +206,7 @@ export function QuestionSentence({
               signal,
               metadata.tables,
             );
-            given = withTables(given, read.held);
+            given = withTables(given, read.held, result.query.datasourceId);
           } catch (error) {
             if (signal?.aborted) return undefined;
             throw error;

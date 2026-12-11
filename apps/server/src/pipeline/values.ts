@@ -15,19 +15,18 @@ import {
   type ParameterTarget,
   type ParameterValues,
   type ResultSet,
-  type Stage,
   type StructuredQuery,
   type TableAccess,
   typeFamily,
   valueAt,
 } from "@novi/core";
-import { type ParameterWiring, parameterFilter } from "@novi/query";
+import { type Listing, type ParameterWiring, parameterFilter } from "@novi/query";
 import { and, eq, isNull } from "drizzle-orm";
 import { dataAllows } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
 import { dashboardCards, fields, tables } from "../db/schema.ts";
 import { inTurns, visibleDashboard } from "./operations.ts";
-import { inTurn, type RunEnvironment, type RunSpec, runQuery } from "./run.ts";
+import { authorizeOnly, inTurn, type RunEnvironment, type RunSpec, runQuery } from "./run.ts";
 
 /**
  * Value lists for filter widgets: a field's values while building
@@ -50,15 +49,24 @@ import { inTurn, type RunEnvironment, type RunSpec, runQuery } from "./run.ts";
  *   policy limits gets a run, so their policy applies.
  * - **A dashboard filter** lists what it says it lists, and nothing else: its
  *   own list (`list`), nothing for a free-form input (no `values`), and for
- *   `targets` the columns it is wired to on the cards the person may see,
- *   each as a run of what the card already reads, with the
- *   other filters' current values applied through that card's wiring (its
- *   own value is left out). Filters wired to a later step of a card's
- *   question than the listed column do not narrow it. A filter wired to a
- *   SQL question's field filter lists that field's values; the other
- *   filters do not narrow those. A card that could not be listed while
- *   others were sets `someFailed`; cards the person may not see add nothing
- *   and say nothing.
+ *   `targets` the columns it is wired to on the cards the person may see.
+ * - **A card is decided whole first.** Before any of its wires is read, its
+ *   question is decided as running it as saved is (every data source, every
+ *   table at any depth, a question in SQL anywhere in it). A card that would
+ *   be refused adds no value, and is a list that could not be made.
+ * - **Each wire lists the question cut at its column's step**: that step's
+ *   rows, with its joins and filters, before it summarizes (`listingQuery`),
+ *   as a run as saved, with the other filters' current values applied
+ *   through that card's wiring (its own value is left out). Filters wired to
+ *   a later step than the listed column do not narrow it. Where the cut
+ *   reads several data sources it is combined as any run is, under the cap,
+ *   reading the inputs the card's question reads (`plan`), which the cache
+ *   answers once the card has run. A filter wired to a SQL question's field
+ *   filter lists that field's values; the other filters do not narrow those.
+ * - **A list that cannot be had** is not a part of one: a card that could not
+ *   be listed while others were sets `someFailed`, one out of time lists
+ *   nothing (`timedOut`), and when no card could be listed the first refusal
+ *   is the answer. Cards the person may not see add nothing and say nothing.
  */
 
 /** How many values a widget is given when it does not ask for a number. */
@@ -235,10 +243,11 @@ async function fromProfileOf(
 }
 
 /**
- * Runs a list's query, whose last step lists the values: at most `wanted`
- * of them, any ones, within the listing's time. The step takes one more
- * than kept and no sort, so it takes some rows (`ResolvedStage.someRows`),
- * which the engine may stop at, and a list cut short is known to be.
+ * Runs a list's query, whose last step lists the values (or is made to, by
+ * `spec.listing`): at most `wanted` of them, any ones, within the listing's
+ * time. The step takes one more than kept and no sort, so it takes some
+ * rows (`ResolvedStage.someRows`), which the engine may stop at, and a list
+ * cut short is known to be.
  */
 async function listByRunning(
   time: ListingTime,
@@ -248,12 +257,14 @@ async function listByRunning(
 ): Promise<Listed> {
   if (time.over()) return OUT_OF_TIME;
   const last = query.stages.length - 1;
-  const some: StructuredQuery = {
-    ...query,
-    stages: query.stages.map((stage, index) =>
-      index === last ? { ...stage, limit: wanted + 1 } : stage,
-    ),
-  };
+  const some: StructuredQuery = spec.listing
+    ? query
+    : {
+        ...query,
+        stages: query.stages.map((stage, index) =>
+          index === last ? { ...stage, limit: wanted + 1 } : stage,
+        ),
+      };
   try {
     const result = await runQuery(time.env, {
       ...spec,
@@ -347,29 +358,9 @@ export async function fieldValues(
   return answer([listed], [], wanted);
 }
 
-/** A question's query cut at a filter's target, returning the distinct values of the target column. */
-function columnValuesQuery(
-  query: StructuredQuery,
-  target: Extract<ParameterTarget, { type: "column" }>,
-  parameter: Parameter,
-  search: string | undefined,
-): StructuredQuery | null {
-  const stage = query.stages[target.stage];
-  if (!stage) return null;
-  const type: BaseType | null =
-    parameter.type === "text" ? "string" : parameter.type === "number" ? "float" : "boolean";
-  const searched = searchFilter(target.column, type, search);
-  const values: Stage = {
-    filters: [
-      ...(stage.filters ?? []),
-      call("not-null", [target.column]),
-      ...(searched ? [searched] : []),
-    ],
-    breakouts: [{ name: "value", expr: target.column }],
-  };
-  if (stage.joins) values.joins = stage.joins;
-  if (stage.custom) values.custom = stage.custom;
-  return { ...query, stages: [...query.stages.slice(0, target.stage), values] };
+/** The type a search of a filter's values matches them as. */
+function searchedAs(parameter: Parameter): BaseType {
+  return parameter.type === "text" ? "string" : parameter.type === "number" ? "float" : "boolean";
 }
 
 /** What listing one wire of one card needs. */
@@ -420,8 +411,7 @@ function planList(env: RunEnvironment, wire: CardWire): ListPlan | null {
     };
   }
   if (query.type !== "structured") return null;
-  const values = columnValuesQuery(query, target, parameter, search);
-  if (values === null) {
+  if (query.stages[target.stage] === undefined) {
     return {
       key: JSON.stringify([question.id, parameter.id, target.stage]),
       list: async () => {
@@ -433,6 +423,15 @@ function planList(env: RunEnvironment, wire: CardWire): ListPlan | null {
       },
     };
   }
+  // The question up to the listed column's step, whose rows are listed.
+  const cut: StructuredQuery = { ...query, stages: query.stages.slice(0, target.stage + 1) };
+  const searched = searchFilter(target.column, searchedAs(parameter), search);
+  const listing: Listing = {
+    name: "value",
+    column: target.column,
+    filters: [call("not-null", [target.column]), ...(searched ? [searched] : [])],
+    limit: wanted + 1,
+  };
   // The other filters on the steps up to the listed column's; later steps are cut off.
   const others = wire.others.filter(
     (other) => other.target.type === "column" && other.target.stage <= target.stage,
@@ -443,10 +442,9 @@ function planList(env: RunEnvironment, wire: CardWire): ListPlan | null {
       return value === undefined ? [] : [[other.parameter.id, value]];
     }),
   );
-  const first = query.stages[0];
+  const first = cut.stages[0];
   // A plain column of the table, with nothing narrowing its rows: the field's profile may answer.
   const plain =
-    target.type === "column" &&
     target.stage === 0 &&
     query.source.type === "table" &&
     target.column.type === "column" &&
@@ -467,7 +465,8 @@ function planList(env: RunEnvironment, wire: CardWire): ListPlan | null {
   const name = target.column.name;
   return {
     key: JSON.stringify([
-      values,
+      cut,
+      listing,
       others.map((other) => [other.parameter.id, other.target]),
       applied,
     ]),
@@ -490,8 +489,9 @@ function planList(env: RunEnvironment, wire: CardWire): ListPlan | null {
           dashboardId: wire.dashboardId,
           wiring: others,
           values: applied,
+          listing,
         },
-        values,
+        cut,
         wanted,
       ),
   };
@@ -522,7 +522,7 @@ export async function parameterValues(
   if (!("plans" in planned)) return planned;
   const time = listingTime(env);
   const lists: Listed[] = [];
-  const failures: unknown[] = [];
+  const failures: unknown[] = [...planned.refused];
   await inTurns(planned.plans, env.services.pipeline.limits.perUser, async (plan) => {
     try {
       lists.push(await plan.list(time));
@@ -536,7 +536,8 @@ export async function parameterValues(
 
 /**
  * What `parameterValues` answers without running anything (a filter's own
- * list, or nothing), or the lists to run for it, each once.
+ * list, or nothing), or the lists to run for it, each once, and the
+ * refusals of the cards that may not be run.
  */
 async function planValues(
   env: RunEnvironment,
@@ -545,7 +546,7 @@ async function planValues(
   search: string | undefined,
   limit: number | undefined,
   others: ParameterValues,
-): Promise<FilterValues | { plans: ListPlan[]; wanted: number }> {
+): Promise<FilterValues | { plans: ListPlan[]; refused: unknown[]; wanted: number }> {
   const dashboard = await visibleDashboard(env, dashboardId);
   const parameters = new Map(dashboard.parameters.map((parameter) => [parameter.id, parameter]));
   const parameter = parameters.get(parameterId);
@@ -587,6 +588,7 @@ async function planValues(
     .from(dashboardCards)
     .where(and(eq(dashboardCards.dashboardId, dashboardId), eq(dashboardCards.kind, "question")));
   const plans = new Map<string, ListPlan>();
+  const refused: unknown[] = [];
   for (const card of cards) {
     if (card.questionId === null) continue;
     const wires = card.wiring.filter((wire) => wire.parameterId === parameterId);
@@ -594,6 +596,19 @@ async function planValues(
     const question = await env.scope.question(card.questionId);
     // A card the person may not see adds nothing and says nothing.
     if (!question || !(await env.scope.canViewQuestion(question))) continue;
+    // Decided whole, as running it as saved is, before any wire of it is read.
+    try {
+      await authorizeOnly(env, {
+        kind: "card",
+        origin: "saved",
+        source: { type: "question", questionId: question.id },
+        dashboardId,
+      });
+    } catch (error) {
+      if (env.signal.aborted) throw error;
+      refused.push(error);
+      continue;
+    }
     const wiring = card.wiring.flatMap((wire) => {
       const other = parameters.get(wire.parameterId);
       return other && other.id !== parameterId ? [{ parameter: other, target: wire.target }] : [];
@@ -612,5 +627,5 @@ async function planValues(
       if (plan && !plans.has(plan.key)) plans.set(plan.key, plan);
     }
   }
-  return { plans: [...plans.values()], wanted };
+  return { plans: [...plans.values()], refused, wanted };
 }

@@ -22,9 +22,14 @@ import { QUEUE_BYTES } from "./stream.ts";
  * collected or cached.
  *
  * - **Limits of its own.** At most `downloadMaxRows` rows and about
- *   `downloadMaxBytes` read, within `downloadTimeoutMs`; the file ends at
- *   the row or byte limit. It holds a place at the data source until its
- *   last row is written.
+ *   `downloadMaxBytes` read; the file ends at the row or byte limit. Its
+ *   time limit, `downloadTimeoutMs`, runs from its start (less its waits
+ *   for a turn) to the client's reading of its last byte. It holds a place
+ *   at the data source until its last row is written. A question over
+ *   several data sources is combined whole before the first byte and held
+ *   as an input is kept (`openCombined`), counted against the server's
+ *   result memory as the person's, so it holds no place to combine while
+ *   it is written.
  * - **Exact values.** Values are written as the data source gave them:
  *   numbers sent as digits stay digits (never rounded through a double),
  *   text as it is, a time sent as text as written. A time sent as a number
@@ -38,8 +43,9 @@ import { QUEUE_BYTES } from "./stream.ts";
  *   number sent as digits is written as a JSON number with those digits.
  * - **Failures.** A refusal before the first row answers as any route does.
  *   After that, a failure, the time limit, or a client that reads nothing
- *   for `stallMs` breaks the stream, so the file is not taken for whole.
- *   Closing the connection cancels the statement.
+ *   for `stallMs` breaks the stream, so the file is not taken for whole,
+ *   and gives back everything the download holds. Closing the connection
+ *   cancels the statement.
  */
 
 /** A file's name and type, and how its rows are written. */
@@ -154,9 +160,19 @@ const stalled = () =>
     "The download was stopped because nothing read it for too long.",
   );
 
+/** What a download stops on at its time limit, its file not yet read whole. */
+const outOfTime = () =>
+  new NoviError(
+    "query-timeout",
+    "The download took longer than allowed and was stopped before its file was whole. Download fewer rows, or ask an administrator to raise the time limit for downloads.",
+  );
+
 /**
  * The response for a download whose statement is running: the file,
  * written as the client reads it (at most `QUEUE_BYTES` wait to be read).
+ * It ends at its time limit (`OpenDownload.deadline`) unless its client has
+ * read its last byte by then: the file is closed only once nothing of it
+ * waits to be read, and until then the limit breaks it as a stall does.
  */
 function fileResponse(
   env: RunEnvironment,
@@ -169,68 +185,98 @@ function fileResponse(
   const { logger, pipeline } = env.services;
   let rows = 0;
   let stall: NodeJS.Timeout | undefined;
+  let limit: NodeJS.Timeout | undefined;
+  /** Every row the file holds is in its queue: what it read is given back. */
+  let written = false;
+  let released = false;
   let ended = false;
   /**
-   * Ends the download once: its place given back and the run recorded. The
-   * statement is stopped unless its rows ran out (`complete`).
+   * Gives back what the download holds (its place, its pool, a held
+   * answer), once: the statement is stopped unless its rows ran out
+   * (`complete`).
    */
-  const end = (error?: unknown, complete = false) => {
+  const release = (complete: boolean) => {
+    if (released) return;
+    released = true;
+    if (!complete) download.stop();
+    void batches.return?.().catch(() => undefined);
+    download.release();
+  };
+  /** Ends the download once, with `error` unless its client read it whole: the run is recorded. */
+  const end = (error?: unknown) => {
     if (ended) return;
     ended = true;
     clearTimeout(stall);
-    if (!complete) download.stop();
-    void batches.return?.().catch(() => undefined);
+    clearTimeout(limit);
+    release(false);
     download.finish(rows, error).catch((failure: unknown) => {
       logger.warn("Ending a download failed.", { error: failure });
     });
   };
+  let fail: (error: NoviError) => void = (error) => end(error);
   const body = new ReadableStream<Uint8Array>(
     {
       start(controller) {
+        // Broken, as a stalled one is, so the file is never taken for whole.
+        fail = (error) => {
+          if (ended) return;
+          try {
+            controller.error(error);
+          } catch {
+            // Already closed.
+          }
+          end(error);
+        };
+        limit = setTimeout(() => fail(outOfTime()), Math.max(0, download.deadline - Date.now()));
+        limit.unref?.();
         const head = format.head(columns);
         if (head !== "") controller.enqueue(encoder.encode(head));
       },
       async pull(controller) {
         clearTimeout(stall);
         if (ended) return;
+        if (written) {
+          // Closed once the client has read what waited: its last byte is taken.
+          if ((controller.desiredSize ?? 0) >= QUEUE_BYTES) {
+            controller.close();
+            end();
+          }
+          return;
+        }
         try {
           const next = await batches.next();
           if (ended) return;
+          let text = "";
+          let full = next.done === true;
           if (next.done) {
             // Rows the driver says were cut end the file at a limit, as Novi's own do.
-            controller.close();
-            end(undefined, next.value.complete);
-            return;
-          }
-          let text = "";
-          let full = false;
-          for (const row of next.value) {
-            const oversize = row.some(
-              (value) => typeof value === "object" && value !== null && "oversize" in value,
-            );
-            if (rows >= maxRows || oversize) {
-              full = true;
-              break;
+            release(next.value.complete);
+          } else {
+            for (const row of next.value) {
+              const oversize = row.some(
+                (value) => typeof value === "object" && value !== null && "oversize" in value,
+              );
+              if (rows >= maxRows || oversize) {
+                full = true;
+                break;
+              }
+              text += format.row(row, columns);
+              rows++;
             }
-            text += format.row(row, columns);
-            rows++;
           }
           if (text !== "") controller.enqueue(encoder.encode(text));
           if (full) {
-            controller.close();
-            end();
-            return;
+            written = true;
+            release(false);
+            if ((controller.desiredSize ?? 0) >= QUEUE_BYTES) {
+              controller.close();
+              end();
+              return;
+            }
           }
-          // The queue is full and the client reads nothing: stop rather than hold the place.
+          // The queue is full and the client reads nothing: stop rather than hold what it holds.
           if ((controller.desiredSize ?? 1) <= 0) {
-            stall = setTimeout(() => {
-              try {
-                controller.error(stalled());
-              } catch {
-                // Already closed.
-              }
-              end(stalled());
-            }, pipeline.limits.stallMs);
+            stall = setTimeout(() => fail(stalled()), pipeline.limits.stallMs);
           }
         } catch (error) {
           try {

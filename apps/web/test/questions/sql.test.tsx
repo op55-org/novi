@@ -572,6 +572,39 @@ describe("a built question", () => {
     await waitFor(() => expect(tagLabels()).toEqual(["Value1"]));
     expect(tagHead("Value1").textContent).toContain("Text");
   });
+  it("shows each input of a question over several data sources under its source, then what combines them, and offers no copy", async () => {
+    const api = shop();
+    api.questions.set(ID, savedQuestion(ID, "Orders", ordersQuery()));
+    api.statement = () => ({
+      text: 'SELECT "i1"."id", "i2"."name" FROM "i1" LEFT JOIN "i2" ON "i1"."c1" = "i2"."c0"',
+      params: [],
+      inputs: [
+        {
+          source: "Shop",
+          name: "Orders",
+          text: 'SELECT "id", "customer_id" FROM "orders"',
+          params: [],
+        },
+        {
+          source: "CRM",
+          name: "Customers",
+          text: 'SELECT "id", "name" FROM "customers" WHERE "region" = ?',
+          params: ["EU"],
+        },
+      ],
+    });
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "More" }));
+    await user.click(await screen.findByRole("menuitem", { name: "View the SQL" }));
+    const dialog = await screen.findByRole("dialog", { name: "SQL" });
+    expect(
+      (await within(dialog).findAllByRole("heading")).map((heading) => heading.textContent),
+    ).toEqual(["SQL", "Orders from Shop", "Customers from CRM", "Parameters", "Combined"]);
+    expect(within(dialog).getByText(/FROM "i1" LEFT JOIN "i2"/)).toBeDefined();
+    expect(within(dialog).queryByRole("button", { name: "Edit as SQL" })).toBeNull();
+    expect(within(dialog).queryByText("A copy in SQL no longer follows this question.")).toBeNull();
+  });
 });
 
 describe("who is offered SQL", () => {

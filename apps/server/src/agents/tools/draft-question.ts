@@ -16,7 +16,7 @@ export const draftQuestion = defineTool({
   name: "draft_question",
   title: "Draft a question",
   description:
-    "Saves a draft of a question (a name, a query document as check_query takes it, built or written by hand in one of its data source's languages, and optionally how it is drawn), new or replacing a saved one at the revision read, after checking it as saving it would. Nothing is saved for anyone to see: answer the person with the draft's link, which opens it in Novi as unsaved changes for them to look over and save. A person may have 100 drafts they have not opened; one nobody opens for 30 days is removed.",
+    "Saves a draft of a question (a name, a query document as check_query takes it, and optionally how it is drawn), new or replacing a saved one at the revision read, after checking it as saving it would. A query that is not written by hand may join tables and saved questions of other data sources the person may run queries on; one written by hand reads its own data source alone, in one of its languages. Nothing is saved for anyone to see: answer the person with the draft's link, which opens it in Novi as unsaved changes for them to look over and save. A person may have 100 drafts they have not opened; one nobody opens for 30 days is removed.",
   scope: "drafts:write",
   discloses: "metadata",
   effects: { readOnly: false, idempotent: false },

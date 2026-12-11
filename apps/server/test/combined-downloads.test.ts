@@ -1,0 +1,335 @@
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
+import { call, col, type Join, runRoutes, type StructuredQuery } from "@novi/core";
+import { desc, eq } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { queryExecutions } from "../src/db/schema.ts";
+import { buildCombinedWorld, type CombinedWorld } from "./support/combined-world.ts";
+import { NOTHING, nothingHeld } from "./support/held.ts";
+import { createHolds, type Holds } from "./support/holds.ts";
+import { rawRequest, runResult } from "./support/sample-world.ts";
+
+/**
+ * A combined download's answer is held as a result is bounded: counted at
+ * what it costs held, as its person's, within half of the server's result
+ * memory for one person, while their running statements' worst cases are
+ * the server's alone; and every download ends at its time limit, its file
+ * read to the last byte or broken.
+ */
+
+const OWN_SHARE =
+  "Your open results and downloads already hold as much of this server's memory as one person may. Let a download finish or cancel it, or close a dashboard or tab you no longer need, then try again.";
+
+const join = (world: CombinedWorld, alias: string, table: string, on: [string, string]): Join => ({
+  alias,
+  strategy: "left",
+  source: world.joined("copy", table),
+  on: call("=", [col(on[0]), col(on[1], { join: alias })]),
+});
+
+/** Numbers of Shop with their customers of Shop copy: one row a number, ordered. */
+const withNames = (world: CombinedWorld): StructuredQuery => ({
+  ...world.table("shop", "numbers"),
+  stages: [
+    {
+      joins: [join(world, "c", "customers", ["customer_id", "id"])],
+      fields: [col("id"), col("label"), col("name", { join: "c" })],
+      orderBy: [{ by: col("id"), direction: "asc" }],
+    },
+  ],
+});
+
+const download = (world: CombinedWorld, query: StructuredQuery) =>
+  rawRequest(world.server, world.clients.builder, runRoutes.downloadAdHoc, {
+    body: { query, format: "csv" },
+  });
+
+/** Customers of Shop copy with their numbers of Shop: the small input first, one row a number. */
+const numbersOfCustomers = (world: CombinedWorld): StructuredQuery => ({
+  ...world.table("copy", "customers"),
+  stages: [
+    {
+      joins: [
+        {
+          alias: "n",
+          strategy: "inner",
+          source: world.joined("shop", "numbers"),
+          on: call("=", [col("id"), col("customer_id", { join: "n" })]),
+        },
+      ],
+      fields: [col("name"), col("id", { join: "n" }), col("label", { join: "n" })],
+      orderBy: [{ by: col("id", { join: "n" }), direction: "asc" }],
+    },
+  ],
+});
+
+describe("one person's combined downloads", () => {
+  let world: CombinedWorld;
+  /** A result holds at most 1 MB; the server 8.2 MB, so one person keeps at most 4.1 MB. */
+  const RESULT = 1_000_000;
+  const SHARE = 4_100_000;
+  beforeAll(async () => {
+    world = await buildCombinedWorld({
+      numbers: 5_000,
+      // One input at a time, so what the person keeps while a download runs is the same each time.
+      runLimits: {
+        maxResultBytes: RESULT,
+        heldResultBytes: 2 * SHARE,
+        queueWaitMs: 4_000,
+        perUser: 1,
+      },
+    });
+  }, 120_000);
+  afterAll(() => world?.stop());
+
+  it("keep at most their share, another person is served at once, and their own next question and download are refused in words of their own", async () => {
+    const { memory } = world.server.services.pipeline;
+    const builder = (await world.clients.builder.me()).user.id;
+    const first = await download(world, numbersOfCustomers(world));
+    expect(first.status).toBe(200);
+    // What one held answer of 4,286 rows is counted at. While a download runs, its person keeps
+    // what they kept before, the small input's values, and asks a worst case (1 MB) for the
+    // large input, then for the answer: four answers and that fit 4.1 MB; five answers and a
+    // worst case do not.
+    const one = memory.heldBy(builder);
+    expect(one).toBeGreaterThan((SHARE - RESULT) / 5);
+    expect(one).toBeLessThan((SHARE - RESULT - 20_000) / 4);
+    const open = [first];
+    for (let at = 2; at <= 5; at++) {
+      const next = await download(world, numbersOfCustomers(world));
+      expect(next.status).toBe(200);
+      open.push(next);
+    }
+    // Read a little of each, then nothing: five slow downloads.
+    const readers = open.map((response) =>
+      (response.body as ReadableStream<Uint8Array>).getReader(),
+    );
+    for (const reader of readers) await reader.read();
+    expect(memory.heldBy(builder)).toBe(5 * one);
+
+    // Their own question waits for their share, and another person's, asked after, runs.
+    let theirsAnswered = false;
+    const theirs = rawRequest(world.server, world.clients.builder, runRoutes.adHoc, {
+      body: { query: world.table("shop", "orders") },
+    })
+      .then((response) => response.text())
+      .then((text) => {
+        theirsAnswered = true;
+        return text;
+      });
+    await waitUntil(() => memory.waiting === 1, "the builder's question to wait for their share");
+    // A question of its own: one the same as theirs would share their execution, and wait on it.
+    const other = await runResult(world.clients.analyst, runRoutes.adHoc, {
+      body: { query: world.table("shop", "customers") },
+    });
+    expect({ rows: other.rowCount, theirsAnswered }).toEqual({ rows: 6, theirsAnswered: false });
+    const refusal = (await theirs)
+      .split("\n")
+      .filter((line) => line.trim() !== "")
+      .map((line) => JSON.parse(line) as { type: string; error?: unknown })
+      .find((event) => event.type === "error");
+    expect(refusal?.error).toMatchObject({ code: "rate-limited", message: OWN_SHARE });
+
+    // And so does a sixth download.
+    const sixth = await download(world, numbersOfCustomers(world));
+    expect(sixth.status).toBe(429);
+    expect(((await sixth.json()) as { error: unknown }).error).toMatchObject({
+      code: "rate-limited",
+      message: OWN_SHARE,
+    });
+    for (const reader of readers) await reader.cancel();
+    expect(await nothingHeld(world.server, [builder])).toEqual(NOTHING);
+  });
+});
+
+describe("one person's statements, on the default limits", () => {
+  let world: CombinedWorld;
+  let holds: Holds;
+  beforeAll(async () => {
+    holds = createHolds();
+    world = await buildCombinedWorld({ holds });
+  }, 120_000);
+  afterAll(() => world?.stop());
+
+  it("run as many at once as their places let, each holding its worst case", async () => {
+    const { memory, limits } = world.server.services.pipeline;
+    const builder = (await world.clients.builder.me()).user.id;
+    expect(limits.perUser).toBe(4);
+    const held = Array.from({ length: limits.perUser }, () =>
+      holds.hold({ at: "statement", text: /"orders"/ }),
+    );
+    // Four different statements, so none shares another's execution.
+    const runs = held.map((_, at) =>
+      runResult(world.clients.builder, runRoutes.adHoc, {
+        body: {
+          query: {
+            ...world.table("shop", "orders"),
+            stages: [{ filters: [call(">", [col("id"), { type: "literal", value: -at }])] }],
+          },
+        },
+      }),
+    );
+    for (const each of held) await each.reached;
+    // Four reservations of the worst case are held together, none of them yet the person's.
+    expect({ held: memory.held, theirs: memory.heldBy(builder), waiting: memory.waiting }).toEqual({
+      held: limits.perUser * limits.maxResultBytes,
+      theirs: 0,
+      waiting: 0,
+    });
+    for (const each of held) each.release();
+    for (const result of await Promise.all(runs)) expect(result.rowCount).toBe(7);
+    expect(await nothingHeld(world.server, [builder])).toEqual(NOTHING);
+  });
+});
+
+describe("a download's time limit", () => {
+  let world: CombinedWorld;
+  const LIMIT_MS = 1_000;
+  beforeAll(async () => {
+    world = await buildCombinedWorld({
+      numbers: 5_000,
+      runLimits: { downloadTimeoutMs: LIMIT_MS },
+    });
+  }, 120_000);
+  afterAll(() => world?.stop());
+
+  /** Reads the file's first piece, waits past its time limit, and reads on: how that ends. */
+  async function readLate(response: Response) {
+    const reader = (response.body as ReadableStream<Uint8Array>).getReader();
+    await reader.read();
+    await new Promise((resolve) => setTimeout(resolve, LIMIT_MS + 500));
+    for (;;) {
+      try {
+        if ((await reader.read()).done) return "read whole";
+      } catch (error) {
+        return (error as { code?: string }).code ?? String(error);
+      }
+    }
+  }
+
+  /** The recorded error of the latest download, once it is recorded. */
+  async function recorded(): Promise<string | null> {
+    for (let round = 0; round < 400; round++) {
+      const [last] = await world.server.services.db
+        .select({ error: queryExecutions.errorCode })
+        .from(queryExecutions)
+        .where(eq(queryExecutions.context, "download"))
+        .orderBy(desc(queryExecutions.startedAt))
+        .limit(1);
+      if (last?.error) return last.error;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    return null;
+  }
+
+  it("breaks a combined download's file not read whole by then, and gives back what it held", async () => {
+    const response = await download(world, withNames(world));
+    expect(response.status).toBe(200);
+    expect(await readLate(response)).toBe("query-timeout");
+    const builder = (await world.clients.builder.me()).user.id;
+    expect(await nothingHeld(world.server, [builder])).toEqual(NOTHING);
+    expect(await recorded()).toBe("query-timeout");
+  });
+
+  it("breaks a file of one source whose statement has ended, its rows waiting to be read", async () => {
+    // About 170 kB: every row is in the file's queue at once, and the statement has ended.
+    const query: StructuredQuery = {
+      ...world.table("shop", "numbers"),
+      stages: [{ fields: [col("label")], limit: 2_000 }],
+    };
+    const response = await download(world, query);
+    expect(response.status).toBe(200);
+    expect(await readLate(response)).toBe("query-timeout");
+    const builder = (await world.clients.builder.me()).user.id;
+    expect(await nothingHeld(world.server, [builder])).toMatchObject({ memory: 0, places: 0 });
+  });
+
+  it("writes a file read in time whole", async () => {
+    const response = await download(world, withNames(world));
+    const lines = (await response.text()).replace(/^﻿/, "").split("\r\n").slice(0, -1);
+    expect(lines).toHaveLength(5_001);
+  });
+});
+
+describe("what a held answer costs", () => {
+  let world: CombinedWorld;
+  beforeAll(async () => {
+    // Numbers of 2,700 rows joined on one of 7 customers: about a million rows; of 1,000, 143,000.
+    world = await buildCombinedWorld({
+      numbers: 2_700,
+      shopSql: "CREATE TABLE few AS SELECT * FROM numbers WHERE id <= 1000",
+    });
+  }, 120_000);
+  afterAll(() => world?.stop());
+
+  setFlagsFromString("--expose-gc");
+  const gc = runInNewContext("gc") as () => void;
+  const heap = () => {
+    gc();
+    gc();
+    return process.memoryUsage().heapUsed;
+  };
+
+  /** Shop's `table` with Shop copy's of the same customer, `fields` of each row. */
+  const multiplied = (
+    fields: StructuredQuery["stages"][number]["fields"],
+    custom: StructuredQuery["stages"][number]["custom"] = [],
+    table = "numbers",
+  ): StructuredQuery => ({
+    ...world.table("shop", table),
+    stages: [
+      {
+        joins: [join(world, "b", table, ["customer_id", "customer_id"])],
+        custom,
+        fields,
+      },
+    ],
+  });
+
+  it.each([
+    [
+      "one true or false a row",
+      () =>
+        multiplied(
+          [{ type: "custom", name: "x" }],
+          [{ name: "x", expr: call("is-null", [col("id")]) }],
+        ),
+    ],
+    ["one whole number a row", () => multiplied([col("id", { join: "b" })])],
+    [
+      "six short texts a row",
+      () =>
+        multiplied(
+          [1, 2, 3, 4, 5, 6].map((n) => ({ type: "custom" as const, name: `t${n}` })),
+          [1, 2, 3, 4, 5, 6].map((n) => ({
+            name: `t${n}`,
+            expr: call("concat", [
+              call("to-text", [col("id")]),
+              call("to-text", [col("id", { join: "b" })]),
+            ]),
+          })),
+          "few",
+        ),
+    ],
+  ])("is about what is counted, at most twice it: %s", async (_, query) => {
+    const { memory } = world.server.services.pipeline;
+    const before = heap();
+    const response = await download(world, query());
+    expect(response.status).toBe(200);
+    const counted = memory.held;
+    const gained = heap() - before;
+    // Megabytes held, so the process's own movements are small beside them.
+    expect(counted).toBeGreaterThan(5_000_000);
+    expect(gained).toBeLessThanOrEqual(2 * counted);
+    await response.body?.cancel();
+    expect(await nothingHeld(world.server, [])).toMatchObject({ memory: 0 });
+  });
+});
+
+async function waitUntil(check: () => boolean, what: string): Promise<void> {
+  for (let round = 0; round < 2_000; round++) {
+    if (check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error(`Timed out waiting for ${what}.`);
+}

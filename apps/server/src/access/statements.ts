@@ -153,13 +153,18 @@ export interface QuestionColumns {
   collectionId: SQL;
 }
 
-/** What a question reads itself, at the level of `reach`: the tables it reads, or its whole source for SQL. */
+/**
+ * What a question reads itself, at the level of `reach`: the tables it
+ * reads, each at its own data source (the question's, unless the row
+ * names another), or its whole source for SQL.
+ */
 function readsAllowed(reach: DataReach, q: QuestionColumns): SQL {
   const read = sql`not exists (
-    select 1 from jsonb_to_recordset(${q.readTables}) as r("schema" text, "table" text)
+    select 1 from jsonb_to_recordset(${q.readTables})
+      as r("datasourceId" uuid, "schema" text, "table" text)
     where not exists (
       select 1 from tables t
-      where t.datasource_id = ${q.datasourceId} and t.active
+      where t.datasource_id = coalesce(r."datasourceId", ${q.datasourceId}) and t.active
         and t.schema is not distinct from r."schema" and t.name = r."table"
         and ${tableAllows(reach, { id: sql`t.id`, datasourceId: sql`t.datasource_id`, schema: sql`t.schema` })}))`;
   return sql`(case when ${q.queryType} = 'native' then ${nativeAllows(reach, q.datasourceId)} else ${read} end)`;
@@ -199,8 +204,8 @@ const BUILT_ON_DEPTH = MAX_DEPTH + 1;
  * The questions built, up to `BUILT_ON_DEPTH` steps down, on one the
  * subject may not read, as a list's statement decides it
  * (`builtOnUnreadStatement`): `unread`, built on a question that is gone,
- * is of another data source, is where the subject may not see it, or
- * reads tables they lack the level on; `uncertain`, built on none of
+ * is where the subject may not see it, or reads tables they lack the
+ * level on, at whichever data source; `uncertain`, built on none of
  * those but on one whose row does not tell what it reads (not written, or
  * stale), which a list hides from all but its own person.
  */
@@ -237,10 +242,11 @@ export function builtOnUnreadStatement(data: DataReach, content: ContentReach): 
     path: sql`xc.path`,
     personalOwnerId: sql`xc.personal_owner_id`,
   });
-  // Unread for anyone: gone, of another source, of a version this release cannot read, where
-  // the subject may not see it, or reading what they may not, as its row tells when it tells it.
+  // Unread for anyone: gone, of a version this release cannot read, where the subject may not
+  // see it, or reading what they may not, as its row tells when it tells it. One of another
+  // data source is read as any other: a question that joins it combines the two.
   const unread = sql`(x.id is null
-    or x.datasource_id is distinct from d.datasource_id
+    or x.datasource_id is null
     or not ${queryReadable(sql`x.query`)}
     or xc.id is null
     or not ${baseSeen}

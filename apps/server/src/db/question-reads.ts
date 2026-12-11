@@ -9,7 +9,8 @@ import { type Executor, rowsOf } from "./database.ts";
  *
  * - `readTables`: every table the query reads itself (its source, its
  *   joins' sources, and the tables it reaches through foreign keys), as
- *   the query pipeline resolves them; none for SQL, which needs the whole
+ *   the query pipeline resolves them, each at its own data source (a join
+ *   of another data source names it); none for SQL, which needs the whole
  *   source.
  * - `builtOn`: the saved questions it is built on, directly; null for none.
  * - `readsBasis`: for a query that follows foreign keys, what its tables
@@ -25,7 +26,8 @@ import { type Executor, rowsOf } from "./database.ts";
  * `content/reads.ts`, which every writer of a question's query uses.
  */
 export interface QuestionReads {
-  readTables: { schema: string | null; table: string }[];
+  /** A table of another data source than the question's names it; one of its own does not. */
+  readTables: { datasourceId?: string; schema: string | null; table: string }[];
   readsBasis: ReadsBasis | null;
   builtOn: string[] | null;
 }
@@ -67,7 +69,16 @@ export function namedReads(query: Query): QuestionReads {
   if (query.type === "native") return { readTables: [], readsBasis: null, builtOn: null };
   const required = requiredMetadata(query);
   return {
-    readTables: required.tables.map((ref) => ({ schema: ref.schema, table: ref.table })),
+    readTables: [
+      ...required.tables.map((ref) => ({ schema: ref.schema, table: ref.table })),
+      ...required.sources.flatMap((source) =>
+        source.tables.map((ref) => ({
+          datasourceId: source.datasourceId,
+          schema: ref.schema,
+          table: ref.table,
+        })),
+      ),
+    ],
     readsBasis: followsForeignKeys(query)
       ? { generation: NOT_WORKED_OUT, questions: [], resolved: false }
       : null,

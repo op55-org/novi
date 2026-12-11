@@ -85,6 +85,11 @@ export const DEFAULT_INSTANCE_SETTINGS: InstanceSettings = {
 export const instanceLimitsSchema = z.strictObject({
   /** The most rows a download writes. */
   downloadRows: z.number().int().min(1),
+  /**
+   * The most values (rows times columns) the inputs of one question over
+   * several data sources hand, together, to the step that combines them.
+   */
+  combineValues: z.number().int().min(1),
 });
 export type InstanceLimits = z.infer<typeof instanceLimitsSchema>;
 

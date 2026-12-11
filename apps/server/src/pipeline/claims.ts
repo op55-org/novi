@@ -27,8 +27,10 @@ import type { SecretBox } from "../platform/secret-box.ts";
  * - **Waiting.** A waiting server writes a row in `execution_waiters` while
  *   it has runs waiting, and looks at the claim when signalled (`LISTEN`)
  *   and at a bounded interval: `pollMs`, or `fastPollMs` while signals do
- *   not reach it. Its runs leave on their own deadlines. When the claim has
- *   lapsed or was given up, the waiter claims the key itself.
+ *   not reach it. Its runs leave on their own deadlines, whose time does
+ *   not run while the claim's runner waits for its turn (status
+ *   `waiting`), as a run's does not while its own execution waits. When
+ *   the claim has lapsed or was given up, the waiter claims the key itself.
  * - **The outcome.** The runner stores its result where every server reads
  *   it and marks the claim done with that entry, in one transaction that
  *   happens only while its token still holds the claim (`ClaimedWrite`): a
@@ -93,7 +95,11 @@ export interface Claim {
 /** A run of this server waiting on another server's execution. */
 export interface RemoteWaiter {
   signal: AbortSignal;
-  /** As `Date.now()` milliseconds: past it the wait ends with `query-timeout`. */
+  /**
+   * As `Date.now()` milliseconds: past it the wait ends with
+   * `query-timeout`. It moves later by the time the runner is seen waiting
+   * for its turn.
+   */
   deadline: number;
   onState?: ((state: RunState) => void) | undefined;
 }
@@ -354,6 +360,21 @@ export class Claims {
     }
     try {
       return await new Promise<Outcome>((resolve, reject) => {
+        let deadline = waiter.deadline;
+        let timer: NodeJS.Timeout | undefined;
+        // When the runner was seen waiting for its turn; null while it runs, or before it is seen.
+        let stoppedAt: number | null = null;
+        const limit = () => {
+          clearTimeout(timer);
+          timer = setTimeout(
+            () => {
+              finish();
+              reject(stoppedError("timeout"));
+            },
+            Math.max(0, deadline - Date.now()),
+          );
+          timer.unref();
+        };
         const finish = () => {
           clearTimeout(timer);
           waiter.signal.removeEventListener("abort", onAbort);
@@ -364,21 +385,24 @@ export class Claims {
             finish();
             resolve(outcome);
           },
-          onState: waiter.onState,
+          onState: (state) => {
+            if (state === "waiting" && stoppedAt === null) {
+              stoppedAt = Date.now();
+              clearTimeout(timer);
+            } else if (state === "running" && stoppedAt !== null) {
+              deadline += Date.now() - stoppedAt;
+              stoppedAt = null;
+              limit();
+            }
+            waiter.onState?.(state);
+          },
           state: null,
         };
         const onAbort = () => {
           finish();
           reject(stoppedError("cancelled"));
         };
-        const timer = setTimeout(
-          () => {
-            finish();
-            reject(stoppedError("timeout"));
-          },
-          Math.max(0, waiter.deadline - Date.now()),
-        );
-        timer.unref();
+        limit();
         waiter.signal.addEventListener("abort", onAbort, { once: true });
         this.#watched.set(stored, watched);
         void this.#check([stored]);

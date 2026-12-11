@@ -222,6 +222,14 @@ const WALKTHROUGHS = [
     serve: { cwd: SERVER, script: "test/support/oidc-serve.ts" },
     prepare: { script: "sign-in-prepare.mjs" },
   },
+  // Last: the data source it adds would be listed on the others' screens.
+  {
+    name: "combined",
+    script: "combined.steps",
+    sizes: "desktop,phone",
+    viewportOnly: true,
+    prepare: { script: "combined-prepare.mjs", dataDir: true },
+  },
 ];
 
 function parseArgs(argv) {

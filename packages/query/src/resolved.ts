@@ -64,10 +64,31 @@ export interface ScopeColumn {
   display?: FieldDisplay | undefined;
 }
 
+/** Another data source a relation is of: its id, and its name as people read it. */
+export interface OtherSource {
+  id: string;
+  name: string;
+}
+
 /** What a stage, a join, or the query reads. */
 export type ResolvedRelation =
-  | { type: "table"; table: TableSource; relation: RelationInfo }
-  | { type: "question"; questionId: string; name: string; columns: QueryColumn[] }
+  | {
+      type: "table";
+      table: TableSource;
+      relation: RelationInfo;
+      /** The data source it is of, where not the query's own (a join's table only). */
+      datasource?: OtherSource | undefined;
+    }
+  | {
+      type: "question";
+      questionId: string;
+      name: string;
+      columns: QueryColumn[];
+      /** The data source it is of, where not the query's own. */
+      datasource?: OtherSource | undefined;
+      /** Whether it reads more than one data source (`QuestionInfo.combined`). */
+      combined?: boolean | undefined;
+    }
   /** The output of the stage before (for stages after the first). */
   | { type: "stage"; index: number }
   /** A table or question the metadata does not have; a diagnostic says so. */
