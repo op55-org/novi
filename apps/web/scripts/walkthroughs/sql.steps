@@ -63,7 +63,13 @@
   scroll=role=alert
   wait=300
   shot=06-error
+  # Filled in over a selection the editor has not heard of: a selection made and typed over
+  # in one go reaches the browser's typing before it reaches the editor. The editor still
+  # puts the text in itself; the browser would write a style attribute to keep the look of
+  # what it removed, which the policy refuses.
+  eval=(() => { window.unheard = (event) => event.stopImmediatePropagation(); window.addEventListener("selectionchange", window.unheard, true); })()
   fill=css=.cm-content::SELECT status, count(*) AS orders FROM orders WHERE {{created}} [[AND status = {{status}}]] GROUP BY status ORDER BY orders DESC
+  eval=(() => { window.removeEventListener("selectionchange", window.unheard, true); const left = document.querySelector(".cm-content").textContent; if (left !== "SELECT status, count(*) AS orders FROM orders WHERE {{created}} [[AND status = {{status}}]] GROUP BY status ORDER BY orders DESC") throw new Error(`Filling in over a selection the editor had not heard of left: ${left}`); })()
   click=role=button[name="Run" s]
   expect=role=grid
   expect-none=role=alert
