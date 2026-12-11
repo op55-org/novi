@@ -1,17 +1,14 @@
-import type { Field, Question, StructuredQuery, TableMetadata } from "@novi/core";
+import type { Question, StructuredQuery } from "@novi/core";
 import { call, col, lit } from "@novi/core";
-import { outputColumns, resolve, sentence } from "@novi/query";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { questionMetadata } from "../../src/features/questions/metadata.ts";
-import { sentenceText } from "../../src/features/questions/naming.ts";
-import { newQuestionSearch } from "../../src/features/questions/start.ts";
 import { observers } from "../observers.ts";
 import { useBoxes } from "../visualization/harness.tsx";
 import { refuse } from "../wire.ts";
-import { customers, DATASOURCE, datasource, orders, ordersQuery } from "./fixtures.tsx";
-import { FakeQuestionApi, openQuestion, savedQuestion } from "./harness.tsx";
+import { DATASOURCE, datasource, ordersQuery } from "./fixtures.tsx";
+import { type FakeQuestionApi, openQuestion, savedQuestion } from "./harness.tsx";
+import { add, BIG, onOrders, ran, said, shop } from "./shop.tsx";
 
 /**
  * The rest of the question builder, through the page over a fake as strict
@@ -26,82 +23,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** A field like `base`, as another column with an id of its own. */
-const fieldLike = (base: Field | undefined, id: string, changes: Partial<Field>): Field => {
-  if (!base) throw new Error("No field to copy.");
-  return { ...base, id, foreignKey: null, semanticType: null, primaryKey: false, ...changes };
-};
-
-/** Reviews of the shop: by customer, with no key to Orders, several to a customer. */
-const reviews: TableMetadata = {
-  ...customers,
-  id: "0193a000-0000-7000-9000-0000000000f0",
-  name: "reviews",
-  displayName: "Reviews",
-  fields: [
-    fieldLike(customers.fields[0], "0193a000-0000-7000-8000-0000000000f1", {
-      primaryKey: true,
-      semanticType: "key",
-    }),
-    fieldLike(orders.fields[1], "0193a000-0000-7000-8000-0000000000f2", {}),
-    fieldLike(orders.fields[0], "0193a000-0000-7000-8000-0000000000f3", {
-      name: "rating",
-      displayName: "Rating",
-    }),
-  ],
-};
-
-const ORDERS = `/question/new?${new URLSearchParams(newQuestionSearch(DATASOURCE, { schema: null, name: "orders" }))}`;
-const BIG = "0193b000-0000-7000-8000-00000000d001";
 const WRITTEN = "0193b000-0000-7000-8000-00000000d002";
 const COUNTED = "0193b000-0000-7000-8000-00000000d003";
-
-function shop(): FakeQuestionApi {
-  const api = new FakeQuestionApi();
-  api.tables = [orders, customers, reviews];
-  api.datasource = { ...datasource, joinStrategies: ["inner", "left", "right", "full"] };
-  const big: StructuredQuery = {
-    type: "structured",
-    version: 1,
-    datasourceId: DATASOURCE,
-    source: { type: "table", schema: null, table: "customers" },
-    stages: [{}],
-  };
-  // Stored with the columns it returns, as the server stores them.
-  const resultColumns = outputColumns(
-    resolve(big, questionMetadata(api.datasource, api.tables, {}).provider),
-  );
-  api.questions.set(BIG, { ...savedQuestion(BIG, "Big customers", big), resultColumns });
-  return api;
-}
-
-/** The query the page ran last: one it composed, or a saved question as saved. */
-function ran(api: FakeQuestionApi): StructuredQuery {
-  const run = api.runs.at(-1);
-  const query = run?.query ?? (run?.questionId ? api.questions.get(run.questionId)?.query : null);
-  if (query?.type !== "structured") throw new Error("Nothing was run.");
-  return query;
-}
-
-/** The last query run, as its sentence reads. */
-const said = (api: FakeQuestionApi) =>
-  sentenceText(sentence(ran(api), questionMetadata(api.datasource, api.tables, {}).provider));
-
-/** Opens Add and chooses `kind` in it; the popover it opened. */
-async function add(user: ReturnType<typeof userEvent.setup>, kind: string) {
-  await user.click(await screen.findByRole("button", { name: "Add to the question" }));
-  const popover = await screen.findByRole("dialog", { name: "Add" });
-  await user.click(within(popover).getByRole("option", { name: kind }));
-  return popover;
-}
-
-/** Opens the page on Orders, its first rows run. */
-async function onOrders(api: FakeQuestionApi = shop()) {
-  openQuestion(api, ORDERS);
-  await screen.findByRole("button", { name: "Data: Orders" });
-  await waitFor(() => expect(api.runs.length).toBeGreaterThan(0));
-  return { api, user: userEvent.setup() };
-}
 
 describe("Add, at the end of the sentence", () => {
   useBoxes(1200, 800);
