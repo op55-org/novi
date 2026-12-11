@@ -148,6 +148,48 @@ describe("SQLite specifics", () => {
     }
   });
 
+  it("reports a primary key as one only where SQLite keeps it unique and never missing", async () => {
+    const keyed = join(root, "keyed.db");
+    const writer = new DatabaseSync(keyed);
+    writer.exec(`
+      CREATE TABLE by_id (id INTEGER PRIMARY KEY, a TEXT);
+      CREATE TABLE by_code (code TEXT PRIMARY KEY, a TEXT);
+      CREATE TABLE by_required (code TEXT NOT NULL PRIMARY KEY, a TEXT);
+      CREATE TABLE by_pair (a TEXT, b INTEGER, PRIMARY KEY (a, b));
+      CREATE TABLE without_ids (code TEXT PRIMARY KEY, a TEXT) WITHOUT ROWID;
+      INSERT INTO by_code VALUES (NULL, 'x'), (NULL, 'y');
+    `);
+    writer.close();
+    const connection = await sqliteDriver().connect({ path: keyed }, context);
+    try {
+      const tables = [];
+      for await (const page of connection.introspect()) tables.push(...page);
+      const keys = Object.fromEntries(
+        tables.map((table) => [
+          table.name,
+          table.columns.flatMap((column) =>
+            column.primaryKey || column.declaredPrimaryKey
+              ? [[column.name, column.primaryKey ? "key" : "declared", column.nullable]]
+              : [],
+          ),
+        ]),
+      );
+      expect(keys).toEqual({
+        by_id: [["id", "key", false]],
+        // Two rows hold no code: the key is declared, not kept.
+        by_code: [["code", "declared", true]],
+        by_required: [["code", "key", false]],
+        by_pair: [
+          ["a", "declared", true],
+          ["b", "declared", true],
+        ],
+        without_ids: [["code", "key", false]],
+      });
+    } finally {
+      await connection.close();
+    }
+  });
+
   it("reads row counts from ANALYZE's statistics, never by counting", async () => {
     const analyzed = join(root, "analyzed.db");
     const writer = new DatabaseSync(analyzed);
