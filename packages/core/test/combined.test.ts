@@ -136,7 +136,7 @@ describe("a question too large to combine", () => {
       ]),
     );
     expect(message).toBe(
-      "Orders has more than 100,000 values to combine. Filter or summarize it in a question of its own first, or ask an administrator to raise the limit.",
+      "Orders has more than 100,000 values to combine. Filter it, use fewer of its columns, or summarize it in a question of its own first; or ask an administrator to raise the limit.",
     );
   });
 
@@ -159,7 +159,7 @@ describe("a question too large to combine", () => {
         ]),
       ),
     ).toBe(
-      "Orders and Campaigns from Marketing have more than 100,000 values to combine together: 62,000 and at least 41,000. Filter or summarize one of them in a question of its own first, or ask an administrator to raise the limit.",
+      "Orders and Campaigns from Marketing have more than 100,000 values to combine together: 62,000 and at least 41,000. Filter one of them, use fewer of its columns, or summarize it in a question of its own first; or ask an administrator to raise the limit.",
     );
     expect(
       combinedTooLargeMessage(

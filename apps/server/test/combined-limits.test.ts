@@ -121,7 +121,7 @@ describe("the cap on the values a question's inputs hand over", () => {
     const error = await runError(world.clients.builder, runRoutes.adHoc, { body: { query } });
     expect(error.code).toBe("query-too-large");
     expect(error.message).toBe(
-      "Orders has more than 20 values to combine. Filter or summarize it in a question of its own first, or ask an administrator to raise the limit.",
+      "Orders has more than 20 values to combine. Filter it, use fewer of its columns, or summarize it in a question of its own first; or ask an administrator to raise the limit.",
     );
     const db = world.server.services.db;
     // Each input's record says how it ended.
@@ -215,7 +215,7 @@ describe("the cap on the values a question's inputs hand over", () => {
     });
     expect(over.status).toBe(422);
     expect(JSON.stringify(over.body)).toContain(
-      "Orders has more than 20 values to combine. Filter or summarize it",
+      "Orders has more than 20 values to combine. Filter it, use fewer of its columns",
     );
     // Beside a card that lists, it is a list that could not be made, never a part shown as the whole.
     const beside = await world.clients.builder.ok(runRoutes.parameterValues, {

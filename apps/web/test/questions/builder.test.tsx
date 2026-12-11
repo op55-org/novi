@@ -213,7 +213,7 @@ describe("data from another table", () => {
     );
     // The server refuses it over the cap on what goes in: its one sentence, as it gives it.
     const tooLarge =
-      "Events has more than 100,000 values to combine. Filter or summarize it in a question of its own first, or ask an administrator to raise the limit.";
+      "Events has more than 100,000 values to combine. Filter it, use fewer of its columns, or summarize it in a question of its own first; or ask an administrator to raise the limit.";
     const plain = api.answer;
     api.answer = (run) =>
       run.query?.type === "structured" && run.query.stages[0]?.joins?.length

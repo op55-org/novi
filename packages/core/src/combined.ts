@@ -49,12 +49,12 @@ export function combinedTooLargeMessage(details: CombinedTooLarge): string {
   const limit = count(details.limit);
   const largest = details.inputs.reduce((a, b) => (b.values > a.values ? b : a));
   if (largest.values > details.limit || details.inputs.length === 1) {
-    return `${named(largest)} has more than ${limit} values to combine. Filter or summarize it in a question of its own first, or ask an administrator to raise the limit.`;
+    return `${named(largest)} has more than ${limit} values to combine. Filter it, use fewer of its columns, or summarize it in a question of its own first; or ask an administrator to raise the limit.`;
   }
   const sizes = details.inputs.map(
     (input) => `${input.ended ? "" : "at least "}${count(input.values)}`,
   );
-  return `${list(details.inputs.map(named))} have more than ${limit} values to combine together: ${list(sizes)}. Filter or summarize one of them in a question of its own first, or ask an administrator to raise the limit.`;
+  return `${list(details.inputs.map(named))} have more than ${limit} values to combine together: ${list(sizes)}. Filter one of them, use fewer of its columns, or summarize it in a question of its own first; or ask an administrator to raise the limit.`;
 }
 
 const named = (input: CombinedInputSize) =>

@@ -5,7 +5,8 @@
 # offers the question's own data source first, then Marketing, each under
 # its name; the sentence names Marketing where the question reads it.
 # Every column of every order is more than the installation's cap on what
-# is combined (100,000 values), so the join alone is refused; counted by
+# is combined (100,000 values: rows times columns), so the join alone is
+# refused; two of Orders' columns are under it, and it runs; counted by
 # team, only the channel of each order is read, and it runs.
 # Prepared by combined-prepare.mjs.
 #
@@ -48,7 +49,24 @@
   expect=role=button[name="Retry"]
   wait=400
   shot=03-over-the-cap
-  # Counted by Marketing's team, as any question is.
+  # Fewer of its columns: the refusal's middle way, under the cap.
+  click=role=button[name="Add to the question"]
+  click=role=option[name="Which columns to show"]
+  click=role=checkbox[name=/^ID$/]
+  click=role=checkbox[name=/^Customer ID$/]
+  click=role=checkbox[name=/^Status$/]
+  click=role=checkbox[name=/^Created at$/]
+  click=role=checkbox[name=/^Discount$/]
+  click=role=button[name="Show these columns"]
+  expect=role=button[name=/^Columns: /]
+  expect=css=.viz-grid
+  expect-none=text=values to combine
+  wait=400
+  shot=04-fewer-columns
+  # Every column again, then counted by Marketing's team, as any question is.
+  click=role=button[name=/^Columns: /]
+  click=role=button[name="All columns"]
+  expect-none=role=button[name=/^Columns: /]
   click=role=button[name="Add to the question"]
   click=role=option[name="Summary"]
   click=role=option[name="Count of rows"]
@@ -58,7 +76,7 @@
   click=role=option[name=/^Team/]
   expect=css=.viz-chart
   wait=600
-  shot=04-by-team
+  shot=05-by-team
   click=role=button[name="Save"]
   expect=role=dialog[name="Save question"]
   fill=role=dialog >> role=textbox[name="Name"]::Orders by marketing team
@@ -66,4 +84,4 @@
   expect=role=textbox[name="Question name"]
   expect=css=.viz-chart
   wait=400
-  shot=05-saved
+  shot=06-saved
