@@ -1930,7 +1930,10 @@ up). The time the execution waits for a place at the source counts
 against no run waiting on it: each has its time moved by the part of that
 wait it was there for, as the run it runs as has. The statement is cancelled when no run waits on it on any server
 ([Several servers](#several-servers)). It runs as the run that started it,
-within that run's time. A refusal of that run's own (its person's limit,
+within that run's time, and reads only its own signal and time: the run it
+runs as leaving (its client goes) ends nothing of the others', at its place
+at the source, at an input of a question over several sources, at loading
+or combining, or while it waits for a place to combine. A refusal of that run's own (its person's limit,
 the server's memory, the server not current, its wait for a turn running
 out) ends that run alone: the execution passes to the next run waiting on
 it, which starts it as itself and waits what is left of its own time for a

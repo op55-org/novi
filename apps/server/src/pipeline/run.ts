@@ -706,7 +706,17 @@ export async function authorizeOnly(env: RunEnvironment, spec: RunSpec): Promise
 
 /** Stops a run that was cancelled or whose time is up, or that its stopping server refuses. */
 export function checkTime(context: RunContext): void {
-  if (context.env.signal.aborted) throw cancelled();
+  checkWork(context, context.env.signal);
+}
+
+/**
+ * Stops work done under `signal` whose time is up, or that its stopping
+ * server refuses. Inside an execution `signal` is the execution's own,
+ * which ends only when no run waits on it: the run it runs as may have
+ * left while others wait for it, and its leaving ends nothing of theirs.
+ */
+export function checkWork(context: RunContext, signal: AbortSignal): void {
+  if (signal.aborted) throw cancelled();
   if (context.env.services.pipeline.lifetime.aborted && context.spec.kind !== "refresh") {
     throw stopping();
   }
@@ -1631,7 +1641,7 @@ async function executeStatement(
     const started = performance.now();
     const handle = await reach(async () => {
       pool = await services.connections.lease(source.id);
-      checkTime(context);
+      checkWork(context, signal);
       const timeoutMs = Math.max(1, context.deadline - Date.now());
       return pool.connection.run(statement.request, {
         runId: context.runId,

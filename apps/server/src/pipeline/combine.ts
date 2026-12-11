@@ -46,7 +46,7 @@ import type { MemoryHold } from "./memory.ts";
 import { type QuestionColumns, readKey } from "./metadata.ts";
 import {
   type CompiledStatement,
-  checkTime,
+  checkWork,
   execute,
   lookUpCache,
   need,
@@ -645,7 +645,7 @@ async function readInputs(
     );
     children[at] = child;
     try {
-      checkTime(context);
+      checkWork(context, signal);
       // Looking in the cache is preparing, in a turn of the person's; running is not.
       const turn = await takeTurn(child.env, child.spec.kind, child.turnBy);
       try {
@@ -713,7 +713,7 @@ async function readInputs(
       const child = children[at];
       throw child === undefined ? error : await inputError(child, inputs[at] as InputRun, error);
     }
-    checkTime(context);
+    checkWork(context, signal);
     throw new NoviError("query-cancelled", "The query was cancelled.");
   }
   return {
@@ -878,7 +878,7 @@ async function startCombining(
   try {
     const loaded: LoadedColumn[][] = [];
     for (const [at, input] of combined.inputs.entries()) {
-      checkTime(context);
+      checkWork(context, signal);
       const values = read.kept[at] as Kept;
       const columns = values.columns.map((column, index) => ({
         column: times.asInstants.has(`${at + 1}:${index}`)
@@ -895,7 +895,7 @@ async function startCombining(
     }
     read.release();
     const statement = compileRest(context, combined, times.sourceZone, loaded);
-    checkTime(context);
+    checkWork(context, signal);
     const handle = await database.run(statement.request, {
       runId: context.runId,
       signal,
@@ -937,7 +937,7 @@ export async function executeCombined(
   let combining: Combining | null = null;
   try {
     const times = timesOf(context, read.kept);
-    checkTime(context);
+    checkWork(context, control.signal);
     // Every input has ended, and given back its place at its source and at the person's limit.
     // Each wait below is a wait for a turn: the run's time moves past it, and not past the
     // loading between them.
@@ -1017,7 +1017,7 @@ export async function openCombined(
   let placeBack: (() => void) | null = null;
   try {
     const times = timesOf(context, read.kept);
-    checkTime(context);
+    checkWork(context, signal);
     const waitStarted = Date.now();
     placeBack = await places.enter(signal, performance.now() + limits.queueWaitMs);
     context.deadline += Date.now() - waitStarted;

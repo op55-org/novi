@@ -31,6 +31,11 @@ export class CombiningPlaces {
     return this.#taken;
   }
 
+  /** The runs waiting for a place now. */
+  get waiting(): number {
+    return this.#waiting.length;
+  }
+
   /**
    * A place, given back by calling what it resolves to, once. `waitUntil`
    * (as `performance.now()`) is when the run's wait for its turn ends.

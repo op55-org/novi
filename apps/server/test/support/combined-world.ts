@@ -19,6 +19,7 @@ import {
 } from "@novi/core";
 import { duckdb, sqlite } from "@novi/sql";
 import type { RunLimits } from "../../src/pipeline/limits.ts";
+import type { Holds } from "./holds.ts";
 import {
   changePerson,
   createTestServer,
@@ -129,8 +130,16 @@ CREATE TABLE notes (customer_id BIGINT, note VARCHAR);
 INSERT INTO notes VALUES (1, 'first'), (2, 'second');
 `;
 
+/** How a combined world is built. */
+export interface CombinedWorldOptions {
+  runLimits?: Partial<RunLimits>;
+  cacheTtlSeconds?: number;
+  /** Where its engines' statements, loads, and combining steps can be held. */
+  holds?: Holds;
+}
+
 export async function buildCombinedWorld(
-  options: { runLimits?: Partial<RunLimits>; cacheTtlSeconds?: number } = {},
+  options: CombinedWorldOptions = {},
 ): Promise<CombinedWorld> {
   const dir = mkdtempSync(join(tmpdir(), "novi-combined-"));
   try {
@@ -142,10 +151,7 @@ export async function buildCombinedWorld(
   }
 }
 
-async function buildIn(
-  dir: string,
-  options: { runLimits?: Partial<RunLimits>; cacheTtlSeconds?: number },
-): Promise<CombinedWorld> {
+async function buildIn(dir: string, options: CombinedWorldOptions): Promise<CombinedWorld> {
   const shopPath = join(dir, "shop.sqlite");
   // An order of a customer that does not exist, for joins that find no match.
   const shop = new DatabaseSync(shopPath, { enableForeignKeyConstraints: false });
@@ -162,10 +168,15 @@ async function buildIn(
   const ledgerCopyPath = join(dir, "ledger-copy.duckdb");
   copyFileSync(ledgerPath, ledgerCopyPath);
 
+  const holds = options.holds;
   const server = await createTestServer({
     engines: [
-      { driver: sqliteDriver(), dialect: sqlite },
-      { driver: duckdbDriver(), dialect: duckdb, combines: duckdbCombiner() },
+      { driver: holds ? holds.driver(sqliteDriver()) : sqliteDriver(), dialect: sqlite },
+      {
+        driver: holds ? holds.driver(duckdbDriver()) : duckdbDriver(),
+        dialect: duckdb,
+        combines: holds ? holds.combiner(duckdbCombiner()) : duckdbCombiner(),
+      },
     ],
     ...(options.runLimits ? { runLimits: options.runLimits } : {}),
   });
