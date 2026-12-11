@@ -2709,9 +2709,9 @@ says how.
   across a clock change, and quarters.
 - **A value written on a mark reads as its tooltip writes it.** Values
   on bars, lines, areas, stages, and dials are written as their column
-  writes them; a stack to 100% writes each bar's share on the bar and in
-  its tooltip in one format (`SHARE_FORMAT`: three significant digits, so
-  no share above zero reads 0%). Herceg's waterfall labels write numbers
+  writes them; on a stack to 100% Herceg writes each bar's share on the
+  bar and in its tooltip by one rule, so no share above zero reads 0%
+  and none below the whole reads 100%. Herceg's waterfall labels write numbers
   in a format of their own, so a waterfall's values are Novi's text over
   each step, in the column's format. The suite reads every number written
   on a mark, inside a stack's segments too, and holds it to the tooltip
@@ -2744,10 +2744,9 @@ says how.
   reckons on a pie, a funnel, a treemap (`shareText`): to a tenth of a
   percent, up to three decimals where fewer would read a share as none
   or the whole ("0.03%", "99.996%"), then as a bound ("<0.001%",
-  ">99.999%"); a hair past the goal reads 100%. A stack to 100% writes
-  its bars' shares, labels and tooltips alike, to three significant
-  digits (`SHARE_FORMAT`): Herceg's labels on such a stack write
-  fractions, and no format writes its bounds. The suite's reading of a
+  ">99.999%"); a hair past the goal reads 100%. A stack to 100% leaves
+  its bars' shares, labels and tooltips alike, to Herceg, which writes
+  them by that rule. The suite's reading of a
   written number allows a format's rounding, never to zero or across it
   (`says`), and reads a bound as the share it bounds (`shareBound`).
 - **A number is a number however it travels** (`exact.ts`). What a column
