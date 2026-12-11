@@ -125,6 +125,7 @@ export {
   type GridCellAt,
   type GridColumnDescription,
   gridCellClick,
+  gridGroupClick,
   gridModelOptions,
   pivotCellClick,
   pivotModelOptions,

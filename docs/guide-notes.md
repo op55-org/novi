@@ -92,6 +92,7 @@ the screen they belong to.
 | Table: Columns, in order | Reorder by dragging or with the arrows. |
 | Table: Format and colors | Thresholds color the cells by their values. |
 | Table: Totals row | Sums the columns that add up: counts, sums, and amounts. |
+| Table: Group rows by | Up to four columns, in order. Each group's row says its value, how many rows it holds, and, with the totals row on, their totals. Open a group by its arrow or with Enter. |
 | Gauge: Bands | Colored ranges of the dial, each up to its end. |
 | Pie: Smallest slice | A share of the whole (0.02 is 2%). Smaller slices join "Other". |
 | Histogram: Height | Empty counts rows. |

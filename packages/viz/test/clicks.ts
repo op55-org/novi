@@ -8,12 +8,16 @@ import {
   valueAt,
 } from "@novi/core";
 import { type DrawnItem, type ItemTarget, type ProvenanceGroup, referenceOf } from "herceg";
+import { createGridModel } from "herceg/grid/model";
 import {
   type ChartDrawing,
   clickedValues,
   type GridDrawing,
+  gridGroupClick,
+  gridModelOptions,
   type PivotDrawing,
   type TileDrawing,
+  toHercegTable,
 } from "../src/index.ts";
 import { FALSE_LABEL, TRUE_LABEL } from "../src/table.ts";
 import { fieldOf, fieldsOf, type Spec, unseen } from "./accounting.ts";
@@ -384,8 +388,56 @@ export function gridClickFaults(drawing: GridDrawing, result: ResultSet): string
       }
     }
   }
+  return [
+    ...(wrong > 0
+      ? [`${wrong} clicks on cells stand for what their cells are not (${first})`]
+      : []),
+    ...groupClickFaults(drawing, result),
+  ];
+}
+
+/**
+ * Faults of the clicks on a grouped table's group rows, every group open:
+ * a group's click stands for its groupings' values, which each row below it
+ * holds.
+ */
+function groupClickFaults(drawing: GridDrawing, result: ResultSet): string[] {
+  const by = drawing.groupBy ?? [];
+  if (by.length === 0) return [];
+  const model = createGridModel(gridModelOptions(drawing, toHercegTable(result)));
+  model.expandAll();
+  const context = { result, drawing };
+  // A row's values of the groupings down to `level`, as a click on its cells names them.
+  const held = (row: number, level: number) =>
+    by
+      .slice(0, level)
+      .flatMap((column) =>
+        clickedValues({ kind: "cell", row, column }, context).filter(
+          (value) => value.column === column,
+        ),
+      );
+  let wrong = 0;
+  let first: string | undefined;
+  let group: { level: number; values: readonly ClickedValue[] } | undefined;
+  for (let rowIndex = 0; rowIndex < model.rowCount; rowIndex++) {
+    const shown = model.row(rowIndex);
+    if (shown.kind === "group") {
+      const click = gridGroupClick(model, { rowIndex, column: "" }, result);
+      group = {
+        level: shown.level,
+        values: click === undefined ? [] : clickedValues(click, context),
+      };
+      continue;
+    }
+    if (shown.kind !== "row" || group === undefined) continue;
+    const own = held(model.rowAt(rowIndex), group.level);
+    if (!sameSet(group.values, own)) {
+      wrong++;
+      first ??= `${written(group.values)} for ${written(own)}`;
+    }
+  }
   return wrong > 0
-    ? [`${wrong} clicks on cells stand for what their cells are not (${first})`]
+    ? [`${wrong} rows are not what the clicks on their groups stand for (${first})`]
     : [];
 }
 

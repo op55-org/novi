@@ -352,6 +352,123 @@ describe("a table the row limit cut", () => {
     );
   });
 
+  it("groups its rows in the database by the table's setting, and keeps a group open through Refresh", async () => {
+    const amount: ResultColumn = {
+      ...column("amount", "Amount", "breakout", "float", {
+        schema: null,
+        table: "orders",
+        column: "amount",
+      }),
+      kind: "raw",
+      role: "measure",
+    };
+    const columns = [...COLUMNS, amount];
+    const rows = ALL.map((row) => ({ ...row, amount: row.id }));
+    const api = new FakeQuestionApi();
+    api.tables = [orders];
+    api.questions.set(ID, {
+      ...savedQuestion(ID, "Every order", ordersQuery()),
+      visualization: { type: "table", settings: { totals: true, groupBy: ["status"] } },
+    });
+    api.answer = () => ({
+      ...resultOf(
+        columns,
+        rows.slice(0, LIMIT).map((row) => [row.id, row.status ?? "", row.amount]),
+      ),
+      truncated: true,
+      readsOn: true,
+    });
+    const windows = new WindowsFixture({ columns, rows, estimate: ROWS });
+    api.windows = windows;
+    openQuestion(api, `/question/${ID}`);
+    const answer = await answerRegion();
+    // The groups' rows, in the order shown, by the text of their first cell.
+    const groupRows = () =>
+      [...answer.querySelectorAll<HTMLElement>("[role=row][aria-expanded]")].sort(
+        (a, b) => Number(a.getAttribute("aria-rowindex")) - Number(b.getAttribute("aria-rowindex")),
+      );
+    const named = (name: string) => {
+      const found = groupRows().find((row) => row.textContent?.startsWith(`${name} (`));
+      if (found === undefined) throw new Error(`No group ${name}.`);
+      return found;
+    };
+    await waitFor(() => expect(groupRows()).toHaveLength(3));
+    // Each says its value, how many rows it holds of every order (and its value in its column), and their total.
+    const sums = { Paid: "1,499,500", Shipped: "1,500,500", Refunded: "1,501,500" };
+    for (const [status, sum] of Object.entries(sums)) {
+      expect(named(status).textContent).toBe(`${status} (1,000)${status}${sum}`);
+    }
+    const asked = windows.asked.find((ask) => ask.window.part === "groups");
+    expect(asked?.view.groups).toMatchObject({
+      by: [{ kind: "value", column: "status" }],
+      aggregates: [{ name: "amount", of: { kind: "column", function: "sum", column: "amount" } }],
+    });
+    // Whether a window asked was for the rows of a group.
+    const rowsOf = (ask: (typeof windows.asked)[number], group: string) =>
+      ask.window.part === "rows" && ask.window.parent[0] === group;
+    const [first, , last] = groupRows().map((row) => (row.textContent ?? "").split(" (")[0] ?? "");
+    if (first === undefined || last === undefined) throw new Error("No groups.");
+
+    // The last group opened by its toggle, the first by Enter.
+    const toggle = named(last).querySelector<HTMLElement>(".hg-toggle");
+    if (toggle === null) throw new Error("The group has no toggle.");
+    fireEvent.click(toggle);
+    await waitFor(() => expect(named(last).getAttribute("aria-expanded")).toBe("true"));
+    const grid = answer.querySelector<HTMLElement>("[role=treegrid]");
+    if (grid === null) throw new Error("No grid.");
+    grid.focus();
+    fireEvent.keyDown(grid, { key: "Home", ctrlKey: true });
+    fireEvent.keyDown(grid, { key: "ArrowDown" });
+    fireEvent.keyDown(grid, { key: "Enter" });
+    await waitFor(() => expect(named(first).getAttribute("aria-expanded")).toBe("true"));
+    await waitFor(() => expect(windows.asked.some((ask) => rowsOf(ask, first))).toBe(true));
+    // A large group's rows read on as the table's do: its last row, past its first window.
+    const lastId = String(rows.filter((row) => row.status === last).at(-1)?.id);
+    // Control End goes to the totals row, and Up to the last row above it. Pressed between
+    // waits: each press redraws the grid, which a waitFor callback would hear at once.
+    const toLastRow = async () => {
+      for (let turn = 0; turn < 100 && !answer.textContent?.includes(`${lastId}${last}`); turn++) {
+        fireEvent.keyDown(grid, { key: "End", ctrlKey: true });
+        fireEvent.keyDown(grid, { key: "ArrowUp" });
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    };
+    await toLastRow();
+    expect(answer.textContent).toContain(`${lastId}${last}`);
+    // Its rows past the first window's: from a place the server gave, or skipped to from the start.
+    expect(
+      windows.asked.some(
+        (ask) =>
+          ask.window.part === "rows" &&
+          ask.window.parent[0] === last &&
+          ask.placeAt + ask.window.skip >= 512,
+      ),
+    ).toBe(true);
+
+    // Refresh reads every part again past the cache, and what was open stays open.
+    const line = await lineSays(/Read since/);
+    const before = windows.asked.length;
+    fireEvent.click(
+      within(line.closest("[role=note]") as HTMLElement).getByRole("button", { name: "Refresh" }),
+    );
+    await waitFor(() => {
+      const again = windows.asked.slice(before);
+      expect(again.some((ask) => ask.fresh && ask.window.part === "groups")).toBe(true);
+      expect(again.some((ask) => ask.fresh && rowsOf(ask, first))).toBe(true);
+      expect(again.some((ask) => ask.fresh && rowsOf(ask, last))).toBe(true);
+    });
+    const firstId = String(rows.find((row) => row.status === first)?.id);
+    fireEvent.keyDown(grid, { key: "Home", ctrlKey: true });
+    await waitFor(() => expect(named(first).getAttribute("aria-expanded")).toBe("true"));
+    await waitFor(() =>
+      expect(answer.textContent).toContain(
+        `${first} (1,000)${first}${sums[first as keyof typeof sums]}${firstId}${first}`,
+      ),
+    );
+    await toLastRow();
+    expect(answer.textContent).toContain(`${lastId}${last}`);
+  });
+
   it("stops a window nobody waits for, and shows no answer that comes for a reading it left", async () => {
     const { api, windows } = shop(true, true);
     // The first reading's first window waits; the grid asks nothing more of it meanwhile.

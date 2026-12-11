@@ -13,6 +13,7 @@ import type { SortKey } from "herceg";
 import type { GridEvents, GridSortRequest } from "herceg/grid";
 import {
   createRemoteGridModel,
+  type GridQuery,
   GridSourceError,
   type RemoteGridModel,
   type RemoteGridModelOptions,
@@ -29,6 +30,7 @@ import type {
 } from "../contracts.ts";
 import { clickEvent } from "./clicks.ts";
 import { useClickPlace } from "./GridView.tsx";
+import { useOpenGroups } from "./groups.ts";
 import { failedText, outOfDateText, readingLine } from "./readingWords.ts";
 
 /** Grids take the charts' theme, so cells, headers, and charts share the page's colors. */
@@ -141,6 +143,12 @@ export function RemoteGridView({
     const before = madeWith.get(model);
     if (before === options) return;
     madeWith.set(model, options);
+    // Groups given anew read anew; the same grouping keeps its open groups and the person's order.
+    const group = options.query?.group;
+    const { group: held, ...query } = model.query;
+    if (JSON.stringify(groupingOf(group)) !== JSON.stringify(groupingOf(held))) {
+      model.setQuery(group === undefined ? query : { ...query, group });
+    }
     model.setColumns(options.columns);
     model.update({
       fields: options.fields,
@@ -149,14 +157,26 @@ export function RemoteGridView({
     });
   }, [model, options]);
 
+  useOpenGroups(model);
+
   const line = useLine(model, reading);
 
   const onSortRequest = (request: GridSortRequest) => {
     // Asked of a grid that has changed since: not about what it shows now.
     if (request.revision !== model.revision) return;
     const onSort = headerSort?.onSort;
-    if (onSort !== undefined) onSort(request.sort.map(toColumnSort));
-    else model.setSort(request.sort);
+    if (onSort !== undefined) {
+      onSort(request.sort.map(toColumnSort));
+      return;
+    }
+    const { group } = model.query;
+    if (group !== undefined && request.groupSort !== undefined) {
+      model.setQuery({
+        ...model.query,
+        sort: request.sort,
+        group: { ...group, sort: request.groupSort },
+      });
+    } else model.setSort(request.sort);
   };
 
   const refresh = () => {
@@ -331,6 +351,10 @@ const toColumnSort = (key: SortKey): ColumnSort => ({
   column: key.field,
   direction: key.order === "descending" ? "desc" : "asc",
 });
+
+/** What a grouping groups by and totals, without the order a person gave its groups. */
+const groupingOf = (group: GridQuery["group"]) =>
+  group === undefined ? null : { by: group.by, aggregate: group.aggregate };
 
 /** The options a remote grid model was made with or last given. */
 const madeWith = new WeakMap<object, RemoteGridModelOptions>();

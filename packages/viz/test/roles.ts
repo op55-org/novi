@@ -1,4 +1,4 @@
-import type { Json, ResultSet } from "@novi/core";
+import { type Json, type ResultSet, viewGroups } from "@novi/core";
 import {
   accepts,
   type ColumnControl,
@@ -56,6 +56,7 @@ export function offers(control: ColumnControl, column: VizColumn): boolean {
     semanticType: column.semanticType,
     additive: addsUp(column),
     binned: isBinned(column),
+    groups: viewGroups(column),
   });
 }
 

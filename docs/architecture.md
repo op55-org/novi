@@ -2433,10 +2433,9 @@ before it answers (`apps/server/src/db/sort-keys.ts`).
 
 ### Large tables
 
-Exists, for the first release, but for grouping, which waits for a
-control (below). A table whose answer the row limit cut reads on from the
-database as a person scrolls, and sorts and totals there, through
-Herceg's remote grid (`herceg/grid/remote`). The page holds the rows in
+Exists, for the first release. A table whose answer the row limit cut
+reads on from the database as a person scrolls, and sorts, groups, and
+totals there, through Herceg's remote grid (`herceg/grid/remote`). The page holds the rows in
 view; the database does the work.
 
 **What a person can do**
@@ -2450,6 +2449,9 @@ view; the database does the work.
   for any table; elsewhere (a person who may only see the question, a
   dashboard's card, a question in SQL) the header sorts the table alone.
 - Turn on the table's totals row, and the database totals every row.
+- Group the rows by up to four columns ("Group rows by" in the table's
+  settings), and the database groups every row: each group's row says its
+  value, how many rows it holds, and their totals (Groups, below).
 - Read in one line under the table what it shows: how many rows once the
   last was read ("300,000 rows"), else the engine's estimate where the
   question reads one table whole ("About 300 thousand rows"), else no
@@ -2679,6 +2681,35 @@ added or removed meanwhile may be seen or not. A window of an expired
 reading is refused (`conflict`); the grid is told its snapshot expired,
 and Refresh starts a new reading.
 
+**Groups**
+
+"Group rows by", among the table's column settings, names up to four
+columns of the answer, in order (`VIEW_GROUP_LEVELS`), from those a view
+may group by (`viewGroups` in `core`): a value shown as it is stored; a
+time only where it is a bucket, since a time's own values can be finer
+than it is shown. It is a setting of the table, stored with its other
+settings; absent, nothing is grouped, so stored settings keep their
+version. A question and each card keep their own.
+
+- A table drawn from its answer groups in the page (Herceg's
+  `groupRows`); a table that reads on groups in the database, level by
+  level (the view's `groups`, with the totals' aggregates).
+- A group's row says its value and how many rows it holds, and where the
+  totals row is on, its rows' totals in the same columns.
+- A group opens and closes by its toggle, or by Enter (or Right and Left
+  Arrow) on its row. A large group's rows read on as the table's do.
+- What is open stays open as windows arrive, through Refresh, through a
+  new answer, and through settings that keep the grouping, where the group
+  is still there (`drawing/groups.ts` of the web app; Herceg keeps a
+  model's own).
+- A click on a group's row stands for its groupings' values
+  (`gridGroupClick`, `remoteCellClick`).
+- In the database, text groups as the engine compares it. Where a dialect
+  says its text compares as more than its bytes (`textOrderTotal: false`:
+  MySQL's and MariaDB's usual collations set case and trailing blanks
+  aside), "a" and "A" can be one group, where a table drawn from its
+  answer keeps them apart.
+
 **Values**
 
 Whole numbers past 2^53 and exact decimals travel as their digits, and
@@ -2719,12 +2750,12 @@ server to the rows they select.
 
 | Part | Does |
 | --- | --- |
-| `core` (`view.ts`, `reading.ts`) | The view, the window, the reading, the answer; `ResultSet.readsOn`. |
-| `packages/query` | Which columns sort, group, and aggregate, by type; the reading's order; the query a question with a view is; places. |
+| `core` (`view.ts`, `reading.ts`) | The view, the window, the reading, the answer; `ResultSet.readsOn`; which columns a view sorts and groups by (`viewSorts`, `viewGroups`), which the query library and the table's settings both read. |
+| `packages/query` | Which columns aggregate, by type; the reading's order; the query a question with a view is; places. |
 | `packages/sql` | A window in every dialect (the place, the offset, the limit), groups with their counts, totals. |
 | A dialect | Whether it writes an offset, reads a table in its key's order at no cost, and orders text totally. |
 | The server | The window routes; access; the reading's token and places, sealed; the skip bound; the record. |
-| `packages/viz` (`remote.ts`) | The table's source of windows for the remote grid, over any function that reads a window; the grid's options from the table's drawing; what a click on its rows stands for; a fake server of windows for tests (`windows-fixture.ts`). |
+| `packages/viz` (`remote.ts`) | The table's source of windows for the remote grid, over any function that reads a window; the grid's options from the table's drawing, its groups included; what a click on its rows stands for; a fake server of windows for tests (`windows-fixture.ts`). |
 | The web app | The function that asks the window routes; the line under the table; loading, failure with Retry, expiry with Refresh; on the question page, a dashboard's card, Browse data, and the SQL editor. |
 
 **What access asks**
@@ -2768,9 +2799,6 @@ on SQLite. Of their 46 steps, 17 apply, and they pass. The others:
 
 **Not in this piece**
 
-- A control to group a table. The server reads groups level by level
-  with their counts, the table's source asks for them, and their tests
-  read them; the table has no grouping setting yet.
 - Pivots, and groups by a time's bucket or a number's bin, in the
   database. The view leaves room for both (grouping kinds, aggregates by
   name, a version). Herceg's remote grid has buckets and bins in its

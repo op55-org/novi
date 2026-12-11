@@ -1,4 +1,4 @@
-import type { Json, ResultColumn } from "@novi/core";
+import { type Json, type ResultColumn, viewGroups } from "@novi/core";
 import {
   accepts,
   type ColumnControl,
@@ -220,6 +220,7 @@ export function fittingColumns(
       family: family(column),
       semanticType: column.semanticType,
       additive: isAdditive(column),
+      groups: viewGroups(column),
     }),
   );
 }

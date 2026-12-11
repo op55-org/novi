@@ -342,6 +342,12 @@ export interface GridDrawing {
    * not totalled") is its accessible name, which the page gives it.
    */
   untotalled?: readonly { column: string; name: string }[] | undefined;
+  /**
+   * The columns its rows are grouped by, outermost first; absent for rows
+   * alone. A group's row says its value, how many rows it holds, and the
+   * totals' aggregates of its rows where there is a totals row.
+   */
+  groupBy?: readonly string[] | undefined;
   rowCount: number;
   /** Whether rows were cut short: the app says so, and sorts by asking again. */
   truncated: boolean;

@@ -1,5 +1,8 @@
+import type { ResultSet } from "@novi/core";
 import {
   type GroupAggregate,
+  type GroupKey,
+  groupRows,
   only,
   type RowView,
   rowTotals,
@@ -10,9 +13,10 @@ import {
 import { barCell, type GridColumn, type GridModelOptions } from "herceg/grid/model";
 import type { PivotGridModelOptions } from "herceg/grid/pivot";
 import { type PivotValue, pivotRows, type RowPivot } from "herceg/pivot";
-import type { CellClick, PivotCellClick } from "./click.ts";
+import type { CellClick, PivotCellClick, RowClick } from "./click.ts";
 import type { VizColumn } from "./columns.ts";
 import type { GridDrawing, PivotDrawing } from "./contracts.ts";
+import { carriedAsDigits, exactColumn } from "./exact.ts";
 import type { HercegTable } from "./table.ts";
 
 /** One column of a table drawing, as the web app lays it out. */
@@ -69,6 +73,11 @@ export function columnWidth(column: Pick<VizColumn, "baseType" | "semanticType">
  * with none shown there is no label, and the row keeps its accessible name.
  * A measure that is not totalled names its empty totals cell for
  * assistive technology (`GridDrawing.untotalled`, Herceg's `noTotalName`).
+ *
+ * Where the drawing groups its rows (`GridDrawing.groupBy`), the rows are
+ * Herceg's groups of the view (`groupRows`): a group's row says its value
+ * and how many rows it holds, and the totals' aggregates of its rows where
+ * there is a totals row, under the same names, so a column shows both.
  */
 export function gridModelOptions(
   drawing: GridDrawing,
@@ -108,10 +117,11 @@ export function gridModelOptions(
         .map((description) => description.column),
     },
   };
-  if (drawing.totals !== null && Object.keys(drawing.totals).length > 0) {
-    const ops: Record<string, GroupAggregate> = {};
-    for (const name of Object.keys(drawing.totals)) ops[name] = sum(name);
-    options.totals = rowTotals(data, { ops });
+  const ops: Record<string, GroupAggregate> = {};
+  for (const name of Object.keys(drawing.totals ?? {})) ops[name] = sum(name);
+  if (Object.keys(ops).length > 0) options.totals = rowTotals(data, { ops });
+  if (drawing.groupBy !== undefined && drawing.groupBy.length > 0) {
+    options.groups = groupRows(data, { by: [...drawing.groupBy], ops });
   }
   return options;
 }
@@ -171,13 +181,20 @@ export interface GridCellAt {
 /**
  * A click on a table drawing's grid as a `CellClick`: the row's position
  * in the result (the grid's rows are the result's table, sorted or not)
- * and the column's name. Undefined for a row no longer in the grid.
+ * and the column's name. Undefined for a row no longer in the grid, and
+ * for a group's row.
  */
 export function gridCellClick(
-  model: { readonly rowCount: number; rowAt(rowIndex: number): number },
+  model: {
+    readonly rowCount: number;
+    row(rowIndex: number): { readonly kind: string };
+    rowAt(rowIndex: number): number;
+  },
   at: GridCellAt,
 ): CellClick | undefined {
   if (at.rowIndex < 0 || at.rowIndex >= model.rowCount) return undefined;
+  // A group's row stands for its groupings' values (`gridGroupClick`), no row of the result.
+  if (model.row(at.rowIndex).kind !== "row") return undefined;
   const row = model.rowAt(at.rowIndex);
   return row >= 0 ? { kind: "cell", row, column: at.column } : undefined;
 }
@@ -209,4 +226,37 @@ export function pivotCellClick(
     return { kind: "pivot-cell", rows, measure: column.aggregate.name };
   }
   return { kind: "pivot-cell", rows, pivot: column.value, measure: column.aggregate.name };
+}
+
+/**
+ * A click on a group's row of a table drawing's grid, as a `RowClick` of
+ * its groupings' values as the result holds them (a number carried as
+ * digits as its digits). Undefined for a row that is not a group's.
+ */
+export function gridGroupClick(
+  model: {
+    readonly rowCount: number;
+    readonly groups: { readonly by: readonly string[] } | null;
+    row(rowIndex: number): { kind: "row" } | { kind: "group"; key: GroupKey };
+  },
+  at: GridCellAt,
+  result: Pick<ResultSet, "columns" | "data" | "rowCount">,
+): RowClick | undefined {
+  if (at.rowIndex < 0 || at.rowIndex >= model.rowCount) return undefined;
+  const row = model.row(at.rowIndex);
+  if (row.kind !== "group") return undefined;
+  const by = model.groups?.by ?? [];
+  const values: Record<string, string | number | null> = {};
+  for (const [level, value] of row.key.entries()) {
+    const name = by[level];
+    if (name === undefined) continue;
+    const index = result.columns.findIndex((column) => column.name === name);
+    const column = result.columns[index];
+    // Herceg groups an exact number by the double standing for its digits.
+    values[name] =
+      typeof value === "number" && column !== undefined && carriedAsDigits(column)
+        ? (exactColumn(result.data[index], result.rowCount).digits.get(value) ?? value)
+        : value;
+  }
+  return { kind: "row", values };
 }

@@ -539,7 +539,9 @@ function groupColumns(
  * database computes them over every row, of the columns that add up and
  * whose values are numbers a double holds. A remote grid holds only the
  * rows in view, so its columns draw no bars, which need every row's
- * values. Rows are asked for in blocks of `blockSize`.
+ * values. Rows are asked for in blocks of `blockSize`. Where the drawing
+ * groups its rows, the query groups them in the database, each group with
+ * the totals' aggregates of its rows.
  */
 export function remoteGridModelOptions(
   drawing: GridDrawing,
@@ -568,11 +570,14 @@ export function remoteGridModelOptions(
       ...(noTotalName !== undefined ? { noTotalName } : {}),
     };
   });
+  const sort = options.sort ?? [];
+  const groupBy = drawing.groupBy ?? [];
+  const group = groupBy.length > 0 ? { group: { by: [...groupBy], aggregate: totals } } : {};
   return {
     source,
     columns,
-    ...(options.sort !== undefined && options.sort.length > 0
-      ? { query: { sort: options.sort } }
+    ...(sort.length > 0 || groupBy.length > 0
+      ? { query: { ...(sort.length > 0 ? { sort } : {}), ...group } }
       : {}),
     fields: drawing.fields,
     timeZone: drawing.timeZone,

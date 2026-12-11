@@ -15,10 +15,14 @@ import {
 } from "@novi/core";
 import { drills } from "@novi/query";
 import {
+  builtinVisualizations,
   clickedValues,
+  createVisualizationRegistry,
   type Drawing,
+  drawVisualization,
   type RowClick,
   remoteCellClick,
+  remoteGridModelOptions,
   tableSource,
   type WindowReader,
 } from "@novi/viz";
@@ -40,7 +44,9 @@ import { tablesWithFields } from "./support/tables.ts";
  * `clickedValues`), the click is given to the query library's drills, and
  * the drill is run through the server on the sample's SQLite: the rows it
  * selects must be those the row clicked stands for, worked out here from
- * the sample's file.
+ * the sample's file. A table grouped by its "Group rows by" is read the
+ * same way: its groups, their counts, and their totals come from the
+ * database, and must be the sample's.
  */
 
 let world: SampleWorld;
@@ -240,6 +246,73 @@ describe("a click on a table that reads on, followed to the rows it selects", ()
       ids(sample("SELECT id FROM orders WHERE status = ?", String(group.key[0]))),
     );
     expect(got).toHaveLength(group.rows);
+    model.dispose();
+  });
+});
+
+describe("a table grouped by its setting, read through the window route", () => {
+  it("says each group's value, how many orders it holds, and their total, as the sample has them", async () => {
+    const query = world.table("orders");
+    const result = await runResult(world.clients.admin, runRoutes.adHoc, { body: { query } });
+    const registry = createVisualizationRegistry(builtinVisualizations());
+    const { drawing } = await drawVisualization(
+      registry,
+      result,
+      { type: "table", settings: { totals: true, groupBy: ["status"] } },
+      {
+        timeZone: "UTC",
+        locale: "en-US",
+        width: 1200,
+        height: 600,
+        mode: "interactive",
+        theme: "light",
+      },
+    );
+    if (drawing.kind !== "grid") throw new Error(`Drew a ${drawing.kind}, not a table.`);
+    expect(drawing.totals).toMatchObject({ total: "sum" });
+    const source = tableSource({ columns: result.columns, read: reader(query) });
+    const model = createRemoteGridModel({
+      ...remoteGridModelOptions(drawing, source, { blockSize: 64 }),
+      settleDelay: 0,
+    });
+    model.setViewport(1200, 600);
+    const want = sample(
+      "SELECT status, COUNT(*) AS n, SUM(total) AS total FROM orders GROUP BY status",
+    );
+    await until(
+      () =>
+        model.rowCount === want.length &&
+        [...Array(model.rowCount).keys()].every((index) => model.row(index).kind === "group"),
+    );
+    const total = model.columnLayout.findIndex((column) => column.field === "total");
+    const got = [...Array(model.rowCount).keys()].map((index) => {
+      const row = model.row(index);
+      if (row.kind !== "group") throw new Error("Not a group.");
+      return { status: row.key[0], n: row.rows, total: model.textAt(index, total) };
+    });
+    const written = (value: unknown) =>
+      Number(value).toLocaleString("en-US", { maximumFractionDigits: 2 });
+    expect(got.sort((a, b) => String(a.status).localeCompare(String(b.status)))).toEqual(
+      want
+        .map((row) => ({ status: row.status, n: row.n, total: written(row.total) }))
+        .sort((a, b) => String(a.status).localeCompare(String(b.status))),
+    );
+    // Opened, a group's rows are its own: as many as it says, read on past the first block.
+    const [first] = got;
+    if (first === undefined) throw new Error("No groups.");
+    const at = [...Array(model.rowCount).keys()].find((index) => {
+      const row = model.row(index);
+      return row.kind === "group" && row.key[0] === first.status;
+    });
+    const header = at === undefined ? undefined : model.row(at);
+    if (at === undefined || header?.kind !== "group") throw new Error("No group.");
+    model.setExpanded(header.key, true);
+    const statuses = new Set<unknown>();
+    for (const index of [at + 1, at + Math.floor(first.n / 2), at + first.n]) {
+      await reach(model, index);
+      statuses.add(model.rowValues(index)("status"));
+    }
+    expect([...statuses]).toEqual([first.status]);
     model.dispose();
   });
 });
