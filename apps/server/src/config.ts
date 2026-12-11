@@ -111,6 +111,8 @@ export interface Config {
     downloadMaxRows: number;
     /** How long a download may take, in milliseconds. */
     downloadTimeoutMs: number;
+    /** The most rows one window of a table's reading skips. */
+    maxSkipRows: number;
   };
 }
 
@@ -356,6 +358,12 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
     DEFAULT_RUN_LIMITS.downloadTimeoutMs / 1000,
     "it must be a number of seconds, 1 to 86400.",
   );
+  const maxSkipRows = read(
+    "NOVI_TABLE_MAX_SKIP_ROWS",
+    z.coerce.number().int().min(1).max(10_000_000),
+    DEFAULT_RUN_LIMITS.maxSkipRows,
+    "it must be a whole number of rows, 1 to 10000000.",
+  );
   const heldMb = env.NOVI_QUERY_HELD_RESULTS_MB
     ? read(
         "NOVI_QUERY_HELD_RESULTS_MB",
@@ -402,6 +410,7 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
       valuesTimeoutMs: Math.round(valuesTimeoutSeconds * 1000),
       downloadMaxRows,
       downloadTimeoutMs: Math.round(downloadTimeoutSeconds * 1000),
+      maxSkipRows,
     },
   };
 }

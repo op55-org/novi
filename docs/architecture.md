@@ -4751,6 +4751,7 @@ startup.
 | `NOVI_STOP_NOT_READY_SECONDS` | `2` in PostgreSQL mode, `0` in embedded mode | How long a stopping server answers not ready, still serving, before it stops. |
 | `NOVI_DOWNLOAD_MAX_ROWS` | `1000000` | The most rows a download writes. |
 | `NOVI_DOWNLOAD_TIMEOUT_SECONDS` | `1800` | How long a download may take. |
+| `NOVI_TABLE_MAX_SKIP_ROWS` | `100000` | The most rows one window of a table's reading skips past the last rows read (a jump down the scrollbar); past it the window is refused with words that say to scroll, sort the other way, or filter. See [Large tables](#large-tables). |
 | `NOVI_VALUES_TIMEOUT_SECONDS` | `10` | How long listing a filter's values may take; past it the list is incomplete and the widget a search box. |
 | `NOVI_QUERY_HELD_RESULTS_MB` | four times `NOVI_QUERY_MAX_RESULT_MB` | Results the server holds at once, across sources and requests; a run executes only when its result limit fits. |
 

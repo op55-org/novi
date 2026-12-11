@@ -84,6 +84,12 @@ export interface RunLimits {
   downloadTimeoutMs: number;
   /** About how many bytes a download may read (as `valueBytes` counts them). */
   downloadMaxBytes: number;
+  /**
+   * The most rows one window of a table's reading skips: past its place,
+   * those tied with it and those jumped over (`readings.ts`). A window that
+   * would skip more is refused in words.
+   */
+  maxSkipRows: number;
 }
 
 export const DEFAULT_RUN_LIMITS: RunLimits = {
@@ -108,6 +114,7 @@ export const DEFAULT_RUN_LIMITS: RunLimits = {
   downloadMaxRows: 1_000_000,
   downloadTimeoutMs: 30 * 60_000,
   downloadMaxBytes: 2 ** 30,
+  maxSkipRows: 100_000,
 };
 
 /**
