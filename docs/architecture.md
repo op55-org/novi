@@ -2584,9 +2584,11 @@ process's heap after keeping against the count:
   same for both, row policies included.
 - Across servers, inputs are shared, not the combining step: each
   server combines for its own runs. A server stopped while an input runs
-  loses that input's claim when its lease lapses, and a run waiting on
-  another server takes it over; stopped while it combines, its own runs
-  end, and no other server waits on it.
+  gives that input's claim up (killed, its claim lapses with its lease),
+  and a run waiting on another server takes it over; stopped or killed
+  while it combines, its own runs end at once, and no other server waits
+  on it. `pnpm several-servers --only combined` checks both with real
+  processes.
 
 **What is recorded.** One `query_executions` row a run, with what its
 inputs' statements read added together, so what counts a person's reads

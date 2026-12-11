@@ -180,11 +180,13 @@ These hold on every screen; each was a real defect found in review.
   checked by `pnpm several-servers` (`scripts/several-servers.mjs`): the
   limit across three processes, taking over a statement from a server
   stopped and one killed, a server suspended for 15 seconds, cache
-  lifetime changes against replaced results, and a synced source's sync
+  lifetime changes against replaced results, a synced source's sync
   taken over from a server suspended just before publishing, and from one
-  suspended after publishing, before reading the copy's tables. Run it after
-  a change to how servers share a source's limit, statements, results, or
-  a synced source's copy.
+  suspended after publishing, before reading the copy's tables, and a
+  question over two data sources whose server is stopped while an input
+  runs (another takes it over) and while it combines. Run it after a
+  change to how servers share a source's limit, statements, results, a
+  synced source's copy, or a question over several data sources.
 - The web app is checked as it is served, not only in the dev server, which
   sends no content security policy and serves unbuilt code:
   `pnpm walkthroughs` builds it, starts the server on an empty data
