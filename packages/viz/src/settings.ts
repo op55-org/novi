@@ -472,33 +472,38 @@ export const goalControls = (): PanelControl[] => [
   },
 ];
 
-export const seriesSection = (options: { combo?: boolean } = {}): PanelSection => {
+/**
+ * Each series' name and color; a combined chart's way of drawing each
+ * measure (`combo`), and the axis it stands on (`combo`, or `axis` for
+ * lines of several measures).
+ */
+export const seriesSection = (options: { combo?: boolean; axis?: boolean } = {}): PanelSection => {
   const controls: PanelControl[] = [
     { kind: "text", key: "title", label: "Name" },
     { kind: "color", key: "color", label: "Color" },
   ];
   if (options.combo) {
-    controls.push(
-      {
-        kind: "choice",
-        key: "display",
-        label: "Draw as",
-        options: [
-          { value: "bar", label: "Bars" },
-          { value: "line", label: "Line" },
-          { value: "area", label: "Area" },
-        ],
-      },
-      {
-        kind: "choice",
-        key: "axis",
-        label: "Axis",
-        options: [
-          { value: "left", label: "Left" },
-          { value: "right", label: "Right" },
-        ],
-      },
-    );
+    controls.push({
+      kind: "choice",
+      key: "display",
+      label: "Draw as",
+      options: [
+        { value: "bar", label: "Bars" },
+        { value: "line", label: "Line" },
+        { value: "area", label: "Area" },
+      ],
+    });
+  }
+  if (options.combo || options.axis) {
+    controls.push({
+      kind: "choice",
+      key: "axis",
+      label: "Axis",
+      options: [
+        { value: "left", label: "Left" },
+        { value: "right", label: "Right" },
+      ],
+    });
   }
   return {
     title: "Colors and names",

@@ -1575,3 +1575,31 @@ describe("value axes of whole numbers made to tick between them", () => {
     });
   }
 });
+
+describe("two value axes made to be named wrong", () => {
+  it("a combined chart that names its right axis and not its left fails: each holds one measure", async () => {
+    // Revenue in bars and orders, a hundredth as large, in a line on the right.
+    const result = fixtures.makeResult(
+      [
+        { name: "month", displayName: "Month", baseType: "datetime", unit: "month" },
+        { name: "revenue", displayName: "Revenue", baseType: "float", kind: "aggregation" },
+        { name: "orders", displayName: "Orders", baseType: "integer", kind: "aggregation" },
+      ],
+      [48_210, 51_200, 47_800].map((value, index) => [
+        Date.UTC(2025, index, 1),
+        value,
+        Math.round(value / 100),
+      ]),
+    );
+    const settings = {};
+    expect(faultsOf(await registry.load("combo"), "combo", result, settings)).toEqual([]);
+    const mutant = await changed("combo", (input, build) => {
+      const drawing = chart(build(input));
+      const { title: _, ...left } = drawing.options.y ?? {};
+      return { ...drawing, options: { ...drawing.options, y: left } };
+    });
+    expect(faultsOf(mutant, "combo", result, settings)).toContainEqual(
+      expect.stringMatching(/^its left axis holds .+ alone and is not named by it$/),
+    );
+  });
+});

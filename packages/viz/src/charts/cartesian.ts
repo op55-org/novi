@@ -236,19 +236,29 @@ export function resolveCartesian(
     stack = "stacked";
   }
 
+  const ownSeries = readSeriesSettings(reader);
+  const defaulted = seriesDefaults
+    ? seriesDefaults(yDrawn, ownSeries, reader.issues, xColumn)
+    : ownSeries;
+  // Measures on two axes where their sizes differ, unless split by a
+  // grouping (pairs share one axis) or on a logarithmic axis, which shows
+  // sizes far apart by itself.
+  const seriesSettings =
+    (kind === "combo" || kind === "line") && series === null
+      ? withAxes(yDrawn, defaulted, ownSeries, stats, stored.yScale !== "log")
+      : defaulted;
+  // An axis holding one measure is named by it, on either side; one
+  // holding several by none, and the legend names them.
+  const onLeft = yDrawn.filter((name) => seriesSettings[name]?.axis !== "right");
   const yTitle =
-    yDrawn.length === 1 && yDrawn[0] !== undefined
-      ? columnTitle(columns, common.columns, yDrawn[0])
+    onLeft.length === 1 && onLeft[0] !== undefined
+      ? columnTitle(columns, common.columns, onLeft[0])
       : "";
   const xTitle = xColumn && !timeX ? columnTitle(columns, common.columns, x) : "";
   const axes =
     kind === "row"
       ? readAxes(reader, { xTitle: yTitle, yTitle: "" })
       : readAxes(reader, { xTitle, yTitle });
-  const ownSeries = readSeriesSettings(reader);
-  const seriesSettings = seriesDefaults
-    ? seriesDefaults(yDrawn, ownSeries, reader.issues, xColumn)
-    : ownSeries;
   if (axes.yScale === "log") {
     // The log axis is the left one; a measure on the right is drawn on a linear axis.
     const onLog = yDrawn.filter((name) => seriesSettings[name]?.axis !== "right");
@@ -496,7 +506,7 @@ export function cartesianPanel(kind: CartesianKind): SettingsPanel {
     { title: "Data", controls: data },
     { title: "Display", controls: display },
     axesSection({ yScale: kind === "line" || kind === "combo" }),
-    seriesSection({ combo: kind === "combo" }),
+    seriesSection({ combo: kind === "combo", axis: kind === "line" }),
     titleSection(),
     columnsSection(),
   ];
@@ -1029,14 +1039,14 @@ export function buildCartesian(
   const yNames = measures.map((column) => column.name);
   const yField = yNames.length === 1 ? (yNames[0] ?? "") : yNames;
 
-  // Axes. The value axis (the left one, of a combo) spans what is drawn
-  // along it; an end a person set is kept, and rows drawn past it counted.
-  const left =
-    kind === "combo"
-      ? measures.filter(
-          (column) => (settings.seriesSettings[column.name]?.axis ?? "left") === "left",
-        )
-      : measures;
+  // Axes. The value axis (the left one, of a combo or of lines on two)
+  // spans what is drawn along it; an end a person set is kept, and rows
+  // drawn past it counted. Lines split by a grouping share one axis.
+  const sided = kind === "combo" || (kind === "line" && seriesColumn === undefined);
+  const right = sided
+    ? measures.filter((column) => settings.seriesSettings[column.name]?.axis === "right")
+    : [];
+  const left = measures.filter((column) => !right.includes(column));
   const extents = valueExtents(
     kind,
     settings,
@@ -1065,7 +1075,27 @@ export function buildCartesian(
     ...(filled && table === data ? { filled } : {}),
   });
 
-  if (kind === "line") {
+  if (kind === "line" && right.length > 0) {
+    // Lines on two axes: those on the right a mark of their own, each
+    // measure a series in its own color.
+    for (const [id, side, names] of [
+      ["line", "left", left.map((column) => column.name)],
+      ["line-right", "right", right.map((column) => column.name)],
+    ] as const) {
+      drawn.marks.push(
+        line(data, {
+          id,
+          x: x.name,
+          y: names,
+          ...(side === "right" ? { axis: "right" as const } : {}),
+          curve,
+          markers: settings.markers,
+          ...(continuity ? { continuity } : {}),
+        }),
+      );
+      drawn.info[id] = markInfo(data, names);
+    }
+  } else if (kind === "line") {
     drawn.marks.push(
       line(data, {
         id: "line",
@@ -1169,7 +1199,12 @@ export function buildCartesian(
   let labelBands = false;
   const valued =
     kind === "line" || kind === "area"
-      ? yNames.map((name) => ({ name, axis: "left" as const }))
+      ? yNames.map((name) => ({
+          name,
+          axis: right.some((column) => column.name === name)
+            ? ("right" as const)
+            : ("left" as const),
+        }))
       : kind === "combo"
         ? comboLines(measures, settings)
         : [];
@@ -1287,11 +1322,7 @@ export function buildCartesian(
     groupAxis.domain = bands;
   }
 
-  // A combo's measures on the right axis, with their own format.
-  const right =
-    kind === "combo"
-      ? measures.filter((column) => settings.seriesSettings[column.name]?.axis === "right")
-      : [];
+  // The measures on the right axis, with their own format.
   const rightFormat = valueAxisFormat(right, settings.columns, stats);
   const legend = legendOption(
     settings.legend,
@@ -1561,18 +1592,58 @@ function comboLines(
  */
 type Continuity = { maxGap?: { milliseconds: number } };
 
-/** Whether a measure's values are far larger or smaller than another's: worth a second axis. */
-export function differentScale(stats: ResultStats, a: string, b: string): boolean {
-  const peak = (name: string) => {
-    const { min, max } = statsOf(stats, name);
-    return Math.max(
-      Math.abs(typeof min === "number" ? min : 0),
-      Math.abs(typeof max === "number" ? max : 0),
-    );
-  };
-  const first = peak(a);
-  const second = peak(b);
-  if (first === 0 || second === 0) return false;
-  const ratio = first / second;
-  return ratio > 5 || ratio < 0.2;
+/**
+ * How many times larger one group of measures must be than the other for
+ * the smaller to be drawn on an axis of its own (the right one).
+ */
+export const SECOND_AXIS = 10;
+
+/**
+ * Which axis each measure is drawn on: as stored where a person set an
+ * axis for any measure (the others on the left), else on the left (all of
+ * them where the choice is not to be made, `choose`), but
+ * where the measures fall into two groups whose largest values differ by
+ * `SECOND_AXIS` times or more, the smaller group on the right. Measures
+ * fall into two groups where, ranked by their largest value, exactly one
+ * step between neighbours is that large; with none, or more than one, all
+ * share one axis.
+ */
+export function withAxes(
+  measures: readonly string[],
+  settings: Readonly<Record<string, SeriesSettings>>,
+  own: Readonly<Record<string, SeriesSettings>>,
+  stats: ResultStats,
+  choose = true,
+): Record<string, SeriesSettings> {
+  const chosen = !choose || measures.some((name) => own[name]?.axis !== undefined);
+  const right = chosen ? new Set<string>() : smallerGroup(measures, stats);
+  const sided: Record<string, SeriesSettings> = { ...settings };
+  for (const name of measures) {
+    sided[name] = {
+      ...settings[name],
+      axis: own[name]?.axis ?? (right.has(name) ? "right" : "left"),
+    };
+  }
+  return sided;
+}
+
+/** The measures of the smaller of two groups of sizes (see `withAxes`); none where they are not two. */
+function smallerGroup(measures: readonly string[], stats: ResultStats): Set<string> {
+  const peaks = measures
+    .map((name) => {
+      const { min, max } = statsOf(stats, name);
+      const peak = Math.max(
+        Math.abs(typeof min === "number" ? min : 0),
+        Math.abs(typeof max === "number" ? max : 0),
+      );
+      return { name, peak };
+    })
+    .sort((a, b) => a.peak - b.peak);
+  if (peaks.length < 2 || peaks.some(({ peak }) => !(peak > 0))) return new Set();
+  const steps = peaks
+    .slice(1)
+    .map((next, index) => ({ at: index + 1, ratio: next.peak / (peaks[index]?.peak ?? 1) }))
+    .filter(({ ratio }) => ratio >= SECOND_AXIS);
+  if (steps.length !== 1) return new Set();
+  return new Set(peaks.slice(0, steps[0]?.at ?? 0).map(({ name }) => name));
 }

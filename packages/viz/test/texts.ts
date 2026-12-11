@@ -807,3 +807,49 @@ export function shortenedFaults(
   }
   return faults;
 }
+
+/**
+ * Faults of how a chart of upright bars, lines, and areas names its value
+ * axes: an axis holding one measure is named by it, on either side; one
+ * holding several is named by none of them, and the legend names them.
+ * Where the settings name the left axis or hide it, the left is not held.
+ */
+export function axisTitleFaults(
+  read: DrawingRead,
+  marks: readonly DataMark[],
+  naming: Naming,
+  stored: StoredSettings,
+): string[] {
+  const plot = read.plots[0];
+  if (plot === undefined) return [];
+  const sides = new Map<"left" | "right", Set<string>>();
+  for (const { spec } of marks) {
+    if (!["bar", "line", "area"].includes(String(spec.type)) || spec.orient === "y") continue;
+    const side = spec.axis === "right" ? "right" : "left";
+    const fields = sides.get(side) ?? new Set<string>();
+    for (const field of valueFields(spec)) fields.add(field);
+    sides.set(side, fields);
+  }
+  if (!sides.has("right")) return [];
+  const faults: string[] = [];
+  for (const [side, fields] of sides) {
+    if (side === "left" && (typeof stored.yTitle === "string" || stored.showYAxis === false)) {
+      continue;
+    }
+    const titles = read.writings
+      .filter(
+        (writing) =>
+          writing.turned && (side === "left" ? writing.x < plot.x0 : writing.x > plot.x1),
+      )
+      .map((writing) => writing.text);
+    const names = [...fields].map((field) => naming.measure(field, false));
+    const [only] = names;
+    if (names.length === 1 && only !== undefined && !titles.includes(only)) {
+      faults.push(`its ${side} axis holds ${only} alone and is not named by it`);
+    }
+    if (names.length > 1 && titles.some((title) => names.includes(title))) {
+      faults.push(`its ${side} axis holds several measures and is named by one of them`);
+    }
+  }
+  return faults;
+}

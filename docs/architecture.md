@@ -2431,6 +2431,16 @@ says how.
   along names, times, and numbers alike. Bars and areas start at zero,
   which a logarithmic axis does not have: an axis with either on it stays
   linear, and the settings say so.
+- **Measures of sizes far apart stand on two axes.** A combo's and a
+  line's measures (unsplit: pairs share one axis) go on the left, but
+  where no one chose an axis for any of them and they fall into two
+  groups whose largest values differ ten times or more (exactly one step
+  that large between neighbours ranked by size), the smaller group goes
+  on the right (`withAxes`); a logarithmic axis takes them on one. A
+  chosen axis is always kept. An axis holding one measure is named by
+  it, on either side; one holding several is named by none, and the
+  legend names them. `test/axes.test.ts` holds the rule, and the suite
+  each axis' name.
 - **A pair of a number and a value** is a series of its own: its key is
   `pairKey(measure, value)` (`["sum_cost","North"]`), and it takes a name
   and a color of its own. Herceg's scale and names take it by its parts

@@ -57,6 +57,7 @@ import {
 } from "./placed.ts";
 import { preparedFaults } from "./prepared.ts";
 import {
+  axisTitleFaults,
   categoryFaults,
   descriptionFaults,
   keysInOrder,
@@ -389,6 +390,7 @@ function chartFaults(
   faults.push(...markTextFaults(read, marks, result, naming, stored));
   faults.push(...tooltipFaults(drawing, marks, result, naming, SIZE, titles));
   faults.push(...descriptionFaults(read, marks, result, naming));
+  faults.push(...axisTitleFaults(read, marks, naming, stored));
   faults.push(
     ...shortenedFaults(drawing.options, marks, result, naming, read.description, titles, SIZE),
   );
