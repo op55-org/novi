@@ -365,28 +365,54 @@ export interface LegendSaid {
   rows: number;
 }
 
+/** A key a mark draws beside its series' names: its points' sizes, say. */
+export interface LegendKey {
+  mark: string;
+  channel: "size" | "symbol" | "color";
+}
+
+/** A legend for a placement, as Herceg takes it. */
+export type LegendOption =
+  | false
+  | { place: { side: "top" | "bottom" | "right" }; maxShare: number; exclude?: LegendKey[] };
+
 /**
- * The legend for a placement, naming `names` (one entry each): none for
- * one series, or where a person turned it off. On a small card or a phone
- * a legend beside the plot goes below it, where Herceg wraps its entries;
- * one beside the plot wider than its share, or taller than the drawing,
- * goes below too. Above or below, a legend deeper than its share of the
- * drawing (Novi's estimate of how Herceg lays it out, `legendDepth`) is
- * left out, and `said` gets the notice that the series are drawn without
- * one; their names stay in tooltips, and in a larger drawing. Herceg's
- * `maxShare` holds a share half as large again should a page's fonts lay
- * the legend out deeper, so a plot is never pushed out of its drawing.
+ * The legend for a placement, naming `names` (one entry each) and drawing
+ * `keys`, the other keys its marks draw (a map's or bubbles' sizes): none
+ * where a person turned it off, nor for one series and no other key. On a
+ * small card or a phone the other keys are left out, one by one, and the
+ * series' names kept; a legend beside the plot goes below it, where Herceg
+ * wraps its entries; one beside the plot wider than its share, or taller
+ * than the drawing, goes below too. Above or below, a legend of names
+ * deeper than its share of the drawing (Novi's estimate of how Herceg lays
+ * it out, `legendDepth`) is left out, and `said` gets the notice that the
+ * series are drawn without one; their names stay in tooltips, and in a
+ * larger drawing. Herceg's `maxShare` holds a share half as large again
+ * should a page's fonts lay the legend out deeper, so a plot is never
+ * pushed out of its drawing.
  */
 export function legendOption(
   place: "top" | "bottom" | "right" | "none",
   names: readonly string[],
   context: Pick<VizContext, "width" | "height">,
   said?: LegendSaid,
-): false | { place: { side: "top" | "bottom" | "right" }; maxShare: number } {
-  if (place === "none" || names.length < 2) return false;
-  let side = isSmall(context) && place === "right" ? "bottom" : place;
+  keys: readonly LegendKey[] = [],
+): LegendOption {
+  if (place === "none") return false;
+  const small = isSmall(context);
+  const kept = small ? [] : keys;
+  const left = small && keys.length > 0 ? { exclude: [...keys] } : {};
+  const named = names.length >= 2;
+  if (!named && kept.length === 0) return false;
+  let side = small && place === "right" ? "bottom" : place;
   // The plot's height with no legend: the drawing less its padding and an axis.
   const room = context.height - LEGEND_PADDING - AXIS_DEPTH;
+  const share = context.height < ALWAYS_A_LEGEND ? LEGEND_SHARE : LEGEND_SHARE_TALL;
+  // Herceg's own measure, half as much again, should a page's fonts lay
+  // the legend out deeper than the estimate.
+  const most = Math.min(1, share * 1.5);
+  // Keys alone: Herceg draws no entry for a single series beside them.
+  if (!named) return { place: { side }, maxShare: most };
   if (
     side === "right" &&
     (legendWidth(names) > context.width * LEGEND_SHARE ||
@@ -394,14 +420,11 @@ export function legendOption(
   ) {
     side = "bottom";
   }
-  const share = context.height < ALWAYS_A_LEGEND ? LEGEND_SHARE : LEGEND_SHARE_TALL;
   if (side !== "right" && legendDepth(names, context.width) + LEGEND_GAP > share * room) {
     said?.issues.add("unnamed", said.column, said.rows, { count: names.length });
     return false;
   }
-  // Herceg's own measure, half as much again, should a page's fonts lay
-  // the legend out deeper than the estimate.
-  return { place: { side }, maxShare: Math.min(1, share * 1.5) };
+  return { place: { side }, maxShare: most, ...left };
 }
 
 /*

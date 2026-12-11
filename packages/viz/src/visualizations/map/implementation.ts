@@ -186,7 +186,12 @@ export const implementation: VisualizationImplementation<MapSettings> = {
         size,
         color,
         name,
-        legend: reader.choice("legend", LEGEND_PLACES, color === null ? "none" : "top"),
+        // A key of its colors, or of its sizes, is shown at the top.
+        legend: reader.choice(
+          "legend",
+          LEGEND_PLACES,
+          color === null && size === null ? "none" : "top",
+        ),
         seriesSettings: readSeriesSettings(reader),
       },
       issues: reader.issues,
@@ -247,6 +252,7 @@ export const implementation: VisualizationImplementation<MapSettings> = {
         series.map((one) => one.label),
         context,
         color ? { issues, column: color.name, rows: result.rowCount } : undefined,
+        size ? [{ mark: "points", channel: "size" }] : [],
       ),
       ...(color ? { scales: { color: scale } } : {}),
       marks: [

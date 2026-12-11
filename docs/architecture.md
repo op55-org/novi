@@ -2655,7 +2655,9 @@ says how.
 - **Every series is named where there is room to name it.** On a phone
   and in a small card the legend goes above or below the plot, its names
   wrapped or shortened (`isSmall`); axis titles, a pie's names in place,
-  and a scatter's key of sizes give way first. A legend above or below
+  and a scatter's or a map's key of sizes give way first (the legend
+  leaves that key out alone and keeps the colors' names). Sizes with no
+  colors are named by their key alone, where there is room. A legend above or below
   the plot takes at most a third of the room the plot would have without
   it in a card, and half in a drawing as tall as an expanded card or a
   page (`legendOption`); one that would take more is left out, so the
