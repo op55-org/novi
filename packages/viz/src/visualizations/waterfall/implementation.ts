@@ -14,6 +14,7 @@ import {
   legendOption,
   requireColumn,
   valueAxisFormat,
+  valueNames,
   wholeTicks,
   withNames,
   withSeriesTitles,
@@ -21,7 +22,7 @@ import {
 import { chosenColor } from "../../colors.ts";
 import { isAdditive, isDimension, isMeasure, type VizColumn } from "../../columns.ts";
 import type { ChartDrawing, StoredSettings, VisualizationImplementation } from "../../contracts.ts";
-import { labelOf } from "../../fields.ts";
+import { labelOf, valueWriter } from "../../fields.ts";
 import { IssueList, unmet } from "../../issues.ts";
 import type { PanelControl } from "../../panel.ts";
 import {
@@ -228,20 +229,25 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
       seen.add(code);
       order.push(row);
     }
-    // A step needs its amount; the last step as the closing total does not
-    // (Herceg draws the total so far there, whatever it holds).
+    // A step needs its amount. The last step as the closing total stands
+    // at its own amount, a balance (Herceg's "absolute"), as the first does
+    // as the opening balance; with no amount it is the total so far.
     const last = order.at(-1);
     const first = order[0];
+    const closing = settings.closing === "last" ? last : undefined;
+    const given = closing !== undefined && Number.isFinite(amounts[closing] ?? Number.NaN);
     const kept = order.filter((row) => {
-      if (settings.closing === "last" && row === last) return true;
+      if (row === closing) return true;
       const reason = unmet(amounts[row] ?? Number.NaN, "value");
       if (reason === undefined) return true;
       issues.add(reason, y.name, 1);
       return false;
     });
     const roleOf = (row: number): (typeof ROLES)[number] =>
-      settings.closing === "last" && row === last
-        ? "total"
+      row === closing
+        ? given
+          ? "absolute"
+          : "total"
         : settings.opening && row === first
           ? "absolute"
           : "relative";
@@ -280,6 +286,20 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
     const balances = runningTotals(
       kept.map((row) => ({ amount: amounts[row] ?? 0, role: roleOf(row) })),
     );
+    // A closing balance the steps before it do not add up to is drawn as
+    // given, and both are said.
+    const carried = balances.at(-2) ?? 0;
+    const closed = closing === undefined ? Number.NaN : (amounts[closing] ?? Number.NaN);
+    if (given && closing !== undefined && !sameAmount(carried, closed)) {
+      const write = valueWriter(named.fields, y, context);
+      issues.add("unbalanced", x.name, 1, {
+        words: {
+          step: valueNames(fields, x.name)(dictionary[codes[closing] ?? -1] ?? ""),
+          amount: write.text(closed),
+          total: write.text(carried),
+        },
+      });
+    }
     const extent = [Math.min(0, ...balances), Math.max(0, ...balances)] as const;
     const format = valueAxisFormat([y], settings.columns, stats, extent);
     const colors = {
@@ -363,6 +383,11 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
 
 /** The field of each step's role in the table Herceg is handed: no column of the result is named so. */
 const ROLE = "role";
+
+/** Whether two sums of amounts are one amount, but for a double's rounding. */
+function sameAmount(a: number, b: number): boolean {
+  return Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
+}
 
 /** The balance after each step, as Herceg carries it: from zero, reset by an absolute step. */
 function runningTotals(

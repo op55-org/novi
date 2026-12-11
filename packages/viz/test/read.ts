@@ -7,6 +7,7 @@ import { createPivotGridModel } from "herceg/grid/pivot";
 import {
   columnNamed,
   type Drawing,
+  type DrawingIssue,
   fieldKind,
   gridModelOptions,
   isAdditive,
@@ -437,7 +438,9 @@ function chartFaults(
   const candles = of("candlestick");
   if (candles.length > 0) faults.push(...candleFaults(read, candles, result));
   const waterfalls = of("waterfall");
-  if (waterfalls.length > 0) faults.push(...waterfallFaults(read, waterfalls, result, stored));
+  if (waterfalls.length > 0) {
+    faults.push(...waterfallFaults(read, waterfalls, result, stored, drawing.issues ?? []));
+  }
   return faults;
 }
 
@@ -1303,6 +1306,7 @@ function waterfallFaults(
   marks: readonly DataMark[],
   result: ResultSet,
   stored: StoredSettings,
+  issues: readonly DrawingIssue[],
 ): string[] {
   const map = axisMap(read, "left");
   const plot = read.plots[0];
@@ -1315,6 +1319,9 @@ function waterfallFaults(
     const { roles, added } = waterfallRoles(spec, result, stored);
     const expected: { low: number; high: number }[] = [];
     let total = 0;
+    // A balance that follows steps and is not what they add up to: each
+    // is drawn as the row gives it, and said.
+    let unbalanced = 0;
     for (let row = 0; row < result.rowCount; row++) {
       const role = roles[row];
       const amount = rowValue(result, y, row);
@@ -1323,9 +1330,18 @@ function waterfallFaults(
         continue;
       }
       if (typeof amount !== "number" || !Number.isFinite(amount) || role === undefined) continue;
+      if (role === "absolute" && expected.length > 0) {
+        if (Math.abs(amount - total) > 1e-9 * Math.max(1, Math.abs(amount))) unbalanced++;
+      }
       const before = role === "absolute" ? 0 : total;
       total = role === "absolute" ? amount : total + amount;
       expected.push({ low: Math.min(before, total), high: Math.max(before, total) });
+    }
+    const said = issues.filter((issue) => issue.reason === "unbalanced").length;
+    if (said !== unbalanced) {
+      faults.push(
+        `${unbalanced} balances are not what the steps before them add up to, and ${said} are said`,
+      );
     }
     if (added) expected.push({ low: Math.min(0, total), high: Math.max(0, total) });
     const bodies = read.boxes

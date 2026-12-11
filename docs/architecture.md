@@ -2589,7 +2589,7 @@ How each visualization draws a missing measure:
 | Histogram | A row with no number is in no bin, counted; a bin of the query with no height has no bar, counted; a row's height, where a measure is chosen for rows binned here, of none or below zero is counted. Bins start at the smallest bin's edge, aligned to the binning's origin |
 | Box plot | Not in its box's spread, counted |
 | Candlestick | No candle without all four prices, or with an open or close outside its low and high, counted |
-| Waterfall | No step, counted; the total is carried past it. A step with no time or number is counted too; one with no name is the empty group's step. The last step as the closing total needs no amount: it draws the total so far |
+| Waterfall | No step, counted; the total is carried past it. A step with no time or number is counted too; one with no name is the empty group's step. The last step as the closing balance needs no amount: it draws the total so far |
 | Number, progress, gauge | "–"; rows after the first, which is the one shown, are counted |
 | Trend | A gap in its line; a row with no period is counted. With its line off, the periods before the two it compares are counted |
 | Table | The column's missing text ("–") |
@@ -2630,9 +2630,12 @@ in the result's order (a time or a number named as its column writes
 it), for a number that adds up, one row a step. It is offered for one
 grouping and one number and never chosen of itself. Settings: the first
 step as a starting balance (the total is set to it); the total at the end
-added by Novi ("Total", which a click names nothing of), taken from the
-result's last step (its amount ignored: Herceg draws the total so far),
-or none; values at each step, the running total, or both; lines between
+added by Novi ("Total", which a click names nothing of), the result's
+last step as the closing balance, or none. A starting or closing balance
+stands at its own amount, as bar, label, tooltip, description, and click
+(Herceg's "absolute" step); where the steps before a closing balance do
+not add up to it, a notice gives both numbers. A closing step with no
+amount draws the total so far. Further settings: values at each step, the running total, or both; lines between
 steps; and colors for increase, decrease, and total, the theme's unless
 chosen. A click on a step stands for its row.
 

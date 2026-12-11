@@ -225,7 +225,8 @@ export type DrawingIssueReason =
   | "cut-off"
   | "shared"
   | "gathered"
-  | "unnamed";
+  | "unnamed"
+  | "unbalanced";
 
 /**
  * Rows of the result a drawing does not show as they are, and why: the

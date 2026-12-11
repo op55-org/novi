@@ -253,6 +253,22 @@ export const NOTICES: readonly NoticeCase[] = [
       ),
     settings: { x: "team", series: "region" },
   },
+  {
+    source: "{step} is drawn at its own amount, {amount}; the steps before it add up to {total}.",
+    where: "beside",
+    type: "waterfall",
+    // A closing balance ten short of the steps before it.
+    result: () =>
+      fixtures.makeResult(
+        [TEAM, COUNT],
+        [
+          ["Revenue", 100],
+          ["Costs", -40],
+          ["Profit", 50],
+        ],
+      ),
+    settings: { x: "team", y: "count", closing: "last" },
+  },
   // The settings a drawing could not use as saved.
   {
     source:

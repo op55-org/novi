@@ -800,8 +800,9 @@ export function withHiddenAxesRead(
  * The roles of a waterfall's steps, along the result's rows in their
  * order, by the suite's own reading: of a column of the result where the
  * mark reads one, else as Novi's settings stored say (the first step a
- * starting balance with `opening`, the last the total with `closing:
- * "last"`, every other step relative), with a total the mark adds at the
+ * starting balance with `opening`, the last a closing balance at its own
+ * amount with `closing: "last"`, or the total so far where it has none,
+ * every other step relative), with a total the mark adds at the
  * end unless `closing` is "last" or "none". A row with no time or number
  * for its step has no step, and no role.
  */
@@ -827,10 +828,20 @@ export function waterfallRoles(
       const value = rowValue(result, measure, row);
       roles[row] = value === null ? undefined : String(value);
     } else if (measure === undefined) roles[row] = "relative";
-    else if (closing === "last" && row === last) roles[row] = "total";
+    // The last step as the closing balance stands at its own amount; with
+    // none it is the total so far.
+    else if (closing === "last" && row === last)
+      roles[row] = finiteAmount(spec, result, row) ? "absolute" : "total";
     else if (stored.opening === true && row === first) roles[row] = "absolute";
     else roles[row] = "relative";
   }
   const added = measure !== undefined && !hasColumn(result, measure) && closing === "added";
   return { roles, added };
+}
+
+/** Whether a row holds a finite amount for a mark's value field, as the result carries it. */
+function finiteAmount(spec: Spec, result: ResultSet, row: number): boolean {
+  const y = fieldOf(spec, "y");
+  const value = y === undefined ? null : rowValue(result, y, row);
+  return value !== null && typeof value !== "boolean" && Number.isFinite(Number(value));
 }
