@@ -2,7 +2,7 @@ import type { SourceQuestion, TableMetadata } from "@novi/core";
 import { ChartColumnBig, Table2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { t } from "../../i18n/index.ts";
-import { Button } from "../../ui/index.ts";
+import { Button, LoadMore } from "../../ui/index.ts";
 import { type Choice, ChoiceList } from "./sentence/ChoiceList.tsx";
 import { useSavedQuestions, useSettled } from "./sources.ts";
 import { queryableTables } from "./start.ts";
@@ -43,9 +43,10 @@ export interface DataListProps {
 
 /**
  * The data a person may build a question on: each source's tables they
- * may query, then the saved questions they may build on, searchable. A
- * question written in SQL whose columns are not known yet is listed with
- * what to do: run it first.
+ * may query, then the saved questions they may build on, searchable, read
+ * a part at a time as the list is scrolled to its end. A question written
+ * in SQL whose columns are not known yet is listed with what to do: run it
+ * first.
  */
 export function DataList({
   sources,
@@ -133,6 +134,16 @@ export function DataList({
       emptyText={emptyText}
       onSearch={setSearch}
       footer={footer}
+      more={
+        saved.hasMore && !waiting ? (
+          <LoadMore
+            hasMore
+            onMore={saved.loadMore}
+            loading={saved.loadingMore}
+            failed={saved.moreFailed}
+          />
+        ) : undefined
+      }
       onChoose={(choice) => {
         const option = byId.get(choice.id.replace(/^recent:/, ""));
         if (option) onChoose(option);

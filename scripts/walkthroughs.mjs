@@ -55,6 +55,7 @@ const WALKTHROUGHS = [
   { name: "question", script: "question.txt", sizes: "desktop", viewportOnly: true },
   { name: "builder", script: "builder.steps", sizes: "desktop", viewportOnly: true },
   { name: "builder-phone", script: "builder-phone.steps", sizes: "phone", viewportOnly: true },
+  { name: "builder-keys", script: "builder-keys.steps", sizes: "zoomed", viewportOnly: true },
   {
     name: "dashboard",
     script: "dashboard.steps",

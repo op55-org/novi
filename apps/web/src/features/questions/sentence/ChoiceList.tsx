@@ -34,6 +34,11 @@ export interface ChoiceListProps {
   onSearch?: ((search: string) => void) | undefined;
   /** What follows the choices: the state of a part of them still on its way. */
   footer?: ReactNode;
+  /**
+   * The end of the choices, scrolled with them, for a list read in parts:
+   * a `LoadMore`, which asks for the next part as it comes into view.
+   */
+  more?: ReactNode;
   className?: string | undefined;
 }
 
@@ -51,6 +56,7 @@ export function ChoiceList({
   initialId,
   onSearch,
   footer,
+  more,
   className,
 }: ChoiceListProps) {
   const listId = useId();
@@ -104,70 +110,73 @@ export function ChoiceList({
           onKeyDown={nav.onKeyDown}
         />
       </div>
-      {visible.length === 0 && footer === undefined ? (
+      {visible.length === 0 && footer === undefined && more === undefined ? (
         <p className="ui-listbox__empty" role="status">
           {emptyText ?? t("Nothing matches “{search}”.", { search })}
         </p>
       ) : null}
-      <div
-        className="ui-listbox question-choices__list"
-        role="listbox"
-        id={listId}
-        aria-label={label}
-        hidden={visible.length === 0}
-      >
-        {grouped(visible).map((group, groupIndex) => {
-          const items = group.choices.map((choice) => {
-            index += 1;
-            const at = index;
-            return (
-              // biome-ignore lint/a11y: an option the search field drives through aria-activedescendant; focus stays in the field, which handles the keys.
-              <div
-                key={choice.id}
-                id={optionId(at)}
-                role="option"
-                className="ui-item"
-                aria-selected={choice.selected === true}
-                data-active={at === nav.active ? "true" : undefined}
-                onMouseMove={() => {
-                  if (nav.active !== at) nav.setActive(at);
-                }}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => onChoose(choice)}
-              >
-                {choice.icon}
-                <span className="ui-item__label">
-                  {choice.label}
-                  {choice.description ? (
-                    <span className="ui-item__description">{choice.description}</span>
-                  ) : null}
-                </span>
-                {choice.end ? <span className="ui-item__end">{choice.end}</span> : null}
-                {choice.selected ? (
-                  <span className="ui-item__check">
-                    <Check size={16} aria-hidden />
+      <div className="question-choices__list">
+        <div
+          className="ui-listbox"
+          role="listbox"
+          id={listId}
+          aria-label={label}
+          hidden={visible.length === 0}
+        >
+          {grouped(visible).map((group, groupIndex) => {
+            const items = group.choices.map((choice) => {
+              index += 1;
+              const at = index;
+              return (
+                // biome-ignore lint/a11y: an option the search field drives through aria-activedescendant; focus stays in the field, which handles the keys.
+                <div
+                  key={choice.id}
+                  id={optionId(at)}
+                  role="option"
+                  className="ui-item"
+                  aria-selected={choice.selected === true}
+                  data-active={at === nav.active ? "true" : undefined}
+                  onMouseMove={() => {
+                    if (nav.active !== at) nav.setActive(at);
+                  }}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => onChoose(choice)}
+                >
+                  {choice.icon}
+                  <span className="ui-item__label">
+                    {choice.label}
+                    {choice.description ? (
+                      <span className="ui-item__description">{choice.description}</span>
+                    ) : null}
                   </span>
-                ) : null}
+                  {choice.end ? <span className="ui-item__end">{choice.end}</span> : null}
+                  {choice.selected ? (
+                    <span className="ui-item__check">
+                      <Check size={16} aria-hidden />
+                    </span>
+                  ) : null}
+                </div>
+              );
+            });
+            if (group.group === undefined) return <div key="">{items}</div>;
+            const labelId = `${listId}-group-${groupIndex}`;
+            return (
+              // biome-ignore lint/a11y/useSemanticElements: a group of options in a listbox, not of form controls.
+              <div
+                key={group.group}
+                role="group"
+                aria-labelledby={labelId}
+                className="ui-listbox__group"
+              >
+                <div id={labelId} className="ui-listbox__group-label" role="presentation">
+                  {group.group}
+                </div>
+                {items}
               </div>
             );
-          });
-          if (group.group === undefined) return <div key="">{items}</div>;
-          const labelId = `${listId}-group-${groupIndex}`;
-          return (
-            // biome-ignore lint/a11y/useSemanticElements: a group of options in a listbox, not of form controls.
-            <div
-              key={group.group}
-              role="group"
-              aria-labelledby={labelId}
-              className="ui-listbox__group"
-            >
-              <div id={labelId} className="ui-listbox__group-label" role="presentation">
-                {group.group}
-              </div>
-              {items}
-            </div>
-          );
-        })}
+          })}
+        </div>
+        {more}
       </div>
       {footer}
     </div>

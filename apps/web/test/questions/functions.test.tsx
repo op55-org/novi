@@ -46,6 +46,44 @@ describe("functions the data source's engine cannot run", () => {
     expect(within(popover).queryByRole("option", { name: /^Approximate/ })).toBeNull();
   });
 
+  it("are not offered while a formula is written, and are refused in the query library's words", async () => {
+    const api = shop();
+    openQuestion(api, withDraft("/question/new", draftOf(ordersQuery())));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Add a measure" }));
+    const popover = await screen.findByRole("dialog", { name: "Measure" });
+    await user.click(within(popover).getByRole("option", { name: "Formula" }));
+    // What the list under the field offers; nothing when it is not shown.
+    const offered = () => {
+      const list = screen.queryByRole("listbox", { name: "Columns and functions" });
+      return list
+        ? within(list)
+            .queryAllByRole("option")
+            .map((option) => option.textContent ?? "")
+        : [];
+    };
+
+    await user.keyboard("me");
+    expect(offered().some((label) => label.startsWith("median"))).toBe(false);
+    await user.keyboard("{Backspace}{Backspace}av");
+    expect(offered().some((label) => label.startsWith("avg"))).toBe(true);
+    await user.keyboard("{Backspace}{Backspace}approx");
+    expect(offered().some((label) => label.startsWith("approxDistinct"))).toBe(false);
+
+    // Typed in full, it is refused once, in the words the query library gives.
+    await user.keyboard("{Backspace>6}median([[Total])");
+    const problems = await within(popover).findByRole("list", { name: "Problems" });
+    expect(problems.textContent).toBe(
+      "Error: This data source's database cannot work out median(…): write the formula without it.",
+    );
+    const runs = api.runs.length;
+    await user.click(within(popover).getByRole("button", { name: "Add summary" }));
+    await act(() => new Promise((done) => setTimeout(done, 300)));
+    expect(api.runs).toHaveLength(runs);
+    expect(screen.getByRole("dialog", { name: "Measure" })).toBeDefined();
+    expect(screen.queryByRole("button", { name: /^Measure: Median/ })).toBeNull();
+  });
+
   it("are named in a question that uses one, once, where its answer would be", async () => {
     const median: StructuredQuery = {
       ...ordersQuery(),

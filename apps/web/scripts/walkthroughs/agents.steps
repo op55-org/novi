@@ -63,11 +63,12 @@
 
 # A question an agent drafted with the parts the builder adds opens with each
 # as the builder shows it: the joined table, the column of its own, the
-# summary by formula, and the filter on the result.
+# summary by formula, and the filter on the result. Reviews repeat rows of
+# Orders: the join carries the warning, and the summary none.
 /drafts/${AGENTS_DRAFT_BUILT}
-  expect=role=button[name="Data from another table: Reviews"]
+  expect=role=button[name="Data from another table: Reviews, has a warning"]
   expect=role=button[name="Column of your own: Net"]
-  expect=role=button[name=/^Measure: Sum of Net ÷ Count/]
+  expect=role=button[name="Measure: Sum of Net ÷ Count"]
   expect=role=button[name="Filter: Sum of Net ÷ Count is more than 140"]
   expect=text=keeping months where
   expect=css=.viz-chart

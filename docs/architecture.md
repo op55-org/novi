@@ -367,6 +367,9 @@ is offered as the data, or to join, beside the tables: `GET
 the source's questions the person may build on (`query` on every table
 each reads; for one in SQL, SQL on the source), and says of one in SQL
 whose columns are not known until it runs again (`columnsKnown: false`).
+The builder's list of data reads it as every list in parts: each source's
+first part, the next as the list is scrolled to its end, and what is
+typed in its search from the first part again.
 It lists none on a source whose engine builds no questions (no dialect),
 and no question written in another of the engine's languages. The builder
 offers a source to build on only when its summary says the engine builds
@@ -739,7 +742,8 @@ the widest type the dialect computes it in holds:
 
 | Limit | Value | Where |
 | --- | --- | --- |
-| Nesting of one expression | 64 levels | `MAX_EXPR_DEPTH`, `core/src/expr.ts`: refused when the query is parsed |
+| Nesting of one expression | 64 levels | `MAX_EXPR_DEPTH`, `core/src/expr.ts`: refused when the query is parsed, and by the formula reader as it reads, in words |
+| Values of one call | 1,000 | `MAX_CALL_ARGS`, `core/src/expr.ts`: refused when the query is parsed, and by the formula reader |
 | One statement's text and bound values | 4,000,000 characters | `MAX_STATEMENT_SIZE`, `sql/src/sql.ts`: refused the moment a fragment would pass it |
 | Saved question bodies one statement holds, repeats counted | 64 | `MAX_QUESTION_READS`, `sql/src/compile/query.ts` |
 | Reads of tables in one statement, repeats counted | 256 | `MAX_TABLE_READS`, `sql/src/compile/query.ts` |
@@ -950,8 +954,8 @@ every edit on generated queries broken in each of these ways.
 | Edits (`newQuery`, `addFilter`, `addJoin`, `replacePart`, `removePart`, `addField`, `useDefaultFields`, `sortByColumns`, ...) | An `EditResult`: the new query, with names assigned to the parts added and the parts the edit broke dropped and listed (the base of undo); or the query unchanged with `refused`, the reason in words. A stage or part index out of range, a value its clause cannot hold, and removing a stage's last column are refused, never thrown; with `buildableOnly`, so is an edit that would make the query read a table the person may not build on that it did not read before. Edits never change the query given, and their result always parses. |
 | `resultSort(query, metadata)` | The last stage's sorts as columns of the result, as a table's headers show them; `sortByColumns` sets them from a header click. |
 | `joinCondition(query, stage, source, context)` | The condition linking a stage's input to a table or question through the one foreign key between them, in either direction; nothing when there is no single key. `addJoin` uses it when given no condition, and passes the alias it allocates to a condition given as a function. |
-| `joinSides(query, stage, join, context)`, `joinPairs(on, alias)`, `pairsCondition(pairs)`, `joinRepeatsRows(query, stage, index, context)` | For a join added by pairing a column of each side: the columns each side may pair (the stage's input and its joins; the joined table's or question's), the pairs a condition is made of and back, and whether a row of the input can match several joined rows (`matchesAtMostOne`: the condition equates the joined table's single-column primary key, or a saved question's one grouping, or the question returns one row). |
-| `parseFormula(text, columns)`, `printFormula(expr, columns)`, `readFormula(query, target, text, context)`, `formulaOf(query, target, expr, context)`, `formulaCompletions(query, target, text, cursor, context)` | Formulas for a custom column or a summary: `[Column]`, numbers, `"text"`, operators, and functions by name (`coalesce([Discount], 0)`). The reader and the printer round-trip every expression the schema accepts, checked on generated ones. `readFormula` reads a formula in its place in the query and gives its type and each problem as a span of the text, from `resolve`'s diagnostics; completions are the columns at that point and the functions the engine has. |
+| `joinSides(query, stage, join, context)`, `joinPairs(on, alias)`, `pairsCondition(pairs)` | For a join added by pairing a column of each side: the columns each side may pair (the stage's input and its joins; the joined table's or question's), and the pairs a condition is made of and back. Whether a row of the input can match several joined rows is the warning below, which `resolve` gives at the join. |
+| `parseFormula(text, columns)`, `printFormula(expr, columns)`, `readFormula(query, target, text, context)`, `formulaOf(query, target, expr, context)`, `formulaCompletions(query, target, text, cursor, context)` | Formulas for a custom column or a summary: `[Column]`, numbers, `"text"`, operators, and functions by name (`coalesce([Discount], 0)`). The reader and the printer round-trip every expression the schema accepts, checked on generated ones. `readFormula` reads a formula in its place in the query and gives its type and each problem as a span of the text, from `resolve`'s diagnostics; completions are the columns at that point and the functions the engine has. Each problem is said in the formula's own terms (`formula-words.ts`): what is wrong, by what was written, and what to write instead ("“-” needs a number on each side, and "x" is text: write a number, such as 10, or a column of numbers."; "There is no function named sume: did you mean sum(…)?"). A summary without an aggregate is said once, of the whole formula, and nothing inside a function that does not exist is judged. The page shows the words as given. |
 | `filterTargets(query, metadata)` | The columns a dashboard parameter can be wired to, with the field each comes from (custom columns that are a field included). |
 | `applyParameters(query, wiring, values)`, `parameterFilter(parameter, column, value)` | The query with parameter filters added, each made by `buildFilter`, and the values for a native question's tags. A value that does not fit, a required parameter without one, and a wiring to a target the query does not have are diagnostics, never dropped silently (see [Parameters](#parameters)). |
 | `resolveRelativeTimes(query, now, timeZone, weekStart)` | The query with relative periods turned into half-open ranges of instants, and an end a change of the clock crosses back into a comparison of the bucket (R3). It never turns an invalid constant into a valid one; comparisons of buckets and days with constants are left to the compiler (R3, R4). |
@@ -959,15 +963,23 @@ every edit on generated queries broken in each of these ways.
 | `drills(query, clicked, metadata)` | The questions a click on a result can lead to: filter by the value, see the rows, zoom into a time bucket, split by a field. A click on a custom column that is a field filters the field. Only drills whose question has no errors are offered, so a partly broken question offers what still applies. Where the range a click adds and a fixed range the stage holds on the same column (`time-range` with fixed ends; a day read in the report's zone) are one inside the other, the narrower alone stays, in the wider one's place (`narrowedFilters`); ranges neither of which holds the other, relative periods, and a click written as the bucket itself rather than a range (a bucket that is not a span of instants, or, outside UTC, one reaching beyond the instants every engine reads in a zone), all stay. A click on a question of rows offers "See these …" where no one filter by a value says its rows: a range (a bin or a brushed span), values of several columns (a point), or any value of rows a limit chose; its conditions go in the stage the columns come from, or, where a limit at or after it chose the rows, in a step after the last, so the rows are among those shown. |
 
 **Errors and warnings.** A diagnostic is an error (the query cannot run)
-or a warning (it runs, and the answer may surprise). One warning exists: a
-measure that a repeated row changes (sum, average, count of a column,
-median, percentile, standard deviation, variance; not minimum, maximum, or
-distinct count) reading rows that an explicit join of its stage may repeat.
-"Sum of Price from Products joined with Orders" adds each price once per
-matching order. A join matches at most one row when its condition equates
-the joined table's single-column primary key (or a saved question's one
-grouping) with something; joins through foreign keys always do. The answer
-is what SQL says; the warning sits on the measure.
+or a warning (it runs, and the answer may surprise). One warning exists,
+`join-repeats-rows`: an explicit join that may match several rows of what
+its stage reads, when that changes a summary of the stage. "Sum of Price
+from Products joined with Orders" adds each price once per matching
+order. It is given once, at the join, and names the summaries it changes:
+"Orders can match a row of Products several times, so Sum of Price and
+Count count those rows more than once." A summary is changed when an
+aggregate a repeated row changes (count, sum, average, median, percentile,
+standard deviation, variance, and the `-if` and share forms) counts rows
+or reads a column that is not the join's own; minimum, maximum, and
+distinct counts are not. A summary whose aggregate the library cannot
+place (one a plugin adds) is not named, and the warning says other
+summaries may be changed too. A join matches at most one row when its
+condition equates the joined table's single-column primary key (or a
+saved question's one grouping) with something; joins through foreign
+keys always do. The answer is what SQL says; the page shows the warning
+where the library puts it, on the join, and adds none of its own.
 
 Metadata reaches the library through a synchronous `MetadataProvider`:
 the server builds one from its database, the web app from the metadata
@@ -4170,7 +4182,11 @@ Every response carries one (`apps/server/src/http/security.ts`).
   warnings too. With `--script` it
   walks through a flow against a running server: steps that click, fill
   in, fail or hold requests, save and check a file the page downloads, and
-  shoot each state on the way.
+  shoot each state on the way. Steps that only use the keyboard (`tab-to=`,
+  `press=`, `type=`, `expect-focus=`) walk a flow without a pointer, and
+  `tree=` writes what assistive technology is told at a step (Playwright's
+  aria snapshot of roles, names, and states) beside the pictures: the
+  `builder-keys` walkthrough builds the builder's question so, at 200%.
   `apps/web/scripts/walkthroughs/` holds the walkthroughs, with a script
   that prepares the server where one is needed, and a program one needs
   running beside it (the sign-in walkthrough's provider, an InfluxDB),

@@ -5,7 +5,7 @@ import { newQuestionSearch } from "../../src/features/questions/start.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
 import { pickCollection } from "../pick.ts";
 import { useBoxes } from "../visualization/harness.tsx";
-import { DATASOURCE, ordersQuery } from "./fixtures.tsx";
+import { DATASOURCE, openLimit, ordersQuery } from "./fixtures.tsx";
 import { FakeQuestionApi, OTHER_COLLECTION_ID, openQuestion, savedQuestion } from "./harness.tsx";
 
 /**
@@ -30,8 +30,7 @@ function shop() {
 }
 
 async function limitTo(user: ReturnType<typeof userEvent.setup>, rows: string) {
-  await user.click(await screen.findByRole("button", { name: /^(Limit the rows|Row limit)/ }));
-  const editor = await screen.findByRole("dialog", { name: "Row limit" });
+  const editor = await openLimit(user);
   await user.click(within(editor).getByRole("button", { name: `${rows} rows` }));
   await screen.findByRole("button", { name: new RegExp(`^Row limit: .*${rows}`) });
 }
@@ -100,7 +99,7 @@ describe("a new question's save, sent from its dialog", () => {
     const api = shop();
     const tab = openQuestion(api, ORDERS);
     const user = userEvent.setup();
-    await screen.findByRole("button", { name: "Limit the rows" });
+    await screen.findByRole("button", { name: "Add to the question" });
     const { created } = await sendSave(user, api);
 
     await act(() => tab.app.router().navigate({ to: "/question/new", search: {} }));
@@ -132,7 +131,7 @@ describe("a new question's save, between its answer and the reads that follow it
     const api = shop();
     const tab = openQuestion(api, ORDERS);
     const user = userEvent.setup();
-    await screen.findByRole("button", { name: "Limit the rows" });
+    await screen.findByRole("button", { name: "Add to the question" });
     const read = await savedButNotSettled(user, api);
 
     await user.keyboard("{Escape}");
@@ -149,7 +148,7 @@ describe("a new question's save, between its answer and the reads that follow it
     const api = shop();
     const tab = openQuestion(api, ORDERS);
     const user = userEvent.setup();
-    await screen.findByRole("button", { name: "Limit the rows" });
+    await screen.findByRole("button", { name: "Add to the question" });
     const read = await savedButNotSettled(user, api);
 
     await act(() => tab.app.router().navigate({ to: "/collection/$id", params: { id: "root" } }));

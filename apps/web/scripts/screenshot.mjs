@@ -24,6 +24,12 @@
 //          click-if-visible=<selector> (clicks it only if it shows at this
 //            size: the menu button a phone has and a desktop hides),
 //          press=<key>, type=<text>, wait=<ms>, scroll=<selector>,
+//          tab-to=<selector> (presses Tab until focus is on what it matches,
+//            as someone without a pointer reaches a control),
+//          expect-focus=<selector> (waits until focus is on what it matches),
+//          tree=<label>::<selector> (writes what it matches as assistive
+//            technology is told it, Playwright's aria snapshot of roles,
+//            names, and states, to <route>-<label>-<size>-<theme>.aria.yml),
 //          expect=<selector> (waits until it is on the page),
 //          expect-none=<selector> (waits until nothing matches it),
 //          style=<css> (adds a style sheet, e.g. to unstick sticky bars),
@@ -88,7 +94,7 @@
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
@@ -302,7 +308,7 @@ async function downloadedText(page, path) {
  * Runs a route's steps; returns the selector of the element to shoot, if a
  * step names one. `shoot(label)` takes a picture of the page as it is.
  */
-async function runSteps(page, steps, { base, shoot, expected, out }) {
+async function runSteps(page, steps, { base, shoot, tree, expected, out }) {
   let element = null;
   /** Where the mouse is held, during a drag. */
   let pointer = null;
@@ -367,7 +373,12 @@ async function runSteps(page, steps, { base, shoot, expected, out }) {
     } else if (name === "focus") await page.locator(value).first().focus();
     else if (name === "scroll") await page.locator(value).first().scrollIntoViewIfNeeded();
     else if (name === "press") await page.keyboard.press(value);
-    else if (name === "type") await page.keyboard.type(value);
+    else if (name === "tab-to") await tabTo(page, value);
+    else if (name === "expect-focus") await expectFocus(page, value);
+    else if (name === "tree") {
+      const [label, selector] = pair(value, "tree");
+      await tree(label, selector);
+    } else if (name === "type") await page.keyboard.type(value);
     else if (name === "wait") await page.waitForTimeout(Number(value));
     else if (name === "expect")
       await page.locator(value).first().waitFor({ state: "attached", timeout: EXPECT_TIMEOUT });
@@ -419,6 +430,43 @@ async function runSteps(page, steps, { base, shoot, expected, out }) {
     else throw new Error(`Unknown step ${name}.`);
   }
   return element;
+}
+
+/** How many times `tab-to=` presses Tab before it gives up: more stops than any page has. */
+const TAB_LIMIT = 300;
+
+/** Whether focus is on an element `locator` matches. */
+const focusedIn = (locator) =>
+  locator.evaluateAll((elements) => elements.some((element) => element === document.activeElement));
+
+/** What has focus, for a failure's message. */
+const focusedName = (page) =>
+  page.evaluate(() => {
+    const at = document.activeElement;
+    if (!at || at === document.body) return "nothing";
+    const named = at.getAttribute("aria-label") ?? at.textContent?.trim().slice(0, 60) ?? "";
+    return `${at.getAttribute("role") ?? at.tagName.toLowerCase()} "${named}"`;
+  });
+
+/** Presses Tab until focus is on what `selector` matches. */
+async function tabTo(page, selector) {
+  const target = page.locator(selector);
+  for (let presses = 0; presses < TAB_LIMIT; presses++) {
+    if (await focusedIn(target)) return;
+    await page.keyboard.press("Tab");
+  }
+  throw new Error(`Tab never reached ${selector}; focus is on ${await focusedName(page)}.`);
+}
+
+/** Waits until focus is on what `selector` matches. */
+async function expectFocus(page, selector) {
+  const target = page.locator(selector);
+  const until = Date.now() + EXPECT_TIMEOUT;
+  while (!(await focusedIn(target))) {
+    if (Date.now() > until)
+      throw new Error(`Focus is not on ${selector}; it is on ${await focusedName(page)}.`);
+    await page.waitForTimeout(50);
+  }
 }
 
 /**
@@ -587,9 +635,17 @@ async function main() {
             await page.screenshot({ path, fullPage: options.fullPage });
             console.log(path);
           };
+          const tree = async (label, selector) => {
+            const target = page.locator(selector).first();
+            await target.waitFor({ state: "attached", timeout: EXPECT_TIMEOUT });
+            const path = join(options.out, `${slug(route)}-${label}-${size}-${theme}.aria.yml`);
+            writeFileSync(path, `${await target.ariaSnapshot()}\n`);
+            console.log(path);
+          };
           const element = await runSteps(page, steps, {
             base,
             shoot,
+            tree,
             expected,
             out: options.out,
           });

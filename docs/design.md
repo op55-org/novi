@@ -252,9 +252,11 @@ A question is shown, and edited, as a sentence of parts:
 - Each part (a measure, the table, a grouping, a filter, a sort) is a
   phrase with a mimosa underline. Clicking one opens a popover that edits
   only that part; the rest of the sentence stays put.
-- Where the grammar allows another part, a quiet prompt offers it: "pick
-  what to measure", "group by", "filter" while there is none, and `+`
-  (another measure, grouping, or filter) once there is one.
+- Prompts are only for the parts that say what a question is: "pick what
+  to measure", "group by", "filter" while there is none, and `+` (another
+  measure, grouping, or filter) once there is one. Sorts and the row limit
+  are offered in Add alone, and show in the sentence once they hold
+  something.
 - Connecting words (`from`, `by`, `where`, `and`) are plain text, written
   by the app.
 - The sentence is the question's default name, so a chart always says
@@ -265,7 +267,7 @@ A question is shown, and edited, as a sentence of parts:
 - **Add**, at the end, offers every kind of part in one list: filter,
   summary, grouping, sort, row limit, data from another table, a column
   of your own, which columns to show, and, once the question is
-  summarized, a filter on the result. Prompts stay where there is room.
+  summarized, a filter on the result.
 - Under 720 CSS pixels wide or 480 high (a phone, a laptop at 200% zoom)
   the prompts fold into Add, the sentence is set at title size, and a
   sentence longer than three lines shows them, fading, with **Show all**.
@@ -276,8 +278,8 @@ A question is shown, and edited, as a sentence of parts:
   row of Orders" (the default), "Only rows that match in both", and
   "Every row of both" where the engine can. It reads "with Products",
   "with matching Products", "with all Products". Where a row can match
-  several, one line at the join says sums and counts may count it more
-  than once.
+  several and that changes a summary, the join carries the query
+  library's one warning, naming those summaries; no summary carries one.
 - **A column of your own** is a name and a formula; it reads ", adding
   Net". A formula names columns in brackets and calls functions by name:
   `[Total] - coalesce([Discount], 0)`, `sum([Net]) / count()`. Typing

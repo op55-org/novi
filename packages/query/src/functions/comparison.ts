@@ -13,7 +13,7 @@ function comparable(call: CallInfo): string | undefined {
   const family = familyOf(call.args[0]?.type ?? "unknown");
   const type = call.args[0]?.type;
   if (family === "other" && type !== "time") {
-    return "Values of this type cannot be compared.";
+    return "Values of this kind cannot be compared: compare numbers, text, times, or conditions.";
   }
   return undefined;
 }

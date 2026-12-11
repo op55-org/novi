@@ -10,7 +10,7 @@ import {
   useDefaultFields,
 } from "@novi/query";
 import { ArrowDown, ArrowUp } from "lucide-react";
-import { type FormEvent, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../../i18n/index.ts";
 import { Button, Checkbox, IconButton } from "../../../ui/index.ts";
 import type { EditorProps } from "./editors.tsx";
@@ -78,13 +78,36 @@ export function FieldsEditor({ stage, close }: EditorProps) {
   });
   const [problem, setProblem] = useState<string | undefined>();
 
+  // Each row's buttons that move it, by the row's id and the way they move it.
+  const moves = useRef(new Map<string, HTMLButtonElement>());
+  const moveKey = (id: string, by: -1 | 1) => `${by}:${id}`;
+  // The row just moved: focus stays with it, on the button pressed, or on its other one once
+  // the row is at the end the pressed one moves it towards and that button is disabled.
+  const moved = useRef<{ id: string; by: -1 | 1 } | null>(null);
+  useEffect(() => {
+    const last = moved.current;
+    if (!last) return;
+    moved.current = null;
+    const at = rows.findIndex((row) => columnId(row.entry) === last.id);
+    const end = last.by === -1 ? at === 0 : at === rows.length - 1;
+    moves.current.get(moveKey(last.id, end ? (-last.by as -1 | 1) : last.by))?.focus();
+  }, [rows]);
+
   const move = (index: number, by: -1 | 1) => {
     const to = index + by;
     if (to < 0 || to >= rows.length) return;
     const next = rows.slice();
     const [row] = next.splice(index, 1);
-    if (row) next.splice(to, 0, row);
+    if (!row) return;
+    next.splice(to, 0, row);
+    moved.current = { id: columnId(row.entry), by };
     setRows(next);
+  };
+
+  /** Keeps a row's move button where a move can find it again. */
+  const moveButton = (id: string, by: -1 | 1) => (element: HTMLButtonElement | null) => {
+    if (element) moves.current.set(moveKey(id, by), element);
+    else moves.current.delete(moveKey(id, by));
   };
 
   const submit = (event: FormEvent) => {
@@ -112,8 +135,9 @@ export function FieldsEditor({ stage, close }: EditorProps) {
       <ul className="question-fields__list" aria-label={t("Columns")}>
         {rows.map((row, index) => {
           const own = row.entry.ref.type === "custom";
+          const id = columnId(row.entry);
           return (
-            <li key={columnId(row.entry)} className="question-fields__row">
+            <li key={id} className="question-fields__row">
               <Checkbox
                 checked={row.shown || own}
                 disabled={own}
@@ -128,6 +152,7 @@ export function FieldsEditor({ stage, close }: EditorProps) {
                 <IconButton
                   size="compact"
                   variant="quiet"
+                  ref={moveButton(id, -1)}
                   label={t("Move {column} up", { column: row.entry.label })}
                   icon={<ArrowUp />}
                   disabled={index === 0}
@@ -136,6 +161,7 @@ export function FieldsEditor({ stage, close }: EditorProps) {
                 <IconButton
                   size="compact"
                   variant="quiet"
+                  ref={moveButton(id, 1)}
                   label={t("Move {column} down", { column: row.entry.label })}
                   icon={<ArrowDown />}
                   disabled={index === rows.length - 1}

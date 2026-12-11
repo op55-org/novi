@@ -18,7 +18,7 @@
   click=role=option[name="Customer ID"]
   click=role=button[name="Column of Reviews"]
   click=role=option[name="Customer ID"]
-  expect=text=A row of Orders can match several rows of Reviews
+  expect=role=button[name="Add Reviews"]
   wait=300
   shot=03-join-paired
   click=role=button[name="Add Reviews"]
@@ -37,7 +37,8 @@
   type=sum([Net]) / count()
   expect=text=Gives a number
   click=role=button[name="Add summary"]
-  expect=role=button[name=/^Measure: Sum of Net ÷ Count/]
+  expect=role=button[name="Measure: Sum of Net ÷ Count"]
+  expect=role=button[name="Data from another table: Reviews, has a warning"]
   click=role=button[name="Add to the question"]
   click=role=option[name="Grouping"]
   click=role=option[name=/^Created at/]

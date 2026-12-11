@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { returnQuestion } from "../../src/features/dashboards/stash.ts";
 import { newQuestionSearch } from "../../src/features/questions/start.ts";
-import { DATASOURCE, metadata } from "../questions/fixtures.tsx";
+import { DATASOURCE, metadata, openLimit } from "../questions/fixtures.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
 import { columnTarget, DASHBOARD_ID, dashboard, parameter, questionCard } from "./fixtures.ts";
 import {
@@ -221,10 +221,7 @@ describe("one of the dashboard's own questions", () => {
     await user.click(screen.getByRole("button", { name: "Options for Weekly orders" }));
     await user.click(await screen.findByRole("menuitem", { name: "Edit question" }));
     await waitFor(() => expect(app.router.state.location.pathname).toBe("/question/new"));
-    await user.click(
-      await screen.findByRole("button", { name: "Limit the rows" }, { timeout: 5000 }),
-    );
-    const limit = await screen.findByRole("dialog", { name: "Row limit" });
+    const limit = await openLimit(user);
     await user.click(within(limit).getByRole("button", { name: "10 rows" }));
     await user.click(await screen.findByRole("button", { name: "Apply to dashboard" }));
     const apply = await screen.findByRole("dialog", { name: "Apply to dashboard" });

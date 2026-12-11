@@ -48,7 +48,6 @@ import {
   hasErrors,
   joinCondition,
   joinPairs,
-  joinRepeatsRows,
   joinSides,
   type PartRef,
   readFilter,
@@ -601,7 +600,6 @@ function checkCase(seed: number): boolean {
         buildableOnly: r.chance(0.5),
       }),
     );
-    attempt(seed, label("joinRepeatsRows"), () => joinRepeatsRows(q, stage, r.int(-1, 2), context));
     for (const clause of ["custom", "aggregations"] as const) {
       const target: FormulaTarget = {
         stage,
