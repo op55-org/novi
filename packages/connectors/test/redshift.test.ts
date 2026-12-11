@@ -479,11 +479,13 @@ describe("Redshift's catalog", () => {
   /**
    * A catalog with a table, a late-binding view, a materialized view, and
    * an external table, behind a pool of one session that refuses a second
-   * while one is held. `failing` names a lookup that fails.
+   * while one is held, on a connection that refuses a statement sent before
+   * the last is answered. `failing` names a lookup that fails.
    */
   function poolOfOne(failing?: string) {
     const asked: string[] = [];
     let held = false;
+    let answering = false;
     const answer = (text: string): Record<string, unknown>[] => {
       if (text === failing) throw new Error("permission denied");
       if (text === LATE_BINDING_COLUMNS) {
@@ -512,7 +514,15 @@ describe("Redshift's catalog", () => {
       query: async (text: string) => {
         asked.push(text);
         if (!held) throw new Error("A query ran outside the session it was given.");
-        return { rows: answer(text) };
+        if (answering) throw new Error("A statement was sent before the last was answered.");
+        answering = true;
+        try {
+          // Answered on a later turn, as a connection's answers arrive.
+          await Promise.resolve();
+          return { rows: answer(text) };
+        } finally {
+          answering = false;
+        }
       },
     } as unknown as pg.PoolClient;
     const session: CatalogSession = async (work) => {

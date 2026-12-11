@@ -214,10 +214,9 @@ export async function readLocalPage(
   const relations = (await client.query<Row>(relationsQuery(schemas), params)).rows;
   if (relations.length === 0) return { tables: [], next: null };
   const oids = relations.map((row) => Number(row.oid));
-  const [columns, constraints] = await Promise.all([
-    client.query<Row>(columnsQuery(oids.length), oids),
-    client.query<Row>(constraintsQuery(oids.length), oids),
-  ]);
+  // One after another: a connection answers one statement at a time.
+  const columns = await client.query<Row>(columnsQuery(oids.length), oids);
+  const constraints = await client.query<Row>(constraintsQuery(oids.length), oids);
   const refs = [
     ...new Set(constraints.rows.filter((row) => row.type === "f").map((row) => Number(row.ref))),
   ];

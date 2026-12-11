@@ -20,6 +20,7 @@ import {
   settings,
 } from "./engines/postgres.ts";
 import { contextFor } from "./support/languages.ts";
+import { holdingRelay, watchOverlaps } from "./support/pg-statements.ts";
 import { TEST_RUN } from "./support/run-id.ts";
 
 /**
@@ -286,6 +287,67 @@ function describeSpecifics(name: string, open: () => Promise<Fixture>, server: b
         "types_demo",
       ]);
     });
+
+    it("reads the catalog one statement at a time on its connection", async () => {
+      const overlaps = watchOverlaps();
+      try {
+        const tables = [];
+        for await (const page of connection.introspect({ schemas: ["public"] })) {
+          tables.push(...page);
+        }
+        expect(tables.length).toBeGreaterThan(0);
+      } finally {
+        overlaps.stop();
+      }
+      expect(overlaps.texts).toEqual([]);
+    });
+
+    // PGlite has no TLS, so the relay can see which statement is the preamble.
+    it.runIf(!server)(
+      "sends a run stopped in its preamble nothing more until the preamble is answered",
+      async () => {
+        const relay = await holdingRelay(Number(fixture.settings().port), "BEGIN READ ONLY");
+        const relayed = await postgresDriver().connect(
+          fixture.settings({ port: relay.port }),
+          contextFor("postgres"),
+        );
+        const overlaps = watchOverlaps();
+        try {
+          relay.arm();
+          const controller = new AbortController();
+          let stopped: Promise<StopOutcome> | undefined;
+          const work = relayed.run(
+            { kind: "sql", text: "SELECT 1", params: [] },
+            {
+              runId: TEST_RUN,
+              signal: controller.signal,
+              timeoutMs: 10_000,
+              lingering: (promise) => {
+                stopped = promise;
+              },
+            },
+          );
+          await relay.holding;
+          controller.abort();
+          await expect(work).rejects.toMatchObject({ code: "query-cancelled" });
+          // The run has ended for its caller; its connection still owes the preamble's answer.
+          expect(overlaps.texts).toEqual([]);
+          relay.release();
+          expect(await stopped).toEqual({ confirmed: true });
+          expect(overlaps.texts).toEqual([]);
+          const handle = await relayed.run(
+            { kind: "sql", text: "SELECT 1 AS one", params: [] },
+            { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 10_000 },
+          );
+          const result = await collect(handle, limits);
+          expect(valueAt(result.columns[0]?.data ?? [], 0)).toBe(1);
+        } finally {
+          overlaps.stop();
+          await relayed.close();
+          await relay.close();
+        }
+      },
+    );
   });
 }
 
