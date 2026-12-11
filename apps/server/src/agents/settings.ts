@@ -1,4 +1,6 @@
 import {
+  AGENT_SETTING_SECRETS,
+  type AgentSettingChange,
   type AgentSettings,
   type AgentSettingsRead,
   agentSettingsSchema,
@@ -9,7 +11,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import type { Database, Executor } from "../db/database.ts";
 import { settings } from "../db/schema.ts";
-import { bumpCounter, readCounter } from "../services/settings.ts";
+import { bumpCounter, changedSettings, readCounter } from "../services/settings.ts";
 
 /**
  * The administrator's choices about agents, kept as one versioned document
@@ -60,18 +62,24 @@ export function readAgentSettingsAt(db: Database): Promise<AgentSettingsRead> {
   );
 }
 
-/** Replaces the settings, naming the revision read; refused with `conflict` when they changed since. */
+/**
+ * Replaces the settings, naming the revision read; refused with `conflict`
+ * when they changed since. Answers each setting it changed, from what to
+ * what, as the audit trail records it (`changedSettings`).
+ */
 export async function writeAgentSettings(
   executor: Executor,
   input: { revision: number; settings: AgentSettings },
   by: { userId: string; at: Date },
-): Promise<void> {
+): Promise<AgentSettingChange[]> {
   if (!(await bumpCounter(executor, REVISION_KEY, input.revision, by.at))) {
     throw new NoviError(
       "conflict",
       "Someone changed the settings for agents while you were editing. Reload them and make your changes again.",
     );
   }
+  // Read after raising the revision: whoever raises it next waits for this transaction.
+  const before = await readAgentSettings(executor);
   const value = { version: 2 as const, settings: input.settings };
   await executor
     .insert(settings)
@@ -80,4 +88,5 @@ export async function writeAgentSettings(
       target: settings.key,
       set: { value, updatedAt: by.at, updatedBy: by.userId },
     });
+  return changedSettings(before, input.settings, AGENT_SETTING_SECRETS);
 }
