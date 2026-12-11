@@ -1,0 +1,205 @@
+# The builder walkthrough's question, by the keyboard alone, in a window
+# zoomed to 200%: no step clicks, hovers, or fills. Each editor is reached
+# with Tab, opened with Enter, and written by typing, and focus is checked
+# where each one leaves it. At each editor, tree= writes what assistive
+# technology is told (roles, names, states) next to the pictures.
+#
+#   node scripts/screenshot.mjs --base <url> --viewport-only \
+#     --sizes zoomed --script scripts/walkthroughs/builder-keys.steps
+
+/question/new
+  expect=role=option[name="Orders"]
+  expect-focus=role=combobox[name="Search tables and saved questions"]
+  type=Orders
+  press=Enter
+  expect=role=button[name="Data: Orders"]
+  expect=css=.viz-grid
+  tab-to=role=button[name="Add to the question"]
+  press=Enter
+  expect-focus=role=dialog[name="Add"] >> role=combobox[name="Search"]
+  tree=01-add::role=dialog[name="Add"]
+  # Reviews, paired on the customer.
+  type=another
+  press=Enter
+  expect-focus=role=combobox[name="Search tables and saved questions"]
+  type=Reviews
+  press=Enter
+  tab-to=role=button[name="Column of Orders"]
+  press=Enter
+  expect-focus=role=dialog[name="Column of Orders"] >> role=combobox[name="Search columns"]
+  tree=02-join-column::role=dialog[name="Column of Orders"]
+  type=Customer ID
+  press=Enter
+  expect-none=role=dialog[name="Column of Orders"]
+  expect-focus=role=button[name="Column of Orders"]
+  tab-to=role=button[name="Column of Reviews"]
+  press=Enter
+  expect-focus=role=combobox[name="Search columns"]
+  type=Customer ID
+  press=Enter
+  expect-none=role=dialog[name="Column of Reviews"]
+  expect-focus=role=button[name="Column of Reviews"]
+  tree=03-join-paired::role=dialog[name="Add"]
+  shot=03-join-paired
+  tab-to=role=button[name="Add Reviews"]
+  press=Enter
+  expect=role=button[name="Data from another table: Reviews"]
+  expect=css=.viz-grid
+  # A column of one's own: completion, a problem, then the formula.
+  tab-to=role=button[name="Add to the question"]
+  press=Enter
+  expect-focus=role=dialog[name="Add"] >> role=combobox[name="Search"]
+  type=own
+  press=Enter
+  expect-focus=role=textbox[name="Name"]
+  type=Net
+  press=Tab
+  expect-focus=role=combobox[name="Formula"]
+  type=[Tot
+  expect=role=listbox[name="Columns and functions"] >> role=option[name=/^Total/]
+  tree=04-formula-completion::role=dialog[name="Add"]
+  press=Enter
+  type= - "x"
+  expect=text=Error:
+  tree=05-formula-problem::role=dialog[name="Add"]
+  shot=05-formula-problem
+  press=Backspace
+  press=Backspace
+  press=Backspace
+  type=coalesce([Disc
+  press=Enter
+  type=, 0)
+  expect=text=Gives a number
+  press=Enter
+  expect=role=button[name="Column of your own: Net"]
+  expect-none=role=dialog[name="Add"]
+  # Filtered on.
+  tab-to=role=button[name="Add to the question"]
+  press=Enter
+  expect-focus=role=dialog[name="Add"] >> role=combobox[name="Search"]
+  type=Filter
+  press=Enter
+  expect-focus=role=combobox[name="Search columns"]
+  type=Net
+  press=Enter
+  expect-focus=role=textbox[name="From"]
+  tree=06-filter::role=dialog[name="Add"]
+  type=20
+  press=Tab
+  expect-focus=role=textbox[name="To"]
+  type=500
+  press=Enter
+  expect=role=button[name="Filter: Net is between 20 and 500"]
+  expect-none=role=dialog[name="Add"]
+  # A summary by formula: at this width, through Add.
+  tab-to=role=button[name="Add to the question"]
+  press=Enter
+  expect-focus=role=dialog[name="Add"] >> role=combobox[name="Search"]
+  type=Summary
+  press=Enter
+  tree=07-summaries::role=dialog[name="Add"]
+  type=Formula
+  press=Enter
+  expect-focus=role=combobox[name="Formula"]
+  type=sum([Net]) / count()
+  expect=text=Gives a number
+  tree=08-summary-formula::role=dialog[name="Add"]
+  press=Enter
+  expect=role=button[name="Measure: Sum of Net ÷ Count"]
+  expect-none=role=dialog[name="Add"]
+  # The join's warning, read and left with Escape.
+  tab-to=role=button[name="Data from another table: Reviews, has a warning"]
+  press=Enter
+  expect=text=Reviews can match a row of Orders several times, so Sum of Net ÷ Count counts those rows more than once.
+  tree=09-join-warning::role=dialog[name="Data from another table"]
+  shot=09-join-warning
+  press=Escape
+  expect-none=role=dialog[name="Data from another table"]
+  expect-focus=role=button[name="Data from another table: Reviews, has a warning"]
+  # By month.
+  tab-to=role=button[name="Add to the question"]
+  press=Enter
+  expect-focus=role=dialog[name="Add"] >> role=combobox[name="Search"]
+  type=Grouping
+  press=Enter
+  expect-focus=role=combobox[name="Search columns"]
+  type=Created
+  press=Enter
+  expect=role=listbox[name="Group by"]
+  tree=10-grouping-time::role=dialog[name="Add"]
+  type=Month
+  press=Enter
+  expect-none=role=dialog[name="Add"]
+  expect=role=button[name="Grouping: Created at: Month"]
+  expect=css=.viz-chart
+  # A filter on the result: months whose figure passes 140. The arrows go at a person's pace.
+  tab-to=role=button[name="Add to the question"]
+  press=Enter
+  expect-focus=role=dialog[name="Add"] >> role=combobox[name="Search"]
+  type=on the result
+  press=Enter
+  expect-focus=role=combobox[name="Search columns"]
+  type=Sum of Net
+  press=Enter
+  expect-focus=role=textbox[name="From"]
+  press=Shift+Tab
+  expect-focus=role=combobox[name="Condition"]
+  press=Enter
+  expect-focus=role=option[name="is between"]
+  tree=11-condition::role=listbox >> nth=-1
+  press=ArrowDown|wait=100
+  press=ArrowDown|wait=100
+  press=ArrowDown|wait=100
+  press=ArrowDown|wait=100
+  press=ArrowDown|wait=100
+  press=ArrowDown|wait=100
+  expect-focus=role=option[name="is more than"]
+  press=Enter
+  expect-focus=role=combobox[name="Condition"]
+  press=Tab
+  expect-focus=role=dialog[name="Add"] >> role=textbox[name="Value"]
+  type=140
+  tree=12-result-filter::role=dialog[name="Add"]
+  press=Enter
+  expect=role=button[name="Filter: Sum of Net ÷ Count is more than 140"]
+  expect-none=role=dialog[name="Add"]
+  expect=css=.viz-chart
+  wait=600
+  tree=13-built::main >> css=.question-sentence
+  shot=13-built
+  # Kept, to build on.
+  tab-to=role=button[name="Save"]
+  press=Enter
+  expect-focus=role=dialog[name="Save question"] >> role=textbox[name="Name"]
+  press=ControlOrMeta+a
+  type=Net per order by month, by keyboard
+  expect=role=dialog[name="Save question"] >> role=button[name="Where it goes"][disabled=false]
+  tree=14-save::role=dialog[name="Save question"]
+  tab-to=role=dialog[name="Save question"] >> role=button[name="Save"]
+  press=Enter
+  expect-none=role=dialog[name="Save question"]
+  expect=role=textbox[name="Question name"]
+
+# A new question on the saved one; the columns to show, moved by keyboard.
+/question/new
+  expect-focus=role=combobox[name="Search tables and saved questions"]
+  type=by keyboard
+  expect=role=group[name="Saved questions"] >> role=option[name="Net per order by month, by keyboard"]
+  tree=15-data-with-saved::role=listbox[name="Data"]
+  press=Enter
+  expect=role=button[name="Data: Net per order by month, by keyboard"]
+  expect=css=.viz-chart, .viz-grid
+  tab-to=role=button[name="Add to the question"]
+  press=Enter
+  expect-focus=role=dialog[name="Add"] >> role=combobox[name="Search"]
+  type=columns to show
+  press=Enter
+  tab-to=role=button[name="Move Sum of Net ÷ Count up"]
+  press=Enter
+  expect-focus=role=button[name="Move Sum of Net ÷ Count down"]
+  tree=16-columns::role=dialog[name="Add"]
+  shot=16-columns
+  tab-to=role=button[name="Show these columns"]
+  press=Enter
+  expect-none=role=dialog[name="Add"]
+  expect=role=button[name=/^Columns: /]
