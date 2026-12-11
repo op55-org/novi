@@ -30,7 +30,7 @@ import { account, readText, specOf, writesKey } from "./accounting.ts";
 import { crossBases, crossResults } from "./cross.ts";
 import { readDrawing } from "./drawn.ts";
 import { fixtureResults, render, staticContext } from "./helpers.ts";
-import { KNOWN, type KnownFault } from "./known.ts";
+import { KNOWN, type KnownFault, knows } from "./known.ts";
 import { NOTICES } from "./notices.ts";
 import { decoded, reported } from "./omissions.ts";
 import { colorScaleOf } from "./placed.ts";
@@ -1055,7 +1055,7 @@ export function describeEveryVisualization(
         );
         const failures: string[] = [];
         for (const { label, fault } of held.faults) {
-          const entry = own.find((one) => one.fault.test(fault));
+          const entry = own.find((one) => knows(one, label, fault));
           if (entry === undefined) failures.push(`${label}: ${fault}`);
           else shown.add(entry);
         }

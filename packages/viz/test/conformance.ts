@@ -186,7 +186,7 @@ export function describeVisualization(
         // What the drawing itself shows, read from what Herceg draws; a
         // fault not mended yet is named in `known.ts`.
         for (const fault of drawingFaults(drawn.drawing, result)) {
-          if (!isKnown(id, fault)) failures.push(`${name}: ${fault}`);
+          if (!isKnown(id, fault, name)) failures.push(`${name}: ${fault}`);
         }
       }
       expect(failures).toEqual([]);

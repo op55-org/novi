@@ -232,10 +232,12 @@ export function roleFaults(
     }
   }
   const all = new Set([...read.values()].flat());
+  // A tile of no rows shows no cell: it reads nothing a choice could be held to.
+  const none = drawing.kind === "tile" && drawing.source === null && result.rowCount === 0;
   for (const role of roles) {
     if (role.stored !== undefined) {
       // Each column chosen is read, or the drawing says why not.
-      if (setAside.has(role.key)) continue;
+      if (setAside.has(role.key) || none) continue;
       const lists = drawing.kind === "grid" ? gridLists(drawing) : [];
       const reflected =
         drawing.kind === "grid"

@@ -312,6 +312,12 @@ export function markTextFaults(
   }
   // The wholes of parts of a whole: the positive amounts each draws.
   const wholes: number[] = [];
+  // Each amount as the suite writes it in its field's format: a format a
+  // person chose may write a value short of its last digit as 0.
+  const ownWords = new Set<string>();
+  const write = (field: string, values: readonly number[]) => {
+    for (const value of values) ownWords.add(naming.written(field, value));
+  };
   for (const { spec } of marks) {
     const type = String(spec.type);
     // The numbers it draws: along the value axis of marks along an axis, else its value channels.
@@ -329,6 +335,7 @@ export function markTextFaults(
     for (const field of fields) {
       allowedNames.add(naming.measure(field));
       allowedNames.add(naming.written(field, Number.NaN));
+      write(field, valuesOf(result, [field]));
     }
     if (spec.stack === "fill") shares.push(...stackShares(spec, result));
     if (["pie", "funnel", "treemap", "sunburst"].includes(type)) {
@@ -345,12 +352,18 @@ export function markTextFaults(
         allowedNames.add(naming.value(field, key, true));
       }
       // A part's whole: the amounts of its rows added (a node's flows, a group's leaves).
-      for (const measure of fields) amounts.push(...partTotals(result, field, measure));
+      for (const measure of fields) {
+        amounts.push(...partTotals(result, field, measure));
+        write(measure, partTotals(result, field, measure));
+      }
     }
     if (type === "gauge") {
       for (const end of [spec.min, spec.max]) if (typeof end === "number") amounts.push(end);
     }
-    if (type === "waterfall") amounts.push(...balances(spec, result, stored));
+    if (type === "waterfall") {
+      amounts.push(...balances(spec, result, stored));
+      for (const field of fieldsOf(spec, "y")) write(field, balances(spec, result, stored));
+    }
   }
   const positive = amounts.filter((value) => value > 0);
   const whole = wholes.length > 0;
@@ -391,7 +404,9 @@ export function markTextFaults(
                 positive.some((of) => of > 0 && says(number, value / of)),
               ))));
       const sum = wholes.some((of) => says(number, of));
-      if (!share && !sum && !amounts.some((value) => says(number, value))) {
+      // A step's rise is written with its sign.
+      const own = ownWords.has(part) || ownWords.has(part.replace(/^\+/, ""));
+      if (!share && !sum && !own && !amounts.some((value) => says(number, value))) {
         faults.push(`it writes ${part} on its marks, which is no value of its rows`);
       }
     }
@@ -663,9 +678,9 @@ function numbersIn(text: string): { text: string; value: number; half: number }[
  * another kind writes its tooltip's values as its value field's display
  * writes them (Herceg's guide, "Fields": tooltips and labels read the
  * field's display), so its values are held to that writing of every
- * value it draws. A number on a mark no tooltip writes (a donut's total,
- * a first stage's 100%) has nothing to read the same as, and other checks
- * hold it to the rows.
+ * value it draws. A number on a mark no tooltip writes (a first stage's
+ * 100%), or an annotation's (a donut's total, `annotated`), has nothing to
+ * read the same as, and other checks hold it to the rows.
  */
 export function labelTooltipFaults(
   read: DrawingRead,
@@ -674,6 +689,7 @@ export function labelTooltipFaults(
   naming: Naming,
   stored: StoredSettings,
   tooltips: Tooltips,
+  annotated: ReadonlySet<string> = new Set(),
 ): string[] {
   const said: { text: string; value: number; half: number }[] = [];
   if ("titles" in tooltips && tooltips.titles !== undefined) {
@@ -700,6 +716,8 @@ export function labelTooltipFaults(
   if (said.length === 0) return [];
   const faults: string[] = [];
   for (const writing of onMarks(read)) {
+    // An annotation's words (a donut's total) are its own.
+    if (annotated.has(writing.text.trim())) continue;
     for (const part of writing.text.split(" · ")) {
       const own = writtenNumber(part);
       if (own === undefined) continue;

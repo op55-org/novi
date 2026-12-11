@@ -14,7 +14,7 @@ import {
   toHercegTable,
 } from "../src/index.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
-import { fieldOf, fieldsOf, type Spec, specOf } from "./accounting.ts";
+import { fieldOf, fieldsOf, type Spec, specOf, unseen } from "./accounting.ts";
 import { addsUp } from "./adds.ts";
 import { cellFaults } from "./cells.ts";
 import { chartClickFaults, gridClickFaults, pivotClickFaults, tileClickFaults } from "./clicks.ts";
@@ -365,6 +365,21 @@ function declaredMarks(drawing: Extract<Drawing, { kind: "chart" }>): {
   return { marks, faults };
 }
 
+/** The words a chart's annotations write (a donut's total), each whole. */
+function annotationWords(drawing: Extract<Drawing, { kind: "chart" }>): Set<string> {
+  const annotations = new Set(drawing.annotations ?? []);
+  const out = new Set<string>();
+  for (const mark of drawing.options.marks) {
+    const spec = specOf(mark);
+    if (spec === undefined || typeof spec.id !== "string" || !annotations.has(spec.id)) continue;
+    const label = spec.label;
+    if (label !== null && typeof label === "object" && "text" in label) {
+      if (typeof label.text === "string") out.add(label.text.trim());
+    }
+  }
+  return out;
+}
+
 /**
  * The order the settings ask a category axis for: the value of their
  * `sort`, the result's order where they have none, and any of the three
@@ -396,7 +411,9 @@ function chartFaults(
   faults.push(...categoryFaults(read, marks, result, naming, order));
   const tooltips = tooltipsOf(drawing, marks, SIZE, titles);
   faults.push(...markTextFaults(read, marks, result, naming, stored));
-  faults.push(...labelTooltipFaults(read, marks, result, naming, stored, tooltips));
+  faults.push(
+    ...labelTooltipFaults(read, marks, result, naming, stored, tooltips, annotationWords(drawing)),
+  );
   faults.push(...tooltipFaults(marks, result, naming, tooltips));
   faults.push(...descriptionFaults(read, marks, result, naming));
   faults.push(...axisTitleFaults(read, marks, naming, stored));
@@ -1261,8 +1278,12 @@ function areaFaults(
     const byColor = expected.every((own) => own.color !== undefined);
     const groups = new Set(byColor ? expected.map((own) => own.color) : [undefined]);
     for (const color of groups) {
+      // An area of no thickness at a place (a layer an axis' end cuts
+      // away) stands for nothing, as a value of none is not looked for.
       const { drawn: extras, expected: missing } = unmatched(
-        drawn.filter((own) => color === undefined || own.color === color).map((own) => own.value),
+        drawn
+          .filter((own) => (color === undefined || own.color === color) && own.value !== 0)
+          .map((own) => own.value),
         expected
           .filter((own) => color === undefined || own.color === color)
           .map((own) => own.value),
@@ -1312,7 +1333,11 @@ function edgesOf(points: readonly [number, number][]): [number, number, number][
     for (let index = 1; index < lower.length; index++) {
       const [x1, y1] = lower[index] ?? [0, 0];
       const [x0, y0] = lower[index - 1] ?? [0, 0];
-      if (x <= x1 + 0.05) return x1 === x0 ? y1 : y0 + ((x - x0) / (x1 - x0)) * (y1 - y0);
+      // At a point of the edge, its own place: interpolated, a point far
+      // past the plot at the other end would round it away.
+      if (x <= x1 + 0.05) {
+        return x1 === x0 || x >= x1 - 0.05 ? y1 : y0 + ((x - x0) / (x1 - x0)) * (y1 - y0);
+      }
     }
     return lower.at(-1)?.[1] ?? first[1];
   };
@@ -1734,6 +1759,9 @@ function funnelFaults(read: DrawingRead, marks: readonly DataMark[], result: Res
       ...[...amountsBy(result, [category], value).values()].filter((amount) => amount > 0),
     );
   }
+  // A stage too small for any screen is seen as none.
+  const most = Math.max(0, ...amounts);
+  amounts.splice(0, amounts.length, ...amounts.filter((amount) => !unseen(amount, most)));
   // A stage is a box; the bands between stages are drawn faint, as
   // polygons, or as boxes between stages as wide as each other.
   const stages = read.boxes.filter((box) => box.x1 - box.x0 > 0.5 && box.opacity >= 0.5);

@@ -56,6 +56,17 @@ export const fieldsOf = (spec: Spec, key: string): string[] => {
   return one === undefined ? [] : [one];
 };
 
+/**
+ * Whether a part is too small for any screen: a billionth or less of its
+ * mark's largest (a bar of 1e-12 beside one of 1e18), it is drawn true to
+ * its size, short of a pixel at any size a chart is drawn, so there is
+ * nothing to see or point at. The suite neither looks for such a part nor
+ * refuses it where it is drawn.
+ */
+export function unseen(size: number, largest: number): boolean {
+  return Math.abs(size) <= Math.abs(largest) * 1e-9;
+}
+
 /** The fields a mark reads, by its spec. */
 function fieldsRead(spec: Spec): Set<string> {
   const keys = [
