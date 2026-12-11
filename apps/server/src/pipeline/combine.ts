@@ -46,7 +46,7 @@ import { eq } from "drizzle-orm";
 import { dataSources } from "../db/schema.ts";
 import type { CombiningEngine } from "../engines.ts";
 import type { CachedResult } from "./cache.ts";
-import { type Executed, type ExecutionControl, OwnRefusal } from "./executions.ts";
+import { type Executed, type ExecutionControl, OwnRefusal, TurnClock } from "./executions.ts";
 import type { MemoryHold } from "./memory.ts";
 import { type QuestionColumns, readKey } from "./metadata.ts";
 import {
@@ -57,14 +57,16 @@ import {
   need,
   own,
   personOf,
+  preparingTurn,
   publicError,
   type RunContext,
   type RunDatasource,
   statementKey,
-  takeTurn,
+  waitingForTurn,
 } from "./run.ts";
 import { DEFAULT_STATEMENT_LIMIT } from "./shares.ts";
 import { graphColumns } from "./sources.ts";
+import type { Turn } from "./turns.ts";
 
 /**
  * Running a question over several data sources (`docs/architecture.md`,
@@ -127,6 +129,35 @@ export interface InputReading {
   take(rows: number): boolean;
   /** How long it took, from its start to its end; null while it runs. */
   durationMs: number | null;
+  /** Stops its question's time while it waits for a turn (`QuestionClock.pause`). */
+  pause(): () => void;
+}
+
+/**
+ * A question's time, as its inputs see it. It does not run while any of
+ * them, or its combining step, waits for a turn: the question's deadline
+ * moves past each such wait, as an input's own does past its own.
+ */
+interface QuestionClock {
+  /** Stops the question's time until the returned function is called (once); stops nest. */
+  pause(): () => void;
+  /** When the question's time is up, as `Date.now()` milliseconds, a stop under way not counted. */
+  deadline(): number;
+}
+
+/** The clock of a question whose time is `context.deadline`, stopped by `pause`. */
+function questionClock(
+  context: RunContext,
+  pause: () => () => void,
+  stoppedSince: () => number | null,
+): QuestionClock {
+  return {
+    pause,
+    deadline: () => {
+      const since = stoppedSince();
+      return context.deadline + (since === null ? 0 : Date.now() - since);
+    },
+  };
 }
 
 /** Inputs' errors and the cap's refusal, already in words fit for the person (`publicError` keeps them). */
@@ -522,6 +553,7 @@ function inputContext(
   input: InputRun,
   signal: AbortSignal,
   take: (rows: number) => boolean,
+  clock: QuestionClock,
   progress?: (state: RunState) => void,
 ): RunContext {
   const prepared = need(parent.prepared, "prepare");
@@ -537,6 +569,8 @@ function inputContext(
     env: { ...parent.env, signal, progress, turn: undefined },
     startedAt: services.clock.now(),
     began: performance.now(),
+    // What is left of its question's time: its own waits for a turn move it, and stop the question's.
+    deadline: clock.deadline(),
     turnBy: performance.now() + services.pipeline.limits.queueWaitMs,
     datasource: input.datasource,
     driver: input.driver,
@@ -557,7 +591,7 @@ function inputContext(
     recorded: false,
     error: null,
     combined: null,
-    input: { parent, position: input.index, take, durationMs: null },
+    input: { parent, position: input.index, take, durationMs: null, pause: clock.pause },
     inputs: null,
   };
 }
@@ -574,12 +608,21 @@ export function combinedKey(context: RunContext): string {
   return statementKey(context, {
     combining: combined.combining.id,
     inputs: combined.inputs.map((input) =>
-      statementKey(inputContext(context, input, never, () => true)),
+      statementKey(inputContext(context, input, never, () => true, unstopped(context))),
     ),
     rest: statement.request.text,
     cap: limits.combineValues,
     memory: limits.combineMemoryBytes,
   });
+}
+
+/** The clock of a question that runs nothing: it never stops. */
+function unstopped(context: RunContext): QuestionClock {
+  return questionClock(
+    context,
+    () => () => {},
+    () => null,
+  );
 }
 
 /** Why an input's reading ended early, where it did (`KeptEnd`). */
@@ -613,6 +656,7 @@ interface ReadInputs {
 async function readInputs(
   context: RunContext,
   signal: AbortSignal,
+  clock: QuestionClock,
   setState: (state: RunState) => void,
 ): Promise<ReadInputs> {
   const combined = need(context.combined, "plan");
@@ -650,13 +694,14 @@ async function readInputs(
       input,
       stopped,
       (rows) => count(at, rows * input.width),
+      clock,
       (state) => tell(at, state),
     );
     children[at] = child;
     try {
       checkWork(context, signal);
       // Looking in the cache is preparing, in a turn of the person's; running is not.
-      const turn = await takeTurn(child.env, child.spec.kind, child.turnBy);
+      const turn: Turn = await waitingForTurn(clock.pause, preparingTurn(child));
       try {
         await lookUpCache(child);
       } finally {
@@ -689,9 +734,6 @@ async function readInputs(
       if (child.input !== null) {
         child.input.durationMs = Math.round(performance.now() - child.began);
       }
-      // The run's time does not count its inputs' waits for their turn: it has the latest of
-      // theirs, and an input started later starts with it.
-      context.deadline = Math.max(context.deadline, child.deadline);
       states.delete(at);
     }
   };
@@ -869,15 +911,16 @@ interface Combining {
 /**
  * Opens a database to combine in, loads each input (giving back what the
  * inputs hold of the server's result memory once they are loaded),
- * compiles the rest for the types loaded, and starts it. The caller reads
- * its rows and closes it.
+ * compiles the rest for the types loaded, waits for room for its answer
+ * (`room`, a wait for a turn), and starts it with what is left of the run's
+ * time then (`deadline`). The caller reads its rows and closes it.
  */
 async function startCombining(
   context: RunContext,
   read: ReadInputs,
   times: Times,
   signal: AbortSignal,
-  run: { maxRows: number; maxBytes: number; deadline: number },
+  run: { maxRows: number; maxBytes: number; deadline: () => number; room: () => Promise<void> },
 ): Promise<Combining> {
   const combined = need(context.combined, "plan");
   const { limits } = context.env.services.pipeline;
@@ -905,11 +948,12 @@ async function startCombining(
     }
     read.release();
     const statement = compileRest(context, combined, times.sourceZone, loaded);
+    await run.room();
     checkWork(context, signal);
     const handle = await database.run(statement.request, {
       runId: context.runId,
       signal,
-      timeoutMs: Math.max(1, run.deadline - Date.now()),
+      timeoutMs: Math.max(1, run.deadline() - Date.now()),
       maxRows: run.maxRows,
       maxBytes: run.maxBytes,
     });
@@ -934,7 +978,12 @@ export async function executeCombined(
   const began = performance.now();
   let read: ReadInputs;
   try {
-    read = await readInputs(context, control.signal, (state) => control.setState(state));
+    read = await readInputs(
+      context,
+      control.signal,
+      questionClock(context, control.pause, control.stoppedSince),
+      (state) => control.setState(state),
+    );
   } catch (error) {
     // The person's limit, or this server's, refused an input: another run sharing this one may run.
     if (isNoviError(error) && (error.code === "rate-limited" || error.code === "unavailable")) {
@@ -943,7 +992,8 @@ export async function executeCombined(
     throw error;
   }
   let placeBack: (() => void) | null = null;
-  let hold: MemoryHold | null = null;
+  // Taken while the combining step starts (`startCombining`'s `room`).
+  let hold: MemoryHold | null = null as MemoryHold | null;
   let combining: Combining | null = null;
   try {
     const times = timesOf(context, read.kept);
@@ -953,12 +1003,8 @@ export async function executeCombined(
     // loading between them.
     const turnBy = performance.now() + limits.queueWaitMs;
     const waited = async <T>(wait: Promise<T>): Promise<T> => {
-      const from = Date.now();
       control.setState("waiting");
-      const got = await own(wait);
-      const to = Date.now();
-      context.deadline += to - from;
-      control.waitedForPlace(from, to);
+      const got = await waitingForTurn(control.pause, own(wait));
       control.setState("running");
       return got;
     };
@@ -968,17 +1014,20 @@ export async function executeCombined(
     combining = await startCombining(context, read, times, control.signal, {
       maxRows: need(context.statement, "compile").maxRows + 1,
       maxBytes: limits.maxResultBytes,
-      deadline: context.deadline,
+      deadline: () => context.deadline,
+      // Room for the answer, asked once the inputs' values are given back.
+      room: async () => {
+        hold = await waited(
+          memory.reserveWorstCase(
+            personOf(context.env, context.spec.kind),
+            limits.maxResultBytes,
+            control.signal,
+            turnBy,
+          ),
+        );
+      },
     });
-    // Room for the answer, asked once the inputs' values are given back.
-    hold = await waited(
-      memory.reserveWorstCase(
-        personOf(context.env, context.spec.kind),
-        limits.maxResultBytes,
-        control.signal,
-        turnBy,
-      ),
-    );
+    if (hold === null) throw new Error("The combining step started without room for its answer.");
     const statement = combining.statement;
     const collected: Collected = await collect(combining.handle, {
       maxRows: statement.maxRows,
@@ -1045,44 +1094,66 @@ export async function openCombined(
 ): Promise<CombinedDownload> {
   const { limits, combining: places, memory } = context.env.services.pipeline;
   const progress = context.env.progress;
-  const read = await readInputs(context, signal, (state) => progress?.(state));
+  // A download is no execution's: its own clock stops while it waits for a turn.
+  const turns = new TurnClock(
+    () => {},
+    (from, to) => {
+      context.deadline += to - from;
+    },
+  );
+  const clock = questionClock(
+    context,
+    () => turns.pause(),
+    () => turns.since,
+  );
+  const read = await readInputs(context, signal, clock, (state) => progress?.(state));
   let placeBack: (() => void) | null = null;
   let combining: Combining | null = null;
-  let hold: MemoryHold | null = null;
+  // Taken while the combining step starts (`startCombining`'s `room`).
+  let hold: MemoryHold | null = null as MemoryHold | null;
   try {
     const times = timesOf(context, read.kept);
     checkWork(context, signal);
     const turnBy = performance.now() + limits.queueWaitMs;
+    // The combining step has a run's time (`timeoutMs`) from when it has its place, less its
+    // wait for room for its answer, within the download's own.
+    let stepBy = Number.POSITIVE_INFINITY;
     const waited = async <T>(wait: Promise<T>): Promise<T> => {
       const from = Date.now();
-      const got = await wait;
-      context.deadline += Date.now() - from;
-      return got;
+      try {
+        return await waitingForTurn(clock.pause, wait);
+      } finally {
+        stepBy += Date.now() - from;
+      }
     };
     placeBack = await waited(
       places.enter(personOf(context.env, context.spec.kind), signal, turnBy),
     );
-    const deadline = Math.min(context.deadline, Date.now() + limits.timeoutMs);
+    stepBy = Date.now() + limits.timeoutMs;
+    const deadline = () => Math.min(context.deadline, stepBy);
     combining = await startCombining(context, read, times, signal, {
       maxRows: run.maxRows,
       maxBytes: limits.maxResultBytes,
       deadline,
+      room: async () => {
+        hold = await waited(
+          memory.reserveWorstCase(
+            personOf(context.env, context.spec.kind),
+            limits.maxResultBytes,
+            signal,
+            turnBy,
+          ),
+        );
+      },
     });
-    hold = await waited(
-      memory.reserveWorstCase(
-        personOf(context.env, context.spec.kind),
-        limits.maxResultBytes,
-        signal,
-        turnBy,
-      ),
-    );
+    if (hold === null) throw new Error("The combining step started without room for its answer.");
     checkWork(context, signal);
     // Held as an input is kept, a column at a time, and counted at what it holds.
     const answer = await holdRows(combining.handle, {
       maxRows: run.maxRows,
       maxBytes: limits.maxResultBytes,
       signal,
-      deadline,
+      deadline: deadline(),
     });
     if (answer.ended === "bytes") throw downloadTooLarge();
     hold.shrink(answer.bytes);

@@ -14,10 +14,18 @@ import type { MemoryHold } from "./memory.ts";
  * - Joining takes no place in the run gate: the gate counts executions, not
  *   the runs waiting on one. At most `maxWaiters` runs wait on one.
  * - Each waiter leaves on its own: when its client goes away, or its own
- *   time is up. The execution is cancelled when its last waiter leaves,
- *   unless it said what to do instead (`whenIdle`: runs on other servers
- *   may be waiting on it). A run arriving once it was cancelled starts
- *   another. It runs within the time of the run that started it.
+ *   time is up. **Its time does not run while the execution waits for a
+ *   turn** (a place at the data source or at the person's limit, room for
+ *   its result, a place to combine, a turn of an input): the execution
+ *   stops every waiter's time for the wait (`ExecutionControl.pause`), a
+ *   run that joins meanwhile starts stopped, and when the wait ends each
+ *   time limit is armed again with what it had left. Leaving, by the
+ *   client, the stop route, or the server stopping, ends a wait at once,
+ *   as the wait's own limit does. The execution is cancelled when its
+ *   last waiter leaves, unless it said what to do instead (`whenIdle`:
+ *   runs on other servers may be waiting on it). A run arriving once it
+ *   was cancelled starts another. It runs within the time of the run that
+ *   started it.
  * - A finished execution leaves the registry at once: later runs read the
  *   cache, if the source has one, or execute again.
  * - **Whose execution it is.** It runs as the run that started it (its
@@ -75,13 +83,53 @@ export interface ExecutionControl {
    */
   whenIdle(handler: (idle: { cancel(): void; rejoined: AbortSignal }) => void): void;
   /**
-   * Says it waited for a place at its data source from `from` to `to`
-   * (`Date.now()` milliseconds). That wait counts against no run's time:
-   * each run waiting on it has its deadline moved by the part of the wait
-   * it was here for. The run it runs as moves its own deadline; its time
-   * limit here moves with it.
+   * Stops every waiter's time while the execution waits for a turn: no
+   * waiter's time limit runs until the returned function is called, and a
+   * run that joins meanwhile starts stopped. Then each time limit is armed
+   * again with what it had left, and each waiter, the run it runs as
+   * among them, is told its deadline moved by the part of the wait it was
+   * here for (`Waiter.onMoved`). Stops nest: time runs again when the last
+   * has ended. The returned function does its part once.
    */
-  waitedForPlace(from: number, to: number): void;
+  pause(): () => void;
+  /** When the stop under way began, as `Date.now()` milliseconds; null while time runs. */
+  stoppedSince(): number | null;
+}
+
+/**
+ * A run's time, stopped while it waits for a turn. Stops nest: `stopped`
+ * is told when the first begins, and `restarted` when the last ends, with
+ * the interval it was stopped (`Date.now()` milliseconds).
+ */
+export class TurnClock {
+  #stops = 0;
+  #since = 0;
+  readonly #stopped: () => void;
+  readonly #restarted: (from: number, to: number) => void;
+
+  constructor(stopped: () => void, restarted: (from: number, to: number) => void) {
+    this.#stopped = stopped;
+    this.#restarted = restarted;
+  }
+
+  /** Stops it until the returned function is called; calling that again does nothing. */
+  pause(): () => void {
+    if (this.#stops++ === 0) {
+      this.#since = Date.now();
+      this.#stopped();
+    }
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      if (--this.#stops === 0) this.#restarted(this.#since, Date.now());
+    };
+  }
+
+  /** When the stop under way began, as `Date.now()` milliseconds; null while it runs. */
+  get since(): number | null {
+    return this.#stops > 0 ? this.#since : null;
+  }
 }
 
 /** A run waiting on an execution. */
@@ -92,8 +140,14 @@ export interface Waiter {
   deadline: number;
   /** Told what the execution is doing, at once and on each change. */
   onState?: ((state: RunState) => void) | undefined;
-  /** Told that its deadline moved later by `ms` (`ExecutionControl.waitedForPlace`). */
+  /** Told that its deadline moved later by `ms`: the execution waited for a turn (`ExecutionControl.pause`). */
   onMoved?: ((ms: number) => void) | undefined;
+  /**
+   * Told that the execution stopped its time to wait for a turn; what it
+   * returns is called once when its time runs again, or when it leaves
+   * first. An input passes the stop on to its question's run.
+   */
+  onPause?: (() => () => void) | undefined;
 }
 
 interface Entry {
@@ -101,6 +155,8 @@ interface Entry {
   state: RunState;
   /** Every run waiting on it, the one whose start is running among them while it is here. */
   waiters: Set<Registered>;
+  /** Its waiters' time, stopped while it waits for a turn. */
+  clock: TurnClock;
   /** The run it runs as. */
   starter: Registered | null;
   idle?: ((idle: { cancel(): void; rejoined: AbortSignal }) => void) | undefined;
@@ -118,9 +174,10 @@ interface Registered {
   start: (control: ExecutionControl) => Promise<Executed>;
   /** When it joined, as `Date.now()` milliseconds. */
   joinedAt: number;
-  /** Moves its time limit here later by `ms`. */
-  postpone(ms: number): void;
-  onMoved?: ((ms: number) => void) | undefined;
+  /** Stops its time limit (the execution waits for a turn). */
+  stop(): void;
+  /** Arms its time limit again, its deadline moved later by `ms`. */
+  restart(ms: number): void;
   cleanup(): void;
 }
 
@@ -185,6 +242,8 @@ export class Executions {
     return new Promise<Joined>((resolve, reject) => {
       let timer: NodeJS.Timeout | undefined;
       let deadline = waiter.deadline;
+      // What its own `onPause` returned, while its time is stopped.
+      let resumeOuter: (() => void) | undefined;
       const limit = () => {
         clearTimeout(timer);
         timer = setTimeout(
@@ -193,6 +252,11 @@ export class Executions {
         );
         timer.unref?.();
       };
+      const passOn = () => {
+        const resume = resumeOuter;
+        resumeOuter = undefined;
+        resume?.();
+      };
       const registered: Registered = {
         onState: waiter.onState,
         resolve,
@@ -200,14 +264,23 @@ export class Executions {
         joined: !starts,
         start,
         joinedAt: Date.now(),
-        postpone: (ms) => {
-          deadline += ms;
+        stop: () => {
+          clearTimeout(timer);
+          timer = undefined;
+          resumeOuter = waiter.onPause?.();
+        },
+        restart: (ms) => {
+          if (ms > 0) {
+            deadline += ms;
+            waiter.onMoved?.(ms);
+          }
+          passOn();
           limit();
         },
-        onMoved: waiter.onMoved,
         cleanup: () => {
           clearTimeout(timer);
           waiter.signal.removeEventListener("abort", onAbort);
+          passOn();
         },
       };
       const leave = (error: NoviError) => {
@@ -223,7 +296,9 @@ export class Executions {
       };
       const onAbort = () => leave(stoppedError("cancelled"));
       waiter.signal.addEventListener("abort", onAbort, { once: true });
-      limit();
+      // One that joins while the execution waits for a turn starts stopped.
+      if (current.clock.since === null) limit();
+      else registered.stop();
       current.waiters.add(registered);
       current.rejoin?.abort();
       current.rejoin = undefined;
@@ -233,10 +308,19 @@ export class Executions {
   }
 
   #entry(key: string): Entry {
+    const waiters = new Set<Registered>();
     const entry: Entry = {
       controller: new AbortController(),
       state: "running",
-      waiters: new Set(),
+      waiters,
+      clock: new TurnClock(
+        () => {
+          for (const waiter of waiters) waiter.stop();
+        },
+        (from, to) => {
+          for (const waiter of [...waiters]) waiter.restart(to - Math.max(from, waiter.joinedAt));
+        },
+      ),
       starter: null,
     };
     this.#entries.set(key, entry);
@@ -257,14 +341,8 @@ export class Executions {
       whenIdle: (handler) => {
         entry.idle = handler;
       },
-      waitedForPlace: (from, to) => {
-        for (const waiter of entry.waiters) {
-          const ms = to - Math.max(from, waiter.joinedAt);
-          if (ms <= 0) continue;
-          waiter.postpone(ms);
-          if (waiter !== entry.starter) waiter.onMoved?.(ms);
-        }
-      },
+      pause: () => entry.clock.pause(),
+      stoppedSince: () => entry.clock.since,
     };
     const forget = () => {
       if (this.#entries.get(key) === entry) this.#entries.delete(key);

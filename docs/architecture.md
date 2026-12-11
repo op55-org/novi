@@ -2022,10 +2022,29 @@ server; it is authorized as any run.
 | Rows of an unaggregated final stage without its own limit | 2,000 |
 | Rows or groups of any result, native results included | 10,000 |
 | Bytes of a result, as sent: each value's JSON text in UTF-8, counted in full (held in memory, at most about twice that) | 64 MB (`NOVI_QUERY_MAX_RESULT_MB`) |
-| Time of a run, from when it starts: loading, resolving, compiling, executing, and reading rows (waiting for a place at the source does not count; it has its own limit) | 5 minutes (`NOVI_QUERY_TIMEOUT_SECONDS`) |
+| Time of a run, from when it starts: loading, resolving, compiling, executing, and reading rows (its waits for a turn do not count; they have their own limit) | 5 minutes (`NOVI_QUERY_TIMEOUT_SECONDS`) |
 | Runs at once | 4 per person on each server, so 4 × N with N servers; a data source's statement limit, all servers together (below) |
 | Runs preparing at once | 4 per person on each server: what a run does before it takes a place (below) |
 | Waiting for a turn | Up to 15 seconds for all of a run's own waits together (a place, room in memory, its server current), then `rate-limited` with the reason. Time it waits on another run's execution of its statement does not count, so a run that takes over a statement whose runner stopped has its own time to wait. A run waits only on the limit that is full: for its person's place in that person's queue (20), then for the source's place in the source's queue (50). A run in a source's queue holds its person's place, so one person holds at most 4 of a source's 50 places in each server's queue. |
+
+**Time stops while a run waits for a turn.** No run's time limit runs
+while it waits for a turn: its person's turn to prepare, its person's
+place or its source's, room for its result, a place to combine, or a
+turn of one of its inputs.
+
+- The time stops when the wait begins, for every run waiting on that
+  execution (`ExecutionControl.pause` in `pipeline/executions.ts`), and
+  for a run on another server waiting on it while its runner waits (the
+  claim's status is `waiting`). When the wait ends, each run's time limit
+  is armed again with what it had left. A run that joins an execution
+  during a wait starts with its time stopped.
+- A statement that starts after a wait has the time left from when it
+  began to run.
+- A question over several data sources stops while any of its inputs, or
+  its combining step, waits for a turn. Each input starts with what is
+  left of its question's time, and its own waits move its own.
+- A wait still ends at once on its own limit (15 seconds, `queueWaitMs`), the
+  person leaving (closing the run, or Stop), or the server stopping.
 
 **Preparing in turns.** What a run does before it takes a place at its
 data source (loading, judging a draft's card, resolving, authorizing,
@@ -2569,7 +2588,7 @@ results, 100,000 by default, and refuses past it. Here:
 | Past it | The run is refused, never cut: a join over part of an input is a wrong answer shown as a right one. Each input asks its source for at most ⌊cap ÷ its columns⌋ + 1 rows, so its statement ends at the cap; rows are counted across inputs as they arrive, and when the total passes the cap the run leaves every input's execution, whose statement is stopped at its source once no other run waits on it. Nothing of a refused run is kept: an input stopped or cut is not cached, nor is a combined answer, and every hold is given back. |
 | The refusal | `query-too-large`, in core's words (`combinedTooLargeMessage`): "Orders has more than 100,000 values to combine. Filter or summarize it in a question of its own first, or ask an administrator to raise the limit." Inputs that pass it only together: "Orders and Campaigns have more than 100,000 values to combine together (62,000 and 41,000 at least). Filter or summarize one of them in a question of its own first, or ask an administrator to raise the limit." Its `details` hold the limit and, for each input, its name, its data source's where it is not the question's, the values counted, and whether it ended. |
 | What comes out | A result like any other: the row limit, the size limit, and "in no particular order" hold as for every question. No second cap. |
-| Time | The run's one time limit covers its inputs and the combining. Waits for a place (at an input's source, at the person's limit, for a combining step) are waits for a turn, as for one source: while every unfinished input waits, the run's time is not counted, and an input that starts after another waited starts with the time that wait gave the run. No second timer. |
+| Time | The run's one time limit covers its inputs and the combining. Its waits for a turn (an input's, for a place or room for its values; the combining step's, for a place or room for its answer) stop its time as any run's do: while any of them waits, the run's time is not counted, and each input starts with what is left. No second timer. |
 | Inputs | At most 16 for one question (`MAX_INPUTS` in the query library), each a statement at its source and a place of the person's while it runs; identical reads are one input. A question planned with more is refused when it is checked, in the library's words (`tooManyInputs`): "This question combines 17 reads of its data sources, more than the 16 Novi combines in one question. Join the tables of one data source together in a question of that source first, then join that question here." Below it, one run reads at most 32 saved questions and 256 tables, repeats counted, as any run. |
 | Combining steps at once | At most `NOVI_COMBINE_AT_ONCE` (2) on each server, each within `NOVI_COMBINE_MEMORY_MB` and two threads, set from the same measures. A place is a person's, as a place at a source is: one person (counted as their runs are; the system's work as one more person) holds at most every place but one, and at least one, so two tabs of one person never hold them all. Each person waits in a line of their own, and a free place goes to the people waiting in turn, not to the oldest request; the lines hold what a source's lines hold (50 runs in all, 20 of one person's, `RunLimits.queueLength` and `userQueueLength`), and a run past either is refused at once. A run waits within its wait for a turn, then is refused with `rate-limited`: "You already have a question combining data sources on this server. Wait for it to finish, or close a dashboard or tab you no longer need, then try again." where the person holds their share or fills their line, and "The server is busy combining data sources for other questions. Try again in a moment." only where others hold the places. |
 

@@ -276,8 +276,10 @@ export interface RunContext {
   readonly began: number;
   /**
    * When the run's time is up, as `Date.now()` milliseconds: its time limit
-   * from when it began, covering every phase, plus the time it waited for a
-   * place at the data source (that wait has its own limit).
+   * from when it began, covering every phase, plus every wait of its own
+   * for a turn (its person's turn to prepare, a place, room for its
+   * result, a place to combine), which have their own limit (`turnBy`).
+   * It moves later as each wait ends (`ExecutionControl.pause`).
    */
   deadline: number;
   /**
@@ -453,7 +455,7 @@ export async function runHeld(env: RunEnvironment, spec: RunSpec): Promise<HeldR
  * ends with them, whatever happened.
  */
 async function prepared(context: RunContext, until: PhaseName): Promise<void> {
-  const turn = context.env.turn ?? (await takeTurn(context.env, context.spec.kind, context.turnBy));
+  const turn = context.env.turn ?? (await preparingTurn(context));
   try {
     await runPhases(context, "load", until);
   } finally {
@@ -469,6 +471,27 @@ async function prepared(context: RunContext, until: PhaseName): Promise<void> {
  */
 export function takeTurn(env: RunEnvironment, kind: RunKind, waitUntil?: number): Promise<Turn> {
   return env.services.pipeline.turns.take(personOf(env, kind), env.signal, waitUntil);
+}
+
+/**
+ * Takes the person's turn to prepare a run (`takeTurn`): the wait for it is
+ * a wait for a turn, so the run's deadline moves past it.
+ */
+export async function preparingTurn(context: RunContext): Promise<Turn> {
+  const from = Date.now();
+  const turn = await takeTurn(context.env, context.spec.kind, context.turnBy);
+  context.deadline += Date.now() - from;
+  return turn;
+}
+
+/** Waits for a turn (`wait`) with the run's time stopped by `pause` (`ExecutionControl.pause`). */
+export async function waitingForTurn<T>(pause: () => () => void, wait: Promise<T>): Promise<T> {
+  const resume = pause();
+  try {
+    return await wait;
+  } finally {
+    resume();
+  }
 }
 
 /** Does `work`, the preparing of a request's runs that no one run does, in a turn of the person's. */
@@ -512,7 +535,7 @@ export async function compileOnly(env: RunEnvironment, spec: RunSpec): Promise<S
       );
     }
   };
-  const turn = await takeTurn(env, spec.kind, context.turnBy);
+  const turn = await preparingTurn(context);
   try {
     await runPhases(context, "load", "load");
     await needsNative(need(context.datasource, "load").id);
@@ -1247,10 +1270,12 @@ export async function execute(context: RunContext): Promise<void> {
     signal: env.signal,
     deadline: context.deadline,
     onState: env.progress,
-    // The execution it shares waited for a place while it waited on it: that is not its time.
+    // The execution waited for a turn while this run waited on it: that is not its time.
     onMoved: (ms: number) => {
       context.deadline += ms;
     },
+    // An input's wait for a turn stops its question's time too.
+    onPause: context.input?.pause,
   };
   if (context.combined) {
     // Shared by identical runs of this server; its inputs are shared wherever they run.
@@ -1297,12 +1322,15 @@ async function readStored(
   control: ExecutionControl,
 ): Promise<Executed> {
   const { cache, memory } = context.env.services.pipeline;
-  const hold = await own(
-    memory.reserve(
-      personOf(context.env, context.spec.kind),
-      entry.resultBytes,
-      control.signal,
-      context.turnBy,
+  const hold = await waitingForTurn(
+    control.pause,
+    own(
+      memory.reserve(
+        personOf(context.env, context.spec.kind),
+        entry.resultBytes,
+        control.signal,
+        context.turnBy,
+      ),
     ),
   );
   try {
@@ -1349,11 +1377,22 @@ async function obtain(
       return runClaimed(context, key, control, claim);
     }
     const waitedFrom = performance.now();
-    const outcome = await claims.wait(key, {
-      signal: control.signal,
-      deadline: context.deadline,
-      onState: (state) => control.setState(state),
-    });
+    // While the server running the statement waits for its turn, no run's time runs here either.
+    const stop: { resume: (() => void) | null } = { resume: null };
+    const outcome = await claims
+      .wait(key, {
+        signal: control.signal,
+        deadline: context.deadline,
+        onState: (state) => {
+          control.setState(state);
+          if (state === "waiting") stop.resume ??= control.pause();
+          else {
+            stop.resume?.();
+            stop.resume = null;
+          }
+        },
+      })
+      .finally(() => stop.resume?.());
     // Waiting on another server's execution is not this run's wait for its turn.
     context.turnBy += performance.now() - waitedFrom;
     if (outcome.type === "failed") throw outcome.error;
@@ -1372,12 +1411,15 @@ async function readHanded(
   control: ExecutionControl,
 ): Promise<Executed | null> {
   const { cache, memory } = context.env.services.pipeline;
-  const hold = await own(
-    memory.reserve(
-      personOf(context.env, context.spec.kind),
-      entry.resultBytes,
-      control.signal,
-      context.turnBy,
+  const hold = await waitingForTurn(
+    control.pause,
+    own(
+      memory.reserve(
+        personOf(context.env, context.spec.kind),
+        entry.resultBytes,
+        control.signal,
+        context.turnBy,
+      ),
     ),
   );
   try {
@@ -1615,7 +1657,13 @@ function refreshAhead(context: RunContext, entry: StoredEntry): void {
       const held = claim;
       const joined = await pipeline.executions.join(
         key,
-        { signal: pipeline.lifetime, deadline: refresh.deadline },
+        {
+          signal: pipeline.lifetime,
+          deadline: refresh.deadline,
+          onMoved: (ms) => {
+            refresh.deadline += ms;
+          },
+        },
         (control) =>
           held === null ? obtain(refresh, key, control) : runClaimed(refresh, key, control, held),
       );
@@ -1650,19 +1698,18 @@ async function executeStatement(
   const source = need(context.datasource, "load");
   const statement = need(context.statement, "compile");
   const zones = need(context.zones, "load");
-  // Waiting for a place has its own limit, so the wait counts against neither the run's time nor
-  // that of any run waiting on its execution.
-  const waitStarted = Date.now();
-  const release = await own(
-    gate.enter(admission(context), {
-      signal,
-      onWait: () => control.setState("waiting"),
-      waitUntil: context.turnBy,
-    }),
+  // Waiting for a place, and for room for the result, has its own limit, so neither wait counts
+  // against the time of any run waiting on the execution, this one's included.
+  const release = await waitingForTurn(
+    control.pause,
+    own(
+      gate.enter(admission(context), {
+        signal,
+        onWait: () => control.setState("waiting"),
+        waitUntil: context.turnBy,
+      }),
+    ),
   );
-  const waitEnded = Date.now();
-  context.deadline += waitEnded - waitStarted;
-  control.waitedForPlace(waitStarted, waitEnded);
   control.setState("running");
   // Work a stopped statement leaves running in the engine; the run keeps its place until it ends.
   const lingering: Promise<unknown>[] = [];
@@ -1670,16 +1717,19 @@ async function executeStatement(
   // The pool the statement runs on; it stays open for the run even if the source's settings change.
   let pool: PoolLease | undefined;
   try {
-    // The claim's deadline moves with the run's.
-    await claim?.running(context.deadline);
-    hold = await own(
-      memory.reserveWorstCase(
-        personOf(context.env, context.spec.kind),
-        limits.maxResultBytes,
-        signal,
-        context.turnBy,
+    hold = await waitingForTurn(
+      control.pause,
+      own(
+        memory.reserveWorstCase(
+          personOf(context.env, context.spec.kind),
+          limits.maxResultBytes,
+          signal,
+          context.turnBy,
+        ),
       ),
     );
+    // The claim's deadline moves with the run's, past its waits for a turn.
+    await claim?.running(context.deadline);
     const started = performance.now();
     const handle = await reach(async () => {
       pool = await services.connections.lease(source.id);
