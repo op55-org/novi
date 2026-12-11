@@ -54,6 +54,7 @@ import {
   type RunContext,
   type RunDatasource,
   statementKey,
+  takeTurn,
 } from "./run.ts";
 import { DEFAULT_STATEMENT_LIMIT } from "./shares.ts";
 import type { SourceGraph } from "./sources.ts";
@@ -529,7 +530,8 @@ function inputContext(
   return {
     ...parent,
     runId: newId(services.clock.now().getTime()),
-    env: { ...parent.env, signal, progress },
+    // Its own turn to prepare, taken when it starts: its question's ended before it ran.
+    env: { ...parent.env, signal, progress, turn: undefined },
     startedAt: services.clock.now(),
     began: performance.now(),
     turnBy: performance.now() + services.pipeline.limits.queueWaitMs,
@@ -650,7 +652,13 @@ async function readInputs(
     children[at] = child;
     try {
       checkTime(context);
-      await lookUpCache(child);
+      // Looking in the cache is preparing, in a turn of the person's; running is not.
+      const turn = await takeTurn(child.env, child.spec.kind, child.turnBy);
+      try {
+        await lookUpCache(child);
+      } finally {
+        turn.end();
+      }
       await execute(child);
       const values = need(child.executed, "execute").kept;
       if (values === undefined) {

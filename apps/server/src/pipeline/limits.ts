@@ -29,7 +29,10 @@ export interface RunLimits {
   maxResultBytes: number;
   /** How long one run may take at its data source, in milliseconds. */
   timeoutMs: number;
-  /** Runs one person may have at data sources at once, on this server. */
+  /**
+   * Runs one person may have at data sources at once, on this server, and
+   * runs of theirs that may prepare at once (`PrepareTurns`).
+   */
   perUser: number;
   /**
    * Maintenance statements (profiling) one data source runs at once, all
@@ -42,6 +45,13 @@ export interface RunLimits {
   queueLength: number;
   /** How many of one person's runs may wait for their own place; more are refused at once. */
   userQueueLength: number;
+  /**
+   * How many of one person's runs may wait for their turn to prepare
+   * (`PrepareTurns`); more are refused at once. A turn lasts as long as a
+   * run's preparing, so the line moves quickly: it is bounded against a
+   * flood of requests, and each wait by `queueWaitMs`.
+   */
+  userTurnQueueLength: number;
   /** Milliseconds between heartbeats on a run's stream. */
   heartbeatMs: number;
   /**
@@ -101,6 +111,7 @@ export const DEFAULT_RUN_LIMITS: RunLimits = {
   queueWaitMs: 15_000,
   queueLength: 50,
   userQueueLength: 20,
+  userTurnQueueLength: 100,
   heartbeatMs: 10_000,
   cacheBytes: 128 * 1024 * 1024,
   sharedCacheBytes: 1024 * 1024 * 1024,
@@ -492,20 +503,30 @@ export class RunGate {
 
   /** The refusal for a run that found no place: its person's limit, or its source's. */
   #refusal(limit: "user" | "source"): NoviError {
-    const details = { retryAfterSeconds: Math.max(1, Math.ceil(this.#limits.queueWaitMs / 1000)) };
-    if (limit === "user") {
-      return new NoviError(
-        "rate-limited",
-        `You already have ${this.#limits.perUser} queries running. Wait for one to finish, or close a dashboard or tab you no longer need, then try again.`,
-        { details },
-      );
-    }
+    if (limit === "user") return personBusy(this.#limits);
     return new NoviError(
       "rate-limited",
       "This data source is busy with other queries. Try again in a moment; if it keeps happening, ask an administrator to raise its limit.",
-      { details },
+      { details: retryAfter(this.#limits) },
     );
   }
+}
+
+/**
+ * The refusal for a run of a person who has as many runs as they may have
+ * on this server, preparing (`PrepareTurns`) or at data sources
+ * (`RunGate`), and as many waiting.
+ */
+export function personBusy(limits: Pick<RunLimits, "perUser" | "queueWaitMs">): NoviError {
+  return new NoviError(
+    "rate-limited",
+    `You already have ${limits.perUser} queries running. Wait for one to finish, or close a dashboard or tab you no longer need, then try again.`,
+    { details: retryAfter(limits) },
+  );
+}
+
+function retryAfter(limits: Pick<RunLimits, "queueWaitMs">) {
+  return { retryAfterSeconds: Math.max(1, Math.ceil(limits.queueWaitMs / 1000)) };
 }
 
 type GateLimits = Pick<

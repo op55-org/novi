@@ -16,6 +16,7 @@ import { ResultMemory } from "./memory.ts";
 import { LocalPlaces, type Places, SharedPlaces } from "./shares.ts";
 import { Stops } from "./stops.ts";
 import { DatabaseResultStore, TieredResultStore } from "./store.ts";
+import { PrepareTurns } from "./turns.ts";
 
 /**
  * What every run of a server shares: its limits, the places for runs at
@@ -63,6 +64,8 @@ export interface PipelineHooks {
 
 export interface Pipeline {
   limits: RunLimits;
+  /** Each person's turns to prepare runs, before they take a place (`turns.ts`). */
+  turns: PrepareTurns;
   gate: RunGate;
   /** Statements executing on this server, which identical ones join. */
   executions: Executions;
@@ -155,6 +158,7 @@ export function createPipeline(
   };
   return {
     limits: resolved,
+    turns: new PrepareTurns(resolved, lifetime.signal),
     gate: new RunGate(resolved, places),
     executions,
     claims,

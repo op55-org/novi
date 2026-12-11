@@ -385,7 +385,13 @@ export async function buildSampleWorld(
           values: { source: "targets" },
         },
         { id: "created", name: "Created", slug: "created", type: "date-range" },
-        { id: "country", name: "Country", slug: "country", type: "text" },
+        {
+          id: "country",
+          name: "Country",
+          slug: "country",
+          type: "text",
+          values: { source: "targets" },
+        },
       ],
       tabs: [],
       cards: [

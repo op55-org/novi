@@ -27,7 +27,7 @@ import { dataAllows } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
 import { dashboardCards, fields, tables } from "../db/schema.ts";
 import { inTurns, visibleDashboard } from "./operations.ts";
-import { type RunEnvironment, type RunSpec, runQuery } from "./run.ts";
+import { inTurn, type RunEnvironment, type RunSpec, runQuery } from "./run.ts";
 
 /**
  * Value lists for filter widgets: a field's values while building
@@ -48,8 +48,10 @@ import { type RunEnvironment, type RunSpec, runQuery } from "./run.ts";
  *   `profile.ts`) is answered from that list, searched on the server, with
  *   no run, for someone who sees every row of the table. Anyone a row
  *   policy limits gets a run, so their policy applies.
- * - **A dashboard filter** lists the columns it is wired to on the cards the
- *   person may see, each as a run of what the card already reads, with the
+ * - **A dashboard filter** lists what it says it lists, and nothing else: its
+ *   own list (`list`), nothing for a free-form input (no `values`), and for
+ *   `targets` the columns it is wired to on the cards the person may see,
+ *   each as a run of what the card already reads, with the
  *   other filters' current values applied through that card's wiring (its
  *   own value is left out). Filters wired to a later step of a card's
  *   question than the listed column do not narrow it. A filter wired to a
@@ -496,11 +498,14 @@ function planList(env: RunEnvironment, wire: CardWire): ListPlan | null {
 }
 
 /**
- * The values a saved dashboard's filter offers: its own list, or the
- * distinct values of the columns it is wired to on the cards the person may
- * see, within the other filters' values (`others`, by parameter id). Each is
- * a run as saved of what the card already reads, so it needs what seeing the
- * card needs, and the person's row policies apply.
+ * The values a saved dashboard's filter offers, as its `values` says: its
+ * own list; nothing for a free-form input; or, for `targets`, the distinct
+ * values of the columns it is wired to on the cards the person may see,
+ * within the other filters' values (`others`, by parameter id). Each of
+ * those is a run as saved of what the card already reads, so it needs what
+ * seeing the card needs, and the person's row policies apply. What a filter
+ * lists is what `parameterAsks` says it asks of its columns, so a wire
+ * judged for a filter that lists nothing lists nothing.
  */
 export async function parameterValues(
   env: RunEnvironment,
@@ -510,6 +515,37 @@ export async function parameterValues(
   limit: number | undefined,
   others: ParameterValues = {},
 ): Promise<FilterValues> {
+  // What to list is the request's own preparing: done in a turn of the person's, as a run's is.
+  const planned = await inTurn(env, () =>
+    planValues(env, dashboardId, parameterId, search, limit, others),
+  );
+  if (!("plans" in planned)) return planned;
+  const time = listingTime(env);
+  const lists: Listed[] = [];
+  const failures: unknown[] = [];
+  await inTurns(planned.plans, env.services.pipeline.limits.perUser, async (plan) => {
+    try {
+      lists.push(await plan.list(time));
+    } catch (error) {
+      if (env.signal.aborted) throw error;
+      failures.push(error);
+    }
+  });
+  return answer(lists, failures, planned.wanted);
+}
+
+/**
+ * What `parameterValues` answers without running anything (a filter's own
+ * list, or nothing), or the lists to run for it, each once.
+ */
+async function planValues(
+  env: RunEnvironment,
+  dashboardId: string,
+  parameterId: string,
+  search: string | undefined,
+  limit: number | undefined,
+  others: ParameterValues,
+): Promise<FilterValues | { plans: ListPlan[]; wanted: number }> {
   const dashboard = await visibleDashboard(env, dashboardId);
   const parameters = new Map(dashboard.parameters.map((parameter) => [parameter.id, parameter]));
   const parameter = parameters.get(parameterId);
@@ -541,6 +577,7 @@ export async function parameterValues(
       truncated: matching.length > wanted,
     };
   }
+  if (parameter.values?.source !== "targets") return nothing;
   if (parameter.type === "date" || parameter.type === "date-range") return nothing;
 
   // Its own value does not narrow its choices.
@@ -575,17 +612,5 @@ export async function parameterValues(
       if (plan && !plans.has(plan.key)) plans.set(plan.key, plan);
     }
   }
-
-  const time = listingTime(env);
-  const lists: Listed[] = [];
-  const failures: unknown[] = [];
-  await inTurns([...plans.values()], env.services.pipeline.limits.perUser, async (plan) => {
-    try {
-      lists.push(await plan.list(time));
-    } catch (error) {
-      if (env.signal.aborted) throw error;
-      failures.push(error);
-    }
-  });
-  return answer(lists, failures, wanted);
+  return { plans: [...plans.values()], wanted };
 }

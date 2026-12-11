@@ -10,7 +10,9 @@ import {
 /**
  * What a dashboard filter asks of the columns it is wired to: the one rule
  * that decides whether a stored wire is kept as it was judged, read by the
- * save and by the run of a draft.
+ * save and by the run of a draft. Only listing the columns' values
+ * (`targets`) asks them for anything beyond the condition; a free-form
+ * input and a list of its own ask nothing.
  */
 describe("what a filter asks of a column", () => {
   it("decides every property of a filter: each asks, or asks nothing, never both", () => {
@@ -26,12 +28,15 @@ describe("what a filter asks of a column", () => {
     ["another operator", { ...status, operator: "starts-with" }],
     ["another type", { ...status, type: "number" }],
     ["several values", { ...status, multiple: true }],
-    [
-      "values of its own instead of the column's",
-      { ...status, values: { source: "list", options: [{ value: "Shipped" }] } },
-    ],
+    ["the column's values listed", { ...status, values: { source: "targets" } }],
   ])("changes with %s", (_, changed) => {
     expect(parameterAsks(changed)).not.toBe(parameterAsks(status));
+  });
+
+  it("changes from the column's values listed to values of its own", () => {
+    const targets: Parameter = { ...status, values: { source: "targets" } };
+    const own: Parameter = { ...status, values: { source: "list", options: [{ value: "x" }] } };
+    expect(parameterAsks(own)).not.toBe(parameterAsks(targets));
   });
 
   const listed = (value: string): Parameter => ({
@@ -46,7 +51,7 @@ describe("what a filter asks of a column", () => {
     ["another id", status, { ...status, id: "other" }],
     ["its operator's default said", status, { ...status, operator: "equals" }],
     ["one value said", status, { ...status, multiple: false }],
-    ["the column's values said", status, { ...status, values: { source: "targets" } }],
+    ["values of its own instead of none", status, listed("Shipped")],
     ["other values of its own", listed("Pending"), listed("Shipped")],
   ])("stays with %s", (_, before, after) => {
     expect(parameterAsks(after)).toBe(parameterAsks(before));

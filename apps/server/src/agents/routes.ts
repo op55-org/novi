@@ -127,15 +127,15 @@ export function registerAgents(router: Router, services: Services): void {
 
   router.route(agentAdminRoutes.updateSettings, async ({ subject, actor, body }) => {
     await transaction(services.db, async (tx) => {
-      await writeAgentSettings(tx, body, { userId: subject.userId, at: services.clock.now() });
+      const changed = await writeAgentSettings(tx, body, {
+        userId: subject.userId,
+        at: services.clock.now(),
+      });
       await audit(services, tx, actor, {
         action: "agents.settings",
         entityType: "settings",
         entityId: null,
-        details: {
-          enabled: body.settings.enabled,
-          results: body.settings.results,
-        },
+        details: { changed },
       });
     });
     return readAgentSettingsAt(services.db);
