@@ -2399,7 +2399,12 @@ says how.
   coordinates). The panel (`offeredColumns`) and `resolve`
   (`SettingsReader`) read the same declaration: a picker does not offer a
   column a picker apart from it stores, and an automatic choice moves off
-  a column a person chose. A map takes any number a person chooses for its
+  a column a person chose. A picker that must hold a column and was so
+  left with none says under itself what to choose: a column there, or,
+  where the pickers apart from it hold all it takes (Split by given a
+  bar chart's only grouping), another column for those, named
+  (`holdersOf`; "Split by holds what fits here: choose another column for
+  Split by."). A map takes any number a person chooses for its
   latitude and longitude; only its automatic choice looks for coordinates.
 - **The browser never combines rows of a measure that does not add up:
   no sum, share of a whole, stack, "Other", or total.** Comparing two

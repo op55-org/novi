@@ -12,6 +12,8 @@ export interface SettingIds {
 export interface SettingRowProps {
   label: string;
   help?: string | undefined;
+  /** What the chart needs chosen here and is not: said under the control, before its help. */
+  need?: string | undefined;
   /** Someone changed it: it is marked, and can be put back to automatic. */
   changed: boolean;
   onReset: () => void;
@@ -25,11 +27,13 @@ export interface SettingRowProps {
 
 /**
  * One setting: its name, a mark and a way back to automatic once it was
- * changed, its control, and a sentence of help.
+ * changed, its control, what the chart needs chosen there, and a sentence
+ * of help.
  */
 export function SettingRow({
   label,
   help,
+  need,
   changed,
   onReset,
   labelAs = "label",
@@ -37,8 +41,11 @@ export function SettingRow({
 }: SettingRowProps) {
   const id = useId();
   const helpId = `${id}-help`;
+  const needId = `${id}-need`;
   const labelId = `${id}-label`;
-  const ids: SettingIds = { id, "aria-describedby": help ? helpId : undefined };
+  const described =
+    [need ? needId : undefined, help ? helpId : undefined].filter(Boolean).join(" ") || undefined;
+  const ids: SettingIds = { id, "aria-describedby": described };
   const name = (
     <>
       {changed ? <span className="viz-setting__mark" aria-hidden /> : null}
@@ -69,6 +76,11 @@ export function SettingRow({
         ) : null}
       </div>
       {children(ids)}
+      {need ? (
+        <p className="viz-setting__need" id={needId}>
+          {need}
+        </p>
+      ) : null}
       {help ? (
         <p className="viz-setting__help" id={helpId}>
           {help}
@@ -82,7 +94,7 @@ export function SettingRow({
         className="viz-setting"
         data-changed={changed ? "" : undefined}
         aria-labelledby={labelId}
-        aria-describedby={help ? helpId : undefined}
+        aria-describedby={described}
       >
         {body}
       </fieldset>

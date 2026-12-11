@@ -143,6 +143,37 @@ describe("the panel's fields", () => {
     expect(within(y).getAllByRole("button", { name: /^Take / })).toHaveLength(2);
   });
 
+  it("says under a picker a choice elsewhere left empty what to choose", async () => {
+    const user = userEvent.setup();
+    // The only grouping, chosen to split the bars, leaves the X axis none.
+    renderWithRegistry(<Panel result={fixtures.ordersByStatus()} type="bar" start={{}} />);
+    await user.click(await screen.findByLabelText("Split by"));
+    await user.click(await screen.findByRole("option", { name: "Status" }));
+    const x = await screen.findByLabelText("X axis");
+    const need = screen.getByText(
+      "Split by holds what fits here: choose another column for Split by.",
+    );
+    expect(x.getAttribute("aria-describedby")?.split(" ")).toContain(need.id);
+    // Choosing none to split by gives the X axis its column back, and the line goes.
+    await user.click(screen.getByLabelText(/^Split by/));
+    await user.click(await screen.findByRole("option", { name: "None" }));
+    await waitFor(() => expect(document.querySelector(".viz-setting__need")).toBeNull());
+  });
+
+  it("says to choose a column where a picker left empty offers one", async () => {
+    // Bubbles sized by revenue leave the Y axis a number other than the X axis' to choose.
+    renderWithRegistry(
+      <Panel
+        result={fixtures.revenueAndCostByMonthAndRegion()}
+        type="scatter"
+        start={{ size: "sum_total" }}
+      />,
+    );
+    const y = await screen.findByLabelText("Y axis");
+    const need = screen.getByText("Choose a column here to draw the chart.");
+    expect(y.getAttribute("aria-describedby")?.split(" ")).toContain(need.id);
+  });
+
   it("opens the data mapping where the chart needs a choice", async () => {
     // Saved with a column the results no longer have.
     renderWithRegistry(

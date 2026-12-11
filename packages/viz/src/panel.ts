@@ -337,6 +337,23 @@ export function offeredColumns<C extends VizColumn>(
   return fitting(control, state).filter((column) => !taken.has(column.name));
 }
 
+/**
+ * The pickers apart from `control` (`apartKeys`) that hold a column it
+ * takes, in the panel's order. Where a picker that must hold a column
+ * holds none, because choosing one elsewhere moved its automatic choice
+ * off, what to choose is another column for one of these.
+ */
+export function holdersOf<C extends VizColumn>(
+  control: ColumnControl,
+  state: PanelState<C>,
+): ColumnControl[] {
+  const fits = new Set(fitting(control, state).map((column) => column.name));
+  const apart = new Set(apartKeys(state.panel, control.key));
+  return columnPickers(state.panel).filter(
+    (picker) => apart.has(picker.key) && heldBy(state, picker.key).some((name) => fits.has(name)),
+  );
+}
+
 /** The columns of this result a picker's filter takes, whatever other pickers hold. */
 function fitting<C extends VizColumn>(control: ColumnControl, state: PanelState<C>): C[] {
   const filter = control.accepts;
