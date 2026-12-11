@@ -1,8 +1,9 @@
 # Agents, on a new installation. agents-prepare.mjs turns them on and, with a
 # token of the administrator's, saves two drafts through /mcp as an outside
 # client would. Here: the administrator's settings and everyone's tokens;
-# the account's tokens and a new one, shown once; and both drafts opening as
-# unsaved changes, which the person saves.
+# the account's tokens and a new one, shown once; the drafts opening as
+# unsaved changes, which the person saves; and the drafts listed with the
+# tokens, one opened and then discarded.
 
 # The settings: on, metadata only, until the administrator lets rows out.
 /admin/agents
@@ -108,9 +109,31 @@
   wait=600
   shot=13-dashboard-saved
 
-# A draft that is gone, or someone else's, says so.
+# The drafts are listed beside the tokens until they expire: each opens its
+# draft, and one discarded after its confirmation is gone from the list.
+/account
+  expect=role=list[name="Drafts from agents"] >> text=Net per order by month, from an agent
+  expect=role=list[name="Drafts from agents"] >> text=Orders at a glance
+  scroll=role=list[name="Drafts from agents"]
+  wait=300
+  shot=13b-drafts
+  click=role=list[name="Drafts from agents"] >> role=link[name="Net per order by month, from an agent"]
+  expect=role=button[name="Data from another table: Reviews"]
+  goto=/account
+  click=css=.account__token:has-text("Net per order by month, from an agent") >> role=button[name="Discard"]
+  expect=role=alertdialog[name="Discard “Net per order by month, from an agent”?"]
+  shot=13c-discard
+  click=role=alertdialog >> role=button[name="Discard"]
+  expect-none=role=list[name="Drafts from agents"] >> text=Net per order by month, from an agent
+  expect=role=list[name="Drafts from agents"] >> text=Orders at a glance
+  wait=300
+  shot=13d-discarded
+
+# A draft that is gone, discarded, or someone else's, says so.
 /account
   expect-error=**/api/v1/drafts/**
+  goto=/drafts/${AGENTS_DRAFT_BUILT}
+  expect=text=This draft is not available
   goto=/drafts/00000000-0000-7000-8000-00000000dead
   expect=text=This draft is not available
   shot=14-gone

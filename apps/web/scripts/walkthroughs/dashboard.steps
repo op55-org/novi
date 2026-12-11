@@ -2,8 +2,9 @@
 # questions, a heading, a text, three filters wired to the questions, a
 # card dragged, then viewing, filtering, clicking, a save that someone
 # else's save got ahead of, someone else's save while a new question is
-# built for it, and a card's question changed by someone else while the
-# dashboard is open. Each state is shot.
+# built for it, a card's question changed by someone else while the
+# dashboard is open, and a filter the draft wires to a saved card reaching
+# its answer before saving. Each state is shot.
 #
 # Prepare the server with dashboard-prepare.mjs (it saves the questions),
 # then, signed in as an administrator (see the header of screenshot.mjs):
@@ -179,3 +180,27 @@
   wait=600
   eval=(() => { const shown = [...window.walkthroughSeen].map((each) => JSON.parse(each)).filter((each) => !each[2]); const titles = new Map(); for (const [title, value] of shown) { const before = titles.get(value); if (before !== undefined && before !== title) throw new Error(`${value} was shown under ${before} and under ${title}`); titles.set(value, title); } if (![...titles.values()].includes("After revision")) throw new Error("The new name never stood over an answer."); })()
   shot=19-question-read-again
+
+# A filter the draft wires to a saved card reaches the card's answer while
+# the dashboard is being edited, before it is saved; saving keeps that answer.
+/
+  eval=(async () => { const headers = { "Content-Type": "application/json", "X-Novi-Request": "1" }; const me = await (await fetch("/api/v1/me")).json(); const sources = await (await fetch("/api/v1/datasources")).json(); const sample = sources.datasources.find((each) => each.name === "Sample data"); const query = { type: "structured", version: 1, datasourceId: sample.id, source: { type: "table", schema: null, table: "orders" }, stages: [{ aggregations: [{ name: "count", expr: { type: "call", fn: "count", args: [] } }] }] }; const question = await (await fetch("/api/v1/questions", { method: "POST", headers, body: JSON.stringify({ name: "Every order", collectionId: me.user.personalCollectionId, query }) })).json(); const made = await (await fetch("/api/v1/dashboards", { method: "POST", headers, body: JSON.stringify({ name: "Draft filters", collectionId: me.user.personalCollectionId }) })).json(); const status = { id: "status", name: "Status", slug: "status", type: "text", default: "Completed", values: { source: "targets" } }; const document = { revision: made.revision, name: made.name, description: null, parameters: [status], tabs: [], cards: [{ id: crypto.randomUUID(), tabId: null, x: 0, y: 0, w: 8, h: 4, kind: "question", questionId: question.id }], questions: [] }; const saved = await fetch(`/api/v1/dashboards/${made.id}`, { method: "PUT", headers, body: JSON.stringify(document) }); if (!saved.ok) throw new Error(`The dashboard: ${saved.status}`); location.assign(`/dashboard/${made.id}`); })()
+  expect=role=region[name="Every order" s] >> css=.viz-tile
+  expect-none=css=.dash-card [data-stale]
+  expect-none=css=.dash-card .viz[aria-busy="true"]
+  eval=sessionStorage.setItem("walkthrough.everyOrder", document.querySelector(".dash-card .viz-tile").textContent)
+  click=role=button[name="Edit"]
+  click=css=.dash-filters >> role=button[name=/^Status/]
+  expect=css=.dash-drawer
+  click=css=.dash-drawer >> role=combobox[name="Every order"]
+  click=role=option[name="Status"]
+  click=css=.dash-drawer >> role=button[name="Close"]
+  expect=role=button[name="Save" s]
+  eval=(async () => { const before = sessionStorage.getItem("walkthrough.everyOrder"); const until = Date.now() + 15000; for (;;) { const card = document.querySelector(".dash-card"); const value = card?.querySelector(".viz-tile")?.textContent ?? ""; const settled = card !== null && card.querySelector("[data-stale]") === null && card.querySelector(".viz[aria-busy=true]") === null; if (settled && value !== "" && value !== before) { sessionStorage.setItem("walkthrough.completed", value); return; } if (Date.now() > until) throw new Error(`The draft's filter never reached the card: it shows ${value}, as before.`); await new Promise((done) => setTimeout(done, 100)); } })()
+  wait=400
+  shot=20-draft-filter
+  click=role=button[name="Save" s]
+  expect=role=button[name="Edit"]
+  eval=(async () => { const want = sessionStorage.getItem("walkthrough.completed"); const until = Date.now() + 15000; for (;;) { const card = document.querySelector(".dash-card"); const value = card?.querySelector(".viz-tile")?.textContent ?? ""; const settled = card !== null && card.querySelector("[data-stale]") === null && card.querySelector(".viz[aria-busy=true]") === null; if (settled && value === want) return; if (Date.now() > until) throw new Error(`Saved, the card shows ${value}, not ${want} as the draft did.`); await new Promise((done) => setTimeout(done, 100)); } })()
+  wait=400
+  shot=21-draft-filter-saved
