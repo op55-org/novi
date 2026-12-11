@@ -9,10 +9,17 @@ import type {
 } from "@novi/core";
 import { call, col, isNoviError, lit, metadataFrom } from "@novi/core";
 import { resolve } from "@novi/query";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect } from "vitest";
 import { compile, type SqlParam } from "../src/index.ts";
-import { type Engine, openEngines } from "./engines.ts";
-import { DATASOURCE, type EngineId, nativeTable, relations, SCHEMAS } from "./fixtures.ts";
+import {
+  FLOAT32,
+  FLOAT64,
+  type FlagType,
+  isLacking,
+  type NumberType,
+} from "./engines/descriptor.ts";
+import { type Engine, forEachEngine, skippingFor } from "./engines.ts";
+import { DATASOURCE, nativeTable, relations, schemaOf } from "./fixtures.ts";
 
 /**
  * Typed-column vectors: every function of the registry that takes a number,
@@ -132,130 +139,6 @@ function canonical(text: string): string | null {
 const INT64 = 2n ** 63n - 1n;
 const past64 = (value: Exact): boolean =>
   value.abs().round(0).units / 10n ** BigInt(Math.max(0, value.scale)) > INT64;
-
-type Kind = "int" | "decimal" | "float";
-
-interface NumberType {
-  sql: string;
-  kind: Kind;
-  min: string;
-  max: string;
-  /** Wider than 64 bits: a dialect may refuse to compute with it. */
-  wide?: boolean;
-}
-
-const int = (sql: string, bits: number, signed: boolean): NumberType => ({
-  sql,
-  kind: "int",
-  min: signed ? (-(2n ** BigInt(bits - 1))).toString() : "0",
-  max: (signed ? 2n ** BigInt(bits - 1) - 1n : 2n ** BigInt(bits) - 1n).toString(),
-  wide: bits > 64,
-});
-const decimal = (sql: string, precision: number, scale: number): NumberType => {
-  const units = 10n ** BigInt(precision) - 1n;
-  const max = new Exact(units, scale).toString();
-  return { sql, kind: "decimal", min: `-${max}`, max };
-};
-const FLOAT32 = "3.4028234663852886e38";
-const FLOAT64 = "1.7976931348623157e308";
-const float = (sql: string, max: string): NumberType => ({
-  sql,
-  kind: "float",
-  min: `-${max}`,
-  max,
-});
-
-const TYPES: Record<EngineId, NumberType[]> = {
-  sqlite: [int("INTEGER", 64, true), float("REAL", FLOAT64)],
-  postgres: [
-    int("smallint", 16, true),
-    int("integer", 32, true),
-    int("bigint", 64, true),
-    decimal("numeric(4,1)", 4, 1),
-    decimal("numeric(38,10)", 38, 10),
-    float("real", FLOAT32),
-    float("double precision", FLOAT64),
-  ],
-  redshift: [
-    int("smallint", 16, true),
-    int("integer", 32, true),
-    int("bigint", 64, true),
-    decimal("numeric(4,1)", 4, 1),
-    decimal("numeric(38,10)", 38, 10),
-    float("real", FLOAT32),
-    float("double precision", FLOAT64),
-  ],
-  duckdb: [
-    int("TINYINT", 8, true),
-    int("SMALLINT", 16, true),
-    int("INTEGER", 32, true),
-    int("BIGINT", 64, true),
-    int("HUGEINT", 128, true),
-    int("UTINYINT", 8, false),
-    int("USMALLINT", 16, false),
-    int("UINTEGER", 32, false),
-    int("UBIGINT", 64, false),
-    int("UHUGEINT", 128, false),
-    decimal("DECIMAL(4,1)", 4, 1),
-    decimal("DECIMAL(38,10)", 38, 10),
-    float("FLOAT", FLOAT32),
-    float("DOUBLE", FLOAT64),
-  ],
-  clickhouse: [
-    int("Int8", 8, true),
-    int("Int16", 16, true),
-    int("Int32", 32, true),
-    int("Int64", 64, true),
-    int("Int128", 128, true),
-    int("Int256", 256, true),
-    int("UInt8", 8, false),
-    int("UInt16", 16, false),
-    int("UInt32", 32, false),
-    int("UInt64", 64, false),
-    int("UInt128", 128, false),
-    int("UInt256", 256, false),
-    decimal("Decimal(4, 1)", 4, 1),
-    decimal("Decimal(38, 10)", 38, 10),
-    { ...decimal("Decimal(76, 10)", 76, 10), wide: true },
-    float("Float32", FLOAT32),
-    float("Float64", FLOAT64),
-  ],
-  mariadb: [
-    int("tinyint", 8, true),
-    int("smallint", 16, true),
-    int("mediumint", 24, true),
-    int("int", 32, true),
-    int("bigint", 64, true),
-    int("tinyint unsigned", 8, false),
-    int("smallint unsigned", 16, false),
-    int("mediumint unsigned", 24, false),
-    int("int unsigned", 32, false),
-    int("bigint unsigned", 64, false),
-    decimal("decimal(4,1)", 4, 1),
-    decimal("decimal(38,10)", 38, 10),
-    decimal("decimal(65,30)", 65, 30),
-    float("float", FLOAT32),
-    float("double", FLOAT64),
-  ],
-  mysql: [
-    int("tinyint", 8, true),
-    int("smallint", 16, true),
-    int("mediumint", 24, true),
-    int("int", 32, true),
-    int("bigint", 64, true),
-    int("tinyint unsigned", 8, false),
-    int("smallint unsigned", 16, false),
-    int("mediumint unsigned", 24, false),
-    int("int unsigned", 32, false),
-    int("bigint unsigned", 64, false),
-    decimal("decimal(4,1)", 4, 1),
-    decimal("decimal(38,10)", 38, 10),
-    decimal("decimal(65,30)", 65, 30),
-    float("float", FLOAT32),
-    float("double", FLOAT64),
-  ],
-  influxdb: [int("Int64", 64, true), int("UInt64", 64, false), float("Float64", FLOAT64)],
-};
 
 // ---------------------------------------------------------------------------
 // The vectors
@@ -485,7 +368,7 @@ function valuesOf(type: NumberType): string[] {
 const TABLE = "typed_numbers";
 
 /** The test table's metadata: an id and one column per number type. */
-function typedRelation(engine: EngineId): RelationInfo {
+function typedRelation(engine: Engine): RelationInfo {
   const info = (
     name: string,
     baseType: ColumnInfo["baseType"],
@@ -504,35 +387,21 @@ function typedRelation(engine: EngineId): RelationInfo {
     fingerprint: null,
   });
   return {
-    schema: SCHEMAS[engine],
+    schema: schemaOf(engine.id),
     name: TABLE,
     displayName: TABLE,
     columns: [
-      info("id", "integer", engine === "clickhouse" ? "Int32" : "integer"),
-      ...TYPES[engine].map((type, index) =>
+      info("id", "integer", engine.descriptor.types.integer),
+      ...engine.descriptor.numberTypes.map((type, index) =>
         info(`n${index}`, type.kind === "int" ? "integer" : type.kind, type.sql),
       ),
     ],
   };
 }
 
-const ROWS = Math.max(
-  ...Object.values(TYPES)
-    .flat()
-    .map((type) => valuesOf(type).length),
-);
-
-/** The engine's text of a value, for exact comparison. */
-const TEXT: Record<EngineId, (column: string) => string> = {
-  sqlite: (c) => `CAST(${c} AS TEXT)`,
-  postgres: (c) => `CAST(${c} AS text)`,
-  redshift: (c) => `CAST(${c} AS VARCHAR(400))`,
-  duckdb: (c) => `CAST(${c} AS VARCHAR)`,
-  clickhouse: (c) => `toString(${c})`,
-  mariadb: (c) => `CAST(${c} AS CHAR)`,
-  mysql: (c) => `CAST(${c} AS CHAR)`,
-  influxdb: (c) => `CAST(${c} AS VARCHAR)`,
-};
+/** The rows the test table holds for `types`: as many as the type of the most values. */
+const rowsFor = (types: readonly NumberType[]): number =>
+  Math.max(...types.map((type) => valuesOf(type).length));
 
 type Outcome = { value: unknown; text: unknown } | { failed: string } | { refused: string };
 
@@ -545,17 +414,17 @@ type Through = "table" | "native question";
 const THROUGH: Through[] = ["table", "native question"];
 
 /** The test table's columns as a native question returns them, with the driver's type names. */
-function nativeColumns(engine: EngineId): QueryColumn[] {
+function nativeColumns(engine: Engine): QueryColumn[] {
   return typedRelation(engine).columns.map((column) => ({
     name: column.name,
     displayName: column.displayName,
     baseType: column.baseType,
     kind: "raw",
     role: "dimension",
-    // ClickHouse names a column that may be missing as Nullable.
+    // As the driver names a column that may hold missing values (`EngineDescriptor.nullable`).
     databaseType:
-      engine === "clickhouse" && column.name !== "id"
-        ? `Nullable(${column.databaseType})`
+      column.name !== "id" && column.databaseType !== null
+        ? engine.descriptor.nullable(column.databaseType)
         : (column.databaseType ?? undefined),
   }));
 }
@@ -568,7 +437,10 @@ function nativeQuery(engine: Engine): NativeQuery {
     version: 1,
     language: "sql",
     datasourceId: DATASOURCE,
-    text: `select * from ${nativeTable(engine, TABLE)}`,
+    // Its columns by name: a table may hold more than the test made (InfluxDB's \`time\`).
+    text: `select ${typedRelation(engine)
+      .columns.map((column) => engine.dialect.quoteIdentifier(column.name))
+      .join(", ")} from ${nativeTable(engine, TABLE)}`,
     tags: [],
   };
 }
@@ -586,11 +458,11 @@ async function runStages(
     datasourceId: DATASOURCE,
     source: native
       ? { type: "question", questionId: NATIVE }
-      : { type: "table", schema: SCHEMAS[engine.id], table: TABLE },
+      : { type: "table", schema: schemaOf(engine.id), table: TABLE },
     stages,
   };
-  const metadata = metadataFrom([...relations(engine.id), typedRelation(engine.id)], {
-    [NATIVE]: { name: "Typed", columns: nativeColumns(engine.id) },
+  const metadata = metadataFrom([...relations(engine.id), typedRelation(engine)], {
+    [NATIVE]: { name: "Typed", columns: nativeColumns(engine) },
   });
   const resolved = resolve(query, metadata);
   expect(resolved.diagnostics).toEqual([]);
@@ -606,7 +478,9 @@ async function runStages(
     throw error;
   }
   const last = `c${compiled.columns.length - 1}`;
-  const text = `SELECT ${last}, ${TEXT[engine.id](last)} FROM (${compiled.request.text}) AS typed_vector`;
+  // In the order of the rows' ids where the step has them: an engine need not keep a subquery's order.
+  const order = compiled.columns.length > 1 ? " ORDER BY c0" : "";
+  const text = `SELECT ${last}, ${engine.descriptor.asText(last)} AS shown FROM (${compiled.request.text}) AS typed_vector${order}`;
   try {
     const rows = await engine.raw(text, compiled.request.params, compiled.request.kinds);
     return rows.map(([value, written]) => ({ value, text: written }));
@@ -662,470 +536,446 @@ function check(expected: Expected, outcome: Outcome, type: NumberType, scale = 0
     : `gave ${String(text)}`;
 }
 
-let engines: Engine[] = [];
-beforeAll(async () => {
-  engines = await openEngines();
-  for (const engine of engines) {
-    const types = TYPES[engine.id];
-    const columns: [string, string][] = [
-      ["id", engine.id === "clickhouse" ? "Int32" : "integer"],
-      ...types.map((type, index): [string, string] => [`n${index}`, type.sql]),
-    ];
-    const rows = Array.from({ length: ROWS }, (_, row) => [
-      row + 1,
-      ...types.map((type) => valuesOf(type)[row] ?? null),
-    ]);
-    await engine.create(TABLE, columns, rows as SqlParam[][]);
-  }
-}, 120_000);
-afterAll(async () => {
-  for (const engine of engines) await engine.close();
-});
+forEachEngine(({ engines, descriptor, it: each_ }) => {
+  const it = each_;
+  beforeAll(async () => {
+    for (const engine of engines) {
+      const types = engine.descriptor.numberTypes;
+      const columns: [string, string][] = [
+        ["id", engine.descriptor.types.integer],
+        ...types.map((type, index): [string, string] => [`n${index}`, type.sql]),
+      ];
+      const rows = Array.from({ length: rowsFor(types) }, (_, row) => [
+        row + 1,
+        ...types.map((type) => valuesOf(type)[row] ?? null),
+      ]);
+      await engine.create(TABLE, columns, rows as SqlParam[][]);
+    }
+  }, 120_000);
 
-const ENGINES: EngineId[] = [
-  "sqlite",
-  "duckdb",
-  "postgres",
-  "clickhouse",
-  "redshift",
-  "mariadb",
-  "mysql",
-];
+  /** Whether the engine's dialect refuses a calculation on a type, as past what it computes exactly. */
+  const refuses = (engine: Engine, name: string, type: NumberType): boolean =>
+    engine.descriptor.differences.refusedNumbers?.by[name]?.includes(type.sql) === true;
+  const PAST_THE_LARGEST = "declared with more digits than it computes exactly";
 
-/**
- * What MySQL and MariaDB refuse before it runs, with the message for a
- * number past what the engine holds, by vector and type: the servers
- * multiply and add decimals by their declared digits, in nine words of nine
- * digits, and drop digits where a result needs more; and a result past 65
- * digits that a select passes on becomes the type's largest value, without
- * an error. So a `DECIMAL(38, 10)` or a `DECIMAL(65, 30)` squared, and a
- * `DECIMAL(65, 30)` doubled, moved by one, or totalled, whatever its values,
- * is not computed (`dialects/mysql-exact.ts`). Everything else of theirs is
- * exact.
- */
-const MYSQL_REFUSED: Readonly<Record<string, ReadonlySet<string>>> = {
-  "x * x": new Set(["decimal(38,10)", "decimal(65,30)"]),
-  "x + 1": new Set(["decimal(65,30)"]),
-  "x - 1": new Set(["decimal(65,30)"]),
-  "x + x": new Set(["decimal(65,30)"]),
-  "x * 2": new Set(["decimal(65,30)"]),
-  sum: new Set(["decimal(65,30)"]),
-};
-const REFUSED: Partial<Record<EngineId, Readonly<Record<string, ReadonlySet<string>>>>> = {
-  mariadb: MYSQL_REFUSED,
-  mysql: MYSQL_REFUSED,
-};
-const PAST_THE_LARGEST = "declared with more digits than it computes exactly";
-
-describe.each(ENGINES.flatMap((id) => THROUGH.map((through) => ({ id, through }))))(
-  "typed-column vectors on $id, read as a $through",
-  ({ id, through }) => {
-    it.each(SCALARS.map((scalar) => [scalar.name, scalar] as const))("%s", async (_, scalar) => {
-      const engine = engines.find((each) => each.id === id);
-      if (engine === undefined) return;
-      const wrong: string[] = [];
-      for (const [index, type] of TYPES[id].entries()) {
-        const values = valuesOf(type);
-        const stage = (row?: number): Stage => ({
-          custom: [{ name: "v", expr: scalar.expr(col(`n${index}`)) }],
-          ...(row === undefined ? {} : { filters: [call("=", [col("id"), lit(row)])] }),
-          fields: [col("id"), { type: "custom", name: "v" }],
-          orderBy: [{ by: col("id"), direction: "asc" }],
-        });
-        let outcomes = await runStages(engine, [stage()], through);
-        // A failure of the whole column is looked for row by row.
-        if (
-          !("refused" in outcomes) &&
-          outcomes.length === 1 &&
-          "failed" in (outcomes[0] as Outcome)
-        ) {
-          const each: Outcome[] = [];
-          for (let row = 1; row <= values.length; row++) {
-            const single = await runStages(engine, [stage(row)], through);
-            each.push("refused" in single ? single : (single[0] as Outcome));
+  for (const through of THROUGH) {
+    describe(`typed-column vectors, read as a ${through}`, () => {
+      for (const scalar of SCALARS) {
+        it(scalar.name, async () => {
+          const [engine] = engines;
+          if (engine === undefined) return;
+          const wrong: string[] = [];
+          for (const [index, type] of engine.descriptor.numberTypes.entries()) {
+            const values = valuesOf(type);
+            const stage = (row?: number): Stage => ({
+              custom: [{ name: "v", expr: scalar.expr(col(`n${index}`)) }],
+              ...(row === undefined ? {} : { filters: [call("=", [col("id"), lit(row)])] }),
+              fields: [col("id"), { type: "custom", name: "v" }],
+              orderBy: [{ by: col("id"), direction: "asc" }],
+            });
+            let outcomes = await runStages(engine, [stage()], through);
+            // A failure of the whole column is looked for row by row.
+            if (
+              !("refused" in outcomes) &&
+              outcomes.length === 1 &&
+              "failed" in (outcomes[0] as Outcome)
+            ) {
+              const each: Outcome[] = [];
+              for (let row = 1; row <= values.length; row++) {
+                const single = await runStages(engine, [stage(row)], through);
+                each.push("refused" in single ? single : (single[0] as Outcome));
+              }
+              outcomes = each;
+            }
+            if (refuses(engine, scalar.name, type)) {
+              const refused = "refused" in outcomes ? outcomes.refused : "";
+              if (!refused.includes(PAST_THE_LARGEST)) wrong.push(`${type.sql}: not refused`);
+              continue;
+            }
+            values.forEach((value, row) => {
+              const expected = scalar.expect(value, type);
+              if (expected === undefined) return;
+              const outcome = "refused" in outcomes ? outcomes : outcomes[row];
+              const problem =
+                outcome === undefined
+                  ? "no row"
+                  : check(expected, outcome, type, Math.abs(Number(value)));
+              if (problem !== null) wrong.push(`${type.sql} ${value}: ${problem}`);
+            });
           }
-          outcomes = each;
-        }
-        if (REFUSED[id]?.[scalar.name]?.has(type.sql) === true) {
-          const refused = "refused" in outcomes ? outcomes.refused : "";
-          if (!refused.includes(PAST_THE_LARGEST)) wrong.push(`${type.sql}: not refused`);
-          continue;
-        }
-        values.forEach((value, row) => {
-          const expected = scalar.expect(value, type);
-          if (expected === undefined) return;
-          const outcome = "refused" in outcomes ? outcomes : outcomes[row];
-          const problem =
-            outcome === undefined
-              ? "no row"
-              : check(expected, outcome, type, Math.abs(Number(value)));
-          if (problem !== null) wrong.push(`${type.sql} ${value}: ${problem}`);
+          expect(wrong).toEqual([]);
         });
       }
-      expect(wrong).toEqual([]);
-    });
 
-    it("sort by a choice between a column and a constant", async () => {
-      const engine = engines.find((each) => each.id === id);
-      if (engine === undefined) return;
-      const wrong: string[] = [];
-      for (const [index, type] of TYPES[id].entries()) {
-        const x = col(`n${index}`);
-        for (const [name, expr] of [
-          ["coalesce", call("coalesce", [x, lit(0)])],
-          ["case", call("case", [call(">", [x, lit(0)]), x, lit(0)])],
-        ] as const) {
-          const outcomes = await runStages(
-            engine,
-            [
-              {
-                custom: [{ name: "v", expr }],
-                fields: [col("id"), { type: "custom", name: "v" }],
-                orderBy: [{ by: { type: "custom", name: "v" }, direction: "asc" }],
-              },
-            ],
-            through,
-          );
-          // As for every vector, only a type wider than 64 bits may fail.
-          const failed = "refused" in outcomes ? [] : outcomes.filter((each) => "failed" in each);
-          if (failed.length > 0 && !type.wide) {
-            wrong.push(`${type.sql} ${name}: ${JSON.stringify(failed[0])}`);
-          }
-        }
-      }
-      expect(wrong).toEqual([]);
-    });
-
-    it.each(AGGREGATES.map((aggregate) => [aggregate.name, aggregate] as const))(
-      "%s",
-      async (_, aggregate) => {
-        const engine = engines.find((each) => each.id === id);
+      it("sort by a choice between a column and a constant", async () => {
+        const [engine] = engines;
         if (engine === undefined) return;
         const wrong: string[] = [];
-        for (const [index, type] of TYPES[id].entries()) {
-          const outcomes = await runStages(
-            engine,
-            [{ aggregations: [{ name: "v", expr: aggregate.expr(col(`n${index}`)) }] }],
-            through,
-          );
-          if (REFUSED[id]?.[aggregate.name]?.has(type.sql) === true) {
-            const refused = "refused" in outcomes ? outcomes.refused : "";
-            if (!refused.includes(PAST_THE_LARGEST)) wrong.push(`${type.sql}: not refused`);
-            continue;
+        for (const [index, type] of engine.descriptor.numberTypes.entries()) {
+          const x = col(`n${index}`);
+          for (const [name, expr] of [
+            ["coalesce", call("coalesce", [x, lit(0)])],
+            ["case", call("case", [call(">", [x, lit(0)]), x, lit(0)])],
+          ] as const) {
+            const outcomes = await runStages(
+              engine,
+              [
+                {
+                  custom: [{ name: "v", expr }],
+                  fields: [col("id"), { type: "custom", name: "v" }],
+                  orderBy: [{ by: { type: "custom", name: "v" }, direction: "asc" }],
+                },
+              ],
+              through,
+            );
+            // As for every vector, only a type wider than 64 bits may fail.
+            const failed = "refused" in outcomes ? [] : outcomes.filter((each) => "failed" in each);
+            if (failed.length > 0 && !type.wide) {
+              wrong.push(`${type.sql} ${name}: ${JSON.stringify(failed[0])}`);
+            }
           }
-          const outcome = "refused" in outcomes ? outcomes : outcomes[0];
-          const values = valuesOf(type);
-          const expected = aggregate.expect(values, type);
-          const scale = Math.max(...values.map((value) => Math.abs(Number(value))));
-          const problem = outcome === undefined ? "no row" : check(expected, outcome, type, scale);
-          if (problem !== null) wrong.push(`${type.sql}: ${problem}`);
         }
         expect(wrong).toEqual([]);
-      },
+      });
+
+      for (const aggregate of AGGREGATES) {
+        it(aggregate.name, async () => {
+          const [engine] = engines;
+          if (engine === undefined) return;
+          const wrong: string[] = [];
+          for (const [index, type] of engine.descriptor.numberTypes.entries()) {
+            const outcomes = await runStages(
+              engine,
+              [{ aggregations: [{ name: "v", expr: aggregate.expr(col(`n${index}`)) }] }],
+              through,
+            );
+            if (refuses(engine, aggregate.name, type)) {
+              const refused = "refused" in outcomes ? outcomes.refused : "";
+              if (!refused.includes(PAST_THE_LARGEST)) wrong.push(`${type.sql}: not refused`);
+              continue;
+            }
+            const outcome = "refused" in outcomes ? outcomes : outcomes[0];
+            const values = valuesOf(type);
+            const expected = aggregate.expect(values, type);
+            const scale = Math.max(...values.map((value) => Math.abs(Number(value))));
+            const problem =
+              outcome === undefined ? "no row" : check(expected, outcome, type, scale);
+            if (problem !== null) wrong.push(`${type.sql}: ${problem}`);
+          }
+          expect(wrong).toEqual([]);
+        });
+      }
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Booleans stored as numbers
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Columns offered as true or false that the engine stores as numbers
+   * (`EngineDescriptor.flagTypes`). Any number but zero is true, wherever the
+   * question reads the column, as it is on screen: compared, listed,
+   * grouped, counted, and sorted.
+   */
+  const flagTypesOf = (engine: Engine): readonly FlagType[] => {
+    const types = engine.descriptor.flagTypes;
+    return isLacking(types) ? [] : types;
+  };
+
+  const FLAGS = "typed_flags";
+  const NATIVE_FLAGS = "flags";
+
+  type Truth = boolean | null;
+  const truthOf = (value: number | null): Truth => (value === null ? null : value !== 0);
+
+  /** The test table of flags: an id and one column per type, a value a row. */
+  function flagRelation(engine: Engine): RelationInfo {
+    const types = flagTypesOf(engine);
+    const info = (name: string, baseType: ColumnInfo["baseType"], databaseType: string) => ({
+      name,
+      displayName: name,
+      baseType,
+      databaseType,
+      semanticType: null,
+      temporalStorage: null,
+      primaryKey: false,
+      foreignKey: null,
+      visibility: "visible" as const,
+      display: null,
+      fingerprint: null,
+    });
+    return {
+      schema: schemaOf(engine.id),
+      name: FLAGS,
+      displayName: FLAGS,
+      columns: [
+        info("id", "integer", engine.descriptor.types.integer),
+        ...types.map((type, index) => info(`f${index}`, "boolean", type.sql)),
+      ],
+    };
+  }
+
+  /** Runs one step over the flags, as a table or as a native question; the rows as the engine gives them. */
+  async function flagRows(engine: Engine, stage: Stage, through: Through): Promise<unknown[][]> {
+    const native = through === "native question";
+    const relation = flagRelation(engine);
+    const query: StructuredQuery = {
+      type: "structured",
+      version: 1,
+      datasourceId: DATASOURCE,
+      source: native
+        ? { type: "question", questionId: NATIVE_FLAGS }
+        : { type: "table", schema: schemaOf(engine.id), table: FLAGS },
+      stages: [stage],
+    };
+    const columns: QueryColumn[] = relation.columns.map((column) => ({
+      name: column.name,
+      displayName: column.displayName,
+      baseType: column.baseType,
+      kind: "raw",
+      role: "dimension",
+      databaseType: column.databaseType ?? undefined,
+    }));
+    const resolved = resolve(
+      query,
+      metadataFrom([relation], { [NATIVE_FLAGS]: { name: "Flags", columns } }),
     );
-  },
-);
-
-// ---------------------------------------------------------------------------
-// Booleans stored as numbers
-// ---------------------------------------------------------------------------
-
-/**
- * Columns offered as true or false that the engine stores as numbers, and
- * the numbers each holds: a `TINYINT(1)` any small whole number, a
- * `BIT(1)` 0 or 1. Any number but zero is true, wherever the question
- * reads the column, as it is on screen: compared, listed, grouped,
- * counted, and sorted.
- */
-const FLAG_TYPES: Partial<Record<EngineId, { sql: string; values: (number | null)[] }[]>> = {
-  mariadb: [
-    { sql: "tinyint(1)", values: [0, 1, 2, -1, null] },
-    { sql: "bit(1)", values: [0, 1, null] },
-  ],
-  mysql: [
-    { sql: "tinyint(1)", values: [0, 1, 2, -1, null] },
-    { sql: "bit(1)", values: [0, 1, null] },
-  ],
-};
-
-const FLAGS = "typed_flags";
-const NATIVE_FLAGS = "flags";
-
-type Truth = boolean | null;
-const truthOf = (value: number | null): Truth => (value === null ? null : value !== 0);
-
-/** The test table of flags: an id and one column per type, a value a row. */
-function flagRelation(engine: EngineId): RelationInfo {
-  const types = FLAG_TYPES[engine] ?? [];
-  const info = (name: string, baseType: ColumnInfo["baseType"], databaseType: string) => ({
-    name,
-    displayName: name,
-    baseType,
-    databaseType,
-    semanticType: null,
-    temporalStorage: null,
-    primaryKey: false,
-    foreignKey: null,
-    visibility: "visible" as const,
-    display: null,
-    fingerprint: null,
-  });
-  return {
-    schema: SCHEMAS[engine],
-    name: FLAGS,
-    displayName: FLAGS,
-    columns: [
-      info("id", "integer", "int"),
-      ...types.map((type, index) => info(`f${index}`, "boolean", type.sql)),
-    ],
-  };
-}
-
-/** Runs one step over the flags, as a table or as a native question; the rows as the engine gives them. */
-async function flagRows(engine: Engine, stage: Stage, through: Through): Promise<unknown[][]> {
-  const native = through === "native question";
-  const relation = flagRelation(engine.id);
-  const query: StructuredQuery = {
-    type: "structured",
-    version: 1,
-    datasourceId: DATASOURCE,
-    source: native
-      ? { type: "question", questionId: NATIVE_FLAGS }
-      : { type: "table", schema: SCHEMAS[engine.id], table: FLAGS },
-    stages: [stage],
-  };
-  const columns: QueryColumn[] = relation.columns.map((column) => ({
-    name: column.name,
-    displayName: column.displayName,
-    baseType: column.baseType,
-    kind: "raw",
-    role: "dimension",
-    databaseType: column.databaseType ?? undefined,
-  }));
-  const resolved = resolve(
-    query,
-    metadataFrom([relation], { [NATIVE_FLAGS]: { name: "Flags", columns } }),
-  );
-  expect(resolved.diagnostics).toEqual([]);
-  const text = `select * from ${nativeTable(engine, FLAGS)}`;
-  const compiled = compile(resolved, engine.dialect, {
-    reportTimeZone: "UTC",
-    weekStart: 1,
-    questions: {
-      [NATIVE_FLAGS]: {
-        type: "native",
-        query: {
+    expect(resolved.diagnostics).toEqual([]);
+    const text = `select ${relation.columns
+      .map((column) => engine.dialect.quoteIdentifier(column.name))
+      .join(", ")} from ${nativeTable(engine, FLAGS)}`;
+    const compiled = compile(resolved, engine.dialect, {
+      reportTimeZone: "UTC",
+      weekStart: 1,
+      questions: {
+        [NATIVE_FLAGS]: {
           type: "native",
-          version: 1,
-          datasourceId: DATASOURCE,
-          language: "sql",
-          text,
-          tags: [],
+          query: {
+            type: "native",
+            version: 1,
+            datasourceId: DATASOURCE,
+            language: "sql",
+            text,
+            tags: [],
+          },
+          values: {},
         },
-        values: {},
       },
+    });
+    return engine.raw(compiled.request.text, compiled.request.params, compiled.request.kinds);
+  }
+
+  /** A value the engine gave for a boolean: true, false, or missing. */
+  const truthGiven = (value: unknown): Truth =>
+    value === null || value === undefined
+      ? null
+      : value instanceof Uint8Array
+        ? value.some((byte) => byte !== 0)
+        : Number(value) !== 0;
+
+  const FLAG_SCALARS: { name: string; expr: (b: Expr) => Expr; expect: (t: Truth) => unknown }[] = [
+    { name: "the flag", expr: (b) => b, expect: (t) => t },
+    { name: "= true", expr: (b) => call("=", [b, lit(true)]), expect: (t) => t === true },
+    { name: "= false", expr: (b) => call("=", [b, lit(false)]), expect: (t) => t === false },
+    { name: "!= true", expr: (b) => call("!=", [b, lit(true)]), expect: (t) => t !== true },
+    { name: "!= false", expr: (b) => call("!=", [b, lit(false)]), expect: (t) => t !== false },
+    { name: "in (true)", expr: (b) => call("in", [b, lit(true)]), expect: (t) => t === true },
+    {
+      name: "in (false, missing)",
+      expr: (b) => call("in", [b, lit(false), lit(null)]),
+      expect: (t) => t !== true,
     },
-  });
-  return engine.raw(compiled.request.text, compiled.request.params, compiled.request.kinds);
-}
+    {
+      name: "not-in (true)",
+      expr: (b) => call("not-in", [b, lit(true)]),
+      expect: (t) => t !== true,
+    },
+    { name: "is-null", expr: (b) => call("is-null", [b]), expect: (t) => t === null },
+    { name: "not-null", expr: (b) => call("not-null", [b]), expect: (t) => t !== null },
+    { name: "and", expr: (b) => call("and", [b, lit(true)]), expect: (t) => t === true },
+    { name: "or", expr: (b) => call("or", [b, lit(false)]), expect: (t) => t === true },
+    { name: "not", expr: (b) => call("not", [b]), expect: (t) => t !== true },
+    {
+      name: "case",
+      expr: (b) => call("case", [b, lit(1), lit(0)]),
+      expect: (t) => (t === true ? 1 : 0),
+    },
+    {
+      name: "coalesce",
+      expr: (b) => call("coalesce", [b, lit(false)]),
+      expect: (t) => t === true,
+    },
+  ];
 
-/** A value the engine gave for a boolean: true, false, or missing. */
-const truthGiven = (value: unknown): Truth =>
-  value === null || value === undefined
-    ? null
-    : value instanceof Uint8Array
-      ? value.some((byte) => byte !== 0)
-      : Number(value) !== 0;
+  const FLAG_AGGREGATES: {
+    name: string;
+    expr: (b: Expr) => Expr;
+    expect: (truths: Truth[]) => unknown;
+  }[] = [
+    {
+      name: "count",
+      expr: (b) => call("count", [b]),
+      expect: (truths) => truths.filter((t) => t !== null).length,
+    },
+    {
+      name: "count-distinct",
+      expr: (b) => call("count-distinct", [b]),
+      expect: (truths) => new Set(truths.filter((t) => t !== null)).size,
+    },
+    {
+      name: "count-if",
+      expr: (b) => call("count-if", [b]),
+      expect: (truths) => truths.filter((t) => t === true).length,
+    },
+    {
+      name: "sum-if",
+      expr: (b) => call("sum-if", [col("id"), b]),
+      expect: (truths) =>
+        truths.reduce<number>((total, t, row) => (t === true ? total + row + 1 : total), 0),
+    },
+    {
+      name: "share",
+      expr: (b) => call("share", [b]),
+      expect: (truths) => truths.filter((t) => t === true).length / truths.length,
+    },
+  ];
 
-const FLAG_SCALARS: { name: string; expr: (b: Expr) => Expr; expect: (t: Truth) => unknown }[] = [
-  { name: "the flag", expr: (b) => b, expect: (t) => t },
-  { name: "= true", expr: (b) => call("=", [b, lit(true)]), expect: (t) => t === true },
-  { name: "= false", expr: (b) => call("=", [b, lit(false)]), expect: (t) => t === false },
-  { name: "!= true", expr: (b) => call("!=", [b, lit(true)]), expect: (t) => t !== true },
-  { name: "!= false", expr: (b) => call("!=", [b, lit(false)]), expect: (t) => t !== false },
-  { name: "in (true)", expr: (b) => call("in", [b, lit(true)]), expect: (t) => t === true },
-  {
-    name: "in (false, missing)",
-    expr: (b) => call("in", [b, lit(false), lit(null)]),
-    expect: (t) => t !== true,
-  },
-  { name: "not-in (true)", expr: (b) => call("not-in", [b, lit(true)]), expect: (t) => t !== true },
-  { name: "is-null", expr: (b) => call("is-null", [b]), expect: (t) => t === null },
-  { name: "not-null", expr: (b) => call("not-null", [b]), expect: (t) => t !== null },
-  { name: "and", expr: (b) => call("and", [b, lit(true)]), expect: (t) => t === true },
-  { name: "or", expr: (b) => call("or", [b, lit(false)]), expect: (t) => t === true },
-  { name: "not", expr: (b) => call("not", [b]), expect: (t) => t !== true },
-  {
-    name: "case",
-    expr: (b) => call("case", [b, lit(1), lit(0)]),
-    expect: (t) => (t === true ? 1 : 0),
-  },
-  {
-    name: "coalesce",
-    expr: (b) => call("coalesce", [b, lit(false)]),
-    expect: (t) => t === true,
-  },
-];
-
-const FLAG_AGGREGATES: {
-  name: string;
-  expr: (b: Expr) => Expr;
-  expect: (truths: Truth[]) => unknown;
-}[] = [
-  {
-    name: "count",
-    expr: (b) => call("count", [b]),
-    expect: (truths) => truths.filter((t) => t !== null).length,
-  },
-  {
-    name: "count-distinct",
-    expr: (b) => call("count-distinct", [b]),
-    expect: (truths) => new Set(truths.filter((t) => t !== null)).size,
-  },
-  {
-    name: "count-if",
-    expr: (b) => call("count-if", [b]),
-    expect: (truths) => truths.filter((t) => t === true).length,
-  },
-  {
-    name: "sum-if",
-    expr: (b) => call("sum-if", [col("id"), b]),
-    expect: (truths) =>
-      truths.reduce<number>((total, t, row) => (t === true ? total + row + 1 : total), 0),
-  },
-  {
-    name: "share",
-    expr: (b) => call("share", [b]),
-    expect: (truths) => truths.filter((t) => t === true).length / truths.length,
-  },
-];
-
-describe.each(
-  (["mariadb", "mysql"] as const).flatMap((id) => THROUGH.map((through) => ({ id, through }))),
-)("booleans stored as numbers on $id, read as a $through", ({ id, through }) => {
-  const engineOf = async () => {
-    const engine = engines.find((each) => each.id === id);
-    if (engine !== undefined && !created.has(id)) {
-      const types = FLAG_TYPES[id] ?? [];
+  const flagsLacking = isLacking(descriptor.flagTypes) ? descriptor.flagTypes.lacking : undefined;
+  beforeAll(async () => {
+    for (const engine of engines) {
+      const types = flagTypesOf(engine);
+      if (types.length === 0) continue;
       const rows = Math.max(...types.map((type) => type.values.length));
       await engine.create(
         FLAGS,
-        [["id", "int"], ...types.map((type, index): [string, string] => [`f${index}`, type.sql])],
+        [
+          ["id", engine.descriptor.types.integer],
+          ...types.map((type, index): [string, string] => [`f${index}`, type.sql]),
+        ],
         Array.from({ length: rows }, (_, row) => [
           row + 1,
           ...types.map((type) => type.values[row] ?? null),
         ]),
       );
-      created.add(id);
     }
-    return engine;
-  };
-  const each = (fn: (b: Expr, truths: Truth[], sql: string) => Promise<string[]>) => async () => {
-    const engine = await engineOf();
-    if (engine === undefined) return;
-    const rows = Math.max(...(FLAG_TYPES[id] ?? []).map((type) => type.values.length));
-    const wrong: string[] = [];
-    for (const [index, type] of (FLAG_TYPES[id] ?? []).entries()) {
-      const truths = Array.from({ length: rows }, (_, row) => truthOf(type.values[row] ?? null));
-      wrong.push(...(await fn(col(`f${index}`), truths, type.sql)));
-    }
-    expect(wrong).toEqual([]);
-  };
-  const given = (value: unknown, expected: unknown) =>
-    typeof expected === "boolean" || expected === null ? truthGiven(value) : Number(value);
+  });
 
-  it.each(FLAG_SCALARS.map((scalar) => [scalar.name, scalar] as const))("%s", async (_, scalar) =>
-    each(async (b, truths, sql) => {
-      const engine = engines.find((one) => one.id === id) as Engine;
-      const rows = await flagRows(
-        engine,
-        {
-          custom: [{ name: "v", expr: scalar.expr(b) }],
-          fields: [col("id"), { type: "custom", name: "v" }],
-          orderBy: [{ by: col("id"), direction: "asc" }],
-        },
-        through,
-      );
-      return truths.flatMap((t, row) => {
-        const expected = scalar.expect(t);
-        const got = given(rows[row]?.[1], expected);
-        return got === expected ? [] : [`${sql} holding ${String(t)}: gave ${String(got)}`];
-      });
-    })(),
-  );
+  for (const through of THROUGH) {
+    describe(`booleans stored as numbers, read as a ${through}`, () => {
+      const it = skippingFor(each_, flagsLacking);
+      const each =
+        (fn: (b: Expr, truths: Truth[], sql: string) => Promise<string[]>) => async () => {
+          const [engine] = engines;
+          if (engine === undefined) return;
+          const types = flagTypesOf(engine);
+          const rows = Math.max(...types.map((type) => type.values.length));
+          const wrong: string[] = [];
+          for (const [index, type] of types.entries()) {
+            const truths = Array.from({ length: rows }, (_, row) =>
+              truthOf(type.values[row] ?? null),
+            );
+            wrong.push(...(await fn(col(`f${index}`), truths, type.sql)));
+          }
+          expect(wrong).toEqual([]);
+        };
+      const given = (value: unknown, expected: unknown) =>
+        typeof expected === "boolean" || expected === null ? truthGiven(value) : Number(value);
 
-  it.each(FLAG_AGGREGATES.map((aggregate) => [aggregate.name, aggregate] as const))(
-    "%s",
-    async (_, aggregate) =>
-      each(async (b, truths, sql) => {
-        const engine = engines.find((one) => one.id === id) as Engine;
-        const rows = await flagRows(
-          engine,
-          { aggregations: [{ name: "v", expr: aggregate.expr(b) }] },
-          through,
+      for (const scalar of FLAG_SCALARS)
+        it(scalar.name, async () =>
+          each(async (b, truths, sql) => {
+            const engine = engines[0] as Engine;
+            const rows = await flagRows(
+              engine,
+              {
+                custom: [{ name: "v", expr: scalar.expr(b) }],
+                fields: [col("id"), { type: "custom", name: "v" }],
+                orderBy: [{ by: col("id"), direction: "asc" }],
+              },
+              through,
+            );
+            return truths.flatMap((t, row) => {
+              const expected = scalar.expect(t);
+              const got = given(rows[row]?.[1], expected);
+              return got === expected ? [] : [`${sql} holding ${String(t)}: gave ${String(got)}`];
+            });
+          })(),
         );
-        const expected = aggregate.expect(truths);
-        const got = Number(rows[0]?.[0]);
-        return got === expected ? [] : [`${sql}: gave ${String(rows[0]?.[0])}, not ${expected}`];
-      })(),
-  );
 
-  it("groups true as one, filters it, and sorts it", async () =>
-    each(async (b, truths, sql) => {
-      const engine = engines.find((one) => one.id === id) as Engine;
-      const wrong: string[] = [];
-      const groups = await flagRows(
-        engine,
-        {
-          breakouts: [{ name: "b", expr: b }],
-          aggregations: [{ name: "n", expr: call("count", []) }],
-        },
-        through,
-      );
-      const count = (truth: Truth) => truths.filter((t) => t === truth).length;
-      const expectedGroups = ([false, true, null] as const)
-        .filter((truth) => count(truth) > 0)
-        .map((truth) => [truth, count(truth)]);
-      const gotGroups = groups.map((row) => [truthGiven(row[0]), Number(row[1])]);
-      if (JSON.stringify(gotGroups) !== JSON.stringify(expectedGroups)) {
-        wrong.push(`${sql} grouped: ${JSON.stringify(gotGroups)}`);
-      }
-      for (const truth of [true, false]) {
-        const found = await flagRows(
-          engine,
-          {
-            filters: [call("=", [b, lit(truth)])],
-            fields: [col("id")],
-            orderBy: [{ by: col("id"), direction: "asc" }],
-          },
-          through,
+      for (const aggregate of FLAG_AGGREGATES)
+        it(aggregate.name, async () =>
+          each(async (b, truths, sql) => {
+            const engine = engines[0] as Engine;
+            const rows = await flagRows(
+              engine,
+              { aggregations: [{ name: "v", expr: aggregate.expr(b) }] },
+              through,
+            );
+            const expected = aggregate.expect(truths);
+            const got = Number(rows[0]?.[0]);
+            return got === expected
+              ? []
+              : [`${sql}: gave ${String(rows[0]?.[0])}, not ${expected}`];
+          })(),
         );
-        const ids = truths.flatMap((t, row) => (t === truth ? [row + 1] : []));
-        if (JSON.stringify(found.map((row) => Number(row[0]))) !== JSON.stringify(ids)) {
-          wrong.push(`${sql} filtered for ${truth}: ${JSON.stringify(found)}`);
-        }
-      }
-      const sorted = await flagRows(
-        engine,
-        {
-          fields: [col("id")],
-          orderBy: [
-            { by: b, direction: "asc" },
-            { by: col("id"), direction: "asc" },
-          ],
-        },
-        through,
-      );
-      const rank = (t: Truth) => (t === false ? 0 : t === true ? 1 : 2);
-      const order = truths
-        .map((t, row) => ({ t, id: row + 1 }))
-        .sort((x, y) => rank(x.t) - rank(y.t) || x.id - y.id)
-        .map((row) => row.id);
-      if (JSON.stringify(sorted.map((row) => Number(row[0]))) !== JSON.stringify(order)) {
-        wrong.push(`${sql} sorted: ${JSON.stringify(sorted)}`);
-      }
-      return wrong;
-    })());
+
+      it("groups true as one, filters it, and sorts it", async () =>
+        each(async (b, truths, sql) => {
+          const engine = engines[0] as Engine;
+          const wrong: string[] = [];
+          const groups = await flagRows(
+            engine,
+            {
+              breakouts: [{ name: "b", expr: b }],
+              aggregations: [{ name: "n", expr: call("count", []) }],
+            },
+            through,
+          );
+          const count = (truth: Truth) => truths.filter((t) => t === truth).length;
+          const expectedGroups = ([false, true, null] as const)
+            .filter((truth) => count(truth) > 0)
+            .map((truth) => [truth, count(truth)]);
+          const gotGroups = groups.map((row) => [truthGiven(row[0]), Number(row[1])]);
+          if (JSON.stringify(gotGroups) !== JSON.stringify(expectedGroups)) {
+            wrong.push(`${sql} grouped: ${JSON.stringify(gotGroups)}`);
+          }
+          for (const truth of [true, false]) {
+            const found = await flagRows(
+              engine,
+              {
+                filters: [call("=", [b, lit(truth)])],
+                fields: [col("id")],
+                orderBy: [{ by: col("id"), direction: "asc" }],
+              },
+              through,
+            );
+            const ids = truths.flatMap((t, row) => (t === truth ? [row + 1] : []));
+            if (JSON.stringify(found.map((row) => Number(row[0]))) !== JSON.stringify(ids)) {
+              wrong.push(`${sql} filtered for ${truth}: ${JSON.stringify(found)}`);
+            }
+          }
+          const sorted = await flagRows(
+            engine,
+            {
+              fields: [col("id")],
+              orderBy: [
+                { by: b, direction: "asc" },
+                { by: col("id"), direction: "asc" },
+              ],
+            },
+            through,
+          );
+          const rank = (t: Truth) => (t === false ? 0 : t === true ? 1 : 2);
+          const order = truths
+            .map((t, row) => ({ t, id: row + 1 }))
+            .sort((x, y) => rank(x.t) - rank(y.t) || x.id - y.id)
+            .map((row) => row.id);
+          if (JSON.stringify(sorted.map((row) => Number(row[0]))) !== JSON.stringify(order)) {
+            wrong.push(`${sql} sorted: ${JSON.stringify(sorted)}`);
+          }
+          return wrong;
+        })());
+    });
+  }
 });
-
-const created = new Set<EngineId>();

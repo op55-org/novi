@@ -1,10 +1,10 @@
 import type { BaseType, ColumnInfo, Expr, RelationInfo, StructuredQuery } from "@novi/core";
 import { call, col, lit, metadataFrom } from "@novi/core";
 import { resolve } from "@novi/query";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect } from "vitest";
 import { compile } from "../src/index.ts";
-import { type Engine, openEngines, run } from "./engines.ts";
-import { DATASOURCE, type EngineId, SCHEMAS } from "./fixtures.ts";
+import { type Engine, forEachEngine, run } from "./engines.ts";
+import { DATASOURCE, schemaOf } from "./fixtures.ts";
 import { between, mulberry32, pick } from "./random.ts";
 
 /**
@@ -61,31 +61,21 @@ const ROWS = Array.from({ length: 120 }, (_, index) => ({
 
 type Row = (typeof ROWS)[number];
 
-const TYPES: Record<EngineId, Record<"int" | "bigint" | "double", string>> = {
-  sqlite: { int: "INTEGER", bigint: "INTEGER", double: "REAL" },
-  duckdb: { int: "INTEGER", bigint: "BIGINT", double: "DOUBLE" },
-  postgres: { int: "integer", bigint: "bigint", double: "double precision" },
-  clickhouse: { int: "Int32", bigint: "Int64", double: "Float64" },
-  redshift: { int: "integer", bigint: "bigint", double: "double precision" },
-  mariadb: { int: "int", bigint: "bigint", double: "double" },
-  mysql: { int: "int", bigint: "bigint", double: "double" },
-  influxdb: { int: "Int64", bigint: "Int64", double: "Float64" },
-};
-
-const COLUMNS: [keyof Row, "int" | "bigint" | "double", BaseType][] = [
-  ["id", "int", "integer"],
+/** Each column, its kind of number (`ColumnTypes`), and how a question reads it. */
+const COLUMNS: [keyof Row, "integer" | "bigint" | "double", BaseType][] = [
+  ["id", "integer", "integer"],
   ["a", "bigint", "integer"],
   ["b", "bigint", "integer"],
-  ["s", "int", "integer"],
-  ["t", "int", "integer"],
+  ["s", "integer", "integer"],
+  ["t", "integer", "integer"],
   ["x", "double", "float"],
   ["y", "double", "float"],
   ["z", "double", "float"],
 ];
 
-function relation(engine: EngineId): RelationInfo {
+function relation(engine: Engine): RelationInfo {
   return {
-    schema: SCHEMAS[engine],
+    schema: schemaOf(engine.id),
     name: "generated",
     displayName: "Generated",
     columns: COLUMNS.map(
@@ -93,7 +83,7 @@ function relation(engine: EngineId): RelationInfo {
         name,
         displayName: name,
         baseType,
-        databaseType: TYPES[engine][kind],
+        databaseType: engine.descriptor.types[kind],
         semanticType: null,
         temporalStorage: null,
         primaryKey: name === "id",
@@ -108,18 +98,6 @@ function relation(engine: EngineId): RelationInfo {
 
 /** The calculations whose answers are whole numbers, read as text. */
 const WHOLE = new Set(["a + b", "a - b", "a * 2", "abs(a)", "s + t", "s * t", "s - t"]);
-
-/** The engine's text of a value, every digit of a whole number. */
-const TEXT: Record<EngineId, (column: string) => string> = {
-  sqlite: (c) => `CAST(${c} AS TEXT)`,
-  postgres: (c) => `CAST(${c} AS text)`,
-  redshift: (c) => `CAST(${c} AS VARCHAR(400))`,
-  duckdb: (c) => `CAST(${c} AS VARCHAR)`,
-  clickhouse: (c) => `toString(${c})`,
-  mariadb: (c) => `CAST(${c} AS CHAR)`,
-  mysql: (c) => `CAST(${c} AS CHAR)`,
-  influxdb: (c) => `CAST(${c} AS VARCHAR)`,
-};
 
 /** What a result is, compared: exact digits for a whole number, the double for another. */
 type Expected = { whole: bigint } | { double: number } | { truth: boolean } | { missing: true };
@@ -156,74 +134,70 @@ function seen(value: unknown, expected: Expected): Expected | string {
   return { double: Number(value) + 0 };
 }
 
-let engines: Engine[] = [];
-beforeAll(async () => {
-  engines = await openEngines();
-  for (const engine of engines) {
-    await engine.create(
-      "generated",
-      COLUMNS.map(([name, kind]) => [name, TYPES[engine.id][kind]]),
-      // As text, which each engine casts exactly (DuckDB's binding takes 1e308 for a bigint).
-      ROWS.map((row) => COLUMNS.map(([name]) => (name === "id" ? row.id : String(row[name])))),
-    );
-  }
-});
-afterAll(async () => {
-  for (const engine of engines) await engine.close();
-});
-
-describe("numbers across engines, over generated values at each type's limits", () => {
-  it(`give every engine the exact answer (seed ${SEED})`, async () => {
+forEachEngine(({ engines, it }) => {
+  beforeAll(async () => {
     for (const engine of engines) {
-      for (const [name, expr, exact] of CALCULATIONS) {
-        const query: StructuredQuery = {
-          type: "structured",
-          version: 1,
-          datasourceId: DATASOURCE,
-          source: { type: "table", schema: SCHEMAS[engine.id], table: "generated" },
-          stages: [
-            {
-              custom: [{ name: "v", expr }],
-              fields: [col("id"), { type: "custom", name: "v" }],
-              orderBy: [{ by: col("id"), direction: "asc" }],
-            },
-          ],
-        };
-        const resolved = resolve(query, metadataFrom([relation(engine.id)]));
-        expect(resolved.diagnostics).toEqual([]);
-        const settings = { reportTimeZone: "UTC", sourceTimeZone: "UTC", weekStart: 1 as const };
-        const compiled = compile(resolved, engine.dialect, settings);
-        const decoded = await run(engine, compiled.request, compiled.decoding, settings);
-        // Whole numbers as the engine writes them, every digit (a driver may read them as doubles).
-        const rows = WHOLE.has(name)
-          ? (
-              await engine.raw(
-                `SELECT c0, ${TEXT[engine.id]("c1")} FROM (${compiled.request.text}) AS whole ORDER BY c0`,
-                compiled.request.params,
-                compiled.request.kinds,
-              )
-            ).map((row) => [row[0], row[1]])
-          : decoded;
-        const wrong = ROWS.flatMap((row, index) => {
-          const expected = exact(row);
-          const got = seen(rows[index]?.[1], expected);
-          return JSON.stringify(got, (_, v) => (typeof v === "bigint" ? v.toString() : v)) ===
-            JSON.stringify(expected, (_, v) => (typeof v === "bigint" ? v.toString() : v))
-            ? []
-            : [
-                {
-                  row: row.id,
-                  got: rows[index]?.[1],
-                  expected: String(Object.values(expected)[0]),
-                },
-              ];
-        });
-        expect({ engine: engine.name, name, wrong }).toEqual({
-          engine: engine.name,
-          name,
-          wrong: [],
-        });
-      }
+      await engine.create(
+        "generated",
+        COLUMNS.map(([name, kind]) => [name, engine.descriptor.types[kind]]),
+        // As text, which each engine casts exactly (DuckDB's binding takes 1e308 for a bigint).
+        ROWS.map((row) => COLUMNS.map(([name]) => (name === "id" ? row.id : String(row[name])))),
+      );
     }
-  }, 120_000);
+  });
+  describe("numbers across engines, over generated values at each type's limits", () => {
+    it(`give every engine the exact answer (seed ${SEED})`, async () => {
+      for (const engine of engines) {
+        for (const [name, expr, exact] of CALCULATIONS) {
+          const query: StructuredQuery = {
+            type: "structured",
+            version: 1,
+            datasourceId: DATASOURCE,
+            source: { type: "table", schema: schemaOf(engine.id), table: "generated" },
+            stages: [
+              {
+                custom: [{ name: "v", expr }],
+                fields: [col("id"), { type: "custom", name: "v" }],
+                orderBy: [{ by: col("id"), direction: "asc" }],
+              },
+            ],
+          };
+          const resolved = resolve(query, metadataFrom([relation(engine)]));
+          expect(resolved.diagnostics).toEqual([]);
+          const settings = { reportTimeZone: "UTC", sourceTimeZone: "UTC", weekStart: 1 as const };
+          const compiled = compile(resolved, engine.dialect, settings);
+          const decoded = await run(engine, compiled.request, compiled.decoding, settings);
+          // Whole numbers as the engine writes them, every digit (a driver may read them as doubles).
+          const rows = WHOLE.has(name)
+            ? (
+                await engine.raw(
+                  `SELECT c0, ${engine.descriptor.asText("c1")} FROM (${compiled.request.text}) AS whole ORDER BY c0`,
+                  compiled.request.params,
+                  compiled.request.kinds,
+                )
+              ).map((row) => [row[0], row[1]])
+            : decoded;
+          const wrong = ROWS.flatMap((row, index) => {
+            const expected = exact(row);
+            const got = seen(rows[index]?.[1], expected);
+            return JSON.stringify(got, (_, v) => (typeof v === "bigint" ? v.toString() : v)) ===
+              JSON.stringify(expected, (_, v) => (typeof v === "bigint" ? v.toString() : v))
+              ? []
+              : [
+                  {
+                    row: row.id,
+                    got: rows[index]?.[1],
+                    expected: String(Object.values(expected)[0]),
+                  },
+                ];
+          });
+          expect({ engine: engine.name, name, wrong }).toEqual({
+            engine: engine.name,
+            name,
+            wrong: [],
+          });
+        }
+      }
+    }, 120_000);
+  });
 });

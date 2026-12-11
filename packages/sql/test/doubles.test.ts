@@ -1,11 +1,11 @@
 import type { ColumnInfo, Expr, RelationInfo, Stage, StructuredQuery } from "@novi/core";
 import { call, col, lit, metadataFrom } from "@novi/core";
 import { resolve } from "@novi/query";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { NUMBER_OVERFLOW, NUMBER_UNDERFLOW } from "../src/dialects/common.ts";
 import { compile, type SqlParam, tryCompile } from "../src/index.ts";
-import { type Engine, openEngines, run, type Value } from "./engines.ts";
-import { DATASOURCE, type EngineId, SCHEMAS } from "./fixtures.ts";
+import { type Engine, forEachEngine, run, type Value } from "./engines.ts";
+import { DATASOURCE, schemaOf } from "./fixtures.ts";
 import { between, mulberry32, pick } from "./random.ts";
 
 /**
@@ -287,23 +287,13 @@ function closeTo(got: number | null, want: number): boolean {
 // Running
 // ---------------------------------------------------------------------------
 
-const TYPES: Record<EngineId, { id: string; x: string }> = {
-  postgres: { id: "integer", x: "double precision" },
-  duckdb: { id: "INTEGER", x: "DOUBLE" },
-  sqlite: { id: "INTEGER", x: "REAL" },
-  clickhouse: { id: "Int32", x: "Float64" },
-  redshift: { id: "integer", x: "double precision" },
-  mariadb: { id: "int", x: "double" },
-  mysql: { id: "int", x: "double" },
-  influxdb: { id: "Int64", x: "Float64" },
-};
-
-function relation(engine: EngineId, name: string, columns: string[]): RelationInfo {
+function relation(engine: Engine, name: string, columns: string[]): RelationInfo {
+  const { integer, double } = engine.descriptor.types;
   const column = (column: string): ColumnInfo => ({
     name: column,
     displayName: column,
     baseType: column === "id" || column === "g" ? "integer" : "float",
-    databaseType: column === "id" || column === "g" ? TYPES[engine].id : TYPES[engine].x,
+    databaseType: column === "id" || column === "g" ? integer : double,
     semanticType: null,
     temporalStorage: null,
     primaryKey: column === "id",
@@ -312,163 +302,15 @@ function relation(engine: EngineId, name: string, columns: string[]): RelationIn
     display: null,
     fingerprint: null,
   });
-  return { schema: SCHEMAS[engine], name, displayName: name, columns: columns.map(column) };
+  return { schema: schemaOf(engine.id), name, displayName: name, columns: columns.map(column) };
 }
 
-const metadataOf = (engine: EngineId) =>
+const metadataOf = (engine: Engine) =>
   metadataFrom([
     relation(engine, "pairs", ["id", "a", "b"]),
     relation(engine, "summed", ["id", "g", "x"]),
     relation(engine, "powers", ["id", "b", "e", "x"]),
   ]);
-
-let engines: Engine[] = [];
-beforeAll(async () => {
-  engines = await openEngines();
-  for (const engine of engines) {
-    const { id, x } = TYPES[engine.id];
-    await engine.create(
-      "pairs",
-      [
-        ["id", id],
-        ["a", x],
-        ["b", x],
-      ],
-      PAIRS.map(([a, b], index): SqlParam[] => [index + 1, a, b]),
-    );
-    const rows: SqlParam[][] = [];
-    GROUPS.forEach((values, group) => {
-      for (const value of values) rows.push([rows.length + 1, group, value]);
-    });
-    await engine.create(
-      "summed",
-      [
-        ["id", id],
-        ["g", id],
-        ["x", x],
-      ],
-      rows,
-    );
-    await engine.create(
-      "powers",
-      [
-        ["id", id],
-        ["b", x],
-        ["e", x],
-        ["x", x],
-      ],
-      POWERS.map(([b, e, argument], index): SqlParam[] => [index + 1, b, e, argument]),
-    );
-  }
-});
-afterAll(async () => {
-  for (const engine of engines) await engine.close();
-});
-
-async function rowsOf(engine: Engine, table: string, stage: Stage): Promise<Value[][]> {
-  const query: StructuredQuery = {
-    type: "structured",
-    version: 1,
-    datasourceId: DATASOURCE,
-    source: { type: "table", schema: SCHEMAS[engine.id], table },
-    stages: [stage],
-  };
-  const resolved = resolve(query, metadataOf(engine.id));
-  expect(resolved.diagnostics).toEqual([]);
-  const settings = { reportTimeZone: "UTC", sourceTimeZone: "UTC", weekStart: 1 as const };
-  const compiled = compile(resolved, engine.dialect, settings);
-  return run(engine, compiled.request, compiled.decoding, settings);
-}
-
-const answer = (value: Value): number | null => (value === null ? null : ieee(Number(value)));
-
-/** Why a stage is refused before it runs, if it is. */
-function refusal(engine: Engine, table: string, stage: Stage): string | undefined {
-  const query: StructuredQuery = {
-    type: "structured",
-    version: 1,
-    datasourceId: DATASOURCE,
-    source: { type: "table", schema: SCHEMAS[engine.id], table },
-    stages: [stage],
-  };
-  const result = tryCompile(resolve(query, metadataOf(engine.id)), engine.dialect, {
-    reportTimeZone: "UTC",
-    weekStart: 1,
-  });
-  return result.ok ? undefined : result.diagnostics.map((each) => each.message).join(" ");
-}
-
-/** A stage's rows, or the message of the error the engine failed it with, as a person reads it. */
-async function outcomeOf(engine: Engine, table: string, stage: Stage): Promise<Value[][] | string> {
-  try {
-    return await rowsOf(engine, table, stage);
-  } catch (error) {
-    return engine.dialect.mapError(error).message;
-  }
-}
-
-/** A stage computing `expr` of `a` and `b` for each pair, by id. */
-const perRow = (expr: Expr): Stage => ({
-  custom: [{ name: "c", expr }],
-  fields: [col("id"), { type: "custom", name: "c" }],
-  orderBy: [{ by: col("id"), direction: "asc" }],
-});
-
-/** `expr` with `a` and `b` read as their largest in each pair's group: computed once for each group. */
-function perGroup(expr: Expr): Stage {
-  const over = (part: Expr): Expr =>
-    part.type === "column"
-      ? call("max", [part])
-      : part.type === "call"
-        ? { ...part, args: part.args.map(over) }
-        : part;
-  return {
-    breakouts: [{ name: "id", expr: col("id") }],
-    aggregations: [{ name: "c", expr: over(expr) }],
-  };
-}
-
-/** `((a op b) op a) op b …`, each step's other operand `b` then `a` in turn. */
-function chain(steps: readonly string[]): Expr {
-  let expr: Expr = col("a");
-  for (const [index, name] of steps.entries()) {
-    expr = call(name, [expr, col(index % 2 === 0 ? "b" : "a")]);
-  }
-  return expr;
-}
-
-/** IEEE 754's answer for a chain, as Novi gives it: missing from the first step that is. */
-function chained(steps: readonly string[], a: number, b: number): number | null {
-  let value: number | null = a;
-  for (const [step, name] of steps.entries()) {
-    const operation = OPERATIONS.find(([op]) => op === name)?.[1];
-    if (value === null || operation === undefined) return null;
-    value = ieee(operation(value, step % 2 === 0 ? b : a));
-  }
-  return value;
-}
-
-/** The pairs whose answer differs from IEEE 754's (as Novi gives it), by id. */
-function differing(
-  rows: Value[][],
-  want: (pair: [number, number]) => number | null,
-  ids?: ReadonlySet<number>,
-): unknown[] {
-  const got = new Map(rows.map((row) => [Number(row[0]), answer(row[1] ?? null)]));
-  return PAIRS.flatMap(([a, b], index) => {
-    if (ids !== undefined && !ids.has(index + 1)) return [];
-    const expected = want([a, b]);
-    const found = got.get(index + 1) ?? null;
-    return Object.is(found, expected) ? [] : [{ a, b, want: expected, got: found }];
-  });
-}
-
-/** Whether IEEE 754 rounds an operation's result past the range or to zero from operands that are not. */
-const leaves = (a: number, b: number, operation: (a: number, b: number) => number): boolean => {
-  const result = operation(a, b);
-  if (b === 0 && operation(1, 1) === 1) return false;
-  return !Number.isFinite(result) || (result === 0 && a !== 0 && b !== 0 && operation(1, 1) !== 2);
-};
 
 describe("the oracle of sums", () => {
   it("is exact within the range and never calls a number past it near", () => {
@@ -493,152 +335,303 @@ describe("the oracle of sums", () => {
   });
 });
 
-describe("doubles at the edges of their range", () => {
-  it("add, subtract, multiply, and divide for each row as the engine does", async () => {
+forEachEngine(({ engines, it }) => {
+  beforeAll(async () => {
     for (const engine of engines) {
-      for (const [name, operation] of OPERATIONS) {
-        const expr: Expr = call(name, [col("a"), col("b")]);
-        if (engine.dialect.overflow === "infinity") {
-          // IEEE 754's answer, with a result past the range missing.
-          const rows = await rowsOf(engine, "pairs", perRow(expr));
+      const { integer: id, double: x } = engine.descriptor.types;
+      await engine.create(
+        "pairs",
+        [
+          ["id", id],
+          ["a", x],
+          ["b", x],
+        ],
+        PAIRS.map(([a, b], index): SqlParam[] => [index + 1, a, b]),
+      );
+      const rows: SqlParam[][] = [];
+      GROUPS.forEach((values, group) => {
+        for (const value of values) rows.push([rows.length + 1, group, value]);
+      });
+      await engine.create(
+        "summed",
+        [
+          ["id", id],
+          ["g", id],
+          ["x", x],
+        ],
+        rows,
+      );
+      await engine.create(
+        "powers",
+        [
+          ["id", id],
+          ["b", x],
+          ["e", x],
+          ["x", x],
+        ],
+        POWERS.map(([b, e, argument], index): SqlParam[] => [index + 1, b, e, argument]),
+      );
+    }
+  });
+
+  async function rowsOf(engine: Engine, table: string, stage: Stage): Promise<Value[][]> {
+    const query: StructuredQuery = {
+      type: "structured",
+      version: 1,
+      datasourceId: DATASOURCE,
+      source: { type: "table", schema: schemaOf(engine.id), table },
+      stages: [stage],
+    };
+    const resolved = resolve(query, metadataOf(engine));
+    expect(resolved.diagnostics).toEqual([]);
+    const settings = { reportTimeZone: "UTC", sourceTimeZone: "UTC", weekStart: 1 as const };
+    const compiled = compile(resolved, engine.dialect, settings);
+    return run(engine, compiled.request, compiled.decoding, settings);
+  }
+
+  const answer = (value: Value): number | null => (value === null ? null : ieee(Number(value)));
+
+  /** Why a stage is refused before it runs, if it is. */
+  function refusal(engine: Engine, table: string, stage: Stage): string | undefined {
+    const query: StructuredQuery = {
+      type: "structured",
+      version: 1,
+      datasourceId: DATASOURCE,
+      source: { type: "table", schema: schemaOf(engine.id), table },
+      stages: [stage],
+    };
+    const result = tryCompile(resolve(query, metadataOf(engine)), engine.dialect, {
+      reportTimeZone: "UTC",
+      weekStart: 1,
+    });
+    return result.ok ? undefined : result.diagnostics.map((each) => each.message).join(" ");
+  }
+
+  /** A stage's rows, or the message of the error the engine failed it with, as a person reads it. */
+  async function outcomeOf(
+    engine: Engine,
+    table: string,
+    stage: Stage,
+  ): Promise<Value[][] | string> {
+    try {
+      return await rowsOf(engine, table, stage);
+    } catch (error) {
+      return engine.dialect.mapError(error).message;
+    }
+  }
+
+  /** A stage computing `expr` of `a` and `b` for each pair, by id. */
+  const perRow = (expr: Expr): Stage => ({
+    custom: [{ name: "c", expr }],
+    fields: [col("id"), { type: "custom", name: "c" }],
+    orderBy: [{ by: col("id"), direction: "asc" }],
+  });
+
+  /** `expr` with `a` and `b` read as their largest in each pair's group: computed once for each group. */
+  function perGroup(expr: Expr): Stage {
+    const over = (part: Expr): Expr =>
+      part.type === "column"
+        ? call("max", [part])
+        : part.type === "call"
+          ? { ...part, args: part.args.map(over) }
+          : part;
+    return {
+      breakouts: [{ name: "id", expr: col("id") }],
+      aggregations: [{ name: "c", expr: over(expr) }],
+    };
+  }
+
+  /** `((a op b) op a) op b …`, each step's other operand `b` then `a` in turn. */
+  function chain(steps: readonly string[]): Expr {
+    let expr: Expr = col("a");
+    for (const [index, name] of steps.entries()) {
+      expr = call(name, [expr, col(index % 2 === 0 ? "b" : "a")]);
+    }
+    return expr;
+  }
+
+  /** IEEE 754's answer for a chain, as Novi gives it: missing from the first step that is. */
+  function chained(steps: readonly string[], a: number, b: number): number | null {
+    let value: number | null = a;
+    for (const [step, name] of steps.entries()) {
+      const operation = OPERATIONS.find(([op]) => op === name)?.[1];
+      if (value === null || operation === undefined) return null;
+      value = ieee(operation(value, step % 2 === 0 ? b : a));
+    }
+    return value;
+  }
+
+  /** The pairs whose answer differs from IEEE 754's (as Novi gives it), by id. */
+  function differing(
+    rows: Value[][],
+    want: (pair: [number, number]) => number | null,
+    ids?: ReadonlySet<number>,
+  ): unknown[] {
+    const got = new Map(rows.map((row) => [Number(row[0]), answer(row[1] ?? null)]));
+    return PAIRS.flatMap(([a, b], index) => {
+      if (ids !== undefined && !ids.has(index + 1)) return [];
+      const expected = want([a, b]);
+      const found = got.get(index + 1) ?? null;
+      return Object.is(found, expected) ? [] : [{ a, b, want: expected, got: found }];
+    });
+  }
+
+  /** Whether IEEE 754 rounds an operation's result past the range or to zero from operands that are not. */
+  const leaves = (a: number, b: number, operation: (a: number, b: number) => number): boolean => {
+    const result = operation(a, b);
+    if (b === 0 && operation(1, 1) === 1) return false;
+    return (
+      !Number.isFinite(result) || (result === 0 && a !== 0 && b !== 0 && operation(1, 1) !== 2)
+    );
+  };
+
+  describe("doubles at the edges of their range", () => {
+    it("add, subtract, multiply, and divide for each row as the engine does", async () => {
+      for (const engine of engines) {
+        for (const [name, operation] of OPERATIONS) {
+          const expr: Expr = call(name, [col("a"), col("b")]);
+          if (engine.dialect.overflow === "infinity") {
+            // IEEE 754's answer, with a result past the range missing.
+            const rows = await rowsOf(engine, "pairs", perRow(expr));
+            const differ = differing(rows, ([a, b]) => ieee(operation(a, b)));
+            expect({ engine: engine.name, name, differ }).toEqual({
+              engine: engine.name,
+              name,
+              differ: [],
+            });
+            continue;
+          }
+          // In range, IEEE 754's answer; past it, the question fails with one message.
+          const inRange = new Set(
+            PAIRS.flatMap(([a, b], index) => (leaves(a, b, operation) ? [] : [index + 1])),
+          );
+          const rows = await rowsOf(engine, "pairs", {
+            ...perRow(expr),
+            filters: [call("in", [col("id"), ...[...inRange].map((id) => lit(id))])],
+          });
+          const differ = differing(rows, ([a, b]) => ieee(operation(a, b)), inRange);
+          expect({ engine: engine.name, name, differ }).toEqual({
+            engine: engine.name,
+            name,
+            differ: [],
+          });
+          const failing: unknown[] = [];
+          for (const [index, [a, b]] of PAIRS.entries()) {
+            if (inRange.has(index + 1)) continue;
+            const outcome = await outcomeOf(engine, "pairs", {
+              ...perRow(expr),
+              filters: [call("=", [col("id"), lit(index + 1)])],
+            });
+            const result = operation(a, b);
+            const fine = Number.isFinite(result)
+              ? outcome === NUMBER_UNDERFLOW ||
+                (Array.isArray(outcome) && answer(outcome[0]?.[1] ?? null) === 0)
+              : outcome === NUMBER_OVERFLOW;
+            if (!fine) failing.push({ a, b, outcome });
+          }
+          expect({ engine: engine.name, name, failing }).toEqual({
+            engine: engine.name,
+            name,
+            failing: [],
+          });
+        }
+      }
+    }, 300_000);
+
+    it("add, subtract, multiply, and divide once for each group exactly: missing past the range", async () => {
+      for (const engine of engines) {
+        for (const [name, operation] of OPERATIONS) {
+          const rows = await rowsOf(engine, "pairs", perGroup(call(name, [col("a"), col("b")])));
           const differ = differing(rows, ([a, b]) => ieee(operation(a, b)));
           expect({ engine: engine.name, name, differ }).toEqual({
             engine: engine.name,
             name,
             differ: [],
           });
-          continue;
         }
-        // In range, IEEE 754's answer; past it, the question fails with one message.
-        const inRange = new Set(
-          PAIRS.flatMap(([a, b], index) => (leaves(a, b, operation) ? [] : [index + 1])),
-        );
-        const rows = await rowsOf(engine, "pairs", {
-          ...perRow(expr),
-          filters: [call("in", [col("id"), ...[...inRange].map((id) => lit(id))])],
-        });
-        const differ = differing(rows, ([a, b]) => ieee(operation(a, b)), inRange);
-        expect({ engine: engine.name, name, differ }).toEqual({
-          engine: engine.name,
-          name,
-          differ: [],
-        });
-        const failing: unknown[] = [];
-        for (const [index, [a, b]] of PAIRS.entries()) {
-          if (inRange.has(index + 1)) continue;
-          const outcome = await outcomeOf(engine, "pairs", {
-            ...perRow(expr),
-            filters: [call("=", [col("id"), lit(index + 1)])],
+      }
+    }, 300_000);
+
+    it("compute the same through a chain of operations, each pair computed once", async () => {
+      const pickFrom = mulberry32(11);
+      const names = OPERATIONS.map(([name]) => name);
+      for (let round = 0; round < 4; round++) {
+        // Twelve deep: each step's guard, once for each group, repeats the one before.
+        const steps = Array.from({ length: 12 }, () => pick(pickFrom, names));
+        for (const engine of engines) {
+          // A dialect without a fence may refuse a chain its planner would copy out (`MAX_MERGED_SIZE`).
+          const refused = refusal(engine, "pairs", perGroup(chain(steps)));
+          if (refused !== undefined && engine.dialect.fence === undefined) {
+            expect(refused).toMatch(/too deeply for .* Use fewer steps in one formula/);
+            continue;
+          }
+          const grouped = await rowsOf(engine, "pairs", perGroup(chain(steps)));
+          const differ = differing(grouped, ([a, b]) => chained(steps, a, b));
+          expect({ engine: engine.name, steps, differ }).toEqual({
+            engine: engine.name,
+            steps,
+            differ: [],
           });
-          const result = operation(a, b);
-          const fine = Number.isFinite(result)
-            ? outcome === NUMBER_UNDERFLOW ||
-              (Array.isArray(outcome) && answer(outcome[0]?.[1] ?? null) === 0)
-            : outcome === NUMBER_OVERFLOW;
-          if (!fine) failing.push({ a, b, outcome });
+          // For each row, where the engine holds infinity: missing from the step past the range.
+          if (engine.dialect.overflow !== "infinity") continue;
+          const rows = await rowsOf(engine, "pairs", perRow(chain(steps)));
+          const each = differing(rows, ([a, b]) => chained(steps, a, b));
+          expect({ engine: engine.name, steps, each }).toEqual({
+            engine: engine.name,
+            steps,
+            each: [],
+          });
         }
-        expect({ engine: engine.name, name, failing }).toEqual({
-          engine: engine.name,
-          name,
-          failing: [],
-        });
       }
-    }
-  }, 300_000);
+    }, 300_000);
 
-  it("add, subtract, multiply, and divide once for each group exactly: missing past the range", async () => {
-    for (const engine of engines) {
-      for (const [name, operation] of OPERATIONS) {
-        const rows = await rowsOf(engine, "pairs", perGroup(call(name, [col("a"), col("b")])));
-        const differ = differing(rows, ([a, b]) => ieee(operation(a, b)));
-        expect({ engine: engine.name, name, differ }).toEqual({
-          engine: engine.name,
-          name,
-          differ: [],
-        });
-      }
-    }
-  }, 300_000);
-
-  it("compute the same through a chain of operations, each pair computed once", async () => {
-    const pickFrom = mulberry32(11);
-    const names = OPERATIONS.map(([name]) => name);
-    for (let round = 0; round < 4; round++) {
-      // Twelve deep: each step's guard, once for each group, repeats the one before.
-      const steps = Array.from({ length: 12 }, () => pick(pickFrom, names));
+    it("sum and average as the engine does: near their exact value, and never missing or failing where no running total leaves the range", async () => {
       for (const engine of engines) {
-        // A dialect without a fence may refuse a chain its planner would copy out (`MAX_MERGED_SIZE`).
-        const refused = refusal(engine, "pairs", perGroup(chain(steps)));
-        if (refused !== undefined && engine.dialect.fence === undefined) {
-          expect(refused).toMatch(/too deeply for .* Use fewer steps in one formula/);
-          continue;
+        const differ: unknown[] = [];
+        for (const [group, values] of GROUPS.entries()) {
+          const outcome = await outcomeOf(engine, "summed", {
+            filters: [call("=", [col("g"), lit(group)])],
+            aggregations: [
+              { name: "sum", expr: call("sum", [col("x")]) },
+              { name: "avg", expr: call("avg", [col("x")]) },
+            ],
+          });
+          (["sum", "avg"] as const).forEach((name, index) => {
+            const want = expected(values, name === "avg");
+            const got = Array.isArray(outcome)
+              ? answer(outcome[0]?.[index] ?? null)
+              : { failed: outcome };
+            if (!allowed(want, got)) differ.push({ group, name, want, got });
+          });
         }
-        const grouped = await rowsOf(engine, "pairs", perGroup(chain(steps)));
-        const differ = differing(grouped, ([a, b]) => chained(steps, a, b));
-        expect({ engine: engine.name, steps, differ }).toEqual({
-          engine: engine.name,
-          steps,
-          differ: [],
-        });
-        // For each row, where the engine holds infinity: missing from the step past the range.
-        if (engine.dialect.overflow !== "infinity") continue;
-        const rows = await rowsOf(engine, "pairs", perRow(chain(steps)));
-        const each = differing(rows, ([a, b]) => chained(steps, a, b));
-        expect({ engine: engine.name, steps, each }).toEqual({
-          engine: engine.name,
-          steps,
-          each: [],
-        });
+        expect({ engine: engine.name, differ }).toEqual({ engine: engine.name, differ: [] });
       }
-    }
-  }, 300_000);
+    }, 300_000);
 
-  it("sum and average as the engine does: near their exact value, and never missing or failing where no running total leaves the range", async () => {
-    for (const engine of engines) {
-      const differ: unknown[] = [];
-      for (const [group, values] of GROUPS.entries()) {
-        const outcome = await outcomeOf(engine, "summed", {
-          filters: [call("=", [col("g"), lit(group)])],
-          aggregations: [
-            { name: "sum", expr: call("sum", [col("x")]) },
-            { name: "avg", expr: call("avg", [col("x")]) },
+    it("raise to a power and exponentiate near the range's edges, missing past it and never failing", async () => {
+      for (const engine of engines) {
+        const rows = await rowsOf(engine, "powers", {
+          custom: [
+            { name: "p", expr: call("power", [col("b"), col("e")]) },
+            { name: "ex", expr: call("exp", [col("x")]) },
           ],
+          fields: [col("id"), { type: "custom", name: "p" }, { type: "custom", name: "ex" }],
+          orderBy: [{ by: col("id"), direction: "asc" }],
         });
-        (["sum", "avg"] as const).forEach((name, index) => {
-          const want = expected(values, name === "avg");
-          const got = Array.isArray(outcome)
-            ? answer(outcome[0]?.[index] ?? null)
-            : { failed: outcome };
-          if (!allowed(want, got)) differ.push({ group, name, want, got });
+        const differ = POWERS.flatMap(([b, e, argument], index) => {
+          const row = rows[index] ?? [];
+          const [power, exponential] = [row[1] ?? null, row[2] ?? null].map((value) =>
+            value === null ? null : Number(value),
+          ) as [number | null, number | null];
+          return [
+            ...(closeTo(power, b ** e) ? [] : [{ b, e, want: b ** e, got: power }]),
+            ...(closeTo(exponential, Math.exp(argument))
+              ? []
+              : [{ argument, want: Math.exp(argument), got: exponential }]),
+          ];
         });
+        expect({ engine: engine.name, differ }).toEqual({ engine: engine.name, differ: [] });
       }
-      expect({ engine: engine.name, differ }).toEqual({ engine: engine.name, differ: [] });
-    }
-  }, 300_000);
-
-  it("raise to a power and exponentiate near the range's edges, missing past it and never failing", async () => {
-    for (const engine of engines) {
-      const rows = await rowsOf(engine, "powers", {
-        custom: [
-          { name: "p", expr: call("power", [col("b"), col("e")]) },
-          { name: "ex", expr: call("exp", [col("x")]) },
-        ],
-        fields: [col("id"), { type: "custom", name: "p" }, { type: "custom", name: "ex" }],
-        orderBy: [{ by: col("id"), direction: "asc" }],
-      });
-      const differ = POWERS.flatMap(([b, e, argument], index) => {
-        const row = rows[index] ?? [];
-        const [power, exponential] = [row[1] ?? null, row[2] ?? null].map((value) =>
-          value === null ? null : Number(value),
-        ) as [number | null, number | null];
-        return [
-          ...(closeTo(power, b ** e) ? [] : [{ b, e, want: b ** e, got: power }]),
-          ...(closeTo(exponential, Math.exp(argument))
-            ? []
-            : [{ argument, want: Math.exp(argument), got: exponential }]),
-        ];
-      });
-      expect({ engine: engine.name, differ }).toEqual({ engine: engine.name, differ: [] });
-    }
-  }, 300_000);
+    }, 300_000);
+  });
 });

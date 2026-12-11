@@ -15,8 +15,15 @@ import {
   sql,
   tryCompile,
 } from "../src/index.ts";
-import { type Engine, openEngines } from "./engines.ts";
-import { DATASOURCE, type EngineId, nativeTable, SCHEMAS } from "./fixtures.ts";
+import { isLacking, type QuestionCost, storedNonFinite } from "./engines/descriptor.ts";
+import {
+  type Engine,
+  type EngineDescriptor,
+  forEachDialect,
+  forEachEngine,
+  insertNumbers,
+} from "./engines.ts";
+import { DATASOURCE, nativeTable } from "./fixtures.ts";
 import { type PlanShape, planShape } from "./plans.ts";
 
 /**
@@ -30,7 +37,7 @@ import { type PlanShape, planShape } from "./plans.ts";
  * read once, the aggregate states a person's statement keeps, and no check
  * for such values computed for each row (they run after aggregation, once
  * for each group); the statement's text within `TEXT_BUDGET` times the
- * plain statement's (a question may name its own); where a question
+ * plain statement's; where a question
  * filters on a time, that a range of the stored column chooses what the
  * engine reads (`narrows`); and the statement of a wall-clock time moved
  * in a zone growing by a step for each move.
@@ -40,12 +47,10 @@ import { type PlanShape, planShape } from "./plans.ts";
  * (written with the dialect's own `param`), so the two differ only by the
  * checks; for a moved time, against the same moves with no zone. They run
  * in `PAIRS` interleaved pairs, each first every other pair, timed by this
- * process's processor time where the engine runs in it (SQLite, DuckDB,
- * PGlite, the Redshift stand-in) and by the clock where it is a server
- * (PostgreSQL, ClickHouse, MariaDB, InfluxDB); the ratio is the median of
- * the pairs' ratios, and its spread their quartiles. Each question aims
- * at a ratio, `BUDGET` unless it names its
- * own (`MOVES`). A time fails the suite only past its aim times `NOISE`,
+ * process's processor time where the engine runs in it (`Engine.inProcess`)
+ * and by the clock where it is a server; the ratio is the median of the
+ * pairs' ratios, and its spread their quartiles. Each question aims at a
+ * ratio, `BUDGET` unless the engine's descriptor names its own. A time fails the suite only past its aim times `NOISE`,
  * far outside the noise measured here: with a dozen other processes on the
  * machine (load average 20 to 100), the median ratio of a statement
  * against itself (`NOVI_COST_REPORT` measures it as `same statement`)
@@ -59,6 +64,13 @@ import { type PlanShape, planShape } from "./plans.ts";
  * of an instant and of a wall-clock time. With `NOVI_COST_ONLY` naming a
  * pattern, only the questions whose name it matches are timed, and with
  * `NOVI_COST_ENGINES` (`mariadb,postgres`) only those engines.
+ *
+ * Where an engine differs from what a question is held to (a plan that
+ * reads more by design, an aim of its own, a question it refuses), its
+ * descriptor says so with why (`differences.costs`, by the question's
+ * name); what follows from what it keeps (an index, a table in a key's
+ * order, values that are not finite) is worked out here from the
+ * descriptor.
  */
 
 const ROWS = 1_000_000;
@@ -78,9 +90,6 @@ const PAIRS = 11;
 const REPORTED_PAIRS = 5;
 /** Pairs of a budgeted moved time, whose ratios are far above the noise and whose runs take seconds. */
 const MOVE_PAIRS = 3;
-/** The ratio `question` aims at on `engine`. */
-const aimOf = (question: Question, engine: Engine): number =>
-  question.aim?.[engine.name] ?? question.aim?.[engine.id] ?? BUDGET;
 const REPORT = process.env.NOVI_COST_REPORT;
 const REPORTING = REPORT !== undefined && REPORT !== "";
 const ONLY = process.env.NOVI_COST_ONLY;
@@ -94,165 +103,143 @@ const chosen = (engine: { id: string; name: string }): boolean =>
 /** Whether `question` is timed in this run (`NOVI_COST_ONLY`). */
 const asked = (question: { name: string }): boolean =>
   ONLY === undefined || ONLY === "" || new RegExp(ONLY).test(question.name);
-/** The engines that run in this process, whose work is this process's processor time. */
-const IN_PROCESS: ReadonlySet<string> = new Set(["sqlite", "duckdb", "postgres", "redshift"]);
-/**
- * Whether `engine` runs in this process: by its name, since PostgreSQL on
- * a server shares PGlite's id, and Redshift only as the stand-in.
- */
-const inProcess = (engine: Engine): boolean =>
-  IN_PROCESS.has(engine.name) && (engine.id !== "redshift" || engine.standIn);
 
-interface Types {
-  int: string;
-  double: string;
-  date: string;
-  instant: string;
-  text: string;
-  /** A date and time without a zone; ClickHouse has none, and its `DateTime` is an instant. */
-  local: string;
+/** How `engine` differs from what the test holds `question` to (`differences.costs`). */
+const costOf = (engine: Engine, question: { name: string }): QuestionCost | undefined =>
+  engine.descriptor.differences.costs?.[question.name];
+
+/** The ratio `question` aims at on `engine`: its descriptor's, by instance where it says, or `BUDGET`. */
+function aimOf(question: Question, engine: Engine): number {
+  const aim = costOf(engine, question)?.aim;
+  if (aim === undefined) return BUDGET;
+  return typeof aim === "number" ? aim : (aim[engine.name] ?? BUDGET);
 }
 
-const TYPES: Record<EngineId, Types> = {
-  sqlite: {
-    int: "INTEGER",
-    double: "REAL",
-    date: "TEXT",
-    instant: "TEXT",
-    text: "TEXT",
-    local: "TEXT",
-  },
-  duckdb: {
-    int: "INTEGER",
-    double: "DOUBLE",
-    date: "DATE",
-    instant: "TIMESTAMPTZ",
-    text: "VARCHAR",
-    local: "TIMESTAMP",
-  },
-  postgres: {
-    int: "integer",
-    double: "double precision",
-    date: "date",
-    instant: "timestamptz",
-    text: "text",
-    local: "timestamp",
-  },
-  redshift: {
-    int: "integer",
-    double: "double precision",
-    date: "date",
-    instant: "timestamptz",
-    text: "varchar(20)",
-    local: "timestamp",
-  },
-  clickhouse: {
-    int: "Int32",
-    double: "Float64",
-    date: "Date",
-    instant: "DateTime",
-    text: "String",
-    local: "DateTime",
-  },
-  mariadb: {
-    int: "int",
-    double: "double",
-    date: "date",
-    instant: "timestamp(3)",
-    text: "varchar(20)",
-    local: "datetime(3)",
-  },
-  mysql: {
-    int: "int",
-    double: "double",
-    date: "date",
-    instant: "timestamp(3)",
-    text: "varchar(20)",
-    local: "datetime(3)",
-  },
-  // InfluxDB's tables hold times only in `time`: days, instants, and readings are text.
-  influxdb: {
-    int: "Int64",
-    double: "Float64",
-    date: "Utf8",
-    instant: "Utf8",
-    text: "Utf8",
-    local: "Utf8",
-  },
-};
-
-const mysqlFamily = (engine: EngineId) => engine === "mariadb" || engine === "mysql";
-
-/**
- * How each engine's driver reports `lt`: SQLite's text as ISO text, read
- * as a reading where it has no offset; ClickHouse's as the instant it is.
- */
-const LOCAL_STORAGE: Partial<Record<EngineId, ColumnInfo["temporalStorage"]>> = {
-  sqlite: "iso-text",
-  clickhouse: "instant",
-};
-
-/** A table name as each engine quotes it. */
-function table(engine: EngineId, name: string): string {
-  // As the open engine names it (InfluxDB's tables carry a prefix of the test process's own).
-  const open = opened.get(engine);
-  if (open !== undefined) return nativeTable(open, name);
-  const quote = (part: string) => (mysqlFamily(engine) ? `\`${part}\`` : `"${part}"`);
-  const schema = SCHEMAS[engine];
-  return schema === null ? quote(name) : `${quote(schema)}.${quote(name)}`;
-}
-
-/** The engines opened, by id. */
-const opened = new Map<EngineId, Engine>();
-
-/** The first instant of `facts`, in epoch seconds. */
+/** The first instant of `facts`, in epoch seconds: 2020-01-01. */
 const START = 1_577_836_800;
+/** Its day, in days from 1970-01-01. */
+const FIRST_DAY = START / 86_400;
 
-/** The rows of `load`, as values, for an engine whose SQL cannot insert (`Engine.append`). */
-function loadRows(): SqlParam[][] {
-  const day = (n: number) =>
-    new Date(Date.UTC(2020, 0, 1) + (n % 1000) * 86_400_000).toISOString().slice(0, 10);
-  return Array.from({ length: ROWS }, (_, n): SqlParam[] => {
-    const at = new Date((START + n * 97) * 1000).toISOString();
-    return [
-      n,
-      (((n % 100000) * 7919) % 100000) / 100 + 0.5,
-      (n % 100) + 1,
-      day(n),
-      at,
-      `k${n % 50}`,
-      `${at.slice(0, 10)} ${at.slice(11, 19)}`,
-    ];
-  });
+/**
+ * Row `n` of `facts`, as values, for an engine whose SQL cannot insert
+ * (`Engine.append`): what `load` writes in SQL.
+ */
+function factsRow(n: number): SqlParam[] {
+  const at = new Date((START + n * 97) * 1000).toISOString();
+  const day = new Date((FIRST_DAY + (n % 1000)) * 86_400_000).toISOString().slice(0, 10);
+  return [
+    n,
+    (((n % 100000) * 7919) % 100000) / 100 + 0.5,
+    (n % 100) + 1,
+    day,
+    at,
+    String(n % 50),
+    `${at.slice(0, 10)} ${at.slice(11, 19)}`,
+  ];
 }
 
 /**
- * The million rows of `facts`: `x` ordinary doubles, `i` 1 to 100, `d` a
- * day of three years, `at` an instant 97 seconds after the one before from
- * 2020, `t` one of 50 texts, and `lt` the reading of UTC's clock at `at`,
- * stored without a zone.
+ * `facts`, a million rows: `x` ordinary doubles, `i` 1 to 100, `d` a day of
+ * three years, `at` an instant 97 seconds after the one before from 2020,
+ * `t` the text of one of 50 numbers, and `lt` the reading of UTC's clock at
+ * `at`, stored without a zone; with an index of `d` and of `at` where the
+ * engine keeps one (`rangeIndex`), made before the rows.
  */
-function load(engine: EngineId): string {
-  const target = table(engine, "facts");
-  const start = START;
-  const columns = (n: string, cast: (sql: string) => string) =>
-    `${n}, ${cast(`(((${n} % 100000) * 7919) % 100000)`)} / 100 + 0.5, ${n} % 100 + 1`;
-  switch (engine) {
-    case "sqlite":
-      return `WITH RECURSIVE seq(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM seq WHERE n < ${ROWS - 1}) INSERT INTO ${target} SELECT ${columns("n", (sql) => `CAST(${sql} AS REAL)`)}, DATE('2020-01-01', '+' || (n % 1000) || ' days'), STRFTIME('%Y-%m-%dT%H:%M:%fZ', ${start} + n * 97, 'unixepoch'), 'k' || (n % 50), STRFTIME('%Y-%m-%d %H:%M:%S', ${start} + n * 97, 'unixepoch') FROM seq`;
-    case "duckdb":
-      return `INSERT INTO ${target} SELECT ${columns("range", (sql) => `CAST(${sql} AS DOUBLE)`)}, DATE '2020-01-01' + CAST(range % 1000 AS INTEGER), TIMESTAMPTZ '2020-01-01 00:00:00+00' + to_seconds(range * 97), 'k' || (range % 50), TIMESTAMP '2020-01-01 00:00:00' + to_seconds(range * 97) FROM range(${ROWS})`;
-    case "clickhouse":
-      return `INSERT INTO ${target} SELECT ${columns("number", (sql) => `toFloat64(${sql})`)}, toDate('2020-01-01') + (number % 1000), toDateTime(${start} + number * 97), concat('k', toString(number % 50)), toDateTime(${start} + number * 97) FROM numbers(${ROWS})`;
-    case "mariadb":
-    case "mysql":
-      return `INSERT INTO ${target} SELECT ${columns("seq", (sql) => `CAST(${sql} AS DOUBLE)`)}, DATE '2020-01-01' + INTERVAL (seq % 1000) DAY, FROM_UNIXTIME(${start} + seq * 97), CONCAT('k', seq % 50), FROM_UNIXTIME(${start} + seq * 97) FROM \`${SCHEMAS[engine]}\`.seq_0_to_${ROWS - 1}`;
-    default:
-      return `INSERT INTO ${target} SELECT ${columns("n", (sql) => `CAST(${sql} AS double precision)`)}, DATE '2020-01-01' + (n % 1000), TIMESTAMPTZ '2020-01-01 00:00:00+00' + n * 97 * INTERVAL '1 second', 'k' || (n % 50), TIMESTAMP '2020-01-01 00:00:00' + n * 97 * INTERVAL '1 second' FROM generate_series(0, ${ROWS - 1}) AS seq(n)`;
+async function createFacts(engine: Engine): Promise<void> {
+  const { types, rangeIndex, asDouble, asText, times } = engine.descriptor;
+  await engine.create(
+    "facts",
+    [
+      ["id", types.integer],
+      ["x", types.double],
+      ["i", types.integer],
+      ["d", types.date],
+      ["at", types.commonInstant],
+      ["t", types.shortText],
+      ["lt", types.local],
+    ],
+    [],
+  );
+  if (!isLacking(rangeIndex)) {
+    for (const column of ["d", "at"]) {
+      await engine.raw(rangeIndex(nativeTable(engine, "facts"), `facts_${column}`, column), []);
+    }
   }
+  const moment = (n: string) => `(${START} + ${n} * 97)`;
+  await insertNumbers(
+    engine,
+    "facts",
+    { from: 0, to: ROWS - 1 },
+    (n) => [
+      n,
+      `${asDouble(`(((${n} % 100000) * 7919) % 100000)`)} / 100 + 0.5`,
+      `${n} % 100 + 1`,
+      times.date(`(${FIRST_DAY} + ${n} % 1000)`),
+      times.instant(moment(n)),
+      asText(`${n} % 50`),
+      times.local(moment(n)),
+    ],
+    factsRow,
+  );
 }
 
-function relations(engine: EngineId): RelationInfo[] {
+/** Rows of `kept`. */
+const KEPT_ROWS = 200_000;
+
+/**
+ * Where the engine keeps `kept` in the order of `x` and stores values that
+ * are not finite: a double's first rows are read as two branches, its
+ * finite values in the stored order and the others apart.
+ */
+const branches = (descriptor: EngineDescriptor): boolean =>
+  !isLacking(descriptor.orderedTable) && storedNonFinite(descriptor).length > 0;
+
+/**
+ * Where, besides, `x` is the table's key, not a sort key: the first groups
+ * are read through the key, once for each end of their range.
+ */
+const keyedBranches = (descriptor: EngineDescriptor): boolean =>
+  branches(descriptor) && descriptor.differences.keyless === undefined;
+
+/** Why a range of `x` does not choose what the engine reads of `kept`, where it does not. */
+function keptUnnarrowed(descriptor: EngineDescriptor): string | undefined {
+  if (isLacking(descriptor.orderedTable)) return descriptor.orderedTable.lacking;
+  if (storedNonFinite(descriptor).length === 0) {
+    return "it stores nothing that is not finite: its key is read in order, with no range";
+  }
+  return undefined;
+}
+
+/**
+ * `kept`: `x` a distinct double in each row, and on an engine that stores
+ * them, the infinities and not a number, which are missing and sort last.
+ * Where the engine can keep it, the table is kept in `x`'s order
+ * (`orderedTable`).
+ */
+async function createKept(engine: Engine): Promise<void> {
+  const { types, orderedTable, statistics } = engine.descriptor;
+  const name = nativeTable(engine, "kept");
+  const columns: [string, string][] = [
+    ["x", types.double],
+    ["i", types.integer],
+  ];
+  if (isLacking(orderedTable)) await engine.create("kept", columns, []);
+  else await engine.raw(orderedTable(name, columns), []);
+  await insertNumbers(
+    engine,
+    "kept",
+    { from: 0, to: KEPT_ROWS - 1 },
+    (n) => [`${n} * 1.5 + 0.25`, `${n} % 100`],
+    (n) => [n * 1.5 + 0.25, n % 100],
+  );
+  for (const value of storedNonFinite(engine.descriptor)) {
+    await engine.raw(`INSERT INTO ${name} VALUES (${value}, 0)`, []);
+  }
+  if (statistics !== undefined) await engine.raw(statistics(name), []);
+}
+
+/** The test tables as the engine's driver reports them. */
+function relations(descriptor: EngineDescriptor): RelationInfo[] {
   const column = (
     name: string,
     baseType: ColumnInfo["baseType"],
@@ -271,218 +258,93 @@ function relations(engine: EngineId): RelationInfo[] {
     display: null,
     fingerprint: null,
   });
-  const types = TYPES[engine];
+  const { types, schema } = descriptor;
+  const ordered = !isLacking(descriptor.orderedTable);
+  const keyless = descriptor.differences.keyless !== undefined;
   return [
     {
-      schema: SCHEMAS[engine],
+      schema,
       name: "facts",
       displayName: "Facts",
       columns: [
-        column("id", "integer", types.int),
+        column("id", "integer", types.integer),
         column("x", "float", types.double),
-        column("i", "integer", types.int),
+        column("i", "integer", types.integer),
         column("d", "date", types.date, "date"),
-        column("at", "datetime", types.instant, "instant"),
-        column("t", "string", types.text),
-        column("lt", "datetime", types.local, LOCAL_STORAGE[engine] ?? "local"),
+        column("at", "datetime", types.commonInstant, "instant"),
+        column("t", "string", types.shortText),
+        column("lt", "datetime", types.local, "local"),
       ],
     },
     {
-      schema: SCHEMAS[engine],
+      schema,
       name: "keys",
       displayName: "Keys",
-      columns: [column("k", "integer", types.int), column("w", "float", types.double)],
+      columns: [column("k", "integer", types.integer), column("w", "float", types.double)],
     },
     {
-      schema: SCHEMAS[engine],
+      schema,
       name: "kept",
       displayName: "Kept",
       columns: [
-        { ...column("x", "float", types.double), primaryKey: KEPT_BY_KEY.has(engine) },
-        column("i", "integer", types.int),
+        { ...column("x", "float", types.double), primaryKey: ordered && !keyless },
+        column("i", "integer", types.integer),
       ],
-      sortKey: engine === "clickhouse" ? ["x"] : [],
+      sortKey: ordered && keyless ? ["x"] : [],
     },
   ];
-}
-
-/** Rows of `kept`. */
-const KEPT_ROWS = 200_000;
-/**
- * The engines that keep `kept` in the order of `x` as its primary key;
- * ClickHouse's is its sort key. Redshift's key is not enforced and keeps
- * no index (its stand-in would make one).
- */
-const KEPT_BY_KEY: ReadonlySet<EngineId> = new Set(["sqlite", "postgres", "mariadb", "mysql"]);
-
-/**
- * `kept`: `x` a distinct double in each row, and on an engine that stores
- * them, the infinities and not a number, which are missing and sort last.
- * Where the engine can keep it, the table is kept in `x`'s order: its key,
- * or ClickHouse's sort key.
- */
-async function createKept(engine: Engine): Promise<void> {
-  const types = TYPES[engine.id];
-  const name = table(engine.id, "kept");
-  const unbounded =
-    engine.id === "sqlite"
-      ? ["9e999", "-9e999"]
-      : engine.id === "clickhouse"
-        ? ["inf", "-inf", "nan"]
-        : mysqlFamily(engine.id) || engine.id === "influxdb"
-          ? []
-          : ["Infinity", "-Infinity", "NaN"].map((text) => `CAST('${text}' AS ${types.double})`);
-  if (engine.id === "influxdb" || engine.id === "duckdb") {
-    await engine.create(
-      "kept",
-      [
-        ["x", types.double],
-        ["i", types.int],
-      ],
-      [],
-    );
-  } else if (engine.id === "clickhouse") {
-    await engine.raw(`CREATE TABLE ${name} (x Float64, i Int32) ENGINE = MergeTree ORDER BY x`, []);
-  } else {
-    const q = (part: string) => (mysqlFamily(engine.id) ? `\`${part}\`` : `"${part}"`);
-    const key = KEPT_BY_KEY.has(engine.id) ? " PRIMARY KEY" : "";
-    await engine.raw(
-      `CREATE TABLE ${name} (${q("x")} ${types.double}${key}, ${q("i")} ${types.int})`,
-      [],
-    );
-  }
-  const rows = Array.from({ length: KEPT_ROWS }, (_, n): SqlParam[] => [n * 1.5 + 0.25, n % 100]);
-  if (engine.append !== undefined) {
-    await engine.append("kept", rows);
-    return;
-  }
-  const values = (n: string) => `${n} * 1.5 + 0.25, ${n} % 100`;
-  const insert =
-    engine.id === "sqlite"
-      ? `WITH RECURSIVE seq(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM seq WHERE n < ${KEPT_ROWS - 1}) INSERT INTO ${name} SELECT ${values("n")} FROM seq`
-      : engine.id === "duckdb"
-        ? `INSERT INTO ${name} SELECT ${values("range")} FROM range(${KEPT_ROWS})`
-        : engine.id === "clickhouse"
-          ? `INSERT INTO ${name} SELECT ${values("number")} FROM numbers(${KEPT_ROWS})`
-          : mysqlFamily(engine.id)
-            ? `INSERT INTO ${name} SELECT ${values("seq")} FROM \`${SCHEMAS[engine.id]}\`.seq_0_to_${KEPT_ROWS - 1}`
-            : `INSERT INTO ${name} SELECT ${values("n")} FROM generate_series(0, ${KEPT_ROWS - 1}) AS seq(n)`;
-  await engine.raw(insert, []);
-  for (const value of unbounded) await engine.raw(`INSERT INTO ${name} VALUES (${value}, 0)`, []);
-  if (engine.id === "postgres" || engine.id === "redshift") await engine.raw(`ANALYZE ${name}`, []);
 }
 
 interface Question {
   name: string;
   stage: Stage;
   /** The statement a person would write, with the same bound parameters. */
-  plain: (engine: EngineId) => Sql;
+  plain: (engine: Engine) => Sql;
   /** The table it reads first, where not `facts`. */
   source?: "kept";
-  /** The tables it reads; one where not given. */
-  tables?: number;
-  /** Where an engine reads more, by design: how many, and why. */
-  tablesOn?: Partial<Record<EngineId, number>>;
-  /** The aggregate states the plain statement keeps. */
-  states: number;
-  /** Where an engine keeps more, by design: how many, and why. */
-  statesOn?: Partial<Record<EngineId, number>>;
-  /**
-   * Where an engine's plan checks a value for each row by design: how many
-   * checks it shows, and why.
-   */
-  perRowOn?: Partial<Record<EngineId, { checks: number; why: string }>>;
+  /** The tables it reads: one where not given, or as what the engine keeps decides. */
+  tables?: number | ((descriptor: EngineDescriptor) => number);
+  /** The aggregate states the plain statement keeps, or as what the engine keeps decides. */
+  states: number | ((descriptor: EngineDescriptor) => number);
   /** The zone the question is asked in, where not UTC. */
   zone?: string;
-  /**
-   * The ratio of its time to the plain statement's aimed at, where not
-   * `BUDGET`: by engine name (`postgres (server)`) or id.
-   */
-  aim?: Partial<Record<string, number>>;
-  /** The most its text may be, as a multiple of the plain statement's, where not `TEXT_BUDGET`. */
-  text?: Partial<Record<EngineId, number>>;
-  /** The engines that refuse it before it runs, and the reason a test finds in the refusal. */
-  refusedOn?: Partial<Record<EngineId, RegExp>>;
   /** Interleaved pairs it is timed in, where not `PAIRS`. */
   pairs?: number;
-  /** Engines it is timed on only where `NOVI_COST_REPORT` asks, and why. */
-  untimed?: Partial<Record<EngineId, string>>;
   /**
    * The column whose range must choose what the engine reads, where the
-   * plan says (`PlanShape.narrowed`): `facts` has an index on `at`, a
-   * minmax index on ClickHouse; and the engines whose storage of it has
-   * no such range, and why.
+   * plan says (`PlanShape.narrowed`), unless `unless` gives why not for
+   * what the engine keeps.
    */
-  narrows?: { column: string; except?: Partial<Record<EngineId, string>> };
+  narrows?: { column: string; unless: (descriptor: EngineDescriptor) => string | undefined };
 }
+
+/** A number of the question's, or as what the engine keeps decides. */
+const decided = (
+  value: number | ((descriptor: EngineDescriptor) => number),
+  descriptor: EngineDescriptor,
+): number => (typeof value === "number" ? value : value(descriptor));
 
 const x = col("x");
 const i = col("i");
 const sum = (expr: Expr) => call("sum", [expr]);
 /** `facts`, or another table, as the engine names it. */
-const named = (engine: EngineId, name: string): Sql => raw(table(engine, name));
-const [X, I, D, T, AT] = ["x", "i", "d", "t", "at"].map(ident) as [Sql, Sql, Sql, Sql, Sql];
-const plainFrom = (engine: EngineId, select: Sql, rest: Sql = raw("")) =>
+const named = (engine: Engine, name: string): Sql => raw(nativeTable(engine, name));
+const [X, I, D, T] = ["x", "i", "d", "t"].map(ident) as [Sql, Sql, Sql, Sql];
+const plainFrom = (engine: Engine, select: Sql, rest: Sql = raw("")) =>
   sql`SELECT ${select} FROM ${named(engine, "facts")}${rest}`;
-const asDouble = (engine: EngineId, value: Sql) =>
-  sql`CAST(${value} AS ${raw(engine === "clickhouse" ? "Float64" : mysqlFamily(engine) || engine === "influxdb" ? "DOUBLE" : TYPES[engine].double)})`;
+/** A column of a plain statement as the engine quotes it, in SQL text. */
+const quoted = (engine: Engine, name: string): string => engine.dialect.quoteIdentifier(name);
 const one = () => param(1, "integer");
 /** A join of `keys` on `on`; its schema is each engine's (`compiled`). */
 const join = (on: Expr): Stage["joins"] => [
   { alias: "k", source: { type: "table", schema: null, table: "keys" }, strategy: "inner", on },
 ];
-const joined = (engine: EngineId, select: Sql, on: Sql) =>
+const joined = (engine: Engine, select: Sql, on: Sql) =>
   sql`SELECT ${select} FROM ${named(engine, "facts")} AS f JOIN ${named(engine, "keys")} AS k ON ${on}`;
 
-/**
- * What a wall-clock time moved in a named zone is held to, against the
- * same moves of the stored reading with no zone: one move, and five (a day
- * and an hour in turn). Each aim is what the engine reached, a little
- * over; 3 is reached on ClickHouse, nearly on InfluxDB. Where a zone's
- * conversions are the engine's own (DuckDB's ICU, PostgreSQL's), each
- * costs several plain moves, and R2 takes two to show the stored reading
- * as its instant does and two to show the moved one; SQLite calls two
- * functions Novi gives it;
- * MariaDB and MySQL convert from UTC alone, checking the offsets either
- * side of each reading, and compute each copy of a repeated part; so does
- * InfluxDB, whose text grows too with the check that a time is before
- * 2100, where its zone data ends, written on each copy of a reading.
- * `docs/architecture.md`, "What the rules cost", has the numbers.
- */
-const MOVES: Record<number, Pick<Question, "aim" | "text" | "refusedOn" | "pairs" | "untimed">> = {
-  1: {
-    aim: {
-      sqlite: 4.5,
-      duckdb: 20,
-      postgres: 12,
-      "postgres (server)": 8,
-      redshift: 550,
-      clickhouse: 3,
-      mariadb: 45,
-      mysql: 45,
-      influxdb: 4,
-    },
-    text: { mariadb: 130, mysql: 150, redshift: 50, influxdb: 65 },
-    pairs: MOVE_PAIRS,
-    untimed: { redshift: "a run takes 45 s on the stand-in, whose planner copies each part" },
-  },
-  5: {
-    aim: {
-      sqlite: 11,
-      duckdb: 70,
-      postgres: 70,
-      "postgres (server)": 110,
-      // By the clock, on a statement of a few milliseconds: 6 to 12 on a loaded machine.
-      clickhouse: 9,
-      mariadb: 110,
-      mysql: 110,
-      influxdb: 9,
-    },
-    text: { postgres: 35, mariadb: 300, mysql: 350, influxdb: 180 },
-    refusedOn: { redshift: /too deeply for Amazon Redshift/ },
-    pairs: MOVE_PAIRS,
-  },
-};
+/** The name of the budgeted question of a wall-clock time moved `steps` times. */
+const movedName = (steps: number): string =>
+  `a wall-clock time moved ${steps === 1 ? "a day" : `${steps} times`}`;
 
 /** The budgeted questions: the four of the budget, a sum for each group, and ordinary questions on dates, text, and joins. */
 const BUDGETED: Question[] = [
@@ -522,10 +384,11 @@ const BUDGETED: Question[] = [
     name: "weighted average",
     stage: { aggregations: [{ name: "v", expr: call("/", [sum(call("*", [x, i])), sum(i)]) }] },
     plain: (engine) =>
-      plainFrom(engine, sql`SUM(${X} * ${I}) / ${asDouble(engine, sql`SUM(${I})`)}`),
+      plainFrom(
+        engine,
+        sql`SUM(${X} * ${I}) / ${raw(engine.descriptor.asDouble(`SUM(${quoted(engine, "i")})`))}`,
+      ),
     states: 2,
-    // ClickHouse sums 32-bit whole numbers in 64 bits, and counts the rows to know the sum fits.
-    statesOn: { clickhouse: 3 },
   },
   {
     name: "grouped sum",
@@ -586,7 +449,7 @@ const BUDGETED: Question[] = [
     },
     // The two ranges of the hour, as a person who knew them would write them.
     plain: (engine) => {
-      const at = engine === "influxdb" ? sql`CAST(${AT} AS TIMESTAMP)` : AT;
+      const at = raw(engine.descriptor.times.read(quoted(engine, "at")));
       const instant = (text: string) => param(Date.parse(text), "instant");
       const within = (from: string, to: string) =>
         sql`(${at} >= ${instant(from)} AND ${at} < ${instant(to)})`;
@@ -600,18 +463,8 @@ const BUDGETED: Question[] = [
     zone: "Pacific/Chatham",
     narrows: {
       column: "at",
-      except: {
-        sqlite: "its instants are ISO text, read as R1 says, never as a range of the text",
-      },
-    },
-    untimed: {
-      sqlite: "its instants are ISO text, each read as R1 says: a filter on them reads every row",
-      ...Object.fromEntries(
-        (["postgres", "redshift", "mariadb", "mysql"] as const).map((id) => [
-          id,
-          "an index reads its rows in a tenth of a millisecond: the time is the statement's planning, not its reading",
-        ]),
-      ),
+      unless: (descriptor) =>
+        isLacking(descriptor.rangeIndex) ? descriptor.rangeIndex.lacking : undefined,
     },
   },
   {
@@ -634,31 +487,8 @@ const BUDGETED: Question[] = [
     plain: (engine) =>
       sql`SELECT ${X}, ${I} FROM ${named(engine, "kept")} ORDER BY ${X} LIMIT ${raw("100")}`,
     states: 0,
-    // Where it stores what is not finite, the table is read twice, as two
-    // branches; SQLite reads the missing values as three ranges of its key.
-    tablesOn: { sqlite: 4, postgres: 2, clickhouse: 2 },
-    // The first 100 rows of each branch sorted again, against the first 100
-    // of the key: a few hundredths of a millisecond on SQLite and PGlite.
-    // DuckDB and Redshift keep no order: each sorts every row, by the
-    // double read as finite. ClickHouse reads two branches by the clock.
-    aim: {
-      sqlite: 3.2,
-      postgres: 2,
-      "postgres (server)": 1.7,
-      duckdb: 1.6,
-      redshift: 2,
-      clickhouse: 2.5,
-    },
-    narrows: {
-      column: "x",
-      except: {
-        clickhouse: "its sort key is read in order and stops at the limit, which is no range",
-        mariadb: "it stores nothing that is not finite: its key is read in order, with no range",
-        mysql: "it stores nothing that is not finite: its key is read in order, with no range",
-        duckdb: "no order is kept: every row is sorted, by the plain statement too",
-        redshift: "no order is kept: every row is sorted, by the plain statement too",
-      },
-    },
+    tables: (descriptor) => (branches(descriptor) ? 2 : 1),
+    narrows: { column: "x", unless: keptUnnarrowed },
   },
   {
     // The first groups by the same double: the rows of those groups read
@@ -674,51 +504,26 @@ const BUDGETED: Question[] = [
     },
     plain: (engine) =>
       sql`SELECT ${X}, COUNT(*) FROM ${named(engine, "kept")} GROUP BY ${X} ORDER BY ${X} LIMIT ${raw("100")}`,
-    states: 1,
     // Where it stores what is not finite: the key read for each end of the
-    // first groups' range, then each branch (SQLite reads the missing
-    // values as three ranges of its key); the least and the greatest of
+    // first groups' range, then each branch; the least and the greatest of
     // the first 100 values, found once.
-    tablesOn: { sqlite: 6, postgres: 4 },
-    statesOn: { sqlite: 3, postgres: 3 },
-    perRowOn: {
-      postgres: {
-        checks: 1,
-        why: "a double's groups are its values read as finite, for each row of the first groups and each missing one",
-      },
-      clickhouse: {
-        checks: 1,
-        why: "a double's groups are its values read as finite, for each row: its sort key's groups are not narrowed",
-      },
-      redshift: {
-        checks: 3,
-        why: "a double's groups are its values read as finite, for each row: the stand-in's plan names the read in a sort and two outputs",
-      },
-    },
-    // The first groups' rows and the missing ones grouped and sorted again,
-    // against the first 100 entries of the key: a few hundredths of a
-    // millisecond on SQLite and PGlite.
-    aim: { sqlite: 3.6, postgres: 2.3, "postgres (server)": 2.1 },
-    narrows: {
-      column: "x",
-      except: {
-        clickhouse:
-          "its sort key's values repeat: the first groups' bound would read the whole table",
-        mariadb: "it stores nothing that is not finite: its key is read in order, with no range",
-        mysql: "it stores nothing that is not finite: its key is read in order, with no range",
-        duckdb: "no order is kept: every row is grouped, by the plain statement too",
-        redshift: "no order is kept: every row is grouped, by the plain statement too",
-      },
-    },
+    tables: (descriptor) => (keyedBranches(descriptor) ? 4 : 1),
+    states: (descriptor) => (keyedBranches(descriptor) ? 3 : 1),
+    narrows: { column: "x", unless: keptUnnarrowed },
   },
+  // What a wall-clock time moved in a named zone is held to, against the same
+  // moves of the stored reading with no zone: one move, and five (a day and
+  // an hour in turn). Each engine's aim is what it reached, a little over, in
+  // its descriptor with why; `docs/architecture.md`, "What the rules cost",
+  // has the numbers.
   ...[1, 5].map(
     (steps): Question => ({
-      name: `a wall-clock time moved ${steps === 1 ? "a day" : `${steps} times`}`,
+      name: movedName(steps),
       stage: { aggregations: [{ name: "m", expr: call("max", [moved(steps, "lt")]) }] },
       plain: (engine) => plainMoved(engine, Math.ceil(steps / 2), Math.floor(steps / 2), "lt"),
       states: 1,
       zone: "America/New_York",
-      ...MOVES[steps],
+      pairs: MOVE_PAIRS,
     }),
   ),
 ];
@@ -732,37 +537,12 @@ function moved(steps: number, column = "at"): Expr {
   return expr;
 }
 
-/** The latest `column` moved by `days` and `hours` with no zone, as each engine writes it. */
-function plainMoved(engine: EngineId, days: number, hours: number, column = "at"): Sql {
-  const at = ident(column);
-  switch (engine) {
-    case "sqlite":
-      return plainFrom(
-        engine,
-        sql`MAX(STRFTIME('%Y-%m-%dT%H:%M:%fZ', ${at}, ${raw(`'+${days} days', '+${hours} hours'`)}))`,
-      );
-    case "duckdb":
-      return plainFrom(
-        engine,
-        sql`MAX(${at} + ${raw(`INTERVAL '${days} days' + INTERVAL '${hours} hours'`)})`,
-      );
-    case "clickhouse":
-      return plainFrom(engine, sql`max(addHours(addDays(${at}, ${raw(`${days}), ${hours}`)}))`);
-    case "mariadb":
-    case "mysql":
-      return plainFrom(
-        engine,
-        sql`MAX(${at} + ${raw(`INTERVAL ${days} DAY + INTERVAL ${hours} HOUR`)})`,
-      );
-    case "influxdb":
-      // Its times are text.
-      return plainFrom(
-        engine,
-        sql`MAX(CAST(${at} AS TIMESTAMP) + ${raw(`INTERVAL '${days} days ${hours} hours'`)})`,
-      );
-    default:
-      return plainFrom(engine, sql`MAX(${at} + ${raw(`INTERVAL '${days} days ${hours} hours'`)})`);
-  }
+/** The latest `column` moved by `days` and `hours` with no zone, as the engine's SQL writes it. */
+function plainMoved(engine: Engine, days: number, hours: number, column = "at"): Sql {
+  return plainFrom(
+    engine,
+    sql`MAX(${raw(engine.descriptor.times.add(quoted(engine, column), days, hours))})`,
+  );
 }
 
 /** Ten operations on each row, a product and a sum in turn. */
@@ -810,66 +590,9 @@ function movesOf(column: "at" | "lt", steps: number): Question {
   };
 }
 
-let engines: Engine[] = [];
-beforeAll(async () => {
-  engines = await openEngines();
-  for (const engine of engines) opened.set(engine.id, engine);
-  for (const engine of engines.filter(chosen)) {
-    const types = TYPES[engine.id];
-    await engine.create(
-      "facts",
-      [
-        ["id", types.int],
-        ["x", types.double],
-        ["i", types.int],
-        ["d", types.date],
-        ["at", types.instant],
-        ["t", types.text],
-        ["lt", types.local],
-      ],
-      [],
-    );
-    // ClickHouse's tables here are in the order rows came, and skip granules
-    // by an index of each one's least and greatest value, built as rows come.
-    if (engine.id === "clickhouse") {
-      await engine.raw(
-        `ALTER TABLE ${table(engine.id, "facts")} ADD INDEX facts_at "at" TYPE minmax GRANULARITY 1`,
-        [],
-      );
-    }
-    if (engine.append !== undefined) await engine.append("facts", loadRows());
-    else await engine.raw(load(engine.id), []);
-    // InfluxDB's tables are sorted by time, and take no index.
-    if (engine.id !== "clickhouse" && engine.id !== "influxdb") {
-      await engine.raw(`CREATE INDEX facts_d ON ${table(engine.id, "facts")} (d)`, []);
-      const at = mysqlFamily(engine.id) ? "`at`" : '"at"';
-      await engine.raw(`CREATE INDEX facts_at ON ${table(engine.id, "facts")} (${at})`, []);
-    }
-    await engine.create(
-      "keys",
-      [
-        ["k", types.int],
-        ["w", types.double],
-      ],
-      Array.from({ length: 100 }, (_, index): SqlParam[] => [index + 1, index + 1.5]),
-    );
-    await createKept(engine);
-  }
-}, 600_000);
-afterAll(async () => {
-  for (const engine of engines) {
-    // An engine whose SQL cannot write drops its tables as it closes.
-    if (chosen(engine) && engine.append === undefined) {
-      await engine.raw(`DROP TABLE ${table(engine.id, "facts")}`, []);
-      await engine.raw(`DROP TABLE ${table(engine.id, "kept")}`, []);
-    }
-    await engine.close();
-  }
-});
-
 /** The question compiled for `engine`, or why it is refused. */
 function compiled(engine: Engine, question: Question) {
-  const schema = SCHEMAS[engine.id];
+  const schema = engine.descriptor.schema;
   const joins = question.stage.joins?.map((each) => ({
     ...each,
     source: { type: "table" as const, schema, table: "keys" },
@@ -881,7 +604,7 @@ function compiled(engine: Engine, question: Question) {
     source: { type: "table", schema, table: question.source ?? "facts" },
     stages: [joins === undefined ? question.stage : { ...question.stage, joins }],
   };
-  const resolved = resolve(query, metadataFrom(relations(engine.id)));
+  const resolved = resolve(query, metadataFrom(relations(engine.descriptor)));
   expect(resolved.diagnostics).toEqual([]);
   return tryCompile(resolved, engine.dialect, {
     reportTimeZone: question.zone ?? "UTC",
@@ -911,7 +634,7 @@ const quantile = (values: readonly number[], p: number): number => {
  */
 async function once(engine: Engine, request: Request): Promise<number> {
   const run = () => engine.raw(request.text, request.params, request.kinds);
-  if (inProcess(engine)) {
+  if (engine.inProcess) {
     const before = process.cpuUsage();
     await run();
     const used = process.cpuUsage(before);
@@ -1022,8 +745,8 @@ async function measure(
   count: number,
   timed = true,
 ): Promise<{ shape?: PlanShape; measured: Measured }> {
-  const plain = render(question.plain(engine.id), engine.dialect);
-  const clock = inProcess(engine) ? ("cpu" as const) : ("wall" as const);
+  const plain = render(question.plain(engine), engine.dialect);
+  const clock = engine.inProcess ? ("cpu" as const) : ("wall" as const);
   const base = {
     engine: engine.name,
     question: question.name,
@@ -1044,119 +767,186 @@ async function measure(
   };
 }
 
-describe("what the rules about values ordinary tables do not hold cost", () => {
-  it("keeps each budgeted question's plan the plain statement's, its text in budget, and its time far from the plain one's", async () => {
-    for (const engine of engines.filter(chosen)) {
-      for (const question of BUDGETED.filter(asked)) {
-        const timed = REPORTING || question.untimed?.[engine.id] === undefined;
-        const { shape, measured: result } = await measure(
-          engine,
-          question,
-          question.pairs ?? PAIRS,
-          timed,
-        );
-        measured.push({ ...result, aim: aimOf(question, engine) });
-        const name = { engine: engine.name, question: question.name };
-        const refusal = question.refusedOn?.[engine.id];
-        expect
-          .soft({
-            ...name,
-            refused: refusal === undefined ? result.refused : refusal.test(result.refused ?? ""),
-          })
-          .toEqual({ ...name, refused: refusal === undefined ? undefined : true });
-        if (result.refused !== undefined) continue;
-        if (shape !== undefined) {
-          const narrows = question.narrows;
-          const narrowed =
-            narrows === undefined ||
-            narrows.except?.[engine.id] !== undefined ||
-            shape.narrowed?.includes(narrows.column) !== false;
-          expect
-            .soft({
-              ...name,
-              scans: shape.scans,
-              states: shape.states ?? question.states,
-              perRow:
-                question.perRowOn?.[engine.id] === undefined
-                  ? (shape.perRow ?? [])
-                  : (shape.perRow?.length ?? 0),
-              narrowed,
-            })
-            .toEqual({
-              ...name,
-              scans: question.tablesOn?.[engine.id] ?? question.tables ?? 1,
-              states: question.statesOn?.[engine.id] ?? question.states,
-              perRow: question.perRowOn?.[engine.id]?.checks ?? [],
-              narrowed: true,
-            });
-        }
-        expect
-          .soft({
-            ...name,
-            chars: result.chars,
-            within:
-              (result.chars ?? Infinity) <=
-              (question.text?.[engine.id] ?? TEXT_BUDGET) * result.plainChars,
-          })
-          .toEqual({ ...name, chars: result.chars, within: true });
-        if (!timed) continue;
-        expect
-          .soft({
-            ...name,
-            ratio: result.ratio,
-            far: (result.ratio ?? Infinity) > aimOf(question, engine) * NOISE[result.clock],
-          })
-          .toEqual({ ...name, ratio: result.ratio, far: false });
-      }
-    }
-  }, 1_800_000);
+/** Why the questions timed for the record are skipped. */
+const UNREPORTED = "Timed for the record only where NOVI_COST_REPORT names a file";
 
-  it("grows the statement of a wall-clock time moved in a zone by a step for each move", () => {
-    for (const engine of engines.filter(chosen)) {
-      const sizes = [1, 3, 5].map((steps) => {
-        const result = compiled(engine, movesOf("lt", steps));
-        return result.ok ? result.request.text.length : undefined;
-      });
-      const [one, three, five] = sizes;
-      if (engine.id === "redshift") {
-        // Its planner may copy each move into each of its uses: refused past a size.
-        expect({ engine: engine.name, five }).toEqual({ engine: engine.name, five: undefined });
-        continue;
+forEachDialect((descriptor) => {
+  describe("the cost test's differences", () => {
+    it("name only budgeted questions and the engine's instances, each with why", () => {
+      const questions = new Set(BUDGETED.map((question) => question.name));
+      const instances = new Set(descriptor.instances.map((instance) => instance.name));
+      for (const [name, cost] of Object.entries(descriptor.differences.costs ?? {})) {
+        const aims = typeof cost.aim === "object" ? Object.keys(cost.aim) : [];
+        expect({
+          name,
+          asked: questions.has(name),
+          why: cost.why !== "",
+          instances: aims.filter((each) => !instances.has(each)),
+        }).toEqual({ name, asked: true, why: true, instances: [] });
       }
-      // A day and an hour more each time: the second pair adds no more than the first.
-      const first = (three ?? Infinity) - (one ?? Infinity);
-      const second = (five ?? Infinity) - (three ?? Infinity);
-      expect
-        .soft({ engine: engine.name, sizes, linear: second <= first * 1.1 })
-        .toEqual({ engine: engine.name, sizes, linear: true });
+    });
+  });
+});
+
+/** Why a case is skipped on an engine `NOVI_COST_ENGINES` leaves out. */
+const LEFT_OUT = "NOVI_COST_ENGINES leaves the engine out";
+
+forEachEngine(({ engines, it }) => {
+  beforeAll(async () => {
+    for (const engine of engines.filter(chosen)) {
+      const { types } = engine.descriptor;
+      await createFacts(engine);
+      await engine.create(
+        "keys",
+        [
+          ["k", types.integer],
+          ["w", types.double],
+        ],
+        Array.from({ length: 100 }, (_, index): SqlParam[] => [index + 1, index + 1.5]),
+      );
+      await createKept(engine);
+    }
+  }, 600_000);
+  afterAll(async () => {
+    // An engine whose SQL cannot write drops its tables as it closes.
+    for (const engine of engines.filter(chosen)) {
+      if (engine.append !== undefined) continue;
+      await engine.raw(`DROP TABLE ${nativeTable(engine, "facts")}`, []);
+      await engine.raw(`DROP TABLE ${nativeTable(engine, "kept")}`, []);
     }
   });
 
-  it.runIf(REPORTING)(
-    "measures a statement against itself, for the noise",
-    async () => {
+  describe("what the rules about values ordinary tables do not hold cost", () => {
+    it("keeps each budgeted question's plan the plain statement's, its text in budget, and its time far from the plain one's", async (context) => {
+      for (const engine of engines) {
+        if (!chosen(engine)) {
+          context.skip(LEFT_OUT);
+          return;
+        }
+        const { descriptor } = engine;
+        for (const question of BUDGETED.filter(asked)) {
+          const cost = costOf(engine, question);
+          const timed = REPORTING || cost?.untimed === undefined;
+          const { shape, measured: result } = await measure(
+            engine,
+            question,
+            question.pairs ?? PAIRS,
+            timed,
+          );
+          measured.push({ ...result, aim: aimOf(question, engine) });
+          const name = { engine: engine.name, question: question.name };
+          const refusal = cost?.refused;
+          expect
+            .soft({
+              ...name,
+              refused: refusal === undefined ? result.refused : refusal.test(result.refused ?? ""),
+            })
+            .toEqual({ ...name, refused: refusal === undefined ? undefined : true });
+          if (result.refused !== undefined) continue;
+          if (shape !== undefined) {
+            const narrows = question.narrows;
+            const narrowed =
+              narrows === undefined ||
+              cost?.unnarrowed !== undefined ||
+              narrows.unless(descriptor) !== undefined ||
+              shape.narrowed?.includes(narrows.column) !== false;
+            const states = cost?.states ?? decided(question.states, descriptor);
+            expect
+              .soft({
+                ...name,
+                scans: shape.scans,
+                states: shape.states ?? states,
+                perRow:
+                  cost?.perRow === undefined ? (shape.perRow ?? []) : (shape.perRow?.length ?? 0),
+                narrowed,
+              })
+              .toEqual({
+                ...name,
+                scans: cost?.tables ?? decided(question.tables ?? 1, descriptor),
+                states,
+                perRow: cost?.perRow ?? [],
+                narrowed: true,
+              });
+          }
+          expect
+            .soft({
+              ...name,
+              chars: result.chars,
+              within: (result.chars ?? Infinity) <= (cost?.text ?? TEXT_BUDGET) * result.plainChars,
+            })
+            .toEqual({ ...name, chars: result.chars, within: true });
+          if (!timed) continue;
+          expect
+            .soft({
+              ...name,
+              ratio: result.ratio,
+              far: (result.ratio ?? Infinity) > aimOf(question, engine) * NOISE[result.clock],
+            })
+            .toEqual({ ...name, ratio: result.ratio, far: false });
+        }
+      }
+    }, 1_800_000);
+
+    it("grows the statement of a wall-clock time moved in a zone by a step for each move", (context) => {
+      for (const engine of engines) {
+        if (!chosen(engine)) {
+          context.skip(LEFT_OUT);
+          return;
+        }
+        const sizes = [1, 3, 5].map((steps) => {
+          const result = compiled(engine, movesOf("lt", steps));
+          return result.ok ? result.request.text.length : undefined;
+        });
+        const [one, three, five] = sizes;
+        if (costOf(engine, { name: movedName(5) })?.refused !== undefined) {
+          // Refused past a size, as its descriptor says.
+          expect({ engine: engine.name, five }).toEqual({ engine: engine.name, five: undefined });
+          continue;
+        }
+        // A day and an hour more each time: the second pair adds no more than the first.
+        const first = (three ?? Infinity) - (one ?? Infinity);
+        const second = (five ?? Infinity) - (three ?? Infinity);
+        expect
+          .soft({ engine: engine.name, sizes, linear: second <= first * 1.1 })
+          .toEqual({ engine: engine.name, sizes, linear: true });
+      }
+    });
+
+    it("measures a statement against itself, for the noise", async (context) => {
+      if (!REPORTING) {
+        context.skip(UNREPORTED);
+        return;
+      }
       const question = BUDGETED.find((each) => each.name === "ratio of two sums") as Question;
-      for (const engine of engines.filter(chosen)) {
-        const plain = render(question.plain(engine.id), engine.dialect);
+      for (const engine of engines) {
+        if (!chosen(engine)) {
+          context.skip(LEFT_OUT);
+          return;
+        }
+        const plain = render(question.plain(engine), engine.dialect);
         const timing = await pairs(engine, plain, plain, PAIRS);
         measured.push({
           engine: engine.name,
           question: "same statement",
-          clock: inProcess(engine) ? "cpu" : "wall",
+          clock: engine.inProcess ? "cpu" : "wall",
           plainChars: plain.text.length,
           chars: plain.text.length,
           ...timing,
           load: loadAverage(),
         });
       }
-    },
-    1_800_000,
-  );
+    }, 1_800_000);
 
-  it.runIf(REPORTING)(
-    "times a join on a double, a chain of operations, and chains of moved times, or refuses them",
-    async () => {
-      for (const engine of engines.filter(chosen)) {
+    it("times a join on a double, a chain of operations, and chains of moved times, or refuses them", async (context) => {
+      if (!REPORTING) {
+        context.skip(UNREPORTED);
+        return;
+      }
+      for (const engine of engines) {
+        if (!chosen(engine)) {
+          context.skip(LEFT_OUT);
+          return;
+        }
         for (const question of REPORTED.filter(asked)) {
           const { measured: result } = await measure(engine, question, REPORTED_PAIRS);
           measured.push(result);
@@ -1166,7 +956,6 @@ describe("what the rules about values ordinary tables do not hold cost", () => {
           }).toEqual({ ...result, settled: true });
         }
       }
-    },
-    3_600_000,
-  );
+    }, 3_600_000);
+  });
 });

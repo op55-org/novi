@@ -1,9 +1,9 @@
 import type { BaseType, ColumnExpr, Expr, NamedExpr, Stage, StructuredQuery } from "@novi/core";
 import { call, col, lit, metadataFrom, typeFamily } from "@novi/core";
 import { builtinFunctions, describe as describeQuery, resolve } from "@novi/query";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { describe, expect } from "vitest";
 import { compile, supportedFunctions } from "../src/index.ts";
-import { type Engine, openEngines, run, tidy, type Value } from "./engines.ts";
+import { expectAgreed, forEachEngine, run, tidy, type Value } from "./engines.ts";
 import { type EngineId, relations, tableQuery } from "./fixtures.ts";
 
 /**
@@ -146,65 +146,62 @@ function fits(value: Value, type: BaseType): boolean {
   }
 }
 
-let engines: Engine[] = [];
-beforeAll(async () => {
-  engines = await openEngines();
-});
-afterAll(async () => {
-  for (const engine of engines) await engine.close();
-});
-
-describe("describe() against the engines", () => {
-  const SEEDS = Array.from({ length: 60 }, (_, index) => index + 1);
-  for (const seed of SEEDS) {
-    it(`query ${seed}`, async () => {
-      const build = generate(seed);
-      let reference: Value[][] | undefined;
-      for (const engine of engines) {
-        const metadata = metadataFrom(relations(engine.id));
-        const query = build(engine.id);
-        const supports = supportedFunctions(engine.dialect, builtinFunctions());
-        const resolved = resolve(query, metadata, { supports });
-        // An engine that cannot compute a measure is left out, as its data sources refuse it.
-        const unsupported = resolved.diagnostics.filter(
-          (diagnostic) => diagnostic.code === "unsupported-function",
-        );
-        if (unsupported.length > 0 && unsupported.length === resolved.diagnostics.length) continue;
-        expect(resolved.diagnostics).toEqual([]);
-        const columns = describeQuery(query, metadata);
-        const compiled = compile(resolved, engine.dialect, {
-          reportTimeZone: "America/New_York",
-          weekStart: 0,
-        });
-        expect(compiled.columns).toEqual(columns);
-        const raw = await engine.raw(
-          compiled.request.text,
-          compiled.request.params,
-          compiled.request.kinds,
-        );
-        for (const row of raw) expect(row).toHaveLength(columns.length);
-        const rows = tidy(
-          await run(engine, compiled.request, compiled.decoding, {
+forEachEngine(({ engines, it }) => {
+  describe("describe() against the engines", () => {
+    const SEEDS = Array.from({ length: 60 }, (_, index) => index + 1);
+    for (const seed of SEEDS) {
+      it(`query ${seed}`, async (context) => {
+        const build = generate(seed);
+        for (const engine of engines) {
+          const metadata = metadataFrom(relations(engine.id));
+          const query = build(engine.id);
+          const supports = supportedFunctions(engine.dialect, builtinFunctions());
+          const resolved = resolve(query, metadata, { supports });
+          // A measure the engine cannot compute is refused by its data sources: the case does not apply.
+          const unsupported = resolved.diagnostics.filter(
+            (diagnostic) => diagnostic.code === "unsupported-function",
+          );
+          if (unsupported.length > 0 && unsupported.length === resolved.diagnostics.length) {
+            const lacks = Object.entries(engine.descriptor.differences.lacks ?? {});
+            const used = JSON.stringify(query);
+            const reasons = lacks.filter(([fn]) => used.includes(`"fn":"${fn}"`));
+            context.skip(reasons.map(([, reason]) => reason).join(" "));
+            return;
+          }
+          expect(resolved.diagnostics).toEqual([]);
+          const columns = describeQuery(query, metadata);
+          const compiled = compile(resolved, engine.dialect, {
             reportTimeZone: "America/New_York",
-            sourceTimeZone: "UTC",
-          }),
-        );
-        for (const row of rows) {
-          row.forEach((value, index) => {
-            const column = columns[index];
-            expect({
-              column: column?.name,
-              value,
-              fits: fits(value, column?.baseType ?? "unknown"),
-            }).toMatchObject({
-              fits: true,
-            });
+            weekStart: 0,
           });
+          expect(compiled.columns).toEqual(columns);
+          const raw = await engine.raw(
+            compiled.request.text,
+            compiled.request.params,
+            compiled.request.kinds,
+          );
+          for (const row of raw) expect(row).toHaveLength(columns.length);
+          const rows = tidy(
+            await run(engine, compiled.request, compiled.decoding, {
+              reportTimeZone: "America/New_York",
+              sourceTimeZone: "UTC",
+            }),
+          );
+          for (const row of rows) {
+            row.forEach((value, index) => {
+              const column = columns[index];
+              expect({
+                column: column?.name,
+                value,
+                fits: fits(value, column?.baseType ?? "unknown"),
+              }).toMatchObject({
+                fits: true,
+              });
+            });
+          }
+          expectAgreed(engine, rows);
         }
-        if (reference === undefined) reference = rows;
-        else
-          expect({ engine: engine.name, rows }).toEqual({ engine: engine.name, rows: reference });
-      }
-    });
-  }
+      });
+    }
+  });
 });

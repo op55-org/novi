@@ -1,10 +1,12 @@
 import type { ColumnInfo, Expr, Stage } from "@novi/core";
 import { call, col, custom, isNoviError, lit, metadataFrom } from "@novi/core";
 import { lex, resolve } from "@novi/query";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { compile, redshift, tryCompile } from "../src/index.ts";
-import { type Engine, openEngines } from "./engines.ts";
-import { DATASOURCE, relations, SCHEMAS, tableQuery } from "./fixtures.ts";
+import { REDSHIFT } from "./engines/redshift.ts";
+import { type Engine, forEachEngine } from "./engines.ts";
+import { DATASOURCE, relations, schemaOf, tableQuery } from "./fixtures.ts";
+import { expectBinding } from "./harness.ts";
 
 /**
  * What must hold in Redshift statements themselves, beyond what the suites
@@ -320,6 +322,13 @@ describe("Redshift statements", () => {
     expect(bound("99999999999999999999")).toBe("CAST($1 AS DECIMAL(20, 0))");
   });
 
+  it("bind exact numbers as written: 38 digits, and 37 after the point", () => {
+    expectBinding(redshift, [
+      ["99999999999999999999999999999999999999", "bound"],
+      [`0.${"1".repeat(37)}`, "bound"],
+    ]);
+  });
+
   it("write no backslash, which Redshift reads as an escape in every string", () => {
     const request = compiled("products", {
       custom: [
@@ -401,209 +410,224 @@ describe("Redshift errors", () => {
   });
 });
 
-describe("Redshift's whole numbers, on the engine", () => {
-  // Each of Redshift's number types at its smallest and largest.
-  const LIMITS = {
-    s: ["-32768", "32767"],
-    i: ["-2147483648", "2147483647"],
-    b: ["-9223372036854775808", "9223372036854775807"],
-    d: ["-99999999999999999999999999999999999999", "99999999999999999999999999999999999999"],
-  };
-  const TYPES = { s: "smallint", i: "integer", b: "bigint", d: "numeric(38,0)" };
-  let engines: Engine[] = [];
-  let engine: Engine;
-  beforeAll(async () => {
-    engines = await openEngines();
-    engine = engines.find((candidate) => candidate.id === "redshift") as Engine;
-    await engine.create(
-      "limits",
-      [["id", "integer"], ...Object.entries(TYPES)],
-      [0, 1].map((row) => [row + 1, ...Object.values(LIMITS).map((pair) => pair[row] as string)]),
-    );
-  });
-  afterAll(async () => {
-    for (const each of engines) await each.close();
-  });
-
-  const column = (name: string, baseType: ColumnInfo["baseType"]): ColumnInfo => ({
-    name,
-    displayName: name,
-    baseType,
-    databaseType: null,
-    semanticType: null,
-    temporalStorage: null,
-    primaryKey: name === "id",
-    foreignKey: null,
-    visibility: "visible",
-    display: null,
-    fingerprint: null,
-  });
-  const metadata = metadataFrom([
-    {
-      schema: SCHEMAS.redshift,
-      name: "limits",
-      displayName: "Limits",
-      columns: [
-        column("id", "integer"),
-        column("s", "integer"),
-        column("i", "integer"),
-        column("b", "integer"),
-        column("d", "decimal"),
-      ],
-    },
-  ]);
-  /** Each row's value of `expr`, as the engine's text: exact, past a double's precision. */
-  const values = async (expr: Expr): Promise<string[]> => {
-    const query = {
-      type: "structured" as const,
-      version: 1 as const,
-      datasourceId: DATASOURCE,
-      source: { type: "table" as const, schema: SCHEMAS.redshift, table: "limits" },
-      stages: [
-        {
-          custom: [{ name: "v", expr }],
-          fields: [custom("v")],
-          orderBy: [{ by: col("id"), direction: "asc" as const }],
-        },
-      ],
-    };
-    const compiled = compile(resolve(query, metadata), redshift, {
-      reportTimeZone: "UTC",
-      weekStart: 1,
-    });
-    const rows = await engine.raw(compiled.request.text, compiled.request.params);
-    return rows.map((row) => String(row[0]));
-  };
-
-  it("adds, subtracts, multiplies, and negates SMALLINT and INTEGER columns without overflowing them", async () => {
-    expect(await values(call("+", [col("s"), col("s")]))).toEqual(["-65536", "65534"]);
-    expect(await values(call("+", [col("i"), col("i")]))).toEqual(["-4294967296", "4294967294"]);
-    expect(await values(call("-", [col("s"), lit(1)]))).toEqual(["-32769", "32766"]);
-    expect(await values(call("*", [col("s"), col("s")]))).toEqual(["1073741824", "1073676289"]);
-    expect(await values(call("*", [col("i"), col("i")]))).toEqual([
-      "4611686018427387904",
-      "4611686014132420609",
-    ]);
-    expect(await values(call("-", [col("s")]))).toEqual(["32768", "-32767"]);
-    expect(await values(call("-", [col("i")]))).toEqual(["2147483648", "-2147483647"]);
-    expect(await values(call("abs", [col("s")]))).toEqual(["32768", "32767"]);
-    expect(await values(call("abs", [col("i")]))).toEqual(["2147483648", "2147483647"]);
-  });
-
-  it("rounds whole-number columns past their type's range", async () => {
-    // With digits, round gives a double on every engine; without, a whole number.
-    expect(await values(call("round", [col("s"), lit(-1)]))).toEqual(["-32770", "32770"]);
-    expect(await values(call("round", [col("i"), lit(-1)]))).toEqual(["-2147483650", "2147483650"]);
-    expect(await values(call("round", [col("b")]))).toEqual([...LIMITS.b]);
-  });
-
-  it("fails, rather than wraps, where a result does not fit a BIGINT", async () => {
-    // A DECIMAL(38) past 38 digits fails on Redshift too; PostgreSQL widens it, so only a cluster shows it.
-    await expect(values(call("+", [col("b"), col("b")]))).rejects.toThrow(/out of range|overflow/i);
-    await expect(values(call("-", [col("b")]))).rejects.toThrow(/out of range|overflow/i);
-  });
-});
-
-describe("Redshift's text and reals, on the engine", () => {
-  let engines: Engine[] = [];
-  let engine: Engine;
-  // Cut at 65,535 characters, "%" and the needle lose its last character and the "%" after it.
-  const long = `${"x".repeat(65_534)}y`;
-  beforeAll(async () => {
-    engines = await openEngines();
-    engine = engines.find((candidate) => candidate.id === "redshift") as Engine;
-    await engine.create(
-      "texts",
-      [
-        ["id", "integer"],
-        ["a", "varchar(65535)"],
-        ["b", "varchar(65535)"],
-        ["c", "char(5)"],
-        ["r", "real"],
-      ],
-      [[1, long, long, "ab", "10.00001049041748"]],
-    );
-  });
-  afterAll(async () => {
-    for (const each of engines) await each.close();
-  });
-
-  const info = (
-    name: string,
-    baseType: ColumnInfo["baseType"],
-    databaseType: string,
-  ): ColumnInfo => ({
-    name,
-    displayName: name,
-    baseType,
-    databaseType,
-    semanticType: null,
-    temporalStorage: null,
-    primaryKey: name === "id",
-    foreignKey: null,
-    visibility: "visible",
-    display: null,
-    fingerprint: null,
-  });
-  const metadata = metadataFrom([
-    {
-      schema: SCHEMAS.redshift,
-      name: "texts",
-      displayName: "Texts",
-      columns: [
-        info("id", "integer", "integer"),
-        info("a", "string", "character varying(65535)"),
-        info("b", "string", "character varying(65535)"),
-        info("c", "string", "character(5)"),
-        info("r", "float", "real"),
-      ],
-    },
-  ]);
-  const run = async (stage: Stage) => {
-    const compiled = compile(
-      resolve(
-        {
-          type: "structured",
-          version: 1,
-          datasourceId: DATASOURCE,
-          source: { type: "table", schema: SCHEMAS.redshift, table: "texts" },
-          stages: [stage],
-        },
-        metadata,
-      ),
-      redshift,
-      { reportTimeZone: "UTC", weekStart: 1 },
-    );
-    return {
-      text: compiled.request.text,
-      rows: await engine.raw(compiled.request.text, compiled.request.params),
-    };
-  };
-
-  it("match a needle as long as the text, which a cast of the pattern would cut", async () => {
-    for (const caseSensitive of [true, false]) {
-      const { rows } = await run({
-        filters: [call("contains", [col("a"), col("b")], { caseSensitive })],
-        fields: [col("id")],
+forEachEngine(
+  ({ engines, it }) => {
+    describe("Redshift's whole numbers, on the engine", () => {
+      // Each of Redshift's number types at its smallest and largest.
+      const LIMITS = {
+        s: ["-32768", "32767"],
+        i: ["-2147483648", "2147483647"],
+        b: ["-9223372036854775808", "9223372036854775807"],
+        d: ["-99999999999999999999999999999999999999", "99999999999999999999999999999999999999"],
+      };
+      const TYPES = { s: "smallint", i: "integer", b: "bigint", d: "numeric(38,0)" };
+      let engine: Engine;
+      beforeAll(async () => {
+        const [opened] = engines;
+        if (opened === undefined) return;
+        engine = opened;
+        await engine.create(
+          "limits",
+          [["id", "integer"], ...Object.entries(TYPES)],
+          [0, 1].map((row) => [
+            row + 1,
+            ...Object.values(LIMITS).map((pair) => pair[row] as string),
+          ]),
+        );
       });
-      expect({ caseSensitive, rows }).toEqual({ caseSensitive, rows: [[1]] });
-    }
-  });
 
-  it("read a CHAR without its padding, so its ends match", async () => {
-    const { rows } = await run({
-      filters: [call("ends-with", [col("c"), lit("b")], { caseSensitive: true })],
-      fields: [col("c")],
+      const column = (name: string, baseType: ColumnInfo["baseType"]): ColumnInfo => ({
+        name,
+        displayName: name,
+        baseType,
+        databaseType: null,
+        semanticType: null,
+        temporalStorage: null,
+        primaryKey: name === "id",
+        foreignKey: null,
+        visibility: "visible",
+        display: null,
+        fingerprint: null,
+      });
+      const metadata = metadataFrom([
+        {
+          schema: schemaOf("redshift"),
+          name: "limits",
+          displayName: "Limits",
+          columns: [
+            column("id", "integer"),
+            column("s", "integer"),
+            column("i", "integer"),
+            column("b", "integer"),
+            column("d", "decimal"),
+          ],
+        },
+      ]);
+      /** Each row's value of `expr`, as the engine's text: exact, past a double's precision. */
+      const values = async (expr: Expr): Promise<string[]> => {
+        const query = {
+          type: "structured" as const,
+          version: 1 as const,
+          datasourceId: DATASOURCE,
+          source: { type: "table" as const, schema: schemaOf("redshift"), table: "limits" },
+          stages: [
+            {
+              custom: [{ name: "v", expr }],
+              fields: [custom("v")],
+              orderBy: [{ by: col("id"), direction: "asc" as const }],
+            },
+          ],
+        };
+        const compiled = compile(resolve(query, metadata), redshift, {
+          reportTimeZone: "UTC",
+          weekStart: 1,
+        });
+        const rows = await engine.raw(compiled.request.text, compiled.request.params);
+        return rows.map((row) => String(row[0]));
+      };
+
+      it("adds, subtracts, multiplies, and negates SMALLINT and INTEGER columns without overflowing them", async () => {
+        expect(await values(call("+", [col("s"), col("s")]))).toEqual(["-65536", "65534"]);
+        expect(await values(call("+", [col("i"), col("i")]))).toEqual([
+          "-4294967296",
+          "4294967294",
+        ]);
+        expect(await values(call("-", [col("s"), lit(1)]))).toEqual(["-32769", "32766"]);
+        expect(await values(call("*", [col("s"), col("s")]))).toEqual(["1073741824", "1073676289"]);
+        expect(await values(call("*", [col("i"), col("i")]))).toEqual([
+          "4611686018427387904",
+          "4611686014132420609",
+        ]);
+        expect(await values(call("-", [col("s")]))).toEqual(["32768", "-32767"]);
+        expect(await values(call("-", [col("i")]))).toEqual(["2147483648", "-2147483647"]);
+        expect(await values(call("abs", [col("s")]))).toEqual(["32768", "32767"]);
+        expect(await values(call("abs", [col("i")]))).toEqual(["2147483648", "2147483647"]);
+      });
+
+      it("rounds whole-number columns past their type's range", async () => {
+        // With digits, round gives a double on every engine; without, a whole number.
+        expect(await values(call("round", [col("s"), lit(-1)]))).toEqual(["-32770", "32770"]);
+        expect(await values(call("round", [col("i"), lit(-1)]))).toEqual([
+          "-2147483650",
+          "2147483650",
+        ]);
+        expect(await values(call("round", [col("b")]))).toEqual([...LIMITS.b]);
+      });
+
+      it("fails, rather than wraps, where a result does not fit a BIGINT", async () => {
+        // A DECIMAL(38) past 38 digits fails on Redshift too; PostgreSQL widens it, so only a cluster shows it.
+        await expect(values(call("+", [col("b"), col("b")]))).rejects.toThrow(
+          /out of range|overflow/i,
+        );
+        await expect(values(call("-", [col("b")]))).rejects.toThrow(/out of range|overflow/i);
+      });
     });
-    expect(rows).toEqual([["ab"]]);
-  });
+  },
+  { of: [REDSHIFT] },
+);
 
-  it("send a REAL as the double that is exactly its value", async () => {
-    // A REAL's eight digits, 10.000010, read back as 10.000009536743164.
-    const { text, rows } = await run({ fields: [col("r")] });
-    // Read as a double; an infinity or not-a-number is made missing as the
-    // result is read, since nothing in the statement compares it.
-    expect(text).toContain(`CAST(t0."r" AS DOUBLE PRECISION) AS c0`);
-    expect(rows).toEqual([[10.00001049041748]]);
-  });
-});
+forEachEngine(
+  ({ engines, it }) => {
+    describe("Redshift's text and reals, on the engine", () => {
+      let engine: Engine;
+      // Cut at 65,535 characters, "%" and the needle lose its last character and the "%" after it.
+      const long = `${"x".repeat(65_534)}y`;
+      beforeAll(async () => {
+        const [opened] = engines;
+        if (opened === undefined) return;
+        engine = opened;
+        await engine.create(
+          "texts",
+          [
+            ["id", "integer"],
+            ["a", "varchar(65535)"],
+            ["b", "varchar(65535)"],
+            ["c", "char(5)"],
+            ["r", "real"],
+          ],
+          [[1, long, long, "ab", "10.00001049041748"]],
+        );
+      });
+
+      const info = (
+        name: string,
+        baseType: ColumnInfo["baseType"],
+        databaseType: string,
+      ): ColumnInfo => ({
+        name,
+        displayName: name,
+        baseType,
+        databaseType,
+        semanticType: null,
+        temporalStorage: null,
+        primaryKey: name === "id",
+        foreignKey: null,
+        visibility: "visible",
+        display: null,
+        fingerprint: null,
+      });
+      const metadata = metadataFrom([
+        {
+          schema: schemaOf("redshift"),
+          name: "texts",
+          displayName: "Texts",
+          columns: [
+            info("id", "integer", "integer"),
+            info("a", "string", "character varying(65535)"),
+            info("b", "string", "character varying(65535)"),
+            info("c", "string", "character(5)"),
+            info("r", "float", "real"),
+          ],
+        },
+      ]);
+      const run = async (stage: Stage) => {
+        const compiled = compile(
+          resolve(
+            {
+              type: "structured",
+              version: 1,
+              datasourceId: DATASOURCE,
+              source: { type: "table", schema: schemaOf("redshift"), table: "texts" },
+              stages: [stage],
+            },
+            metadata,
+          ),
+          redshift,
+          { reportTimeZone: "UTC", weekStart: 1 },
+        );
+        return {
+          text: compiled.request.text,
+          rows: await engine.raw(compiled.request.text, compiled.request.params),
+        };
+      };
+
+      it("match a needle as long as the text, which a cast of the pattern would cut", async () => {
+        for (const caseSensitive of [true, false]) {
+          const { rows } = await run({
+            filters: [call("contains", [col("a"), col("b")], { caseSensitive })],
+            fields: [col("id")],
+          });
+          expect({ caseSensitive, rows }).toEqual({ caseSensitive, rows: [[1]] });
+        }
+      });
+
+      it("read a CHAR without its padding, so its ends match", async () => {
+        const { rows } = await run({
+          filters: [call("ends-with", [col("c"), lit("b")], { caseSensitive: true })],
+          fields: [col("c")],
+        });
+        expect(rows).toEqual([["ab"]]);
+      });
+
+      it("send a REAL as the double that is exactly its value", async () => {
+        // A REAL's eight digits, 10.000010, read back as 10.000009536743164.
+        const { text, rows } = await run({ fields: [col("r")] });
+        // Read as a double; an infinity or not-a-number is made missing as the
+        // result is read, since nothing in the statement compares it.
+        expect(text).toContain(`CAST(t0."r" AS DOUBLE PRECISION) AS c0`);
+        expect(rows).toEqual([[10.00001049041748]]);
+      });
+    });
+  },
+  { of: [REDSHIFT] },
+);

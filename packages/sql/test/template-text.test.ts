@@ -1,21 +1,9 @@
 import { lex, templateTags } from "@novi/query";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import {
-  clickhouse,
-  type Dialect,
-  duckdb,
-  influxdb,
-  influxql,
-  mariadb,
-  mysql,
-  type NativeLanguage,
-  postgres,
-  redshift,
-  renderNative,
-  sqlite,
-} from "../src/index.ts";
-import { type Engine, openEngines } from "./engines.ts";
-import { DATASOURCE, type EngineId } from "./fixtures.ts";
+import { describe, expect, it } from "vitest";
+import { type Dialect, type NativeLanguage, renderNative } from "../src/index.ts";
+import { DESCRIPTORS } from "./engines/index.ts";
+import { DATASOURCE } from "./fixtures.ts";
+import { NESTED } from "./nested-arrays.ts";
 import { between, mulberry32, pick } from "./random.ts";
 
 /**
@@ -27,17 +15,13 @@ import { between, mulberry32, pick } from "./random.ts";
  * Novi ships.
  */
 
-const LANGUAGES: [string, Dialect | NativeLanguage][] = [
-  ["sqlite", sqlite],
-  ["duckdb", duckdb],
-  ["postgres", postgres],
-  ["redshift", redshift],
-  ["clickhouse", clickhouse],
-  ["mysql", mysql],
-  ["mariadb", mariadb],
-  ["influxdb", influxdb],
-  ["influxql", influxql],
-];
+/** Every language Novi ships, by name: each registered engine's (`EngineDescriptor.languages`). */
+const LANGUAGES: [string, Dialect | NativeLanguage][] = DESCRIPTORS.flatMap((descriptor) =>
+  descriptor.languages.map((language): [string, Dialect | NativeLanguage] => [
+    "target" in language ? language.id : descriptor.id,
+    language,
+  ]),
+);
 
 const options = { reportTimeZone: "UTC", weekStart: 1, now: Date.parse("2026-03-10T15:00:00Z") };
 
@@ -62,40 +46,10 @@ function rendered(text: string, language: Dialect | NativeLanguage): string {
   }
 }
 
-/** The three texts that were rewritten, each with the engines that run it and their answer. */
-const NESTED: { text: string; engines: EngineId[]; answer: unknown }[] = [
-  {
-    text: "SELECT ARRAY[[1,2],[3,4]] AS a",
-    engines: ["duckdb", "postgres", "clickhouse", "influxdb"],
-    answer: [
-      [
-        ["1", "2"],
-        ["3", "4"],
-      ],
-    ],
-  },
-  {
-    text: "SELECT [[1,2],[3,4]] AS a",
-    engines: ["duckdb", "clickhouse", "influxdb"],
-    answer: [
-      [
-        ["1", "2"],
-        ["3", "4"],
-      ],
-    ],
-  },
-  {
-    text: "SELECT arr[[1]] AS a FROM (SELECT [5,6] AS arr) AS t",
-    engines: ["clickhouse"],
-    answer: [["5"]],
-  },
-  { text: "SELECT [[1]] AS a", engines: ["duckdb", "clickhouse", "influxdb"], answer: [[["1"]]] },
-];
-
 describe("text with no tag", () => {
   it("is rendered exactly as written in every language", () => {
     for (const [name, language] of LANGUAGES) {
-      for (const { text } of NESTED) {
+      for (const text of Object.values(NESTED)) {
         expect(rendered(text, language), `${name}: ${text}`).toBe(text);
       }
     }
@@ -176,32 +130,4 @@ describe("text with no tag", () => {
       }
     }
   });
-});
-
-describe("a nested array on the engines that take one", () => {
-  let engines: Engine[] = [];
-  beforeAll(async () => {
-    engines = (await openEngines()).filter((engine) => !engine.standIn);
-  }, 300_000);
-  afterAll(async () => {
-    for (const engine of engines) await engine.close();
-  });
-
-  it("answers what the engine answers for the text as written", async () => {
-    const leaves = (value: unknown): unknown =>
-      Array.isArray(value) ? value.map(leaves) : String(value);
-    let ran = 0;
-    for (const engine of engines) {
-      for (const { text, engines: takes, answer } of NESTED) {
-        if (!takes.includes(engine.id)) continue;
-        const request = renderNative(native(text, engine.dialect), {}, engine.dialect, options);
-        expect(request.text, `${engine.name}: ${text}`).toBe(text);
-        const rows = await engine.raw(request.text, request.params, request.kinds);
-        expect(rows.map(leaves), `${engine.name}: ${text}`).toEqual([answer]);
-        ran += 1;
-      }
-    }
-    // DuckDB and PostgreSQL on PGlite are always here.
-    expect(ran).toBeGreaterThanOrEqual(3);
-  }, 120_000);
 });

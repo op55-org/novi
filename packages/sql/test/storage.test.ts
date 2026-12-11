@@ -1,66 +1,17 @@
-import type { ColumnInfo, Expr, RelationInfo, StructuredQuery, TemporalStorage } from "@novi/core";
+import type { Expr, RelationInfo, StructuredQuery } from "@novi/core";
 import { call, col, lit, metadataFrom, parseIsoText } from "@novi/core";
 import { resolve, resolveRelativeTimes } from "@novi/query";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { compile, type Dialect } from "../src/index.ts";
-import { DIALECTS, dialect as dialectById } from "./dialects.ts";
-import { type Engine, openEngines, run } from "./engines.ts";
-import { DATASOURCE, INTEGER, SCHEMAS, TEXT } from "./fixtures.ts";
+import { describe, expect, it } from "vitest";
+import { compile } from "../src/index.ts";
+import { type EngineDescriptor, forEachDialect, forEachEngine, run } from "./engines.ts";
+import { DATASOURCE, schemaOf } from "./fixtures.ts";
+import { column, NOW, NY, STORAGES, timesQuery, timesRelation } from "./stored-times.ts";
 
 /**
  * Filters on stored times stay ranges of the stored column, so an engine can
  * skip data with an index, a partition, or a zone map; and ISO text is read
  * value by value (R1), each value the instant it names.
  */
-
-const NY = "America/New_York";
-const NOW = Date.parse("2026-01-20T15:00:00Z");
-
-/** Every way of storing a time, one column each. */
-const STORAGES: { name: string; storage: TemporalStorage; type: ColumnInfo["baseType"] }[] = [
-  { name: "instant", storage: "instant", type: "datetime" },
-  { name: "local", storage: "local", type: "datetime" },
-  { name: "day", storage: "date", type: "date" },
-  { name: "seconds", storage: "epoch-seconds", type: "datetime" },
-  { name: "millis", storage: "epoch-ms", type: "datetime" },
-  { name: "text", storage: "iso-text", type: "datetime" },
-];
-
-const column = (
-  name: string,
-  baseType: ColumnInfo["baseType"],
-  storage: TemporalStorage | null,
-): ColumnInfo => ({
-  name,
-  displayName: name,
-  baseType,
-  databaseType: null,
-  semanticType: null,
-  temporalStorage: storage,
-  primaryKey: false,
-  foreignKey: null,
-  visibility: "visible",
-  display: null,
-  fingerprint: null,
-});
-
-const timesRelation = (schema: string | null): RelationInfo => ({
-  schema,
-  name: "times",
-  displayName: "Times",
-  columns: [
-    column("id", "integer", null),
-    ...STORAGES.map((spec) => column(spec.name, spec.type, spec.storage)),
-  ],
-});
-
-const timesQuery = (schema: string | null, filter: Expr): StructuredQuery => ({
-  type: "structured",
-  version: 1,
-  datasourceId: DATASOURCE,
-  source: { type: "table", schema, table: "times" },
-  stages: [{ filters: [filter], fields: [col("id")] }],
-});
 
 /**
  * The filters of the invariant, on a column: constants of every kind, a
@@ -100,8 +51,9 @@ const filters = (name: string): [string, Expr][] => {
 const literally = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** The WHERE clause of a compiled filter on `times`. */
-function whereOf(dialect: Dialect, name: string, filter: Expr): string {
-  const schema = dialect.id === "sqlite" ? null : "shop";
+function whereOf(descriptor: EngineDescriptor, name: string, filter: Expr): string {
+  const { dialect } = descriptor;
+  const schema = descriptor.schema === null ? null : "shop";
   const metadata = metadataFrom([timesRelation(schema)]);
   const query = resolveRelativeTimes(timesQuery(schema, filter), NOW, NY, 1);
   const resolved = resolve(query, metadata);
@@ -116,17 +68,23 @@ function whereOf(dialect: Dialect, name: string, filter: Expr): string {
   return where ?? "";
 }
 
-describe("filters on stored times", () => {
-  for (const dialect of DIALECTS) {
+forEachDialect((descriptor) => {
+  const { dialect } = descriptor;
+  describe("filters on stored times", () => {
     for (const spec of STORAGES) {
-      const covered = dialect.time.ordered.has(spec.storage);
-      if (!covered) continue;
-      it(`stay ranges of the stored column: ${dialect.id}, ${spec.storage}`, () => {
+      it(`stay ranges of the stored column: ${spec.storage}`, (context) => {
+        // A storage the dialect does not keep in the order of its times is converted first.
+        if (!dialect.time.ordered.has(spec.storage)) {
+          context.skip(
+            `${dialect.displayName} does not keep ${spec.storage} in the order of its times (Dialect.time.ordered): its filters convert it.`,
+          );
+          return;
+        }
         const stored = `t0.${dialect.quoteIdentifier(spec.name)}`;
         // The column, bare, on the left of a comparison (constants are bound values).
         const bare = new RegExp(`\\(${literally(stored)} (<|<=|=|>=|>) `, "g");
         for (const [label, filter] of filters(spec.name)) {
-          const where = whereOf(dialect, label, filter);
+          const where = whereOf(descriptor, label, filter);
           const uses = where.split(stored).length - 1;
           const ranges = where.match(bare) ?? [];
           expect({ label, uses, ranges: ranges.length, where }).toEqual({
@@ -140,190 +98,42 @@ describe("filters on stored times", () => {
         }
       });
     }
-  }
 
-  it("keep a coarse range on a local column beside the exact condition near a clock change", () => {
-    for (const dialect of DIALECTS) {
-      if (!dialect.time.ordered.has("local")) continue;
-      const stored = `t0.${dialect.quoteIdentifier("local")}`;
-      // 06:30 UTC on 1 November is 01:30 EST, a reading New York's clock shows twice.
-      const where = whereOf(
-        dialect,
-        "near",
-        call(">=", [col("local"), lit("2026-11-01T06:30:00Z", "datetime")]),
-      );
-      expect({ dialect: dialect.id, where }).toEqual({
-        dialect: dialect.id,
-        where: expect.stringMatching(new RegExp(`\\(${literally(stored)} >= `)),
-      });
-    }
-  });
+    it("keep a coarse range on a local column beside the exact condition near a clock change", (context) => {
+      {
+        if (!dialect.time.ordered.has("local")) {
+          context.skip(
+            `${dialect.displayName} does not keep local readings in the order of their times (Dialect.time.ordered).`,
+          );
+          return;
+        }
+        const stored = `t0.${dialect.quoteIdentifier("local")}`;
+        // 06:30 UTC on 1 November is 01:30 EST, a reading New York's clock shows twice.
+        const where = whereOf(
+          descriptor,
+          "near",
+          call(">=", [col("local"), lit("2026-11-01T06:30:00Z", "datetime")]),
+        );
+        expect({ dialect: dialect.id, where }).toEqual({
+          dialect: dialect.id,
+          where: expect.stringMatching(new RegExp(`\\(${literally(stored)} >= `)),
+        });
+      }
+    });
 
-  it("are converted where the stored text may not sort as its time does", () => {
-    // ISO text everywhere, and SQLite's text instants and readings: R1 first.
-    for (const dialect of DIALECTS) {
+    it("are converted where the stored text may not sort as its time does", () => {
+      // ISO text on every engine (R1 first), and what else the dialect does not keep in order.
+      expect(dialect.time.ordered.has("iso-text")).toBe(false);
       for (const spec of STORAGES) {
         if (dialect.time.ordered.has(spec.storage)) continue;
-        const where = whereOf(dialect, spec.storage, filters(spec.name)[0]?.[1] as Expr);
+        const where = whereOf(descriptor, spec.storage, filters(spec.name)[0]?.[1] as Expr);
         expect(where).toContain(dialect.quoteIdentifier(spec.name));
       }
-    }
-    expect(dialectById("sqlite").time.ordered.has("instant")).toBe(false);
-    for (const id of ["postgres", "duckdb", "mysql"]) {
-      expect(dialectById(id).time.ordered.has("iso-text")).toBe(false);
-    }
+    });
   });
 });
 
-describe("on the engines", () => {
-  let engines: Engine[] = [];
-  beforeAll(async () => {
-    engines = await openEngines();
-  });
-  afterAll(async () => {
-    for (const engine of engines) await engine.close();
-  });
-
-  it("DuckDB pushes a range on a stored column into the scan", async () => {
-    const duckdb = engines.find((engine) => engine.id === "duckdb") as Engine;
-    await duckdb.raw(
-      `CREATE TABLE main.times AS SELECT range AS id,
-         TIMESTAMPTZ '2026-01-01 00:00:00+00' + to_minutes(range) AS "instant",
-         TIMESTAMP '2026-01-01 00:00:00' + to_minutes(range) AS "local",
-         CAST(TIMESTAMP '2026-01-01' + to_minutes(range) AS DATE) AS "day",
-         1767225600 + range * 60 AS "seconds",
-         (1767225600 + range * 60) * 1000 AS "millis",
-         CAST(TIMESTAMPTZ '2026-01-01 00:00:00+00' + to_minutes(range) AS VARCHAR) AS "text"
-       FROM range(50000)`,
-      [],
-    );
-    const metadata = metadataFrom([timesRelation("main")]);
-    for (const spec of STORAGES.filter((s) => s.storage !== "iso-text")) {
-      const query = timesQuery("main", call("=", [col(spec.name), lit("2026-01-15", "date")]));
-      const compiled = compile(resolve(query, metadata), duckdb.dialect, {
-        reportTimeZone: NY,
-        sourceTimeZone: NY,
-        weekStart: 1,
-      });
-      const plan = (await duckdb.raw(`EXPLAIN ${compiled.request.text}`, compiled.request.params))
-        .map((row) => String(row[1]))
-        .join("\n");
-      // The scan of the table lists the filter on the bare column.
-      expect({ storage: spec.storage, plan }).toEqual({
-        storage: spec.storage,
-        plan: expect.stringMatching(new RegExp(`Filters:[\\s\\S]*\\b${spec.name}\\s*(>=|=)`)),
-      });
-      const rows = await run(duckdb, compiled.request, compiled.decoding, {
-        reportTimeZone: NY,
-        sourceTimeZone: NY,
-      });
-      // January 15th in New York: 1,440 minutes (the date column holds UTC days).
-      expect({ storage: spec.storage, count: rows.length }).toEqual({
-        storage: spec.storage,
-        count: 1440,
-      });
-    }
-  });
-
-  it("ClickHouse reads only the parts and granules a filter on a stored time needs", async (context) => {
-    const clickhouse = engines.find((engine) => engine.id === "clickhouse");
-    if (clickhouse === undefined) {
-      context.skip();
-      return;
-    }
-    const schema = SCHEMAS.clickhouse as string;
-    // A minute a row from October to February: a partition a month, sorted by time.
-    const minutes = 200_000;
-    await clickhouse.raw(
-      `CREATE TABLE \`${schema}\`.\`times\` (\`id\` UInt64, \`instant\` DateTime('UTC'))
-       ENGINE = MergeTree PARTITION BY toYYYYMM(\`instant\`) ORDER BY (\`instant\`, \`id\`)
-       SETTINGS index_granularity = 1024`,
-      [],
-    );
-    await clickhouse.raw(
-      `INSERT INTO \`${schema}\`.\`times\` SELECT number, toDateTime('2025-10-01 00:00:00', 'UTC') + number * 60 FROM numbers(${minutes})`,
-      [],
-    );
-    const relation: RelationInfo = {
-      schema,
-      name: "times",
-      displayName: "Times",
-      columns: [column("id", "integer", null), column("instant", "datetime", "instant")],
-    };
-    const metadata = metadataFrom([relation]);
-    const cases: [string, Expr, number, number][] = [
-      // Label, filter, the first instant it keeps, and the first it does not (New York's days).
-      [
-        "previous 7 days",
-        call("time-relative", [col("instant")], {
-          direction: "last",
-          amount: 7,
-          unit: "day",
-          includeCurrent: false,
-        }),
-        Date.parse("2026-01-13T05:00:00Z"),
-        Date.parse("2026-01-20T05:00:00Z"),
-      ],
-      [
-        "is on a day",
-        call("=", [col("instant"), lit("2026-01-15", "date")]),
-        Date.parse("2026-01-15T05:00:00Z"),
-        Date.parse("2026-01-16T05:00:00Z"),
-      ],
-      [
-        "a clicked month bar",
-        call("=", [
-          call("time-bucket", [col("instant")], { unit: "month" }),
-          lit("2025-12-01T05:00:00Z", "datetime"),
-        ]),
-        Date.parse("2025-12-01T05:00:00Z"),
-        Date.parse("2026-01-01T05:00:00Z"),
-      ],
-    ];
-    for (const [label, filter, from, to] of cases) {
-      const query = resolveRelativeTimes(timesQuery(schema, filter), NOW, NY, 1);
-      const compiled = compile(resolve(query, metadata), clickhouse.dialect, {
-        reportTimeZone: NY,
-        sourceTimeZone: NY,
-        weekStart: 1,
-      });
-      const rows = await run(clickhouse, compiled.request, compiled.decoding, {
-        reportTimeZone: NY,
-        sourceTimeZone: NY,
-      });
-      const kept = (to - from) / 60_000;
-      expect({ label, rows: rows.length }).toEqual({ label, rows: kept });
-      const plan = (
-        await clickhouse.raw(
-          `EXPLAIN indexes = 1 ${compiled.request.text}`,
-          compiled.request.params,
-        )
-      )
-        .map((row) => String(row[0]))
-        .join("\n");
-      // The parts' time ranges and the sort key are both used, on the bare column.
-      const keysOf = (index: string) =>
-        /Keys:\s*\n\s*(\S+)/.exec(plan.split(new RegExp(`\\n\\s*${index}\\n`))[1] ?? "")?.[1];
-      expect({ label, minMax: keysOf("Min-Max"), primary: keysOf("PrimaryKey") }).toEqual({
-        label,
-        minMax: "instant",
-        primary: "instant",
-      });
-      // What is read in the end: the parts of the months the range touches, and
-      // about the granules of 1,024 rows its rows are in, of 196.
-      const read = /Parts: (\d+) \| Granules: (\d+)/.exec(plan);
-      const months = new Date(to - 1).getUTCMonth() === new Date(from).getUTCMonth() ? 1 : 2;
-      expect({ label, parts: Number(read?.[1]) }).toEqual({ label, parts: months });
-      const granules = Number(read?.[2]);
-      expect({ label, granules }).toEqual({
-        label,
-        granules: expect.toBeOneOf(
-          Array.from({ length: 3 }, (_, extra) => Math.ceil(kept / 1024) + extra),
-        ),
-      });
-    }
-  });
-
+forEachEngine(({ engines, it }) => {
   it("read ISO text value by value, each the instant it names (R1)", async () => {
     const texts = [
       "2026-03-08T06:30:00Z",
@@ -355,12 +165,12 @@ describe("on the engines", () => {
       "2026-03-08\n",
     ];
     for (const engine of engines) {
-      const schema = SCHEMAS[engine.id];
+      const schema = schemaOf(engine.id);
       await engine.create(
         "texts",
         [
-          ["id", INTEGER[engine.id]],
-          ["text", TEXT[engine.id]],
+          ["id", engine.descriptor.types.integer],
+          ["text", engine.descriptor.types.text],
         ],
         texts.map((text, index) => [index + 1, text]),
       );

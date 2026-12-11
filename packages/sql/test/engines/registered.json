@@ -1,0 +1,260 @@
+[
+  {
+    "id": "postgres",
+    "dialect": "postgres",
+    "synced": false,
+    "languages": [
+      {
+        "id": "sql",
+        "syntax": {
+          "optionalClauses": true,
+          "tagKinds": ["value", "field-filter"],
+          "strings": [{ "quote": "'", "backslash": false }],
+          "escapeStrings": true,
+          "dollarQuotes": true,
+          "identifiers": ["\""],
+          "dashCommentNeedsSpace": false,
+          "hashComments": false,
+          "nestedBlockComments": true,
+          "placeholders": { "question": false, "dollarNumber": true, "named": [] }
+        }
+      }
+    ]
+  },
+  {
+    "id": "mysql",
+    "dialect": "mysql",
+    "synced": false,
+    "languages": [
+      {
+        "id": "sql",
+        "syntax": {
+          "optionalClauses": true,
+          "tagKinds": ["value", "field-filter"],
+          "strings": [{ "quote": "'", "backslash": true }, { "quote": "\"", "backslash": true }],
+          "escapeStrings": false,
+          "dollarQuotes": false,
+          "identifiers": ["`"],
+          "dashCommentNeedsSpace": true,
+          "hashComments": true,
+          "nestedBlockComments": false,
+          "placeholders": { "question": true, "dollarNumber": false, "named": [] }
+        }
+      }
+    ]
+  },
+  {
+    "id": "mariadb",
+    "dialect": "mariadb",
+    "synced": false,
+    "languages": [
+      {
+        "id": "sql",
+        "syntax": {
+          "optionalClauses": true,
+          "tagKinds": ["value", "field-filter"],
+          "strings": [{ "quote": "'", "backslash": true }, { "quote": "\"", "backslash": true }],
+          "escapeStrings": false,
+          "dollarQuotes": false,
+          "identifiers": ["`"],
+          "dashCommentNeedsSpace": true,
+          "hashComments": true,
+          "nestedBlockComments": false,
+          "placeholders": { "question": true, "dollarNumber": false, "named": [] }
+        }
+      }
+    ]
+  },
+  {
+    "id": "sqlite",
+    "dialect": "sqlite",
+    "synced": false,
+    "languages": [
+      {
+        "id": "sql",
+        "syntax": {
+          "optionalClauses": true,
+          "tagKinds": ["value", "field-filter"],
+          "strings": [{ "quote": "'", "backslash": false }],
+          "escapeStrings": false,
+          "dollarQuotes": false,
+          "identifiers": ["\"", "`", "["],
+          "dashCommentNeedsSpace": false,
+          "hashComments": false,
+          "nestedBlockComments": false,
+          "placeholders": { "question": true, "dollarNumber": false, "named": [":", "@", "$"] }
+        }
+      }
+    ]
+  },
+  {
+    "id": "duckdb",
+    "dialect": "duckdb",
+    "synced": false,
+    "languages": [
+      {
+        "id": "sql",
+        "syntax": {
+          "optionalClauses": true,
+          "tagKinds": ["value", "field-filter"],
+          "strings": [{ "quote": "'", "backslash": false }],
+          "escapeStrings": true,
+          "dollarQuotes": true,
+          "identifiers": ["\""],
+          "dashCommentNeedsSpace": false,
+          "hashComments": false,
+          "nestedBlockComments": false,
+          "placeholders": { "question": true, "dollarNumber": true, "named": ["$"] }
+        }
+      }
+    ]
+  },
+  {
+    "id": "clickhouse",
+    "dialect": "clickhouse",
+    "synced": false,
+    "languages": [
+      {
+        "id": "sql",
+        "syntax": {
+          "optionalClauses": true,
+          "tagKinds": ["value", "field-filter"],
+          "strings": [{ "quote": "'", "backslash": true }],
+          "escapeStrings": false,
+          "dollarQuotes": true,
+          "identifiers": ["\"", "`"],
+          "identifierBackslash": true,
+          "dashCommentNeedsSpace": false,
+          "hashComments": true,
+          "nestedBlockComments": true,
+          "placeholders": { "question": false, "dollarNumber": false, "named": [], "braces": true }
+        }
+      }
+    ]
+  },
+  {
+    "id": "redshift",
+    "dialect": "redshift",
+    "synced": false,
+    "languages": [
+      {
+        "id": "sql",
+        "syntax": {
+          "optionalClauses": true,
+          "tagKinds": ["value", "field-filter"],
+          "strings": [{ "quote": "'", "backslash": true }],
+          "escapeStrings": false,
+          "dollarQuotes": true,
+          "identifiers": ["\""],
+          "dashCommentNeedsSpace": false,
+          "hashComments": false,
+          "nestedBlockComments": true,
+          "placeholders": { "question": false, "dollarNumber": true, "named": [] }
+        }
+      }
+    ]
+  },
+  {
+    "id": "influxdb",
+    "dialect": "influxdb",
+    "synced": false,
+    "languages": [
+      {
+        "id": "sql",
+        "syntax": {
+          "optionalClauses": true,
+          "tagKinds": ["value", "field-filter"],
+          "strings": [{ "quote": "'", "backslash": false }],
+          "escapeStrings": true,
+          "dollarQuotes": true,
+          "identifiers": ["\""],
+          "dashCommentNeedsSpace": false,
+          "hashComments": false,
+          "nestedBlockComments": true,
+          "placeholders": { "question": false, "dollarNumber": true, "named": ["$"] }
+        }
+      },
+      {
+        "id": "influxql",
+        "syntax": {
+          "optionalClauses": true,
+          "tagKinds": ["value"],
+          "strings": [{ "quote": "'", "backslash": true }],
+          "escapeStrings": false,
+          "dollarQuotes": false,
+          "identifiers": ["\""],
+          "identifierBackslash": true,
+          "dashCommentNeedsSpace": false,
+          "hashComments": false,
+          "nestedBlockComments": false,
+          "regexes": {
+            "afterWords": ["SELECT", "FROM", "WHERE", "BY", "AND", "OR"],
+            "afterSigns": [
+              "(",
+              ",",
+              ".",
+              "=",
+              "<",
+              ">",
+              "=~",
+              "!~",
+              "+",
+              "-",
+              "*",
+              "/",
+              "%",
+              "&",
+              "|",
+              "^"
+            ]
+          },
+          "placeholders": { "question": false, "dollarNumber": true, "named": ["$"] }
+        }
+      }
+    ]
+  },
+  {
+    "id": "azure-devops-boards",
+    "dialect": "duckdb",
+    "synced": true,
+    "languages": [
+      {
+        "id": "sql",
+        "syntax": {
+          "optionalClauses": true,
+          "tagKinds": ["value", "field-filter"],
+          "strings": [{ "quote": "'", "backslash": false }],
+          "escapeStrings": true,
+          "dollarQuotes": true,
+          "identifiers": ["\""],
+          "dashCommentNeedsSpace": false,
+          "hashComments": false,
+          "nestedBlockComments": false,
+          "placeholders": { "question": true, "dollarNumber": true, "named": ["$"] }
+        }
+      }
+    ]
+  },
+  {
+    "id": "amazon-dynamodb",
+    "dialect": "duckdb",
+    "synced": true,
+    "languages": [
+      {
+        "id": "sql",
+        "syntax": {
+          "optionalClauses": true,
+          "tagKinds": ["value", "field-filter"],
+          "strings": [{ "quote": "'", "backslash": false }],
+          "escapeStrings": true,
+          "dollarQuotes": true,
+          "identifiers": ["\""],
+          "dashCommentNeedsSpace": false,
+          "hashComments": false,
+          "nestedBlockComments": false,
+          "placeholders": { "question": true, "dollarNumber": true, "named": ["$"] }
+        }
+      }
+    ]
+  }
+]

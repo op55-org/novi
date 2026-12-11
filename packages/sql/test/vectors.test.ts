@@ -1,10 +1,10 @@
 import type { Expr } from "@novi/core";
 import { call, col, lit } from "@novi/core";
 import { BUILTIN_FUNCTIONS } from "@novi/query";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type Engine, openEngines, type Value } from "./engines.ts";
+import { describe, expect, it } from "vitest";
+import { forEachEngine, skipsLacking, type Value } from "./engines.ts";
 import { tableQuery } from "./fixtures.ts";
-import { everywhere, supports, utc } from "./harness.ts";
+import { everywhere, utc } from "./harness.ts";
 
 /**
  * Semantic test vectors: each registry function with expected results, run
@@ -214,14 +214,6 @@ const VECTORS: Vector[] = [
   agg("+", call("+", [call("sum", [c("count")]), call("count", [])]), 13),
 ];
 
-let engines: Engine[] = [];
-beforeAll(async () => {
-  engines = await openEngines();
-});
-afterAll(async () => {
-  for (const engine of engines) await engine.close();
-});
-
 describe("semantic vectors", () => {
   it("cover every function of the registry", () => {
     const covered = new Set(VECTORS.map((vector) => vector.fn));
@@ -230,43 +222,29 @@ describe("semantic vectors", () => {
     );
     expect(missing).toEqual([]);
   });
-
-  VECTORS.forEach((vector, index) => {
-    it(`${vector.fn} #${index}`, async () => {
-      const able = engines.filter((engine) => supports(engine, vector.fn));
-      const rows = await everywhere(able, (engine) =>
-        vector.aggregate
-          ? tableQuery(engine, "events", { aggregations: [{ name: "v", expr: vector.expr }] })
-          : tableQuery(engine, "events", {
-              custom: [{ name: "v", expr: vector.expr }],
-              filters: [call("=", [col("id"), lit(vector.row ?? 1)])],
-              fields: [{ type: "custom", name: "v" }],
-            }),
-      );
-      const expected =
-        typeof vector.expected === "number"
-          ? Number(vector.expected.toPrecision(12))
-          : vector.expected;
-      expect(rows).toEqual([[expected]]);
-    });
-  });
 });
 
-describe("support", () => {
-  it("leaves out what a dialect cannot run", () => {
-    const sqlite = engines.find((engine) => engine.id === "sqlite") as Engine;
-    expect(supports(sqlite, "median")).toBe(false);
-    expect(supports(sqlite, "percentile")).toBe(false);
-    // Computed by a function Novi registers on every SQLite connection.
-    expect(supports(sqlite, "stddev")).toBe(true);
-    expect(supports(sqlite, "approx-distinct")).toBe(false);
-    // MySQL has no aggregate for a median or a percentile, and MariaDB's are window functions only.
-    const without = new Set(["sqlite", "mariadb", "mysql"]);
-    for (const engine of engines) {
-      expect({ engine: engine.name, median: supports(engine, "median") }).toEqual({
-        engine: engine.name,
-        median: !without.has(engine.id),
+forEachEngine(({ engines, it }) => {
+  describe("semantic vectors", () => {
+    VECTORS.forEach((vector, index) => {
+      it(`${vector.fn} #${index}`, async (context) => {
+        const [engine] = engines;
+        if (engine !== undefined && skipsLacking(context, engine, vector.fn)) return;
+        const rows = await everywhere(engines, (engine) =>
+          vector.aggregate
+            ? tableQuery(engine, "events", { aggregations: [{ name: "v", expr: vector.expr }] })
+            : tableQuery(engine, "events", {
+                custom: [{ name: "v", expr: vector.expr }],
+                filters: [call("=", [col("id"), lit(vector.row ?? 1)])],
+                fields: [{ type: "custom", name: "v" }],
+              }),
+        );
+        const expected =
+          typeof vector.expected === "number"
+            ? Number(vector.expected.toPrecision(12))
+            : vector.expected;
+        expect(rows).toEqual([[expected]]);
       });
-    }
+    });
   });
 });

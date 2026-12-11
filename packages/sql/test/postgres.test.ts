@@ -1,0 +1,302 @@
+import type { RelationInfo } from "@novi/core";
+import { call, col, custom, lit, metadataFrom } from "@novi/core";
+import { resolve } from "@novi/query";
+import { beforeAll, describe, expect, it } from "vitest";
+import { compile, type Dialect, postgres, tryCompile } from "../src/index.ts";
+import { UUIDS } from "./engines/common.ts";
+import { POSTGRES } from "./engines/postgres.ts";
+import { forEachDialect, forEachEngine } from "./engines.ts";
+import { nativeTable, relations, schemaOf, tableQuery } from "./fixtures.ts";
+import { expectBinding } from "./harness.ts";
+import { expectNested } from "./nested-arrays.ts";
+import { createJoined, joinedRelations, joinQuery } from "./stored-doubles.ts";
+import { byId, compileFor, info, text, tableQuery as textQuery } from "./text-columns.ts";
+import { summary, WRITTEN } from "./written-sql.ts";
+
+/**
+ * What must hold in PostgreSQL statements themselves, as written. What the
+ * SQL means is held by the suites every engine runs.
+ */
+
+describe("PostgreSQL statements", () => {
+  it("quote a name with double quotes, doubling one inside it", () => {
+    expect(postgres.quoteIdentifier('a"b')).toBe('"a""b"');
+  });
+
+  it("keep a limited question's rows in the first select, read in the order of the table's key", () => {
+    const doubling = Array.from({ length: 4 }, (_, step) => ({
+      name: `c${step}`,
+      expr: step === 0 ? col("total") : call("+", [custom(`c${step - 1}`), custom(`c${step - 1}`)]),
+    }));
+    const { text } = compile(
+      resolve(
+        tableQuery("postgres", "orders", {
+          custom: doubling,
+          filters: [call("not-null", [col("total")])],
+          fields: [col("id"), custom("c3")],
+          limit: 3,
+        }),
+        metadataFrom(relations("postgres")),
+      ),
+      postgres,
+      { reportTimeZone: "UTC", weekStart: 1 },
+    ).request;
+    // Any three rows (the question has no sort), in the order the table is
+    // read in for nothing: its key. The selects after it compute the chain's
+    // levels for those rows.
+    expect(text.slice(text.indexOf('FROM "public"."orders"'))).toMatch(
+      /^FROM "public"\."orders" AS t0\nWHERE [^\n]*\nORDER BY t0\."id" ASC\nLIMIT 3\)/,
+    );
+    expect(text.split("OFFSET 0)").length - 1).toBe(3);
+  });
+});
+
+const where = (dialect: Dialect, type: string, operator: "=" | "<") =>
+  compileFor(
+    dialect,
+    [{ schema: "shop", name: "texts", displayName: "texts", columns: [info("v", "string", type)] }],
+    textQuery("shop", "texts", {
+      filters: [call(operator, [col("v"), lit("n")])],
+      fields: [col("v")],
+      orderBy: [{ by: col("v"), direction: "asc" }],
+    }),
+  ).text;
+
+describe("PostgreSQL's text types", () => {
+  it("leaves PostgreSQL's text types as they are and reads citext as text", () => {
+    for (const type of ["text", "character varying(20)", "character varying", '"char"', "name"]) {
+      expect(where(postgres, type, "<")).toContain('(t0."v" < ');
+    }
+    expect(where(postgres, "citext", "<")).toContain('(CAST(t0."v" AS text) < ');
+  });
+});
+
+forEachEngine(
+  ({ engines, it }) => {
+    describe("a foreign key stored as a UUID", () => {
+      it("joins on the stored columns", async () => {
+        for (const on of engines) {
+          const [ada, nobody] = [UUIDS[1] as string, UUIDS[0] as string];
+          await on.create(
+            "owners",
+            [
+              ["id", "uuid"],
+              ["name", "text"],
+            ],
+            [[ada, "Ada"]],
+          );
+          await on.create(
+            "pets",
+            [
+              ["id", "integer"],
+              ["owner_id", "uuid"],
+            ],
+            [
+              [1, ada],
+              [2, nobody],
+            ],
+          );
+          const schema = schemaOf(on.id);
+          const owners: RelationInfo = {
+            schema,
+            name: "owners",
+            displayName: "owners",
+            columns: [
+              { ...info("id", "string", "uuid"), primaryKey: true },
+              info("name", "string", "text"),
+            ],
+          };
+          const pets: RelationInfo = {
+            schema,
+            name: "pets",
+            displayName: "pets",
+            columns: [
+              info("id", "integer", "integer"),
+              {
+                ...info("owner_id", "string", "uuid"),
+                foreignKey: { schema, table: "owners", column: "id" },
+              },
+            ],
+          };
+          const request = compileFor(
+            on.dialect,
+            [owners, pets],
+            textQuery(schema, "pets", {
+              fields: [col("id"), col("name", { via: ["owner_id"] })],
+              orderBy: [byId],
+            }),
+          );
+          expect(request.text).toMatch(/ON t0\."owner_id" = t\d+\."id"/);
+          const result = await on.raw(request.text, request.params, request.kinds);
+          expect({ engine: on.name, rows: result.map((row) => row.map(text)) }).toEqual({
+            engine: on.name,
+            rows: [
+              ["1", "Ada"],
+              ["2", null],
+            ],
+          });
+        }
+      });
+    });
+  },
+  { of: [POSTGRES] },
+);
+
+forEachEngine(
+  ({ engines, it }) => {
+    describe("a join on two stored doubles", () => {
+      beforeAll(async () => {
+        for (const engine of engines) {
+          await createJoined(engine);
+          await engine.raw(`CREATE INDEX dim_x ON ${nativeTable(engine, "dim")} (x)`, []);
+          await engine.raw(`CREATE INDEX facts_x ON ${nativeTable(engine, "facts")} (x)`, []);
+          await engine.raw("ANALYZE", []);
+        }
+      });
+
+      it("compares the columns as stored, which an index's order serves", async () => {
+        for (const engine of engines) {
+          const { text, params } = compile(
+            resolve(joinQuery(engine), metadataFrom(joinedRelations(engine))),
+            engine.dialect,
+            { reportTimeZone: "UTC", weekStart: 1 },
+          ).request;
+          const plan = (await engine.raw(`EXPLAIN ${text}`, params))
+            .map((row) => String(row[0]))
+            .join("\n");
+          expect(plan).toMatch(/Cond: \(t\d\.x = t\d\.x\)/);
+        }
+      });
+    });
+  },
+  { of: [POSTGRES] },
+);
+
+describe("PostgreSQL's exact numbers", () => {
+  it("are bound as written", () => {
+    expectBinding(postgres, [["99999999999999999999999999999999999999", "bound"]]);
+  });
+});
+
+forEachEngine(
+  ({ engines, it }) => {
+    describe("nested arrays", () => {
+      it("answer as the engine answers the text as written, never read as an optional clause", async () => {
+        for (const engine of engines) await expectNested(engine, ["literal"]);
+      });
+    });
+  },
+  { of: [POSTGRES] },
+);
+
+forEachDialect(
+  () => {
+    describe("PostgreSQL's SQL, as text", () => {
+      const metadata = metadataFrom(relations("postgres"));
+      it("writes a summary", () => {
+        const compiled = compile(
+          resolve(summary("postgres", "public"), metadata),
+          postgres,
+          WRITTEN,
+        );
+        expect(compiled.request.text).toBe(
+          [
+            'SELECT DATE_TRUNC(\'month\', (t0."created_at" AT TIME ZONE CAST($1 AS text))) AS c0, t1."category" AS c1, SUM(t0."total") AS c2',
+            'FROM "public"."orders" AS t0',
+            'LEFT JOIN "public"."products" AS t1 ON t0."product_id" = t1."id"',
+            'WHERE (t0."status" = CAST($2 AS text)) AND ((t0."created_at" >= CAST($3 AS timestamptz)))',
+            "GROUP BY 1, 2",
+            // Groups that tie on the sum are told apart by the groupings.
+            "ORDER BY c2 DESC NULLS LAST, c0 ASC NULLS LAST, c1 ASC NULLS LAST",
+            "LIMIT 10",
+          ].join("\n"),
+        );
+        expect(compiled.request.params).toEqual([
+          "America/New_York",
+          "paid",
+          "2026-01-01T05:00:00.000Z",
+        ]);
+        // What each value stands for, as the compiler knew it, for engines with typed parameters.
+        expect(compiled.request.kinds).toEqual(["zone", "text", "instant"]);
+        expect(compiled.decoding).toEqual([
+          { baseType: "datetime", time: "report-local" },
+          { baseType: "string" },
+          { baseType: "decimal" },
+        ]);
+        expect(compiled.columns.map((column) => column.name)).toEqual([
+          "created_at_month",
+          "category",
+          "sum_total",
+        ]);
+      });
+
+      it("writes a row limit as a checked whole number and every value as a parameter", () => {
+        const query = tableQuery("postgres", "orders", {
+          filters: [call("=", [col("total"), lit(12.5)]), call("=", [col("quantity"), lit(3)])],
+          limit: 7,
+        });
+        const compiled = compile(resolve(query, metadata), postgres, {
+          reportTimeZone: "UTC",
+          weekStart: 1,
+        });
+        expect(compiled.request.text).toContain("CAST($1 AS numeric)");
+        expect(compiled.request.text).toContain("CAST($2 AS bigint)");
+        expect(compiled.request.text.endsWith("LIMIT 7")).toBe(true);
+        expect(compiled.request.params).toEqual([12.5, 3]);
+        expect(() =>
+          compile(resolve(query, metadata), postgres, {
+            reportTimeZone: "UTC",
+            weekStart: 1,
+            maxRows: 1.5,
+          }),
+        ).toThrow();
+      });
+
+      it("splits long lists past the dialect's longest", () => {
+        const small: Dialect = { ...postgres, maxInList: 2 };
+        const query = tableQuery("postgres", "orders", {
+          filters: [call("in", [col("id"), lit(1), lit(2), lit(3)])],
+        });
+        const text = compile(resolve(query, metadata), small, {
+          reportTimeZone: "UTC",
+          weekStart: 1,
+        }).request.text;
+        expect(text).toContain(
+          'WHERE (t0."id" IN (CAST($1 AS bigint), CAST($2 AS bigint)) OR t0."id" IN (CAST($3 AS bigint)))',
+        );
+      });
+      it("refuses more values than it binds", () => {
+        const values = Array.from({ length: 70_000 }, (_, index) => lit(index));
+        const query = tableQuery("postgres", "orders", {
+          filters: [call("in", [col("id"), ...values])],
+        });
+        const result = tryCompile(resolve(query, metadata), postgres, {
+          reportTimeZone: "UTC",
+          weekStart: 1,
+        });
+        expect(result.ok === false && result.diagnostics[0]?.message).toMatch(
+          /uses 70000 values, more than PostgreSQL accepts/,
+        );
+      });
+
+      it("maps its errors to Novi's codes without exposing their text", () => {
+        expect(
+          postgres.mapError({
+            code: "57014",
+            message: "canceling statement due to statement timeout",
+          }).code,
+        ).toBe("query-timeout");
+        expect(postgres.mapError({ code: "08006", message: "connection failure" }).code).toBe(
+          "datasource-unavailable",
+        );
+        expect(
+          postgres.mapError({ code: "42P01", message: 'relation "x" does not exist' }),
+        ).toMatchObject({
+          code: "query-failed",
+          message: "The database could not run this query.",
+        });
+      });
+    });
+  },
+  { of: [POSTGRES] },
+);
