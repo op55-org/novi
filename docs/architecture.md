@@ -337,7 +337,7 @@ back as written; MySQL holds 30 digits after the point, MariaDB 38).
 | Reference | Means |
 | --- | --- |
 | `{ type: "column", name }` | A column of the stage's input: the source in the first stage, the previous stage's output after. |
-| `{ type: "column", name, join }` | A column of the explicit join with that alias. A join may read a table or saved question of another data source, which is planned ([Questions over several data sources](#questions-over-several-data-sources)). |
+| `{ type: "column", name, join }` | A column of the explicit join with that alias. A join may read a table or saved question of another data source ([Questions over several data sources](#questions-over-several-data-sources)). |
 | `{ type: "column", name, via: [fk, …] }` | A column of the table reached by following foreign keys from the source. The compiler adds the left joins, one per distinct path. This is what makes "Orders by product category" one click, and what lets a dashboard filter reach a card through a key. |
 | `{ type: "custom", name }` | A custom column of the same stage. |
 | `{ type: "output", name }` | In `orderBy` of a stage that groups: one of its groupings or aggregations. |
@@ -2303,16 +2303,15 @@ execution and an entry, until the unit turns. A time a person gave, and
 
 ### Questions over several data sources
 
-Built in the query library, the compiler, and the server: a question
-whose joins read another data source runs, is saved, put on a dashboard,
-listed, and judged as below. The builder's picker offers other sources'
-tables next, in the order the [roadmap](roadmap.md) gives.
+Built: a question whose joins read another data source is built in the
+builder and by an agent, runs, is saved, put on a dashboard, listed, and
+judged as below.
 
 **What a person can do.** In the builder, join a table or a saved
 question of another data source they may query, exactly as they join one
 of the same source; then filter, summarize, sort, limit, chart, save, and
 put the question on a dashboard. Nothing on the page is new but the data
-source's name where it is not the question's ("joined with Campaigns from
+source's name where it is not the question's ("Orders with Campaigns from
 Marketing"), and, when the inputs are too large to combine, one sentence
 that says which, how large, and what to do. Grafana joins the results of
 several queries on its server under a cap on what goes in; Novi does the
@@ -2632,6 +2631,36 @@ input, and every place that asks what a question reads asks it of each:
 
 A person who may not read one input is answered exactly as for a question
 of one source whose table they may not read.
+
+**In the builder.** The join's list of data is the picker every list of
+data is (`DataList`): the question's own data source first, then each
+other data source the person may build on (`query`, and an engine that
+builds questions), each under its name, its tables and saved questions
+read in parts and searched on the server as anywhere. The routes it reads
+are those of one source (`datasourceRoutes.list`, `metadataRoutes.tableList`
+with `buildable`, `metadataRoutes.questions`), each answering for its
+own source as it does today; nothing new lists another source.
+
+- A table of another source is joined naming its data source; a saved
+  question names none, as in the model. No key leads from one data
+  source to another, so its columns are always paired by hand.
+- The page's metadata (`questionMetadata`) knows each listed data source
+  by name, with the tables of it the question reads, read through the
+  same cache by data source. A column's field is found in its own data
+  source, for its value list and profile; the person may build on the
+  question only where they may query every table of every source it
+  reads, as the server judges.
+- The sentence names the other source ("with matching Channels from
+  Marketing"), and a refusal of the run (over the cap, an input refused)
+  is the server's one sentence, shown where any run's failure is.
+- What the builder offers is checked against the question's own engine:
+  the functions and the rows a join may keep. The combining engine may
+  run more after a join of another source; the server checks what runs
+  where when it plans.
+
+The `combined` walkthrough adds a second embedded source beside the sample
+on a new installation and builds, charts, and saves such a question at a
+laptop's width and a phone's.
 
 **Agents.** `check_query`, `run_query`, and `draft_question` take a
 combined question as they take any, as the person and within the token's
