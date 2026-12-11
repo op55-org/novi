@@ -1,5 +1,5 @@
 import type { Client } from "@modelcontextprotocol/client";
-import { meRoutes, tokenRoutes } from "@novi/core";
+import { col, meRoutes, tokenRoutes } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   changeAgentSettings,
@@ -290,7 +290,26 @@ describe("the endpoint", () => {
         name: "run_query",
         arguments: { query: world.table("orders"), limit: 3 },
       });
-      expect(structured(result)).toMatchObject({ rowCount: 3, truncated: true });
+      // A table with no sort: some rows, which the note says are not the first of anything.
+      expect(structured(result)).toMatchObject({
+        rowCount: 3,
+        truncated: true,
+        note: expect.stringMatching(/in no particular order: they are not the top or the first/),
+      });
+      const sorted = await client.callTool({
+        name: "run_query",
+        arguments: {
+          query: {
+            ...world.table("orders"),
+            stages: [{ orderBy: [{ by: col("total"), direction: "desc" }] }],
+          },
+          limit: 3,
+        },
+      });
+      expect(structured(sorted)).toMatchObject({ rowCount: 3, truncated: true });
+      expect(structured(sorted)).not.toMatchObject({
+        note: expect.stringMatching(/no particular order/),
+      });
       await client.close();
     } finally {
       await changeAgentSettings(world.clients.admin, { results: "metadata" });
