@@ -2687,6 +2687,20 @@ numbers only as doubles, so such a column is a category column in it:
 shown with its digits, but as text, and without a total. Nothing is
 rounded.
 
+**Clicks**
+
+A cell of a row read on offers what the same cell offers in a table
+drawn from the answer: the query library's drills of its value (in a
+summary, with its row's groupings), from the row as its window gave it (a
+number carried as digits as its digits), and only where the question
+offers a drill for it (`canDrill`). A group's row offers the drill its
+groupings' values give. A click is read while it is heard
+(`remoteCellClick` of `packages/viz`), so a window or an answer that
+arrives before its menu opens changes nothing of what the menu is about.
+`apps/server/test/window-clicks.test.ts` follows clicks on a row read far
+on, on a summary's row, and on a group's row through the drill and the
+server to the rows they select.
+
 **Load**
 
 - Each window is a run: one of the person's turns to prepare and places at
@@ -2710,7 +2724,7 @@ rounded.
 | `packages/sql` | A window in every dialect (the place, the offset, the limit), groups with their counts, totals. |
 | A dialect | Whether it writes an offset, reads a table in its key's order at no cost, and orders text totally. |
 | The server | The window routes; access; the reading's token and places, sealed; the skip bound; the record. |
-| `packages/viz` (`remote.ts`) | The table's source of windows for the remote grid, over any function that reads a window; the grid's options from the table's drawing; a fake server of windows for tests (`windows-fixture.ts`). |
+| `packages/viz` (`remote.ts`) | The table's source of windows for the remote grid, over any function that reads a window; the grid's options from the table's drawing; what a click on its rows stands for; a fake server of windows for tests (`windows-fixture.ts`). |
 | The web app | The function that asks the window routes; the line under the table; loading, failure with Retry, expiry with Refresh; on the question page, a dashboard's card, Browse data, and the SQL editor. |
 
 **What access asks**
@@ -2761,7 +2775,6 @@ on SQLite. Of their 46 steps, 17 apply, and they pass. The others:
   database. The view leaves room for both (grouping kinds, aggregates by
   name, a version). Herceg's remote grid has buckets and bins in its
   checkout, not in the build Novi vendors; its pivot is designed.
-- A click on a row read on: drills act on the rows an answer holds.
 - A combined question over several data sources, public links, and signed
   embeds: their tables stay bounded.
 - Filtering in a table's headers, beyond the page's filters and drills.

@@ -1,4 +1,12 @@
-import { NoviError, type ResultColumn, type ResultSet, type TableMetadata } from "@novi/core";
+import {
+  call,
+  col,
+  lit,
+  NoviError,
+  type ResultColumn,
+  type ResultSet,
+  type TableMetadata,
+} from "@novi/core";
 import { WindowsFixture } from "@novi/viz/fixtures";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -313,6 +321,35 @@ describe("a table the row limit cut", () => {
     await idsShown();
     expect(api.windowCalls.length).toBeGreaterThan(calls);
     await lineSays(/Read since/);
+  });
+
+  it("offers on a cell of a row read on what the bounded table's cell offers, from the row the window gave", async () => {
+    const { api, windows } = shop();
+    openQuestion(api, `/question/${ID}`);
+    await idsShown();
+    const answer = await answerRegion();
+    const grid = answer.querySelector<HTMLElement>("[role=grid],[role=treegrid]");
+    if (grid === null) throw new Error("No grid.");
+    // The last row, past the 2,000 the run kept: read on from the last place.
+    grid.focus();
+    await waitFor(() => {
+      fireEvent.keyDown(grid, { key: "End", ctrlKey: true });
+      expect(answer.textContent).toContain("3000Refunded");
+    });
+    fireEvent.keyDown(grid, { key: "Home" });
+    fireEvent.keyDown(grid, { key: "Enter" });
+    const menu = await screen.findByRole("menu", { name: "Explore this value" });
+    const items = within(menu)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent);
+    expect(items).toContain("ID is 3,000");
+    // Rows the table reads after the click change nothing of what its menu is about.
+    windows.rows = windows.rows.map((row) => ({ ...row, id: Number(row.id) + 1 }));
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "ID is 3,000" }));
+    await waitFor(() => expect(api.runs.at(-1)?.query?.stages[0]?.filters).toHaveLength(1));
+    expect(api.runs.at(-1)?.query?.stages[0]?.filters?.[0]).toEqual(
+      call("=", [col("id"), lit(3000)]),
+    );
   });
 
   it("stops a window nobody waits for, and shows no answer that comes for a reading it left", async () => {

@@ -26,6 +26,7 @@ import {
   type GridSourceErrorCode,
   type GroupPath,
   type RemoteGridModelOptions,
+  type RemoteGridRow,
   type RemoteTotal,
   type RowsRequest,
   type RowsWindow,
@@ -33,8 +34,10 @@ import {
   type TotalsRequest,
   type WindowColumn,
 } from "herceg/grid/remote";
+import type { RowClick } from "./click.ts";
 import type { GridDrawing } from "./contracts.ts";
 import { canonicalDigits, carriedAsDigits } from "./exact.ts";
+import type { GridCellAt } from "./grid.ts";
 import { FALSE_LABEL, TRUE_LABEL } from "./table.ts";
 
 /**
@@ -583,4 +586,53 @@ export function remoteGridModelOptions(
     blockSize: options.blockSize,
     sortMode: "manual",
   };
+}
+
+/** What a click reads of a remote grid's model. */
+interface ClickedGrid {
+  readonly rowCount: number;
+  readonly query: { readonly group?: { readonly by: readonly string[] } | undefined };
+  row(rowIndex: number): RemoteGridRow;
+  rowValues(rowIndex: number): (field: string) => number | string | null;
+}
+
+/**
+ * A click on a cell of a table that reads on, as a `RowClick`: a record's
+ * values as the window that brought it gave them, read now, while the
+ * click is heard, so a window or an answer arriving before its menu opens
+ * changes nothing of it; a group's row, the values of its groupings. The
+ * values read are the cell's and, in a summary, its row's groupings', as
+ * `clickedValues` names them. Undefined for a row still loading or that
+ * failed to, for one no longer in the grid, and where the rows were read
+ * without a value the click needs.
+ */
+export function remoteCellClick(
+  model: ClickedGrid,
+  at: GridCellAt,
+  columns: readonly Pick<ResultColumn, "name" | "kind">[],
+): RowClick | undefined {
+  if (at.rowIndex < 0 || at.rowIndex >= model.rowCount) return undefined;
+  const row = model.row(at.rowIndex);
+  const values: Record<string, string | number | null> = {};
+  if (row.kind === "group") {
+    const by = model.query.group?.by ?? [];
+    for (const [level, value] of row.key.entries()) {
+      const field = by[level];
+      if (field !== undefined) values[field] = value;
+    }
+    return { kind: "row", values };
+  }
+  if (row.kind !== "row") return undefined;
+  const summary = columns.some((column) => column.kind === "aggregation");
+  const needed = columns.filter(
+    (column) => column.name === at.column || (summary && column.kind === "breakout"),
+  );
+  const read = model.rowValues(at.rowIndex);
+  try {
+    for (const column of needed) values[column.name] = read(column.name);
+  } catch {
+    // The rows hold no such field: the click cannot say what it stands for.
+    return undefined;
+  }
+  return { kind: "row", values, column: at.column };
 }

@@ -29,6 +29,7 @@ export {
   type DrawingContext,
   type ElementClick,
   type PivotCellClick,
+  type RowClick,
   type TileClick,
   type VisualizationClick,
 } from "./click.ts";
@@ -182,6 +183,7 @@ export {
 } from "./registry.ts";
 export {
   type ReadingState,
+  remoteCellClick,
   remoteFieldKind,
   remoteGridModelOptions,
   type TableSource,

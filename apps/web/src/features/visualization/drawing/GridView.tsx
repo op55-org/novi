@@ -54,7 +54,7 @@ type TableModel = ReturnType<typeof createGridModel>;
  * Where a grid's click happened: the pointer's last press in the grid, or
  * for the keyboard the cell it is on.
  */
-function useClickPlace() {
+export function useClickPlace() {
   const box = useRef<HTMLDivElement>(null);
   const pressed = useRef<ScreenRect | null>(null);
   const onPointerDownCapture = (event: PointerEvent) => {

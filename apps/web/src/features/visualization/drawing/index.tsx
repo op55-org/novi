@@ -128,6 +128,8 @@ export function DrawingView({
           reads={reading.reads}
           sort={reading.sort}
           label={label}
+          onClick={onClick}
+          takesClick={takesClick}
           onRender={onRender}
           headerSort={headerSort}
           description={description}

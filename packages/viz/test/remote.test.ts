@@ -1,12 +1,16 @@
 import { NoviError, type ResultColumn } from "@novi/core";
 import {
+  createRemoteGridModel,
   GridSourceError,
+  type RemoteGridModel,
   type RowsRequest,
   type RowsWindow,
   type WindowColumn,
 } from "herceg/grid/remote";
 import { describe, expect, it } from "vitest";
-import { tableSchema, tableSource, viewOfQuery } from "../src/remote.ts";
+import { clickedValues } from "../src/click.ts";
+import type { Drawing } from "../src/contracts.ts";
+import { remoteCellClick, tableSchema, tableSource, viewOfQuery } from "../src/remote.ts";
 import { type FixtureRow, WindowsFixture } from "../src/windows-fixture.ts";
 
 /**
@@ -378,5 +382,119 @@ describe("a table's source", () => {
       },
       totals: [{ name: "last", of: { kind: "column", function: "max", column: "at" } }],
     });
+  });
+});
+
+/** Waits for a model to come to `done`, as its source answers. */
+async function until(done: () => boolean): Promise<void> {
+  for (let turn = 0; turn < 500 && !done(); turn++) {
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+  expect(done()).toBe(true);
+}
+
+/** A remote grid over the fixture's rows, showing `fields`, in view. */
+function gridOver(
+  server: WindowsFixture,
+  columns: readonly ResultColumn[],
+  fields = columns.map((each) => each.name),
+): RemoteGridModel {
+  const source = tableSource({ columns, read: server.read });
+  const model = createRemoteGridModel({
+    source,
+    columns: fields.map((field) => ({ field })),
+    blockSize: 10,
+    settleDelay: 0,
+  });
+  model.setViewport(800, 400);
+  return model;
+}
+
+const loaded = (model: RemoteGridModel, rowIndex: number) => () =>
+  model.rowCount > rowIndex && model.row(rowIndex).kind === "row";
+
+/** What a click names, as the page reads it against the answer's columns. */
+const named = (click: ReturnType<typeof remoteCellClick>, columns: readonly ResultColumn[]) =>
+  click === undefined
+    ? undefined
+    : clickedValues(click, {
+        result: { columns: [...columns], data: [], rowCount: 0, timeZone: "UTC" },
+        drawing: { kind: "grid" } as Drawing,
+      });
+
+describe("a click on a row read on", () => {
+  it("stands for the row's values as its window gave them: digits as digits, labels as values", async () => {
+    const server = new WindowsFixture({ columns: COLUMNS, rows: ROWS });
+    const model = gridOver(server, COLUMNS);
+    await until(loaded(model, 9));
+    // The tenth row is id 10: its exact number, its time, and true.
+    const row = ROWS[9] ?? {};
+    expect(named(remoteCellClick(model, { rowIndex: 9, column: "big" }, COLUMNS), COLUMNS)).toEqual(
+      [{ column: "big", value: "9007199254740993.1" }],
+    );
+    expect(named(remoteCellClick(model, { rowIndex: 9, column: "ok" }, COLUMNS), COLUMNS)).toEqual([
+      { column: "ok", value: true },
+    ]);
+    expect(named(remoteCellClick(model, { rowIndex: 9, column: "at" }, COLUMNS), COLUMNS)).toEqual([
+      { column: "at", value: row.at },
+    ]);
+    model.dispose();
+  });
+
+  it("keeps what it was about when rows read later replace the row clicked", async () => {
+    const server = new WindowsFixture({ columns: COLUMNS, rows: ROWS });
+    const model = gridOver(server, COLUMNS);
+    await until(loaded(model, 0));
+    const click = remoteCellClick(model, { rowIndex: 0, column: "id" }, COLUMNS);
+    // The rows change where they live, and the table reads them again.
+    server.rows = ROWS.map((each) => ({ ...each, id: Number(each.id) + 1_000 }));
+    model.refresh();
+    await until(() => loaded(model, 0)() && model.rowValues(0)("id") === 1_001);
+    expect(named(click, COLUMNS)).toEqual([{ column: "id", value: 1 }]);
+    expect(named(remoteCellClick(model, { rowIndex: 0, column: "id" }, COLUMNS), COLUMNS)).toEqual([
+      { column: "id", value: 1_001 },
+    ]);
+    model.dispose();
+  });
+
+  it("names nothing for a row still loading", async () => {
+    const server = new WindowsFixture({ columns: COLUMNS, rows: ROWS });
+    const release = server.hold();
+    const model = gridOver(server, COLUMNS);
+    await until(() => model.rowCount > 0);
+    expect(model.row(0).kind).toBe("placeholder");
+    expect(remoteCellClick(model, { rowIndex: 0, column: "id" }, COLUMNS)).toBeUndefined();
+    release();
+    model.dispose();
+  });
+
+  it("stands for a group's value on its row, and for a summary's cell with its row's groupings", async () => {
+    const summary: ResultColumn[] = [
+      { ...column("name", "string", "string"), kind: "breakout" },
+      { ...column("amount", "float", "f64"), kind: "aggregation", role: "measure" },
+    ];
+    const server = new WindowsFixture({ columns: summary, rows: ROWS });
+    const model = gridOver(server, summary);
+    await until(loaded(model, 0));
+    const first = ROWS[0] ?? {};
+    expect(
+      named(remoteCellClick(model, { rowIndex: 0, column: "amount" }, summary), summary),
+    ).toEqual([
+      { column: "name", value: first.name },
+      { column: "amount", value: first.amount },
+    ]);
+    model.setQuery({ group: { by: ["name"], aggregate: [{ op: "count", as: "rows" }] } });
+    await until(() => model.rowCount > 0 && model.row(0).kind === "group");
+    const group = model.row(0);
+    if (group.kind !== "group") throw new Error("Not a group.");
+    expect(
+      named(remoteCellClick(model, { rowIndex: 0, column: "name" }, summary), summary),
+    ).toEqual([{ column: "name", value: group.key[0] }]);
+    model.dispose();
+    // Rows read without a grouping the click needs say nothing they cannot.
+    const narrow = gridOver(server, summary, ["amount"]);
+    await until(loaded(narrow, 0));
+    expect(remoteCellClick(narrow, { rowIndex: 0, column: "amount" }, summary)).toBeUndefined();
+    narrow.dispose();
   });
 });

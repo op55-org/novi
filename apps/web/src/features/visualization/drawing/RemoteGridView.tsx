@@ -4,12 +4,13 @@ import {
   type GridDrawing,
   hercegTheme,
   type ReadingState,
+  remoteCellClick,
   remoteGridModelOptions,
   type TableSource,
   tableSource,
 } from "@novi/viz";
 import type { SortKey } from "herceg";
-import type { GridSortRequest } from "herceg/grid";
+import type { GridEvents, GridSortRequest } from "herceg/grid";
 import {
   createRemoteGridModel,
   GridSourceError,
@@ -19,7 +20,15 @@ import {
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../../i18n/index.ts";
 import { errorMessage, LinkButton } from "../../../ui/index.ts";
-import type { ColumnSort, HeaderSort, TableReads } from "../contracts.ts";
+import type {
+  ColumnSort,
+  HeaderSort,
+  TableReads,
+  TakesClick,
+  VisualizationClickEvent,
+} from "../contracts.ts";
+import { clickEvent } from "./clicks.ts";
+import { useClickPlace } from "./GridView.tsx";
 import { failedText, outOfDateText, readingLine } from "./readingWords.ts";
 
 /** Grids take the charts' theme, so cells, headers, and charts share the page's colors. */
@@ -41,6 +50,9 @@ interface RemoteGridViewProps {
   /** A sort a header chose before the table read on: the reading's first order. */
   sort?: readonly ColumnSort[] | undefined;
   label: string | undefined;
+  /** Hears a click on a cell: its row's values as its window gave them (`remoteCellClick`). */
+  onClick?: ((event: VisualizationClickEvent) => void) | undefined;
+  takesClick?: TakesClick | undefined;
   onRender: (() => void) | undefined;
   /** How the headers sort: with `onSort`, the page sorts by asking again; otherwise the reading does. */
   headerSort?: HeaderSort | undefined;
@@ -66,7 +78,9 @@ const leaving = new Set<object>();
  * window at a time, in the order the headers show, and a row not read
  * yet says it is loading. The line under it says how many rows, since
  * when they are read, and Refresh; a part that failed says why, with
- * Retry; a reading that ended says so, with Refresh.
+ * Retry; a reading that ended says so, with Refresh. A cell clicked stands
+ * for what the same cell of the bounded table does, read from its row as
+ * it is when clicked.
  */
 export function RemoteGridView({
   drawing,
@@ -74,6 +88,8 @@ export function RemoteGridView({
   reads,
   sort,
   label,
+  onClick,
+  takesClick,
   onRender,
   headerSort,
   description,
@@ -148,10 +164,30 @@ export function RemoteGridView({
     model.refresh();
   };
 
+  const { box, onPointerDownCapture, place } = useClickPlace();
+  const handleCellClick = (event: GridEvents["cellClick"]) => {
+    if (onClick === undefined) return;
+    const click = remoteCellClick(model, event, result.columns);
+    if (click === undefined) return;
+    const reported = clickEvent(
+      "cell",
+      click,
+      { result, drawing, takes: takesClick },
+      () => place(event.cause),
+      event.cause,
+    );
+    if (reported) onClick(reported);
+  };
+
   return (
     <div className="viz-reading">
       <div className="viz-reading__grid">
-        <div className="viz-grid" data-kind="reading">
+        <div
+          className="viz-grid"
+          data-kind="reading"
+          ref={box}
+          onPointerDownCapture={onPointerDownCapture}
+        >
           <RemoteGrid
             model={model}
             ariaLabel={label ?? t("Results")}
@@ -159,6 +195,7 @@ export function RemoteGridView({
             theme={THEME}
             style={{ width: "100%", height: "100%" }}
             onSortRequest={onSortRequest}
+            onCellClick={onClick ? handleCellClick : undefined}
             onRender={onRender}
           />
         </div>
