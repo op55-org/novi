@@ -359,6 +359,32 @@ describe("the builder's newer editors", () => {
     expect(said(api)).toBe("Orders showing 5 columns");
   });
 
+  it("the columns to show: a column moved by keyboard keeps focus on its row", async () => {
+    const api = answering();
+    openQuestion(api, ORDERS);
+    const user = userEvent.setup();
+    const popover = await add(user, "Which columns to show");
+    const button = (name: string) => within(popover).getByRole("button", { name });
+    const order = () =>
+      within(within(popover).getByRole("list", { name: "Columns" }))
+        .getAllByRole("listitem")
+        .map((row) => row.textContent);
+    const [first = "", second = ""] = order();
+
+    // Down once, and focus stays on the button pressed.
+    act(() => button(`Move ${first} down`).focus());
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(order().slice(0, 2)).toEqual([second, first]));
+    expect(document.activeElement).toBe(button(`Move ${first} down`));
+    // Back up to the top, where Up is disabled: focus moves to the row's other button.
+    await user.keyboard("{Shift>}{Tab}{/Shift}");
+    expect(document.activeElement).toBe(button(`Move ${first} up`));
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(order().slice(0, 2)).toEqual([first, second]));
+    expect(button(`Move ${first} up`).hasAttribute("disabled")).toBe(true);
+    expect(document.activeElement).toBe(button(`Move ${first} down`));
+  });
+
   it("a filter on the result: undone and done again; Escape drops a changed value", async () => {
     const api = answering();
     openQuestion(api, ORDERS);
