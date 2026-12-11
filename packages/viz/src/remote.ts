@@ -20,6 +20,7 @@ import {
   type GridAggregate,
   type GridFieldKind,
   type GridGroupBy,
+  type GridMessages,
   type GridQuery,
   type GridSchema,
   type GridSource,
@@ -37,7 +38,7 @@ import {
 } from "herceg/grid/remote";
 import type { RowClick } from "./click.ts";
 import type { GridDrawing } from "./contracts.ts";
-import { canonicalDigits, carriedAsDigits } from "./exact.ts";
+import { carriedAsDigits, digitsOf } from "./exact.ts";
 import type { GridCellAt } from "./grid.ts";
 import { FALSE_LABEL, TRUE_LABEL } from "./table.ts";
 
@@ -55,11 +56,17 @@ import { FALSE_LABEL, TRUE_LABEL } from "./table.ts";
  * every window of it, and a reading the server says has expired is a
  * snapshot expired, which the grid offers to refresh.
  *
- * What the remote grid shows differs from the local table in two ways: a
- * number that may not fit a double (whole numbers past 2^53, exact
- * decimals) is text with its digits, and takes no total, until Herceg can
- * do otherwise; and text is sorted and grouped as the database orders and
- * compares it, which the source's schema declares (`tableSchema`).
+ * A number a double cannot hold (`carriedAsDigits`) is a number with its
+ * exact digits beside its double (`digits`), in rows, groups' aggregates,
+ * and totals, which Herceg writes, copies, and exports exactly. A column
+ * the table groups by is the one exception: a group's key carries no
+ * digits, so one the answer carries as digits is its digits as text, and
+ * keys its groups exactly. Text is sorted and grouped as the database
+ * orders and compares it, which the source's schema declares
+ * (`tableSchema`). The reading's estimate of the answer's rows, where the
+ * server gives one, is the list's length until its end is read; a window
+ * too far past what was read is refused on its own (`window-refused`), in
+ * the reading's words, and asked again as the person reads on to it.
  */
 
 /** What a table's source asks of the server: a window of the page's answer under a view. */
@@ -101,19 +108,43 @@ export interface TableSourceOptions {
    * the reading is in the question's order, as the answer was.
    */
   sorted?: readonly SortKey[] | undefined;
+  /** The columns the table groups by (`GridDrawing.groupBy`), which key its groups exactly. */
+  grouped?: readonly string[] | undefined;
 }
 
 /** A source for Herceg's remote grid over windows of an answer (`tableSource`). */
 export interface TableSource extends GridSource {
   /** Every reading begun from now on skips the cache: what Refresh reads. */
   freshen(): void;
+  /**
+   * The digits the number `value` of `field` stands for in the row at
+   * `place` of the latest reading, where its double is not them or it is a
+   * whole number past 2^53, which travels as its digits: Herceg's rows give
+   * a number's double alone.
+   * Undefined where the window gave the double as the value itself; null
+   * where the row's digits are not that double's, so the row is not the one
+   * read.
+   */
+  exact(place: RowPlace, field: string, value: number): string | null | undefined;
 }
 
-/** How Herceg holds a result's column in a remote grid. */
+/** Where a record stands in a table that reads on: its query, its group's path, and its place in it. */
+export interface RowPlace {
+  query: GridQuery;
+  parent: GroupPath;
+  offset: number;
+}
+
+/**
+ * How Herceg holds a result's column in a remote grid: a number carried as
+ * digits is a number with its digits, unless it keys groups (`keys`), whose
+ * keys carry none: then it is its digits as text.
+ */
 export function remoteFieldKind(
   column: Pick<ResultColumn, "baseType" | "encoding">,
+  keys = false,
 ): GridFieldKind {
-  if (carriedAsDigits(column)) return "category";
+  if (carriedAsDigits(column)) return keys ? "category" : "number";
   if (column.encoding === "f64") return "number";
   if (column.encoding === "epoch-ms") return "time";
   return "category";
@@ -125,15 +156,19 @@ export function remoteFieldKind(
  * engine (a collation, or bytes, which are not UTF-16's code units), and
  * equal as the answer says its database finds texts equal
  * (`ResultSet.textEquality`; the database's own where it does not say). It
- * holds no infinities: the server sends a double's as missing values.
+ * holds no infinities: the server sends a double's as missing values. The
+ * columns `grouped` key groups (`remoteFieldKind`).
  */
 export function tableSchema(
   columns: readonly Pick<ResultColumn, "name" | "baseType" | "encoding">[],
   name = "answer",
   textEquality: ResultSet["textEquality"] = "source",
+  grouped: readonly string[] = [],
 ): GridSchema {
+  const keys = new Set(grouped);
   const fields: Record<string, GridFieldKind> = {};
-  for (const column of columns) fields[column.name] = remoteFieldKind(column);
+  for (const column of columns)
+    fields[column.name] = remoteFieldKind(column, keys.has(column.name));
   return {
     source: name,
     version: columns.map((column) => `${column.name}:${fields[column.name]}`).join("\u0000"),
@@ -229,12 +264,21 @@ interface Reading {
   token: string | null;
   fresh: boolean;
   lists: Map<string, List>;
+  /** The engine's estimate of the answer's rows, as its latest window gave it. */
+  estimate: number | null;
 }
 
-/** The server's refusal of a window as Herceg's: an expired reading is an expired snapshot. */
+/**
+ * The server's refusal of a window as Herceg's: an expired reading is an
+ * expired snapshot; a window too far past what was read, or that its
+ * engine could not reach, is refused on its own, in the reading's words,
+ * and served once the rows before it are read; a refusal of the query, a
+ * refusal of it; anything else a failure that trying again may mend.
+ */
 function sourceError(error: unknown): unknown {
   if (!isNoviError(error)) return error;
   if (error.details?.reading === "expired") return refuse("snapshot-expired", error.message);
+  if (error.details?.reading === "too-far") return refuse("window-refused", error.message);
   if (error.code === "invalid-request" || error.code === "unsupported") {
     return refuse("unsupported-query", error.message);
   }
@@ -246,9 +290,12 @@ function sourceError(error: unknown): unknown {
  * `read` asks the server for. See the module's description.
  */
 export function tableSource(options: TableSourceOptions): TableSource {
-  const schema = tableSchema(options.columns, options.name, options.textEquality);
+  const schema = tableSchema(options.columns, options.name, options.textEquality, options.grouped);
   const byName = new Map(options.columns.map((column) => [column.name, column]));
   const readings = new Map<string, Reading>();
+  // The latest reading's numbers whose doubles are not them: their digits by list, place, and field.
+  let exactRows: { snapshot: string; lists: Map<string, Map<number, Map<string, string>>> } | null =
+    null;
   let made = 0;
   let freshen = false;
   const sorted = JSON.stringify(
@@ -260,10 +307,11 @@ export function tableSource(options: TableSourceOptions): TableSource {
 
   const begin = (): [string, Reading] => {
     made += 1;
-    const reading: Reading = { token: null, fresh: freshen, lists: new Map() };
+    const reading: Reading = { token: null, fresh: freshen, lists: new Map(), estimate: null };
     freshen = false;
     const id = `reading-${made}`;
     readings.set(id, reading);
+    exactRows = { snapshot: id, lists: new Map() };
     return [id, reading];
   };
   const opened = (snapshot: string | null): [string, Reading] => {
@@ -289,9 +337,13 @@ export function tableSource(options: TableSourceOptions): TableSource {
         signal,
       );
     } catch (error) {
-      throw sourceError(error);
+      const refusal = sourceError(error);
+      // The data changed: the reading Refresh begins reads past the cache.
+      if (refusal instanceof GridSourceError && refusal.code === "snapshot-expired") freshen = true;
+      throw refusal;
     }
     reading.token = answer.reading.token;
+    reading.estimate = answer.reading.estimate;
     options.onReading?.({
       reading: answer.reading,
       ...(answer.stop === undefined ? {} : { stop: answer.stop }),
@@ -346,6 +398,20 @@ export function tableSource(options: TableSourceOptions): TableSource {
     freshen() {
       freshen = true;
     },
+    exact(place, field, value) {
+      if (exactRows === null) return undefined;
+      const view = ownOrder(viewOfQuery(place.query));
+      const by = view.groups?.by.map((grouping) => grouping.column) ?? [];
+      const parent = place.parent.map((each, level) =>
+        groupValue(each, byName.get(by[level] ?? "")),
+      );
+      const digits = exactRows.lists
+        .get(listKey("rows", parent, view))
+        ?.get(place.offset)
+        ?.get(field);
+      if (digits === undefined) return undefined;
+      return Number(digits) === value ? digits : null;
+    },
     async rows(request: RowsRequest, signal: AbortSignal): Promise<RowsWindow> {
       const [snapshot, reading] = opened(request.snapshot);
       const view = ownOrder(viewOfQuery(request.query));
@@ -354,7 +420,7 @@ export function tableSource(options: TableSourceOptions): TableSource {
       const parent = request.parent.map((value, level) =>
         groupValue(value, byName.get(by[level] ?? "")),
       );
-      const key = JSON.stringify([part, parent, view.sort, view.groups ?? null]);
+      const key = listKey(part, parent, view);
       let list = reading.lists.get(key);
       if (list === undefined) {
         list = { places: new Map(), total: null };
@@ -408,6 +474,12 @@ export function tableSource(options: TableSourceOptions): TableSource {
         }
       }
       if (total !== null && list.total === null) list.total = total;
+      // About how long the answer is, until its end is read: the reading's estimate, which tells
+      // only of the rows of an answer that is a table whole, not of groups.
+      const estimate =
+        total === null && part === "rows" && by.length === 0 && reading.estimate !== null
+          ? { estimate: reading.estimate }
+          : {};
       const base = {
         revision: request.revision,
         snapshot,
@@ -415,15 +487,21 @@ export function tableSource(options: TableSourceOptions): TableSource {
         offset: request.offset,
         length: got,
         total: total ?? null,
+        ...estimate,
       };
       if (part === "rows") {
-        return { ...base, kind: "rows", columns: rowColumns(request.fields, results, byName, got) };
+        const read = rowColumns(request.fields, results, byName, schema, got);
+        if (exactRows?.snapshot === snapshot) {
+          remember(exactRows.lists, key, request.offset, read);
+        }
+        return { ...base, kind: "rows", ...read };
       }
       const level = request.parent.length;
+      const read = groupColumns(request, by, level, results, byName, schema, got);
       return {
         ...base,
         kind: "groups",
-        columns: groupColumns(request, by, level, results, byName, got),
+        ...read,
         rowCounts: Float64Array.from(groups.rows),
         childCounts: Float64Array.from(groups.children),
       };
@@ -433,18 +511,62 @@ export function tableSource(options: TableSourceOptions): TableSource {
       const view = ownOrder(viewOfQuery(request.query, request.aggregate));
       const answer = await ask(reading, view, { part: "totals" }, signal);
       const columns: Record<string, Float64Array> = {};
+      const digits: Record<string, (string | null)[]> = {};
       for (const aggregate of request.aggregate) {
         const name = aggregateName(aggregate);
-        const index = answer.result.columns.findIndex((column) => column.name === name);
-        const value = index < 0 ? null : valueAt(answer.result.data[index] ?? [], 0);
-        columns[name] = Float64Array.of(typeof value === "number" ? value : Number.NaN);
+        const read = numbersOf([answer.result], name);
+        columns[name] = read.values.length === 1 ? read.values : Float64Array.of(Number.NaN);
+        if (read.digits !== undefined && read.values.length === 1) digits[name] = read.digits;
       }
-      return { revision: request.revision, snapshot, columns };
+      return {
+        revision: request.revision,
+        snapshot,
+        columns,
+        ...(Object.keys(digits).length > 0 ? { digits } : {}),
+      };
     },
     release(snapshot: string) {
       readings.delete(snapshot);
+      if (exactRows?.snapshot === snapshot) exactRows = null;
     },
   };
+}
+
+/** A list of a reading, as its places and its numbers' digits are kept by. */
+const listKey = (part: "rows" | "groups", parent: readonly ViewGroupValue[], view: TableView) =>
+  JSON.stringify([part, parent, view.sort, view.groups ?? null]);
+
+/**
+ * Keeps the digits of a rows window's numbers whose doubles are not them,
+ * or that are past 2^53, where a whole number travels as its digits, by
+ * their place in their list (`offset` the window's first row's).
+ */
+function remember(
+  lists: Map<string, Map<number, Map<string, string>>>,
+  key: string,
+  offset: number,
+  read: WindowFields,
+): void {
+  for (const [field, digits] of Object.entries(read.digits ?? {})) {
+    const values = read.columns[field];
+    if (!(values instanceof Float64Array)) continue;
+    for (const [row, text] of digits.entries()) {
+      const value = values[row];
+      if (text === null || value === undefined) continue;
+      if (Math.abs(value) <= Number.MAX_SAFE_INTEGER && digitsOf(value) === text) continue;
+      let list = lists.get(key);
+      if (list === undefined) {
+        list = new Map();
+        lists.set(key, list);
+      }
+      let fields = list.get(offset + row);
+      if (fields === undefined) {
+        fields = new Map();
+        list.set(offset + row, fields);
+      }
+      fields.set(field, text);
+    }
+  }
 }
 
 /** A value of a group's path as the server takes it: a grouping's value as its result writes it. */
@@ -481,15 +603,44 @@ function valuesOf(
   return { column: found, values };
 }
 
-/** A column of a window as Herceg holds a field of `kind`. */
-function windowColumn(
-  kind: GridFieldKind,
+/**
+ * The doubles of a number column across the windows read for a request,
+ * with its exact digits where a window carries the column as digits
+ * (`carriedAsDigits`): then every value's, null where it is missing, each
+ * the value's own digits (`digitsOf`) beside its nearest double. A value
+ * past a double's range has no double to stand at, and is missing, as a
+ * drawing takes it.
+ */
+function numbersOf(
+  results: readonly ResultSet[],
+  name: string,
+): { values: Float64Array; digits?: (string | null)[] | undefined } {
+  const exact = results.some((result) =>
+    result.columns.some((column) => column.name === name && carriedAsDigits(column)),
+  );
+  const { values } = valuesOf(results, name);
+  if (!exact) {
+    return {
+      values: Float64Array.from(values, (value) =>
+        typeof value === "number" ? value : Number.NaN,
+      ),
+    };
+  }
+  const digits: (string | null)[] = [];
+  const doubles = Float64Array.from(values, (value) => {
+    const text = digitsOf(value);
+    const double = text === undefined ? Number.NaN : Number(text);
+    digits.push(Number.isFinite(double) ? (text ?? null) : null);
+    return Number.isFinite(double) ? double : Number.NaN;
+  });
+  return { values: doubles, digits };
+}
+
+/** A column of a window that is text to Herceg: its values as their labels, in a dictionary. */
+function textColumn(
   values: readonly (string | number | boolean | null)[],
   digits: boolean,
 ): WindowColumn {
-  if (kind !== "category") {
-    return Float64Array.from(values, (value) => (typeof value === "number" ? value : Number.NaN));
-  }
   const dictionary: string[] = [];
   const index = new Map<string, number>();
   const codes = Int32Array.from(values, (value) => {
@@ -501,7 +652,7 @@ function windowColumn(
         : value === null
           ? null
           : digits
-            ? (canonicalDigits(String(value)) ?? String(value))
+            ? (digitsOf(value) ?? String(value))
             : String(value);
     if (label === null) return -1;
     let code = index.get(label);
@@ -515,30 +666,81 @@ function windowColumn(
   return { codes, dictionary };
 }
 
+/** What a window gives Herceg of its fields: their columns, and the digits of those that have them. */
+interface WindowFields {
+  columns: Record<string, WindowColumn>;
+  digits?: Record<string, (string | null)[]> | undefined;
+}
+
+/** Adds a field's column to a window's, with its digits where it has them. */
+function put(
+  into: { columns: Record<string, WindowColumn>; digits: Record<string, (string | null)[]> },
+  field: string,
+  read: { values: WindowColumn; digits?: (string | null)[] | undefined },
+): void {
+  into.columns[field] = read.values;
+  if (read.digits !== undefined) into.digits[field] = read.digits;
+}
+
+const fieldsOf = (into: {
+  columns: Record<string, WindowColumn>;
+  digits: Record<string, (string | null)[]>;
+}): WindowFields => (Object.keys(into.digits).length > 0 ? into : { columns: into.columns });
+
+/** A field's values as Herceg holds its kind: numbers with their digits, instants, or text. */
+function fieldColumn(
+  kind: GridFieldKind,
+  results: readonly ResultSet[],
+  field: string,
+  described: ResultColumn,
+): { values: WindowColumn; digits?: (string | null)[] | undefined } {
+  if (kind === "number") return numbersOf(results, field);
+  const { values } = valuesOf(results, field);
+  if (kind === "time") {
+    return {
+      values: Float64Array.from(values, (value) =>
+        typeof value === "number" ? value : Number.NaN,
+      ),
+    };
+  }
+  return { values: textColumn(values, carriedAsDigits(described)) };
+}
+
 function rowColumns(
   fields: readonly string[],
   results: readonly ResultSet[],
   byName: ReadonlyMap<string, ResultColumn>,
+  schema: GridSchema,
   length: number,
-): Record<string, WindowColumn> {
-  const columns: Record<string, WindowColumn> = {};
+): WindowFields {
+  const into = { columns: {}, digits: {} };
   for (const field of fields) {
     const described = byName.get(field);
     if (described === undefined)
       throw refuse("invalid-query", `This table has no column ${field}.`);
-    const { values } = valuesOf(results, field);
-    if (values.length !== length)
+    const read = fieldColumn(kindOf(schema, field), results, field, described);
+    if (lengthOf(read.values) !== length)
       throw refuse("invalid-response", "A window's columns differ in length.");
-    columns[field] = windowColumn(remoteFieldKind(described), values, carriedAsDigits(described));
+    put(into, field, read);
   }
-  return columns;
+  return fieldsOf(into);
 }
+
+/** How many values a window's column holds. */
+const lengthOf = (column: WindowColumn): number =>
+  "codes" in column ? column.codes.length : column.length;
+
+/** A field's kind as the source's schema declares it. */
+const kindOf = (schema: GridSchema, field: string): GridFieldKind =>
+  (schema.fields as Record<string, GridFieldKind>)[field] ?? "category";
 
 /**
  * The columns of a window of groups: each grouping field down to the
  * level (those above it the open group's, the same in every row), and
- * the aggregates by name, as numbers (a minimum or maximum of a time is
- * its epoch milliseconds).
+ * the aggregates by name, as numbers with their digits where they have
+ * them (a minimum or maximum of a time is its epoch milliseconds). A
+ * group's key carries no digits, so a number grouping whose value a double
+ * cannot hold refuses the window: the key would name another group.
  */
 function groupColumns(
   request: RowsRequest,
@@ -546,40 +748,56 @@ function groupColumns(
   level: number,
   results: readonly ResultSet[],
   byName: ReadonlyMap<string, ResultColumn>,
+  schema: GridSchema,
   length: number,
-): Record<string, WindowColumn> {
-  const columns: Record<string, WindowColumn> = {};
+): WindowFields {
+  const into = { columns: {}, digits: {} };
   for (let at = 0; at <= level; at++) {
     const field = by[at] ?? "";
     const described = byName.get(field);
     if (described === undefined)
       throw refuse("invalid-query", `This table has no column ${field}.`);
-    const kind = remoteFieldKind(described);
-    const digits = carriedAsDigits(described);
+    const kind = kindOf(schema, field);
     if (at < level) {
       const value = groupValue(request.parent[at] ?? null, described);
-      columns[field] = windowColumn(
-        kind,
-        Array.from({ length }, () => value),
-        digits,
-      );
-    } else {
-      columns[field] = windowColumn(kind, valuesOf(results, field).values, digits);
+      const repeated = Array.from({ length }, () => value);
+      put(into, field, {
+        values:
+          kind === "category"
+            ? textColumn(repeated, carriedAsDigits(described))
+            : Float64Array.from(repeated, (each) => (typeof each === "number" ? each : Number.NaN)),
+      });
+      continue;
     }
+    const read = fieldColumn(kind, results, field, described);
+    if (read.digits?.some((digits, row) => digits !== null && !keyedBy(digits, read.values, row))) {
+      throw refuse(
+        "unsupported-query",
+        `This table cannot be grouped by ${described.displayName} here: some of its values are too long to tell apart. Group it by another column.`,
+      );
+    }
+    put(into, field, { values: read.values });
   }
   for (const aggregate of request.query.group?.aggregate ?? []) {
     const name = aggregateName(aggregate);
-    columns[name] = windowColumn("number", valuesOf(results, name).values, false);
+    put(into, name, numbersOf(results, name));
   }
-  return columns;
+  return fieldsOf(into);
+}
+
+/** Whether a number grouping's double at `row` is its digits exactly, so its key names its group. */
+function keyedBy(digits: string, values: WindowColumn, row: number): boolean {
+  if (!(values instanceof Float64Array)) return true;
+  return digitsOf(values[row]) === digits;
 }
 
 /**
  * The options of a Herceg remote grid model for a table drawing over a
  * source of its answer, as `gridModelOptions` gives a local grid's: its
- * columns, fields, zone, locale, and totals label; its totals as the
- * database computes them over every row, of the columns that add up and
- * whose values are numbers a double holds. A remote grid holds only the
+ * columns, fields, zone, locale, totals label, and the words it writes
+ * itself (`messages`); its totals as the database computes them over every
+ * row, of the columns that add up and are numbers (with their digits where
+ * a double cannot hold them). A remote grid holds only the
  * rows in view, so its columns draw no bars, which need every row's
  * values. Rows are asked for in blocks of `blockSize`. Where the drawing
  * groups its rows, the query groups them in the database, each group with
@@ -588,7 +806,11 @@ function groupColumns(
 export function remoteGridModelOptions(
   drawing: GridDrawing,
   source: GridSource,
-  options: { sort?: readonly SortKey[] | undefined; blockSize: number },
+  options: {
+    sort?: readonly SortKey[] | undefined;
+    blockSize: number;
+    messages?: GridMessages | undefined;
+  },
 ): RemoteGridModelOptions {
   const kinds = source.schema.fields as Record<string, GridFieldKind>;
   const totals: RemoteTotal[] = [];
@@ -632,13 +854,14 @@ export function remoteGridModelOptions(
     },
     blockSize: options.blockSize,
     sortMode: "manual",
+    ...(options.messages === undefined ? {} : { messages: options.messages }),
   };
 }
 
 /** What a click reads of a remote grid's model. */
 interface ClickedGrid {
   readonly rowCount: number;
-  readonly query: { readonly group?: { readonly by: readonly GridGroupBy[] } | undefined };
+  readonly query: GridQuery;
   row(rowIndex: number): RemoteGridRow;
   rowValues(rowIndex: number): (field: string) => number | string | null;
 }
@@ -649,14 +872,17 @@ interface ClickedGrid {
  * click is heard, so a window or an answer arriving before its menu opens
  * changes nothing of it; a group's row, the values of its groupings. The
  * values read are the cell's and, in a summary, its row's groupings', as
- * `clickedValues` names them. Undefined for a row still loading or that
- * failed to, for one no longer in the grid, and where the rows were read
- * without a value the click needs.
+ * `clickedValues` names them. A number its double is not stands for its
+ * digits, as the table's source read them for the row (`exact`,
+ * `TableSource.exact`). Undefined for a row still loading or that failed
+ * to, for one no longer in the grid, where the rows were read without a
+ * value the click needs, and where the row's digits were not read with it.
  */
 export function remoteCellClick(
   model: ClickedGrid,
   at: GridCellAt,
   columns: readonly Pick<ResultColumn, "name" | "kind">[],
+  exact?: TableSource["exact"],
 ): RowClick | undefined {
   if (at.rowIndex < 0 || at.rowIndex >= model.rowCount) return undefined;
   const row = model.row(at.rowIndex);
@@ -676,8 +902,24 @@ export function remoteCellClick(
     (column) => column.name === at.column || (summary && column.kind === "breakout"),
   );
   const read = model.rowValues(at.rowIndex);
+  // A record of a group (below the first level) is listed just under its group's row, at its
+  // place among the group's rows.
+  const grouped = row.level > 1;
+  const group = grouped ? model.row(at.rowIndex - row.setIndex - 1) : undefined;
+  if (grouped && (group?.kind !== "group" || group.level !== row.level - 1)) return undefined;
+  const place: RowPlace = {
+    query: model.query,
+    parent: group?.kind === "group" ? group.key : [],
+    offset: row.setIndex,
+  };
   try {
-    for (const column of needed) values[column.name] = read(column.name);
+    for (const column of needed) {
+      const value = read(column.name);
+      const digits = typeof value === "number" ? exact?.(place, column.name, value) : undefined;
+      // Digits read for another row: the click cannot say what it stands for.
+      if (digits === null) return undefined;
+      values[column.name] = digits ?? value;
+    }
   } catch {
     // The rows hold no such field: the click cannot say what it stands for.
     return undefined;

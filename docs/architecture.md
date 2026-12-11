@@ -3063,20 +3063,25 @@ to 2.1 s after a place). So:
   skipping the difference. While a list's length is not known, the
   remote grid shows as far as it has read and a block more, so scrolling
   reads on a window at a time and skips nothing; reading on so has no
-  depth bound, since each window costs what the one before did. The
-  engine's estimate is not the list's length, and Herceg's remote grid
-  takes none, so the scrollbar grows as rows are read: its thumb stands
-  for the rows read so far and a block, and reaching the middle of 300,000
-  rows takes about 150 drags to the bottom. A source's estimate of a list's
-  length while its total is not known is asked of Herceg (its issue 67).
+  depth bound, since each window costs what the one before did. Where the
+  reading holds an estimate (Counting, below), each window of the
+  ungrouped list carries it (`RowsWindow.estimate`) until the last says
+  the length, and the grid is as long as the estimate: its scrollbar
+  stands for every row, and a drag jumps into the list as below. Without
+  one the scrollbar grows as rows are read: its thumb stands for the rows
+  read so far and a block, and reaching the middle of 300,000 rows takes
+  about 150 drags to the bottom.
 - A list whose length is known (its last window was read, or it is a
-  group, whose rows its window of groups counted) can be jumped into, and
-  a window then skips from the nearest place. A window skips at most
+  group, whose rows its window of groups counted) or estimated can be
+  jumped into, and a window then skips from the nearest place. A window skips at most
   `NOVI_TABLE_MAX_SKIP_ROWS` rows (100,000 unless set, at most
   10,000,000; a million costs from three to ninety times a first window,
-  as measured below). Past it the window is refused, and the table says
-  so in words with what to do: scroll to the rows, sort the other way, or
-  filter. Never a wrong row, never a silent stop. A window within the
+  as measured below). Past it the window is refused, Herceg's
+  `window-refused`: its rows say "Unread", and the grid's notice says why
+  and what to do (scroll to the rows, sort the other way, or filter),
+  with no Retry, since asking again cannot change it; the rows are asked
+  for again as they come back into view, from a place nearer then. Never
+  a wrong row, never a silent stop. A window within the
   bound that its engine cannot reach for want of memory or disk (its
   driver declares the error so, `resourcesExhausted`) is refused the same
   way, in the reading's words, with none of the engine's; a window that
@@ -3134,9 +3139,10 @@ row is read. That place held 82 values, 1,479 bytes as JSON.
   | A filtered question, a card under a dashboard's filter, a drill, a join, a summary, a later step | No |
   | A question with a limit | No (its table does not read on) |
 - A window reads one row more than it holds, to know whether more follow.
-  The last window says its list's length, the only length the remote grid
-  is given. A window of groups counts each group's rows and children in
-  its own statement.
+  The last window says its list's length. Until then a window of a
+  reading that holds an estimate carries it, and only of the ungrouped
+  list: a window of groups counts each group's rows and children in its
+  own statement, and a list of groups has no estimate.
 - Totals are a statement of their own, a window of the same reading, run
   while totals are on and stopped when they are turned off or the person
   leaves. Their count of rows is never given to the grid as a list's
@@ -3199,11 +3205,27 @@ version. A question and each card keep their own.
 
 **Values**
 
-Whole numbers past 2^53 and exact decimals travel as their digits, and
-the database sorts, groups, and totals them. The remote grid takes
-numbers only as doubles, so such a column is a category column in it:
-shown with its digits, but as text, and without a total. Nothing is
-rounded.
+Whole numbers past 2^53 travel as their digits, and the database sorts,
+groups, and totals them. A window gives the remote grid each such value
+as a number with its digits (`RowsWindow.digits`), and so do a group's
+totals and the totals row: the column is a number column, and its
+cells, totals, and copies say the digits. A window may carry a column as
+digits where the cut answer carried it as doubles (a later window
+reached a larger value), and the reverse.
+
+- Herceg's group keys carry no digits. A column the cut answer carries as
+  digits is held as its digits' text where it groups the rows, so each
+  group is keyed exactly; a number column that groups the rows and whose
+  values a later window brings as digits a double would change is
+  refused, with words to group by another column.
+- Herceg's rows give a number's double alone (`rowValues`). The table's
+  source keeps, for each row of the latest reading, the digits of every
+  number its double is not or that is past 2^53, and a click reads them
+  by the row's place (`TableSource.exact`); a click it cannot match to
+  its row's digits offers nothing.
+- Decimals arrive as doubles, marked `lossy` where a value had more
+  digits than a double holds (Results, above), in a table that reads on
+  as in a bounded one.
 
 **Clicks**
 

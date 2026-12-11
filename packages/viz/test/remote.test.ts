@@ -1,6 +1,7 @@
 import { NoviError, type ResultColumn } from "@novi/core";
 import {
   createRemoteGridModel,
+  exportGrid,
   GridSourceError,
   type RemoteGridModel,
   type RowsRequest,
@@ -10,7 +11,14 @@ import {
 import { describe, expect, it } from "vitest";
 import { clickedValues } from "../src/click.ts";
 import type { Drawing } from "../src/contracts.ts";
-import { remoteCellClick, tableSchema, tableSource, viewOfQuery } from "../src/remote.ts";
+import { canonicalDigits } from "../src/exact.ts";
+import {
+  remoteCellClick,
+  type TableSource,
+  tableSchema,
+  tableSource,
+  viewOfQuery,
+} from "../src/remote.ts";
 import { type FixtureRow, WindowsFixture } from "../src/windows-fixture.ts";
 
 /**
@@ -143,7 +151,7 @@ describe("a table's source", () => {
     expect(rest.total).toBe(50);
   });
 
-  it("holds each kind of value as Herceg does: numbers, times, labels, and exact numbers as their digits", async () => {
+  it("holds each kind of value as Herceg does: numbers, times, labels, and exact numbers with their digits", async () => {
     const server = new WindowsFixture({ columns: COLUMNS, rows: ROWS });
     const source = tableSource({ columns: COLUMNS, read: server.read });
     expect(source.schema).toMatchObject({
@@ -152,17 +160,42 @@ describe("a table's source", () => {
         id: "number",
         name: "category",
         amount: "number",
-        big: "category",
+        big: "number",
         at: "time",
         ok: "category",
       },
     });
     const window = await source.rows(request({ limit: 14 }), signal());
-    expect(values(window, "big").slice(11, 14)).toEqual([
+    // Each value's nearest double, and its digits beside it, null exactly where it is missing.
+    expect(window.digits?.big?.slice(11, 14)).toEqual([
       "9007199254740993.12",
       null,
       "9007199254740993.14",
     ]);
+    expect(values(window, "big").slice(11, 14)).toEqual([
+      Number("9007199254740993.12"),
+      null,
+      Number("9007199254740993.14"),
+    ]);
+    expect(window.digits?.id).toBeUndefined();
+    // A group's key carries no digits: a column the table groups by keys them exactly, as text.
+    expect(tableSchema(COLUMNS, "answer", "source", ["big"]).fields.big).toBe("category");
+    const keyed = tableSource({ columns: COLUMNS, read: server.read, grouped: ["big"] });
+    const groups = await keyed.rows(
+      request({
+        query: { ...QUERY, group: { by: ["big"], aggregate: [] } },
+        limit: 3,
+        fields: ["big"],
+      }),
+      signal(),
+    );
+    // Each group's key is its digits as the server listed it, written one way.
+    const listed = [...new Set(ROWS.map((row) => row.big))]
+      .filter((value): value is string => typeof value === "string")
+      .sort()
+      .slice(0, 3);
+    expect(values(groups, "big")).toEqual(listed.map((value) => canonicalDigits(value)));
+    expect(values(groups, "big")[0]).toBe("9007199254740993.1");
     expect(values(window, "ok").slice(0, 4)).toEqual(["false", "true", null, "true"]);
     expect(values(window, "at")[0]).toBe(Date.UTC(2026, 0, 1) + 60_000);
     expect(values(window, "name")[6]).toBeNull();
@@ -182,9 +215,10 @@ describe("a table's source", () => {
     const far = await refused(
       source.rows(request({ snapshot: first.snapshot, offset: 30 }), signal()),
     );
+    // Refused on its own, in the reading's words: served once the rows before it are read.
     expect(far).toBeInstanceOf(GridSourceError);
     expect(far).toMatchObject({
-      code: "unsupported-query",
+      code: "window-refused",
       message: expect.stringMatching(/can jump at most 10 rows/),
     });
     server.expireAll();
@@ -192,6 +226,9 @@ describe("a table's source", () => {
       source.rows(request({ snapshot: first.snapshot, offset: 5 }), signal()),
     );
     expect(expired).toMatchObject({ code: "snapshot-expired" });
+    // The data changed: the reading Refresh begins reads past the cache.
+    await source.rows(request({ limit: 5 }), signal());
+    expect(server.asked.at(-1)?.fresh).toBe(true);
     const filtered = await refused(
       source.rows(
         request({ query: { ...QUERY, filter: ["==", ["field", "name"], "n1"] } }),
@@ -431,11 +468,20 @@ async function until(done: () => boolean): Promise<void> {
   expect(done()).toBe(true);
 }
 
+/** The source each model of `gridOver` reads. */
+const sources = new WeakMap<RemoteGridModel, TableSource>();
+function sourceOf(model: RemoteGridModel): TableSource {
+  const source = sources.get(model);
+  if (source === undefined) throw new Error("A model of no source.");
+  return source;
+}
+
 /** A remote grid over the fixture's rows, showing `fields`, in view. */
 function gridOver(
   server: WindowsFixture,
   columns: readonly ResultColumn[],
   fields = columns.map((each) => each.name),
+  options: Partial<Parameters<typeof createRemoteGridModel>[0]> = {},
 ): RemoteGridModel {
   const source = tableSource({ columns, read: server.read });
   const model = createRemoteGridModel({
@@ -443,7 +489,9 @@ function gridOver(
     columns: fields.map((field) => ({ field })),
     blockSize: 10,
     settleDelay: 0,
+    ...options,
   });
+  sources.set(model, source);
   model.setViewport(800, 400);
   return model;
 }
@@ -460,6 +508,201 @@ const named = (click: ReturnType<typeof remoteCellClick>, columns: readonly Resu
         drawing: { kind: "grid" } as Drawing,
       });
 
+/** Keys past 2^53 among small ones: ids 1 to 10 are thousands, the rest 2^53 + 1 and up; every ninth missing. */
+const KEYS: ResultColumn[] = [
+  column("id", "integer", "f64"),
+  column("key", "integer", "f64"),
+  column("team", "string", "string"),
+];
+const PAST = 2n ** 53n;
+const KEY_ROWS: FixtureRow[] = Array.from({ length: 30 }, (_, index) => {
+  const id = index + 1;
+  return {
+    id,
+    key: id % 9 === 0 ? null : id <= 10 ? id * 1000 : (PAST + BigInt(id)).toString(),
+    team: id % 2 === 0 ? "even" : "odd",
+  };
+});
+/** The exact sum of the keys of `rows`, as digits. */
+const keySum = (rows: readonly FixtureRow[]) =>
+  rows.reduce((sum, row) => (row.key === null ? sum : sum + BigInt(row.key ?? 0)), 0n).toString();
+
+describe("exact numbers read on", () => {
+  it("carry their digits beside their doubles in every window that holds one, every value's", async () => {
+    const server = new WindowsFixture({ columns: KEYS, rows: KEY_ROWS });
+    const source = tableSource({ columns: KEYS, read: server.read });
+    expect(source.schema.fields).toMatchObject({ key: "number" });
+    const fields = ["id", "key"];
+    // Thousands: doubles hold them, and no digits come.
+    const first = await source.rows(request({ fields, limit: 8 }), signal());
+    expect(first.digits).toBeUndefined();
+    expect(values(first, "key")).toEqual([1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000]);
+    // A window mixing both: every value's digits, null exactly where the value is missing.
+    const mixed = await source.rows(
+      request({ fields, snapshot: first.snapshot, offset: 8, limit: 6 }),
+      signal(),
+    );
+    expect(mixed.digits?.key).toEqual([
+      null,
+      "10000",
+      (PAST + 11n).toString(),
+      (PAST + 12n).toString(),
+      (PAST + 13n).toString(),
+      (PAST + 14n).toString(),
+    ]);
+    const doubles = values(mixed, "key");
+    mixed.digits?.key?.forEach((digits, row) => {
+      expect(digits === null ? null : Number(digits)).toBe(doubles[row]);
+    });
+    // 2^53 + 11 and 2^53 + 12 are one double: only the digits tell them apart.
+    expect(doubles[2]).toBe(doubles[3]);
+  });
+
+  it("carry their digits in groups' totals and in the totals row", async () => {
+    const server = new WindowsFixture({ columns: KEYS, rows: KEY_ROWS });
+    const source = tableSource({ columns: KEYS, read: server.read });
+    const query = {
+      ...QUERY,
+      group: { by: ["team"], aggregate: [{ op: "sum" as const, field: "key", as: "keys" }] },
+    };
+    const groups = await source.rows(request({ query, fields: ["team", "keys"] }), signal());
+    expect(values(groups, "team")).toEqual(["even", "odd"]);
+    const team = (name: string) => KEY_ROWS.filter((row) => row.team === name);
+    expect(groups.digits).toEqual({ keys: [keySum(team("even")), keySum(team("odd"))] });
+    // A group's key carries none: its grouping is text, and its digits are its aggregates'.
+    expect(groups.digits?.team).toBeUndefined();
+    const totals = await source.totals?.(
+      {
+        query: QUERY,
+        revision: 1,
+        schemaVersion: source.schema.version,
+        snapshot: groups.snapshot,
+        aggregate: [{ op: "sum", field: "key", as: "key" }],
+      },
+      signal(),
+    );
+    expect(totals?.digits).toEqual({ key: [keySum(KEY_ROWS)] });
+    expect(totals?.columns.key?.[0]).toBe(Number(keySum(KEY_ROWS)));
+  });
+
+  it("are written, totalled, exported, and clicked as their digits, not their doubles", async () => {
+    const server = new WindowsFixture({ columns: KEYS, rows: KEY_ROWS });
+    const model = gridOver(server, KEYS, ["id", "key"], {
+      totals: [{ op: "sum", field: "key", as: "key" }],
+    });
+    model.setColumns([{ field: "id" }, { field: "key", aggregate: "key" }]);
+    await until(() => loaded(model, 29)() && model.totalsRow?.state === "loaded");
+    const plain = (text: string) => text.replace(/[^\d-]/g, "");
+    // The cells: 2^53 + 12 as itself, not as the double it shares with 2^53 + 11.
+    expect(plain(model.textAt(11, 1))).toBe((PAST + 12n).toString());
+    expect(plain(model.textAt(10, 1))).toBe((PAST + 11n).toString());
+    expect(plain(model.totalsRow?.textAt(1) ?? "")).toBe(keySum(KEY_ROWS));
+    // What is exported (and copied, which writes the same text) is what the cells show; raw, the digits.
+    const text = await (await exportGrid(model, { values: "text", headers: false })).text();
+    const raw = await (await exportGrid(model, { values: "raw", headers: false })).text();
+    const keysOf = (csv: string) =>
+      csv
+        .trim()
+        .split(/\r?\n/)
+        .map((line) => line.split(",").slice(1).join(",").replaceAll('"', ""));
+    const shown = Array.from({ length: 30 }, (_, row) => model.textAt(row, 1));
+    expect(keysOf(text).slice(0, 30)).toEqual(shown);
+    expect(keysOf(raw).slice(0, 30)).toEqual(
+      KEY_ROWS.map((row) => (row.key === null ? "" : String(row.key))),
+    );
+    // A click stands for the row's own digits.
+    const exact = sourceOf(model).exact;
+    const clicked = (rowIndex: number) =>
+      remoteCellClick(model, { rowIndex, column: "key" }, KEYS, exact)?.values.key;
+    expect(clicked(10)).toBe((PAST + 11n).toString());
+    expect(clicked(11)).toBe((PAST + 12n).toString());
+    expect(clicked(1)).toBe(2000);
+    model.dispose();
+  });
+
+  it("in a group, a click stands for the row's own digits", async () => {
+    const server = new WindowsFixture({ columns: KEYS, rows: KEY_ROWS });
+    const model = gridOver(server, KEYS, ["team", "id", "key"]);
+    model.setQuery({ ...model.query, group: { by: ["team"], aggregate: [] } });
+    await until(() => model.rowCount === 2 && model.row(0).kind === "group");
+    const even = model.row(0);
+    if (even.kind !== "group") throw new Error("Not a group.");
+    model.setExpanded(even.key, true);
+    await until(loaded(model, 8));
+    // The even team's eighth row is id 16: 2^53 + 16, which shares its double with 2^53 + 15.
+    const exact = sourceOf(model).exact;
+    expect(remoteCellClick(model, { rowIndex: 8, column: "key" }, KEYS, exact)?.values.key).toBe(
+      (PAST + 16n).toString(),
+    );
+    model.dispose();
+  });
+
+  it("key groups exactly where the table groups by them, and refuse to key them by doubles", async () => {
+    const server = new WindowsFixture({ columns: KEYS, rows: KEY_ROWS });
+    const query = { ...QUERY, group: { by: ["key"], aggregate: [] } };
+    // Known to be digits: the column keys its groups by them, as text.
+    const known = KEYS.map((each) =>
+      each.name === "key" ? { ...each, encoding: "string" as const } : each,
+    );
+    const keyed = tableSource({ columns: known, read: server.read, grouped: ["key"] });
+    const groups = await keyed.rows(request({ query, fields: ["key"], limit: 40 }), signal());
+    expect(values(groups, "key")).toContain((PAST + 12n).toString());
+    // Not known to be: a window that brings keys a double cannot hold is refused, not misnamed.
+    const unknown = tableSource({ columns: KEYS, read: server.read });
+    await expect(
+      unknown.rows(request({ query, fields: ["key"], limit: 40 }), signal()),
+    ).rejects.toMatchObject({ code: "unsupported-query" });
+  });
+});
+
+describe("a reading's length", () => {
+  it("is the estimate until its end is read, of rows and not of groups", async () => {
+    const server = new WindowsFixture({ columns: KEYS, rows: KEY_ROWS, estimate: 300 });
+    const source = tableSource({ columns: KEYS, read: server.read });
+    const first = await source.rows(request({ fields: ["id"], limit: 10 }), signal());
+    expect(first).toMatchObject({ total: null, estimate: 300 });
+    const last = await source.rows(
+      request({ fields: ["id"], snapshot: first.snapshot, offset: 10, limit: 40 }),
+      signal(),
+    );
+    expect(last.total).toBe(30);
+    expect(last.estimate).toBeUndefined();
+    const groups = await source.rows(
+      request({ query: { ...QUERY, group: { by: ["team"], aggregate: [] } }, fields: ["team"] }),
+      signal(),
+    );
+    expect(groups.estimate).toBeUndefined();
+    // None from the server: the list grows as it is read.
+    const none = new WindowsFixture({ columns: KEYS, rows: KEY_ROWS });
+    const unknown = tableSource({ columns: KEYS, read: none.read });
+    expect(
+      (await unknown.rows(request({ fields: ["id"], limit: 10 }), signal())).estimate,
+    ).toBeUndefined();
+  });
+
+  it("lets a person jump into it, and a window too far is refused on its own, its rows not loaded", async () => {
+    const rows = Array.from({ length: 300 }, (_, index) => ({
+      id: index + 1,
+      key: index,
+      team: "t",
+    }));
+    const server = new WindowsFixture({ columns: KEYS, rows, estimate: 300, maxSkip: 50 });
+    const model = gridOver(server, KEYS, ["id"]);
+    await until(loaded(model, 0));
+    expect(model.status.estimate).toBe(300);
+    expect(model.rowCount).toBe(300);
+    model.scrollTo({ top: 200 * model.rowHeight });
+    await until(() => model.status.refused !== null);
+    expect(model.status.refused?.message).toMatch(/can jump at most 50 rows/);
+    const at = Math.ceil(model.top / model.rowHeight);
+    expect(model.row(at)).toMatchObject({ kind: "placeholder", state: "refused" });
+    // Not a failure: nothing offers to try again.
+    expect(model.status.failed).toBe(0);
+    expect(model.status.error).toBeNull();
+    model.dispose();
+  });
+});
+
 describe("a click on a row read on", () => {
   it("stands for the row's values as its window gave them: digits as digits, labels as values", async () => {
     const server = new WindowsFixture({ columns: COLUMNS, rows: ROWS });
@@ -467,8 +710,13 @@ describe("a click on a row read on", () => {
     await until(loaded(model, 9));
     // The tenth row is id 10: its exact number, its time, and true.
     const row = ROWS[9] ?? {};
-    expect(named(remoteCellClick(model, { rowIndex: 9, column: "big" }, COLUMNS), COLUMNS)).toEqual(
-      [{ column: "big", value: "9007199254740993.1" }],
+    const exact = sourceOf(model).exact;
+    expect(
+      named(remoteCellClick(model, { rowIndex: 9, column: "big" }, COLUMNS, exact), COLUMNS),
+    ).toEqual([{ column: "big", value: "9007199254740993.1" }]);
+    // Without the digits the source read, a click would name the double, another number.
+    expect(remoteCellClick(model, { rowIndex: 9, column: "big" }, COLUMNS)?.values.big).toBe(
+      Number("9007199254740993.1"),
     );
     expect(named(remoteCellClick(model, { rowIndex: 9, column: "ok" }, COLUMNS), COLUMNS)).toEqual([
       { column: "ok", value: true },

@@ -8,6 +8,7 @@ import {
   type ViewGroupValue,
   type ViewWindowAnswer,
 } from "@novi/core";
+import { canonicalDigits, compareDigits, digitsOf } from "./exact.ts";
 import type { WindowAsk, WindowReader } from "./remote.ts";
 
 /**
@@ -19,6 +20,12 @@ import type { WindowAsk, WindowReader } from "./remote.ts";
  * its place; and an answer may be held back, to come late or out of
  * order, or fail. Its order is the view's sort, then `id` ascending, with
  * missing values last either way and text in UTF-16 code unit order.
+ *
+ * Numbers a double cannot hold are rows' digits (text) in a number column.
+ * As the server's results, each answer carries a number column as digits
+ * (`encoding: "string"`) where any of its values in that answer is digits,
+ * and as doubles otherwise; a sum, minimum, or maximum of such a column is
+ * exact, carried the same way, and an average a double.
  */
 
 type Value = string | number | boolean | null;
@@ -106,7 +113,7 @@ export class WindowsFixture {
       const totals = ask.view.totals ?? [];
       return {
         result: this.#result(
-          [this.#number("__rows"), ...totals.map((total) => this.#number(total.name))],
+          [this.#number("__rows"), ...totals.map((total) => this.#aggregated(total))],
           [[rows.length, ...totals.map((total) => aggregate(total, rows))]],
         ),
         reading: { token, ...end },
@@ -163,7 +170,7 @@ export class WindowsFixture {
     const aggregates = ask.view.groups?.aggregates ?? [];
     return {
       result: this.#result(
-        [described, ...aggregates.map((each) => this.#number(each.name))],
+        [described, ...aggregates.map((each) => this.#aggregated(each))],
         kept.map((group) => [
           group.value,
           ...aggregates.map((each) => aggregate(each, group.rows)),
@@ -260,6 +267,18 @@ export class WindowsFixture {
     });
   }
 
+  /** The column of an aggregate: a sum, minimum, or maximum of a number column is of its type. */
+  #aggregated(of: ViewAggregate): ResultColumn {
+    if (of.of.kind === "column" && ["sum", "min", "max"].includes(of.of.function)) {
+      const name = of.of.column;
+      const column = this.columns.find((each) => each.name === name);
+      if (column !== undefined && NUMBER_TYPES.has(column.baseType)) {
+        return { ...this.#number(of.name), baseType: column.baseType };
+      }
+    }
+    return this.#number(of.name);
+  }
+
   #number(name: string): ResultColumn {
     return {
       name,
@@ -276,13 +295,27 @@ export class WindowsFixture {
     rows: readonly (readonly Value[])[],
     truncated = false,
   ): ResultSet {
+    // A number column is digits in this answer where any of its values here is, else doubles.
+    const exact = columns.map(
+      (column, index) =>
+        NUMBER_TYPES.has(column.baseType) && rows.some((row) => typeof row[index] === "string"),
+    );
     return {
       version: RESULT_VERSION,
       runId: `run-${this.asked.length}`,
       timeZone: "UTC",
-      columns: [...columns],
+      columns: columns.map((column, index) =>
+        NUMBER_TYPES.has(column.baseType)
+          ? { ...column, encoding: exact[index] ? "string" : "f64" }
+          : column,
+      ),
       // Each column's values are of its one kind, as a result's are.
-      data: columns.map((_, index) => rows.map((row) => row[index] ?? null)) as ResultSet["data"],
+      data: columns.map((_, index) =>
+        rows.map((row) => {
+          const value = row[index] ?? null;
+          return exact[index] && value !== null ? (digitsOf(value) ?? null) : value;
+        }),
+      ) as ResultSet["data"],
       rowCount: rows.length,
       truncated,
       durationMs: 1,
@@ -301,12 +334,30 @@ function compare(a: Value, b: Value, direction: "asc" | "desc"): number {
   return direction === "asc" ? order : -order;
 }
 
-function aggregate(of: ViewAggregate, rows: readonly FixtureRow[]): number | null {
+const NUMBER_TYPES: ReadonlySet<string> = new Set(["integer", "float", "decimal"]);
+
+function aggregate(of: ViewAggregate, rows: readonly FixtureRow[]): number | string | null {
   if (of.of.kind === "rows") return rows.length;
   const column = of.of.column;
-  const values = rows
+  // Where any value is digits, a sum, minimum, or maximum is exact, of every value's digits.
+  const texts = rows
     .map((row) => row[column] ?? null)
-    .filter((value): value is number => typeof value === "number");
+    .filter((value) => typeof value === "string" || typeof value === "number")
+    .map((value) => digitsOf(value))
+    .filter((text): text is string => text !== undefined);
+  if (rows.some((row) => typeof row[column] === "string") && texts.length > 0) {
+    switch (of.of.function) {
+      case "sum":
+        return sumDigits(texts);
+      case "min":
+        return [...texts].sort(compareDigits)[0] ?? null;
+      case "max":
+        return [...texts].sort(compareDigits).at(-1) ?? null;
+      default:
+        break;
+    }
+  }
+  const values = texts.map(Number);
   switch (of.of.function) {
     case "count":
       return rows.filter((row) => (row[column] ?? null) !== null).length;
@@ -321,4 +372,19 @@ function aggregate(of: ViewAggregate, rows: readonly FixtureRow[]): number | nul
     case "max":
       return values.length === 0 ? null : Math.max(...values);
   }
+}
+
+/** The exact sum of numbers written as their digits. */
+function sumDigits(texts: readonly string[]): string {
+  const scale = Math.max(0, ...texts.map((text) => (text.split(".")[1] ?? "").length));
+  let total = 0n;
+  for (const text of texts) {
+    const [whole = "0", fraction = ""] = text.replace("-", "").split(".");
+    const units = BigInt(whole + fraction.padEnd(scale, "0"));
+    total += text.startsWith("-") ? -units : units;
+  }
+  const negative = total < 0n;
+  const digits = (negative ? -total : total).toString().padStart(scale + 1, "0");
+  const written = scale === 0 ? digits : `${digits.slice(0, -scale)}.${digits.slice(-scale)}`;
+  return canonicalDigits(`${negative ? "-" : ""}${written}`) ?? written;
 }
