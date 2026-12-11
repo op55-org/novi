@@ -54,6 +54,8 @@ import { tablesWithFields } from "./tables.ts";
 export interface CombinedWorld {
   server: TestServer;
   clients: Record<CombinedPerson, TestClient>;
+  /** The group of each person but admin, by the person. */
+  groups: Record<Exclude<CombinedPerson, "admin">, string>;
   ids: { shop: string; copy: string; ledger: string; ledgerCopy: string; shared: string };
   /** A question of no stages on one of the sources' tables. */
   table(source: SourceName, name: string): StructuredQuery;
@@ -281,6 +283,14 @@ export async function buildCombinedWorld(
   return {
     server,
     clients,
+    groups: {
+      analyst: groups.analysts,
+      builder: groups.builders,
+      viewer: groups.viewers,
+      shopOnly: groups.shopOnly,
+      notAccounts: groups.notAccounts,
+      regional: groups.regional,
+    },
     ids,
     table: (source, name) => ({
       type: "structured",

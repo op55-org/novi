@@ -116,8 +116,10 @@ const PLACE_ACTIONS: ReadonlySet<ContentAction> = new Set(["move", "trash", "res
 
 /**
  * How many questions not put in the trash are built directly on each of
- * these, by id. A question is built only on questions of its own data
- * source, so each count reads that source's questions alone.
+ * these, by id, of any data source: a question joins one of another data
+ * source as it joins one of its own. Each count reads the questions whose
+ * row says they are built on it (`built_on`, written with every query this
+ * release can read).
  */
 export async function countDependents(
   executor: Executor,
@@ -130,14 +132,7 @@ export async function countDependents(
     from unnest(${sql.param([...new Set(ids)])}::uuid[]) as t(id)
     join questions target on target.id = t.id
     left join questions q
-      on q.datasource_id = target.datasource_id
-      and q.id <> t.id
-      and q.archived_at is null
-      and jsonb_path_exists(
-        q.query,
-        '$.** ? (@.type == "question" && @.questionId == $id)',
-        jsonb_build_object('id', t.id::text)
-      )
+      on q.built_on @> array[t.id] and q.id <> t.id and q.archived_at is null
     group by t.id`);
   for (const row of rowsOf(result)) counts.set(String(row.id), Number(row.dependents));
   return counts;

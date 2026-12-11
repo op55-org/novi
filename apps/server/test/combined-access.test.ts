@@ -1,0 +1,404 @@
+import {
+  call,
+  col,
+  collectionRoutes,
+  EVERYONE_GROUP_ID,
+  metadataRoutes,
+  permissionRoutes,
+  questionRoutes,
+  type RouteContract,
+  type RouteInput,
+  type RunEvent,
+  runRoutes,
+  type StructuredQuery,
+  searchRoutes,
+} from "@novi/core";
+import { asc, eq, sql } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { accessFor } from "../src/access/checker.ts";
+import { placeAllows, readsAllow } from "../src/content/items.ts";
+import { rowsOf as rowsOfDb } from "../src/db/database.ts";
+import { queryExecutionInputs, questions } from "../src/db/schema.ts";
+import { loadUserSubject } from "../src/identity/subject.ts";
+import {
+  buildCombinedWorld,
+  type CombinedPerson,
+  type CombinedWorld,
+} from "./support/combined-world.ts";
+import { rawRequest } from "./support/sample-world.ts";
+import { changePerson, type TestClient } from "./support/server.ts";
+
+/**
+ * Who may do what with a question over several data sources: each input is
+ * judged at its own source, as a question of one source is judged on its
+ * table, everywhere a question is judged. A person who may not read one
+ * input is answered as for a question of one source whose table they may
+ * not read.
+ *
+ * | Person | Has |
+ * | --- | --- |
+ * | admin | everything |
+ * | builder | `query` on every source |
+ * | viewer | `view` on every source |
+ * | shopOnly | `query` on Shop, nothing of Ledger: a builder without one source |
+ * | notAccounts | `query` on Shop and on Ledger's `notes`: a builder without one table of the second source |
+ * | regional | `query` on every source, Shop's orders only of their customers: a row policy on one input |
+ */
+
+let world: CombinedWorld;
+const ids = { withAccounts: "", withNotes: "", accounts: "", onAccounts: "", open: "" };
+
+beforeAll(async () => {
+  world = await buildCombinedWorld({ cacheTtlSeconds: 300 });
+  const { admin } = world.clients;
+  const save = async (name: string, query: StructuredQuery) =>
+    (
+      await admin.ok(questionRoutes.create, {
+        body: { name, collectionId: world.ids.shared, query },
+      })
+    ).id;
+  const joinOf = (source: StructuredQuery["stages"][number]["joins"]) => ({
+    ...world.table("shop", "orders"),
+    stages: [{ joins: source }],
+  });
+  const ledgerJoin = (name: string) => ({
+    alias: "a",
+    strategy: "left" as const,
+    source: world.joined("ledger", name),
+    on: call("=", [col("customer_id"), col("customer_id", { join: "a" })]),
+  });
+  ids.withAccounts = await save("Orders with accounts", joinOf([ledgerJoin("accounts")]));
+  ids.withNotes = await save("Orders with notes", joinOf([ledgerJoin("notes")]));
+  ids.accounts = await save("Accounts", world.table("ledger", "accounts"));
+  ids.onAccounts = await save(
+    "Orders on the accounts question",
+    joinOf([
+      {
+        alias: "q",
+        strategy: "left",
+        source: { type: "question", questionId: ids.accounts },
+        on: call("=", [col("customer_id"), col("customer_id", { join: "q" })]),
+      },
+    ]),
+  );
+  // A collection everyone may open, for what a move there would show.
+  ids.open = (
+    await admin.ok(collectionRoutes.create, {
+      body: { name: "Open", parentId: world.ids.shared },
+    })
+  ).id;
+  const content = await admin.ok(permissionRoutes.content, {});
+  await admin.ok(permissionRoutes.replaceContent, {
+    body: {
+      revision: content.revision,
+      grants: [
+        ...content.grants,
+        { groupId: EVERYONE_GROUP_ID, collectionId: ids.open, level: "view" },
+      ],
+    },
+  });
+}, 120_000);
+afterAll(() => world?.stop());
+
+/** A route's answer as a word: `ok`, or the error code it refused with. */
+async function outcome<R extends RouteContract>(
+  who: TestClient,
+  route: R,
+  input: RouteInput<R>,
+): Promise<string> {
+  const response = await rawRequest(world.server, who, route, input);
+  const text = await response.text();
+  if (response.status !== 200) return (JSON.parse(text) as { error: { code: string } }).error.code;
+  if (route.stream !== "ndjson") return "ok";
+  const events = text
+    .split("\n")
+    .filter((line) => line.trim() !== "")
+    .map((line) => JSON.parse(line) as RunEvent);
+  const error = events.find((event) => event.type === "error");
+  return error?.type === "error" ? error.error.code : "ok";
+}
+
+const ofSource = (id: keyof typeof ids) => (id === "accounts" ? world.ids.ledger : world.ids.shop);
+
+/** What a person gets of a question: running, listing, opening, building on, downloading. */
+async function judged(person: CombinedPerson, id: keyof typeof ids) {
+  const who = world.clients[person];
+  const questionId = ids[id];
+  const items = await who.ok(collectionRoutes.items, {
+    params: { id: world.ids.shared },
+    query: {},
+  });
+  const found = await who.ok(searchRoutes.search, { query: { q: "accounts", type: "question" } });
+  const picker = await who.call(metadataRoutes.questions, {
+    params: { id: ofSource(id) },
+    query: {},
+  });
+  const buildOn: StructuredQuery = {
+    type: "structured",
+    version: 1,
+    datasourceId: ofSource(id),
+    source: { type: "question", questionId },
+    stages: [{}],
+  };
+  return {
+    run: await outcome(who, runRoutes.question, { params: { id: questionId }, body: {} }),
+    listed: items.items.some((item) => item.id === questionId),
+    found: found.items.some((item) => item.id === questionId),
+    open: await outcome(who, questionRoutes.get, { params: { id: questionId } }),
+    offered:
+      picker.status === 200 &&
+      (picker.body as { questions: { id: string }[] }).questions.some(
+        (question) => question.id === questionId,
+      ),
+    build: await outcome(who, runRoutes.adHoc, { body: { query: buildOn } }),
+    download: await outcome(who, runRoutes.downloadQuestion, {
+      params: { id: questionId },
+      body: { format: "csv", revision: 1 },
+    }),
+  };
+}
+
+type Judged = Awaited<ReturnType<typeof judged>>;
+const ALL: Judged = {
+  run: "ok",
+  listed: true,
+  found: true,
+  open: "ok",
+  offered: true,
+  build: "ok",
+  download: "ok",
+};
+/** What one may see and run as saved, but not build on. */
+const VIEWS: Judged = { ...ALL, offered: false, build: "forbidden" };
+/** What one may not read: answered as a question of one source whose table they may not read. */
+const NOTHING: Judged = {
+  run: "forbidden",
+  listed: false,
+  found: false,
+  open: "forbidden",
+  offered: false,
+  build: "forbidden",
+  download: "forbidden",
+};
+
+/**
+ * | Person | Orders with accounts (Shop and Ledger) | Orders on the accounts question (Shop, built on Ledger's) | Accounts (Ledger alone) |
+ * | --- | --- | --- | --- |
+ * | admin, builder, regional | everything | everything | everything |
+ * | viewer | runs, opens, downloads; may not build on it | the same | the same |
+ * | shopOnly | nothing | nothing | nothing (building on it: no such source) |
+ * | notAccounts | nothing | nothing | nothing |
+ *
+ * `found` is a search for "accounts", which "Orders with notes" does not match.
+ */
+type Person = Exclude<CombinedPerson, "analyst">;
+const TABLE: Record<
+  Person,
+  Record<"withAccounts" | "withNotes" | "accounts" | "onAccounts", Judged>
+> = {
+  admin: { withAccounts: ALL, withNotes: { ...ALL, found: false }, accounts: ALL, onAccounts: ALL },
+  builder: {
+    withAccounts: ALL,
+    withNotes: { ...ALL, found: false },
+    accounts: ALL,
+    onAccounts: ALL,
+  },
+  regional: {
+    withAccounts: ALL,
+    withNotes: { ...ALL, found: false },
+    accounts: ALL,
+    onAccounts: ALL,
+  },
+  viewer: {
+    withAccounts: VIEWS,
+    withNotes: { ...VIEWS, found: false },
+    accounts: VIEWS,
+    onAccounts: VIEWS,
+  },
+  shopOnly: {
+    withAccounts: NOTHING,
+    withNotes: NOTHING,
+    // A data source they may not use answers as one that does not exist.
+    accounts: { ...NOTHING, build: "not-found" },
+    onAccounts: NOTHING,
+  },
+  notAccounts: {
+    withAccounts: NOTHING,
+    withNotes: { ...ALL, found: false },
+    accounts: NOTHING,
+    onAccounts: NOTHING,
+  },
+};
+
+describe("a question over several data sources, judged on every input", () => {
+  for (const [person, row] of Object.entries(TABLE) as [Person, (typeof TABLE)[Person]][]) {
+    it(`for ${person}: running, listing, opening, building on, and downloading`, async () => {
+      for (const [id, expected] of Object.entries(row) as [keyof typeof row, Judged][]) {
+        expect([id, await judged(person, id)]).toEqual([id, expected]);
+      }
+    });
+  }
+
+  it("is let through a list's statement only where every table of every source is readable", async () => {
+    const { services } = world.server;
+    const listed = async (person: CombinedPerson) => {
+      const me = await world.clients[person].me();
+      const subject = await loadUserSubject(services.db, me.user.id, null);
+      if (subject === null) throw new Error(`No ${person}.`);
+      const checker = accessFor(services, subject);
+      const where = sql`${await placeAllows(checker, "question", "view")} and ${await readsAllow(checker, "view")}`;
+      const rows = rowsOfDb(
+        await services.db.execute(
+          sql`select ${questions.id}::text as id from ${questions} where ${where}`,
+        ),
+      );
+      const found = new Set(rows.map((row) => String(row.id)));
+      return (["withAccounts", "withNotes", "accounts", "onAccounts"] as const).filter((id) =>
+        found.has(ids[id]),
+      );
+    };
+    expect(await listed("builder")).toEqual([
+      "withAccounts",
+      "withNotes",
+      "accounts",
+      "onAccounts",
+    ]);
+    expect(await listed("viewer")).toEqual(["withAccounts", "withNotes", "accounts", "onAccounts"]);
+    expect(await listed("shopOnly")).toEqual([]);
+    expect(await listed("notAccounts")).toEqual(["withNotes"]);
+  });
+
+  it("keeps each table it reads at its own source, and what it is built on of any source", async () => {
+    const rows = await world.server.services.db
+      .select({ id: questions.id, readTables: questions.readTables, builtOn: questions.builtOn })
+      .from(questions);
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    expect(byId.get(ids.withAccounts)?.readTables).toEqual([
+      { schema: null, table: "orders" },
+      { datasourceId: world.ids.ledger, schema: "main", table: "accounts" },
+    ]);
+    expect(byId.get(ids.accounts)?.readTables).toEqual([{ schema: "main", table: "accounts" }]);
+    expect(byId.get(ids.onAccounts)?.builtOn).toEqual([ids.accounts]);
+    // One that follows a key at its own source, worked out with the metadata as the pipeline resolves it.
+    const viaKey = await world.clients.admin.ok(questionRoutes.create, {
+      body: {
+        name: "Countries with accounts",
+        collectionId: world.ids.shared,
+        query: {
+          ...world.table("shop", "orders"),
+          stages: [
+            {
+              joins: [
+                {
+                  alias: "a",
+                  strategy: "inner",
+                  source: world.joined("ledger", "accounts"),
+                  on: call("=", [col("customer_id"), col("customer_id", { join: "a" })]),
+                },
+              ],
+              fields: [col("country", { via: ["customer_id"] }), col("tier", { join: "a" })],
+            },
+          ],
+        },
+      },
+    });
+    const [stored] = await world.server.services.db
+      .select({ readTables: questions.readTables, readsBasis: questions.readsBasis })
+      .from(questions)
+      .where(eq(questions.id, viaKey.id));
+    expect(stored?.readTables).toEqual([
+      { schema: null, table: "orders" },
+      { datasourceId: world.ids.ledger, schema: "main", table: "accounts" },
+      { schema: null, table: "customers" },
+    ]);
+    expect(stored?.readsBasis?.resolved).toBe(true);
+    const dependents = await world.clients.admin.ok(questionRoutes.dependents, {
+      params: { id: ids.accounts },
+    });
+    expect(dependents.count).toBe(1);
+  });
+
+  it("shows as able to see its data only those who may read every input", async () => {
+    const seeing = async (id: keyof typeof ids) => {
+      const preview = await world.clients.admin.ok(questionRoutes.movePreview, {
+        params: { id: ids[id] },
+        query: { to: ids.open },
+      });
+      return preview.data;
+    };
+    // The first three by name, and more (Viewers, and administrators).
+    const everyInput = { groups: ["Analysts", "Builders", "Regional"], others: true };
+    const named = (data: Awaited<ReturnType<typeof seeing>>) =>
+      data && { groups: data.groups.map((group) => group.name), others: data.others };
+    expect(named(await seeing("withAccounts"))).toEqual(everyInput);
+    expect(named(await seeing("onAccounts"))).toEqual(everyInput);
+    expect(named(await seeing("withNotes"))).toEqual({
+      groups: ["Analysts", "Builders", "NotAccounts"],
+      others: true,
+    });
+  });
+
+  it("never gives one person's combined answer to someone under another row policy", async () => {
+    const { admin } = world.clients;
+    const other = await world.server.addUser(admin, {
+      email: "regional-two@example.com",
+      name: "Regional two",
+      groupIds: [world.groups.regional],
+    });
+    await changePerson(admin, (await other.me()).user.id, { attributes: { customer_ids: [3] } });
+    const answer = async (who: TestClient) => {
+      const response = await rawRequest(world.server, who, runRoutes.question, {
+        params: { id: ids.withAccounts },
+        body: {},
+      });
+      const events = (await response.text())
+        .split("\n")
+        .filter((line) => line.trim() !== "")
+        .map((line) => JSON.parse(line) as RunEvent);
+      const values = events.filter((event) => event.type === "result-values");
+      const result = events.find((event) => event.type === "result");
+      if (result?.type !== "result") throw new Error(JSON.stringify(events));
+      const inputs = await world.server.services.db
+        .select()
+        .from(queryExecutionInputs)
+        .where(eq(queryExecutionInputs.executionId, result.result.runId))
+        .orderBy(asc(queryExecutionInputs.position));
+      return {
+        rows: result.result.rowCount,
+        values: values.length,
+        hits: inputs.map((input) => input.cacheHit),
+      };
+    };
+    const everyone = await answer(world.clients.builder);
+    const regional = await answer(world.clients.regional);
+    const two = await answer(other);
+    // All seven orders; three of customers 1 and 2 (two of 1 with one account each, one of 2); customer 3's one with two.
+    expect([everyone.rows, regional.rows, two.rows]).toEqual([8, 3, 2]);
+    // The orders are read again under the new person's own policy; the accounts, under none, are shared.
+    expect(two.hits).toEqual([false, true]);
+  });
+
+  it("is refused while a question it is built on of another source is in the trash, and runs once it is back", async () => {
+    const { admin } = world.clients;
+    const current = await admin.ok(questionRoutes.get, { params: { id: ids.accounts } });
+    const trashed = await admin.ok(questionRoutes.trash, {
+      params: { id: ids.accounts },
+      body: { revision: current.revision },
+    });
+    const refused = await outcome(world.clients.builder, runRoutes.question, {
+      params: { id: ids.onAccounts },
+      body: {},
+    });
+    expect(refused).toBe("conflict");
+    await admin.ok(questionRoutes.restore, {
+      params: { id: ids.accounts },
+      body: { revision: trashed.revision },
+    });
+    expect(
+      await outcome(world.clients.builder, runRoutes.question, {
+        params: { id: ids.onAccounts },
+        body: {},
+      }),
+    ).toBe("ok");
+  });
+});

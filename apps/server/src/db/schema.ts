@@ -773,9 +773,17 @@ export const dashboards = pgTable(
 
 export const QUERY_TYPES = ["structured", "native"] as const;
 
-/** Every table a question's query reads itself, by schema and name. */
+/**
+ * Every table a question's query reads itself, by schema and name, each
+ * of another data source than the question's naming it (and only those,
+ * so a question of one data source is written one way).
+ */
 export const readTablesSchema = z.array(
-  z.strictObject({ schema: z.string().nullable(), table: z.string() }),
+  z.strictObject({
+    datasourceId: z.uuid().optional(),
+    schema: z.string().nullable(),
+    table: z.string(),
+  }),
 );
 
 /**
