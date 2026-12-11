@@ -145,6 +145,22 @@ export const resultSetSchema = z.object({
 export type ResultSet = z.infer<typeof resultSetSchema>;
 
 /**
+ * What a result says of its rows where they come in no particular order
+ * (`someRows`): `of`, the rows they are some of where that is known and
+ * more than the result holds, else null (they are the rows the database
+ * returned first). Undefined for rows in an order. The line under an
+ * answer and a drawing's notice both say it, from this one rule.
+ */
+export function someRowsOf(
+  result: Pick<ResultSet, "someRows" | "rowCount">,
+): { of: number | null } | undefined {
+  const some = result.someRows;
+  if (some === undefined) return undefined;
+  const of = some.of;
+  return { of: of !== null && Number.isFinite(of) && of > result.rowCount ? of : null };
+}
+
+/**
  * What a click on a chart or table stands for in one column of its result:
  * the column's value (times as epoch milliseconds), or a range from `from`
  * (included) to `to` (not included, unless `closed`: the last bin of a

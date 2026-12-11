@@ -1,3 +1,4 @@
+import { someRowsOf } from "@novi/core";
 import { locale, t } from "./index.ts";
 
 const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
@@ -96,9 +97,10 @@ export function someRowsText(result: {
   truncated: boolean;
   rowCount: number;
 }): string | null {
-  if (result.someRows === undefined || !result.truncated) return null;
-  const of = result.someRows.of;
-  if (of === null || !Number.isFinite(of) || of <= result.rowCount) {
+  const some = someRowsOf(result);
+  if (some === undefined || !result.truncated) return null;
+  const of = some.of;
+  if (of === null) {
     return t("The first {count} rows the database returned", { count: result.rowCount });
   }
   const amount = new Intl.NumberFormat(locale(), {

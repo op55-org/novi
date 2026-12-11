@@ -2243,7 +2243,8 @@ one table whole (one stage, no filter, join, or grouping) and no row
 policy narrows it, and null otherwise. Where a limit cut it, the answer's
 footer says "2,000 of about 1.2 billion rows, in no particular order"
 where the estimate is more than the rows shown, and "The first 2,000 rows
-the database returned" where none is known.
+the database returned" where none is known; a drawing's notice says the
+same in its own words, from the same rule (`someRowsOf`).
 
 Downloads do not go through this: they stream the database's own text for
 exact values.

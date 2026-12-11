@@ -99,6 +99,14 @@ export const VIZ_MESSAGES: Readonly<Record<string, { one: string; other: string 
     one: "Showing the first row.",
     other: "Showing the first {count} rows.",
   },
+  "Showing the first {count} rows the database returned.": {
+    one: "Showing the first row the database returned.",
+    other: "Showing the first {count} rows the database returned.",
+  },
+  "Showing {count} rows, in no particular order.": {
+    one: "Showing {count} row, in no particular order.",
+    other: "Showing {count} rows, in no particular order.",
+  },
 };
 
 /** The English translation: plural forms from `VIZ_MESSAGES`, numbers written for `locale`. */
