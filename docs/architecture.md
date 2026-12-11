@@ -2693,16 +2693,17 @@ says how.
   plot, scatter, and candlestick axes take it; an average, a log axis,
   and shares do not. `test/whole.ts` holds every chart to it.
 - **A time axis says its year once, and each bucket reads with it**
-  (`timeAxisFormat`). Minutes, hours, days, months, quarters, and years
-  take Herceg's calendar labels: the first written whole, the others to
-  the unit, a boundary as the larger unit ("Feb 2024 · Mar · Apr", "Q1
-  2024 · Q2 · Q3", "Mar 10, 2024, 09:00 · 10:00"), and a lone bucket as
-  it reads ("Jan 2026", "2026"). Weeks (by their first day) and a format
-  a person chose are written as the column writes them, whole at each
-  tick: Herceg's labels of weeks stepping across a year leave the new
-  year unsaid. Every tick stands at a bucket's start, going no finer
-  than the unit (`ticks: { finest }`, a person's format too), weeks too:
-  the chart's weeks start on the weekday its first bucket starts on, in
+  (`timeAxisFormat`). Minutes, hours, days, weeks (by their first
+  day), months, quarters, and years take Herceg's calendar labels: the
+  first written whole, the others to the unit, a boundary as the larger
+  unit ("Feb 2024 · Mar · Apr", "Q1 2024 · Q2 · Q3", "Mar 10, 2024,
+  09:00 · 10:00"), and a lone bucket as it reads ("Jan 2026", "2026").
+  The year is said again wherever it changes between two ticks, weeks
+  stepping past a new year included ("Oct 28 · Mar 17, 2025"). A format
+  a person chose is written as the column writes it, whole at each
+  tick. Every tick stands at a bucket's start, going no finer than the
+  unit (`ticks: { finest }`, a person's format too), weeks too: the
+  chart's weeks start on the weekday its first bucket starts on, in
   the result's zone (Herceg's `weekStart`, `weekStartOf`), since the
   result does not say the day the data source or the run sets.
   `test/time-axis.test.ts` holds weeks from three days, at two widths,

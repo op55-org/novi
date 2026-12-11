@@ -184,11 +184,11 @@ const isCalendarUnit = (unit: string): unit is CalendarUnit =>
  * with its year and a time's day, the others to the unit, a boundary as
  * the larger unit ("Feb 2024 · Mar · Apr", "Q1 2025 · Q2 · Q3", "Mar 10,
  * 2024, 09:00 · 10:00"), and a lone tick as its bucket reads ("Jan 2026",
- * "2026"). So the year is said once, and again where a year starts, never
- * on every tick. Their ticks step by larger units where labels would meet.
- * Weeks, whose labels Herceg writes without a new year where its steps
- * cross one, and a format a person chose, are written as the column
- * writes them, whole at each tick.
+ * "2026"). So the year is said once, and again where it changes between
+ * ticks, weeks stepping past a new year included ("Oct 28 · Mar 17,
+ * 2025"), never on every tick. Their ticks step by larger units where
+ * labels would meet. A format a person chose is written as the column
+ * writes it, whole at each tick.
  */
 export function timeAxisFormat(
   rules: readonly FieldRule[],
@@ -206,9 +206,7 @@ export function timeAxisFormat(
     "time" in format &&
     format.time === own &&
     Object.keys(format).length === 1;
-  // Herceg's labels of weeks stepping across a year leave the new year
-  // unsaid ("Oct 28 · Mar 17"), so weeks are written whole at each tick.
-  if (byUnit && ticks !== undefined && unit !== "week") return { ticks };
+  if (byUnit && ticks !== undefined) return { ticks };
   return { format, ...(ticks !== undefined ? { ticks } : {}) };
 }
 
