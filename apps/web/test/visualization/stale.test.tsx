@@ -84,7 +84,7 @@ describe("a visualization saved with a column that is gone", () => {
     }
     const { unmount } = renderWithRegistry(<Page />);
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Add a column to Y axis" }));
+    await user.click(await screen.findByRole("combobox", { name: "Add a column to Y axis" }));
     await user.click(await screen.findByRole("option", { name: "Count" }));
     await waitFor(() => expect(kept).toEqual({ y: ["count"] }));
     unmount();

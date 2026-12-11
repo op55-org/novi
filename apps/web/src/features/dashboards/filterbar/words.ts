@@ -6,7 +6,7 @@ import {
   parseTime,
   startOf,
 } from "@novi/core";
-import { hasValue, markBlanks, relativeText } from "@novi/query";
+import { finestTimeParts, hasValue, markBlanks, relativeText } from "@novi/query";
 import { locale, t } from "../../../i18n/index.ts";
 import { pickPeriods, rangeDays, samePeriod } from "../../filters/index.ts";
 
@@ -28,11 +28,19 @@ export function dayWords(text: string): string {
   return new Intl.DateTimeFormat(locale(), { dateStyle: "medium", timeZone: "UTC" }).format(date);
 }
 
-/** An instant written for the locale on `timeZone`'s clock: "5 Dec 2026, 13:45". */
+/**
+ * An instant written for the locale on `timeZone`'s clock, to its finest
+ * part as every filter's time is (`finestTimeParts`): "Dec 5, 2026, 1:45 PM",
+ * "Dec 5, 2026, 1:45:30.250 PM".
+ */
 function instantWords(epochMs: number, timeZone: string): string {
   return new Intl.DateTimeFormat(locale(), {
-    dateStyle: "medium",
-    timeStyle: "short",
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    ...finestTimeParts(epochMs, timeZone),
     timeZone,
   }).format(new Date(epochMs));
 }

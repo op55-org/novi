@@ -6,7 +6,7 @@ import { Popover as Primitive } from "radix-ui";
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { t } from "../i18n/index.ts";
 import { cx } from "./cx.ts";
-import { useFieldControl } from "./Field.tsx";
+import { useFieldControl, useFieldLabel } from "./Field.tsx";
 import { useFloatingContainer } from "./floating.tsx";
 import { matches, useListNavigation } from "./listbox.ts";
 
@@ -80,6 +80,14 @@ export function Combobox({
   "aria-describedby": describedBy,
 }: ComboboxProps) {
   const field = useFieldControl({ id, "aria-describedby": describedBy, invalid, required });
+  // What names the trigger names its popup and list too: its own label, or its field's.
+  const fieldLabel = useFieldLabel();
+  const naming =
+    ariaLabel !== undefined
+      ? { "aria-label": ariaLabel }
+      : id === undefined && fieldLabel !== undefined
+        ? { "aria-labelledby": fieldLabel }
+        : { "aria-label": searchLabel };
   const listId = useId();
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -134,14 +142,21 @@ export function Combobox({
         if (!next) setSearch("");
       }}
     >
+      {/*
+        A select-only combobox (WAI-ARIA APG), as the app's select is: named by
+        its label, its value the chosen option's label or the placeholder (its
+        text), expanded while its popup, a dialog with a search and a list, is
+        open; Radix gives `aria-expanded`, `aria-haspopup="dialog"`, and
+        `aria-controls` while open.
+      */}
       <Primitive.Trigger
         id={field.id}
+        role="combobox"
         disabled={disabled}
         aria-label={ariaLabel}
         aria-describedby={field["aria-describedby"]}
         aria-invalid={field["aria-invalid"]}
         aria-required={field.required}
-        aria-haspopup="listbox"
         className={cx("ui-input", "ui-input--trigger", className)}
         data-size={size}
         onKeyDown={(event) => {
@@ -173,7 +188,7 @@ export function Combobox({
       <Primitive.Portal container={container}>
         <Primitive.Content
           // Named as its trigger is, so assistive technology says what is being chosen.
-          aria-label={ariaLabel ?? searchLabel}
+          {...naming}
           className="ui-floating ui-combobox__content"
           data-padding="none"
           align="start"
@@ -212,7 +227,7 @@ export function Combobox({
             className="ui-listbox"
             role="listbox"
             id={listId}
-            aria-label={ariaLabel ?? searchLabel}
+            {...naming}
             hidden={visible.length === 0}
           >
             {grouped(visible).map((group, groupIndex) => {

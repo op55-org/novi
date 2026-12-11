@@ -136,7 +136,7 @@ describe("the sentences", () => {
 
 /** Chooses a kind in the kind filter. */
 async function chooseKind(user: ReturnType<typeof userEvent.setup>, label: string) {
-  await user.click(screen.getByRole("button", { name: "Kind" }));
+  await user.click(screen.getByRole("combobox", { name: "Kind" }));
   await user.click(await screen.findByRole("option", { name: label }));
 }
 

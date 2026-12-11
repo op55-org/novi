@@ -6,6 +6,7 @@ import {
   call,
   col,
   type Expr,
+  lit,
   metadataFrom,
   type NamedExpr,
   type ResultSet,
@@ -239,6 +240,10 @@ function question(stage: StructuredQuery["stages"][number]): StructuredQuery {
 
 const sum = (name: string): NamedExpr => ({ name, expr: call("sum", [col(name)]) });
 const by = (name: string): NamedExpr => ({ name, expr: col(name) });
+const month = (name: string): NamedExpr => ({
+  name,
+  expr: call("time-bucket", [col(name)], { unit: "month" }),
+});
 
 /** Runs a question: its columns and rows, times as instants. */
 function run(query: StructuredQuery): { result: ResultSet } {
@@ -698,6 +703,43 @@ const QUESTIONS: {
     name: "the first five rows",
     query: question({ orderBy: [{ by: col("id"), direction: "asc" }], limit: 5 }),
   },
+  {
+    // A later filter on the summary, written about months: February's second week falls under it.
+    name: "amount by month, the months over 5",
+    query: {
+      ...question({ breakouts: [month("at")], aggregations: [sum("amount")] }),
+      stages: [
+        { breakouts: [month("at")], aggregations: [sum("amount")] },
+        { filters: [call(">", [col("amount"), lit(5)])] },
+      ],
+    },
+  },
+  {
+    // A sort and a limit in the grouping stage: the day of the largest amount, which has two hours.
+    name: "the day of the largest amount",
+    query: question({
+      breakouts: [{ name: "at", expr: call("time-bucket", [col("at")], { unit: "day" }) }],
+      aggregations: [sum("amount")],
+      orderBy: [{ by: { type: "output", name: "amount" }, direction: "desc" }],
+      limit: 1,
+    }),
+  },
+  {
+    // A later stage that adds a column of its own.
+    name: "amount by month, and twice it",
+    query: {
+      ...question({}),
+      stages: [
+        { breakouts: [month("at")], aggregations: [sum("amount")] },
+        { custom: [{ name: "twice", expr: call("*", [col("amount"), lit(2)]) }] },
+      ],
+    },
+  },
+  {
+    // Two groupings: a zoom on the month keeps the region, narrowed to the clicked one.
+    name: "amount by region and month",
+    query: question({ breakouts: [by("region"), month("at")], aggregations: [sum("amount")] }),
+  },
 ];
 
 describe("a click on a chart, followed to the rows it selects", () => {
@@ -732,6 +774,82 @@ describe("a click on a chart, followed to the rows it selects", () => {
           expect(wrong).toEqual([]);
         });
       }
+    });
+  }
+});
+
+/**
+ * The rows a question's groups hold, all together: a count of rows added to
+ * the last stage that groups, summed over the result's rows (a later stage
+ * of filters or columns passes it on).
+ */
+function rowsOfGroups(query: StructuredQuery): number {
+  const grouping = query.stages.findLastIndex((stage) => (stage.breakouts ?? []).length > 0);
+  const counting: StructuredQuery = {
+    ...query,
+    stages: query.stages.map((stage, index) =>
+      index === grouping
+        ? {
+            ...stage,
+            aggregations: [
+              ...(stage.aggregations ?? []),
+              { name: "held", expr: call("count", []) },
+            ],
+          }
+        : stage,
+    ),
+  };
+  const { result } = run(counting);
+  const data = result.data[result.columns.findIndex((column) => column.name === "held")];
+  if (data === undefined) throw new Error("the count of rows did not reach the result");
+  let total = 0;
+  for (let row = 0; row < result.rowCount; row++) total += Number(valueAt(data, row));
+  return total;
+}
+
+describe("a drill that changes the groups, followed to the rows it groups", () => {
+  for (const { name, query, settings } of QUESTIONS) {
+    it(`${name}: a zoom's and every split's groups hold the rows the clicked group stands for`, async () => {
+      const { result } = run(query);
+      const sources = sourcesOf(query, result);
+      // Each different click any visualization of the result gives, once.
+      const clicks = new Map<string, Clicked>();
+      for (const definition of builtinVisualizations()) {
+        if (!definition.suitability(result.columns, resultStats(result)).fits) continue;
+        const drawn = await drawVisualization(
+          registry,
+          result,
+          { type: definition.id, settings: settings?.[definition.id] ?? {} },
+          CONTEXT,
+        );
+        for (const click of clicksOf(drawn.drawing, result, sources)) {
+          if (click.want.length > 0) clicks.set(JSON.stringify(click.values), click);
+        }
+      }
+      const wrong: string[] = [];
+      for (const click of clicks.values()) {
+        const offered = drills(query, click.values, metadata, { timeZone: "UTC" });
+        const regroupings = offered.flatMap((drill) =>
+          drill.kind === "zoom" && drill.query
+            ? [{ label: drill.label, query: drill.query }]
+            : drill.kind === "breakout"
+              ? (drill.options ?? []).map((option) => ({
+                  label: `Split by ${option.label}`,
+                  query: option.query,
+                }))
+              : [],
+        );
+        for (const regrouping of regroupings) {
+          const held = rowsOfGroups(regrouping.query);
+          // Rows the chart leaves out that hold every value the click names may be among them.
+          if (held < click.want.length || held > click.want.length + click.apart.length) {
+            wrong.push(
+              `${click.what} (${JSON.stringify(click.values)}), ${regrouping.label}: groups hold ${held} rows, the click stands for ${click.want.length}`,
+            );
+          }
+        }
+      }
+      expect(wrong).toEqual([]);
     });
   }
 });

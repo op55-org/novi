@@ -83,7 +83,7 @@ describe("data permissions", () => {
       }),
     );
     const panel = await screen.findByRole("dialog", { name: "Different access for Support" });
-    await user.click(within(panel).getByRole("button", { name: "Schema or table" }));
+    await user.click(within(panel).getByRole("combobox", { name: "Schema or table" }));
     await user.click(await screen.findByRole("option", { name: "Customers" }));
     await choose(user, "What Support may do there", "can build questions");
     await user.click(within(panel).getByRole("button", { name: "Add" }));
@@ -176,7 +176,7 @@ describe("data permissions", () => {
       screen.getByRole("button", { name: "Different access to a table or schema for Analysts" }),
     );
     const panel = await screen.findByRole("dialog", { name: "Different access for Analysts" });
-    await user.click(within(panel).getByRole("button", { name: "Schema or table" }));
+    await user.click(within(panel).getByRole("combobox", { name: "Schema or table" }));
     await user.click(await screen.findByRole("option", { name: "Orders" }));
     await choose(user, "What Analysts may do there", "can see saved questions");
     await user.click(within(panel).getByRole("button", { name: "Add" }));
@@ -425,7 +425,7 @@ describe("data permissions", () => {
       screen.getByRole("button", { name: "Different access to a table or schema for Support" }),
     );
     const panel = await screen.findByRole("dialog", { name: "Different access for Support" });
-    await user.click(within(panel).getByRole("button", { name: "Schema or table" }));
+    await user.click(within(panel).getByRole("combobox", { name: "Schema or table" }));
     await user.click(await screen.findByRole("option", { name: "Customers" }));
     await choose(user, "What Support may do there", "can build questions");
     await user.click(within(panel).getByRole("button", { name: "Add" }));

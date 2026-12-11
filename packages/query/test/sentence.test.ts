@@ -1,7 +1,7 @@
 import type { StructuredQuery } from "@novi/core";
 import { call, col, lit } from "@novi/core";
 import { describe, expect, it } from "vitest";
-import { resolve, type SentencePart, sentence } from "../src/index.ts";
+import { drills, resolve, type SentencePart, sentence } from "../src/index.ts";
 import { MISSING_QUESTION, metadata, ordersQuery, sampleQuestions } from "./fixtures.ts";
 
 const text = (query: StructuredQuery) =>
@@ -252,5 +252,31 @@ describe("the sentence of the rest of the builder", () => {
     expect(said("2026-03-05T09:30:00.000Z", "2026-03-05T17:00:00.000Z")).toBe(
       "Created at is from March 5, 2026 at 09:30 up to March 5, 2026 at 17:00",
     );
+  });
+});
+
+describe("a time in a filter's words", () => {
+  it("is written to its finest part, so times a second and a millisecond apart read apart", () => {
+    const rows = ordersQuery({ fields: [col("id"), col("created_at")] });
+    const times = [
+      "2026-03-05T18:00:00.000Z",
+      "2026-03-05T18:00:01.000Z",
+      "2026-03-05T18:00:01.001Z",
+    ];
+    const said = times.map((time) => {
+      // A click on the time in a row: the drill menu's words, and the sentence's for its question.
+      const found = drills(rows, [{ column: "created_at", value: Date.parse(time) }], metadata);
+      const filter = found.find((drill) => drill.kind === "filter" && drill.label.includes(" on "));
+      const words = filter?.query
+        ? sentence(filter.query, metadata).find((part) => part.kind === "filter")?.text
+        : undefined;
+      expect(words).toBe(filter?.label);
+      return filter?.label;
+    });
+    expect(said).toEqual([
+      "Created at is on March 5, 2026 at 18:00",
+      "Created at is on March 5, 2026 at 18:00:01",
+      "Created at is on March 5, 2026 at 18:00:01.001",
+    ]);
   });
 });

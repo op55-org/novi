@@ -19,7 +19,7 @@ describe("settings", () => {
     expect(save.disabled).toBe(true);
     await user.clear(name);
     await user.type(name, "Adriatic BI");
-    await user.click(screen.getByRole("button", { name: "Time zone" }));
+    await user.click(screen.getByRole("combobox", { name: "Time zone" }));
     await user.type(
       await screen.findByRole("combobox", { name: "Search time zones" }),
       "podgorica",

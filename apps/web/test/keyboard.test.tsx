@@ -14,6 +14,7 @@ import {
   Menu,
   Phrase,
   PhraseAdd,
+  Select,
   Sentence,
   TextField,
   TooltipProvider,
@@ -126,7 +127,7 @@ describe("Combobox", () => {
     wrap(<Pick />);
     const user = userEvent.setup();
     await user.tab();
-    const trigger = screen.getByRole("button", { name: "Column of Orders" });
+    const trigger = screen.getByRole("combobox", { name: "Column of Orders" });
     expect(document.activeElement).toBe(trigger);
     await user.keyboard("{ArrowDown}");
     const list = await screen.findByRole("dialog", { name: "Column of Orders" });
@@ -136,6 +137,95 @@ describe("Combobox", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(document.activeElement).toBe(trigger);
     expect(trigger.textContent).toBe("Customer ID");
+  });
+});
+
+/**
+ * What assistive technology is told of a select-only combobox's trigger
+ * (WAI-ARIA APG), beside the name a lookup by role and name checks: its
+ * value, the text it shows apart from icons hidden from it; whether its
+ * popup is open; the popup it names while open; and the kind of popup.
+ */
+function told(trigger: HTMLElement) {
+  const shown = trigger.cloneNode(true) as HTMLElement;
+  for (const hidden of shown.querySelectorAll("[aria-hidden='true']")) hidden.remove();
+  return {
+    value: shown.textContent?.trim(),
+    expanded: trigger.getAttribute("aria-expanded"),
+    controls: trigger.getAttribute("aria-controls"),
+    popup: trigger.getAttribute("aria-haspopup"),
+  };
+}
+
+describe("a select-only combobox: the shared combobox and the app's select", () => {
+  function Both() {
+    const [column, setColumn] = useState<string | null>(null);
+    const [condition, setCondition] = useState<string | null>("between");
+    return (
+      <>
+        <Field label="Column of Orders">
+          <Combobox
+            value={column}
+            onValueChange={setColumn}
+            placeholder="Choose a column"
+            searchLabel="Search columns"
+            options={[
+              { value: "id", label: "ID" },
+              { value: "customer", label: "Customer ID" },
+            ]}
+          />
+        </Field>
+        <Field label="Condition">
+          <Select
+            value={condition}
+            onValueChange={setCondition}
+            options={[
+              { value: "between", label: "is between" },
+              { value: "over", label: "is more than" },
+            ]}
+          />
+        </Field>
+      </>
+    );
+  }
+
+  it("is named by its label, with the chosen option's label as its value, and names its popup while open", async () => {
+    wrap(<Both />);
+    const user = userEvent.setup();
+    const column = screen.getByRole("combobox", { name: "Column of Orders" });
+    const condition = screen.getByRole("combobox", { name: "Condition" });
+    // Nothing chosen: the placeholder.
+    expect(told(column)).toEqual({
+      value: "Choose a column",
+      expanded: "false",
+      controls: null,
+      popup: "dialog",
+    });
+    expect(told(condition)).toMatchObject({
+      value: "is between",
+      expanded: "false",
+      controls: null,
+    });
+    await user.tab();
+    expect(document.activeElement).toBe(column);
+    await user.keyboard("{ArrowDown}");
+    const popup = await screen.findByRole("dialog", { name: "Column of Orders" });
+    // The search inside is a combobox of its own, named apart from the trigger.
+    expect(document.activeElement).toBe(screen.getByRole("combobox", { name: "Search columns" }));
+    expect(told(column)).toEqual({
+      value: "Choose a column",
+      expanded: "true",
+      controls: popup.id,
+      popup: "dialog",
+    });
+    await user.keyboard("cust{Enter}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(told(column)).toEqual({
+      value: "Customer ID",
+      expanded: "false",
+      controls: null,
+      popup: "dialog",
+    });
   });
 });
 

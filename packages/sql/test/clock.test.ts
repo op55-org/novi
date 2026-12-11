@@ -14,7 +14,7 @@ import { type RelativeOptions, resolve, resolveRelativeTimes } from "@novi/query
 import { beforeAll, describe, expect, it } from "vitest";
 import { compile } from "../src/index.ts";
 import { type Engine, expectAgreed, forEachEngine, run, type Value } from "./engines.ts";
-import { DATASOURCE, type EngineId, relations, schemaOf } from "./fixtures.ts";
+import { DATASOURCE, descriptorOf, type EngineId, relations, schemaOf } from "./fixtures.ts";
 
 /**
  * Clock changes (R2, R3): instants around both of New York's changes, Lord
@@ -57,16 +57,19 @@ const wallInstantOf = (row: { wall: string }) => parseTime(row.wall, NY) as numb
 const iso = (epoch: number) => new Date(epoch).toISOString();
 const utc = (text: string) => Date.parse(text);
 
+/** The clock table as the engine reports it: each column of the type it was made with. */
 function clockRelation(engine: EngineId): RelationInfo {
+  const types = descriptorOf(engine).types;
   const column = (
     name: string,
     baseType: ColumnInfo["baseType"],
     storage: ColumnInfo["temporalStorage"],
+    databaseType: string,
   ): ColumnInfo => ({
     name,
     displayName: name,
     baseType,
-    databaseType: null,
+    databaseType,
     semanticType: null,
     temporalStorage: storage,
     primaryKey: name === "id",
@@ -80,10 +83,10 @@ function clockRelation(engine: EngineId): RelationInfo {
     name: "clock",
     displayName: "Clock",
     columns: [
-      column("id", "integer", null),
-      column("at", "datetime", "instant"),
-      column("ms", "datetime", "epoch-ms"),
-      column("wall", "datetime", "local"),
+      column("id", "integer", null, types.integer),
+      column("at", "datetime", "instant", types.instant),
+      column("ms", "datetime", "epoch-ms", types.bigint),
+      column("wall", "datetime", "local", types.local),
     ],
   };
 }

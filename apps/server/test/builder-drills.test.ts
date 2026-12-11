@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { PGlite } from "@electric-sql/pglite";
 import {
   type BaseType,
+  type ClickedValue,
   call,
   col,
   custom,
@@ -335,9 +336,290 @@ describe("drills on the builder's question", () => {
     const found = drills(ROWS, [{ column: "at", value: shown }], metadata);
     for (const engine of engines) {
       expect(
-        ids(await run(engine, offered(found, "At is on February 14, 2024 at 18:00"))),
+        ids(await run(engine, offered(found, "At is on February 14, 2024 at 18:00:00.123"))),
         engine.name,
       ).toEqual([4]);
+    }
+  });
+});
+
+/** The summaries of the builder's question: Sum of Net ÷ Count, and the count of rows. */
+const summaries = QUESTION.stages[0]?.aggregations ?? [];
+
+/** Sum of Net, and the count, by month: what a later stage works a ratio out from. */
+const byMonth = {
+  ...rowsStage,
+  breakouts: [{ name: "month", expr: month }],
+  aggregations: [
+    { name: "sum_net", expr: call("sum", [custom("net")]) },
+    { name: "rows", expr: call("count", []) },
+  ],
+};
+const ratio = {
+  name: "ratio",
+  expr: call("/", [col("sum_net"), col("rows")]),
+  displayName: "Ratio",
+};
+
+/** The ratio worked out in a later stage, keeping months whose ratio is over 85. */
+const LATER_RATIO: StructuredQuery = {
+  ...QUESTION,
+  stages: [byMonth, { custom: [ratio], filters: [call(">", [custom("ratio"), lit(85)])] }],
+};
+
+/** The same, with the month's number beside the ratio: a later column that reads the month. */
+const LATER_MONTH_NUMBER: StructuredQuery = {
+  ...QUESTION,
+  stages: [
+    byMonth,
+    {
+      custom: [
+        ratio,
+        {
+          name: "month_number",
+          expr: call("time-part", [col("month")], { part: "month-of-year" }),
+        },
+      ],
+      filters: [call(">", [custom("ratio"), lit(85)])],
+    },
+  ],
+};
+
+/**
+ * Questions on the builder's stage whose groups a zoom or a split starts
+ * again from, each with what it says of its groups beyond them.
+ */
+const REGROUPED: { name: string; query: StructuredQuery }[] = [
+  { name: "a ratio worked out in a later stage, filtered on", query: LATER_RATIO },
+  { name: "a later column that reads the month", query: LATER_MONTH_NUMBER },
+  {
+    // Over 85, which both months are and February's second week (80) is not.
+    name: "a later filter on the summary",
+    query: {
+      ...QUESTION,
+      stages: [
+        { ...rowsStage, breakouts: [{ name: "month", expr: month }], aggregations: summaries },
+        { filters: [call(">", [col("ratio"), lit(85)])] },
+      ],
+    },
+  },
+  {
+    name: "a sort and a limit in the grouping stage",
+    query: {
+      ...QUESTION,
+      stages: [
+        {
+          ...rowsStage,
+          breakouts: [{ name: "month", expr: month }],
+          aggregations: summaries,
+          orderBy: [{ by: { type: "output", name: "rows" }, direction: "desc" }],
+          limit: 1,
+        },
+      ],
+    },
+  },
+  {
+    name: "a later stage that adds a column",
+    query: {
+      ...QUESTION,
+      stages: [
+        { ...rowsStage, breakouts: [{ name: "month", expr: month }], aggregations: summaries },
+        { custom: [{ name: "twice", expr: call("*", [col("ratio"), lit(2)]) }] },
+      ],
+    },
+  },
+  {
+    name: "two groupings",
+    query: {
+      ...QUESTION,
+      stages: [
+        {
+          ...rowsStage,
+          breakouts: [
+            { name: "month", expr: month },
+            { name: "customer", expr: col("customer") },
+          ],
+          aggregations: summaries,
+        },
+      ],
+    },
+  },
+];
+
+/** The start of the month after the one `start` begins. */
+const nextMonth = (start: number) => {
+  const date = new Date(start);
+  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1);
+};
+
+describe("a drill that changes the groups, on the builder's stage", () => {
+  for (const { name, query } of REGROUPED) {
+    it(`${name}: a zoom's and every split's groups add up to the clicked group's rows`, async () => {
+      for (const engine of engines) {
+        const answer = await run(engine, query);
+        expect(answer.length, engine.name).toBeGreaterThan(0);
+        for (const row of answer) {
+          // A bar's click: its month as the span it stands for, its other groups, its summary.
+          const clicked: ClickedValue[] = [
+            { column: "month", from: Number(row.month), to: nextMonth(Number(row.month)) },
+            ...("customer" in row ? [{ column: "customer", value: row.customer ?? null }] : []),
+            { column: "ratio", value: row.ratio ?? null },
+          ];
+          const found = drills(query, clicked, metadata);
+          const regroupings = [
+            ...found.filter((drill) => drill.kind === "zoom"),
+            ...(found.find((drill) => drill.kind === "breakout")?.options ?? []),
+          ];
+          expect(
+            found
+              .map((drill) => drill.kind)
+              .filter((kind) => kind === "zoom" || kind === "breakout"),
+            engine.name,
+          ).toEqual(["zoom", "breakout"]);
+          for (const drill of regroupings) {
+            if (!drill.query) throw new Error(`"${drill.label}" has no question`);
+            const groups = await run(engine, drill.query);
+            const held = groups.reduce((total, group) => total + Number(group.rows), 0);
+            expect(held, `${engine.name}, ${drill.label}, at ${JSON.stringify(row)}`).toBe(
+              row.rows,
+            );
+          }
+        }
+      }
+    });
+  }
+});
+
+/**
+ * The rows the builder's stage summarizes, worked out here: each order
+ * once for each review of its customer (once where it has none), where its
+ * Net is between 20 and 500.
+ */
+const STAGE_ROWS = ORDERS.flatMap((order) => {
+  const net = order.total - (order.discount ?? 0);
+  if (net < 20 || net > 500) return [];
+  const reviews = REVIEWS.filter((review) => review.customer === order.customer).length;
+  return Array.from({ length: Math.max(1, reviews) }, () => ({
+    at: Date.parse(order.at),
+    customer: order.customer,
+    net,
+  }));
+});
+
+/** The Monday the week of `at` starts on, on UTC's clock. */
+const weekOf = (at: number) => {
+  const date = new Date(at);
+  const day = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
+  return day - ((date.getUTCDay() + 6) % 7) * 86_400_000;
+};
+
+/** The count and Sum of Net ÷ Count of the stage's rows in the month `start` begins, by `key`, worked out here. */
+function ratiosBy(start: number, key: (row: (typeof STAGE_ROWS)[number]) => string | number) {
+  const groups = new Map<string | number, { rows: number; sum: number }>();
+  for (const row of STAGE_ROWS) {
+    if (row.at < start || row.at >= nextMonth(start)) continue;
+    const group = groups.get(key(row)) ?? { rows: 0, sum: 0 };
+    groups.set(key(row), { rows: group.rows + 1, sum: group.sum + row.net });
+  }
+  return [...groups]
+    .map(([group, { rows, sum }]) => ({ group, rows, ratio: sum / rows }))
+    .sort((a, b) => String(a.group).localeCompare(String(b.group)));
+}
+
+/** A drill's groups as `ratiosBy` gives them: each by `column`, with its count and ratio. */
+const groupsOf = (rows: Record<string, number | string | null>[], column: string) =>
+  rows
+    .map((row) => ({
+      group: row[column] ?? null,
+      rows: Number(row.rows),
+      ratio: Number(row.ratio),
+    }))
+    .sort((a, b) => String(a.group).localeCompare(String(b.group)));
+
+describe("what later stages compute, carried by a zoom and a split", () => {
+  it("a zoom on a bar of a later stage's ratio shows the ratio of each week, as its rows give it", async () => {
+    for (const engine of engines) {
+      const answer = await run(engine, LATER_RATIO);
+      expect(answer.map((row) => row.month)).toEqual([JAN, FEB]);
+      for (const row of answer) {
+        const clicked: ClickedValue[] = [
+          { column: "month", from: Number(row.month), to: nextMonth(Number(row.month)) },
+          { column: "ratio", value: row.ratio ?? null },
+        ];
+        const zoom = offered(drills(LATER_RATIO, clicked, metadata), "See this month by week");
+        // The ratio is carried; the filter on the months' ratios is not.
+        expect(zoom.stages.slice(1)).toEqual([{ custom: [ratio] }]);
+        const weeks = groupsOf(await run(engine, zoom), "month");
+        const expected = ratiosBy(Number(row.month), (each) => weekOf(each.at));
+        expect(
+          weeks.map((week) => [week.group, week.rows]),
+          engine.name,
+        ).toEqual(expected.map((week) => [week.group, week.rows]));
+        weeks.forEach((week, index) => {
+          expect(week.ratio, `${engine.name}, the week of ${week.group}`).toBeCloseTo(
+            expected[index]?.ratio ?? Number.NaN,
+            9,
+          );
+        });
+      }
+      // February's second week is under 85, and shown: the filter was on the months.
+      const february = await run(
+        engine,
+        offered(
+          drills(
+            LATER_RATIO,
+            [
+              { column: "month", from: FEB, to: MAR },
+              { column: "ratio", value: 160 },
+            ],
+            metadata,
+          ),
+          "See this month by week",
+        ),
+      );
+      expect(
+        february.some((week) => Number(week.ratio) === 80),
+        engine.name,
+      ).toBe(true);
+    }
+  });
+
+  it("a split carries the ratio where it resolves, and is the split without it where a later column read the month it replaces", async () => {
+    const clicked: ClickedValue[] = [
+      { column: "month", from: FEB, to: MAR },
+      { column: "ratio", value: 160 },
+    ];
+    const split = (query: StructuredQuery) => {
+      const choices = drills(query, clicked, metadata).find((drill) => drill.kind === "breakout");
+      const choice = choices?.options?.find((option) => option.label === "Customer");
+      if (!choice) throw new Error("No split by Customer is offered.");
+      return choice.query;
+    };
+    const carried = split(LATER_RATIO);
+    expect(carried.stages.slice(1)).toEqual([{ custom: [ratio] }]);
+    // The month's number reads the month, which a split by customer replaces: the split is the cut one.
+    const cut = split(LATER_MONTH_NUMBER);
+    expect(cut.stages).toHaveLength(1);
+    // A zoom keeps the month, so the month's number still resolves and is carried.
+    const zoom = offered(drills(LATER_MONTH_NUMBER, clicked, metadata), "See this month by week");
+    expect(zoom.stages[1]?.custom?.map((column) => column.name)).toEqual(["ratio", "month_number"]);
+    for (const engine of engines) {
+      const customers = groupsOf(await run(engine, carried), "customer");
+      expect(customers, engine.name).toEqual(
+        ratiosBy(FEB, (row) => row.customer).map((group) => ({
+          ...group,
+          ratio: expect.closeTo(group.ratio, 9),
+        })),
+      );
+      const without = await run(engine, cut);
+      expect(
+        without.reduce((total, row) => total + Number(row.rows), 0),
+        engine.name,
+      ).toBe(3);
+      expect(
+        without.every((row) => !("ratio" in row)),
+        engine.name,
+      ).toBe(true);
     }
   });
 });

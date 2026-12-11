@@ -375,8 +375,9 @@ export interface TimeDialect {
    * millisecond the instant names, the time a person was shown: `= t` is
    * the range from `t` to the next millisecond, so a click on a shown time
    * selects the rows it stands for (`fine-times.test.ts`). True is never
-   * wrong, only a range where an equality would do; null where no column
-   * is compared as stored, or none holds such times.
+   * wrong, only a range where an equality would do, so a column whose type
+   * is not known is compared so too; null where no column is compared as
+   * stored, or none holds such times.
    */
   finerThanMilliseconds: ((databaseType: string) => boolean) | null;
   /**

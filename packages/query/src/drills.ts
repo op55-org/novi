@@ -207,7 +207,16 @@ export function drills(
   const grouping = groupingStage(clicks);
   const timeZone = options?.timeZone ?? "UTC";
   const result: Drill[] = [];
-  const check = (next: StructuredQuery) => !hasErrors(resolve(next, metadata, options).diagnostics);
+  // Whether a drill's question resolves without errors, worked out once for each question.
+  const checked = new WeakMap<StructuredQuery, boolean>();
+  const check = (next: StructuredQuery) => {
+    let fine = checked.get(next);
+    if (fine === undefined) {
+      fine = !hasErrors(resolve(next, metadata, options).diagnostics);
+      checked.set(next, fine);
+    }
+    return fine;
+  };
 
   // Filters by a clicked value.
   for (const click of clicks) {
@@ -234,7 +243,7 @@ export function drills(
       });
 
     for (const click of dimensions) {
-      const zoom = zoomDrill(query, grouping, click, timeZone);
+      const zoom = zoomDrill(query, grouping, click, dimensions, timeZone, check);
       if (zoom?.query && check(zoom.query)) result.push(zoom);
     }
 
@@ -246,6 +255,7 @@ export function drills(
         dimensions,
         metadata,
         timeZone,
+        check,
       ).filter((choice) => check(choice.query));
       if (choices.length > 0)
         result.push({ kind: "breakout", label: "Split by…", options: choices });
@@ -569,7 +579,18 @@ function underlyingRows(
           : undefined;
     if (when) filters.push(when);
   }
-  const rows: Stage = narrowTo(
+  return {
+    ...query,
+    stages: [...query.stages.slice(0, grouping), groupRows(stage, filters, timeZone)],
+  };
+}
+
+/**
+ * The rows a grouping stage summarizes, narrowed to `filters`: its joins,
+ * its own columns, and its filters, and nothing it says of its groups.
+ */
+const groupRows = (stage: Stage, filters: readonly Expr[], timeZone: string): Stage =>
+  narrowTo(
     {
       ...(stage.joins ? { joins: stage.joins } : {}),
       ...(stage.custom ? { custom: stage.custom } : {}),
@@ -578,15 +599,69 @@ function underlyingRows(
     filters,
     timeZone,
   );
-  return { ...query, stages: [...query.stages.slice(0, grouping), rows] };
+
+/**
+ * The columns the stages after a grouping stage compute, and nothing else
+ * of them: each later stage's own columns and the columns it shows, without
+ * its joins, filters, sort, or limit, which say what to keep of the old
+ * groups. A stage that groups again ends them, with every stage after it.
+ */
+function laterColumns(query: StructuredQuery, grouping: number): Stage[] {
+  const carried: Stage[] = [];
+  for (const stage of query.stages.slice(grouping + 1)) {
+    if ((stage.breakouts ?? []).length > 0 || (stage.aggregations ?? []).length > 0) break;
+    const columns: Stage = {
+      ...(stage.custom ? { custom: stage.custom } : {}),
+      ...(stage.fields ? { fields: stage.fields } : {}),
+    };
+    if (columns.custom || columns.fields) carried.push(columns);
+  }
+  return carried;
 }
 
-/** A clicked time bucket or bin shown in finer pieces. */
+/**
+ * A drill that changes what the groups are (a zoom, a split): the grouping
+ * stage's rows narrowed to the click, summarized by `breakouts` with the
+ * stage's own summaries, then what the later stages compute of them
+ * (`laterColumns`), where that still resolves (`resolves`); otherwise
+ * without it, as a split that replaces a grouping a later column reads.
+ * What the question says of its old groups does not carry over, since it
+ * would judge the new ones: the stage's sort and limit, and the later
+ * stages' filters, sorts, and limits. So the new groups hold exactly the
+ * rows of the clicked group, and their counts add up to its count.
+ */
+function regrouped(
+  query: StructuredQuery,
+  grouping: number,
+  breakouts: NamedExpr[],
+  filters: readonly Expr[],
+  timeZone: string,
+  resolves: (query: StructuredQuery) => boolean,
+): StructuredQuery {
+  const stage = query.stages[grouping] ?? {};
+  const next: Stage = {
+    ...groupRows(stage, filters, timeZone),
+    breakouts,
+    ...(stage.aggregations ? { aggregations: stage.aggregations } : {}),
+  };
+  const cut: StructuredQuery = { ...query, stages: [...query.stages.slice(0, grouping), next] };
+  const later = laterColumns(query, grouping);
+  if (later.length === 0) return cut;
+  const carried: StructuredQuery = { ...cut, stages: [...cut.stages, ...later] };
+  return resolves(carried) ? carried : cut;
+}
+
+/**
+ * A clicked time bucket or bin shown in finer pieces, the stage's other
+ * groupings kept (`regrouped`).
+ */
 function zoomDrill(
   query: StructuredQuery,
   grouping: number,
   click: Click,
+  dimensions: readonly Click[],
   timeZone: string,
+  resolves: (query: StructuredQuery) => boolean,
 ): Drill | undefined {
   if (click.origin.kind !== "breakout") return undefined;
   const position = click.origin.index;
@@ -611,19 +686,20 @@ function zoomDrill(
     };
     label = "See this bin in smaller bins";
   } else return undefined;
-  const filter = condition(query, click, timeZone);
-  if (!filter) return undefined;
+  // Narrowed to every grouping the click names, so the finer groups split the clicked one alone.
+  const filters = conditions(query, dimensions, timeZone);
+  if (!filters) return undefined;
   const replaced: NamedExpr = { ...named, expr: finer };
   if (replaced.displayName !== undefined) delete replaced.displayName;
-  const next: Stage = narrowTo(
-    { ...stage, breakouts: breakouts.map((part, index) => (index === position ? replaced : part)) },
-    [filter],
-    timeZone,
-  );
-  return { kind: "zoom", label, query: withStage(query, grouping, next) };
+  const next = breakouts.map((part, index) => (index === position ? replaced : part));
+  return {
+    kind: "zoom",
+    label,
+    query: regrouped(query, grouping, next, filters, timeZone, resolves),
+  };
 }
 
-/** The summary of the clicked group broken down by another column instead. */
+/** The summary of the clicked group broken down by another column instead (`regrouped`). */
 function breakoutChoices(
   query: StructuredQuery,
   resolved: ResolvedQuery,
@@ -631,6 +707,7 @@ function breakoutChoices(
   dimensions: readonly Click[],
   metadata: MetadataProvider,
   timeZone: string,
+  resolves: (query: StructuredQuery) => boolean,
 ): { label: string; query: StructuredQuery }[] {
   const stage = query.stages[grouping] ?? {};
   const used = new Set(
@@ -653,20 +730,9 @@ function breakoutChoices(
         : column.ref;
       const aggregations = stage.aggregations ?? [];
       const name = uniqueName(suggestName(expr), outputNames({ aggregations }));
-      const next: Stage = narrowTo(
-        {
-          ...(stage.joins ? { joins: stage.joins } : {}),
-          ...(stage.custom ? { custom: stage.custom } : {}),
-          ...(stage.filters ? { filters: stage.filters } : {}),
-          breakouts: [{ name, expr }],
-          ...(stage.aggregations ? { aggregations: stage.aggregations } : {}),
-        },
-        filters,
-        timeZone,
-      );
       choices.push({
         label: column.label,
-        query: { ...query, stages: [...query.stages.slice(0, grouping), next] },
+        query: regrouped(query, grouping, [{ name, expr }], filters, timeZone, resolves),
       });
     }
   }
