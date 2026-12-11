@@ -11,7 +11,6 @@ import {
   datasourceRoutes,
   EVERYONE_GROUP_ID,
   meRoutes,
-  metadataRoutes,
   permissionRoutes,
   resultRows,
   runRoutes,
@@ -29,6 +28,7 @@ import type { TestPerson } from "./support/oidc-provider.ts";
 import { runResult } from "./support/sample-world.ts";
 import { makeGroup } from "./support/server.ts";
 import { clientOf, person, type SsoWorld, ssoWorld } from "./support/sso.ts";
+import { tableIdOf } from "./support/tables.ts";
 
 /**
  * Who gets in through a provider, and what it gives them: identities,
@@ -397,8 +397,7 @@ describe("attributes a provider gives", () => {
       })
     ).id;
     await attributes.server.services.jobs.runDue();
-    const { tables } = await attributes.admin.ok(metadataRoutes.tables, { params: { id: source } });
-    const tableId = tables.find((table) => table.name === "orders")?.id ?? "";
+    const tableId = await tableIdOf(attributes.admin, source, "orders");
     const data = await attributes.admin.ok(permissionRoutes.data, { params: { id: source } });
     await attributes.admin.ok(permissionRoutes.replaceData, {
       params: { id: source },

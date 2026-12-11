@@ -32,6 +32,13 @@ export interface ComboboxProps {
   searchLabel?: string;
   /** Shown when the search matches nothing. */
   emptyText?: string;
+  /**
+   * Told what is typed, for a list the caller searches on the server:
+   * `options` are then what it found, and are not narrowed here.
+   */
+  onSearch?: (text: string) => void;
+  /** After the options: what is still to come of them (a part on its way, Show more). */
+  more?: ReactNode;
   disabled?: boolean;
   invalid?: boolean;
   required?: boolean;
@@ -70,6 +77,8 @@ export function Combobox({
   placeholder,
   searchLabel,
   emptyText,
+  onSearch,
+  more,
   disabled,
   invalid,
   required,
@@ -95,17 +104,18 @@ export function Combobox({
   const selected = options.find((option) => option.value === value) ?? null;
 
   const visible = useMemo(() => {
-    const found = search.trim()
-      ? options.filter((option) =>
-          matches(
-            `${option.label} ${option.description ?? ""} ${option.keywords ?? ""} ${option.group ?? ""}`,
-            search,
-          ),
-        )
-      : options;
+    const found =
+      search.trim() && onSearch === undefined
+        ? options.filter((option) =>
+            matches(
+              `${option.label} ${option.description ?? ""} ${option.keywords ?? ""} ${option.group ?? ""}`,
+              search,
+            ),
+          )
+        : options;
     // Listed in the order shown, so arrow keys follow the groups.
     return grouped(found).flatMap((group) => group.options);
-  }, [options, search]);
+  }, [options, search, onSearch]);
 
   const choose = (option: ComboboxOption) => {
     onValueChange(option.value);
@@ -120,8 +130,12 @@ export function Combobox({
     optionId,
   });
 
-  const openWith = (text: string) => {
+  const searchFor = (text: string) => {
     setSearch(text);
+    onSearch?.(text);
+  };
+  const openWith = (text: string) => {
+    searchFor(text);
     setOpen(true);
   };
 
@@ -139,7 +153,7 @@ export function Combobox({
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
-        if (!next) setSearch("");
+        if (!next) searchFor("");
       }}
     >
       {/*
@@ -214,7 +228,7 @@ export function Combobox({
               value={search}
               autoComplete="off"
               spellCheck={false}
-              onChange={(event) => setSearch(event.target.value)}
+              onChange={(event) => searchFor(event.target.value)}
               onKeyDown={nav.onKeyDown}
             />
           </div>
@@ -285,6 +299,7 @@ export function Combobox({
               );
             })}
           </div>
+          {more}
         </Primitive.Content>
       </Primitive.Portal>
     </Primitive.Root>

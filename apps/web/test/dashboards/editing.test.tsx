@@ -19,6 +19,7 @@ import {
   question,
   STORED_FILTER_REFUSED,
   shownOf,
+  tableReads,
 } from "./harness.tsx";
 
 /**
@@ -325,9 +326,8 @@ describe("editing a dashboard", () => {
     const api = shop();
     const { user } = await editing(api);
     // What each question offers is read while editing.
-    await waitFor(() =>
-      expect(api.callsTo("GET", /^\/api\/v1\/datasources\/[^/]+\/tables$/)).toHaveLength(1),
-    );
+    // A card reads each table: one request reads them both, and no second round is needed.
+    await waitFor(() => expect(tableReads(api)).toEqual([["orders", "customers"]]));
 
     await user.click(screen.getByRole("button", { name: "Add a filter" }));
     await user.click(screen.getByRole("menuitem", { name: "Date range" }));

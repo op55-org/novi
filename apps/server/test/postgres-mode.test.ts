@@ -6,7 +6,6 @@ import {
   dashboardRoutes,
   datasourceRoutes,
   healthRoutes,
-  metadataRoutes,
   newId,
   questionRoutes,
   ROOT_COLLECTION_ID,
@@ -29,6 +28,7 @@ import { createSecretBox } from "../src/platform/secret-box.ts";
 import { countingState, createCountingDriver } from "./support/counting-driver.ts";
 import { createFakeDriver, fakeState, permissiveContext } from "./support/fake-driver.ts";
 import { manualClock, ORIGIN, TEST_KEY, TestClient } from "./support/server.ts";
+import { listedTables } from "./support/tables.ts";
 
 /**
  * PostgreSQL mode's code path, over the wire protocol: the `pg` pool, the
@@ -142,7 +142,7 @@ describe("PostgreSQL mode", () => {
       },
     });
     await novi.services.jobs.runDue();
-    const { tables } = await admin.ok(metadataRoutes.tables, { params: { id: source.id } });
+    const tables = await listedTables(admin, source.id);
     expect(tables.map((table) => table.name)).toEqual(["orders"]);
     expect(fake.connects.at(-1)?.config.password).toBe("pw");
 

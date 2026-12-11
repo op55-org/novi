@@ -209,11 +209,11 @@ export function ResultFilterEditor({ close }: { close: () => void }) {
     return {
       ...env,
       query: withStep(env.query),
-      apply: (edit) =>
-        env.apply((query) => {
-          const result = edit(withStep(query));
+      apply: (edit, signal) =>
+        env.apply((query, context) => {
+          const result = edit(withStep(query), context);
           return result.refused !== undefined ? { ...result, query } : result;
-        }),
+        }, signal),
     };
   }, [env]);
   return (

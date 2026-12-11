@@ -1,8 +1,8 @@
-import { metadataRoutes, type StructuredQuery, type TableMetadata } from "@novi/core";
+import type { StructuredQuery, TableMetadata } from "@novi/core";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { apiKey } from "../../src/api/index.ts";
+import { tablesKey } from "../../src/api/index.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
 import { DATASOURCE, openLimit, ordersQuery } from "./fixtures.tsx";
@@ -143,9 +143,7 @@ describe("an answer and the question that produced it", () => {
     api.tables = api.tables.map(
       (table): TableMetadata => ({ ...table, access: { level: "view", rowsLimited: false } }),
     );
-    await app.queryClient.refetchQueries({
-      queryKey: apiKey(metadataRoutes.tables, { params: { id: DATASOURCE } }),
-    });
+    await app.queryClient.refetchQueries({ queryKey: tablesKey(DATASOURCE) });
     await waitFor(() => expect(lastRunCancelled(api)).toBe(true));
     api.runsGate.release();
     expect(api.runs).toHaveLength(2);

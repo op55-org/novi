@@ -9,8 +9,10 @@ import {
   openDashboard,
   QUESTIONS,
   question,
+  READ_IN_ROUNDS,
   resultOf,
   shownOf,
+  tableReads,
 } from "./harness.tsx";
 
 /**
@@ -152,9 +154,7 @@ describe("numbers in a dashboard's filters", () => {
 
   it("keeps the digits of a value clicked on a card", async () => {
     const { api } = await opened();
-    await waitFor(() =>
-      expect(api.callsTo("GET", /^\/api\/v1\/datasources\/[^/]+\/tables$/)).toHaveLength(1),
-    );
+    await waitFor(() => expect(tableReads(api)).toEqual(READ_IN_ROUNDS));
     const card = screen.getByRole("region", { name: "Orders by customer" });
     const figure = await waitFor(() => {
       const found = card.querySelector<HTMLElement>("[role=figure]");

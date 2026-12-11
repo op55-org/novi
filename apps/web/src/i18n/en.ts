@@ -74,9 +74,10 @@ export const en: Catalog = {
   "{count} requests": { one: "{count} request", other: "{count} requests" },
   "{count} rows read so far": { one: "{count} row read so far", other: "{count} rows read so far" },
   "{count} fields": { one: "{count} field", other: "{count} fields" },
-  "{count} of {total} tables match": {
-    one: "{count} of {total} tables matches",
-    other: "{count} of {total} tables match",
+  "{count} tables match": { one: "{count} table matches", other: "{count} tables match" },
+  "More than {count} tables match": {
+    one: "More than {count} table matches",
+    other: "More than {count} tables match",
   },
   "about {count} rows": { one: "about {count} row", other: "about {count} rows" },
   "All {count} rows, read {date}": {

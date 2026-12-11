@@ -1,19 +1,21 @@
-import type { TableMetadata } from "@novi/core";
+import type { TableSummary } from "@novi/core";
 import { useNavigate } from "@tanstack/react-router";
 import { Search, X } from "lucide-react";
 import { type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { ListParts } from "../../../api/index.ts";
 import { t } from "../../../i18n/index.ts";
-import { IconButton, Link, TextField } from "../../../ui/index.ts";
+import { Button, IconButton, Link, LoadMore, Skeleton, TextField } from "../../../ui/index.ts";
 import { tableWords } from "../datasources/index.ts";
 import { usePendingSaves } from "./saves.tsx";
 import { databaseName, rowEstimateText } from "./words.ts";
 
 /**
- * The tables of a source, searchable and grouped by schema where the
- * engine has schemas. Only the rows in view are drawn, so thousands of
- * tables scroll as fast as ten. The list is one stop for Tab, always on a
- * row in view; the arrow keys, Home, End, Page Up, and Page Down move
- * between tables from it.
+ * The tables of a source, searched on the server and read a part at a
+ * time, grouped by schema where the engine has schemas. Only the rows in
+ * view are drawn, so thousands of tables scroll as fast as ten; the next
+ * part is read as the end of what is read comes into view. The list is one
+ * stop for Tab, always on a row in view; the arrow keys, Home, End, Page
+ * Up, and Page Down move between the tables read so far from it.
  */
 
 /** Pixels: each row has a fixed height, so a row's place is known without drawing it. */
@@ -25,59 +27,60 @@ const OVERSCAN = 6;
 const FALLBACK_HEIGHT = 720;
 
 type Row =
-  | { kind: "schema"; key: string; schema: string; count: number }
-  | { kind: "table"; key: string; table: TableMetadata };
+  | { kind: "schema"; key: string; schema: string }
+  | { kind: "table"; key: string; table: TableSummary };
 
 const rowHeight = (row: Row) => (row.kind === "table" ? TABLE_ROW : SCHEMA_ROW);
-
-/** Whether a table matches what was typed: its names, its schema, or its description. */
-function matches(table: TableMetadata, words: string[]): boolean {
-  const text = [table.displayName, table.name, table.schema ?? "", table.description ?? ""]
-    .join(" ")
-    .toLocaleLowerCase();
-  return words.every((word) => text.includes(word));
-}
 
 export interface TableListProps {
   datasourceId: string;
   /** The only schemas the source reads; null for all of them. */
   schemas: readonly string[] | null;
-  tables: TableMetadata[];
+  /** How many tables the source has, as the server counts them; undefined when it does not say. */
+  tableCount: number | undefined;
+  /** The tables read so far, for what is searched. */
+  list: ListParts<TableSummary>;
+  /** What is typed in the search, and whether a search is in force or on its way. */
+  search: string;
+  searching: boolean;
+  onSearch: (text: string) => void;
   /** Whether to list tables under their schemas. */
   grouped: boolean;
   selectedId: string | undefined;
 }
 
-export function TableList({ datasourceId, schemas, tables, grouped, selectedId }: TableListProps) {
+export function TableList({
+  datasourceId,
+  schemas,
+  tableCount,
+  list,
+  search,
+  searching,
+  onSearch,
+  grouped,
+  selectedId,
+}: TableListProps) {
   const navigate = useNavigate();
   const pending = usePendingSaves();
   const unsaved = useMemo(
     () => new Set(pending.filter((save) => save.status === "failed").map((save) => save.tableId)),
     [pending],
   );
-  const [query, setQuery] = useState("");
-  const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
-  const shown = useMemo(
-    () => (words.length === 0 ? tables : tables.filter((table) => matches(table, words))),
-    [tables, query],
-  );
+  const tables = list.items;
 
+  // The server lists them by schema, then name: a schema's tables come together.
   const rows = useMemo<Row[]>(() => {
-    if (!grouped) return shown.map((table) => ({ kind: "table", key: table.id, table }));
     const out: Row[] = [];
-    const bySchema = new Map<string, TableMetadata[]>();
-    for (const table of shown) {
-      const schema = table.schema ?? "";
-      const list = bySchema.get(schema) ?? [];
-      list.push(table);
-      bySchema.set(schema, list);
-    }
-    for (const [schema, list] of bySchema) {
-      out.push({ kind: "schema", key: `schema:${schema}`, schema, count: list.length });
-      for (const table of list) out.push({ kind: "table", key: table.id, table });
+    let schema: string | undefined;
+    for (const table of tables) {
+      if (grouped && (table.schema ?? "") !== schema) {
+        schema = table.schema ?? "";
+        out.push({ kind: "schema", key: `schema:${schema}`, schema });
+      }
+      out.push({ kind: "table", key: table.id, table });
     }
     return out;
-  }, [shown, grouped]);
+  }, [tables, grouped]);
 
   const offsets = useMemo(() => {
     const list = [0];
@@ -183,10 +186,17 @@ export function TableList({ datasourceId, schemas, tables, grouped, selectedId }
     moveTo(target[event.key]);
   };
 
-  const countText =
-    words.length === 0
-      ? tableWords(tables.length, schemas)
-      : t("{count} of {total} tables match", { count: shown.length, total: tables.length });
+  const countText = searching
+    ? list.isPending
+      ? ""
+      : list.hasMore
+        ? t("More than {count} tables match", { count: tables.length })
+        : t("{count} tables match", { count: tables.length })
+    : tableCount === undefined
+      ? ""
+      : tableWords(tableCount, schemas);
+  // How many there are, where all are read; unknown (-1) while more remain.
+  const setSize = list.hasMore ? -1 : tableIndexes.length;
 
   return (
     <div className="dm-list">
@@ -194,9 +204,9 @@ export function TableList({ datasourceId, schemas, tables, grouped, selectedId }
         <TextField
           type="search"
           icon={<Search />}
-          value={query}
+          value={search}
           onChange={(event) => {
-            setQuery(event.target.value);
+            onSearch(event.target.value);
             setActive(-1);
             if (scroller.current) scroller.current.scrollTop = 0;
             setScrollTop(0);
@@ -221,13 +231,13 @@ export function TableList({ datasourceId, schemas, tables, grouped, selectedId }
           aria-label={t("Search tables")}
           placeholder={t("Search tables")}
           end={
-            query ? (
+            search ? (
               <IconButton
                 size="compact"
                 variant="quiet"
                 label={t("Clear the search")}
                 icon={<X />}
-                onClick={() => setQuery("")}
+                onClick={() => onSearch("")}
               />
             ) : undefined
           }
@@ -236,11 +246,24 @@ export function TableList({ datasourceId, schemas, tables, grouped, selectedId }
           {countText}
         </p>
       </div>
-      {rows.length === 0 ? (
+      {list.isPending ? (
+        <div className="dm-list__scroll" aria-hidden>
+          {Array.from({ length: 4 }, (_, index) => (
+            <Skeleton key={index} height={56} />
+          ))}
+        </div>
+      ) : rows.length === 0 && list.error !== null ? (
+        <p className="dm-list__none" role="status">
+          {t("Tables could not be listed.")}{" "}
+          <Button size="compact" variant="quiet" onClick={list.refetch}>
+            {t("Retry")}
+          </Button>
+        </p>
+      ) : rows.length === 0 ? (
         <p className="dm-list__none">
-          {words.length === 0
-            ? t("Sync found no tables in this data source.")
-            : t("No table matches “{query}”.", { query: query.trim() })}
+          {searching
+            ? t("No table matches “{query}”.", { query: search.trim() })
+            : t("Sync found no tables in this data source.")}
         </p>
       ) : (
         <div
@@ -256,7 +279,6 @@ export function TableList({ datasourceId, schemas, tables, grouped, selectedId }
                 return (
                   <li key={row.key} className="dm-list__schema" style={style} aria-hidden>
                     {row.schema === "" ? t("No schema") : row.schema}
-                    <span>{t("{count} tables", { count: row.count })}</span>
                   </li>
                 );
               }
@@ -268,7 +290,7 @@ export function TableList({ datasourceId, schemas, tables, grouped, selectedId }
                   key={row.key}
                   className="dm-list__row"
                   style={style}
-                  aria-setsize={tableIndexes.length}
+                  aria-setsize={setSize}
                   aria-posinset={position + 1}
                 >
                   <Link
@@ -300,6 +322,12 @@ export function TableList({ datasourceId, schemas, tables, grouped, selectedId }
               );
             })}
           </ul>
+          <LoadMore
+            hasMore={list.hasMore}
+            onMore={list.loadMore}
+            loading={list.loadingMore}
+            failed={list.moreFailed}
+          />
         </div>
       )}
     </div>

@@ -8,7 +8,6 @@ import {
   datasourceRoutes,
   EVERYONE_GROUP_ID,
   lit,
-  metadataRoutes,
   newId,
   permissionRoutes,
   type Query,
@@ -25,6 +24,7 @@ import {
   type TestServer,
   type TestServerOptions,
 } from "./server.ts";
+import { listedTables } from "./tables.ts";
 
 /**
  * A small organization for access and content tests, built through the API:
@@ -149,7 +149,7 @@ export async function buildWorld(options: TestServerOptions = {}): Promise<World
     },
   });
   await server.services.jobs.runDue();
-  const { tables } = await admin.ok(metadataRoutes.tables, { params: { id: source.id } });
+  const tables = await listedTables(admin, source.id);
   const tableId = (name: string) => tables.find((table) => table.name === name)!.id;
 
   const grant = (

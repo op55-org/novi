@@ -1,5 +1,5 @@
 import type { Field } from "@novi/core";
-import { screen, waitFor, within } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -106,6 +106,12 @@ describe("the data model", () => {
     expect(api.callsTo("PATCH", /tables\//)[0]?.body).toEqual({ displayName: "Sales orders" });
     expect(await screen.findByText("Edited")).toBeTruthy();
     expect(await screen.findByText("Saved")).toBeTruthy();
+    // The answer changes the table where the page shows it, its row in the list included,
+    // and nothing is read again for it.
+    const list = screen.getByRole("list", { name: "Tables" });
+    expect(within(list).getByRole("link", { name: /^Sales orders/ })).toBeTruthy();
+    expect(api.callsTo("GET", /table-list$/)).toHaveLength(1);
+    expect(api.callsTo("POST", /tables\/fields$/)).toHaveLength(0);
 
     await user.click(
       screen.getByRole("button", {
@@ -194,14 +200,25 @@ describe("the data model", () => {
     );
   });
 
-  it("points a field at another table's key", async () => {
+  it("points a field at another table's key: the table, searched, then its key", async () => {
     const user = userEvent.setup();
     const { api, source, orders } = shop();
     openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
 
     await user.click(await screen.findByRole("button", { name: "More about Customer ID" }));
     await user.click(screen.getByRole("combobox", { name: "What Customer ID points to" }));
-    await user.click(await screen.findByRole("option", { name: "Customers → ID" }));
+    // The tables are searched on the server.
+    await user.type(screen.getByRole("combobox", { name: "Search tables" }), "cust");
+    await waitFor(() =>
+      expect(
+        api
+          .callsTo("GET", /table-list$/)
+          .at(-1)
+          ?.query?.get("q"),
+      ).toBe("cust"),
+    );
+    // Customers has one key: choosing the table chooses it.
+    await user.click(await screen.findByRole("option", { name: /^Customers/ }));
     await waitFor(() => expect(api.callsTo("PATCH", /fields\//)).toHaveLength(1));
     expect(api.callsTo("PATCH", /fields\//)[0]?.body).toEqual({
       foreignKey: { schema: "public", table: "customers", column: "id" },
@@ -209,9 +226,62 @@ describe("the data model", () => {
     });
     await waitFor(() =>
       expect(
-        screen.getByRole("combobox", { name: "What Customer ID points to" }).textContent,
-      ).toContain("Customers → ID"),
+        screen.getByRole("combobox", { name: "Key of Customers that Customer ID points to" })
+          .textContent,
+      ).toContain("ID"),
     );
+    expect(
+      screen.getByRole("combobox", { name: "What Customer ID points to" }).textContent,
+    ).toContain("Customers");
+    // The key's table was read by its name, through the page's cache.
+    expect(api.callsTo("POST", /tables\/fields$/).map((call) => call.body)).toContainEqual({
+      tables: [{ schema: "public", name: "customers" }],
+    });
+  });
+
+  it("asks which key of a table with several, and says a table with none has none", async () => {
+    const user = userEvent.setup();
+    const { api, source, orders, customers } = shop();
+    const lines = table(
+      source.id,
+      "order_lines",
+      [
+        field("order_id", { displayName: "Order", primaryKey: true }),
+        field("line", { displayName: "Line", primaryKey: true }),
+      ],
+      { schema: "public", displayName: "Order lines" },
+    );
+    const notes = table(source.id, "notes", [field("text", { displayName: "Text" })], {
+      schema: "public",
+      displayName: "Notes",
+    });
+    api.seed(source, [customers, orders, lines, notes]);
+    openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+    await user.click(await screen.findByRole("button", { name: "More about Customer ID" }));
+    const points = () => screen.getByRole("combobox", { name: "What Customer ID points to" });
+
+    await user.click(points());
+    await user.click(await screen.findByRole("option", { name: /^Notes/ }));
+    expect(
+      await screen.findByText(
+        "Notes has no key to point to. Mark one of its fields as a key first.",
+      ),
+    ).toBeTruthy();
+
+    await user.click(points());
+    await user.click(await screen.findByRole("option", { name: /^Order lines/ }));
+    const key = await screen.findByRole("combobox", {
+      name: "Key of Order lines that Customer ID points to",
+    });
+    expect(key.textContent).toContain("Choose its key");
+    expect(api.callsTo("PATCH", /fields\//)).toHaveLength(0);
+    await user.click(key);
+    await user.click(await screen.findByRole("option", { name: "Line" }));
+    await waitFor(() => expect(api.callsTo("PATCH", /fields\//)).toHaveLength(1));
+    expect(api.callsTo("PATCH", /fields\//)[0]?.body).toEqual({
+      foreignKey: { schema: "public", table: "order_lines", column: "line" },
+      semanticType: "foreign-key",
+    });
   });
 
   it("shows what a sample showed as a sample", async () => {
@@ -246,13 +316,13 @@ describe("the data model", () => {
     expect(await screen.findByText("Hiding does not restrict access.")).toBeTruthy();
   });
 
-  it("keeps thousands of tables usable: draws only those in view, and searches them all", async () => {
+  it("keeps thousands of tables usable: reads them a part at a time, draws those in view, and searches on the server", async () => {
     const user = userEvent.setup();
     const api = new FakeNovi();
     const source = savedSource(engine("postgres"), { name: "Warehouse" });
     const many = Array.from({ length: 5000 }, (_, index) =>
       table(source.id, `events_${String(index).padStart(4, "0")}`, [field("id")], {
-        schema: index < 2500 ? "raw" : "mart",
+        schema: index < 2500 ? "mart" : "raw",
         displayName: `Events ${index}`,
       }),
     );
@@ -263,17 +333,58 @@ describe("the data model", () => {
     const drawn = within(list).getAllByRole("link");
     expect(drawn.length).toBeGreaterThan(5);
     expect(drawn.length).toBeLessThan(60);
-    // Each drawn row says where it is among them all.
-    expect(drawn[0]?.closest("li")?.getAttribute("aria-setsize")).toBe("5000");
+    // How many there are is not known from the rows while more remain; the source says.
+    expect(drawn[0]?.closest("li")?.getAttribute("aria-setsize")).toBe("-1");
     expect(screen.getByText("5,000 tables")).toBeTruthy();
+    const parts = () =>
+      api.callsTo("GET", /table-list$/).map((call) => call.query?.get("cursor") ?? null);
+    expect(parts()).toEqual([null]);
+
+    // The end of what is read: the next part.
+    await user.click(screen.getByRole("button", { name: "Show more" }));
+    await waitFor(() => expect(parts()).toEqual([null, "at-100"]));
 
     await user.type(screen.getByRole("searchbox", { name: "Search tables" }), "events 4321");
-    expect(await screen.findByText("1 of 5,000 tables matches")).toBeTruthy();
+    expect(await screen.findByText("1 table matches")).toBeTruthy();
     expect(within(screen.getByRole("list", { name: "Tables" })).getAllByRole("link")).toHaveLength(
       1,
     );
-    // The search is answered in the browser: no request per keystroke.
-    expect(api.callsTo("GET", /tables$/)).toHaveLength(1);
+    expect(
+      api
+        .callsTo("GET", /table-list$/)
+        .at(-1)
+        ?.query?.get("q"),
+    ).toBe("events 4321");
+  });
+
+  it("opens a table from a link by its id, and says when the link names none of the source's", async () => {
+    const { api, source, orders } = shop();
+    const other = savedSource(engine("sqlite"), { name: "Files" });
+    const elsewhere = table(other.id, "notes", [field("id")], { displayName: "Notes" });
+    api.seed(other, [elsewhere]);
+    openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+    expect(
+      await screen.findByRole("textbox", { name: "Display name of the table public.orders" }),
+    ).toBeTruthy();
+    expect(api.callsTo("GET", /^\/api\/v1\/tables\//).map((call) => call.path)).toEqual([
+      `/api/v1/tables/${orders.id}`,
+    ]);
+    cleanup();
+
+    openApp(`/admin/data-model/${source.id}/0193a000-0000-7000-8000-00000000dead`, api);
+    expect(await screen.findByText("This table is not here")).toBeTruthy();
+    // A table of another source is not this source's.
+    cleanup();
+    openApp(`/admin/data-model/${source.id}/${elsewhere.id}`, api);
+    expect(await screen.findByText("This table is not here")).toBeTruthy();
+  });
+
+  it("says a source has no tables yet when its first part holds none", async () => {
+    const api = new FakeNovi();
+    const source = savedSource(engine("sqlite"), { name: "Empty" });
+    api.seed(source, []);
+    openApp(`/admin/data-model/${source.id}`, api);
+    expect(await screen.findByText("No tables yet")).toBeTruthy();
   });
 
   it("moves between tables with the arrow keys, Home, and End, one Tab stop for the list", async () => {
@@ -299,8 +410,24 @@ describe("the data model", () => {
     first.focus();
     await user.keyboard("{ArrowDown}");
     expect(document.activeElement?.textContent).toContain("Table 1");
+    // End goes to the last table read; once the next part is read, End goes on to its last.
     await user.keyboard("{End}");
-    await waitFor(() => expect(document.activeElement?.textContent).toContain("Table 299"));
+    await waitFor(() => expect(document.activeElement?.textContent).toContain("Table 99"));
+    await user.click(screen.getByRole("button", { name: "Show more" }));
+    await waitFor(() =>
+      expect(api.callsTo("GET", /table-list$/).map((call) => call.query?.get("cursor"))).toEqual([
+        null,
+        "at-100",
+      ]),
+    );
+    await waitFor(() =>
+      expect(
+        within(list).getAllByRole("link")[0]?.closest("li")?.getAttribute("aria-setsize"),
+      ).toBe("-1"),
+    );
+    within(list).getAllByRole("link")[0]?.focus();
+    await user.keyboard("{End}");
+    await waitFor(() => expect(document.activeElement?.textContent).toContain("Table 199"));
     await user.keyboard("{Home}");
     await waitFor(() => expect(document.activeElement?.textContent).toContain("Table 0"));
     await user.keyboard("{Enter}");

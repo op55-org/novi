@@ -17,7 +17,6 @@ import {
   updateDatasource,
 } from "./datasources.ts";
 import {
-  sourceMetadata,
   tableList,
   tablesWithFields,
   tableWithFields,
@@ -64,10 +63,6 @@ export function registerDatasourceRoutes(router: Router, services: Services): vo
     return { ok: true as const };
   });
 
-  router.route(metadataRoutes.tables, async ({ subject, params }) => ({
-    datasourceId: params.id,
-    tables: await sourceMetadata(services, accessFor(services, subject), params.id),
-  }));
   router.route(metadataRoutes.tableList, async ({ subject, params, query }) =>
     tableList(services, accessFor(services, subject), params.id, query),
   );
@@ -78,12 +73,10 @@ export function registerDatasourceRoutes(router: Router, services: Services): vo
     tableWithFields(services, accessFor(services, subject), params.id),
   );
   router.route(metadataRoutes.tableFields, async ({ subject, params, body }) => ({
-    tables: await tablesWithFields(
-      services,
-      accessFor(services, subject),
-      params.id,
-      body.tableIds,
-    ),
+    tables: await tablesWithFields(services, accessFor(services, subject), params.id, {
+      ids: body.tableIds,
+      names: body.tables,
+    }),
   }));
   router.route(metadataRoutes.updateTable, async ({ subject, actor, params, body }) =>
     updateTable(services, accessFor(services, subject), actor, params.id, body),

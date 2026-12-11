@@ -18,6 +18,7 @@ import { z } from "zod";
 import { rowsOf } from "../src/db/database.ts";
 import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
 import { buildSampleWorld, type SampleWorld } from "./support/sample-world.ts";
+import { tableIdOf } from "./support/tables.ts";
 
 /**
  * A data source, or a table or field of one, that the caller may not use
@@ -81,8 +82,7 @@ beforeAll(async () => {
       body: { name, engine: "sqlite", settings: { path: world.samplePath }, access },
     });
     await world.server.services.jobs.runDue();
-    const listed = await admin.ok(metadataRoutes.tables, { params: { id: made.id } });
-    const orders = listed.tables.find((each) => each.name === "orders")?.id ?? "";
+    const orders = await tableIdOf(admin, made.id, "orders");
     if (name === "Other") [other, otherOrders] = [made.id, orders];
     else [closed, closedOrders] = [made.id, orders];
   }

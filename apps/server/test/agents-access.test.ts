@@ -5,7 +5,6 @@ import {
   col,
   type ErrorBody,
   groupRoutes,
-  metadataRoutes,
   newId,
   type Query,
   questionRoutes,
@@ -22,6 +21,7 @@ import {
   runEvents,
   type SampleWorld,
 } from "./support/sample-world.ts";
+import { listedTables } from "./support/tables.ts";
 
 /**
  * Who an agent is: its person, as they are at each call, narrowed by what
@@ -404,10 +404,8 @@ describe("an agent never gets more than its person", () => {
       }
       const tables = await outcome(client, "list_tables", { dataSourceId: world.ids.source });
       if (tables.ok) {
-        const own = await world.clients[person].ok(metadataRoutes.tables, {
-          params: { id: world.ids.source },
-        });
-        const ownNames = new Set(own.tables.map((table) => table.name));
+        const own = await listedTables(world.clients[person], world.ids.source);
+        const ownNames = new Set(own.map((table) => table.name));
         for (const table of (tables.value as { data: { tables: { name: string }[] } }).data
           .tables) {
           expect(ownNames).toContain(table.name);

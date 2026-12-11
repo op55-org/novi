@@ -473,13 +473,22 @@ describe("data permissions", () => {
     expect(limited).toMatchObject({ level: "query", rows: "limited" });
     expect(limited.levelBy.map((group) => group.name)).toEqual(["Sales"]);
     expect(limited.rowsBy.map((group) => group.name)).toEqual(["Sales"]);
-    const metadata = await world.seller.ok(metadataRoutes.tables, {
+    // Each route that tells the seller of orders says the same of their access to it.
+    const limitedAccess = { level: "query", rowsLimited: true };
+    const one = await world.seller.ok(metadataRoutes.table, { params: { id: world.ids.orders } });
+    expect(one.access).toEqual(limitedAccess);
+    const withFields = await world.seller.ok(metadataRoutes.tableFields, {
       params: { id: world.ids.source },
+      body: { tableIds: [world.ids.orders] },
     });
-    expect(metadata.tables.find((table) => table.id === world.ids.orders)?.access).toEqual({
-      level: "query",
-      rowsLimited: true,
+    expect(withFields.tables.map((table) => table.access)).toEqual([limitedAccess]);
+    const listed = await world.seller.ok(metadataRoutes.tableList, {
+      params: { id: world.ids.source },
+      query: {},
     });
+    expect(listed.tables.find((table) => table.id === world.ids.orders)?.access).toEqual(
+      limitedAccess,
+    );
     // The viewer no longer sees orders, so the orders question is closed to them.
     await world.viewer.fails(
       questionRoutes.get,

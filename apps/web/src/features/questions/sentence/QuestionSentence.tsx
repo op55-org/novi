@@ -9,6 +9,7 @@ import {
   setLimit,
   useDefaultFields,
 } from "@novi/query";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Fragment,
   type ReactNode,
@@ -22,7 +23,13 @@ import {
 import { useMediaQuery } from "../../../app/media.ts";
 import { t } from "../../../i18n/index.ts";
 import { Button, cx, Phrase, PhraseAdd, Sentence } from "../../../ui/index.ts";
-import type { QuestionMetadata } from "../metadata.ts";
+import {
+  planTables,
+  type QuestionMetadata,
+  readQuestionTables,
+  withReadQuestions,
+  withTables,
+} from "../metadata.ts";
 import { type Choice, ChoiceList } from "./ChoiceList.tsx";
 import {
   type EditorProps,
@@ -151,6 +158,7 @@ export function QuestionSentence({
   // The kind of phrase to focus once an edit has been drawn, when the one that had focus is gone.
   const focusAfter = useRef<string | null>(null);
 
+  const queryClient = useQueryClient();
   const environment = useMemo<SentenceEnvironment | null>(() => {
     if (!onEdit) return null;
     // What is offered and accepted is what the person may build on, so a choice never makes a
@@ -160,17 +168,54 @@ export function QuestionSentence({
       buildableOnly: true,
       supports: metadata.supports,
     };
+    const questions = (given: EditContext) => (id: string) => given.metadata.question(id);
     return {
       query,
       metadata,
       context,
-      apply: (edit) => {
-        focusAfter.current ??= "any";
-        onEdit(edit);
+      prepare: async (next, signal) => {
+        const known = withReadQuestions(queryClient, context);
+        const plan = await readQuestionTables(
+          queryClient,
+          next,
+          questions(known),
+          signal,
+          metadata.tables,
+        );
+        return withTables(known, plan.held);
+      },
+      // One gate for every edit: it is applied when the question it makes reads nothing the
+      // page does not hold, made again with each round of tables read until then.
+      apply: async (edit, signal) => {
+        let given = withReadQuestions(queryClient, context);
+        for (;;) {
+          const result = edit(query, given);
+          if (result.refused !== undefined) return result;
+          const plan = planTables(queryClient, result.query, questions(given), metadata.tables);
+          if (plan.missing.length === 0) {
+            const ready = withTables(given, plan.held);
+            focusAfter.current ??= "any";
+            onEdit((current) => edit(current, ready));
+            return result;
+          }
+          try {
+            const read = await readQuestionTables(
+              queryClient,
+              result.query,
+              questions(given),
+              signal,
+              metadata.tables,
+            );
+            given = withTables(given, read.held);
+          } catch (error) {
+            if (signal?.aborted) return undefined;
+            throw error;
+          }
+        }
       },
       timeZone,
     };
-  }, [query, metadata, onEdit, timeZone]);
+  }, [query, metadata, onEdit, timeZone, queryClient]);
 
   // After an edit, a phrase that had focus may be gone (removed, or a prompt
   // that became a phrase): focus the phrase of the kind changed, so the
@@ -374,9 +419,9 @@ function PromptButton({
   const scoped = useMemo<SentenceEnvironment>(
     () => ({
       ...environment,
-      apply: (edit) => {
+      apply: (edit, signal) => {
         onApply(prompt.kind);
-        environment.apply(edit);
+        return environment.apply(edit, signal);
       },
     }),
     [environment, onApply, prompt.kind],
@@ -414,9 +459,9 @@ function AddButton({
   const scoped = useMemo<SentenceEnvironment>(
     () => ({
       ...environment,
-      apply: (edit) => {
+      apply: (edit, signal) => {
         onApply(chosen.current ?? "any");
-        environment.apply(edit);
+        return environment.apply(edit, signal);
       },
     }),
     [environment, onApply],
@@ -671,7 +716,7 @@ function PartPhrase({
         part.severity && `question-phrase--${part.severity}`,
       )}
       editor={editor}
-      onRemove={removeAll ? () => environment.apply(removeAll) : undefined}
+      onRemove={removeAll ? () => void environment.apply(removeAll) : undefined}
       describedBy={describedBy}
     >
       {part.text}

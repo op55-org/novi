@@ -5,17 +5,26 @@ import {
   type FieldOrigin,
   type MetadataProvider,
   metadataFrom,
-  metadataRoutes,
+  type Query,
   type QueryColumn,
   questionRoutes,
   type StructuredQuery,
   type TableMetadata,
   toRelationInfo,
 } from "@novi/core";
-import { requiredMetadata } from "@novi/query";
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type EditContext, requiredMetadata, tablesToRead } from "@novi/query";
+import { type QueryClient, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef } from "react";
-import { apiQuery } from "../../api/index.ts";
+import {
+  addressId,
+  addressOf,
+  apiQuery,
+  endSourceTables,
+  fetchTables,
+  type TableAddress,
+  tableKey,
+  useTables,
+} from "../../api/index.ts";
 
 /**
  * What the query library needs to know about a question's data, from the
@@ -44,7 +53,7 @@ export interface QuestionMetadata {
   canQuery(query: StructuredQuery): boolean;
 }
 
-const tableKey = (schema: string | null, table: string) => `${schema ?? ""}\u0000${table}`;
+const nameKey = (schema: string | null, table: string) => `${schema ?? ""}\u0000${table}`;
 
 /** Builds the page's metadata from the API's answers. */
 export function questionMetadata(
@@ -53,22 +62,22 @@ export function questionMetadata(
   questions: Readonly<Record<string, { name: string; columns: QueryColumn[] }>>,
 ): QuestionMetadata {
   const provider = metadataFrom(tables.map(toRelationInfo), questions);
-  const byTable = new Map(tables.map((table) => [tableKey(table.schema, table.name), table]));
+  const byTable = new Map(tables.map((table) => [nameKey(table.schema, table.name), table]));
   const fields = new Map<string, Field>();
   for (const table of tables) {
     for (const field of table.fields) {
-      fields.set(`${tableKey(table.schema, table.name)}\u0000${field.name}`, field);
+      fields.set(`${nameKey(table.schema, table.name)}\u0000${field.name}`, field);
     }
   }
   const table = (ref: { schema: string | null; table: string }) =>
-    byTable.get(tableKey(ref.schema, ref.table));
+    byTable.get(nameKey(ref.schema, ref.table));
   return {
     provider,
     datasource,
     tables,
     table,
     supports: datasource?.functions ? new Set(datasource.functions) : undefined,
-    field: (origin) => fields.get(`${tableKey(origin.schema, origin.table)}\u0000${origin.column}`),
+    field: (origin) => fields.get(`${nameKey(origin.schema, origin.table)}\u0000${origin.column}`),
     canQuery(query) {
       if (datasource !== undefined && !datasource.access.canQuery) return false;
       const reads = requiredMetadata(query, provider);
@@ -106,34 +115,148 @@ export function useDatasources() {
       const before = synced.current.get(source.id);
       const now = source.sync.lastSyncedAt;
       synced.current.set(source.id, now);
-      if (before !== undefined && before !== now) {
-        void queryClient.invalidateQueries({ queryKey: tablesQuery(source.id).queryKey });
-      }
+      if (before !== undefined && before !== now) void endSourceTables(queryClient, source.id);
     }
   }, [list.data, queryClient]);
   return list;
 }
 
-/** A data source's tables the person may see, with their fields. */
-export function tablesQuery(datasourceId: string) {
-  return apiQuery(metadataRoutes.tables, { params: { id: datasourceId } });
+/** Saved questions read as sources: a question's name and the columns it returns, by id. */
+type SourceQuestions = MetadataProvider["question"];
+
+/** What a question's editor reads, as far as the page's cache holds it now. */
+export interface TablePlan {
+  /** The tables named and held, which the person may see. */
+  held: TableMetadata[];
+  /** Every table named: held, known not to be there, or still to read. */
+  named: TableAddress[];
+  /** The tables named that the cache holds no answer for. */
+  missing: TableAddress[];
+}
+
+/** How many rounds a plan follows at most: `tablesToRead` needs five (a `via` path of four keys). */
+const ROUNDS = 8;
+
+/**
+ * The tables `tablesToRead` names for `query`, round after round, as far
+ * as the page's cache answers them (or, where it holds no entry, `shown`:
+ * the tables the page shows now): a round whose tables are all still to
+ * read ends the plan, since the next depends on them.
+ */
+export function planTables(
+  queryClient: QueryClient,
+  query: Query,
+  questions: SourceQuestions,
+  shown: readonly TableMetadata[] = [],
+): TablePlan {
+  const onScreen = new Map(shown.map((table) => [addressId(addressOf(table)), table]));
+  const held = new Map<string, TableMetadata>();
+  const named = new Map<string, TableAddress>();
+  const missing = new Map<string, TableAddress>();
+  const at = (ref: { schema: string | null; table: string }): TableAddress => ({
+    datasourceId: query.datasourceId,
+    schema: ref.schema,
+    table: ref.table,
+  });
+  for (let round = 0; round < ROUNDS; round++) {
+    const tables = metadataFrom([...held.values()].map(toRelationInfo));
+    const provider: MetadataProvider = { table: tables.table, question: questions };
+    const next = tablesToRead(query, provider, (ref) => named.has(addressId(at(ref))));
+    let answered = false;
+    for (const ref of next) {
+      const address = at(ref);
+      const id = addressId(address);
+      named.set(id, address);
+      // A null held is an answer (the table is not there for the person), newer than the screen.
+      const cached = queryClient.getQueryData<TableMetadata | null>(tableKey(address));
+      const entry = cached === undefined ? onScreen.get(id) : cached;
+      if (entry === undefined) {
+        missing.set(id, address);
+        continue;
+      }
+      answered = true;
+      if (entry !== null) held.set(id, entry);
+    }
+    if (!answered) break;
+  }
+  return { held: [...held.values()], named: [...named.values()], missing: [...missing.values()] };
 }
 
 /**
- * The metadata of a query's data source, and of the saved questions it
- * reads; undefined while loading. `error` is the first failure.
+ * Reads, round after round, the tables a question's editor would read for
+ * `query`, until the page's cache answers every one. Ending `signal` stops
+ * it and disowns what was on its way.
+ */
+export async function readQuestionTables(
+  queryClient: QueryClient,
+  query: Query,
+  questions: SourceQuestions,
+  signal?: AbortSignal,
+  shown: readonly TableMetadata[] = [],
+): Promise<TablePlan> {
+  for (let round = 0; round < ROUNDS; round++) {
+    const plan = planTables(queryClient, query, questions, shown);
+    if (plan.missing.length === 0) return plan;
+    await fetchTables(queryClient, plan.missing, signal);
+  }
+  return planTables(queryClient, query, questions, shown);
+}
+
+/**
+ * `context` knowing `tables` too, as each says the person may use it: for
+ * an edit made once the tables of the question it makes are read.
+ */
+export function withTables(context: EditContext, tables: readonly TableMetadata[]): EditContext {
+  if (tables.length === 0) return context;
+  const held = metadataFrom(tables.map(toRelationInfo));
+  const before = context.metadata;
+  return {
+    ...context,
+    metadata: {
+      table: (ref) => held.table(ref) ?? before.table(ref),
+      question: (id) => before.question(id),
+    },
+  };
+}
+
+/**
+ * `context` knowing, beside its own, the saved questions the page has read:
+ * a question just chosen as the data, or to join, is known to the edit that
+ * reads it and to the plan of the tables that question would read.
+ */
+export function withReadQuestions(queryClient: QueryClient, context: EditContext): EditContext {
+  const before = context.metadata;
+  return {
+    ...context,
+    metadata: {
+      table: (ref) => before.table(ref),
+      question: (id) => {
+        const known = before.question(id);
+        if (known) return known;
+        const read = queryClient.getQueryData(
+          apiQuery(questionRoutes.get, { params: { id } }).queryKey,
+        );
+        return read ? { name: read.name, columns: read.resultColumns } : undefined;
+      },
+    },
+  };
+}
+
+/**
+ * The metadata of a query's data source, of the tables its editor reads
+ * (`tablesToRead`, read in rounds through the page's cache), and of the
+ * saved questions it reads; undefined until every one is answered, so the
+ * editor never shows columns that are still arriving. `error` is the first
+ * failure; a table the person may not see is absent, not a failure.
  */
 export function useQuestionMetadata(query: StructuredQuery | null): {
   metadata: QuestionMetadata | undefined;
   error: unknown;
   retry: () => void;
 } {
+  const queryClient = useQueryClient();
   const datasourceId = query?.datasourceId ?? null;
   const datasources = useDatasources();
-  const tables = useQuery({
-    ...tablesQuery(datasourceId ?? ""),
-    enabled: datasourceId !== null,
-  });
   const questionIds = useMemo(
     () => (query ? [...new Set(requiredMetadata(query).questions)].sort() : []),
     [query],
@@ -144,23 +267,38 @@ export function useQuestionMetadata(query: StructuredQuery | null): {
   const questionData = questions.map((entry) => entry.data);
   const questionsReady = questions.every((entry) => entry.data !== undefined || entry.isError);
   const questionsKey = questionData.map((entry) => entry?.id ?? "").join(",");
+  const sources = useMemo(() => {
+    const found: Record<string, { name: string; columns: QueryColumn[] }> = {};
+    for (const question of questionData) {
+      if (question) found[question.id] = { name: question.name, columns: question.resultColumns };
+    }
+    return found;
+  }, [questionsKey]);
+
+  // Planned from what the cache holds at each render; the entries it names are watched, so
+  // each answer plans again and the next round is asked for.
+  const plan =
+    query && questionsReady ? planTables(queryClient, query, (id) => sources[id]) : undefined;
+  const entries = useTables(plan?.named ?? []);
+  // Tables read in one request share a time: what is planned is part of the key too.
+  const entriesKey = `${(plan?.named ?? []).map(addressId).join("|")};${entries
+    .map((entry) => entry.dataUpdatedAt)
+    .join(",")}`;
+  const complete = plan !== undefined && plan.missing.length === 0;
 
   const metadata = useMemo(() => {
-    if (!tables.data || !datasources.data || !questionsReady) return undefined;
+    if (!complete || !plan || !datasources.data) return undefined;
     const datasource = datasources.data.datasources.find((entry) => entry.id === datasourceId);
-    const sources: Record<string, { name: string; columns: QueryColumn[] }> = {};
-    for (const question of questionData) {
-      if (question) sources[question.id] = { name: question.name, columns: question.resultColumns };
-    }
-    return questionMetadata(datasource, tables.data.tables, sources);
-  }, [tables.data, datasources.data, datasourceId, questionsReady, questionsKey]);
+    return questionMetadata(datasource, plan.held, sources);
+  }, [complete, entriesKey, datasources.data, datasourceId, sources]);
 
-  const error = tables.error ?? datasources.error ?? null;
+  const failed = entries.find((entry) => entry.isError && entry.data === undefined);
+  const error = failed?.error ?? datasources.error ?? null;
   return {
     metadata,
     error,
     retry: () => {
-      void tables.refetch();
+      for (const entry of entries) if (entry.isError) void entry.refetch();
       void datasources.refetch();
     },
   };

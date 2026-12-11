@@ -11,11 +11,13 @@ import {
 import { requiredMetadata } from "@novi/query";
 import { type QueryClient, useQueries, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo } from "react";
-import { apiQuery } from "../../api/index.ts";
+import { addressId, apiQuery, type TableAddress, useTables } from "../../api/index.ts";
 import {
+  planTables,
   type QuestionMetadata,
   questionMetadata,
-  tablesQuery,
+  readQuestionTables,
+  type TablePlan,
   useDatasources,
 } from "../questions/metadata.ts";
 
@@ -100,47 +102,64 @@ export function useCardQuestions(
     })),
   });
 
-  const datasourceIds = useMemo(
-    () =>
-      [
-        ...new Set(
-          loaded
-            .filter((question) => question.query.type === "structured")
-            .map((q) => q.datasourceId),
-        ),
-      ].sort(),
-    [loadedKey],
-  );
   const datasources = useDatasources();
-  const tables = useQueries({
-    queries: datasourceIds.map((id) => ({ ...tablesQuery(id), enabled })),
-  });
-
-  const tablesKey = tables.map((entry) => entry.dataUpdatedAt).join(",");
   const sourcesKey = sourceQuestions.map((entry) => entry.dataUpdatedAt).join(",");
-  const byId = useMemo(() => {
-    const columns: Record<string, { name: string; columns: QueryColumn[] }> = {};
+  const columns = useMemo(() => {
+    const found: Record<string, { name: string; columns: QueryColumn[] }> = {};
     for (const question of [...sourceQuestions.map((entry) => entry.data), ...loaded]) {
-      if (question) columns[question.id] = { name: question.name, columns: question.resultColumns };
+      if (question) found[question.id] = { name: question.name, columns: question.resultColumns };
     }
-    const metadataBySource = new Map<string, QuestionMetadata>();
-    datasourceIds.forEach((id, index) => {
-      const answer = tables[index]?.data;
-      if (!answer || !datasources.data) return;
-      const datasource = datasources.data.datasources.find((entry) => entry.id === id);
-      metadataBySource.set(id, questionMetadata(datasource, answer.tables, columns));
-    });
+    return found;
+  }, [loadedKey, sourcesKey]);
+  const sourcesSettled = sourceQuestions.every(
+    (entry) => entry.data !== undefined || entry.isError,
+  );
+
+  // Each question's tables, planned from what the cache holds at each render (`tablesToRead`, a
+  // round at a time): every card's next round is asked for together, and each answer plans again.
+  const queryClient = useQueryClient();
+  const plans = new Map<string, TablePlan>();
+  if (enabled && sourcesSettled) {
+    for (const question of loaded) {
+      if (question.query.type !== "structured") continue;
+      plans.set(
+        question.id,
+        planTables(queryClient, question.query, (id) => columns[id]),
+      );
+    }
+  }
+  const named = new Map<string, TableAddress>();
+  for (const plan of plans.values()) {
+    for (const address of plan.named) named.set(addressId(address), address);
+  }
+  const addresses = [...named.values()];
+  const entries = useTables(addresses, { enabled });
+  const entryAt = new Map(addresses.map((address, index) => [addressId(address), entries[index]]));
+  // Tables read in one request share a time: what is planned is part of the key too.
+  const entriesKey = `${[...named.keys()].join("|")};${entries
+    .map((entry) => entry.dataUpdatedAt)
+    .join(",")}`;
+  const plansKey = [...plans].map(([id, plan]) => `${id}:${plan.missing.length}`).join(",");
+
+  const byId = useMemo(() => {
     const map = new Map<string, CardQuestion>();
     for (const question of loaded) {
-      const metadata =
-        question.query.type === "structured"
-          ? metadataBySource.get(question.datasourceId)
-          : undefined;
-      if (question.query.type === "structured" && !metadata) continue;
-      map.set(question.id, { question, metadata });
+      if (question.query.type !== "structured") {
+        map.set(question.id, { question, metadata: undefined });
+        continue;
+      }
+      const plan = plans.get(question.id);
+      if (!plan || plan.missing.length > 0 || !datasources.data) continue;
+      const datasource = datasources.data.datasources.find(
+        (entry) => entry.id === question.datasourceId,
+      );
+      map.set(question.id, {
+        question,
+        metadata: questionMetadata(datasource, plan.held, columns),
+      });
     }
     return map;
-  }, [loadedKey, tablesKey, sourcesKey, datasources.data]);
+  }, [loadedKey, columns, plansKey, entriesKey, datasources.data]);
 
   const failures = new Map<string, unknown>();
   const failed = (entry: { data?: unknown; isError: boolean; isFetching: boolean }) =>
@@ -151,11 +170,13 @@ export function useCardQuestions(
   });
   for (const question of loaded) {
     if (question.query.type !== "structured" || byId.has(question.id)) continue;
-    const read = tables[datasourceIds.indexOf(question.datasourceId)];
-    if (read && failed(read)) failures.set(question.id, read.error);
+    const read = plans
+      .get(question.id)
+      ?.named.map((address) => entryAt.get(addressId(address)))
+      .find((entry) => entry !== undefined && failed(entry));
+    if (read) failures.set(question.id, read.error);
     else if (failed(datasources)) failures.set(question.id, datasources.error);
   }
-  const queryClient = useQueryClient();
   const retry = useCallback(() => {
     void queryClient.refetchQueries({
       type: "active",
@@ -168,8 +189,8 @@ export function useCardQuestions(
   const ready =
     !enabled ||
     (questions.every(settled) &&
-      sourceQuestions.every(settled) &&
-      tables.every(settled) &&
+      sourcesSettled &&
+      loaded.every((question) => byId.has(question.id) || failures.has(question.id)) &&
       (datasources.data !== undefined || datasources.isError));
   return { byId, ready, failures, retry };
 }
@@ -195,11 +216,11 @@ export async function withMetadata(
   question: Question,
 ): Promise<CardQuestion & { failed?: unknown }> {
   if (question.query.type !== "structured") return { question, metadata: undefined };
-  const sourceIds = [...new Set(requiredMetadata(question.query).questions)];
+  const query = question.query;
+  const sourceIds = [...new Set(requiredMetadata(query).questions)];
   try {
-    const [datasources, tables, sources] = await Promise.all([
+    const [datasources, sources] = await Promise.all([
       queryClient.fetchQuery(apiQuery(datasourceRoutes.list)),
-      queryClient.fetchQuery(tablesQuery(question.datasourceId)),
       Promise.all(
         sourceIds.map((sourceId) =>
           queryClient
@@ -213,8 +234,9 @@ export async function withMetadata(
     for (const source of sources) {
       if (source) columns[source.id] = { name: source.name, columns: source.resultColumns };
     }
+    const plan = await readQuestionTables(queryClient, query, (id) => columns[id]);
     const datasource = datasources.datasources.find((entry) => entry.id === question.datasourceId);
-    return { question, metadata: questionMetadata(datasource, tables.tables, columns) };
+    return { question, metadata: questionMetadata(datasource, plan.held, columns) };
   } catch (failed) {
     return { question, metadata: undefined, failed };
   }

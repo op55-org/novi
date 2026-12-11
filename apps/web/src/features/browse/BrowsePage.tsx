@@ -17,7 +17,7 @@ import {
 } from "../../ui/index.ts";
 import { useDatasources } from "../questions/metadata.ts";
 import { rememberTable } from "../questions/recent.ts";
-import { buildsQuestions, newQuestionSearch, queryableTables } from "../questions/start.ts";
+import { buildsQuestions, newQuestionSearch } from "../questions/start.ts";
 
 /**
  * Browse data: each data source the person may use, and its tables with
@@ -71,11 +71,11 @@ const rowFormat = () =>
   new Intl.NumberFormat(locale(), { notation: "compact", maximumFractionDigits: 1 });
 
 function Source({ source }: { source: DatasourceSummary }) {
-  // Read a part at a time; a part may hold none the person can build on while more remain.
+  // The tables the person may build on, a part at a time; one may hold none while more remain.
   const tables = useListParts(
     metadataRoutes.tableList,
-    { params: { id: source.id }, query: {} },
-    (answer) => queryableTables(answer.tables),
+    { params: { id: source.id }, query: { buildable: "true" } },
+    (answer) => answer.tables,
     { enabled: buildsQuestions(source) },
   );
   const listed = tables.items;

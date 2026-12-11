@@ -22,6 +22,7 @@ import {
   type TableMetadata,
 } from "@novi/core";
 import { vi } from "vitest";
+import { tableFieldsAnswer, tableListAnswer } from "../../tables.ts";
 import { partOf } from "../../wire.ts";
 import { type Answer, type Call, field, ok, refuse, table } from "../harness.tsx";
 
@@ -179,7 +180,10 @@ export class FakePeopleNovi {
     return made;
   }
 
-  /** Adds a data source with tables, and the grants on it. */
+  /**
+   * Adds a data source with tables, and the grants on it. Each table is its
+   * name (`schema.name` for one in a schema), then its columns (`name:type`).
+   */
   addSource(name: string, tables: string[][], grants: DataGrant[] = []): DatasourceSummary {
     const id = newId();
     const source: DatasourceSummary = {
@@ -197,8 +201,11 @@ export class FakePeopleNovi {
     this.sources.push(source);
     this.tables.set(
       id,
-      tables.map(([tableName = "t", ...columns]) =>
-        table(
+      tables.map(([place = "t", ...columns]) => {
+        const [schema, tableName] = place.includes(".")
+          ? (place.split(".") as [string, string])
+          : [null, place];
+        return table(
           id,
           tableName,
           columns.map((column) => {
@@ -209,9 +216,9 @@ export class FakePeopleNovi {
               databaseType: type === "integer" ? "INTEGER" : "TEXT",
             });
           }),
-          { displayName: tableName[0]?.toUpperCase() + tableName.slice(1) },
-        ),
-      ),
+          { schema, displayName: tableName[0]?.toUpperCase() + tableName.slice(1) },
+        );
+      }),
     );
     this.dataGrants.set(id, {
       revision: 0,
@@ -267,7 +274,7 @@ export class FakePeopleNovi {
       typeof init?.body === "string"
         ? (JSON.parse(init.body) as Record<string, unknown>)
         : undefined;
-    this.calls.push({ method, path: url.pathname, body });
+    this.calls.push({ method, path: url.pathname, query: url.searchParams, body });
     const interrupt = this.interrupts.findIndex(
       (each) => each.method === method && each.path.test(url.pathname),
     );
@@ -453,8 +460,22 @@ export class FakePeopleNovi {
     };
   }
 
+  /**
+   * As the server answers it: the grants with the tables they name (without
+   * fields) and the schemas they name, each with its count, and how many
+   * tables the source holds in how many schemas; never every table.
+   */
   private dataPermissions(sourceId: string) {
     const held = this.dataGrants.get(sourceId) ?? { revision: 0, grants: [] };
+    const tables = (this.tables.get(sourceId) ?? []).filter((each) => each.active);
+    const named = new Set(
+      held.grants.flatMap((grant) => (grant.scope.kind === "table" ? [grant.scope.tableId] : [])),
+    );
+    const schemas = [
+      ...new Set(
+        held.grants.flatMap((grant) => (grant.scope.kind === "schema" ? [grant.scope.schema] : [])),
+      ),
+    ].sort();
     return {
       datasourceId: sourceId,
       revision: held.revision,
@@ -462,7 +483,35 @@ export class FakePeopleNovi {
       grants: held.grants,
       liftedPolicies: [],
       overlaps: this.overlaps(),
+      tables: tables
+        .filter((each) => named.has(each.id))
+        .map(({ fields: _fields, ...summary }) => summary),
+      schemas: schemas.map((name) => ({
+        name,
+        tableCount: tables.filter((each) => each.schema === name).length,
+      })),
+      tableCount: tables.length,
+      schemaCount: new Set(tables.flatMap((each) => (each.schema === null ? [] : [each.schema])))
+        .size,
     };
+  }
+
+  /** As the server lists them: a source's schemas by name, a part at a time, for administrators. */
+  private schemas(sourceId: string, query: URLSearchParams | undefined): Answer {
+    if (!this.isAdmin(ME_ID)) return refuse(403, "forbidden", "Only administrators can do this.");
+    const words = query?.get("q")?.toLowerCase() ?? "";
+    const counts = new Map<string, number>();
+    for (const each of this.tables.get(sourceId) ?? []) {
+      if (!each.active || each.schema === null) continue;
+      counts.set(each.schema, (counts.get(each.schema) ?? 0) + 1);
+    }
+    const listed = [...counts]
+      .filter(([name]) => name.toLowerCase().includes(words))
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([name, tableCount]) => ({ name, tableCount }));
+    const part = partOf(listed, query, "schemas");
+    if (!part) return refuse(400, "invalid-request", "This list cannot go on from there.");
+    return ok({ schemas: part.items, nextCursor: part.nextCursor });
   }
 
   /** As the server counts them: for each group with members, the groups holding all of them, and some. */
@@ -703,9 +752,13 @@ export class FakePeopleNovi {
       }
     }
     if (route === "GET /api/v1/datasources") return ok({ datasources: this.sources });
-    const tables = /^\/api\/v1\/datasources\/([^/]+)\/tables$/.exec(path);
-    if (method === "GET" && tables?.[1]) {
-      return ok({ datasourceId: tables[1], tables: this.tables.get(tables[1]) ?? [] });
+    const tableList = /^\/api\/v1\/datasources\/([^/]+)\/table-list$/.exec(path);
+    if (method === "GET" && tableList?.[1]) {
+      return tableListAnswer(this.tables.get(tableList[1]) ?? [], { method, path, query, body });
+    }
+    const tableFields = /^\/api\/v1\/datasources\/([^/]+)\/tables\/fields$/.exec(path);
+    if (method === "POST" && tableFields?.[1]) {
+      return tableFieldsAnswer(this.tables.get(tableFields[1]) ?? [], body);
     }
     if (route === "GET /api/v1/collections") {
       const ids = new Set(this.collections.map((node) => node.id));
@@ -739,6 +792,8 @@ export class FakePeopleNovi {
     }
     const explain = /^\/api\/v1\/permissions\/data\/([^/]+)\/people\/([^/]+)$/.exec(path);
     if (method === "GET" && explain?.[1] && explain[2]) return this.explain(explain[1], explain[2]);
+    const schemas = /^\/api\/v1\/permissions\/data\/([^/]+)\/schemas$/.exec(path);
+    if (method === "GET" && schemas?.[1]) return this.schemas(schemas[1], query);
     const data = /^\/api\/v1\/permissions\/data\/([^/]+)$/.exec(path);
     if (data?.[1]) {
       const held = this.dataGrants.get(data[1]);

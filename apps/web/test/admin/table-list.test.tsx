@@ -25,8 +25,8 @@ describe("a long list of tables", () => {
     const list = await screen.findByRole("list", { name: "Tables" });
     const scroller = list.parentElement as HTMLElement;
 
-    // Scrolled far from the first table, which is no longer drawn.
-    scroller.scrollTop = 76 * 150;
+    // Scrolled far from the first table, which is no longer drawn, within the first part read.
+    scroller.scrollTop = 76 * 80;
     fireEvent.scroll(scroller);
     expect(within(list).queryByRole("link", { name: /^Table 0\b/ })).toBeNull();
 
@@ -34,13 +34,13 @@ describe("a long list of tables", () => {
       .getAllByRole("link")
       .filter((link) => link.getAttribute("tabindex") === "0");
     expect(reachable).toHaveLength(1);
-    expect(reachable[0]?.textContent).toContain("Table 150");
+    expect(reachable[0]?.textContent).toContain("Table 80");
 
     // Tab from the search box lands on it; Down moves from there.
     await user.click(screen.getByRole("searchbox", { name: "Search tables" }));
     await user.tab();
-    expect(document.activeElement?.textContent).toContain("Table 150");
+    expect(document.activeElement?.textContent).toContain("Table 80");
     await user.keyboard("{ArrowDown}");
-    expect(document.activeElement?.textContent).toContain("Table 151");
+    expect(document.activeElement?.textContent).toContain("Table 81");
   });
 });

@@ -4,20 +4,32 @@ import {
   type FieldEdit,
   type FieldRef,
   type FieldVisibility,
+  metadataRoutes,
   type TableMetadata,
   type TemporalStorage,
   typeFamily,
 } from "@novi/core";
 import { ChevronDown } from "lucide-react";
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useEffect, useId, useState } from "react";
+import { useListParts, useTables } from "../../../api/index.ts";
 import { formatDate, formatDateTime } from "../../../i18n/format.ts";
 import { locale, t } from "../../../i18n/index.ts";
-import { Badge, Combobox, IconButton, Select } from "../../../ui/index.ts";
+import {
+  Badge,
+  Button,
+  Combobox,
+  IconButton,
+  LoadMore,
+  Select,
+  Skeleton,
+} from "../../../ui/index.ts";
+import { useSettled } from "../people/data.ts";
 import { EditedMark, InlineText, SaveError } from "./controls.tsx";
 import type { FieldChange } from "./edits.ts";
 import { FieldDisplayEditor, hasDisplayChoices } from "./FieldDisplayEditor.tsx";
 import { type PendingSave, useModelSaves, usePendingSave, usePendingSaves } from "./saves.tsx";
 import {
+  databaseName,
   hidingNote,
   meaningChoices,
   NO_MEANING,
@@ -38,8 +50,8 @@ export interface FieldItemProps {
   field: Field;
   /** The table it is in. */
   tableId: string;
-  /** The source's tables, for the key a field points to. */
-  tables: readonly TableMetadata[];
+  /** The data source it is of, whose tables a key may point to. */
+  datasourceId: string;
 }
 
 /** Saves a change of one property of a field; `what` names it, a `note` says what it means. */
@@ -63,7 +75,7 @@ const busyWith = (pending: PendingSave | undefined) =>
 /** The properties shown only when the row is open. */
 const CLOSED: readonly FieldEdit[] = ["description", "foreignKey", "display", "temporalStorage"];
 
-export function FieldItem({ field, tableId, tables }: FieldItemProps) {
+export function FieldItem({ field, tableId, datasourceId }: FieldItemProps) {
   const saves = useModelSaves();
   const [open, setOpen] = useState(false);
   const id = useId();
@@ -195,8 +207,8 @@ export function FieldItem({ field, tableId, tables }: FieldItemProps) {
             putBack={putBack("description", labels.description)}
           />
           <ForeignKey
+            datasourceId={datasourceId}
             field={field}
-            tables={tables}
             save={save}
             putBack={putBack("foreignKey", t("What {field} points to", { field: name }))}
           />
@@ -308,14 +320,26 @@ function keyFields(table: TableMetadata): Field[] {
     : table.fields.filter((field) => field.semanticType === "key");
 }
 
+/** A table's value in the first step of a key's choice: where it is. */
+const placeValue = (place: { schema: string | null; name: string }) =>
+  JSON.stringify([place.schema, place.name]);
+
+/** How many tables one part of the choice of a key's table lists. */
+const KEY_TABLES_PART = 50;
+
+/**
+ * What a field points to, chosen in two steps: the table, searched on the
+ * server, then among its key columns, read through the page's cache. A
+ * table with one key is chosen with it; a table with no key says so.
+ */
 function ForeignKey({
+  datasourceId,
   field,
-  tables,
   save,
   putBack,
 }: {
+  datasourceId: string;
   field: Field;
-  tables: readonly TableMetadata[];
   save: SaveField;
   putBack: () => void;
 }) {
@@ -343,20 +367,34 @@ function ForeignKey({
       what,
       { shown: next },
     );
-  const key = { shown: shownOf(saved, pending) };
-  const shown = key.shown;
-  const target = shown
-    ? tables.find(
-        (candidate) => candidate.schema === shown.schema && candidate.name === shown.table,
-      )
-    : undefined;
-  const targetField = target?.fields.find((candidate) => candidate.name === shown?.column);
+  const shown = shownOf(saved, pending);
+  // A table chosen whose key is not chosen yet.
+  const [chosen, setChosen] = useState<{ schema: string | null; name: string } | null>(null);
+  const place = chosen ?? (shown ? { schema: shown.schema, name: shown.table } : null);
+  const [search, setSearch] = useState("");
+  const words = useSettled(search.trim().slice(0, 200));
+  const found = useListParts(
+    metadataRoutes.tableList,
+    {
+      params: { id: datasourceId },
+      query: { limit: KEY_TABLES_PART, ...(words === "" ? {} : { q: words }) },
+    },
+    (answer) => answer.tables,
+  );
+  const [entry] = useTables(
+    place ? [{ datasourceId, schema: place.schema, table: place.name }] : [],
+  );
+  const target = entry?.data ?? undefined;
+  const keys = target ? keyFields(target) : [];
+  const targetField =
+    shown && !chosen
+      ? target?.fields.find((candidate) => candidate.name === shown.column)
+      : undefined;
+  const targetText = shown
+    ? `${(chosen ? undefined : target)?.displayName ?? shown.table} → ${targetField?.displayName ?? shown.column}`
+    : null;
   const declared =
     field.foreignKey?.declaredBy === "database" && field.edited?.includes("foreignKey") !== true;
-
-  const targetText = shown
-    ? `${target?.displayName ?? shown.table} → ${targetField?.displayName ?? shown.column}`
-    : null;
 
   if (declared && targetText) {
     return (
@@ -366,25 +404,44 @@ function ForeignKey({
     );
   }
 
-  const options = [
+  const tableOptions = [
     { value: "", label: t("Nothing") },
-    ...tables.flatMap((candidate) =>
-      keyFields(candidate).map((keyField) => ({
-        value: refValue({ schema: candidate.schema, table: candidate.name, column: keyField.name }),
-        label: `${candidate.displayName} → ${keyField.displayName}`,
-        group: candidate.schema ?? undefined,
-        keywords: `${candidate.name} ${keyField.name}`,
-      })),
-    ),
+    ...found.items.map((candidate) => ({
+      value: placeValue(candidate),
+      label: candidate.displayName,
+      description: databaseName(candidate),
+      group: candidate.schema ?? undefined,
+      keywords: candidate.name,
+    })),
   ];
-  if (shown && !options.some((option) => option.value === refValue(shown))) {
-    options.push({
-      value: refValue(shown),
-      label: targetText ?? "",
+  if (place && !tableOptions.some((option) => option.value === placeValue(place))) {
+    tableOptions.push({
+      value: placeValue(place),
+      label: target?.displayName ?? place.name,
+      description: databaseName({ schema: place.schema, name: place.name }),
       group: undefined,
-      keywords: "",
+      keywords: place.name,
     });
   }
+  const keyOptions = keys.map((key) => ({
+    value: refValue({
+      schema: target?.schema ?? null,
+      table: target?.name ?? "",
+      column: key.name,
+    }),
+    label: key.displayName,
+    keywords: key.name,
+  }));
+  // A table with one key is chosen with it: there is nothing more to choose.
+  const only = chosen && keys.length === 1 && target ? keys[0] : undefined;
+  useEffect(() => {
+    if (!only || !target) return;
+    setChosen(null);
+    commit({ schema: target.schema, table: target.name, column: only.name });
+  }, [only]);
+  const keyValue = shown && !chosen ? refValue(shown) : null;
+  const tableName = target?.displayName ?? place?.name ?? "";
+
   return (
     <Property
       label={label}
@@ -392,27 +449,80 @@ function ForeignKey({
       what={what}
       onPutBack={putBack}
     >
-      <Combobox
-        size="compact"
-        aria-label={what}
-        value={shown ? refValue(shown) : ""}
-        options={options}
-        searchLabel={t("Search tables and keys")}
-        emptyText={t("No key matches.")}
-        onValueChange={(value) => {
-          if (value === "") return commit(null);
-          const parsed: unknown = JSON.parse(value);
-          if (!Array.isArray(parsed) || parsed.length !== 3) return;
-          const [schema, name, column] = parsed;
-          if (
-            (schema !== null && typeof schema !== "string") ||
-            typeof name !== "string" ||
-            typeof column !== "string"
-          )
-            return;
-          commit({ schema, table: name, column });
-        }}
-      />
+      <div className="dm-key">
+        <Combobox
+          size="compact"
+          aria-label={what}
+          value={place ? placeValue(place) : ""}
+          options={tableOptions}
+          searchLabel={t("Search tables")}
+          emptyText={found.isPending ? t("Looking for tables…") : t("No table matches.")}
+          onSearch={setSearch}
+          more={
+            <LoadMore
+              hasMore={found.hasMore}
+              onMore={found.loadMore}
+              loading={found.loadingMore}
+              failed={found.moreFailed}
+            />
+          }
+          onValueChange={(value) => {
+            if (value === "") {
+              setChosen(null);
+              return commit(null);
+            }
+            const parsed: unknown = JSON.parse(value);
+            if (!Array.isArray(parsed) || parsed.length !== 2) return;
+            const [schema, name] = parsed;
+            if ((schema !== null && typeof schema !== "string") || typeof name !== "string") return;
+            setChosen({ schema, name });
+          }}
+        />
+        {place === null ? null : entry === undefined || entry.isPending ? (
+          <Skeleton width={120} height={28} />
+        ) : entry.isError ? (
+          <p className="dm-text dm-muted" role="status">
+            {t("Novi could not read {table}.", { table: tableName })}{" "}
+            <Button size="compact" variant="quiet" onClick={() => void entry.refetch()}>
+              {t("Retry")}
+            </Button>
+          </p>
+        ) : target === undefined ? (
+          <p className="dm-text dm-muted">{t("{table} is not here.", { table: tableName })}</p>
+        ) : keys.length === 0 ? (
+          <p className="dm-text dm-muted">
+            {t("{table} has no key to point to. Mark one of its fields as a key first.", {
+              table: tableName,
+            })}
+          </p>
+        ) : (
+          <Combobox
+            size="compact"
+            aria-label={t("Key of {table} that {field} points to", {
+              table: tableName,
+              field: field.displayName,
+            })}
+            value={keyValue}
+            placeholder={t("Choose its key")}
+            options={keyOptions}
+            searchLabel={t("Search keys")}
+            emptyText={t("No key matches.")}
+            onValueChange={(value) => {
+              const parsed: unknown = JSON.parse(value);
+              if (!Array.isArray(parsed) || parsed.length !== 3) return;
+              const [schema, name, column] = parsed;
+              if (
+                (schema !== null && typeof schema !== "string") ||
+                typeof name !== "string" ||
+                typeof column !== "string"
+              )
+                return;
+              setChosen(null);
+              commit({ schema, table: name, column });
+            }}
+          />
+        )}
+      </div>
       <SaveError save={pending} />
     </Property>
   );

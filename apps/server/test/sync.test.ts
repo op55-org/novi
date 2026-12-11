@@ -1,4 +1,4 @@
-import { datasourceRoutes, metadataRoutes, NoviError, type TableMetadata } from "@novi/core";
+import { datasourceRoutes, NoviError, type TableMetadata } from "@novi/core";
 import { postgres } from "@novi/sql";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -11,6 +11,7 @@ import {
   type TestClient,
   type TestServer,
 } from "./support/server.ts";
+import { tablesWithFields } from "./support/tables.ts";
 
 /**
  * Sync in passes: a pass that stops early (out of time, stopped, or the
@@ -308,8 +309,7 @@ describe("a round and the connection it reads", () => {
 
   /** The tables that have a field of a name. */
   async function tablesWith(id: string, field: string): Promise<string[]> {
-    const answer = await admin.ok(metadataRoutes.tables, { params: { id } });
-    return answer.tables
+    return (await tablesWithFields(admin, id))
       .filter((each: TableMetadata) => each.fields.some((found) => found.name === field))
       .map((each: TableMetadata) => `${each.schema}.${each.name}`)
       .sort();

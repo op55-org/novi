@@ -1,4 +1,4 @@
-import type { Join, Source, StructuredQuery } from "@novi/core";
+import { type Join, lit, type Source, type StructuredQuery } from "@novi/core";
 import {
   addJoin,
   compatible,
@@ -18,6 +18,7 @@ import {
 } from "@novi/query";
 import { Plus, X } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
+import { useAttempts } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import {
   Button,
@@ -28,7 +29,7 @@ import {
   RadioGroup,
 } from "../../../ui/index.ts";
 import { DataList, type DataOption } from "../DataList.tsx";
-import { useReadQuestion, withQuestion } from "../sources.ts";
+import { useReadQuestion } from "../sources.ts";
 import { type EditorProps, Problems, StepHeader } from "./editors.tsx";
 import { ColumnIcon, columnId, useSentenceEnvironment } from "./environment.tsx";
 
@@ -72,8 +73,11 @@ type Step =
 export function JoinEditor({ stage, at, close }: EditorProps) {
   const env = useSentenceEnvironment();
   const readQuestion = useReadQuestion();
+  const attempts = useAttempts();
   const [step, setStep] = useState<Step>({ kind: "data" });
   const [problem, setProblem] = useState<string | undefined>();
+  // The choice being opened: its tables are read before anything is added.
+  const [working, setWorking] = useState<DataOption | undefined>();
 
   if (at) return <ChangeJoin stage={stage} index={at.index} />;
   if (step.kind === "added") {
@@ -118,51 +122,58 @@ export function JoinEditor({ stage, at, close }: EditorProps) {
   }
 
   const choose = async (option: DataOption) => {
-    setProblem(undefined);
-    let source: Source;
-    let context = env.context;
-    if (option.kind === "question") {
-      if (!option.question.columnsKnown) {
-        setStep({ kind: "run-first", name: option.question.name, questionId: option.question.id });
-        return;
-      }
-      try {
-        const question = await readQuestion(option.question.id);
-        context = { ...env.context, metadata: withQuestion(env.context.metadata, question) };
-      } catch {
-        setProblem(t("Novi could not read “{name}”. Try again.", { name: option.question.name }));
-        return;
-      }
-      source = { type: "question", questionId: option.question.id };
-    } else {
-      source = { type: "table", schema: option.table.schema, table: option.table.name };
-    }
-    // Through a foreign key, the pair is the key's: it is added at once, keeping every row.
-    if (joinCondition(env.query, stage, source, context)) {
-      const edit = (query: typeof env.query) =>
-        addJoin(query, stage, { source, strategy: "left" }, context);
-      const result = edit(env.query);
-      if (result.refused !== undefined) {
-        setProblem(result.refused);
-        return;
-      }
-      env.apply(edit);
-      if (result.name) setStep({ kind: "added", alias: result.name });
+    if (option.kind === "question" && !option.question.columnsKnown) {
+      setStep({ kind: "run-first", name: option.question.name, questionId: option.question.id });
       return;
     }
-    setStep({ kind: "pair", source, context });
+    const attempt = attempts.start();
+    setProblem(undefined);
+    setWorking(option);
+    const name = option.kind === "table" ? option.table.name : option.question.name;
+    try {
+      let source: Source;
+      if (option.kind === "question") {
+        await readQuestion(option.question.id);
+        source = { type: "question", questionId: option.question.id };
+      } else {
+        source = { type: "table", schema: option.table.schema, table: option.table.name };
+      }
+      if (!attempt.current()) return;
+      // Whether a key links the data is known once the question that joins it is read.
+      const probe = addJoin(
+        env.query,
+        stage,
+        { source, strategy: "left", on: () => lit(true) },
+        env.context,
+      );
+      const context = await env.prepare(probe.query, attempt.signal);
+      if (!attempt.current()) return;
+      // Through a foreign key, the pair is the key's: it is added at once, keeping every row.
+      if (joinCondition(env.query, stage, source, context)) {
+        const result = await env.apply(
+          (query, given) => addJoin(query, stage, { source, strategy: "left" }, given),
+          attempt.signal,
+        );
+        if (!attempt.current() || result === undefined) return;
+        setWorking(undefined);
+        if (result.refused !== undefined) setProblem(result.refused);
+        else if (result.name) setStep({ kind: "added", alias: result.name });
+        return;
+      }
+      setWorking(undefined);
+      setStep({ kind: "pair", source, context });
+    } catch {
+      if (!attempt.current()) return;
+      setWorking(undefined);
+      setProblem(t("Novi could not read “{name}”. Try again.", { name }));
+    }
   };
 
   return (
     <>
       <DataList
-        sources={[
-          {
-            id: env.query.datasourceId,
-            name: env.metadata.datasource?.name ?? "",
-            tables: env.metadata.tables,
-          },
-        ]}
+        sources={[{ id: env.query.datasourceId, name: env.metadata.datasource?.name ?? "" }]}
+        working={working}
         emptyText={t("No table or saved question matches.")}
         onChoose={(option) => void choose(option)}
       />
@@ -341,6 +352,8 @@ function PairNewJoin({
   const [pairs, setPairs] = useState<PendingPair[]>([{}]);
   const [strategy, setStrategy] = useState<Strategy>("left");
   const [problem, setProblem] = useState<string | undefined>();
+  const attempts = useAttempts();
+  const [adding, setAdding] = useState(false);
   if (!sides) {
     return (
       <>
@@ -373,8 +386,22 @@ function PairNewJoin({
           setProblem(trial.refused);
           return;
         }
-        env.apply(edit);
-        onAdded();
+        if (adding) return;
+        const attempt = attempts.start();
+        setAdding(true);
+        env.apply(edit, attempt.signal).then(
+          (result) => {
+            if (!attempt.current() || result === undefined) return;
+            setAdding(false);
+            if (result.refused !== undefined) setProblem(result.refused);
+            else onAdded();
+          },
+          () => {
+            if (!attempt.current()) return;
+            setAdding(false);
+            setProblem(t("Novi could not read “{name}”. Try again.", { name: sides.joined }));
+          },
+        );
       }}
       noValidate
     >
@@ -400,7 +427,7 @@ function PairNewJoin({
         </p>
       ) : null}
       <div className="question-filter__actions">
-        <Button type="submit" variant="primary" size="compact">
+        <Button type="submit" variant="primary" size="compact" loading={adding}>
           {t("Add {table}", { table: sides.joined })}
         </Button>
       </div>

@@ -1,0 +1,269 @@
+import type { DatasourceSummary, TableMetadata } from "@novi/core";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { forgetRecentTables, rememberTable } from "../../src/features/questions/recent.ts";
+import { observers } from "../observers.ts";
+import { useBoxes } from "../visualization/harness.tsx";
+import { customers, DATASOURCE, datasource, orders } from "./fixtures.tsx";
+import { FakeQuestionApi, openQuestion } from "./harness.tsx";
+import { add, onOrders, ran, said, shop } from "./shop.tsx";
+
+/**
+ * The tables a question is built on, read in parts: "New question" lists
+ * each data source's tables a part at a time in a group of its own, those
+ * used recently first as the server says of them now; and a choice that
+ * adds a table (the question's data, a join) is made once that table is
+ * read, saying meanwhile that it is opening, taking no second choice, and
+ * ending when the person leaves.
+ */
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  forgetRecentTables();
+});
+
+const WAREHOUSE = "0193a000-0000-7000-8000-0000000000aa";
+const warehouse: DatasourceSummary = { ...datasource, id: WAREHOUSE, name: "Warehouse" };
+
+/** `count` tables like Customers of a source, named `prefix` and a number from 001. */
+function many(count: number, datasourceId: string, prefix: string, label: string) {
+  return Array.from({ length: count }, (_, index): TableMetadata => {
+    const n = String(index + 1).padStart(3, "0");
+    return {
+      ...customers,
+      id: `0193a000-0000-7000-a${datasourceId.slice(-3)}-${String(index + 1).padStart(12, "0")}`,
+      datasourceId,
+      name: `${prefix}${n}`,
+      displayName: `${label} ${n}`,
+    };
+  });
+}
+
+/** The cursors each request for a source's tables carried, in order. */
+const asked = (api: FakeQuestionApi, id: string) =>
+  api
+    .callsTo("GET", new RegExp(`/datasources/${id}/table-list$`))
+    .map((call) => call.query?.get("cursor") ?? null);
+
+/** The names of the options of a group of the list of data, in order. */
+const listed = (name: string) =>
+  within(within(screen.getByRole("listbox", { name: "Data" })).getByRole("group", { name }))
+    .getAllByRole("option")
+    .map((option) => option.textContent);
+
+/** The end of a group of the list of data, by its place among the groups. */
+const endOf = (place: number) =>
+  `[role=listbox] > [role=group]:nth-child(${place}) .question-data__part-end`;
+
+describe("New question", () => {
+  useBoxes(1200, 800);
+
+  it("lists each source's tables in a group of its own, each read on at its own end", async () => {
+    const api = new FakeQuestionApi();
+    api.tables = [orders, customers, ...many(60, DATASOURCE, "t", "Table")];
+    api.others = [{ source: warehouse, tables: many(70, WAREHOUSE, "w", "Event") }];
+    const seen = observers();
+    vi.stubGlobal("IntersectionObserver", seen.Observer);
+    openQuestion(api, "/question/new");
+    await waitFor(() => expect(listed("Sample data")).toHaveLength(50));
+    await waitFor(() => expect(listed("Warehouse")).toHaveLength(50));
+    // By name, as the server lists them: Customers, Orders, then the first 48 of the others.
+    expect(listed("Sample data").slice(0, 3)).toEqual(["Customers", "Orders", "Table 001"]);
+    expect(asked(api, DATASOURCE)).toEqual([null]);
+    expect(asked(api, WAREHOUSE)).toEqual([null]);
+
+    // The second group's end comes into view: its next part, and the first group's stays as it is.
+    seen.show(endOf(2));
+    await waitFor(() => expect(listed("Warehouse")).toHaveLength(70));
+    expect(listed("Warehouse").at(-1)).toBe("Event 070");
+    expect(asked(api, WAREHOUSE)).toEqual([null, "buildable@at-50"]);
+    expect(asked(api, DATASOURCE)).toEqual([null]);
+    seen.show(endOf(1));
+    await waitFor(() => expect(listed("Sample data")).toHaveLength(62));
+    expect(asked(api, DATASOURCE)).toEqual([null, "buildable@at-50"]);
+
+    // A search asks every source again, from its first part, for what is typed.
+    const user = userEvent.setup();
+    await user.type(
+      screen.getByRole("combobox", { name: "Search tables and saved questions" }),
+      "05",
+    );
+    const searched = () =>
+      api
+        .callsTo("GET", /\/table-list$/)
+        .filter((call) => call.query?.get("q") === "05")
+        .map((call) => [call.path, call.query?.get("cursor") ?? null]);
+    await waitFor(() =>
+      expect(searched()).toEqual(
+        expect.arrayContaining([
+          [`/api/v1/datasources/${DATASOURCE}/table-list`, null],
+          [`/api/v1/datasources/${WAREHOUSE}/table-list`, null],
+        ]),
+      ),
+    );
+    expect(searched()).toHaveLength(2);
+    // Table 005, then Table 050 to 059; the same of the Warehouse's.
+    await waitFor(() => expect(listed("Sample data")).toHaveLength(11));
+    expect(listed("Sample data").slice(0, 2)).toEqual(["Table 005", "Table 050"]);
+    expect(listed("Warehouse")).toHaveLength(11);
+  });
+
+  it("keeps the active table when a part arrives in a group above it", async () => {
+    const api = new FakeQuestionApi();
+    api.tables = [orders, customers, ...many(60, DATASOURCE, "t", "Table")];
+    api.others = [{ source: warehouse, tables: many(3, WAREHOUSE, "w", "Event") }];
+    const seen = observers();
+    vi.stubGlobal("IntersectionObserver", seen.Observer);
+    openQuestion(api, "/question/new");
+    await waitFor(() => expect(listed("Warehouse")).toHaveLength(3));
+    await waitFor(() => expect(listed("Sample data")).toHaveLength(50));
+    const field = screen.getByRole("combobox", { name: "Search tables and saved questions" });
+    const active = () =>
+      document.getElementById(field.getAttribute("aria-activedescendant") ?? "")?.textContent;
+    const user = userEvent.setup();
+    field.focus();
+    // To the second of the Warehouse's tables, past the first group's fifty.
+    for (let step = 0; step < 51; step++) await user.keyboard("{ArrowDown}");
+    expect(active()).toBe("Event 002");
+
+    seen.show(endOf(1));
+    await waitFor(() => expect(listed("Sample data")).toHaveLength(62));
+    expect(active()).toBe("Event 002");
+    await user.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(
+        api.callsTo("POST", new RegExp(`/datasources/${WAREHOUSE}/tables/fields$`)),
+      ).not.toEqual([]),
+    );
+  });
+
+  it("offers the tables shown in the data model the person may build on", async () => {
+    const api = new FakeQuestionApi();
+    api.tables = [
+      orders,
+      { ...customers, visible: false },
+      {
+        ...many(1, DATASOURCE, "t", "Table")[0],
+        access: { level: "view", rowsLimited: false },
+      } as TableMetadata,
+    ];
+    openQuestion(api, "/question/new");
+    await waitFor(() => expect(listed("Sample data")).toEqual(["Orders"]));
+    expect(api.callsTo("GET", /\/table-list$/).map((call) => call.query?.get("buildable"))).toEqual(
+      ["true"],
+    );
+  });
+
+  it("lists the tables used recently first, as the server says of each now", async () => {
+    const api = new FakeQuestionApi();
+    // Customers is hidden in the data model since, and Legacy is gone.
+    api.tables = [orders, { ...customers, visible: false }];
+    api.others = [{ source: warehouse, tables: many(2, WAREHOUSE, "w", "Event") }];
+    rememberTable({ datasourceId: DATASOURCE, schema: null, table: "legacy" });
+    rememberTable({ datasourceId: WAREHOUSE, schema: null, table: "w002" });
+    rememberTable({ datasourceId: DATASOURCE, schema: null, table: "customers" });
+    rememberTable({ datasourceId: DATASOURCE, schema: null, table: "orders" });
+    openQuestion(api, "/question/new");
+    await waitFor(() => expect(listed("Recently used")).toEqual(["Orders", "Event 002"]));
+    // Each source's remembered tables are read by name, together.
+    const reads = api.callsTo("POST", /\/tables\/fields$/).map((call) => [call.path, call.body]);
+    expect(reads).toEqual(
+      expect.arrayContaining([
+        [
+          `/api/v1/datasources/${DATASOURCE}/tables/fields`,
+          {
+            tables: [
+              { schema: null, name: "orders" },
+              { schema: null, name: "customers" },
+              { schema: null, name: "legacy" },
+            ],
+          },
+        ],
+        [
+          `/api/v1/datasources/${WAREHOUSE}/tables/fields`,
+          { tables: [{ schema: null, name: "w002" }] },
+        ],
+      ]),
+    );
+    expect(reads).toHaveLength(2);
+  });
+});
+
+describe("a choice that adds a table", () => {
+  useBoxes(1200, 800);
+
+  it("joins it once it is read: it says so meanwhile, and takes no second choice", async () => {
+    const { api, user } = await onOrders();
+    const before = api.runs.length;
+    const held = api.wire.hold("POST", /\/tables\/fields$/);
+    const popover = await add(user, "Data from another table");
+    const list = within(popover).getByRole("listbox", { name: "Data" });
+    await user.click(await within(list).findByRole("option", { name: /^Reviews/ }));
+    await waitFor(() => expect(held.count()).toBe(1));
+    expect(within(list).getByRole("option", { name: /^Reviews/ }).textContent).toContain(
+      "Opening…",
+    );
+    expect(list.getAttribute("aria-busy")).toBe("true");
+    expect(api.callsTo("POST", /\/tables\/fields$/).at(-1)?.body).toEqual({
+      tables: [{ schema: null, name: "reviews" }],
+    });
+
+    // Another choice meanwhile does nothing.
+    await user.click(within(list).getByRole("option", { name: /^Customers/ }));
+    expect(held.count()).toBe(1);
+    expect(api.runs).toHaveLength(before);
+
+    // Read: Reviews has no key to Orders, so a column of each is asked for.
+    held.end();
+    expect(await screen.findByRole("button", { name: "Add Reviews" })).toBeDefined();
+    expect(said(api)).toBe("Orders");
+  });
+
+  it("ends when the person leaves: nothing is added, and its read is stopped", async () => {
+    const { api, user } = await onOrders();
+    const before = api.runs.length;
+    const held = api.wire.hold("POST", /\/tables\/fields$/);
+    const popover = await add(user, "Data from another table");
+    await user.click(await within(popover).findByRole("option", { name: /^Reviews/ }));
+    await waitFor(() => expect(held.count()).toBe(1));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add" })).toBeNull());
+    // Its request was stopped: nothing waits for it any more.
+    await waitFor(() => expect(held.count()).toBe(0));
+    held.end();
+    expect(api.runs).toHaveLength(before);
+    expect(screen.queryByRole("button", { name: /^Data from another table/ })).toBeNull();
+  });
+
+  it("changes the question's data once the table is read", async () => {
+    const { api, user } = await onOrders();
+    const held = api.wire.hold("POST", /\/tables\/fields$/);
+    await user.click(screen.getByRole("button", { name: "Data: Orders" }));
+    const list = await screen.findByRole("listbox", { name: "Data" });
+    await user.click(await within(list).findByRole("option", { name: /^Reviews/ }));
+    await waitFor(() => expect(held.count()).toBe(1));
+    expect(within(list).getByRole("option", { name: /^Reviews/ }).textContent).toContain(
+      "Opening…",
+    );
+    expect(screen.getByRole("button", { name: "Data: Orders" })).toBeDefined();
+
+    held.end();
+    expect(await screen.findByRole("button", { name: "Data: Reviews" })).toBeDefined();
+    await waitFor(() =>
+      expect(ran(api).source).toEqual({ type: "table", schema: null, table: "reviews" }),
+    );
+  });
+
+  it("joins a table through its key once the table and the one its key leads to are read", async () => {
+    const api = shop();
+    const { user } = await onOrders(api);
+    const reads = () => api.callsTo("POST", /\/tables\/fields$/).length;
+    const before = reads();
+    const popover = await add(user, "Data from another table");
+    await user.click(await within(popover).findByRole("option", { name: /^Customers/ }));
+    await screen.findByRole("button", { name: "Data from another table: Customers" });
+    // Customers was read with Orders, for the key between them: nothing more is asked for.
+    expect(reads()).toBe(before);
+  });
+});

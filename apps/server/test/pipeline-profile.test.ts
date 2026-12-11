@@ -7,6 +7,7 @@ import { dataSources, fields, tables } from "../src/db/schema.ts";
 import { profileDatasource } from "../src/pipeline/profile.ts";
 import { buildSampleWorld, runError, runResult, type SampleWorld } from "./support/sample-world.ts";
 import { changeSource } from "./support/server.ts";
+import { tablesWithFields } from "./support/tables.ts";
 
 /**
  * Field profiles: what a sample says it covers, which sources are sampled
@@ -128,12 +129,13 @@ describe("profiling", () => {
 
 describe("profiles and row policies", () => {
   it("are not given to someone whose rows of the table are limited", async () => {
-    const tablesOf = async (who: "regional" | "builder") =>
-      (await world.clients[who].ok(metadataRoutes.tables, { params: { id: world.ids.source } }))
-        .tables;
-    const regional = (await tablesOf("regional")).find((table) => table.name === "customers");
+    const customersOf = async (who: "regional" | "builder") =>
+      (await tablesWithFields(world.clients[who], world.ids.source)).find(
+        (table) => table.name === "customers",
+      );
+    const regional = await customersOf("regional");
     expect(regional?.fields.every((field) => field.fingerprint === null)).toBe(true);
-    const builder = (await tablesOf("builder")).find((table) => table.name === "customers");
+    const builder = await customersOf("builder");
     expect(builder?.fields.some((field) => field.fingerprint !== null)).toBe(true);
   });
 
@@ -157,15 +159,17 @@ describe("profiles and row policies", () => {
   });
 
   it("leave out foreign keys to tables the person may not see", async () => {
-    const { tables: listed } = await world.clients.ordersOnly.ok(metadataRoutes.tables, {
-      params: { id: world.ids.source },
-    });
+    const listed = await tablesWithFields(world.clients.ordersOnly, world.ids.source);
     const orders = listed.find((table) => table.name === "orders");
     expect(listed.map((table) => table.name)).toEqual(["orders"]);
     expect(orders?.fields.find((field) => field.name === "customer_id")?.foreignKey).toBeNull();
-    const { tables: all } = await world.clients.builder.ok(metadataRoutes.tables, {
+    // Asked by name, a table they may not see is left out as one that is not there.
+    const asked = await world.clients.ordersOnly.ok(metadataRoutes.tableFields, {
       params: { id: world.ids.source },
+      body: { tables: [{ schema: orders?.schema ?? null, name: "customers" }] },
     });
+    expect(asked.tables).toEqual([]);
+    const all = await tablesWithFields(world.clients.builder, world.ids.source);
     expect(
       all.find((table) => table.name === "orders")?.fields.find((f) => f.name === "customer_id")
         ?.foreignKey,

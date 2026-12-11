@@ -1,4 +1,4 @@
-import type { StructuredQuery } from "@novi/core";
+import type { Stage, StructuredQuery } from "@novi/core";
 import { call, col, lit } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import { drills, resolve, type SentencePart, sentence } from "../src/index.ts";
@@ -208,6 +208,97 @@ describe("the sentence of the rest of the builder", () => {
         }),
       ),
     ).toBe("Sum of Total from Orders by Created at: Month , then Average of Sum of Total");
+  });
+
+  it("writes words between parts only where the parts on both sides say something", () => {
+    const monthly: Stage = {
+      breakouts: [
+        {
+          name: "created_at_month",
+          expr: call("time-bucket", [col("created_at")], { unit: "month" }),
+        },
+      ],
+      aggregations: [{ name: "sum_total", expr: call("sum", [col("total")]) }],
+    };
+    // Each part a stage can hold, alone in a later stage: after rows, and after a summary.
+    const afterRows: [string, Stage][] = [
+      [
+        "joins",
+        {
+          joins: [
+            {
+              alias: "people",
+              source: { type: "table", schema: "public", table: "people" },
+              strategy: "left",
+              on: call("=", [col("user_id"), col("id", { join: "people" })]),
+            },
+          ],
+        },
+      ],
+      ["custom", { custom: [{ name: "double", expr: call("*", [col("total"), lit(2)]) }] }],
+      ["fields", { fields: [col("total")] }],
+      ["breakouts", { breakouts: [{ name: "status", expr: col("status") }] }],
+      ["aggregations", { aggregations: [{ name: "count", expr: call("count", []) }] }],
+      ["filters", { filters: [call("=", [col("status"), lit("paid")])] }],
+      ["orderBy", { orderBy: [{ by: col("total"), direction: "desc" }] }],
+      ["limit", { limit: 5 }],
+      ["nothing", {}],
+    ];
+    const afterSummary: [string, Stage][] = [
+      ["custom", { custom: [{ name: "half", expr: call("/", [col("sum_total"), lit(2)]) }] }],
+      ["fields", { fields: [col("sum_total")] }],
+      ["breakouts", { breakouts: [{ name: "sum_total", expr: col("sum_total") }] }],
+      ["aggregations", { aggregations: [{ name: "count", expr: call("count", []) }] }],
+      ["filters", { filters: [call(">", [col("sum_total"), lit(10)])] }],
+      ["orderBy", { orderBy: [{ by: col("sum_total"), direction: "desc" }] }],
+      ["limit", { limit: 5 }],
+      ["nothing", {}],
+    ];
+    const said: Record<string, string> = {};
+    for (const [first, cases] of [
+      ["rows", afterRows],
+      ["summary", afterSummary],
+    ] as const) {
+      for (const [part, later] of cases) {
+        const query = ordersQuery(first === "rows" ? {} : monthly, later);
+        const name = `${part} after ${first}`;
+        expect(resolve(query, metadata).diagnostics, name).toEqual([]);
+        const parts = sentence(query, metadata);
+        // Words open and close nothing, and two never meet where the second separates
+        // what is before it from what follows: each comma stands between two phrases.
+        expect(parts[0]?.kind, name).not.toBe("text");
+        expect(parts.at(-1)?.kind, name).not.toBe("text");
+        parts.forEach((at, i) => {
+          if (i > 0 && at.kind === "text" && parts[i - 1]?.kind === "text")
+            expect(at.text, `${name}: ${parts[i - 1]?.text} ${at.text}`).not.toMatch(/^,/);
+        });
+        said[name] = text(query);
+      }
+    }
+    expect(said).toEqual({
+      "joins after rows": "Orders , then with People",
+      "custom after rows": "Orders , then adding Total × 2",
+      "fields after rows": "Orders , then showing Total",
+      "breakouts after rows": "Orders , then Distinct values by Status",
+      "aggregations after rows": "Orders , then Count",
+      "filters after rows": "Orders , then where Status is paid",
+      "orderBy after rows": "Orders , then sorted by Total, largest first",
+      "limit after rows": "Orders , then any 5 rows",
+      "nothing after rows": "Orders",
+      "custom after summary":
+        "Sum of Total from Orders by Created at: Month , then adding Sum of Total ÷ 2",
+      "fields after summary":
+        "Sum of Total from Orders by Created at: Month , then showing Sum of Total",
+      "breakouts after summary":
+        "Sum of Total from Orders by Created at: Month , then Distinct values by Sum of Total",
+      "aggregations after summary": "Sum of Total from Orders by Created at: Month , then Count",
+      "filters after summary":
+        "Sum of Total from Orders by Created at: Month , keeping months where Sum of Total is more than 10",
+      "orderBy after summary":
+        "Sum of Total from Orders by Created at: Month , sorted by Sum of Total, largest first",
+      "limit after summary": "Sum of Total from Orders by Created at: Month , first 5 rows",
+      "nothing after summary": "Sum of Total from Orders by Created at: Month",
+    });
   });
 
   it("says a range of whole days, months, or years in the report's zone as those, and any other as its times", () => {
