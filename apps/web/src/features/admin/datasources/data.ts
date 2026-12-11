@@ -8,7 +8,7 @@ import {
 } from "@novi/core";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
-import { apiKey, apiQuery } from "../../../api/index.ts";
+import { apiKey, apiQuery, endSourceTables } from "../../../api/index.ts";
 
 /**
  * Server state of the data source screens: the queries they read, how a
@@ -85,15 +85,16 @@ export const datasourceQuery = (id: string) => ({
   },
 });
 
-/** A source's tables and fields. */
-export const tablesQuery = (id: string) => apiQuery(metadataRoutes.tables, { params: { id } });
-
 /** Marks everything about data sources stale: the list, each source, and their tables. */
 export function invalidateDatasources(queryClient: QueryClient): Promise<void> {
   return Promise.all(
-    [datasourceRoutes.list, datasourceRoutes.get, metadataRoutes.tables].map((contract) =>
-      queryClient.invalidateQueries({ queryKey: apiKey(contract) }),
-    ),
+    [
+      datasourceRoutes.list,
+      datasourceRoutes.get,
+      metadataRoutes.tableList,
+      metadataRoutes.table,
+      metadataRoutes.tableFields,
+    ].map((contract) => queryClient.invalidateQueries({ queryKey: apiKey(contract) })),
   ).then(() => undefined);
 }
 
@@ -111,9 +112,7 @@ export function useSyncEnd(id: string | undefined, sync: SyncState | undefined):
     if (id === undefined || sync === undefined) return;
     if (before && !isFollowing(sync)) {
       void queryClient.invalidateQueries({ queryKey: apiKey(datasourceRoutes.list) });
-      void queryClient.invalidateQueries({
-        queryKey: apiKey(metadataRoutes.tables, { params: { id } }),
-      });
+      void endSourceTables(queryClient, id);
     }
   }, [id, sync, queryClient]);
 }

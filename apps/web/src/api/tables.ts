@@ -65,6 +65,40 @@ export function holdTable(queryClient: QueryClient, table: TableMetadata): void 
   queryClient.setQueryData<TableMetadata | null>(tableKey(addressOf(table)), table);
 }
 
+/**
+ * Query options for a table read by its id (a link names a table so), the
+ * answer held in its entry too, where the screens that show it read it.
+ */
+export function tableByIdQuery(queryClient: QueryClient, id: string) {
+  return queryOptions<TableMetadata>({
+    queryKey: apiKey(metadataRoutes.table, { params: { id } }),
+    queryFn: async ({ signal }) => {
+      const table = await call(metadataRoutes.table, { params: { id } }, { signal });
+      holdTable(queryClient, table);
+      return table;
+    },
+  });
+}
+
+/**
+ * Marks what the page holds of a source's tables stale, after a sync: each
+ * table's entry, its lists of tables, and its tables read by id. Other
+ * sources' are left.
+ */
+export function endSourceTables(queryClient: QueryClient, datasourceId: string): Promise<void> {
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: tablesKey(datasourceId) }),
+    queryClient.invalidateQueries({
+      queryKey: [...apiKey(metadataRoutes.tableList), { id: datasourceId }],
+    }),
+    queryClient.invalidateQueries({
+      queryKey: apiKey(metadataRoutes.table),
+      predicate: (query) =>
+        (query.state.data as Partial<TableMetadata> | undefined)?.datasourceId === datasourceId,
+    }),
+  ]).then(() => undefined);
+}
+
 /** The entries of `addresses`, kept and read through the page's cache. */
 export function useTables(addresses: readonly TableAddress[], options: { enabled?: boolean } = {}) {
   const queryClient = useQueryClient();

@@ -13,7 +13,6 @@ export {
   isForbidden,
   isNotFound,
   isSyncing,
-  tablesQuery,
   useSyncEnd,
 } from "./data.ts";
 export { NewDatasourcePage } from "./NewDatasourcePage.tsx";

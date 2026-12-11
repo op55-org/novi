@@ -5,7 +5,6 @@ import {
   type FieldOrigin,
   type MetadataProvider,
   metadataFrom,
-  metadataRoutes,
   type Query,
   type QueryColumn,
   questionRoutes,
@@ -19,12 +18,11 @@ import { useEffect, useMemo, useRef } from "react";
 import {
   addressId,
   addressOf,
-  apiKey,
   apiQuery,
+  endSourceTables,
   fetchTables,
   type TableAddress,
   tableKey,
-  tablesKey,
   useTables,
 } from "../../api/index.ts";
 
@@ -117,21 +115,10 @@ export function useDatasources() {
       const before = synced.current.get(source.id);
       const now = source.sync.lastSyncedAt;
       synced.current.set(source.id, now);
-      if (before !== undefined && before !== now) endSourceTables(queryClient, source.id);
+      if (before !== undefined && before !== now) void endSourceTables(queryClient, source.id);
     }
   }, [list.data, queryClient]);
   return list;
-}
-
-/**
- * Marks what the page holds of a source's tables stale, after a sync: its
- * lists of tables and each table's entry. Other sources' are left.
- */
-export function endSourceTables(queryClient: QueryClient, datasourceId: string): void {
-  void queryClient.invalidateQueries({ queryKey: tablesKey(datasourceId) });
-  void queryClient.invalidateQueries({
-    queryKey: [...apiKey(metadataRoutes.tableList), { id: datasourceId }],
-  });
 }
 
 /** Saved questions read as sources: a question's name and the columns it returns, by id. */
