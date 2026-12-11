@@ -200,7 +200,7 @@ export const implementation: VisualizationImplementation<MapSettings> = {
   },
 
   build(input): ChartDrawing {
-    const { result, settings, stats, context, table } = input;
+    const { result, settings, context, table } = input;
     const latitude = requireColumn(result.columns, settings.latitude, "a latitude");
     const longitude = requireColumn(result.columns, settings.longitude, "a longitude");
     const size = columnNamed(result.columns, settings.size);
