@@ -385,7 +385,11 @@ export async function revokePersonTokens(
 }
 
 /** How many of a person's tokens still let an agent in: neither revoked nor expired. */
-export async function liveTokenCount(executor: Executor, userId: string, now: Date): Promise<number> {
+export async function liveTokenCount(
+  executor: Executor,
+  userId: string,
+  now: Date,
+): Promise<number> {
   const [row] = await executor
     .select({ n: sql<number>`count(*)::int` })
     .from(accessTokens)

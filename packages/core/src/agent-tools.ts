@@ -1,14 +1,15 @@
 import { z } from "zod";
 import {
-  cardInputSchema,
+  cardSaveSchema,
   descriptionSchema,
   entityNameSchema,
-  ownedQuestionSchema,
+  ownedQuestionInputSchema,
+  parameterInputSchema,
   tabInputSchema,
-  visualizationSchema,
+  visualizationInputSchema,
 } from "./api/index.ts";
 import { idSchema } from "./ids.ts";
-import { parameterSchema, parameterValuesSchema, querySchema } from "./query.ts";
+import { parameterValuesSchema, querySchema } from "./query.ts";
 import { baseTypeSchema, jsonSchema, semanticTypeSchema } from "./types.ts";
 
 /**
@@ -521,7 +522,7 @@ export const draftQuestionInput = z.strictObject({
   name: entityNameSchema,
   description: descriptionSchema.optional(),
   query: querySchema,
-  visualization: visualizationSchema.optional(),
+  visualization: visualizationInputSchema.optional(),
   replaces: z
     .strictObject({ questionId: idSchema, revision: z.number().int().min(1) })
     .optional()
@@ -545,11 +546,11 @@ export const draftQuestionOutput = z.strictObject({
 export const draftDashboardInput = z.strictObject({
   name: entityNameSchema,
   description: descriptionSchema.optional(),
-  filters: z.array(parameterSchema).max(50).optional(),
+  filters: z.array(parameterInputSchema).max(50).optional(),
   tabs: z.array(tabInputSchema).max(50).optional(),
-  cards: z.array(cardInputSchema).max(500),
+  cards: z.array(cardSaveSchema).max(500),
   questions: z
-    .array(ownedQuestionSchema)
+    .array(ownedQuestionInputSchema)
     .max(500)
     .optional()
     .describe("Questions that belong to the dashboard, each shown by a card."),

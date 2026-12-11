@@ -1,3 +1,5 @@
+import type { z } from "zod";
+
 /**
  * The characters a name people type may hold: one rule for every name in
  * the product (collections, questions, dashboards and their tabs, groups,
@@ -77,8 +79,9 @@ function described(character: string): string {
 /**
  * Why `name` cannot be a name, saying what to remove; null when it can.
  * Only the characters are judged: length and blanks are the schema's.
+ * `what` names the place it is written in ("The filter's label").
  */
-export function nameCharacterProblem(name: string): string | null {
+export function nameCharacterProblem(name: string, what = "A name"): string | null {
   const found = hiddenIn(name);
   if (found.length === 0) return null;
   const named = found.slice(0, NAMED_AT_MOST).map(described);
@@ -89,7 +92,20 @@ export function nameCharacterProblem(name: string): string | null {
       : named.length === 1
         ? named[0]
         : `${named.slice(0, -1).join(", ")} and ${named.at(-1)}`;
-  return `A name cannot hold line breaks, tabs, or characters that are not shown or that change the direction of text. Remove ${list}.`;
+  return `${what} cannot hold line breaks, tabs, or characters that are not shown or that change the direction of text. Remove ${list}.`;
+}
+
+/**
+ * `schema` with its text held to the rule for names, a refusal saying
+ * `what` it is ("The filter's label"): for names people write, inside a
+ * document or out. Only what is written is held to it, through the schemas
+ * of input; what is stored is read as it is.
+ */
+export function heldAsName<S extends z.ZodType<string>>(schema: S, what: string): S {
+  return schema.superRefine((name, context) => {
+    const problem = nameCharacterProblem(name, what);
+    if (problem !== null) context.addIssue({ code: "custom", message: problem });
+  }) as S;
 }
 
 /** `text` with each character a name cannot hold given by `instead` (flags kept whole). */

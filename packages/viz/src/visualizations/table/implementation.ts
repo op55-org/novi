@@ -1,3 +1,4 @@
+import { COLUMN_SETTINGS_KEY } from "@novi/core";
 import { columnNamed, isAdditive, isMeasure, isNumber, type VizColumn } from "../../columns.ts";
 import type { GridDrawing, VisualizationImplementation } from "../../contracts.ts";
 import { columnWidth, type GridColumnDescription } from "../../grid.ts";
@@ -57,7 +58,7 @@ export const implementation: VisualizationImplementation<TableSettings> = {
           },
           {
             kind: "per-column",
-            key: "columns",
+            key: COLUMN_SETTINGS_KEY,
             label: "Each column",
             controls: [
               { kind: "text", key: "title", label: "Title" },

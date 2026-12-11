@@ -1,4 +1,4 @@
-import type { Json } from "@novi/core";
+import { COLUMN_SETTINGS_KEY, type Json, SERIES_SETTINGS_KEY } from "@novi/core";
 import { isColor } from "./colors.ts";
 import { columnNamed, type VizColumn } from "./columns.ts";
 import type { SettingIssue, StoredSettings } from "./contracts.ts";
@@ -275,7 +275,7 @@ export class SettingsReader {
   }
 
   /** Per-column settings (titles and displays), dropping columns the result no longer has. */
-  columnSettings(key = "columns"): Record<string, ColumnSettings> {
+  columnSettings(key = COLUMN_SETTINGS_KEY): Record<string, ColumnSettings> {
     const all = this.entries(key, (entry, name) => {
       const settings: ColumnSettings = {};
       if (typeof entry.title === "string") settings.title = entry.title;
@@ -319,7 +319,7 @@ export interface SeriesSettings {
 /** Per-series settings by series key. Series come and go with the data, so none are dropped. */
 export function readSeriesSettings(
   reader: SettingsReader,
-  key = "seriesSettings",
+  key = SERIES_SETTINGS_KEY,
 ): Record<string, SeriesSettings> {
   return reader.entries(key, (entry, name) => {
     const settings: SeriesSettings = {};
@@ -507,7 +507,7 @@ export const seriesSection = (options: { combo?: boolean; axis?: boolean } = {})
   }
   return {
     title: "Colors and names",
-    controls: [{ kind: "per-series", key: "seriesSettings", label: "Series", controls }],
+    controls: [{ kind: "per-series", key: SERIES_SETTINGS_KEY, label: "Series", controls }],
   };
 };
 
@@ -516,7 +516,7 @@ export const columnsSection = (): PanelSection => ({
   controls: [
     {
       kind: "per-column",
-      key: "columns",
+      key: COLUMN_SETTINGS_KEY,
       label: "Columns",
       controls: [
         { kind: "text", key: "title", label: "Title" },

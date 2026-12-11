@@ -1,4 +1,4 @@
-import { type Json, NoviError, type ResultSet } from "@novi/core";
+import { COLUMN_SETTINGS_KEY, type Json, NoviError, type ResultSet } from "@novi/core";
 import { type MeasureText, renderToSVG } from "herceg";
 import { columnNamed } from "./columns.ts";
 import type {
@@ -188,7 +188,7 @@ export function resolveSettings(
   const issues: SettingIssue[] = [
     ...first.issues,
     ...formats.map((issue) => ({
-      key: "columns",
+      key: COLUMN_SETTINGS_KEY,
       column: issue.column,
       reason: "invalid" as const,
       message:
@@ -317,7 +317,7 @@ export function staleSettings(error: unknown): StaleSetting[] | undefined {
 
 /** The per-column settings resolved settings carry, if any. */
 function columnSettingsOf(settings: unknown): Record<string, ColumnSettings> | undefined {
-  if (settings === null || typeof settings !== "object" || !("columns" in settings))
+  if (settings === null || typeof settings !== "object" || !(COLUMN_SETTINGS_KEY in settings))
     return undefined;
   const columns = settings.columns;
   return columns !== null && typeof columns === "object"

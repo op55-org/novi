@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { idSchema } from "../ids.ts";
-import { nameCharacterProblem } from "../names.ts";
+import { heldAsName } from "../names.ts";
 
 /**
  * Pieces every area of the API shares. Each area's contracts are in a file
@@ -54,15 +54,15 @@ export type PersonSummary = z.infer<typeof personSummarySchema>;
  * group. It holds only characters that are shown, in the direction they
  * are written (`names.ts`), which lists can show and order.
  */
-export const entityNameSchema = z
-  .string()
-  .trim()
-  .min(1, "A name is needed.")
-  .max(255, "A name can be at most 255 characters.")
-  .superRefine((name, context) => {
-    const problem = nameCharacterProblem(name);
-    if (problem !== null) context.addIssue({ code: "custom", message: problem });
-  });
+export const entityNameSchema = placeNameSchema("A name");
+
+/** A name as `entityNameSchema` holds it, a refusal of its characters naming `what` it is. */
+export function placeNameSchema(what: string) {
+  return heldAsName(
+    z.string().trim().min(1, "A name is needed.").max(255, "A name can be at most 255 characters."),
+    what,
+  );
+}
 
 /** A description people type; empty text is stored as none. */
 export const descriptionSchema = z

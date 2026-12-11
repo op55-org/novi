@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { idSchema } from "../ids.ts";
+import { heldAsName } from "../names.ts";
 import { parameterSchema, parameterTargetSchema, querySchema } from "../query.ts";
 import { queryColumnSchema } from "../result.ts";
 import { defineRoute } from "../route.ts";
@@ -15,9 +16,10 @@ import {
   idParamsSchema,
   instantSchema,
   personSummarySchema,
+  placeNameSchema,
   safeUrlSchema,
 } from "./common.ts";
-import { visualizationSchema } from "./questions.ts";
+import { visualizationInputSchema, visualizationSchema } from "./questions.ts";
 
 /**
  * Dashboards: cards on a 24-column grid, in tabs, with parameters (the
@@ -85,6 +87,46 @@ export const cardInputSchema = z.discriminatedUnion("kind", [
 ]);
 export type CardInput = z.infer<typeof cardInputSchema>;
 
+/** A card's title as a save sends it. */
+const cardTitleInputSchema = heldAsName(z.string().trim().max(255), "The card's title");
+
+/**
+ * A card as a save sends it: what it shows as a name (its title, a
+ * heading, the names its chart's settings give columns) held to the rule
+ * for names. A card is read as it is stored (`cardInputSchema`).
+ */
+export const cardSaveSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    ...layoutShape,
+    kind: z.literal("question"),
+    questionId: idSchema,
+    overrides: z
+      .strictObject({
+        title: cardTitleInputSchema.nullable().optional(),
+        visualization: visualizationInputSchema.optional(),
+      })
+      .optional(),
+    wiring: z.array(cardWiringSchema).max(100).optional(),
+  }),
+  z.strictObject({ ...layoutShape, kind: z.literal("text"), text: z.string().max(20_000) }),
+  z.strictObject({
+    ...layoutShape,
+    kind: z.literal("heading"),
+    text: heldAsName(z.string().max(255), "The heading"),
+  }),
+  z.strictObject({
+    ...layoutShape,
+    kind: z.literal("link"),
+    url: safeUrlSchema,
+    title: heldAsName(z.string().max(255), "The card's title").optional(),
+  }),
+]);
+
+/** A filter as a save sends it: its label held to the rule for names. */
+export const parameterInputSchema = parameterSchema.extend({
+  name: heldAsName(z.string().min(1).max(255), "The filter's label"),
+});
+
 export const tabSchema = z.strictObject({
   id: idSchema,
   name: z.string().trim().min(1).max(255),
@@ -94,7 +136,7 @@ export type Tab = z.infer<typeof tabSchema>;
 /** A tab as a save sends it, its name held to the rule for every name. */
 export const tabInputSchema = z.strictObject({
   id: idSchema,
-  name: entityNameSchema,
+  name: placeNameSchema("The tab's name"),
 });
 
 /**
@@ -150,6 +192,11 @@ export const ownedQuestionSchema = z.strictObject({
   revision: z.number().int().min(1).optional(),
 });
 export type OwnedQuestion = z.infer<typeof ownedQuestionSchema>;
+
+/** A question that belongs to a dashboard as its save sends it, its chart's names held to the rule. */
+export const ownedQuestionInputSchema = ownedQuestionSchema.extend({
+  visualization: visualizationInputSchema,
+});
 
 /**
  * The most a dashboard's document may take without the questions that
@@ -241,10 +288,10 @@ export const dashboardDocumentSchema = z.strictObject({
   revision: z.number().int().min(1),
   name: entityNameSchema,
   description: descriptionSchema,
-  parameters: z.array(parameterSchema).max(50),
+  parameters: z.array(parameterInputSchema).max(50),
   tabs: z.array(tabInputSchema).max(50),
-  cards: z.array(cardInputSchema).max(500),
-  questions: z.array(ownedQuestionSchema).max(500).optional(),
+  cards: z.array(cardSaveSchema).max(500),
+  questions: z.array(ownedQuestionInputSchema).max(500).optional(),
 });
 export type DashboardDocument = z.infer<typeof dashboardDocumentSchema>;
 
