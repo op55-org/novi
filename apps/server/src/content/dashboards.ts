@@ -916,6 +916,9 @@ export async function draftRunJudge(
     .where(eq(dashboardCards.dashboardId, id));
   const storedById = new Map(storedCards.map((card) => [card.id, card]));
   const shown = new Set(storedCards.flatMap((card) => (card.questionId ? [card.questionId] : [])));
+  requireStoredFilters(current.parameters, draft.parameters, {
+    seesEveryCard: seesEveryCard(storedCards, await cardQuestions(services, checker, [...shown])),
+  });
   const filters = wiredFilters(current, draft.parameters);
   const judged: Judged = new Map();
   return {
@@ -1073,6 +1076,54 @@ function asSaved(dashboardId: string, change: OwnedChange, now: Date): QuestionR
   } as QuestionRow;
 }
 
+/**
+ * Whether the subject may see the question of every question card the
+ * dashboard stores: one shown to them, or one in the trash they may see
+ * (and are told so).
+ */
+function seesEveryCard(
+  storedCards: readonly CardRow[],
+  questions: Pick<CardQuestions, "visible" | "trashed">,
+): boolean {
+  return storedCards.every(
+    (card) =>
+      card.kind !== "question" ||
+      card.questionId === null ||
+      questions.visible.has(card.questionId) ||
+      questions.trashed.has(card.questionId),
+  );
+}
+
+/**
+ * Refuses a document (a save's, or the draft a run takes) from a subject
+ * who may not see every question card the dashboard stores, when it leaves
+ * out a stored filter or changes what one asks (`parameterAsks`): such a
+ * card may be wired to it, and changing or removing it would change what
+ * that card shows to everyone, unseen by the one who did it. Decided
+ * before any wire is judged and without reading any card's wiring, so the
+ * refusal is the same whether or not a card they may not see is wired to
+ * the filter. A filter's name, its place in the address, whether it needs
+ * a value, and its default stay theirs to change, and a filter of their
+ * own theirs to add. One rule for a person and an agent.
+ */
+function requireStoredFilters(
+  stored: readonly Parameter[],
+  parameters: readonly Parameter[],
+  saver: { seesEveryCard: boolean },
+): void {
+  if (saver.seesEveryCard) return;
+  const given = new Map(parameters.map((parameter) => [parameter.id, parameter]));
+  for (const filter of stored) {
+    const kept = given.get(filter.id);
+    if (kept !== undefined && parameterAsks(kept) === parameterAsks(filter)) continue;
+    throw new NoviError(
+      "forbidden",
+      "This dashboard has cards you do not have access to, and this filter may apply to them. Ask someone who can see every card to change or remove it; you can add a filter of your own.",
+      { details: { parameterId: filter.id } },
+    );
+  }
+}
+
 /** What a save writes, decided before its transaction. */
 interface PreparedSave {
   rows: (typeof dashboardCards.$inferInsert)[];
@@ -1109,6 +1160,9 @@ async function prepareSave(
     ...storedCards.flatMap((card) => (card.questionId ? [card.questionId] : [])),
   ];
   const { visible, trashed } = await cardQuestions(services, checker, questionIds);
+  requireStoredFilters(current?.parameters ?? [], document.parameters, {
+    seesEveryCard: seesEveryCard(storedCards, { visible, trashed }),
+  });
   // A question the save makes or changes is shown, and wired, as it will be.
   for (const change of owned) {
     visible.set(change.input.id, { row: asSaved(id, change, now), canEdit: true });
@@ -1134,19 +1188,14 @@ async function prepareSave(
     const hidden =
       stored?.kind === "question" && stored.questionId !== null && !visible.has(stored.questionId);
     if (hidden && stored) {
+      // Kept whole: every filter its wires name is kept asking what it asked
+      // (`requireStoredFilters`), so each wire stays the one that was judged.
       return {
         ...base,
         questionId: stored.questionId,
         content: {},
         overrides: stored.overrides,
-        // Its wires are kept unjudged while their filter asks what it asked. One whose filter
-        // this save removes goes with it; one whose filter now asks something else would be a
-        // wire made anew, which nobody who may not see the question may make: it goes too, and
-        // the save answers as it would have, telling nothing of how the card was wired.
-        wiring: stored.wiring.filter((wire) => {
-          const parameter = filters.parameters.get(wire.parameterId);
-          return parameter !== undefined && filters.asStored(parameter);
-        }),
+        wiring: stored.wiring,
       };
     }
     const shown = visible.get(card.questionId);
@@ -1188,35 +1237,53 @@ async function prepareSave(
 
 /**
  * Refuses a save, by a subject that changes only what it sees (an agent),
- * that takes off a card whose question it may not see: the card goes, and
- * a question of the dashboard's own with it to the trash. A card it may not
- * see is kept, moved at most. Decided in the save's transaction, on the
- * cards read at the revision it holds.
+ * that changes a card whose question it may not see in anything but its
+ * place (its tab and its box): its kind, its question, its overrides, its
+ * wiring, its content, or its being there. Taking it off, or putting
+ * another card under its id, would change what everyone sees there, and
+ * send a question of the dashboard's own it shows to the trash. Decided in
+ * the save's transaction on the rows as the save will store them, against
+ * the cards read at the revision it holds.
  */
-async function requireSeenCards(
+async function requireUnseenCardsKept(
   tx: Executor,
   decide: AccessChecker,
   storedCards: readonly CardRow[],
   rows: readonly (typeof dashboardCards.$inferInsert)[],
 ): Promise<void> {
-  const kept = new Set(rows.map((card) => card.id));
-  const dropped = [
-    ...new Set(
-      storedCards.flatMap((card) =>
-        card.questionId !== null && !kept.has(card.id) ? [card.questionId] : [],
-      ),
-    ),
-  ];
-  if (dropped.length === 0) return;
-  const shown = await tx.select().from(questions).where(inIds(questions.id, dropped));
+  const saved = new Map(rows.map((card) => [card.id, card]));
+  const what = (card: {
+    kind: string;
+    questionId?: string | null;
+    overrides?: unknown;
+    wiring?: unknown;
+    content?: unknown;
+  }) =>
+    JSON.stringify([
+      card.kind,
+      card.questionId ?? null,
+      card.overrides ?? {},
+      card.wiring ?? [],
+      card.content ?? {},
+    ]);
+  const changed = storedCards.filter((card) => {
+    const row = saved.get(card.id);
+    return card.questionId !== null && (row === undefined || what(row) !== what(card));
+  });
+  if (changed.length === 0) return;
+  const shown = await tx
+    .select()
+    .from(questions)
+    .where(inIds(questions.id, [...new Set(changed.flatMap((card) => card.questionId ?? []))]));
+  const seen = new Set<string>();
   for (const question of shown) {
-    if (!(await canSeeQuestion({ db: tx }, decide, question))) {
-      throw new NoviError(
-        "forbidden",
-        "An agent changes only what it may see, and this takes off a card whose question its token may not read.",
-      );
-    }
+    if (await canSeeQuestion({ db: tx }, decide, question)) seen.add(question.id);
   }
+  if (changed.every((card) => card.questionId !== null && seen.has(card.questionId))) return;
+  throw new NoviError(
+    "forbidden",
+    "An agent changes only what it may see, and this changes or takes off a card whose question its token may not read.",
+  );
 }
 
 /**
@@ -1292,7 +1359,7 @@ export async function saveDashboard(
     const decide = accessFor({ db: tx }, checker.subject);
     await requireCurrent(decide, await lockDashboard(tx, id), document.revision, "edit");
     if (decide.changesOnlyWhatItSees) {
-      await requireSeenCards(tx, decide, storedCards, rows);
+      await requireUnseenCardsKept(tx, decide, storedCards, rows);
     }
     const [updated] = await tx
       .update(dashboards)

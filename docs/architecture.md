@@ -2928,14 +2928,27 @@ too, for scheduled reports.
   another question or card, to another filter or target, on a question of
   the dashboard's own whose query the save makes or changes, or when its
   filter asks something else of a column: its type, its operator, whether
-  it takes several values, or whether its values are listed from the
-  column (`parameterAsks` in core; its name, its place in the address,
+  it takes several values, or whether it lists the column's values
+  (`targets`; a list of its own and a free-form input ask nothing of the
+  column) (`parameterAsks` in core; its name, its place in the address,
   whether it needs a value, and its default ask nothing). Wires kept as
-  they were are not judged again, and a card whose question the saver may
-  not see keeps its wiring, less its wires to filters the save removes or
-  that now ask something else (those would be made anew, which nobody who
-  may not see the question may do; the save answers alike either way);
-  the document stored is checked whole.
+  they were are not judged again; the document stored is checked whole.
+- **What someone who may not see every card may change.** A card whose
+  question the saver may not see keeps its question, overrides, and
+  wiring whole through their save, moved at most. Its wires to a filter
+  would be made anew if the filter asked something else, which nobody who
+  may not see the question may do, so for a saver who may not see every
+  question card the dashboard stores, a save that changes what a stored
+  filter asks (`parameterAsks`), or leaves a stored filter out, is refused
+  whole, before anything is judged, whether or not a card they may not
+  see is wired to it: "This dashboard has cards you do not have access
+  to, and this filter may apply to them. Ask someone who can see every
+  card to change or remove it; you can add a filter of your own."
+  (`details.parameterId`). Its name, its place in the address, whether it
+  needs a value, and its default stay theirs to change, and a filter they
+  add is theirs. A question in the trash that they may see counts as
+  seen. The run of a draft refuses the same way, by the same function,
+  and so does an agent's draft and its publish.
 - **Wiring that stops fitting.** When a card's question changes so that a
   wire no longer fits (a column, step, or tag it no longer has), the card
   fails while that filter has a value, naming the filter; it never runs
@@ -3002,7 +3015,10 @@ too, for scheduled reports.
   before anything of it is judged: its size (`MAX_DASHBOARD_BYTES` for
   its cards and filters, each query of it held to a question's bound),
   its cards' ids, its filters, and its wires to filters it has; one over
-  a bound is refused whole, in the save's words. A wire is judged once in
+  a bound is refused whole, in the save's words. A stored filter changed
+  in what it asks, or left out, by someone who may not see every card is
+  refused whole too, before any card is judged (see "What someone who may
+  not see every card may change"). A wire is judged once in
   a request, a run's or a save's, for each question or query, filter, and
   target, however many cards repeat it.
   Each card is judged as what it is: a saved question as a run of it as
@@ -3416,8 +3432,9 @@ and by the admin screens to explain):
 | Move something into one's own items (one's personal collection) | What a move needs, and having made it: a question or dashboard (with every question that belongs to the dashboard), or a collection and everything in it at any depth. An administrator moves anything; what is in one's own items already moves within them. Anyone else is refused: "Only the person who made it or an administrator can make this private." Putting a colleague's work in the trash is not limited so: the trash is where others find it. |
 | Rename the root collection | Being an administrator. |
 | Run a dashboard's draft (the editor's cards as it holds them) | What saving it needs: `edit` on the dashboard's collection. Each card then as what it is (a saved question as a run of it as saved, a query of the draft as one composed, with every wire it carries), and each wire not the stored card's own as wiring it needs. A card whose question the person may not see is refused, and no stored wiring is read for it. |
-| Wire a dashboard filter to a card (a new or changed wire) | `edit` on the dashboard's collection, and what composing the card's question with that filter needs: `query` on everything it reads, `native` for a SQL question's tag. Seeing the question is not enough. Changing what a filter asks of a column (its type, operator, several values, or values listed from the column) makes each of its wires new. |
-| Choose values in a saved dashboard's filter | What seeing the wired cards needs; values are fetched with the person's row policies. |
+| Wire a dashboard filter to a card (a new or changed wire) | `edit` on the dashboard's collection, and what composing the card's question with that filter needs: `query` on everything it reads, `native` for a SQL question's tag. Seeing the question is not enough. Changing what a filter asks of a column (its type, operator, several values, or listing the column's values) makes each of its wires new. |
+| Change what a stored filter asks, or remove it | `edit` on the dashboard's collection, and seeing every question card the dashboard stores. Its name, address, need of a value, and default need only `edit`. |
+| Choose values in a saved dashboard's filter | Its own list: seeing the dashboard. Its columns' values (`targets`): what seeing the wired cards needs, with the person's row policies. A free-form filter lists nothing. |
 | List field values while building | `query` on the table. |
 
 - Something a person may not see is, to them, something that does not
@@ -3654,9 +3671,11 @@ checker decides as for the person, then narrows:
 - An agent changes nothing it may not see (`changesOnlyWhatItSees`, also
   decided in the change's transaction): not a question whose data the
   token may not read, nor a dashboard's card whose question it may not
-  read (a card it keeps may move; one it takes off would put the
-  dashboard's own question in the trash). A person may; an agent is told
-  to hand the person the draft's link.
+  read. Such a card's row, as the save would store it, is compared with
+  the stored one: it may move (its tab and box), and anything else (its
+  kind, question, overrides, wiring, or being there: one taken off would
+  put the dashboard's own question in the trash) is refused. A person may
+  take it off; an agent is told to hand the person the draft's link.
 - A person who is an administrator keeps their access to content and
   data through an agent, but an agent is never an administrator for
   administration (`isAdministrator` is false), and no tool offers any.

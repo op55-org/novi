@@ -17,6 +17,7 @@ import {
   openDashboard,
   QUESTIONS,
   question,
+  STORED_FILTER_REFUSED,
   shownOf,
 } from "./harness.tsx";
 
@@ -650,5 +651,63 @@ describe("placing a question on a dashboard that has filters", () => {
       questionId: revenue.id,
       wiring: [{ parameterId: status.id, target: columnTarget("status") }],
     });
+  });
+});
+
+describe("a filter stored on a dashboard with a card the person may not see", () => {
+  useBoxes(1200, 800);
+
+  const status = parameter("Status", "text", { id: "status" });
+
+  /** Orders wired to Status, and a card whose question the person may not see. */
+  function withHidden() {
+    const api = new FakeDashboardApi();
+    api.board = dashboard({
+      parameters: [status],
+      cards: [
+        questionCard(
+          shownOf(QUESTIONS.orders.question),
+          { x: 0, y: 0, w: 6, h: 4 },
+          {
+            id: ORDERS,
+            questionId: QUESTIONS.orders.question.id,
+            wiring: [{ parameterId: status.id, target: columnTarget("status") }],
+          },
+        ),
+        questionCard({ available: false }, { x: 6, y: 0, w: 6, h: 4 }, { id: HIDDEN }),
+      ],
+    });
+    return api;
+  }
+
+  it("says why one taken off is not saved, and saves nothing", async () => {
+    const api = withHidden();
+    const { user } = await editing(api);
+    await user.click(screen.getByRole("button", { name: /^Status/ }));
+    await user.click(await screen.findByRole("button", { name: "Remove filter" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Novi could not save the dashboard")).toBeDefined();
+    expect(screen.getAllByText(STORED_FILTER_REFUSED).length).toBeGreaterThan(0);
+    expect(api.saves.map((saved) => saved.parameters)).toEqual([[]]);
+    // Nothing saved: the dashboard keeps its filter, and the draft stays open to change.
+    expect(api.board.parameters).toEqual([status]);
+    expect(screen.getByRole("button", { name: "Save" })).toBeDefined();
+  });
+
+  it("names one asked anew in its settings", async () => {
+    const api = withHidden();
+    const { user } = await editing(api);
+    await user.click(screen.getByRole("button", { name: /^Status/ }));
+    const settings = await screen.findByRole("dialog", { name: "Status" });
+    await user.click(within(settings).getByRole("combobox", { name: "Condition" }));
+    await user.click(await screen.findByRole("option", { name: "Is not" }));
+    await user.click(within(settings).getByRole("button", { name: "Close" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const shown = await screen.findByRole("dialog", { name: "Status" });
+    expect(await within(shown).findByRole("alert")).toHaveProperty(
+      "textContent",
+      STORED_FILTER_REFUSED,
+    );
+    expect(api.board.parameters).toEqual([status]);
   });
 });

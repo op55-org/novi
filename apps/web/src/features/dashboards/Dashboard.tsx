@@ -981,7 +981,11 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         return;
       }
       const parameterId = isNoviError(error) ? error.details?.parameterId : undefined;
-      if (typeof parameterId === "string") {
+      // A filter the draft no longer has (one taken off) has no settings to say it in.
+      if (
+        typeof parameterId === "string" &&
+        latestState.current.present.parameters.some((each) => each.id === parameterId)
+      ) {
         setSaveErrors(new Map([[parameterId, messageOf(error)]]));
         setPanel({ kind: "filter", id: parameterId });
         return;
