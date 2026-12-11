@@ -336,7 +336,7 @@ describe("drills on the builder's question", () => {
     const found = drills(ROWS, [{ column: "at", value: shown }], metadata);
     for (const engine of engines) {
       expect(
-        ids(await run(engine, offered(found, "At is on February 14, 2024 at 18:00"))),
+        ids(await run(engine, offered(found, "At is on February 14, 2024 at 18:00:00.123"))),
         engine.name,
       ).toEqual([4]);
     }
