@@ -202,12 +202,25 @@ export class BudgetSpent extends NoviError {
   /** The spent budget's counter and the start of its window. */
   readonly window: { key: string; start: Date };
 
-  constructor(counted: Counted, whose: string, part: string) {
+  /**
+   * `short`, for statements a call needs more of than are left: how many
+   * are left (more than none) and how many it needs.
+   */
+  constructor(
+    counted: Counted,
+    whose: string,
+    part: string,
+    short?: { left: number; needed: number },
+  ) {
     const seconds = Math.max(1, Math.ceil(counted.leftMs / 1000));
     const hours = Math.ceil(seconds / 3600);
+    const state =
+      short === undefined
+        ? "is spent"
+        : `has ${short.left} left, and this query needs ${short.needed}, one for each part it is read in`;
     super(
       "rate-limited",
-      `${whose} budget of ${part} for the day is spent. It renews in ${hours === 1 ? "an hour" : `${hours} hours`}; try again then, or ask an administrator for a larger budget.`,
+      `${whose} budget of ${part} for the day ${state}. It renews in ${hours === 1 ? "an hour" : `${hours} hours`}; try again then, or ask an administrator for a larger budget.`,
       { details: { retryAfterSeconds: seconds } },
     );
     this.window = { key: counted.key, start: counted.windowStart };
@@ -256,7 +269,7 @@ export async function takeCall(
           for (const [key, budget, whose] of budgets) {
             if (await takeStatementsOf(tx, key, budget.statements, count)) continue;
             // Gives back what the token's took, with the transaction.
-            throw new TooFew(key, whose);
+            throw new TooFew(key, whose, budget.statements);
           }
           return null;
         })
@@ -265,11 +278,16 @@ export async function takeCall(
           throw error;
         });
       if (!refused) return;
-      // Said with when its day ends, as the counter is now.
-      const counted =
-        (await readCounters(services, [refused.key])).get(refused.key) ??
-        (refused.key === keys.token ? token : person);
-      throw new BudgetSpent(counted, refused.whose, "queries");
+      // Said with when its day ends and what is left, as the counter is now.
+      const now = (await readCounters(services, [refused.key])).get(refused.key);
+      const counted = now ?? (refused.key === keys.token ? token : person);
+      const left = refused.budget - (now?.ended ? 0 : counted.statements);
+      throw new BudgetSpent(
+        counted,
+        refused.whose,
+        "queries",
+        left > 0 ? { left, needed: count } : undefined,
+      );
     },
     async charge(usage) {
       if (charged) return;
@@ -299,11 +317,14 @@ export async function takeCall(
 class TooFew extends Error {
   readonly key: string;
   readonly whose: string;
+  /** The statements the budget holds in a day. */
+  readonly budget: number;
 
-  constructor(key: string, whose: string) {
+  constructor(key: string, whose: string, budget: number) {
     super(`The budget ${key} has too few statements left.`);
     this.key = key;
     this.whose = whose;
+    this.budget = budget;
   }
 }
 

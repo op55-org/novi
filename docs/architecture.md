@@ -4378,8 +4378,9 @@ server's.
   cache answers. In one transaction, a conditional statement on the
   token's counter and one on the person's each take them only while the
   day's statements stay within the budget; where either has too few
-  left, neither takes any and the call is refused. Calls at once, on any
-  servers, run no more statements than either budget holds.
+  left, neither takes any and the call is refused, saying how many are
+  left and how many it needs. Calls at once, on any servers, run no more
+  statements than either budget holds.
 - What a call returned and read (rows, bytes returned, bytes read) is
   added when it ends. Calls running at once when one of those budgets
   runs out finish, so those budgets can be passed by what they return.

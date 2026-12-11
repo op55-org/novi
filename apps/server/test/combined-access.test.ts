@@ -517,7 +517,18 @@ describe("an agent's tools on a question over several data sources", () => {
       expect(await statements()).toBe(2);
       const ran = await inputsRun();
       // One statement is left of three, and the call needs two: it takes neither.
-      expect(await tool(client, "run_query", { query: composed() })).toBe("rate-limited");
+      const refused = await client.callTool({
+        name: "run_query",
+        arguments: { query: composed() },
+      });
+      expect(structured(refused)).toMatchObject({
+        error: {
+          code: "rate-limited",
+          message: expect.stringMatching(
+            /^This token's budget of queries for the day has 1 left, and this query needs 2, one for each part it is read in\. It renews in /,
+          ),
+        },
+      });
       expect(await inputsRun()).toBe(ran);
       expect(await statements()).toBe(2);
       // The one left is there for a run of one source.
@@ -525,7 +536,13 @@ describe("an agent's tools on a question over several data sources", () => {
         data: { rows: [[expect.anything()]] },
       });
       expect(await statements()).toBe(3);
-      expect(await tool(client, "run_query", { query: oneSource() })).toBe("rate-limited");
+      const spent = await client.callTool({ name: "run_query", arguments: { query: oneSource() } });
+      expect(structured(spent)).toMatchObject({
+        error: {
+          code: "rate-limited",
+          message: expect.stringMatching(/^This token's budget of queries for the day is spent\./),
+        },
+      });
       expect(await statements()).toBe(3);
     } finally {
       await client.close();
@@ -550,7 +567,18 @@ describe("an agent's tools on a question over several data sources", () => {
       });
       expect(await statements()).toBe(2);
       expect(await person()).toBe(taken + 2);
-      expect(await tool(client, "run_query", { query: composed() })).toBe("rate-limited");
+      const refused = await client.callTool({
+        name: "run_query",
+        arguments: { query: composed() },
+      });
+      expect(structured(refused)).toMatchObject({
+        error: {
+          code: "rate-limited",
+          message: expect.stringMatching(
+            /^Your budget of queries for the day has 1 left, and this query needs 2, /,
+          ),
+        },
+      });
       expect(await statements()).toBe(2);
       expect(await person()).toBe(taken + 2);
       expect(await tool(client, "run_query", { query: oneSource() })).toMatchObject({
