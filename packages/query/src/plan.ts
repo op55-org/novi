@@ -9,7 +9,7 @@ import type {
   StructuredQuery,
   TextDeparture,
 } from "@novi/core";
-import { mapExpr } from "@novi/core";
+import { mapExpr, walkExpr } from "@novi/core";
 import type {
   ResolvedExpr,
   ResolvedJoin,
@@ -161,6 +161,106 @@ export function isCombined(graph: PlanGraph): boolean {
     graph.root,
     graph.datasourceId,
   );
+}
+
+/**
+ * Where a saved question a question reads is, as the caller knows it:
+ * of the question's own data source and of it alone (`own`), of one other
+ * data source alone (`other`), or itself combined (`combined`).
+ */
+export type QuestionPlace = "own" | "other" | "combined";
+
+/**
+ * Where the values of one column of a question are listed from (a
+ * dashboard filter's choices): one input read alone, never the question
+ * combined.
+ *
+ * | The column | Is listed from |
+ * | --- | --- |
+ * | Of a step before the first join of another data source | The question cut at that step (`question`) |
+ * | Of that step, of the first input | The first input: that step with the joins before that join, and the custom columns and filters that read only what it keeps (`question`) |
+ * | Of that step, of a join of one other data source | Its table or saved question alone (`join`), the column read without the join |
+ * | Anything else | Nothing (null): the column is computed where data sources are combined |
+ *
+ * For `question`, the query's last step holds only the joins, custom
+ * columns, and filters kept, whose rows hold the column; `keeps` says
+ * whether a column of that step is still there, so the caller applies
+ * only the other filters it can. A question of one data source lists its
+ * column from the question cut at its step.
+ */
+export type ListedFrom =
+  | {
+      kind: "question";
+      query: StructuredQuery;
+      keeps(column: ColumnExpr | CustomExpr): boolean;
+    }
+  | { kind: "join"; source: Join["source"]; column: ColumnExpr }
+  | null;
+
+/** Where a column of a question is listed from; see `ListedFrom`. */
+export function listedFrom(
+  query: StructuredQuery,
+  target: { stage: number; column: ColumnExpr | CustomExpr },
+  placeOf: (questionId: string) => QuestionPlace,
+): ListedFrom {
+  const place = (relation: StructuredQuery["source"] | Join["source"]): QuestionPlace => {
+    if (relation.type === "question") return placeOf(relation.questionId);
+    return "datasourceId" in relation && relation.datasourceId !== undefined ? "other" : "own";
+  };
+  const stage = query.stages[target.stage];
+  if (stage === undefined || place(query.source) !== "own") return null;
+  const cut = (last: Stage): StructuredQuery => ({
+    ...query,
+    stages: [...query.stages.slice(0, target.stage), last],
+  });
+  const split = query.stages.findIndex((each) =>
+    (each.joins ?? []).some((join) => place(join.source) !== "own"),
+  );
+  if (split < 0 || target.stage < split) {
+    const last: Stage = {
+      ...(stage.joins !== undefined ? { joins: stage.joins } : {}),
+      ...(stage.custom !== undefined ? { custom: stage.custom } : {}),
+      ...(stage.filters !== undefined ? { filters: stage.filters } : {}),
+    };
+    return { kind: "question", query: cut(last), keeps: () => true };
+  }
+  if (target.stage > split) return null;
+
+  const joins = stage.joins ?? [];
+  const at = joins.findIndex((join) => place(join.source) !== "own");
+  const aliases = new Set(joins.slice(0, at).map((join) => join.alias));
+  const column = target.column;
+  if (column.type === "column" && column.join !== undefined && !aliases.has(column.join)) {
+    const join = joins.find((each) => each.alias === column.join);
+    if (join === undefined || place(join.source) !== "other") return null;
+    return { kind: "join", source: join.source, column: { type: "column", name: column.name } };
+  }
+
+  // The first input's columns: its table's, its kept joins', and custom
+  // columns of only those, each custom column reading those before it.
+  const customs = new Set<string>();
+  const keeps = (ref: ColumnExpr | CustomExpr): boolean =>
+    ref.type === "custom" ? customs.has(ref.name) : ref.join === undefined || aliases.has(ref.join);
+  const reads = (expr: Expr): boolean => {
+    let kept = true;
+    walkExpr(expr, (node) => {
+      if ((node.type === "column" || node.type === "custom") && !keeps(node)) kept = false;
+    });
+    return kept;
+  };
+  const custom = (stage.custom ?? []).filter((part) => {
+    if (!reads(part.expr)) return false;
+    customs.add(part.name);
+    return true;
+  });
+  if (!keeps(column)) return null;
+  const filters = (stage.filters ?? []).filter(reads);
+  const last: Stage = {
+    ...(at > 0 ? { joins: joins.slice(0, at) } : {}),
+    ...(custom.length > 0 ? { custom } : {}),
+    ...(filters.length > 0 ? { filters } : {}),
+  };
+  return { kind: "question", query: cut(last), keeps };
 }
 
 /** An input column a value of the rest is, unchanged (or its least or greatest). */

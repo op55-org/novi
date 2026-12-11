@@ -13,6 +13,7 @@ import { describe, expect, it } from "vitest";
 import {
   drills,
   isCombined,
+  listedFrom,
   outputColumns,
   type PlanGraph,
   type PlannedInput,
@@ -878,5 +879,106 @@ describe("resolving joins of another data source", () => {
         resolveRest(combined(result), w);
       }
     }
+  });
+});
+
+describe("where a column's values are listed from", () => {
+  const products = {
+    alias: "p",
+    strategy: "inner",
+    source: { type: "table", schema: "public", table: "products" },
+    on: call("=", [col("product_id"), col("id", { join: "p" })]),
+  } as const satisfies Join;
+  const root = query(
+    SHOP,
+    ordersTable,
+    { filters: [call("=", [col("status"), lit("Paid")])] },
+    {
+      joins: [products, campaignsOf("right")],
+      custom: [
+        { name: "doubled", expr: call("*", [col("total"), lit(2)]) },
+        { name: "spend", expr: call("*", [col("budget", { join: "c" }), lit(2)]) },
+      ],
+      filters: [
+        call("=", [col("category", { join: "p" }), lit("Gadgets")]),
+        call(">", [col("budget", { join: "c" }), lit(100)]),
+        call(">", [{ type: "custom", name: "doubled" }, lit(10)]),
+      ],
+    },
+    { breakouts: [{ name: "region", expr: col("c__region") }] },
+  );
+  const own = () => "own" as const;
+  const at = (stage: number, column: Expr & { type: "column" | "custom" }) =>
+    listedFrom(root, { stage, column }, own);
+
+  it("lists a column of a step before the first join of another data source from the question cut there", () => {
+    const listed = at(0, col("status"));
+    expect(listed?.kind).toBe("question");
+    if (listed?.kind !== "question") return;
+    expect(listed.query).toEqual(
+      query(SHOP, ordersTable, { filters: [call("=", [col("status"), lit("Paid")])] }),
+    );
+  });
+
+  it("lists a column of the first input from the first input, with only what it keeps", () => {
+    const listed = at(1, col("category", { join: "p" }));
+    expect(listed?.kind).toBe("question");
+    if (listed?.kind !== "question") return;
+    expect(listed.query.stages).toEqual([
+      { filters: [call("=", [col("status"), lit("Paid")])] },
+      {
+        joins: [products],
+        custom: [{ name: "doubled", expr: call("*", [col("total"), lit(2)]) }],
+        filters: [
+          call("=", [col("category", { join: "p" }), lit("Gadgets")]),
+          call(">", [{ type: "custom", name: "doubled" }, lit(10)]),
+        ],
+      },
+    ]);
+    expect(listed.keeps(col("total"))).toBe(true);
+    expect(listed.keeps({ type: "custom", name: "doubled" })).toBe(true);
+    expect(listed.keeps(col("region", { join: "c" }))).toBe(false);
+    expect(listed.keeps({ type: "custom", name: "spend" })).toBe(false);
+    expect(at(1, { type: "custom", name: "doubled" })?.kind).toBe("question");
+  });
+
+  it("lists a column of a join of another data source from its table alone", () => {
+    expect(at(1, col("region", { join: "c" }))).toEqual({
+      kind: "join",
+      source: { type: "table", datasourceId: MARKETING, schema: "ads", table: "campaigns" },
+      column: col("region"),
+    });
+  });
+
+  it("lists nothing that is computed where data sources are combined", () => {
+    expect(at(1, { type: "custom", name: "spend" })).toBeNull();
+    expect(at(2, col("c__region"))).toBeNull();
+    expect(at(3, col("status"))).toBeNull();
+  });
+
+  it("lists a column of a saved question of another data source from it alone, and nothing from a combined one", () => {
+    const joined = (questionId: string): StructuredQuery =>
+      query(SHOP, ordersTable, {
+        joins: [
+          {
+            alias: "q",
+            strategy: "left",
+            source: { type: "question", questionId },
+            on: call("=", [col("user_id"), col("id", { join: "q" })]),
+          },
+        ],
+      });
+    const places = { other: "other", combined: "combined" } as const;
+    const placeOf = (id: string) => places[id as keyof typeof places] ?? "own";
+    const target = { stage: 0, column: col("name", { join: "q" }) };
+    expect(listedFrom(joined("other"), target, placeOf)).toEqual({
+      kind: "join",
+      source: { type: "question", questionId: "other" },
+      column: col("name"),
+    });
+    expect(listedFrom(joined("combined"), target, placeOf)).toBeNull();
+    // A combined question the question starts from lists nothing of it.
+    const built = query(SHOP, { type: "question", questionId: "combined" }, {});
+    expect(listedFrom(built, { stage: 0, column: col("name") }, placeOf)).toBeNull();
   });
 });

@@ -449,3 +449,20 @@ export function graphErrors(
   }
   return null;
 }
+
+/**
+ * The questions of a graph as `QuestionColumns`, each with its data source
+ * and whether it is combined, for resolving what reads them.
+ */
+export function graphColumns(graph: SourceGraph): Map<string, QuestionColumns> {
+  const columns = new Map<string, QuestionColumns>();
+  for (const [id, node] of graph.questions) {
+    columns.set(id, {
+      name: node.row.name,
+      columns: node.columns,
+      datasourceId: node.row.query.datasourceId,
+      ...(node.combined ? { combined: true } : {}),
+    });
+  }
+  return columns;
+}

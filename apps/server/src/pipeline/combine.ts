@@ -57,7 +57,7 @@ import {
   takeTurn,
 } from "./run.ts";
 import { DEFAULT_STATEMENT_LIMIT } from "./shares.ts";
-import type { SourceGraph } from "./sources.ts";
+import { graphColumns } from "./sources.ts";
 
 /**
  * Running a question over several data sources (`docs/architecture.md`,
@@ -135,20 +135,6 @@ function decide(error: NoviError): NoviError {
   return error;
 }
 
-/** The questions of a graph as `QuestionColumns`, for resolving what reads them. */
-function graphColumns(graph: SourceGraph): Map<string, QuestionColumns> {
-  const columns = new Map<string, QuestionColumns>();
-  for (const [id, node] of graph.questions) {
-    columns.set(id, {
-      name: node.row.name,
-      columns: node.columns,
-      datasourceId: node.row.query.datasourceId,
-      ...(node.combined ? { combined: true } : {}),
-    });
-  }
-  return columns;
-}
-
 /** The dialect of a data source a run reads; undefined for an engine without one. */
 export function dialectOf(context: RunContext, datasourceId: string): Dialect | undefined {
   if (datasourceId === context.datasource?.id) return context.dialect ?? undefined;
@@ -210,6 +196,13 @@ export async function planCombined(context: RunContext): Promise<void> {
   if (!graph.combined) return;
   const prepared = need(context.prepared, "prepare");
   if (prepared.root.type !== "structured") return;
+  // A value list reads one input alone (`listedFrom`), never a combination.
+  if (context.spec.kind === "field-values" || context.spec.kind === "parameter-values") {
+    throw new NoviError(
+      "unsupported",
+      "A filter's choices are listed from one data source at a time, and these would combine several.",
+    );
+  }
   const { services } = context.env;
   const combining = services.engines.combining();
   if (combining === undefined) {
