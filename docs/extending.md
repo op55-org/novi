@@ -681,36 +681,59 @@ and the builder does not offer it there.
 
 | File | Holds |
 | --- | --- |
-| `packages/connectors/src/drivers/<id>/driver.ts` | The driver: id, display name, connection form, capabilities, and `connect`. Helpers of its own sit beside it (ClickHouse's `types.ts` reads its type names). |
+| `packages/connectors/src/drivers/<id>/driver.ts` | The driver: id, display name, connection form, capabilities, statement limits, and `connect`. Helpers of its own sit beside it (ClickHouse's `types.ts` reads its type names). |
 | `packages/connectors/src/index.ts` | One export. |
 | `packages/sql/src/dialects/<id>.ts` | The dialect. |
 | `packages/sql/src/dialects/index.ts` | One export. |
 | `apps/server/src/engines.ts` | One entry in `builtinEngines()`: `{ driver: clickhouseDriver(), dialect: clickhouse }`. |
-| `packages/connectors/test/<id>.test.ts` | The engine's case for the conformance suite, and its own behaviour. |
-| `packages/sql/test/engines.ts`, `fixtures.ts`, `dialects.ts`, `clock.test.ts`, `extension.test.ts` | An `open` function that starts the engine, its column types for the fixture tables, its dialect in `DIALECTS`, its types for the clock tables, and its id among the writers of the function added from outside. Adding the id to `EngineId` in `fixtures.ts` makes the type checker list every table of types to fill. |
-| `packages/sql/test/<id>.test.ts` | What must hold in its statements as text: parameter types, quoting, declared settings. |
-| `apps/web/test/admin/engines.json` | Written by `pnpm fixtures` from the server's engine list, never by hand: the web app's tests then fill in and test the engine's form. `pnpm test` fails while it is out of date. |
+| `packages/connectors/test/engines/<id>.ts`, and one line in `engines/index.ts` | The engine's descriptor for the drivers' tests: how to start it with the conformance fixture, and what it can show ([The tests' descriptors](#the-tests-descriptors)). |
+| `packages/sql/test/engines/<id>.ts`, and one line in `engines/index.ts` | The engine's descriptor for the compiler's tests: how to open it, its types, its SQL for times, and its differences. |
+| `packages/connectors/test/<id>.test.ts`, `packages/sql/test/<id>.test.ts` | Its own behaviour, and what must hold in its statements as text: parameter types, quoting, declared settings. |
+| `packages/sql/test/engines/registered.json`, `packages/connectors/test/support/registered.json`, `apps/web/test/admin/engines.json` | Written by `pnpm fixtures` from the server's engine list, never by hand: the engines the tests must describe, their dialects, their languages' syntax, and the time types their dialects classify; the web app's tests fill in and test the engine's form. `pnpm test` fails while one is out of date. |
+
+No shared test names an engine: each reads what the descriptors declare.
+The registry tests (`registry.test.ts` in both packages) hold the
+descriptors to `registered.json`, so an engine the server registers and
+the tests do not describe fails there, not passes with fewer cases.
 
 An engine that speaks another's protocol builds on that driver's shared
 module instead of copying it: Redshift's driver is a `WireEngine` (its
 preamble, reset, types, errors, how it stops a statement, and how large a
-row can be) given to `WirePool` in `drivers/postgres/wire.ts`, plus its
-own catalog. A dialect shares pieces the same way
-(`dialects/common.ts`, `dialects/case.ts`).
+row can be) given to `WirePool`, plus its own catalog. A dialect shares
+pieces the same way (`dialects/common.ts`, `dialects/case.ts`).
 
-An engine from outside the repository writes the same two parts anywhere
-and passes them to the server:
+What a driver is built from is exported from `@novi/connectors` and
+supported (`packages/connectors/src/driver-kit.ts`), so an engine written
+outside the repository needs no import by source path:
 
+| For | Exported |
+| --- | --- |
+| A run and its stops | `RunControl`, `untilStopped`, `runLabel`, `stoppedError`, `CONFIRMED`, `unconfirmed`, `waitedOut` |
+| Rows | `BatchStream`, `BatchSource`, `COMPLETE`, `cutBy`, `ByteMeter`, `BATCH_BYTES`, `READ_SLACK`, `valueBytes`, `binaryText`, `Lines`, `TOO_LONG` |
+| Statements | `checkStatement` (one statement, reading only, read by the language's declared syntax), `lex`, `leadingKeyword`, `hasWord` |
+| PostgreSQL's protocol | `WirePool`, `WireEngine`, `POSTGRES_WIRE` (PostgreSQL's own differences, to spread), `postgresTypeParser`, `postgresTypeName`, `postgresBaseType`, `postgresTemporalStorage` |
+| Servers and their forms | `serverForm`, `readServerSettings`, `ServerSettings`, `tlsOptions`, `connectChecked`, `checkedSocket`, `checkedAgent`, `ResourcePool` |
+| Settings and errors | `textSetting`, `requiredText`, `secretSetting`, `integerSetting`, `choiceSetting`, `queryFailed`, `unavailable`, `invalidSetting`, `multipleStatements`, `notReadOnly`, `emptyStatement`, `networkMessage`, `tlsMessage`, `TLS_REFUSED`, `redact`, `messageOf`, `errorField` |
+| Limits | `DEFAULT_STATEMENT_LIMIT` |
+
+A dialect is built from `@novi/sql`'s entry point, and the server for a
+build with engines of its own is `@novi/server` (`startNovi`,
+`builtinEngines`). The engine's two parts are written anywhere and passed
+to the server:
+
+<!-- held by apps/server/test/support/own-build/main.ts -->
 ```ts
-import { builtinEngines } from "./engines.ts";
-import { startNovi } from "./start.ts";
+import { builtinEngines, startNovi } from "@novi/server";
+import { myDialect, myDriver } from "./engine.ts";
 
 await startNovi({ engines: [...builtinEngines(), { driver: myDriver(), dialect: myDialect }] });
 ```
 
 `apps/server/test/engines.test.ts` does this with a toy engine defined in
 the test file: it is listed with its form, added as a data source, synced,
-and queried through the real pipeline.
+and queried through the real pipeline. [The example](#the-engines-example)
+is an engine built from the entry points alone and run through both
+packages' suites.
 
 ### The driver
 
@@ -728,10 +751,13 @@ In short:
 - **A run has an identity in the engine**: `RunOptions.runId` as the
   statement's id, label, or comment, and `RunHandle.engineId` saying what
   the engine called it.
-- **How many statements at once.** An engine with a fixed number of
-  slots (a warehouse's queue) declares `defaultStatementLimit`: how many
-  statements a source of it runs at once, all servers together, unless an
-  administrator sets another number. Without it, 16.
+- **How many statements at once.** `defaultStatementLimit` is how many
+  statements a source of the engine runs at once, all servers together,
+  unless an administrator sets another number: `DEFAULT_STATEMENT_LIMIT`
+  (16), or fewer for an engine with a fixed number of slots (a
+  warehouse's queue). `statementLimitPerServer` is true only where each
+  server reads its own copy of the data (a synced source's), so the limit
+  holds on each server instead of being divided among them.
 - **Limits are stated, and the engine enforces what it can**, never
   cutting a result short of what Novi's own limit keeps. Novi's measure is
   what cuts a result; an engine's limit is a backstop that fails the run
@@ -799,8 +825,7 @@ In short:
 #### One run, from request to last batch
 
 For an engine whose client streams rows from a cursor and stops a
-statement by its label; the helpers are in `run-control.ts` and
-`batch-bytes.ts`.
+statement by its label; the helpers are exported from `@novi/connectors`.
 
 1. **Start.** `new RunControl(options)` watches the cancel signal and the
    time limit. The statement is labelled `runLabel(options.runId)`, and
@@ -816,8 +841,10 @@ statement by its label; the helpers are in `run-control.ts` and
    `control.settle(translate(error))`: the stop's error if the run was
    stopped, the engine's otherwise.
 3. **Batches.** `batches` is a `BatchStream` over a `BatchSource` whose
-   `read` frames rows by bytes and returns how they ended once they have:
+   `read` frames rows by bytes and returns how they ended once they have
+   (`packages/connectors/test/batches.test.ts` runs it):
 
+   <!-- held by packages/connectors/test/example/batches.ts -->
    ```ts
    const meter = new ByteMeter(options.maxBytes);
    let end: RunEnd | null = null;
@@ -828,9 +855,11 @@ statement by its label; the helpers are in `run-control.ts` and
      for (;;) {
        // The client takes in no row longer than the run may still read.
        const row = await cursor.next(meter.rowLimit);
-       if (row === null) end = COMPLETE; // the engine said there are no more
-       else if (row === TOO_LONG) end = cutBy("bytes");
-       if (end !== null) return rows.length > 0 ? rows : end;
+       if (row === null || row === TOO_LONG) {
+         // Null: the engine said there are no more.
+         end = row === null ? COMPLETE : cutBy("bytes");
+         return rows.length > 0 ? rows : end;
+       }
        rows.push(row);
        // False once the batch holds about BATCH_BYTES, or a value was replaced
        // by an OversizeValue: the stream then ends cut by bytes.
@@ -876,11 +905,16 @@ covers. What most often needs care:
   cannot write that way is left out.
 - **Time** (`time`): how each way of storing time reads (`time.read`),
   which of them sort as their times do (`time.ordered`, so filters stay
-  ranges of the stored column), truncation and arithmetic in a zone,
-  `nativeTime` when the engine's type names do not say which hold
-  instants, and `instantAs` when a column of a type without a zone holds
-  instants and an instant must be bound as its reading to compare with it
-  as stored.
+  ranges of the stored column), truncation and arithmetic in a zone, and
+  `instantAs` when a column of a type without a zone holds instants and an
+  instant must be bound as its reading to compare with it as stored.
+- **Time types of hand-written questions** (`nativeTimes`): every
+  date-and-time type the driver reports for a column of a statement's
+  result, as a pattern of its name, and whether it holds instants or
+  wall-clock times. A column of a type the list does not classify is
+  refused where it is used as a time, naming the type: nothing is
+  guessed. The conformance suite holds every such type a driver reports
+  for the fixture to its dialect's list.
 - **Settings the meaning depends on** (`session.settings`): the driver
   sends them with every statement or sets them on every connection, so a
   user's profile cannot change what an answer means. The driver knows the
@@ -918,7 +952,7 @@ covers. What most often needs care:
   order and stops at a limit. Some rows of the table (a step with no sort
   under a limit) are taken in that order, so a small table with a key
   answers with the same rows each time; elsewhere they are taken in none.
-  Cite the engine's documentation in a comment, and leave it out where
+  Cite the engine's documentation in a comment, and give null where
   every order is a sort of every row read (DuckDB, Redshift, InfluxDB),
   or where the metadata does not say which order is kept (a key of
   several columns, whose order the metadata does not give:
@@ -942,13 +976,25 @@ covers. What most often needs care:
   of the values' type where the dialect writes it from the column's.
 - **Conditions** (`definite`): where the engine takes `IS TRUE` only in a
   `WHERE` clause (Redshift), say how a condition is made true or false for
-  every row.
-- **Subqueries** (`fence`): leave it out when the engine computes a
-  subquery's columns once. A fence that makes the engine gather rows in
+  every row; null elsewhere.
+- **Subqueries** (`fence`): null when the engine computes a subquery's
+  columns once. A fence that makes the engine gather rows in
   one place (a `LIMIT` on a distributed engine) costs more than it saves.
-- **Native text** (`syntax`): how strings, names, comments, and the
-  engine's own placeholders are written, so template tags inside them are
-  never taken for tags.
+- **Native text** (`syntax`, a `NativeSyntax` in `packages/core`): how
+  the language writes strings (each quote, and whether a backslash escapes
+  in it), escape strings (`E'…'`), quoted names (`"`, `` ` ``, `[ ]`, and
+  whether a backslash escapes in them), dollar quoting, its own
+  placeholders, comments (`--` and whether it needs a space after it, `#`,
+  nested `/* */`, and comments the server runs, `/*! … */`), and what its
+  text may hold beside (`optionalClauses`, `tagKinds`, `regexes`). It is
+  plain data, one declaration for each language, read by everything that
+  reads the language's text: the template reader of `@novi/query`, which
+  finds tags outside strings, names, and comments; the driver's statement
+  gate (`checkStatement`, `lex`), which refuses a second statement and
+  what writes, given the declaration by the server through
+  `ConnectContext.syntax(language)`; and the app's SQL editor, which reads
+  it from each data source's languages in `GET /api/v1/datasources`
+  (`SourceLanguage.syntax`). No reader names an engine.
 - **Errors** (`mapError`): codes for timeouts, cancellation, missing
   objects, and refused access. The server does not call it yet: what
   people read is the driver's translation, so an error the dialect can
@@ -989,12 +1035,17 @@ covers. What most often needs care:
   an instant by days or months on the zone's clock and reads the reading
   it lands on by R2, so a move is one call and not three. Leave it out
   where the engine converts natively.
-- **Times finer than milliseconds** (`finerThanMilliseconds`): where a
-  stored instant type holds more than Novi carries (InfluxDB's
-  nanoseconds), say so, and read the column cut to the millisecond
-  (`storedRead`): a comparison of it as stored with a constant then
-  compares the millisecond the constant names, so a click on a shown time
-  selects every row it stands for and a day holds its last nanosecond.
+- **Times finer than milliseconds** (`finerThanMilliseconds`): say which
+  stored types hold instants or wall-clock readings finer than Novi
+  carries, cut to the millisecond (PostgreSQL's and DuckDB's microseconds,
+  a `DateTime64(6)`, a `DATETIME(6)`, InfluxDB's nanoseconds). A
+  comparison of such a column as stored with a constant then compares the
+  millisecond the constant names, so a click on a shown time selects every
+  row it stands for and a day holds its last nanosecond
+  (`packages/sql/test/fine-times.test.ts`). True is never wrong, only a
+  range where an equality would do. Where the engine reads such a type
+  wider than Novi's instants, read it cut to the millisecond too
+  (`storedRead`, as InfluxDB does).
 - **Sort keys the select does not output** (`orderByInputs`): where the
   engine finds an output's name ambiguous beside a column of the input
   with that name which `ORDER BY` reads (DataFusion), `subquery` computes
@@ -1004,7 +1055,7 @@ covers. What most often needs care:
   missing, name the range, so a filter on a bucket or a day rewritten to a
   range of the stored column keeps it as bounds, and a bucket that starts
   before the range but holds its first instant keeps its first moment.
-  Leave it out where every instant converts.
+  Null where every instant converts.
 - **Exact numbers never wrap or narrow silently.** An engine that keeps
   arithmetic in the operands' type fails where others give the number, or
   wraps; one that leaves whole numbers for doubles (SQLite past 64 bits,
@@ -1016,6 +1067,30 @@ covers. What most often needs care:
   number types to `packages/sql/test/typed-vectors.test.ts`, which runs
   every number function over real columns at each type's smallest and
   largest values, around zero, and at halves.
+
+#### What a dialect and a driver must say
+
+A member whose default could be wrong for an engine without a test
+noticing is required: the engine says what it is, `null` where it has
+none of it. Required beside the obvious ones: `fence`,
+`mergesSubqueries`, `maxStatementBytes`, `aggregateConflict`,
+`orderByOutputs`, `orderByInputs`, `definite`, `freeOrder`, `session`,
+`nativeTimes`, `finite`, and in `time` `finerThanMilliseconds`,
+`storedInstant`, and `zoneRange`; a driver's `defaultStatementLimit` and
+`statementLimitPerServer`. What is left optional is held by a shared test
+on every engine, or its default is never wrong, only slower:
+
+| Member | Left out | What holds it |
+| --- | --- | --- |
+| `storedText` | Text types read as stored | `stored-text.test.ts`, on the engine's `textTypes` |
+| `storedRead` | Every column read as it is | `nonfinite.test.ts` (doubles that are not finite), `typed-vectors.test.ts` (numbers offered as true or false, `flagTypes`) |
+| `double` | No cast to a double | `doubles.test.ts` |
+| `expansions` | Each aggregate as written | `aggregates.test.ts`, `numbers.test.ts` |
+| `time.instantAs` | An instant bound as an instant | `storage.test.ts`, `clock.test.ts`, `zones.test.ts` |
+| `time.shownLocal` | The general reading of a wall clock | `cost.test.ts`: a time moved several times grows by a step a move |
+| `bindList` | Each choice bound as its own value | Never wrong: more parameters |
+| `quotient` | Every division guarded (`divide`) | Never wrong: a guard where none was needed |
+| `time.moveInstant` | A move as three calls | Never wrong: a longer statement |
 
 ### An engine that does not speak SQL
 
@@ -1046,8 +1121,13 @@ them as `languages` beside its driver and dialect, its SQL first
 naming none (every question saved before languages) is in `sql`, so the
 order of the list decides only what a new question starts in:
 
+<!-- held by apps/server/src/engines.ts -->
 ```ts
-{ driver: influxdbDriver(), dialect: influxdb, languages: [sqlLanguage(influxdb), influxql] }
+{
+  driver: influxdbDriver(),
+  dialect: influxdb,
+  languages: [sqlLanguage(influxdb), influxql],
+},
 ```
 
 A `NativeLanguage` (`packages/sql/src/native/language.ts`) is the id a
@@ -1215,10 +1295,75 @@ An engine that cannot start here runs the compiler's suites on another
 with stand-ins: Redshift's run on PGlite with SQL functions that imitate
 the Redshift functions PostgreSQL lacks, each linked to the documentation
 of the one it imitates, and a rewrite of the syntax PostgreSQL cannot
-parse (`packages/sql/test/redshift-stand-ins.ts`). Its engine in
-`engines.ts` is marked `standIn`, so suites that measure a planner leave it
+parse (`packages/sql/test/redshift-stand-ins.ts`). Its descriptor
+(`engines/redshift.ts`) marks its engine `standIn`, so suites that measure a planner leave it
 out, and it runs on a real cluster when a URL is given. What only the real
 engine can show goes in the dialect's list of assumptions.
+
+### The tests' descriptors
+
+An engine is described to each package's tests once, in a file of its
+own, and registered with one line; every shared test reads what it needs
+from there. Where an engine cannot do or show something a test looks
+for, the descriptor gives the reason instead of the means (`{ lacking:
+"…" }`): the case is skipped saying so, or runs and says what it could
+not observe, and the run's summary (`scripts/engine-cases-reporter.mjs`)
+lists, for each engine, the cases run, failed, and skipped, each reason,
+and what was not observed.
+
+**The compiler's tests** (`packages/sql/test/engines/<id>.ts`, an
+`EngineDescriptor` from `descriptor.ts`):
+
+| Member | Says |
+| --- | --- |
+| `id`, `dialect`, `languages`, `schema` | The dialect, the languages the server registers for it (its SQL first), and the schema the tests' tables are made in. |
+| `instances` | The engines the tests run statements on, each opened empty: one, or several (PostgreSQL on PGlite and on a server). One that cannot start here says why, and its cases are skipped with that reason. |
+| `types` | The engine's type for each kind of column the shared tests make (`ColumnTypes`): whole numbers, doubles, text, short text, true or false, days, instants, wall-clock times, the widest ranges. |
+| `asDouble`, `nullable`, `asText` | SQL a person writes: a number read as a double, the type a driver reports for a nullable column, a cast to text. |
+| `decimals`, `numberTypes`, `nonFinite`, `sequence` | Its exact decimals, its number types tested at their extremes, how a double that is not finite is written, and how it makes many rows; or why it has none. |
+| `textTypes`, `flagTypes` | Types offered as text that are not text, and numbers offered as true or false, each with values; or why it has none. |
+| `times`, `fineInstant`, `fineLocal` | SQL for times made from whole numbers, read, and moved; its types of times finer than milliseconds, or why its times stop there. |
+| `rangeIndex`, `orderedTable`, `statistics`, `plan` | How to make an index and a table kept in order, refresh statistics, and read a statement's plan; or why the test cannot. |
+| `differences` | Where its answers differ from the others' and why: functions it lacks, case mappings, rounding, refused numbers, a range of zones, costs by question. |
+
+The open engine (`Engine`) runs a statement and gives its rows as the
+engine's own client hands them over (`raw(text, params, kinds)`, the
+values bound by the compiled request's kinds, as the driver binds them),
+and makes a table from columns and rows (`create`), the rows' values
+bound as parameters: times as ISO 8601 text in UTC, which `create` writes
+as the engine reads them. An engine whose SQL cannot write (InfluxDB) adds
+rows with `append`. The harness (`engines.ts`) decodes each value as the
+result normalizer does, by the decoding the compiler returns: numbers as
+numbers, times as epoch milliseconds (text cut to the millisecond, read
+on UTC or the source's zone as the column is), so answers are compared
+value by value. `forEachEngine` runs a block of cases on each instance;
+`expectAgreed` holds an answer asked on every engine to the first
+engine's.
+
+**The drivers' tests** (`packages/connectors/test/engines/<id>.ts`, a
+`ConformanceDescriptor` from `support/conformance.ts`): an id and the
+instances to start, each giving an `Engine` with its driver, a config
+that reaches the fixture with one connection at most, and its connect
+context (`contextFor(id)`, the languages the server registers for it).
+The fixture is the same everywhere, in the engine's `schema`:
+
+| Table | Holds |
+| --- | --- |
+| `customers` | `id` (the key), `name` (text, never missing); three rows, one whose name holds a quote and a semicolon. Comments: "People who buy", "Full name". |
+| `orders` | `id`, `customer_id` (a reference to `customers.id`), `total` (a decimal of 12 digits, 2 places), `created_at` (a time); three rows. |
+| `big_orders` | A view of the orders over 100. |
+| `types_demo` | One column of each base type (`small_int`, `big_int` past 2^53, `ratio`, `amount`, `wide` past a double, `flag`, `day`, `local_ts`, `instant`, `clock`, `doc`, `bytes`, `label`), a row of values and a row of missing ones. A column the engine has no type for is left out, saying why (`lacks`). |
+
+The rest of `Engine` is the means for each check, or the reason it
+cannot be observed: `param` (its placeholder), `slowQuery`, `manyRows`,
+`wideRows`, `denseRows`, `engineLimit` (how to read its own time limit),
+`comments`, `wideDecimals`, `createdAt` (how `orders.created_at` is
+stored), `declaresKeys`, `typesDemo` and `listing` (for a fixture of
+another shape), `failures` (settings that fail, with the code and words
+the message must hold), `stopWithinMs`, `confirmsStops`,
+`failsAfterReading` (a statement that reads and then fails, for what a
+run read), and `running` (how far a run has got, as the engine says apart
+from the driver: its process list).
 
 ### The suites and how to run them
 
@@ -1246,7 +1391,7 @@ PGlite with stand-ins; its conformance suite is skipped without one.
 
 | Suite | File | Holds the engine to |
 | --- | --- | --- |
-| Driver conformance | `packages/connectors/test/support/conformance.ts`, called from `test/<id>.test.ts` with `describeConformance` | Types and nulls, binary values, batch sizes, bound values, introspection (with `declaresKeys`, keys the fixture declares are reported as declared; only the schemas asked for; and, where it declares `resumesListing`, a listing begun after any table it listed gives exactly the rest), one statement, no writes, cancelling at every point, limits, what a run read, closing, connection failures. `checkCapabilities` checks the declaration. |
+| Driver conformance | `packages/connectors/test/support/conformance.ts`, run by `test/conformance.test.ts` on every descriptor in `test/engines/index.ts` | Types and nulls, binary values, batch sizes, bound values, introspection (with `declaresKeys`, keys the fixture declares are reported as declared; only the schemas asked for; and, where it declares `resumesListing`, a listing begun after any table it listed gives exactly the rest), one statement, no writes, cancelling at every point, limits, what a run read, closing, connection failures. `checkCapabilities` checks the declaration. |
 | Function vectors | `packages/sql/test/vectors.test.ts` | Each function's expected results. |
 | Typed-column vectors | `packages/sql/test/typed-vectors.test.ts` | Every number function over real columns of each engine's number types, at their extremes, around zero, and at halves: the expected value, a failure only past 64 bits, never another number. |
 | Missing values | `packages/sql/test/missing.test.ts` | Each function with a missing argument in each place, against its `missing` rule. |
@@ -1258,6 +1403,9 @@ PGlite with stand-ins; its conformance suite is skipped without one.
 | Injection | `packages/sql/test/injection.test.ts` | Names and values cannot change a statement's structure. |
 | Native queries | `packages/sql/test/native.test.ts` | The lexer, template tags, optional clauses, field filters. |
 | SQL text | `packages/sql/test/compile.test.ts`, `<id>.test.ts` | The SQL as text. |
+| Times finer than milliseconds | `packages/sql/test/fine-times.test.ts` | A filter on a time as shown selects the rows shown at it, instants and wall-clock readings. |
+| The tests' engines | `registry.test.ts` in `packages/sql` and `packages/connectors` | The descriptors are the engines the server registers (`registered.json`), each once, the examples apart. |
+| The guide | `packages/connectors/test/guide.test.ts` | Every block of code in this section is in the file named over it; its commands name packages and files that exist. |
 | Registration | `apps/server/test/engines.test.ts` | An engine added from outside goes the whole way, in SQL and in a language of its own, with and without a dialect. |
 
 ```sh
@@ -1275,6 +1423,33 @@ pnpm --filter @novi/server exec vitest run test/engines.test.ts          # regis
 An engine that cannot run here is checked as SQL text, through the code
 it shares with one that runs (MySQL, through MariaDB's), or on stand-ins
 (Redshift), and says so in its status until it runs against a server.
+
+### The engines' example
+
+An engine written in the tests with nothing but the packages' entry
+points, registered in each package's tests, and run through every suite
+there, as the charts' example is:
+
+| Where | What it shows |
+| --- | --- |
+| `packages/connectors/test/example/driver.ts` | A driver for an engine of PostgreSQL's protocol: `WirePool` with PostgreSQL's differences (`POSTGRES_WIRE`) under a name of its own, the form from `serverForm`, and a listing of its own from the catalog, in one page, without foreign keys. |
+| `packages/connectors/test/example/batches.ts` | The cursor reader of [One run](#one-run-from-request-to-last-batch), run by `test/batches.test.ts`. |
+| `packages/connectors/test/engines/example.ts` | Its descriptor: on PostgreSQL's PGlite fixture, through the conformance suite. |
+| `packages/sql/test/example/dialect.ts` | Its dialect: PostgreSQL's, under an id of its own. |
+| `packages/sql/test/engines/example.ts` | Its descriptor: on PGlite, through the compiler's suites. |
+| `test/example.test.ts` in both packages | Holds the example's files to the entry points: they import nothing else of Novi's. |
+| `apps/server/test/support/own-build/` | A build of Novi with an engine of its own, as above, type-checked. |
+
+### What still takes shared code
+
+- An engine's own: one export of its driver
+  (`packages/connectors/src/index.ts`), one of its dialect
+  (`packages/sql/src/dialects/index.ts`), one entry in `builtinEngines()`,
+  one line registering each of its two test descriptors, and the fixtures
+  `pnpm fixtures` writes. Nothing else names it.
+- The sample data source is a SQLite file, and its module names SQLite
+  (`apps/server/src/datasources/sample.ts`): the sample is that module's
+  own, not something an engine provides.
 
 ### What to document
 
