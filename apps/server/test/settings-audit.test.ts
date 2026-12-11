@@ -1,16 +1,22 @@
-import { activityRoutes, type InstanceSettings, settingsRoutes } from "@novi/core";
+import {
+  type AgentSettings,
+  activityRoutes,
+  agentAdminRoutes,
+  type InstanceSettings,
+  settingsRoutes,
+} from "@novi/core";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { auditEvents } from "../src/db/schema.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
 
 /**
- * A change of the instance settings is recorded with each setting it
- * changed, from what to what, so lowering how long the audit trail is kept
- * leaves a line that says what was lost; a setting core declares a secret
- * is recorded as changed and no more. No setting is a secret today, so the
- * declaration is replaced here, and the route, the event, and the log are
- * the server's own.
+ * A change of the instance settings, or of the agents', is recorded with
+ * each setting it changed, from what to what, so lowering how long the
+ * audit trail is kept leaves a line that says what was lost; a setting
+ * core declares a secret is recorded as changed and no more. No setting is
+ * a secret today, so the declarations are replaced here, and the routes,
+ * the events, and the log are the server's own.
  */
 
 const secrets = vi.hoisted(
@@ -22,9 +28,22 @@ const secrets = vi.hoisted(
     auditKeptDays: false,
   }),
 );
+const agentSecrets = vi.hoisted(
+  (): Record<string, boolean> => ({
+    enabled: false,
+    results: false,
+    rowsPerCall: false,
+    tokenBudget: false,
+    personBudget: false,
+    requestsPerMinute: false,
+    tokenDefaultDays: false,
+    tokenMaxDays: false,
+  }),
+);
 vi.mock("@novi/core", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@novi/core")>()),
   INSTANCE_SETTING_SECRETS: secrets,
+  AGENT_SETTING_SECRETS: agentSecrets,
 }));
 
 let server: TestServer;
@@ -37,6 +56,7 @@ beforeAll(async () => {
 afterAll(() => server.stop());
 afterEach(() => {
   for (const key of Object.keys(secrets)) secrets[key] = false;
+  for (const key of Object.keys(agentSecrets)) agentSecrets[key] = false;
 });
 
 /** Changes the settings given, at the revision they are at; answers the event it recorded. */
@@ -110,5 +130,59 @@ describe("a change of the settings, in the audit trail", () => {
     expect((await change({ siteName: "After 41be0d" })).details).toEqual({ changed: [] });
     secrets.siteName = false;
     await change({ siteName: "Novi", auditKeptDays: 730 });
+  });
+});
+
+describe("a change of the agents' settings, in the audit trail", () => {
+  /** Changes the agents' settings as their page does; answers the event it recorded. */
+  async function changeAgents(change: (settings: AgentSettings) => AgentSettings) {
+    const earlier = new Set((await agentEvents()).map((event) => event.id));
+    const current = await admin.ok(agentAdminRoutes.settings, {});
+    await admin.ok(agentAdminRoutes.updateSettings, {
+      body: { revision: current.revision, settings: change(current.settings) },
+    });
+    const recorded = (await agentEvents()).filter((event) => !earlier.has(event.id));
+    expect(recorded).toHaveLength(1);
+    const [event] = recorded;
+    if (event === undefined) throw new Error("No agents.settings event was recorded.");
+    return { event, before: current.settings };
+  }
+  function agentEvents() {
+    return server.services.db
+      .select({ id: auditEvents.id, details: auditEvents.details })
+      .from(auditEvents)
+      .where(eq(auditEvents.action, "agents.settings"));
+  }
+
+  it("records each setting changed with its value before and after, a budget whole, and none unchanged", async () => {
+    const { event, before } = await changeAgents((settings) => ({
+      ...settings,
+      enabled: true,
+      rowsPerCall: 250,
+      tokenBudget: { ...settings.tokenBudget, statements: settings.tokenBudget.statements + 1 },
+    }));
+    expect(event.details).toEqual({
+      changed: [
+        { setting: "enabled", from: false, to: true },
+        { setting: "rowsPerCall", from: before.rowsPerCall, to: 250 },
+        {
+          setting: "tokenBudget",
+          from: before.tokenBudget,
+          to: { ...before.tokenBudget, statements: before.tokenBudget.statements + 1 },
+        },
+      ],
+    });
+    const { events } = await admin.ok(activityRoutes.list, { query: { kind: "agents.settings" } });
+    expect(events.find((listed) => listed.id === event.id)?.details).toEqual(event.details);
+    expect((await changeAgents((settings) => settings)).event.details).toEqual({ changed: [] });
+  });
+
+  it("records a secret setting as changed, and neither of its values reaches the event or the log", async () => {
+    agentSecrets.rowsPerCall = true;
+    const logged = server.logs.lines.length;
+    const { event } = await changeAgents((settings) => ({ ...settings, rowsPerCall: 1_717 }));
+    expect(event.details).toEqual({ changed: [{ setting: "rowsPerCall", secret: true }] });
+    expect(JSON.stringify(event)).not.toContain("1717");
+    expect(JSON.stringify(server.logs.lines.slice(logged))).not.toContain("1717");
   });
 });

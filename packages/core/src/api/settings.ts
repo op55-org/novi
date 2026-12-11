@@ -49,14 +49,24 @@ export const INSTANCE_SETTING_SECRETS: { readonly [K in keyof InstanceSettings]:
 };
 
 /**
- * One setting an update changed, as the audit trail records it (the
- * `changed` of a `settings.update` event): what it was and what it became,
- * or, for a secret, that it changed.
+ * One setting of `names` an update changed, as the audit trail records it
+ * (each of an event's `changed`): what it was and what it became, or, for
+ * one its settings declare a secret, that it changed. Every group of
+ * settings whose changes are recorded (the instance's, the agents') is
+ * recorded so, each with its own declaration of secrets.
  */
-export const settingChangeSchema = z.union([
-  z.strictObject({ setting: instanceSettingsSchema.keyof(), from: jsonSchema, to: jsonSchema }),
-  z.strictObject({ setting: instanceSettingsSchema.keyof(), secret: z.literal(true) }),
-]);
+export function settingChangeSchemaOf<const K extends string>(names: readonly [K, ...K[]]) {
+  const setting = z.enum(names);
+  return z.union([
+    z.strictObject({ setting, from: jsonSchema, to: jsonSchema }),
+    z.strictObject({ setting, secret: z.literal(true) }),
+  ]);
+}
+
+/** One instance setting an update changed (the `changed` of a `settings.update` event). */
+export const settingChangeSchema = settingChangeSchemaOf(
+  Object.keys(INSTANCE_SETTING_SECRETS) as [keyof InstanceSettings, ...(keyof InstanceSettings)[]],
+);
 export type SettingChange = z.infer<typeof settingChangeSchema>;
 
 /** What a new installation starts with. */

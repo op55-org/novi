@@ -1,3 +1,4 @@
+import type { Client } from "@modelcontextprotocol/client";
 import {
   type CardWiring,
   call,
@@ -15,10 +16,19 @@ import {
   runRoutes,
 } from "@novi/core";
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { dashboardCards, queryExecutions } from "../src/db/schema.ts";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { authorizeWire } from "../src/access/query-access.ts";
+import { dashboardCards, dashboards, queryExecutions } from "../src/db/schema.ts";
+import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
 import { buildSampleWorld, rawRunEvents, type SampleWorld } from "./support/sample-world.ts";
 import type { TestClient } from "./support/server.ts";
+
+// Counted, not changed: a refusal that judges nothing does no work that depends on how a card is wired.
+vi.mock("../src/access/query-access.ts", async (importOriginal) => {
+  const module = await importOriginal<typeof import("../src/access/query-access.ts")>();
+  return { ...module, authorizeWire: vi.fn(module.authorizeWire) };
+});
+const judged = vi.mocked(authorizeWire);
 
 /**
  * A card someone may not see tells them nothing of how it is wired: not
@@ -28,6 +38,12 @@ import type { TestClient } from "./support/server.ts";
  * for the hidden card's stored wiring (on one the guess is its own wire, on
  * the other it is not) and holds that both answer the same, in events and
  * their order, words, status, what is recorded, and what is logged.
+ *
+ * Nor does a stored filter: someone who may not see every card may not
+ * change what one asks or remove one, in a save, a draft's run, or an
+ * agent's draft, and is refused alike whether the card they may not see is
+ * wired to it or not (a third dashboard, `unwired`), judging nothing; its
+ * name, address, need of a value, and default stay theirs to change.
  */
 
 let world: SampleWorld;
@@ -45,6 +61,8 @@ interface Hidden {
   elsewhere: ParameterTarget;
   own: { dashboardId: string; cardId: string };
   other: { dashboardId: string; cardId: string };
+  /** The same hidden card wired to nothing. */
+  unwired: { dashboardId: string; cardId: string };
 }
 
 const hidden: Record<"column" | "tag", Hidden> = {} as Record<"column" | "tag", Hidden>;
@@ -94,7 +112,7 @@ beforeAll(async () => {
   });
 
   /** A dashboard in OrdersOnly's own items, its one card the hidden question wired to `target`. */
-  const dashboardOf = async (questionId: string, target: ParameterTarget) => {
+  const dashboardOf = async (questionId: string, target: ParameterTarget | null) => {
     const made = await admin.ok(dashboardRoutes.create, {
       body: { name: `Hidden ${newId().slice(-6)}`, collectionId: theirs },
     });
@@ -117,7 +135,7 @@ beforeAll(async () => {
             y: 0,
             w: 8,
             h: 4,
-            wiring: [{ parameterId: filter.id, target }],
+            wiring: target === null ? [] : [{ parameterId: filter.id, target }],
           },
         ],
       },
@@ -140,6 +158,7 @@ beforeAll(async () => {
       elsewhere,
       own: await dashboardOf(questionId, guess),
       other: await dashboardOf(questionId, elsewhere),
+      unwired: await dashboardOf(questionId, null),
     };
   }
 }, 120_000);
@@ -283,50 +302,230 @@ describe("a save by someone who may not see a card's question", () => {
       expect(await save(other)).toEqual({ status: 200, stored: wired(elsewhere) });
     },
   );
+});
 
-  it.each(["column", "tag"] as const)(
-    "a %s target: a filter changed in what it asks is saved alike, and the card it may not see keeps no wire to it",
-    async (target) => {
-      const { questionId, own, other } = hidden[target];
-      const save = async (on: { dashboardId: string; cardId: string }, parameter: Parameter) => {
-        const read = await who.ok(dashboardRoutes.get, { params: { id: on.dashboardId } });
-        const result = await who.call(dashboardRoutes.save, {
-          params: { id: on.dashboardId },
-          body: {
-            revision: read.revision,
-            name: read.name,
-            description: null,
-            parameters: [parameter],
-            tabs: [],
-            cards: [
-              {
-                id: on.cardId,
-                tabId: null,
-                kind: "question",
-                questionId,
-                x: 0,
-                y: 0,
-                w: 8,
-                h: 4,
-                wiring: [],
-              },
-            ],
-          },
-        });
-        const [stored] = await world.server.services.db
-          .select({ wiring: dashboardCards.wiring })
-          .from(dashboardCards)
-          .where(eq(dashboardCards.id, on.cardId));
-        return { status: result.status, wires: stored?.wiring.length };
+describe("a stored filter, by someone who may not see every card", () => {
+  const REFUSED =
+    "This dashboard has cards you do not have access to, and this filter may apply to them. Ask someone who can see every card to change or remove it; you can add a filter of your own.";
+  /** What the filter becomes: null takes it off. */
+  const changes: [string, Parameter | null][] = [
+    ["asking “starts with”", { ...filter, operator: "starts-with" }],
+    ["taking several values", { ...filter, multiple: true }],
+    ["listing its columns' values", { ...filter, values: { source: "targets" } }],
+    ["as a number", { ...filter, type: "number" }],
+    ["taken off", null],
+  ];
+  /** What stays theirs: the filter asks what it asked. */
+  const kept: [string, Parameter][] = [
+    ["renamed", { ...filter, name: "Filter again" }],
+    ["at another address", { ...filter, slug: "p-again" }],
+    ["needing a value, with a default", { ...filter, required: true, default: "Pro" }],
+    // A list of its own asks a column for nothing, as a free-form input does not.
+    [
+      "listing values of its own",
+      { ...filter, values: { source: "list", options: [{ value: "Pro" }] } },
+    ],
+  ];
+
+  /** The cards as OrdersOnly reads them, sent back as they are. */
+  const document = async (
+    on: { dashboardId: string },
+    parameters: Parameter[],
+    reader: TestClient = who,
+  ) => {
+    const read = await reader.ok(dashboardRoutes.get, { params: { id: on.dashboardId } });
+    return {
+      revision: read.revision,
+      name: read.name,
+      description: null,
+      parameters,
+      tabs: [],
+      cards: read.cards.map((card) => ({
+        id: card.id,
+        tabId: card.tabId,
+        kind: "question" as const,
+        questionId: card.kind === "question" ? card.questionId : "",
+        x: card.x,
+        y: card.y,
+        w: card.w,
+        h: card.h,
+        wiring: [],
+      })),
+    };
+  };
+  /** What is stored of a dashboard: its filters, and its card's wiring. */
+  const stored = async (on: { dashboardId: string; cardId: string }) => {
+    const [board] = await world.server.services.db
+      .select({ parameters: dashboards.parameters, revision: dashboards.revision })
+      .from(dashboards)
+      .where(eq(dashboards.id, on.dashboardId));
+    const [card] = await world.server.services.db
+      .select({ wiring: dashboardCards.wiring })
+      .from(dashboardCards)
+      .where(eq(dashboardCards.id, on.cardId));
+    return { parameters: board?.parameters, wiring: card?.wiring };
+  };
+  /** A save's answer and what it left, the dashboard's own ids named alike. */
+  const saved = async (on: { dashboardId: string; cardId: string }, parameters: Parameter[]) => {
+    const before = await stored(on);
+    judged.mockClear();
+    const result = await who.call(dashboardRoutes.save, {
+      params: { id: on.dashboardId },
+      body: await document(on, parameters),
+    });
+    return {
+      status: result.status,
+      error: result.status === 200 ? null : result.body,
+      judged: judged.mock.calls.length,
+      unchanged: JSON.stringify(await stored(on)) === JSON.stringify(before),
+    };
+  };
+  /** A draft run's answer, with the filter as the draft has it, the card sent without wiring. */
+  const ran = async (on: { dashboardId: string; cardId: string }, parameters: Parameter[]) => {
+    const before = (await recorded(on.dashboardId)).length;
+    judged.mockClear();
+    const events = await rawRunEvents(who, runRoutes.dashboard, {
+      params: { id: on.dashboardId },
+      body: {
+        cardIds: [on.cardId],
+        draft: {
+          parameters,
+          cards: [{ id: on.cardId, questionId: hidden.column.questionId, wiring: [] }],
+        },
+      },
+    });
+    return {
+      events: events
+        .filter((event) => event.type !== "heartbeat")
+        .map((event) => (event.type === "error" ? { error: event.error } : { type: event.type })),
+      judged: judged.mock.calls.length,
+      recorded: (await recorded(on.dashboardId)).length - before,
+    };
+  };
+
+  const table = (["column", "tag"] as const).flatMap((target) =>
+    changes.map(([name, changed]) => [target, name, changed] as const),
+  );
+
+  it.each(table)(
+    "a %s target, the filter %s: the save and the draft's run refuse it alike, wired or not",
+    async (target, _, changed) => {
+      const { own, unwired } = hidden[target];
+      const parameters = changed === null ? [] : [changed];
+      const refusal = {
+        status: 403,
+        error: { error: { code: "forbidden", message: REFUSED, details: { parameterId: "p" } } },
+        judged: 0,
+        unchanged: true,
       };
-      // Renamed, the filter asks what it asked: the wire it may not see is kept on both.
-      const renamed = { ...filter, name: "Filter again" };
-      expect(await save(own, renamed)).toEqual({ status: 200, wires: 1 });
-      expect(await save(other, renamed)).toEqual({ status: 200, wires: 1 });
-      // Asking "starts with", its wires would be made anew, by someone who may not see the card.
-      const searching: Parameter = { ...renamed, operator: "starts-with" };
-      expect(await save(own, searching)).toEqual({ status: 200, wires: 0 });
-      expect(await save(other, searching)).toEqual({ status: 200, wires: 0 });
+      expect(await saved(own, parameters)).toEqual(refusal);
+      expect(await saved(unwired, parameters)).toEqual(refusal);
+      const onOwn = await ran(own, parameters);
+      expect(onOwn).toEqual(await ran(unwired, parameters));
+      expect(onOwn.judged).toBe(0);
+      expect(onOwn.events[0]).toEqual({
+        error: { code: "forbidden", message: REFUSED, details: { parameterId: "p" } },
+      });
     },
   );
+
+  it.each(
+    (["column", "tag"] as const).flatMap((target) =>
+      kept.map(([name, changed]) => [target, name, changed] as const),
+    ),
+  )(
+    "a %s target, the filter %s: saved, and the card it may not see keeps its wiring whole",
+    async (target, _, changed) => {
+      const { guess, own, unwired } = hidden[target];
+      for (const [on, wiring] of [
+        [own, [{ parameterId: filter.id, target: guess }]],
+        [unwired, []],
+      ] as const) {
+        const result = await who.call(dashboardRoutes.save, {
+          params: { id: on.dashboardId },
+          body: await document(on, [changed]),
+        });
+        expect(result.status).toBe(200);
+        expect((await stored(on)).wiring).toEqual(wiring);
+        // Back as it was, for the next case.
+        await who.ok(dashboardRoutes.save, {
+          params: { id: on.dashboardId },
+          body: await document(on, [filter]),
+        });
+      }
+    },
+  );
+
+  it("lets them add a filter of their own beside it", async () => {
+    const { guess, own } = hidden.column;
+    const theirs: Parameter = { id: "q", name: "Theirs", slug: "q", type: "text" };
+    const result = await who.call(dashboardRoutes.save, {
+      params: { id: own.dashboardId },
+      body: await document(own, [filter, theirs]),
+    });
+    expect(result.status).toBe(200);
+    expect(await stored(own)).toEqual({
+      parameters: [filter, theirs],
+      wiring: [{ parameterId: filter.id, target: guess }],
+    });
+    // Once stored, it is a stored filter like any other: a card they may not see may be wired to it since.
+    expect(
+      (
+        await who.call(dashboardRoutes.save, {
+          params: { id: own.dashboardId },
+          body: await document(own, [filter]),
+        })
+      ).status,
+    ).toBe(403);
+    // Someone who sees every card takes it off; the hidden card keeps the wire it had.
+    const admin = world.clients.admin;
+    const read = await admin.ok(dashboardRoutes.get, { params: { id: own.dashboardId } });
+    await admin.ok(dashboardRoutes.save, {
+      params: { id: own.dashboardId },
+      body: {
+        ...(await document(own, [filter], admin)),
+        cards: read.cards.map((card) => ({
+          id: card.id,
+          tabId: card.tabId,
+          kind: "question" as const,
+          questionId: card.kind === "question" ? card.questionId : "",
+          x: card.x,
+          y: card.y,
+          w: card.w,
+          h: card.h,
+          wiring: card.kind === "question" ? card.wiring : [],
+        })),
+      },
+    });
+    expect((await stored(own)).wiring).toEqual([{ parameterId: filter.id, target: guess }]);
+  });
+
+  it("refuses an agent's draft of it by the same rule, wired or not", async () => {
+    await turnOnAgents(world.clients.admin);
+    const agent: Client = await connect(
+      world.server,
+      (await makeToken(who, ["drafts:write", "content:publish"])).secret,
+    );
+    try {
+      const drafted = async (on: { dashboardId: string; cardId: string }) => {
+        const read = await who.ok(dashboardRoutes.get, { params: { id: on.dashboardId } });
+        const result = await agent.callTool({
+          name: "draft_dashboard",
+          arguments: {
+            replaces: { dashboardId: on.dashboardId, revision: read.revision },
+            name: read.name,
+            filters: [{ ...filter, operator: "starts-with" }],
+            cards: (await document(on, [])).cards,
+          },
+        });
+        return { refused: result.isError, answer: structured(result) };
+      };
+      const onOwn = await drafted(hidden.column.own);
+      expect(onOwn).toEqual(await drafted(hidden.column.unwired));
+      expect(onOwn.refused).toBe(true);
+      expect(JSON.stringify(onOwn.answer)).toContain("you can add a filter of your own");
+    } finally {
+      await agent.close();
+    }
+  });
 });

@@ -975,13 +975,41 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       toast({ title: t("Saved"), tone: "success" });
     },
     onError: (error, sent) => {
+      // The agent's draft this save names was saved already, as another dashboard: nothing was
+      // saved, and there is nothing of someone else's to merge with.
+      if (isNoviError(error) && error.code === "conflict" && error.details?.draftSaved === true) {
+        const savedAs = error.details.savedAs;
+        const id =
+          typeof savedAs === "object" && savedAs !== null && !Array.isArray(savedAs)
+            ? savedAs.id
+            : undefined;
+        toast({
+          title: t("Novi could not save the dashboard"),
+          description: messageOf(error),
+          tone: "error",
+          ...(typeof id === "string"
+            ? {
+                action: {
+                  label: t("Open it"),
+                  onAction: () =>
+                    void navigate({ to: "/dashboard/$id", params: { id }, search: {} }),
+                },
+              }
+            : {}),
+        });
+        return;
+      }
       if (isNoviError(error) && error.code === "conflict") {
         keepSaving("asked", sent);
         setConflict(true);
         return;
       }
       const parameterId = isNoviError(error) ? error.details?.parameterId : undefined;
-      if (typeof parameterId === "string") {
+      // A filter the draft no longer has (one taken off) has no settings to say it in.
+      if (
+        typeof parameterId === "string" &&
+        latestState.current.present.parameters.some((each) => each.id === parameterId)
+      ) {
         setSaveErrors(new Map([[parameterId, messageOf(error)]]));
         setPanel({ kind: "filter", id: parameterId });
         return;

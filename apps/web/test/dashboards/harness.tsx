@@ -9,6 +9,7 @@ import {
   type DashboardDraftRun,
   type DataAudience,
   type Draft,
+  dashboardRoutes,
   type FieldOrigin,
   type FilterValues,
   idSchema,
@@ -16,6 +17,7 @@ import {
   type OwnedQuestion,
   type Parameter,
   type ParameterValues,
+  parameterAsks,
   type Query,
   type Question,
   type ResultColumn,
@@ -239,6 +241,14 @@ export class Gate {
   }
 }
 
+/** The server's words for a stored filter changed or taken off by someone who may not see every card. */
+export const STORED_FILTER_REFUSED =
+  "This dashboard has cards you do not have access to, and this filter may apply to them. Ask someone who can see every card to change or remove it; you can add a filter of your own.";
+
+/** The server's words for a save naming the person's draft that another save finished as another dashboard. */
+export const DRAFT_SAVED_ALREADY =
+  "This draft was saved already, as another dashboard, so nothing was saved now.";
+
 /**
  * Novi's API in memory for a dashboard page. `answer` says what each
  * question answers, given the parameters sent and the card as saved (for a
@@ -355,6 +365,14 @@ export class FakeDashboardApi {
    * does.
    */
   drafts = new Map<string, Draft>();
+  /**
+   * The drafts a save finished, by id: the dashboard it was saved as, and
+   * whether the person may see that dashboard. A save naming one finished
+   * as another dashboard is refused, as the server refuses it, naming that
+   * dashboard only where the person may see it; the same dashboard's save
+   * (a retry) is taken.
+   */
+  finishedDrafts = new Map<string, { id: string; seen: boolean }>();
   calls: Call[] = [];
 
   callsTo(method: string, path: RegExp): Call[] {
@@ -481,8 +499,12 @@ export class FakeDashboardApi {
     draft: DashboardDraftRun,
     signal: AbortSignal | null,
   ): Response {
-    const whole = (code: string, message: string): RunEvent[] => [
-      { type: "error", error: { code, message } },
+    const whole = (
+      code: string,
+      message: string,
+      details?: { parameterId: string },
+    ): RunEvent[] => [
+      { type: "error", error: { code, message, ...(details ? { details } : {}) } },
       { type: "done" },
     ];
     const filters = new Map(draft.parameters.map((each) => [each.id, each]));
@@ -496,6 +518,10 @@ export class FakeDashboardApi {
           "forbidden",
           "You can see this dashboard but not change it. Ask an administrator for edit access.",
         );
+      }
+      const kept = this.storedFilterRefused(draft.parameters);
+      if (kept !== null) {
+        return whole("forbidden", STORED_FILTER_REFUSED, { parameterId: kept });
       }
       const unknown = Object.keys(values).find((id) => !filters.has(id));
       if (unknown !== undefined) {
@@ -899,19 +925,61 @@ export class FakeDashboardApi {
         ? ok(found)
         : refuse(404, "not-found", "There is no such draft, or it has expired.");
     }
+    if (route === "POST /api/v1/dashboards") {
+      // The new dashboard takes the place of the one the fake keeps, empty, at its first revision.
+      const parsed = dashboardRoutes.create.body?.safeParse(body);
+      if (!parsed?.success) return refuse(400, "invalid-request", "The request is not valid.");
+      this.board = dashboard({
+        name: parsed.data.name,
+        description: parsed.data.description ?? null,
+        collectionId: parsed.data.collectionId,
+      });
+      return ok(this.board);
+    }
     if (route === `PUT /api/v1/dashboards/${DASHBOARD_ID}`) {
       const { draftId, ...document } = body;
       if (draftId !== undefined && !idSchema.safeParse(draftId).success) {
         return refuse(400, "invalid-request", "The request is not valid: draftId (body).");
       }
+      const finished = typeof draftId === "string" ? this.finishedDrafts.get(draftId) : undefined;
+      if (finished !== undefined && finished.id !== DASHBOARD_ID) {
+        this.saves.push(document as unknown as DashboardDocument);
+        this.savedDrafts.push(draftId as string);
+        return refuse(409, "conflict", DRAFT_SAVED_ALREADY, {
+          draftSaved: true,
+          ...(finished.seen ? { savedAs: { kind: "dashboard", id: finished.id } } : {}),
+        });
+      }
       const answer = this.save(document as unknown as DashboardDocument);
       this.savedDrafts.push(typeof draftId === "string" ? draftId : null);
       // As the server: the save finishes the person's own draft it names.
-      if (answer.status === 200 && typeof draftId === "string") this.drafts.delete(draftId);
+      if (answer.status === 200 && typeof draftId === "string" && this.drafts.delete(draftId)) {
+        this.finishedDrafts.set(draftId, { id: DASHBOARD_ID, seen: true });
+      }
       return answer;
     }
     void method;
     return refuse(404, "not-found", `The fake has no ${route}.`);
+  }
+
+  /**
+   * The stored filter a save or a draft's run of `parameters` would change
+   * in what it asks, or take off, where the person may not see every card
+   * (one whose question is unavailable to them, without a reason they may
+   * be told): its id, as the server names it; null when there is none.
+   */
+  private storedFilterRefused(parameters: readonly Parameter[]): string | null {
+    const seesEveryCard = this.board.cards.every(
+      (card) =>
+        card.kind !== "question" || card.question.available || card.question.message !== undefined,
+    );
+    if (seesEveryCard) return null;
+    const given = new Map(parameters.map((each) => [each.id, each]));
+    for (const stored of this.board.parameters) {
+      const kept = given.get(stored.id);
+      if (kept === undefined || parameterAsks(kept) !== parameterAsks(stored)) return stored.id;
+    }
+    return null;
   }
 
   private save(document: DashboardDocument): Answer {
@@ -922,6 +990,10 @@ export class FakeDashboardApi {
     }
     if (document.revision !== this.board.revision) {
       return refuse(409, "conflict", "Someone saved this dashboard after you opened it.");
+    }
+    const kept = this.storedFilterRefused(document.parameters);
+    if (kept !== null) {
+      return refuse(403, "forbidden", STORED_FILTER_REFUSED, { parameterId: kept });
     }
     // The dashboard's own questions, as the server makes and changes them with the save.
     const shownIds = new Set(

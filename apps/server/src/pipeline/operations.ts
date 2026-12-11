@@ -15,8 +15,16 @@ import { contentAllows, unseen } from "../access/checker.ts";
 import { draftRunJudge } from "../content/dashboards.ts";
 import { inIds } from "../db/arrays.ts";
 import { dashboardCards, dashboards } from "../db/schema.ts";
-import { compileOnly, type RunEnvironment, type RunSpec, runHeld } from "./run.ts";
+import {
+  compileOnly,
+  inTurn,
+  type RunEnvironment,
+  type RunSpec,
+  runHeld,
+  takeTurn,
+} from "./run.ts";
 import { errorEvent, type RunStream } from "./stream.ts";
+import type { Turn } from "./turns.ts";
 
 /**
  * The operations that run queries, each with its own rules, all through
@@ -148,18 +156,20 @@ async function runCards(
   values: ParameterValues,
   choices: RunChoices,
 ): Promise<void> {
-  const dashboard = await visibleDashboard(env, dashboardId);
-  const parameters = new Map(dashboard.parameters.map((parameter) => [parameter.id, parameter]));
-  const unknown = Object.keys(values).find((id) => !parameters.has(id));
-  if (unknown !== undefined) {
-    throw new NoviError("invalid-request", `This dashboard has no filter "${unknown}".`);
-  }
   const wanted = [...new Set(cardIds)];
-  const cards = await env.services.db
-    .select()
-    .from(dashboardCards)
-    .where(and(eq(dashboardCards.dashboardId, dashboardId), inIds(dashboardCards.id, wanted)));
-  const byId = new Map(cards.map((card) => [card.id, card]));
+  const { parameters, byId } = await inTurn(env, async () => {
+    const dashboard = await visibleDashboard(env, dashboardId);
+    const parameters = new Map(dashboard.parameters.map((parameter) => [parameter.id, parameter]));
+    const unknown = Object.keys(values).find((id) => !parameters.has(id));
+    if (unknown !== undefined) {
+      throw new NoviError("invalid-request", `This dashboard has no filter "${unknown}".`);
+    }
+    const cards = await env.services.db
+      .select()
+      .from(dashboardCards)
+      .where(and(eq(dashboardCards.dashboardId, dashboardId), inIds(dashboardCards.id, wanted)));
+    return { parameters, byId: new Map(cards.map((card) => [card.id, card])) };
+  });
 
   const runCard = async (cardId: string) => {
     if (env.signal.aborted) return;
@@ -243,7 +253,9 @@ async function runDraftCards(
   values: ParameterValues,
   choices: RunChoices,
 ): Promise<void> {
-  const judge = await draftRunJudge(env.services, env.scope.checker, dashboardId, draft);
+  const judge = await inTurn(env, () =>
+    draftRunJudge(env.services, env.scope.checker, dashboardId, draft),
+  );
   const parameters = new Map(draft.parameters.map((parameter) => [parameter.id, parameter]));
   const unknown = Object.keys(values).find((id) => !parameters.has(id));
   if (unknown !== undefined) {
@@ -260,33 +272,46 @@ async function runDraftCards(
       await stream.emit(errorEvent(noSuchCard(), cardId));
       return;
     }
+    // The card is judged in the turn its run then prepares in, so judging is part of its preparing.
+    let turn: Turn;
     let wires: CardWiring[];
+    try {
+      turn = await takeTurn(env, "card");
+    } catch (error) {
+      await stream.emit(errorEvent(error, cardId));
+      return;
+    }
     try {
       wires = await judge.card(card);
     } catch (error) {
+      turn.end();
       await stream.emit(errorEvent(error, cardId));
       return;
     }
     const wiring = wiringOf(wires, parameters);
     const common = { dashboardId, wiring, values, fresh: choices.fresh };
-    await runOne(
-      env,
-      stream,
-      card.query
-        ? {
-            ...common,
-            kind: "card",
-            origin: "composed",
-            source: { type: "query", query: card.query },
-          }
-        : {
-            ...common,
-            kind: judge.shows(card.questionId) ? "card" : "question",
-            origin: "saved",
-            source: { type: "question", questionId: card.questionId },
-          },
-      cardId,
-    );
+    try {
+      await runOne(
+        { ...env, turn },
+        stream,
+        card.query
+          ? {
+              ...common,
+              kind: "card",
+              origin: "composed",
+              source: { type: "query", query: card.query },
+            }
+          : {
+              ...common,
+              kind: judge.shows(card.questionId) ? "card" : "question",
+              origin: "saved",
+              source: { type: "question", questionId: card.questionId },
+            },
+        cardId,
+      );
+    } finally {
+      turn.end();
+    }
   };
 
   await inTurns(wanted, env.services.pipeline.limits.perUser, runCard);

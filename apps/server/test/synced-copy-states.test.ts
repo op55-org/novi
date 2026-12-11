@@ -98,6 +98,8 @@ const service = {
   byKey: {} as Record<string, SyncedRow[]>,
   /** Give rows a batch each, so a pass can stop part way. */
   oneByOne: false,
+  /** Told as the first of those batches is given: a pass told so stops after it. */
+  firstGiven: null as (() => void) | null,
   /** Where each pull began: null for the start, else the place it went on from. */
   resumes: [] as Json[],
   /** A value the connection holds as secret as the key (a token it exchanged the key for). */
@@ -155,6 +157,7 @@ const ledger: SyncedKind = {
           if (service.oneByOne) {
             const from = typeof request.resume === "number" ? request.resume : 0;
             for (let at = from; at < rows.length; at++) {
+              if (at === from) service.firstGiven?.();
               yield { rows: rows.slice(at, at + 1), resume: at + 1 };
             }
             return { mark: service.mark };
@@ -198,6 +201,7 @@ beforeEach(() => {
   service.testMs = 0;
   service.byKey = {};
   service.oneByOne = false;
+  service.firstGiven = null;
   service.resumes = [];
   service.held = null;
   disk.free = null;
@@ -516,9 +520,20 @@ describe("a change of a source's settings during a round", () => {
       await runJobs();
       const book = `book ${sources}`;
       expect(await total(id)).toBe(60);
-      // A round's pass reads one row and runs out of time: its working copy is kept for the next.
+      // A round's pass reads one row and is stopped: its working copy is kept for the next.
+      // Stopped by count, as its first row is written, not by a time a busy machine may pass
+      // before it reads any (which ends the round).
       service.oneByOne = true;
-      expect(await pass(id, 1)).toBe("unfinished");
+      const stopping = new AbortController();
+      service.firstGiven = () => stopping.abort();
+      expect(
+        await syncCopy(server.services, id, {
+          jobId: "0193b000-0000-7000-8000-0000000000c1",
+          signal: stopping.signal,
+        }),
+      ).toBe("unfinished");
+      service.firstGiven = null;
+      expect((await detail(id)).copy?.lastRun?.rows).toBe(1);
       const stopped = await copyRow(id);
       expect(stopped.working).not.toBeNull();
       expect(stopped.claim).toBeNull();
