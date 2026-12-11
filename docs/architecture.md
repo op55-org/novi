@@ -2454,8 +2454,11 @@ says how.
   on the right (`withAxes`); a logarithmic axis takes them on one. A
   chosen axis is always kept. An axis holding one measure is named by
   it, on either side; one holding several is named by none, and the
-  legend names them. `test/axes.test.ts` holds the rule, and the suite
-  each axis' name.
+  legend names them. Two value axes each run through zero, for bars and
+  lines alike, so equal heights are equal shares of their axes; the left
+  keeps a range a person set (`yMin`, `yMax`) or a logarithmic scale.
+  Both measures can still share the left axis. `test/axes.test.ts` holds
+  the rule at its edges, and the suite each axis' name and its zero.
 - **A pair of a number and a value** is a series of its own: its key is
   `pairKey(measure, value)` (`["sum_cost","North"]`), and it takes a name
   and a color of its own. Herceg's scale and names take it by its parts

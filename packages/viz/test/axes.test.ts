@@ -1,6 +1,8 @@
+import { renderToSVG } from "herceg";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../src/fixtures.ts";
 import type { ChartDrawing, StoredSettings } from "../src/index.ts";
+import { axisMap, readDrawing } from "./drawn.ts";
 import { faultsOf } from "./every.ts";
 import { draw, registry } from "./helpers.ts";
 
@@ -87,5 +89,69 @@ describe("a second axis chosen for measures of sizes far apart", () => {
     const drawing = (await draw("line", result)).drawing as ChartDrawing;
     expect(drawing.options.yRight).toHaveProperty("title", "M2");
     expect(drawing.options.y).toHaveProperty("title", "M1");
+  });
+});
+
+/**
+ * What each value axis of a chart of `peaks` spans, read from the ticks it
+ * writes at the plot's ends; `right` is undefined for a chart of one axis.
+ */
+async function spans(type: string, peaks: readonly number[], stored: StoredSettings = {}) {
+  const drawing = (await draw(type, measures(peaks), stored)).drawing as ChartDrawing;
+  const read = readDrawing(renderToSVG({ ...drawing.options, width: 640, height: 360 }));
+  const plot = read.plots[0];
+  const span = (side: "left" | "right") => {
+    const map = axisMap(read, side);
+    if (map === undefined || plot === undefined) return undefined;
+    return [map(plot.y1), map(plot.y0)].map((value) => Number(value.toPrecision(6)));
+  };
+  return { left: span("left"), right: span("right") };
+}
+
+describe("two value axes", () => {
+  const throughZero = (span: number[] | undefined) =>
+    span !== undefined && (span[0] ?? 1) <= 0 && (span[1] ?? -1) >= 0;
+
+  for (const type of ["line", "combo"]) {
+    it(`${type}: each runs through zero, where sizes far apart take two`, async () => {
+      // Nine times apart: one axis, its own extent.
+      expect((await spans(type, [900, 100])).right).toBeUndefined();
+      for (const peaks of [
+        [1100, 100],
+        [-1100, -100],
+        [1000, 50, 900],
+      ]) {
+        const { left, right } = await spans(type, peaks);
+        expect([peaks, throughZero(left), throughZero(right)]).toEqual([peaks, true, true]);
+      }
+    });
+
+    it(`${type}: each runs through zero where a person put a measure on the right`, async () => {
+      const { left, right } = await spans(type, [1100, 100, 90], {
+        seriesSettings: { m3: { axis: "right" } },
+      });
+      expect([throughZero(left), throughZero(right)]).toEqual([true, true]);
+    });
+
+    it(`${type}: the left keeps a range a person set; the right runs through zero`, async () => {
+      const { left, right } = await spans(type, [1100, 100], { yMin: 150 });
+      // To within a pixel, read from its ticks.
+      expect(Math.abs((left?.[0] ?? 0) - 150)).toBeLessThan(1);
+      expect(throughZero(right)).toBe(true);
+    });
+  }
+
+  it("combo: the right runs through zero for bars and lines alike", async () => {
+    for (const display of ["bar", "line"]) {
+      const { left, right } = await spans("combo", [1100, 100], {
+        seriesSettings: { m1: { display: "line" }, m2: { display } },
+      });
+      expect([display, throughZero(left), throughZero(right)]).toEqual([display, true, true]);
+    }
+  });
+
+  it("line: one axis, logarithmic or with a measure of none, keeps its own extent", async () => {
+    expect((await spans("line", [1100, 100], { yScale: "log" })).right).toBeUndefined();
+    expect((await spans("line", [1100, 0])).right).toBeUndefined();
   });
 });

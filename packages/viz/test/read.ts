@@ -406,6 +406,7 @@ function chartFaults(
   );
   faults.push(...chartClickFaults(drawing, marks, result, listed, read.plots[0]));
   faults.push(...wholeTickFaults(read, marks, drawing.options, result));
+  faults.push(...twoAxesFaults(read, drawing.options, stored));
   for (const issue of drawing.issues ?? []) {
     if (!read.description.includes(issue.message)) {
       faults.push(`its text alternative does not say "${issue.message}"`);
@@ -449,6 +450,39 @@ function chartFaults(
   const waterfalls = of("waterfall");
   if (waterfalls.length > 0) {
     faults.push(...waterfallFaults(read, waterfalls, result, stored, drawing.issues ?? []));
+  }
+  return faults;
+}
+
+/**
+ * Faults of a chart of two value axes: each runs through zero, so a
+ * height on one is a share of the same whole as on the other, unless a
+ * person set its range (the left's `yMin` or `yMax`) or made it
+ * logarithmic. Read from the ticks each axis writes, at the plot's ends,
+ * to within half a pixel.
+ */
+function twoAxesFaults(read: DrawingRead, options: ChartConfig, stored: StoredSettings): string[] {
+  // A legend on the right writes numbers there too (a year's series): only a declared axis is one.
+  if (options.yRight === undefined) return [];
+  const plot = read.plots[0];
+  const log = logAxis(options, "y");
+  const left = axisMap(read, "left", log);
+  const right = axisMap(read, "right");
+  if (plot === undefined || left === undefined || right === undefined) return [];
+  const set = typeof stored.yMin === "number" || typeof stored.yMax === "number";
+  const faults: string[] = [];
+  for (const [side, map, own] of [
+    ["left", left, set || log],
+    ["right", right, false],
+  ] as const) {
+    if (own) continue;
+    const [low, high] = [map(plot.y1), map(plot.y0)].sort((a, b) => a - b) as [number, number];
+    const half = Math.abs(map(plot.y0 + 0.5) - map(plot.y0));
+    if (low > half || high < -half) {
+      faults.push(
+        `its ${side} axis runs from ${short(low)} to ${short(high)}, beside another, not through zero`,
+      );
+    }
   }
   return faults;
 }

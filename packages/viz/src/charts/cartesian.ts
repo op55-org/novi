@@ -801,6 +801,8 @@ interface AxisOptions {
   format?: Format;
   type?: "log";
   domain?: [number, number] | string[];
+  /** Whether the axis runs through zero (bars' value axes do by Herceg's default). */
+  zero?: boolean;
 }
 
 interface Drawn {
@@ -1377,10 +1379,15 @@ export function buildCartesian(
   if (right.length > 0) {
     const rightTitle =
       right.length === 1 && right[0] ? columnTitle(columns, settings.columns, right[0].name) : "";
+    // Beside another value axis, each runs through zero, bars' and lines'
+    // alike, so equal heights are equal shares of their axes' wholes: the
+    // left unless a person set its range or made it logarithmic.
+    if (domain === undefined && settings.yScale !== "log") valueAxis.zero = true;
     options.yRight = {
       ...axisTitle(rightTitle, context),
       ...(rightFormat ? { format: rightFormat } : {}),
       ...wholeTicks(right),
+      zero: true,
     };
   }
   return {
