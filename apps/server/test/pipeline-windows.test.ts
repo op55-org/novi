@@ -520,8 +520,13 @@ describe("a result the row limit cut", () => {
     });
     const whole = outcome(plain);
     if (!("result" in whole)) throw new Error(JSON.stringify(whole));
-    // One table read whole, with no condition, on an engine whose key's order costs nothing.
-    expect(whole.result).toMatchObject({ truncated: true, readsOn: true });
+    // One table read whole, with no condition, on an engine whose key's order costs nothing,
+    // and whose text is equal only when it is the same text (SQLite's dialect says so).
+    expect(whole.result).toMatchObject({
+      truncated: true,
+      readsOn: true,
+      textEquality: "identical",
+    });
     // Under a row policy, that order is not free: its rows are some rows, until a header sorts them.
     const limits = world.server.services.pipeline.limits;
     const rows = limits.defaultRows;
@@ -548,12 +553,17 @@ describe("a result the row limit cut", () => {
       }),
     );
     if (!("result" in sql)) throw new Error(JSON.stringify(sql));
-    expect(sql.result).toMatchObject({ truncated: true, readsOn: { code: "no-order" } });
+    expect(sql.result).toMatchObject({
+      truncated: true,
+      readsOn: { code: "no-order" },
+      textEquality: "identical",
+    });
     // An answer that holds every row says nothing of reading on.
     const table = await target("question");
     const small = outcome(await table.whole(world.clients.viewer));
     if (!("result" in small)) throw new Error(JSON.stringify(small));
     expect(small.result.readsOn).toBeUndefined();
+    expect(small.result.textEquality).toBeUndefined();
   });
 });
 

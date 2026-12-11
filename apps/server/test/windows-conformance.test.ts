@@ -30,45 +30,37 @@ import { createTestServer, type TestClient, type TestServer } from "./support/se
  * Herceg's conformance fixtures against the source the web app hands its
  * remote grid (`tableSource` in `@novi/viz`), reading each fixture's rows
  * from a SQLite table through the server's window route, as a person's
- * table does. What does not apply, and why:
+ * table does. The source declares what the database does otherwise than
+ * Herceg's defaults (`tableSchema`): text in the database's order, equal
+ * as its dialect declares (SQLite's: only when identical), and no
+ * infinities, which travel as missing values (`ResultColumn.nonFinite`).
+ * Herceg counts the steps that assume otherwise as not applying. Of the
+ * rest, these are left out, and why:
  *
- * | Not applied | Why |
+ * | Left out | Why |
  * | --- | --- |
- * | "string order", whole | Text sorts as the database's collation orders it (SQLite's: by bytes), not by UTF-16 code units; the source does not declare its text order (Herceg's issue 66). |
- * | "missing values and NaN", whole | Its numbers hold both infinities, which travel as missing values (`ResultColumn.nonFinite`), so they sort and total as missing; the source does not declare its infinities (Herceg's issue 66). |
- * | Steps of "group and leaf sorts" grouping by `k` | The same: `k` holds both infinities. |
  * | Every step with a `filter` | A table is filtered by the page's filters, not in its headers: the source refuses a filter. |
+ * | The check of a source's own text order and equality (`labels`) | It filters by each group's key (`==`), which the source refuses. |
+ * | Every step grouping by a time's calendar bucket or a number's bin, or naming the zone or week start that shape them | The database groups a table by its columns' values only; buckets and bins are not read in it yet (architecture, "Large tables"). |
  * | Every `insert` step | A database queried where it is keeps no snapshot: a reading of it is at most its cache lifetime, and a window not yet read reads the rows as they are then (architecture, "Large tables"). |
+ * | Pivot steps | Herceg skips them: the source reads no pivot. |
  */
 
-/** Whole fixtures that do not apply, by name, with why. */
-const NOT_APPLYING: Record<string, string> = {
-  "string order": "text sorts as the database's collation orders it",
-  "missing values and NaN": "infinities travel as missing values",
-};
-
-/** Steps of a fixture that do not apply: a filter, an insert, and a grouping by a column with infinities. */
+/** A fixture without the steps left out (above). */
 function applying(fixture: SourceFixture): SourceFixture {
-  const infinite = new Set(
-    Object.entries(fixture.columns)
-      .filter(([, column]) =>
-        column.values.some((value) => typeof value === "object" && value !== null),
-      )
-      .map(([name]) => name),
-  );
   return {
     ...fixture,
     steps: fixture.steps.filter((step) => {
-      if ("insert" in step) return false;
-      if (step.query.filter !== undefined) return false;
-      return !(step.query.group?.by ?? []).some((field) => infinite.has(field));
+      if ("insert" in step || "labels" in step) return false;
+      const query = step.query;
+      if (query.filter !== undefined) return false;
+      if (query.timeZone !== undefined || query.weekStart !== undefined) return false;
+      return !("group" in query && (query.group?.by ?? []).some((by) => typeof by !== "string"));
     }),
   };
 }
 
-const FIXTURES = GRID_SOURCE_FIXTURES.filter((fixture) => !(fixture.name in NOT_APPLYING)).map(
-  applying,
-);
+const FIXTURES = GRID_SOURCE_FIXTURES.map(applying);
 
 /** A fixture's value as SQLite stores it: a time as ISO text, an infinity as SQLite's. */
 function stored(value: FixtureValue, kind: string): string | number | null {
@@ -170,6 +162,8 @@ describe("Herceg's conformance fixtures against a table that reads on", () => {
           const columns = (result.result as ResultSet).columns;
           return tableSource({
             columns,
+            // As the server says of an answer the row limit cut, from the dialect's declaration.
+            textEquality: sqlite.textOrderTotal ? "identical" : "source",
             read: async (ask) =>
               answered(
                 await runEvents(admin, runRoutes.queryWindow, {
@@ -189,10 +183,8 @@ describe("Herceg's conformance fixtures against a table that reads on", () => {
     );
     expect(report.failures).toEqual([]);
     expect(report.checked).toBeGreaterThan(0);
-  });
-
-  it("names every fixture it does not apply whole", () => {
-    const names = GRID_SOURCE_FIXTURES.map((fixture) => fixture.name);
-    for (const name of Object.keys(NOT_APPLYING)) expect(names).toContain(name);
+    console.info(
+      `Herceg's conformance: ${report.checked} checked, ${report.notApplicable} not applying, ${report.skipped} skipped.`,
+    );
   });
 });

@@ -348,6 +348,30 @@ describe("an engine registered from outside", () => {
     });
   });
 
+  it("says its answers' text compares as its dialect declares, which a table's groups follow", async () => {
+    // The toy's SQL, declared as an engine whose collation sets case aside would declare it.
+    const { server, admin, source } = await withToy({
+      driver: toyDriver("toy", { binds: true, sessions: [] }),
+      dialect: { ...toyDialect, textOrderTotal: false },
+    });
+    const limits = server.services.pipeline.limits;
+    limits.defaultRows = 2;
+    const query: StructuredQuery = {
+      type: "structured",
+      version: 1,
+      datasourceId: source.id,
+      source: { type: "table", schema: null, table: "sales" },
+      stages: [{}],
+    };
+    const cut = await runResult(admin, runRoutes.adHoc, { body: { query } });
+    expect(cut).toMatchObject({ truncated: true, textEquality: "source" });
+    // An answer that holds every row says nothing of it.
+    limits.defaultRows = 100;
+    const whole = await runResult(admin, runRoutes.adHoc, { body: { query } });
+    expect(whole.truncated).toBe(false);
+    expect(whole.textEquality).toBeUndefined();
+  });
+
   it("records what a failed run read, and its totals once the engine has them", async () => {
     const { server, admin, source } = await withToy({
       driver: toyDriver("toy", { binds: true, sessions: [] }),

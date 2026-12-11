@@ -108,6 +108,7 @@ export function RemoteGridView({
   const source = useMemo(() => {
     const made = tableSource({
       columns: result.columns,
+      textEquality: result.textEquality,
       read: (ask, signal) => latestReads.current.read(ask, signal),
       sorted: pageSort,
       onReading: (state) => setHeard({ source: made, state }),

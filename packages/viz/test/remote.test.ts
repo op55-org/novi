@@ -346,6 +346,44 @@ describe("a table's source", () => {
     ]);
   });
 
+  it("declares the database's text order and equality, and no infinities", () => {
+    // Equality is the database's own unless the answer says its text is equal only when identical.
+    expect(tableSchema(COLUMNS)).toMatchObject({
+      textOrder: "source",
+      textEquality: "source",
+      infinities: false,
+    });
+    expect(tableSchema(COLUMNS, "answer", "identical").textEquality).toBe("identical");
+    const source = tableSource({
+      columns: COLUMNS,
+      read: async () => {
+        throw new Error("Nothing is read.");
+      },
+      textEquality: "identical",
+    });
+    expect(source.schema.textEquality).toBe("identical");
+  });
+
+  it("refuses a time's buckets, a number's bins, and an aggregate by name", () => {
+    const refused = (query: Parameters<typeof viewOfQuery>[0]) => {
+      try {
+        viewOfQuery(query);
+      } catch (error) {
+        return error instanceof GridSourceError ? error.code : String(error);
+      }
+      return "answered";
+    };
+    expect(
+      refused({ ...QUERY, group: { by: [{ field: "at", unit: "day" }], aggregate: [] } }),
+    ).toBe("unsupported-query");
+    expect(
+      refused({ ...QUERY, group: { by: [{ field: "amount", bin: { step: 5 } }], aggregate: [] } }),
+    ).toBe("unsupported-query");
+    expect(
+      refused({ ...QUERY, group: { by: ["name"], aggregate: [{ aggregate: "customers" }] } }),
+    ).toBe("unsupported-query");
+  });
+
   it("writes a query's sort, groups, and totals as a view", () => {
     expect(
       viewOfQuery(

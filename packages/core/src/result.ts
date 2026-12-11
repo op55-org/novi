@@ -147,6 +147,14 @@ export const resultSetSchema = z.object({
       z.strictObject({ code: z.string().max(64), message: z.string().max(1000) }),
     ])
     .optional(),
+  /**
+   * Beside `readsOn`: how the database the table reads on in finds two
+   * texts equal, as its dialect declares (`textOrderTotal`): only when they
+   * are the same text (`identical`), or by a collation of its own that sets
+   * case, accents, or blanks aside (`source`), so groups of its text are
+   * made by it. Absent, a table takes it to be the database's own.
+   */
+  textEquality: z.enum(["identical", "source"]).optional(),
   /** How long the data source took, in milliseconds. */
   durationMs: z.number().min(0),
   /**

@@ -2785,24 +2785,35 @@ server to the rows they select.
 
 **Herceg's conformance**
 
-`apps/server/test/windows-conformance.test.ts` runs Herceg's fixtures for
-a remote source (`herceg/grid/conformance`) against the table's source in
-`packages/viz`, reading through the query window route of a test server
-on SQLite. Of their 46 steps, 17 apply, and they pass. The others:
+The table's source declares what the database does otherwise than
+Herceg's defaults (`tableSchema` in `packages/viz`): text in the
+database's order, whatever its engine (`textOrder: "source"`); text equal
+as the dialect declares (`textEquality`: `identical` where its text
+orders totally, `textOrderTotal`, else `source`), which the answer the row
+limit cut carries (`ResultSet.textEquality`); and no infinities
+(`infinities: false`), since the server sends a double's as missing.
 
-| Fixture or steps | Why they do not apply |
+`apps/server/test/windows-conformance.test.ts` runs Herceg's fixtures for
+a remote source (`herceg/grid/conformance`) against that source, reading
+through the query window route of a test server on SQLite. Of their 107
+steps, 24 are checked, and pass; 8 do not apply, since they assume UTF-16
+order or infinities; 21 are pivot steps, which Herceg skips; and 54 are
+left out:
+
+| Left out | Why |
 | --- | --- |
-| String order | Herceg orders text by UTF-16 code units; Novi as the engine collates it. |
-| Missing values and NaN, and groups of a column holding an infinity | Herceg sorts and groups infinities as values; Novi reads a double's infinities as missing. |
-| Steps that insert rows | They expect a snapshot to hide rows added after it; a reading of a live database claims no such thing (What a snapshot is, above). |
 | Steps that filter | A table is filtered by the page's filters; the source refuses a filter of the grid's (`unsupported-query`). |
+| The check of a source's own text order and equality | It filters by each group's key, which the source refuses: Herceg's fixtures do not check the order and equality the source declares. |
+| Steps grouping by a time's bucket or a number's bin, or naming the zone or week start that shape them | The database groups a table by its columns' values only (below); the source refuses buckets and bins. |
+| Steps that insert rows | They expect a snapshot to hide rows added after it; a reading of a live database claims no such thing (What a snapshot is, above). |
 
 **Not in this piece**
 
 - Pivots, and groups by a time's bucket or a number's bin, in the
   database. The view leaves room for both (grouping kinds, aggregates by
-  name, a version). Herceg's remote grid has buckets and bins in its
-  checkout, not in the build Novi vendors; its pivot is designed.
+  name, a version), and the build of Herceg Novi vendors has both
+  (`createRemotePivotModel`, buckets and bins in a remote grid's groups);
+  the table's source refuses them until they are taken up.
 - A combined question over several data sources, public links, and signed
   embeds: their tables stay bounded.
 - Filtering in a table's headers, beyond the page's filters and drills.

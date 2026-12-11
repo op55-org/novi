@@ -1892,7 +1892,8 @@ async function normalize(context: RunContext): Promise<void> {
     truncated: collected.truncated,
     ...(statement.someRows === undefined ? {} : { someRows: statement.someRows }),
     // A result the limit cut says whether its table reads on: a question written by hand by its
-    // columns as they came, which only its language and a header's sort decide.
+    // columns as they came, which only its language and a header's sort decide; and how its
+    // database finds texts equal, which its groups follow.
     ...(collected.truncated && context.window === null
       ? {
           readsOn:
@@ -1906,6 +1907,7 @@ async function normalize(context: RunContext): Promise<void> {
               viewEngine(need(context.dialect, "load")),
               context.language?.id ?? null,
             ),
+          textEquality: need(context.dialect, "load").textOrderTotal ? "identical" : "source",
         }
       : {}),
     durationMs: executed.durationMs,

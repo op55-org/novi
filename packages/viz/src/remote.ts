@@ -19,6 +19,7 @@ import type { GridColumn } from "herceg/grid/model";
 import {
   type GridAggregate,
   type GridFieldKind,
+  type GridGroupBy,
   type GridQuery,
   type GridSchema,
   type GridSource,
@@ -54,10 +55,11 @@ import { FALSE_LABEL, TRUE_LABEL } from "./table.ts";
  * every window of it, and a reading the server says has expired is a
  * snapshot expired, which the grid offers to refresh.
  *
- * What the remote grid shows differs from the local table in two ways,
- * both until Herceg can do otherwise: a number that may not fit a double
- * (whole numbers past 2^53, exact decimals) is text with its digits, and
- * takes no total; and text is sorted as the database orders it.
+ * What the remote grid shows differs from the local table in two ways: a
+ * number that may not fit a double (whole numbers past 2^53, exact
+ * decimals) is text with its digits, and takes no total, until Herceg can
+ * do otherwise; and text is sorted and grouped as the database orders and
+ * compares it, which the source's schema declares (`tableSchema`).
  */
 
 /** What a table's source asks of the server: a window of the page's answer under a view. */
@@ -89,6 +91,8 @@ export interface TableSourceOptions {
   read: WindowReader;
   /** The source's name in Herceg's queries; field rules naming a table match it. */
   name?: string | undefined;
+  /** How the answer's database finds texts equal (`ResultSet.textEquality`). */
+  textEquality?: ResultSet["textEquality"];
   /** Hears each reading as its windows arrive. */
   onReading?: ((state: ReadingState) => void) | undefined;
   /**
@@ -115,10 +119,18 @@ export function remoteFieldKind(
   return "category";
 }
 
-/** The schema of a remote grid over an answer's columns: no key, since rows are read by their place. */
+/**
+ * The schema of a remote grid over an answer's columns: no key, since rows
+ * are read by their place. Text is in the database's order, whatever its
+ * engine (a collation, or bytes, which are not UTF-16's code units), and
+ * equal as the answer says its database finds texts equal
+ * (`ResultSet.textEquality`; the database's own where it does not say). It
+ * holds no infinities: the server sends a double's as missing values.
+ */
 export function tableSchema(
   columns: readonly Pick<ResultColumn, "name" | "baseType" | "encoding">[],
   name = "answer",
+  textEquality: ResultSet["textEquality"] = "source",
 ): GridSchema {
   const fields: Record<string, GridFieldKind> = {};
   for (const column of columns) fields[column.name] = remoteFieldKind(column);
@@ -127,6 +139,9 @@ export function tableSchema(
     version: columns.map((column) => `${column.name}:${fields[column.name]}`).join("\u0000"),
     fields,
     key: null,
+    textOrder: "source",
+    textEquality,
+    infinities: false,
   };
 }
 
@@ -150,7 +165,7 @@ export function viewOfQuery(query: GridQuery, totals?: readonly GridAggregate[])
   if (group !== undefined) {
     const named = new Set(group.aggregate.map((aggregate) => aggregate.as));
     view.groups = {
-      by: group.by.map((column) => ({ kind: "value" as const, column })),
+      by: groupFields(group.by).map((column) => ({ kind: "value" as const, column })),
       aggregates: group.aggregate.map(viewAggregate),
       sort: (group.sort ?? []).map(
         (key): ViewGroupSort => ({
@@ -169,13 +184,38 @@ export function viewOfQuery(query: GridQuery, totals?: readonly GridAggregate[])
 const direction = (key: SortKey): "asc" | "desc" => (key.order === "descending" ? "desc" : "asc");
 
 function viewAggregate(aggregate: GridAggregate): ViewAggregate {
+  const name = aggregateName(aggregate);
   if (aggregate.op === "count" && aggregate.field === undefined) {
-    return { name: aggregate.as, of: { kind: "rows" } };
+    return { name, of: { kind: "rows" } };
   }
   const field = aggregate.field;
-  if (field === undefined) throw refuse("invalid-query", "An aggregate names no column.");
+  if (field === undefined || aggregate.op === undefined) {
+    throw refuse("invalid-query", "An aggregate names no column.");
+  }
   const fn = aggregate.op === "mean" ? "avg" : aggregate.op;
-  return { name: aggregate.as, of: { kind: "column", function: fn, column: field } };
+  return { name, of: { kind: "column", function: fn, column: field } };
+}
+
+/**
+ * The columns a query groups by. The database groups a table by its
+ * columns' values; a time's calendar buckets and a number's bins are not
+ * asked for, and are refused.
+ */
+function groupFields(by: readonly GridGroupBy[]): string[] {
+  return by.map((grouping) => {
+    if (typeof grouping !== "string") {
+      throw refuse("unsupported-query", "This table groups by its columns' values only.");
+    }
+    return grouping;
+  });
+}
+
+/** An aggregate's name in a window. The source computes no aggregate by name, and refuses one. */
+function aggregateName(aggregate: GridAggregate): string {
+  if (aggregate.aggregate !== undefined) {
+    throw refuse("unsupported-query", "This table computes no aggregate by name.");
+  }
+  return aggregate.as;
 }
 
 /** A list of a reading: the places given in it by the offset each stands at, and its end where known. */
@@ -206,7 +246,7 @@ function sourceError(error: unknown): unknown {
  * `read` asks the server for. See the module's description.
  */
 export function tableSource(options: TableSourceOptions): TableSource {
-  const schema = tableSchema(options.columns, options.name);
+  const schema = tableSchema(options.columns, options.name, options.textEquality);
   const byName = new Map(options.columns.map((column) => [column.name, column]));
   const readings = new Map<string, Reading>();
   let made = 0;
@@ -394,9 +434,10 @@ export function tableSource(options: TableSourceOptions): TableSource {
       const answer = await ask(reading, view, { part: "totals" }, signal);
       const columns: Record<string, Float64Array> = {};
       for (const aggregate of request.aggregate) {
-        const index = answer.result.columns.findIndex((column) => column.name === aggregate.as);
+        const name = aggregateName(aggregate);
+        const index = answer.result.columns.findIndex((column) => column.name === name);
         const value = index < 0 ? null : valueAt(answer.result.data[index] ?? [], 0);
-        columns[aggregate.as] = Float64Array.of(typeof value === "number" ? value : Number.NaN);
+        columns[name] = Float64Array.of(typeof value === "number" ? value : Number.NaN);
       }
       return { revision: request.revision, snapshot, columns };
     },
@@ -527,7 +568,8 @@ function groupColumns(
     }
   }
   for (const aggregate of request.query.group?.aggregate ?? []) {
-    columns[aggregate.as] = windowColumn("number", valuesOf(results, aggregate.as).values, false);
+    const name = aggregateName(aggregate);
+    columns[name] = windowColumn("number", valuesOf(results, name).values, false);
   }
   return columns;
 }
@@ -596,7 +638,7 @@ export function remoteGridModelOptions(
 /** What a click reads of a remote grid's model. */
 interface ClickedGrid {
   readonly rowCount: number;
-  readonly query: { readonly group?: { readonly by: readonly string[] } | undefined };
+  readonly query: { readonly group?: { readonly by: readonly GridGroupBy[] } | undefined };
   row(rowIndex: number): RemoteGridRow;
   rowValues(rowIndex: number): (field: string) => number | string | null;
 }
@@ -622,8 +664,9 @@ export function remoteCellClick(
   if (row.kind === "group") {
     const by = model.query.group?.by ?? [];
     for (const [level, value] of row.key.entries()) {
+      // A table groups by its columns' values only (`groupFields`).
       const field = by[level];
-      if (field !== undefined) values[field] = value;
+      if (typeof field === "string") values[field] = value;
     }
     return { kind: "row", values };
   }
