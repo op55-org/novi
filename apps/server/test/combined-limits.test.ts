@@ -428,3 +428,98 @@ describe("kept inputs, zones, and downloads", () => {
     expect(lines[1]).toBe("1,Ada,gold");
   });
 });
+
+describe("a combined download", () => {
+  let world: CombinedWorld;
+  beforeAll(async () => {
+    world = await buildCombinedWorld({
+      numbers: 5_000,
+      runLimits: { maxResultBytes: 2_000_000, queueWaitMs: 2_000 },
+    });
+  }, 120_000);
+  afterAll(() => world?.stop());
+
+  /**
+   * Numbers of Shop with their customers of Shop copy: 5,000 rows, about
+   * 600 kB as a result counts them, more than a download's stream queues.
+   */
+  const withNames = (): StructuredQuery => ({
+    ...world.table("shop", "numbers"),
+    stages: [
+      {
+        joins: [join(world, "c", "copy", "customers", ["customer_id", "id"])],
+        fields: [col("id"), col("label"), col("name", { join: "c" })],
+        orderBy: [{ by: col("id"), direction: "asc" }],
+      },
+    ],
+  });
+  /** Numbers of Shop with the numbers of Shop copy of the same customer: millions of rows. */
+  const sameCustomer = (): StructuredQuery => ({
+    ...world.table("shop", "numbers"),
+    stages: [
+      {
+        joins: [join(world, "o", "copy", "numbers", ["customer_id", "customer_id"])],
+        fields: [col("label"), col("label", { join: "o" })],
+      },
+    ],
+  });
+
+  it("holds no place to combine while nobody reads it, and another's question is served at once", async () => {
+    const { combining, memory } = world.server.services.pipeline;
+    const query = withNames();
+    const unread = await Promise.all(
+      [0, 1].map(() =>
+        rawRequest(world.server, world.clients.builder, runRoutes.downloadAdHoc, {
+          body: { query, format: "csv" },
+        }),
+      ),
+    );
+    expect(unread.map((response) => response.status)).toEqual([200, 200]);
+    // Both answers are combined and held as results are, and neither holds a place to combine.
+    expect(combining.taken).toBe(0);
+    expect(memory.held).toBeGreaterThan(0);
+    expect(memory.held).toBeLessThanOrEqual(2 * 2_000_000);
+    const answer = await runResult(world.clients.analyst, runRoutes.adHoc, {
+      body: { query: { ...query, stages: [{ ...query.stages[0], limit: 10 }] } },
+    });
+    expect(answer.rowCount).toBe(10);
+    expect(combining.waiting).toBe(0);
+    // Read at last, each is the whole answer; then nothing is held.
+    for (const response of unread) {
+      const lines = (await response.text())
+        .replace(/^\uFEFF/, "")
+        .split("\r\n")
+        .slice(0, -1);
+      expect(lines).toHaveLength(5_001);
+      expect(lines[1]).toBe(`1,${"1".padStart(80, "0")},Bo`);
+    }
+    for (let round = 0; round < 500 && memory.held > 0; round++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(memory.held).toBe(0);
+  });
+
+  it("is refused when its answer is larger than one result may hold, and says what to do", async () => {
+    const { combining, memory } = world.server.services.pipeline;
+    const response = await rawRequest(
+      world.server,
+      world.clients.builder,
+      runRoutes.downloadAdHoc,
+      {
+        body: { query: sameCustomer(), format: "csv" },
+      },
+    );
+    expect(response.status).toBe(422);
+    const body = (await response.json()) as { error: { code: string; message: string } };
+    expect(body.error).toEqual({
+      code: "query-too-large",
+      message:
+        "This combined question's answer is larger than Novi holds of one answer to download it. Filter or summarize the question, or download each data source's part as a question of its own.",
+    });
+    expect(combining.taken).toBe(0);
+    for (let round = 0; round < 500 && memory.held > 0; round++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(memory.held).toBe(0);
+  });
+});

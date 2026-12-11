@@ -24,7 +24,9 @@ import { QUEUE_BYTES } from "./stream.ts";
  * - **Limits of its own.** At most `downloadMaxRows` rows and about
  *   `downloadMaxBytes` read, within `downloadTimeoutMs`; the file ends at
  *   the row or byte limit. It holds a place at the data source until its
- *   last row is written.
+ *   last row is written. A question over several data sources is combined
+ *   whole and held as a result before the first byte (`openCombined`), so
+ *   it holds no place to combine while it is written.
  * - **Exact values.** Values are written as the data source gave them:
  *   numbers sent as digits stay digits (never rounded through a double),
  *   text as it is, a time sent as text as written. A time sent as a number

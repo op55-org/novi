@@ -3,11 +3,15 @@ import {
   type CombiningDatabase,
   collect,
   type Driver,
+  type DriverValue,
   type Kept,
   type KeptColumn,
   keptInstant,
   type LoadedColumn,
+  type RunEnd,
   type RunHandle,
+  stoppedError,
+  valueBytes,
 } from "@novi/connectors";
 import {
   type ColumnDecoding,
@@ -867,7 +871,7 @@ async function startCombining(
   read: ReadInputs,
   times: Times,
   signal: AbortSignal,
-  run: { maxRows: number; maxBytes: number },
+  run: { maxRows: number; maxBytes: number; deadline: number },
 ): Promise<Combining> {
   const combined = need(context.combined, "plan");
   const { limits } = context.env.services.pipeline;
@@ -899,7 +903,7 @@ async function startCombining(
     const handle = await database.run(statement.request, {
       runId: context.runId,
       signal,
-      timeoutMs: Math.max(1, context.deadline - Date.now()),
+      timeoutMs: Math.max(1, run.deadline - Date.now()),
       maxRows: run.maxRows,
       maxBytes: run.maxBytes,
     });
@@ -956,6 +960,7 @@ export async function executeCombined(
     combining = await startCombining(context, read, times, control.signal, {
       maxRows: need(context.statement, "compile").maxRows + 1,
       maxBytes: limits.maxResultBytes,
+      deadline: context.deadline,
     });
     // Room for the answer, asked once the inputs' values are given back.
     hold = await waited(memory.reserve(limits.maxResultBytes, control.signal, turnBy));
@@ -992,53 +997,121 @@ export async function executeCombined(
   }
 }
 
-/** A combined download under way: the combining step's rows, and how to end it. */
+/**
+ * A combined download's answer, combined and held: its rows to write, and
+ * how to end it. The database it was combined in is gone and its place to
+ * combine given back; what it holds is counted with the server's results.
+ */
 export interface CombinedDownload {
   handle: RunHandle;
   statement: CompiledStatement;
   sourceZone: string;
-  /** Ends it: closes the database and gives back the place to combine; once. */
+  /** Gives back the memory its rows hold; once. */
   close(): void;
 }
 
 /**
- * Starts a combined question's download: its inputs, then the combining
- * step, whose rows the caller reads as it writes them, within the
- * download's own limits.
+ * Prepares a combined question's download: its inputs, then the combining
+ * step, run to its end as a result is, before the file's first byte. It is
+ * finished within a run's time (`timeoutMs`, within the download's own), and
+ * held as a result is held: room for `maxResultBytes` is taken from the
+ * server's result memory, and an answer larger than that is refused, never
+ * cut. The combining database is closed and its place given back before
+ * this returns, so a download read slowly, or not at all, holds neither.
  */
 export async function openCombined(
   context: RunContext,
   signal: AbortSignal,
-  run: { maxRows: number; maxBytes: number },
+  run: { maxRows: number },
 ): Promise<CombinedDownload> {
-  const { limits, combining: places } = context.env.services.pipeline;
+  const { limits, combining: places, memory } = context.env.services.pipeline;
   const progress = context.env.progress;
   const read = await readInputs(context, signal, (state) => progress?.(state));
   let placeBack: (() => void) | null = null;
+  let combining: Combining | null = null;
+  let hold: MemoryHold | null = null;
   try {
     const times = timesOf(context, read.kept);
     checkWork(context, signal);
-    const waitStarted = Date.now();
-    placeBack = await places.enter(signal, performance.now() + limits.queueWaitMs);
-    context.deadline += Date.now() - waitStarted;
-    const combining = await startCombining(context, read, times, signal, run);
-    const back = placeBack;
+    const turnBy = performance.now() + limits.queueWaitMs;
+    const waited = async <T>(wait: Promise<T>): Promise<T> => {
+      const from = Date.now();
+      const got = await wait;
+      context.deadline += Date.now() - from;
+      return got;
+    };
+    placeBack = await waited(places.enter(signal, turnBy));
+    const deadline = Math.min(context.deadline, Date.now() + limits.timeoutMs);
+    combining = await startCombining(context, read, times, signal, {
+      maxRows: run.maxRows,
+      maxBytes: limits.maxResultBytes,
+      deadline,
+    });
+    hold = await waited(memory.reserve(limits.maxResultBytes, signal, turnBy));
+    const rows: DriverValue[][] = [];
+    let bytes = 0;
+    const batches = combining.handle.batches[Symbol.asyncIterator]();
+    let end: RunEnd;
+    for (;;) {
+      checkWork(context, signal);
+      if (Date.now() >= deadline) throw stoppedError("timeout");
+      const next = await batches.next();
+      if (next.done) {
+        end = next.value;
+        break;
+      }
+      for (const row of next.value) {
+        rows.push(row);
+        for (const value of row) bytes += valueBytes(value);
+      }
+    }
+    if (!end.complete && end.cut === "bytes") throw downloadTooLarge();
+    hold.shrink(bytes);
+    const answer: Combining = combining;
+    // The answer is held: the database it was combined in, and its place, are not needed.
+    combining = null;
+    answer.close();
+    placeBack();
+    placeBack = null;
+    const held = hold;
+    hold = null;
     let closed = false;
     return {
-      ...combining,
+      handle: { ...answer.handle, batches: replay(rows, end) },
+      statement: answer.statement,
+      sourceZone: answer.sourceZone,
       close: () => {
         if (closed) return;
         closed = true;
-        combining.close();
-        back();
+        held.release();
       },
     };
   } catch (error) {
-    placeBack?.();
+    hold?.release();
     throw error;
   } finally {
     read.release();
+    combining?.close();
+    placeBack?.();
   }
+}
+
+/** A combined answer larger than one result may hold, refused for a download. */
+function downloadTooLarge(): NoviError {
+  return new NoviError(
+    "query-too-large",
+    "This combined question's answer is larger than Novi holds of one answer to download it. Filter or summarize the question, or download each data source's part as a question of its own.",
+  );
+}
+
+/** Held rows handed over as a run's batches, ending as the run ended. */
+async function* replay(
+  rows: readonly DriverValue[][],
+  end: RunEnd,
+): AsyncGenerator<DriverValue[][], RunEnd> {
+  const size = 1_000;
+  for (let at = 0; at < rows.length; at += size) yield rows.slice(at, at + size);
+  return end;
 }
 
 /** Each input's statement, under its data source's name, for "View the SQL". */

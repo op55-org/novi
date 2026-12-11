@@ -22,9 +22,11 @@ export const ERROR_CODES = [
   /** The data source refused or failed the statement. */
   "query-failed",
   /**
-   * A question over several data sources hands more values to the step
-   * that combines them than the server allows: `details` is
-   * `combinedTooLargeSchema`. Refused, never cut.
+   * A question over several data sources is larger than the server allows:
+   * its inputs hand more values to the step that combines them (`details`
+   * is `combinedTooLargeSchema`), an input or the combining step needs more
+   * than Novi gives one, or a download's answer more than one result may
+   * hold. Refused, never cut.
    */
   "query-too-large",
   /** The statement ran longer than allowed, or was cancelled. */

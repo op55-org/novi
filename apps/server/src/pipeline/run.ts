@@ -609,11 +609,10 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
     let statement = need(context.statement, "compile");
     let handle: RunHandle;
     if (context.combined) {
-      // Its inputs run as any run's; the step that combines them is read as it is written.
+      // Its inputs run as any run's; the step that combines them ends, and is held, before the file starts.
       const combining = await openCombined(context, signal, {
         // One more than kept, so a file cut by the limit is known to be.
         maxRows: statement.maxRows + 1,
-        maxBytes: limits.downloadMaxBytes,
       });
       release = combining.close;
       handle = combining.handle;
