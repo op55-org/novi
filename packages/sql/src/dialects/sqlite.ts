@@ -17,6 +17,7 @@ import {
   quoteWith,
   quotientOf,
   scaleOf,
+  singleKeyOrder,
   spaced,
 } from "./common.ts";
 
@@ -298,6 +299,10 @@ export const sqlite: Dialect = {
   joinText: (parts) => sql`(${join(parts, " || ")})`,
   output: (value) => plainOutput(sqlite, value),
   limit: limitClause,
+  // A rowid table is kept in rowid order, which an integer primary key is,
+  // and any other key has an index; SQLite reads either in order and drops
+  // the sort ("Sorting By Rowid", the query planner's documentation).
+  freeOrder: singleKeyOrder,
   mapError(error) {
     // SQLite's own SUM and Novi's whole-number functions say so past 64 bits.
     if (/integer overflow/i.test(String(errorField(error, "message") ?? ""))) {

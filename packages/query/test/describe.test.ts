@@ -277,7 +277,10 @@ group("sentence", () => {
           limit: 10,
         }),
       ),
-    ).toBe("Orders where Created at is in the previous 30 days , first 10 rows");
+    ).toBe("Orders where Created at is in the previous 30 days , any 10 rows");
+    expect(
+      text(ordersQuery({ orderBy: [{ by: col("total"), direction: "desc" }], limit: 10 })),
+    ).toBe("Orders , sorted by Total, largest first , first 10 rows");
     expect(
       text(
         ordersQuery(
@@ -289,6 +292,36 @@ group("sentence", () => {
         ),
       ),
     ).toBe("Count from Orders by Status , keeping rows where Count is more than 1,000");
+  });
+
+  it("says which rows a limit takes: the first in an order, any in none", () => {
+    const limits = (query: Parameters<typeof sentence>[0]) =>
+      sentence(query, metadata)
+        .filter((part) => part.kind === "limit")
+        .map((part) => part.text);
+    const count = { aggregations: [{ name: "count", expr: call("count", []) }] };
+    const byStatus = { ...count, breakouts: [{ name: "status", expr: col("status") }] };
+    // A summary with no sort is sorted by its groupings, unless it has a limit of its own.
+    expect(limits(ordersQuery({ ...byStatus, limit: 5 }))).toEqual(["any 5 rows"]);
+    expect(
+      limits(
+        ordersQuery({
+          ...byStatus,
+          orderBy: [{ by: { type: "output", name: "count" }, direction: "desc" }],
+          limit: 5,
+        }),
+      ),
+    ).toEqual(["first 5 rows"]);
+    // A later step that only narrows keeps the order of the one before, or its lack of one.
+    expect(limits(ordersQuery(byStatus, { limit: 3 }))).toEqual(["first 3 rows"]);
+    expect(limits(ordersQuery({ limit: 1 }))).toEqual(["any row"]);
+    expect(
+      limits(ordersQuery({ orderBy: [{ by: col("total"), direction: "asc" }] }, { limit: 3 })),
+    ).toEqual(["first 3 rows"]);
+    expect(limits(ordersQuery({ ...byStatus, limit: 10 }, { limit: 3 }))).toEqual([
+      "any 10 rows",
+      "any 3 rows",
+    ]);
   });
 
   it("writes filters in words", () => {

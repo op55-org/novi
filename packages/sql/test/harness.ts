@@ -32,20 +32,24 @@ export function compileFor(
   });
 }
 
-/** Runs a query built for each engine; returns each engine's decoded rows. */
+/**
+ * Runs a query built for each engine; returns each engine's decoded rows,
+ * by its name (two engines may share a dialect's id, as PGlite and the
+ * PostgreSQL server do).
+ */
 export async function runOn(
   engines: readonly Engine[],
   build: (engine: EngineId) => StructuredQuery,
   options: RunOptions = {},
-): Promise<Map<EngineId, Value[][]>> {
-  const results = new Map<EngineId, Value[][]>();
+): Promise<Map<string, Value[][]>> {
+  const results = new Map<string, Value[][]>();
   for (const engine of engines) {
     const compiled = compileFor(engine, build(engine.id), options);
     const rows = await run(engine, compiled.request, compiled.decoding, {
       reportTimeZone: options.reportTimeZone ?? "UTC",
       sourceTimeZone: options.sourceTimeZone ?? "UTC",
     });
-    results.set(engine.id, tidy(rows));
+    results.set(engine.name, tidy(rows));
   }
   return results;
 }

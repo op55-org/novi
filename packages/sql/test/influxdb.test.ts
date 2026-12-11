@@ -480,8 +480,9 @@ describe("InfluxDB `time` on a server", () => {
       [Date.parse("2026-02-01T05:00:00Z"), 2],
       [Date.parse("2026-03-01T05:00:00Z"), 2],
     ]);
+    // The drill has no sort: its rows come in no particular order.
     const march = await count(clickedMonth(Date.parse("2026-03-01T05:00:00Z")));
-    expect(march.map((row) => row[1])).toEqual(["a", "b"]);
+    expect(march.map((row) => row[1]).sort()).toEqual(["a", "b"]);
   });
 
   it("says what to do where the filters on time leave no time, which InfluxDB refuses", async (context) => {
@@ -505,7 +506,8 @@ describe("InfluxDB `time` on a server", () => {
     expect(await at("<")).toEqual([[0]]);
     expect(await at(">")).toEqual([[2]]);
     expect(await at(">=")).toEqual([[4]]);
-    expect(await count(cpuQuery({ fields: [col("time")] }))).toEqual([
+    const times = await count(cpuQuery({ fields: [col("time")] }));
+    expect(times.sort((a, b) => Number(a[0]) - Number(b[0]))).toEqual([
       [Date.parse("2026-03-01T04:59:59.999Z")],
       [Date.parse("2026-03-01T04:59:59.999Z")],
       [Date.parse("2026-03-01T05:00:00.000Z")],

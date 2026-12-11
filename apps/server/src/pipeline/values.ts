@@ -35,10 +35,10 @@ import { type RunEnvironment, type RunSpec, runQuery } from "./run.ts";
  *
  * - **A statement the engine can stop early.** The distinct values of one
  *   column, missing ones left out, narrowed by a search (a substring,
- *   ignoring case), with a limit and no order: runs ask for one more than
- *   they keep, so they know whether there are more. A list that is complete
- *   is sorted afterwards on the server; one that is not (`truncated`) stays
- *   in the order found.
+ *   ignoring case), in a step with a limit and no sort, which takes some
+ *   rows: runs ask for one more than they keep, so they know whether there
+ *   are more. A list that is complete is sorted afterwards on the server;
+ *   one that is not (`truncated`) stays in the order found.
  * - **Their own limits.** At most `valuesMaxRows` values, within
  *   `valuesTimeoutMs` for the whole request, waiting for a place at the data
  *   source included. A list out of time is not an error: it is incomplete
@@ -232,18 +232,31 @@ async function fromProfileOf(
   return fromProfile(field.fingerprint, access, typeOf(field.baseType), search);
 }
 
-/** Runs a list's statement: at most `wanted` values in the engine's order, within the listing's time. */
+/**
+ * Runs a list's query, whose last step lists the values: at most `wanted`
+ * of them, any ones, within the listing's time. The step takes one more
+ * than kept and no sort, so it takes some rows (`ResolvedStage.someRows`),
+ * which the engine may stop at, and a list cut short is known to be.
+ */
 async function listByRunning(
   time: ListingTime,
-  spec: Omit<RunSpec, "rowLimit" | "unordered" | "timeoutMs">,
+  spec: Omit<RunSpec, "rowLimit" | "timeoutMs" | "source">,
+  query: StructuredQuery,
   wanted: number,
 ): Promise<Listed> {
   if (time.over()) return OUT_OF_TIME;
+  const last = query.stages.length - 1;
+  const some: StructuredQuery = {
+    ...query,
+    stages: query.stages.map((stage, index) =>
+      index === last ? { ...stage, limit: wanted + 1 } : stage,
+    ),
+  };
   try {
     const result = await runQuery(time.env, {
       ...spec,
+      source: { type: "query", query: some },
       rowLimit: wanted,
-      unordered: true,
       timeoutMs: Math.max(1, time.until - Date.now()),
     });
     return { values: valuesOf(result), complete: !result.truncated, timedOut: false };
@@ -320,19 +333,13 @@ export async function fieldValues(
     fromProfile(row.fingerprint, access, type, search) ??
     (await listByRunning(
       listingTime(env),
-      {
-        kind: "field-values",
-        origin: "composed",
-        source: {
-          type: "query",
-          query: distinctValuesQuery(
-            row.datasourceId,
-            { schema: row.schema, name: row.table },
-            col(row.name),
-            searchFilter(col(row.name), type, search),
-          ),
-        },
-      },
+      { kind: "field-values", origin: "composed" },
+      distinctValuesQuery(
+        row.datasourceId,
+        { schema: row.schema, name: row.table },
+        col(row.name),
+        searchFilter(col(row.name), type, search),
+      ),
       wanted,
     ));
   return answer([listed], [], wanted);
@@ -404,12 +411,8 @@ function planList(env: RunEnvironment, wire: CardWire): ListPlan | null {
         (await fromProfileOf(env, query.datasourceId, table, column, "view", search)) ??
         listByRunning(
           time,
-          {
-            kind: "parameter-values",
-            origin: "saved",
-            source: { type: "query", query: values },
-            dashboardId: wire.dashboardId,
-          },
+          { kind: "parameter-values", origin: "saved", dashboardId: wire.dashboardId },
+          values,
           wanted,
         ),
     };
@@ -482,11 +485,11 @@ function planList(env: RunEnvironment, wire: CardWire): ListPlan | null {
         {
           kind: "parameter-values",
           origin: "saved",
-          source: { type: "query", query: values },
           dashboardId: wire.dashboardId,
           wiring: others,
           values: applied,
         },
+        values,
         wanted,
       ),
   };

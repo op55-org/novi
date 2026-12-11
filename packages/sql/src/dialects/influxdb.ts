@@ -1045,6 +1045,8 @@ export const influxdb: Dialect = {
   output: (value) =>
     value.time === undefined ? value.sql : influxdb.time.output(value.sql, value.time),
   limit: limitClause,
+  // No order is free: files are sorted by tags and time, but an order is
+  // a sort merged across them, and rows still in memory are not sorted.
   mapError,
   syntax: {
     optionalClauses: true,

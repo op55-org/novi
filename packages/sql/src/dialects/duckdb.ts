@@ -448,6 +448,8 @@ export const duckdb: Dialect = {
   joinText: (parts) => sql`(${join(parts, " || ")})`,
   output: (value) => plainOutput(duckdb, value),
   limit: limitClause,
+  // No order is free: a key's index serves lookups and joins, not order.
+  // A limit with no order takes rows in the order they were inserted.
   mapError(error) {
     const message = String(errorField(error, "message") ?? "");
     if (/^INTERRUPT/i.test(message) || /interrupted/i.test(message))

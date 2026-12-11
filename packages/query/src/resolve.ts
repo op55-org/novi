@@ -166,6 +166,10 @@ class Resolver {
           )
         : this.relationColumns(source, { kind: "source" });
       const resolved = this.stage(stage, index, input, columns, previous === undefined);
+      // A step that neither groups nor sorts keeps the order of the step before it.
+      if (resolved.someRows && !resolved.grouped && previous !== undefined && !previous.someRows) {
+        resolved.someRows = false;
+      }
       this.diagnostics.push(...repeatedRows(resolved, source));
       stages.push(resolved);
     });
@@ -348,8 +352,16 @@ class Resolver {
       at,
     );
 
-    const orderBy = this.orderBy(stage.orderBy ?? [], grouped, outputs, breakouts, scope, at);
     const limit = stage.limit;
+    const orderBy = this.orderBy(
+      stage.orderBy ?? [],
+      grouped && limit === undefined,
+      grouped,
+      outputs,
+      breakouts,
+      scope,
+      at,
+    );
     return {
       index,
       input,
@@ -364,6 +376,7 @@ class Resolver {
       outputs,
       orderBy,
       limit,
+      someRows: orderBy.length === 0,
     };
   }
 
@@ -493,15 +506,20 @@ class Resolver {
     }
   }
 
+  /**
+   * The stage's sort: the person's, or, for a stage that groups with no
+   * sort and no limit of its own (`byGroupings`), its groupings.
+   */
   orderBy(
     orderBy: OrderBy[],
+    byGroupings: boolean,
     grouped: boolean,
     outputs: StageOutput[],
     breakouts: ResolvedNamed[],
     scope: ExprScope,
     at: (...segments: PathSegment[]) => PathSegment[],
   ): ResolvedOrder[] {
-    if (grouped && orderBy.length === 0) {
+    if (byGroupings && orderBy.length === 0) {
       return breakouts.map((named, index) => ({
         expr: {
           kind: "output",

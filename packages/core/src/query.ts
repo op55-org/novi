@@ -99,6 +99,15 @@ export const orderBySchema: z.ZodType<OrderBy> = z.strictObject({
  * ones are `alias__name`; ones reached through foreign keys are the path and
  * the name joined by `__` (`product_id__category`). Names in an output are
  * unique; a query whose output would repeat one is invalid.
+ *
+ * **Order and limit.** A stage's rows come in the order of its sort; a
+ * stage that groups and has no sort and no limit is sorted by its
+ * groupings; one that neither groups nor sorts keeps the order of the
+ * stage before. Any other stage, or a first stage that neither groups nor
+ * sorts, gives its rows in no particular order, and a limit on it (its
+ * own, or the most a result holds) takes some rows: whichever the engine
+ * gives first, which may differ from one run to the next ("any 10 rows").
+ * A question that needs the same rows each time sorts them.
  */
 export interface Stage {
   joins?: Join[] | undefined;
@@ -113,6 +122,7 @@ export interface Stage {
   /** The columns an unaggregated stage returns, in order. */
   fields?: (ColumnExpr | CustomExpr)[] | undefined;
   orderBy?: OrderBy[] | undefined;
+  /** At most this many rows: the first in the stage's order, or some rows where it has none. */
   limit?: number | undefined;
 }
 

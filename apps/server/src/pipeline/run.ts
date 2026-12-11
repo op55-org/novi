@@ -36,6 +36,7 @@ import {
   type ResolveOptions,
   rawRole,
   resolveRelativeTimes,
+  rowsOf,
 } from "@novi/query";
 import {
   compile,
@@ -160,12 +161,6 @@ export interface RunSpec {
   fresh?: boolean | undefined;
   /** For a refresh: what kind of run found the entry, whose class of work it takes. */
   refreshes?: RunKind | undefined;
-  /**
-   * Leave the rows in whatever order the engine gives them, so a limit can
-   * stop it early (value lists): the last step's sort, its own or the one
-   * a grouping gets by default, is not written.
-   */
-  unordered?: boolean | undefined;
 }
 
 /** What a run shares with the request it belongs to. */
@@ -211,6 +206,8 @@ export interface CompiledStatement {
   decoding: ColumnDecoding[] | null;
   /** Rows to keep; one more is asked for, so a cut is known. */
   maxRows: number;
+  /** For a structured query whose rows come in no particular order: `ResultSet.someRows`. */
+  someRows?: { of: number | null } | undefined;
 }
 
 /** What `prepare` makes: queries ready to compile, and each authorized table's row policy. */
@@ -895,7 +892,6 @@ async function compileStatement(context: RunContext): Promise<void> {
   const resolved = await graph.metadata.resolve(prepared.root, columns, scope, options);
   const compiled = compile(resolved, dialect, {
     ...times,
-    unordered: context.spec.unordered === true,
     // One more than kept, so a result cut by the limit is known to be.
     maxRows: prepared.maxRows + 1,
     now,
@@ -912,11 +908,22 @@ async function compileStatement(context: RunContext): Promise<void> {
       return prepared.policies.get(key);
     },
   });
+  // Rows in no particular order are some rows of a table read whole, whose
+  // count stands for what they are some of where no row policy narrows it.
+  const rows = rowsOf(resolved);
+  let someRows: CompiledStatement["someRows"];
+  if (rows.order === "none") {
+    const whole = rows.whole;
+    const narrowed =
+      whole === undefined || prepared.policies.get(tableKey(whole.table)) !== undefined;
+    someRows = { of: narrowed ? null : (whole.relation.rowEstimate ?? null) };
+  }
   context.statement = {
     request: compiled.request,
     columns: compiled.columns,
     decoding: compiled.decoding,
     maxRows: prepared.maxRows,
+    ...(someRows === undefined ? {} : { someRows }),
   };
 }
 
@@ -1554,6 +1561,7 @@ async function normalize(context: RunContext): Promise<void> {
     data: collected.columns.map((column) => column.data),
     rowCount: collected.rowCount,
     truncated: collected.truncated,
+    ...(statement.someRows === undefined ? {} : { someRows: statement.someRows }),
     durationMs: executed.durationMs,
     cachedAt: context.cacheHit ? new Date(executed.computedAt).toISOString() : null,
     ...(executed.asOf === undefined ? {} : { asOf: new Date(executed.asOf).toISOString() }),

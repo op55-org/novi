@@ -122,6 +122,15 @@ export const resultSetSchema = z.object({
   rowCount: z.number().int().min(0),
   /** Whether a row or size limit cut the result short. */
   truncated: z.boolean(),
+  /**
+   * Set where the rows come in no particular order: the question's last
+   * step has no sort, so a limit on it takes some rows, the ones the engine
+   * gave first. `of` is how many rows the table holds, from the engine's
+   * statistics, where the question reads one table whole, no row policy
+   * narrows it, and the engine keeps a count; null otherwise. Absent for
+   * rows in an order and for a question written in SQL.
+   */
+  someRows: z.object({ of: z.number().nullable() }).optional(),
   /** How long the data source took, in milliseconds. */
   durationMs: z.number().min(0),
   /** When the result was computed, if it came from the cache (an ISO 8601 instant). */

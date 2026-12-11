@@ -1,4 +1,4 @@
-import { NoviError, type TimeUnit } from "@novi/core";
+import { NoviError, type RelationInfo, type TimeUnit } from "@novi/core";
 import { likePattern } from "../compile/functions.ts";
 import type { ClockPart, Compiled, Dialect, StoredRead, TextMatch } from "../dialect.ts";
 import { raw, type Sql, sql, word } from "../sql.ts";
@@ -169,6 +169,18 @@ export function fitsInt64(text: string): boolean {
   if (!/^[-+]?\d+$/.test(text.trim())) return false;
   const value = BigInt(text.trim());
   return value >= INT64_MIN && value <= INT64_MAX;
+}
+
+/**
+ * A table's primary key, where it is one column, as the order its engine
+ * reads the table in at no cost (`Dialect.freeOrder`): the order it keeps
+ * the rows in, or its key's index, read in order and stopped at a limit.
+ * The metadata does not say the order of a key's columns, which an index
+ * of several is read in, so a key of several gives none.
+ */
+export function singleKeyOrder(table: RelationInfo): string[] {
+  const key = table.columns.filter((column) => column.primaryKey);
+  return key.length === 1 ? key.map((column) => column.name) : [];
 }
 
 /** A checked `LIMIT`. */

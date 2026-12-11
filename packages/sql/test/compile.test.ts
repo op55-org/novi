@@ -149,7 +149,7 @@ describe("the SQL each dialect writes", () => {
         // True is any number but zero, as it is shown; a range of the stored column.
         "WHERE (t1.`active` <> 0)",
         // Rows cut by a limit come in the order of the table's key.
-        "ORDER BY (t0.`id` IS NULL), t0.`id` ASC",
+        "ORDER BY t0.`id` ASC",
         "LIMIT 5",
       ].join("\n"),
     );
@@ -198,7 +198,7 @@ describe("the SQL each dialect writes", () => {
     expect(where).toContain(
       `ESCAPE '!') AND ((CONVERT(${label} USING utf8mb4) COLLATE utf8mb4_0900_bin) LIKE (CONVERT(? USING utf8mb4) COLLATE utf8mb4_0900_bin) ESCAPE '!')`,
     );
-    expect(order).toBe("ORDER BY (t0.`id` IS NULL), t0.`id` ASC");
+    expect(order).toBe("ORDER BY t0.`id` ASC");
     expect(limit).toBe("LIMIT 2000");
     expect(compiled.request.params).toEqual([1, "%50!%!_off%", "A%"]);
   });

@@ -1,5 +1,5 @@
 import type { ColumnInfo, RelationInfo, StructuredQuery } from "@novi/core";
-import { call, col, metadataFrom } from "@novi/core";
+import { call, col, lit, metadataFrom } from "@novi/core";
 import { resolve } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { compile } from "../src/index.ts";
@@ -7,12 +7,16 @@ import { type Engine, openEngines, run, tidy, type Value } from "./engines.ts";
 import { DATASOURCE, type EngineId, INTEGER, SCHEMAS, TEXT } from "./fixtures.ts";
 
 /**
- * A complete order wherever a limit cuts rows or rows leave the statement:
- * rows that tie on what the person sorted by are told apart by the
- * groupings, the table's key, or every column, missing values last. Rows
- * are written in the reverse of that order, so an engine that returns them
- * as it found them, or as it hashed them, picks other rows; each question
- * runs twice on every engine.
+ * Which rows a limit takes. Where a stage is sorted, the order is complete
+ * where the stage can tell its rows apart: rows that tie on what the
+ * person sorted by are told apart by the groupings, the table's key, or
+ * the groupings of the summary the stage reads, missing values last; each
+ * such question runs twice on every engine and gives the same rows. A
+ * stage with no order takes some rows (`ResolvedStage.someRows`): in the
+ * order its engine reads the table in for nothing (`Dialect.freeOrder`),
+ * where it has one, else in none. Rows are written in the reverse of the
+ * key's order, so an engine that returns them as it found them, or as it
+ * hashed them, picks other rows.
  */
 
 const column = (
@@ -125,27 +129,88 @@ async function twiceEverywhere(
   return first;
 }
 
-describe("a complete order", () => {
-  it("is not written where the rows are asked for unordered", () => {
-    const query: StructuredQuery = {
-      type: "structured",
-      version: 1,
-      datasourceId: DATASOURCE,
-      source: { type: "table", schema: SCHEMAS.duckdb, table: "keyed" },
-      stages: [{ breakouts: [{ name: "status", expr: col("status") }] }],
-    };
-    const resolved = resolve(query, metadataFrom(relationsFor("duckdb")));
-    const settings = { reportTimeZone: "UTC", weekStart: 1 as const, maxRows: 10 };
-    const duckdb = engines.find((engine) => engine.id === "duckdb");
-    if (duckdb === undefined) return;
-    const ordered = compile(resolved, duckdb.dialect, settings).request.text;
-    const unordered = compile(resolved, duckdb.dialect, { ...settings, unordered: true }).request
-      .text;
-    expect(ordered).toMatch(/ORDER BY/);
-    expect(unordered).not.toMatch(/ORDER BY/);
-    expect(unordered).toMatch(/LIMIT 10$/);
+/** One engine's statement and rows for a question on `table`, the rows as the engine gave them. */
+async function on(
+  engine: Engine,
+  table: "keyed" | "loose",
+  stages: StructuredQuery["stages"],
+): Promise<{ text: string; rows: Value[][] }> {
+  const query: StructuredQuery = {
+    type: "structured",
+    version: 1,
+    datasourceId: DATASOURCE,
+    source: { type: "table", schema: SCHEMAS[engine.id], table },
+    stages,
+  };
+  const resolved = resolve(query, metadataFrom(relationsFor(engine.id)));
+  expect(resolved.diagnostics).toEqual([]);
+  const settings = { reportTimeZone: "UTC", sourceTimeZone: "UTC", weekStart: 1 as const };
+  const compiled = compile(resolved, engine.dialect, { ...settings, maxRows: 2000 });
+  const rows = tidy(await run(engine, compiled.request, compiled.decoding, settings));
+  return { text: compiled.request.text, rows };
+}
+
+/** Whether a dialect reads `keyed` in the order of its key for nothing. */
+const keyIsFree = (engine: Engine): boolean =>
+  (engine.dialect.freeOrder?.(relationsFor(engine.id)[0] as RelationInfo) ?? []).length > 0;
+
+/** The rows as a set: sorted, so rows in any order compare. */
+const asSet = (rows: Value[][]): string[] => rows.map((row) => JSON.stringify(row)).sort();
+
+describe("some rows", () => {
+  it("are taken in the order a table is read in for nothing, where it has one, else in none", async () => {
+    for (const engine of engines) {
+      const { text, rows } = await on(engine, "keyed", [{ fields: [col("id")], limit: 2 }]);
+      expect(text, engine.name).toMatch(/LIMIT 2$/);
+      if (keyIsFree(engine)) {
+        // Only the key, as stored and ascending as the engine reads it: no other key.
+        expect(text, engine.name).toMatch(/ORDER BY [^,\n]*id\W* ASC\nLIMIT 2$/);
+        expect(rows, engine.name).toEqual([[1], [2]]);
+      } else {
+        expect(text, engine.name).not.toMatch(/ORDER BY/);
+        expect(rows, engine.name).toHaveLength(2);
+        expect(new Set(rows.flat()).size, engine.name).toBe(2);
+      }
+    }
   });
 
+  it("are taken where a table has no key, and leave the result with no order", async () => {
+    for (const engine of engines) {
+      const limited = await on(engine, "loose", [{ fields: [col("v"), col("w")], limit: 3 }]);
+      expect(limited.text, engine.name).not.toMatch(/ORDER BY/);
+      expect(limited.rows, engine.name).toHaveLength(3);
+      // Under the most a result holds, with no limit of its own, every row comes.
+      const whole = await on(engine, "loose", [{ fields: [col("v"), col("w")] }]);
+      expect(whole.text, engine.name).not.toMatch(/ORDER BY/);
+      expect(asSet(whole.rows), engine.name).toEqual(asSet(LOOSE));
+    }
+  });
+
+  it("of a summary with a limit and no sort are any of its groups", async () => {
+    for (const engine of engines) {
+      const { text, rows } = await on(engine, "keyed", [
+        { breakouts: [{ name: "status", expr: col("status") }], limit: 2 },
+      ]);
+      expect(text, engine.name).not.toMatch(/ORDER BY/);
+      expect(rows, engine.name).toHaveLength(2);
+      for (const [status] of rows) expect(["a", "b", "m", "z"], engine.name).toContain(status);
+    }
+  });
+
+  it("are taken by a later step of a step with no order", async () => {
+    for (const engine of engines) {
+      const { text, rows } = await on(engine, "loose", [
+        { fields: [col("v"), col("w")] },
+        { filters: [call("=", [col("v"), lit(1)])], limit: 2 },
+      ]);
+      expect(text, engine.name).not.toMatch(/ORDER BY/);
+      expect(rows, engine.name).toHaveLength(2);
+      for (const [v] of rows) expect(v, engine.name).toBe(1);
+    }
+  });
+});
+
+describe("a complete order", () => {
   it("names the least frequent status by the groupings when counts tie", async () => {
     const count = call("count", []);
     expect(
@@ -181,34 +246,29 @@ describe("a complete order", () => {
         { fields: [col("id")], orderBy: [{ by: col("v"), direction: "asc" }], limit: 3 },
       ]),
     ).toEqual([[1], [2], [4]]);
-    // Unsorted, a limit takes the first rows by the key.
-    expect(await twiceEverywhere("keyed", [{ fields: [col("id")], limit: 2 }])).toEqual([[1], [2]]);
   });
 
-  it("takes rows without a key that tie in the order of every column, missing last", async () => {
-    expect(
-      await twiceEverywhere("loose", [
-        { fields: [col("v"), col("w")], orderBy: [{ by: col("v"), direction: "asc" }], limit: 3 },
-      ]),
-    ).toEqual([
-      [1, "a"],
-      [1, "b"],
-      [1, "c"],
-    ]);
-    expect(
-      await twiceEverywhere("loose", [
+  it("is the person's sort alone on a table without a key: rows that tie come in any order", async () => {
+    for (const engine of engines) {
+      const sorted = await on(engine, "loose", [
         { fields: [col("v"), col("w")], orderBy: [{ by: col("v"), direction: "asc" }] },
-      ]),
-    ).toEqual([
-      [1, "a"],
-      [1, "b"],
-      [1, "c"],
-      [1, null],
-      [2, "a"],
-    ]);
+      ]);
+      // Sorted by v and by nothing else: no column is added to tell ties apart.
+      expect(sorted.text.split("ORDER BY")[1] ?? "", engine.name).not.toMatch(/\bw\b/);
+      expect(
+        sorted.rows.map(([v]) => v),
+        engine.name,
+      ).toEqual([1, 1, 1, 1, 2]);
+      expect(asSet(sorted.rows), engine.name).toEqual(asSet(LOOSE));
+      const limited = await on(engine, "loose", [
+        { fields: [col("v"), col("w")], orderBy: [{ by: col("v"), direction: "asc" }], limit: 3 },
+      ]);
+      expect(limited.rows, engine.name).toHaveLength(3);
+      for (const [v] of limited.rows) expect(v, engine.name).toBe(1);
+    }
   });
 
-  it("takes rows of a later step that tie in the order of every column", async () => {
+  it("takes rows of a later step that tie in the order of the summary's groupings", async () => {
     expect(
       await twiceEverywhere("keyed", [
         {
