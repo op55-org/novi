@@ -26,6 +26,7 @@ import {
   notReadOnly,
   queryFailed,
   redact,
+  resourcesExhausted,
   tlsMessage,
   unavailable,
 } from "../../errors.ts";
@@ -1161,10 +1162,9 @@ function serverFailure(
         );
       }
       if (/Resources exhausted/i.test(message)) {
-        return new NoviError(
-          "query-failed",
+        return resourcesExhausted(
           "InfluxDB ran out of the memory it gives one query. Narrow the question with filters, or group it into fewer rows.",
-          { details: { databaseMessage: message } },
+          message,
         );
       }
       return queryFailed(message, { code: error.status });

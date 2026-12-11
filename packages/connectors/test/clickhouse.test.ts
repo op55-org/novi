@@ -6,6 +6,7 @@ import {
   type Connection,
   clickhouseDriver,
   collect,
+  isExhausted,
   type ReadReport,
   type RunRead,
   runLabel,
@@ -297,6 +298,37 @@ if (server.url === null) {
       } finally {
         await on.close();
         await admin(`DROP USER IF EXISTS \`${capped}\``);
+      }
+    });
+
+    it("declares a statement past the memory its user may use a statement past its resources", async () => {
+      const small = `novi_small_${process.pid}`;
+      await admin(`DROP USER IF EXISTS \`${small}\``);
+      await admin(
+        `CREATE USER \`${small}\` IDENTIFIED WITH plaintext_password BY '${PASSWORD}' SETTINGS readonly = 2, max_memory_usage = 20000000`,
+      );
+      const on = await clickhouseDriver().connect(
+        settings(database, small),
+        contextFor("clickhouse"),
+      );
+      try {
+        // A window far down a sort of more rows than 20 MB holds.
+        const failed = await value(
+          "SELECT number FROM numbers(20000000) ORDER BY cityHash64(number) LIMIT 10 OFFSET 15000000",
+          on,
+        ).then(
+          () => null,
+          (error: unknown) => error,
+        );
+        expect(failed).toMatchObject({
+          code: "query-failed",
+          message: /more memory or disk than the ClickHouse server gives one query/,
+          details: { databaseCode: "241" },
+        });
+        expect(isExhausted(failed)).toBe(true);
+      } finally {
+        await on.close();
+        await admin(`DROP USER IF EXISTS \`${small}\``);
       }
     });
 

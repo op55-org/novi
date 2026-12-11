@@ -10,6 +10,7 @@ import {
   notReadOnly,
   queryFailed,
   redact,
+  resourcesExhausted,
   TLS_REFUSED,
   tlsMessage,
   unavailable,
@@ -286,6 +287,17 @@ export class WirePool {
         case "42601":
           if (/multiple commands/i.test(message)) return multipleStatements();
           break;
+        // Insufficient resources: memory, disk, or a limit such as `temp_file_limit` on what a
+        // statement's sorts may write. (Too many connections, 53300, is above.)
+        case "53000":
+        case "53100":
+        case "53200":
+        case "53400":
+          return resourcesExhausted(
+            "The query needed more memory or temporary disk than the database server gives it. Narrow it with filters, or ask an administrator to raise the server's limits.",
+            message,
+            { code, secrets },
+          );
         default:
           if (code.startsWith("08")) {
             return unavailable(

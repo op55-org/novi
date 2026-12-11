@@ -26,6 +26,7 @@ import {
   notReadOnly,
   queryFailed,
   redact,
+  resourcesExhausted,
   tlsMessage,
   unavailable,
 } from "../../errors.ts";
@@ -402,6 +403,14 @@ class ClickHouseConnection implements Connection {
         );
       case 394:
         return new NoviError("query-cancelled", "The query was cancelled.");
+      // MEMORY_LIMIT_EXCEEDED, NOT_ENOUGH_SPACE: past what the server gives one query.
+      case 241:
+      case 243:
+        return resourcesExhausted(
+          "The query needed more memory or disk than the ClickHouse server gives one query. Narrow it with filters, or ask an administrator to raise the limit.",
+          message,
+          { code, secrets },
+        );
       case 158:
       case 307:
       case 396:

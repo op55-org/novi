@@ -1,9 +1,24 @@
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { type FormValue, valueAt } from "@novi/core";
+import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type Connection, collect, postgresDriver, type StopOutcome } from "../src/index.ts";
-import { type Fixture, pgliteFixture, provided, serverFixture } from "./engines/postgres.ts";
+import {
+  type Connection,
+  collect,
+  isExhausted,
+  postgresDriver,
+  type StopOutcome,
+} from "../src/index.ts";
+import {
+  type Fixture,
+  PASSWORD,
+  pgliteFixture,
+  provided,
+  serverFixture,
+  settings,
+} from "./engines/postgres.ts";
 import { contextFor } from "./support/languages.ts";
 import { TEST_RUN } from "./support/run-id.ts";
 
@@ -278,4 +293,65 @@ describeSpecifics("PostgreSQL", pgliteFixture, false);
 if (provided.url !== null) {
   const url = provided.url;
   describeSpecifics("PostgreSQL server", () => serverFixture(url), true);
+
+  describe("PostgreSQL server, a statement past what it gives one", { timeout: 60_000 }, () => {
+    it("is declared a statement past its resources, with the server's own words in its details", async () => {
+      const admin = new pg.Client({ connectionString: url });
+      await admin.connect();
+      const user = `novi_small_${process.pid}_${randomBytes(4).toString("hex")}`;
+      try {
+        await admin.query(`CREATE ROLE "${user}" LOGIN PASSWORD '${PASSWORD}'`);
+        // What a role's sorts may hold in memory and write to disk, as an administrator sets them.
+        await admin.query(`ALTER ROLE "${user}" SET work_mem = '64kB'`);
+        await admin.query(`ALTER ROLE "${user}" SET temp_file_limit = '64kB'`);
+        const address = new URL(url);
+        const connection = await postgresDriver().connect(
+          {
+            ...settings(Number(address.port || 5432)),
+            host: address.hostname,
+            database: address.pathname.slice(1) || "postgres",
+            user,
+          },
+          contextFor("postgres"),
+        );
+        try {
+          // A window far down a sort no index serves: the sort spills past the limit.
+          const failed = await connection
+            .run(
+              {
+                kind: "sql",
+                text: "SELECT g FROM generate_series(1, 500000) AS g ORDER BY md5(g::text) LIMIT 10 OFFSET 400000",
+                params: [],
+              },
+              { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 30_000 },
+            )
+            .then((handle) =>
+              collect(handle, {
+                maxRows: 100,
+                maxBytes: 1_000_000,
+                timeZone: "UTC",
+                sourceTimeZone: "UTC",
+              }),
+            )
+            .then(
+              () => null,
+              (error: unknown) => error,
+            );
+          expect(failed).toMatchObject({
+            code: "query-failed",
+            details: {
+              databaseCode: "53400",
+              databaseMessage: expect.stringMatching(/temp_file_limit/),
+            },
+          });
+          expect(isExhausted(failed)).toBe(true);
+        } finally {
+          await connection.close();
+        }
+      } finally {
+        await admin.query(`DROP ROLE IF EXISTS "${user}"`);
+        await admin.end();
+      }
+    });
+  });
 }

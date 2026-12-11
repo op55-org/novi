@@ -766,7 +766,7 @@ outside the repository needs no import by source path:
 | Statements | `checkStatement` (one statement, reading only, read by the language's declared syntax), `lex`, `leadingKeyword`, `hasWord` |
 | PostgreSQL's protocol | `WirePool`, `WireEngine`, `POSTGRES_WIRE` (PostgreSQL's own differences, to spread), `postgresTypeParser`, `postgresTypeName`, `postgresBaseType`, `postgresTemporalStorage` |
 | Servers and their forms | `serverForm`, `readServerSettings`, `ServerSettings`, `tlsOptions`, `connectChecked`, `checkedSocket`, `checkedAgent`, `ResourcePool` |
-| Settings and errors | `textSetting`, `requiredText`, `secretSetting`, `integerSetting`, `choiceSetting`, `queryFailed`, `unavailable`, `invalidSetting`, `multipleStatements`, `notReadOnly`, `emptyStatement`, `networkMessage`, `tlsMessage`, `TLS_REFUSED`, `redact`, `messageOf`, `errorField` |
+| Settings and errors | `textSetting`, `requiredText`, `secretSetting`, `integerSetting`, `choiceSetting`, `queryFailed`, `resourcesExhausted`, `isExhausted`, `unavailable`, `invalidSetting`, `multipleStatements`, `notReadOnly`, `emptyStatement`, `networkMessage`, `tlsMessage`, `TLS_REFUSED`, `redact`, `messageOf`, `errorField` |
 | Limits | `DEFAULT_STATEMENT_LIMIT` |
 
 A dialect is built from `@novi/sql`'s entry point, and the server for a
@@ -939,6 +939,16 @@ statement by its label; the helpers are exported from `@novi/connectors`.
 | The caller's `return()` | `{ complete: false, cut: "stopped" }` | the stop of what still runs | the totals |
 | A cancel or the time limit | the error `query-cancelled` or `query-timeout` | the stop | the totals, once the engine has them |
 | An error from the engine | that error, translated | nothing | the totals, where the engine records them for failed statements |
+
+An error the engine gives because a statement needed more than it gives
+one (memory, or the disk its sorts may write) is `resourcesExhausted`,
+not `queryFailed`: the server reads that kind, never the engine, and a
+window of a large table that skips rows and fails so is told as the
+reading's own refusal (sort or filter to reach those rows), with none of
+the engine's words. Each driver names its engine's codes: PostgreSQL's
+and Redshift's class 53 (but too many connections), ClickHouse's 241 and
+243, the MySQL family's 1021, 1037, 1038, 1041, and 1114, DuckDB's and
+InfluxDB's messages.
 
 The connection form has a label for each setting and a placeholder where
 the format helps. Help under a control is the exception, a few words
