@@ -324,6 +324,22 @@ describe("drills", () => {
     expect(result.map((drill) => drill.label)).toEqual(["Status is paid", "Status is not paid"]);
   });
 
+  it("show the rows behind a bin a chart made of a grouping's numbers, its last bin holding its end", () => {
+    const byTotal = ordersQuery({
+      breakouts: [{ name: "total", expr: col("total") }],
+      aggregations: [{ name: "count", expr: call("count", []) }],
+    });
+    const behind = (clicked: Parameters<typeof drills>[1][number]) =>
+      drills(byTotal, [clicked], metadata).find((drill) => drill.kind === "underlying")?.query
+        ?.stages[0]?.filters;
+    expect(behind({ column: "total", from: 4, to: 4.5 })).toEqual([
+      call("and", [call(">=", [col("total"), lit(4)]), call("<", [col("total"), lit(4.5)])]),
+    ]);
+    expect(behind({ column: "total", from: 4.5, to: 5, closed: true })).toEqual([
+      call("and", [call(">=", [col("total"), lit(4.5)]), call("<=", [col("total"), lit(5)])]),
+    ]);
+  });
+
   it("offer what still applies on a partly broken question", () => {
     // Before, any error in the question meant no drills at all.
     const broken = ordersQuery({

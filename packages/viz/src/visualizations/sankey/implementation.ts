@@ -181,7 +181,15 @@ export const implementation: VisualizationImplementation<SankeySettings> = {
       options,
       series,
       marks: {
-        sankey: { table: rows, dimensions: [source.name, target.name], measures: [value.name] },
+        sankey: {
+          table: rows,
+          dimensions: [source.name, target.name],
+          measures: [value.name],
+          // A node stands for the flows in and out of it, which no grouping
+          // says (Herceg gives it no groups, a flow its two ends): a click
+          // on it names nothing, even where it has one flow.
+          click: (target) => ((target.provenance?.groups.length ?? 0) === 0 ? [] : undefined),
+        },
       },
       truncated: result.truncated,
       issues: issues.issues,

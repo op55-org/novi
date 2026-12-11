@@ -337,7 +337,11 @@ function condition(query: StructuredQuery, click: Click, timeZone: string): Expr
       ? call("and", [call(">=", [inner, from]), call("<", [inner, to])])
       : undefined;
   }
-  return call("and", [call(">=", [inner, lit(entry.from)]), call("<", [inner, lit(entry.to)])]);
+  // A closed range (a chart's last bin) holds its end too.
+  return call("and", [
+    call(">=", [inner, lit(entry.from)]),
+    call(entry.closed === true ? "<=" : "<", [inner, lit(entry.to)]),
+  ]);
 }
 
 /** The conditions of several clicks; undefined when one of them has none, so no drill widens the click. */

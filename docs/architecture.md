@@ -413,6 +413,12 @@ ClickHouse divides the digits, as a double, by a power of ten. Bins of
 doubles wider than 2^960, or starting more than 2^1000 from zero or 2^1000
 widths from it, are refused: their edges could pass a double's range.
 
+A histogram of numbers the query did not bin is binned by Herceg. A click
+on one of its bins is a range from the bin's start to its end, its end
+left out, but the last bin's, which holds the largest value
+(`ClickedValue.closed`); its drill is `>=` the start and `<` the end, or
+`<=` the last bin's end.
+
 **Rules every engine keeps.** A question gives the same answer on every
 engine Novi supports, or it is refused. R1 to R4 are about times and are in
 [Time](#time).

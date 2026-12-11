@@ -1077,11 +1077,12 @@ export function buildCartesian(
 
   if (kind === "line" && right.length > 0) {
     // Lines on two axes: those on the right a mark of their own, each
-    // measure a series in its own color.
+    // measure a series in its own color. A side with no measure has no mark.
     for (const [id, side, names] of [
       ["line", "left", left.map((column) => column.name)],
       ["line-right", "right", right.map((column) => column.name)],
     ] as const) {
+      if (names.length === 0) continue;
       drawn.marks.push(
         line(data, {
           id,
