@@ -13,6 +13,7 @@ import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { unseen } from "../access/checker.ts";
 import { inIds } from "../db/arrays.ts";
 import { type Executor, rowsOf } from "../db/database.ts";
+import { writeDepths } from "../db/question-reads.ts";
 import { dashboardCards, dashboards, dashboardTabs, questions, revisions } from "../db/schema.ts";
 import type { Services } from "../services.ts";
 import { queueHistoryPrune } from "./history.ts";
@@ -56,14 +57,16 @@ export async function writeQuestionRevision(
 
 /**
  * What every new revision of a question asks for, since every one records
- * its snapshot here: what it and the questions built on it read through
- * keys is worked out again where it may have changed (`content/reads.ts`).
+ * its snapshot here: its depth and that of the questions built on it are
+ * written (`db/question-reads.ts`), and what they read through keys is
+ * worked out again where it may have changed (`content/reads.ts`).
  */
 async function questionChanged(
   services: Pick<Services, "jobs">,
   tx: Executor,
   id: string,
 ): Promise<void> {
+  await writeDepths(tx, id);
   await queueReadsIfDue(services, tx, id);
   await queueReadsOfDependents(services, tx, id);
 }

@@ -825,6 +825,13 @@ export const questions = pgTable(
     readsBasis: document(readsBasisSchema.nullable(), "basis of the tables read")("reads_basis"),
     /** The saved questions its query is built on, directly; null for none, and until written. */
     builtOn: uuid("built_on").array(),
+    /**
+     * The longest chain of saved questions under it, through `builtOn`: 0
+     * for one built on none, at most `MAX_DEPTH + 1` (`db/question-reads.ts`),
+     * whatever order a run walks them in. A run and a list's statement
+     * both refuse one deeper than `MAX_DEPTH`. Null until written.
+     */
+    depth: integer("depth"),
     visualization: document(visualizationSchema, "visualization")("visualization").notNull(),
     resultColumns: document(
       resultColumnsSchema,

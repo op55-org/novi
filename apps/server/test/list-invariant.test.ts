@@ -26,9 +26,10 @@ import { buildWorld, type World } from "./support/world.ts";
  * What a part of a list holds and where it stops depend only on what its
  * reader may see. The same requests are made before and after a great
  * deal they may not see is added beside what they may (questions on data
- * they may not see, a collection shut to them, another person's own
- * collection, the trash, tables of a schema shut to them, a hidden child
- * of a collection with none of its own), named to fall between and around
+ * they may not see, questions built on others deeper than a run reads, a
+ * collection shut to them, another person's own collection, the trash,
+ * tables of a schema shut to them, a hidden child of a collection with
+ * none of its own), named to fall between and around
  * theirs; every list and search answers the same, part for part: the
  * same things, cursors of the same length, the same word on whether more
  * follow. A token's tools read the same lists. And on a database that
@@ -345,10 +346,10 @@ describe.each(DATABASES)("what a part of a list says, on %s", (database) => {
     const copy = async (collectionId: string, list: string[], of = world.ids.salariesQuestion) =>
       db.execute(sql`
         insert into questions (id, collection_id, name, sort_key, datasource_id, query_type, query,
-          read_tables, reads_basis, built_on, visualization, result_columns, revision, created_at,
+          read_tables, reads_basis, built_on, depth, visualization, result_columns, revision, created_at,
           updated_at)
         select n.id, ${collectionId}::uuid, n.name, n.key, q.datasource_id, q.query_type, q.query,
-          q.read_tables, q.reads_basis, q.built_on, q.visualization, q.result_columns, 1,
+          q.read_tables, q.reads_basis, q.built_on, q.depth, q.visualization, q.result_columns, 1,
           q.created_at, q.updated_at
         from questions q, unnest(${sql.param(list.map(() => newId()))}::uuid[],
           ${sql.param(list)}::text[], ${sql.param(list.map((name) => nameSortKey(name)))}::text[]) as n(id, name, key)
@@ -383,21 +384,58 @@ describe.each(DATABASES)("what a part of a list says, on %s", (database) => {
       where name like 'Report e newer %' or name like 'e newer %'`);
     await db.execute(sql`
       insert into questions (id, collection_id, name, sort_key, datasource_id, query_type, query,
-        read_tables, built_on, visualization, result_columns, revision, created_at, updated_at)
+        read_tables, built_on, depth, visualization, result_columns, revision, created_at, updated_at)
       select ${newId()}::uuid, ${box}::uuid, 'Report e on newer', ${nameSortKey("Report e on newer")}, q.datasource_id,
         'structured', jsonb_build_object('type', 'structured', 'version', 1, 'datasourceId', q.datasource_id,
           'source', jsonb_build_object('type', 'question', 'questionId', q.id), 'stages', jsonb_build_array('{}'::jsonb)),
-        '[]'::jsonb, array[q.id], q.visualization, '[]'::jsonb, 1, q.created_at, q.updated_at
+        '[]'::jsonb, array[q.id], 1, q.visualization, '[]'::jsonb, 1, q.created_at, q.updated_at
       from questions q where q.name = 'e newer 0000'`);
     // Questions built on that one: what they read is hidden too.
     await db.execute(sql`
       insert into questions (id, collection_id, name, sort_key, datasource_id, query_type, query,
-        read_tables, built_on, visualization, result_columns, revision, created_at, updated_at)
+        read_tables, built_on, depth, visualization, result_columns, revision, created_at, updated_at)
       select ${newId()}::uuid, ${box}::uuid, 'Report e built', ${nameSortKey("Report e built")}, q.datasource_id,
         'structured', jsonb_build_object('type', 'structured', 'version', 1, 'datasourceId', q.datasource_id,
           'source', jsonb_build_object('type', 'question', 'questionId', q.id), 'stages', jsonb_build_array('{}'::jsonb)),
-        '[]'::jsonb, array[q.id], q.visualization, '[]'::jsonb, 1, q.created_at, q.updated_at
+        '[]'::jsonb, array[q.id], 1, q.visualization, '[]'::jsonb, 1, q.created_at, q.updated_at
       from questions q where q.id = ${world.ids.salariesQuestion}::uuid`);
+    // Questions on orders, which both may read, on a chain of questions in the trash that a
+    // change at its foot made deeper than a run reads: no one but an administrator opens them.
+    const onQuestion = (questionId: string) => ({
+      ...world.orders(),
+      source: { type: "question" as const, questionId },
+    });
+    const foot = await admin.ok(questionRoutes.create, {
+      body: { name: "Deep 0", collectionId: world.ids.shared, query: world.orders() },
+    });
+    const chain = [foot.id];
+    for (let level = 1; level <= 8; level++) {
+      const made = await admin.ok(questionRoutes.create, {
+        body: {
+          name: `Deep ${level}`,
+          collectionId: world.ids.shared,
+          query: onQuestion(chain.at(-1) ?? ""),
+        },
+      });
+      chain.push(made.id);
+    }
+    const under = await admin.ok(questionRoutes.create, {
+      body: { name: "Deep under", collectionId: world.ids.shared, query: world.orders() },
+    });
+    await admin.ok(questionRoutes.update, {
+      params: { id: foot.id },
+      body: { revision: foot.revision, query: onQuestion(under.id) },
+    });
+    for (const id of [under.id, ...chain]) {
+      const question = await admin.ok(questionRoutes.get, { params: { id } });
+      await admin.ok(questionRoutes.trash, {
+        params: { id },
+        body: { revision: question.revision },
+      });
+    }
+    const top = chain.at(-1) ?? "";
+    await copy(world.ids.shared, [...names("Report e deep", 300), ...names("e deep", 200)], top);
+    await copy(box, names("e report deep", 300), top);
     // A collection shut to everyone but administrators, in Shared, in the box, and under the leaf.
     const shut: string[] = [];
     for (const parentId of [world.ids.shared, box, leaf]) {

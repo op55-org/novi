@@ -48,6 +48,17 @@ export interface ReadsBasis {
 export const NOT_WORKED_OUT = 0;
 
 /**
+ * How deep questions built on questions may go: the longest chain of saved
+ * questions under one (`questions.depth`). A run refuses a deeper one
+ * (`pipeline/sources.ts`), and so does a list's statement
+ * (`access/statements.ts`), which reads the depth kept here.
+ */
+export const MAX_DEPTH = 8;
+
+/** The depth kept for a chain deeper than `MAX_DEPTH`, or a cycle: what is past it is not told apart. */
+const DEPTH_CAP = MAX_DEPTH + 1;
+
+/**
  * What a query names, from the query alone: its tables, the questions it
  * is built on, and, for a query that follows keys, a basis that is never
  * current until its tables are worked out with the metadata.
@@ -104,6 +115,94 @@ export function readsDue(q: ReadsColumns): SQL {
   return sql`(${q.readsBasis} is not null and not ${basisHolds(q)})`;
 }
 
+/**
+ * The depth of each question in `roots` (a statement returning `id`), as
+ * its rows say now: the longest chain under it through `built_on`, walked
+ * down without the depths kept, so it is right whatever they hold. A
+ * question gone counts as one in the chain, as one built on none.
+ */
+function workedOutDepths(roots: SQL): SQL {
+  return sql`
+    with recursive down(root, id, n) as (
+      select r.id, b.id, 1
+      from questions r cross join lateral unnest(r.built_on) as b(id)
+      where r.id in (${roots})
+      union
+      select d.root, b.id, d.n + 1
+      from down d join questions q on q.id = d.id cross join lateral unnest(q.built_on) as b(id)
+      where d.n < ${DEPTH_CAP}
+    )
+    select r.id, coalesce(max(d.n), 0) as depth
+    from questions r left join down d on d.root = r.id
+    where r.id in (${roots})
+    group by r.id`;
+}
+
+/**
+ * Writes the depth of a question whose query was just written in `tx`,
+ * and of every question built on it, directly or not, as far as a change
+ * can move one's depth (a question more than `DEPTH_CAP` above it is past
+ * the cap before and after). What a save meanwhile on another server
+ * leaves out of step is put right by the job of the source
+ * (`repairDepths`).
+ */
+export async function writeDepths(tx: Executor, questionId: string): Promise<void> {
+  const above = sql`
+    with recursive up(id, n) as (
+      select ${questionId}::uuid, 0
+      union
+      select d.id, u.n + 1 from up u join questions d on d.built_on @> array[u.id]
+      where u.n < ${DEPTH_CAP}
+    )
+    select id from up`;
+  await tx.execute(sql`
+    update questions q set depth = w.depth
+    from (${workedOutDepths(above)}) as w
+    where q.id = w.id and q.depth is distinct from w.depth`);
+}
+
+/**
+ * The depth a question's row should hold, from the depths kept of those it
+ * is built on: one more than the deepest, at most `DEPTH_CAP`; 0 for one
+ * built on none. Every row holding it is every depth right. Never null.
+ */
+function depthFromBelow(q: { builtOn: SQL }): SQL {
+  // `least` passes over a null, so the cap is taken after one built on none is given 0.
+  return sql`least(${DEPTH_CAP}, coalesce((
+    select 1 + max(coalesce(x.depth, 0))
+    from unnest(${q.builtOn}) as b(id) left join questions x on x.id = b.id), 0))`;
+}
+
+/**
+ * The condition that a question's depth is out of step with those it is
+ * built on, as two saves at once on different servers can leave it (each
+ * working out its own depths without the other's change). Never null.
+ */
+export function depthOutOfStep(q: { depth: SQL; builtOn: SQL; readTables: SQL }): SQL {
+  return sql`(${q.readTables} is not null and ${q.depth} is distinct from ${depthFromBelow(q)})`;
+}
+
+/**
+ * Puts right the depths of a data source's questions that are out of step,
+ * a level a pass, until none is. Returns how many rows it wrote.
+ */
+export async function repairDepths(executor: Executor, datasourceId: string): Promise<number> {
+  let written = 0;
+  // Each pass sets a level right from the one below it; the depths go no further than the cap.
+  for (let pass = 0; pass <= DEPTH_CAP + 1; pass++) {
+    const rows = rowsOf(
+      await executor.execute(sql`
+        update questions q set depth = ${depthFromBelow({ builtOn: sql`q.built_on` })}
+        where q.datasource_id = ${datasourceId}::uuid
+          and ${depthOutOfStep({ depth: sql`q.depth`, builtOn: sql`q.built_on`, readTables: sql`q.read_tables` })}
+        returning q.id`),
+    );
+    if (rows.length === 0) return written;
+    written += rows.length;
+  }
+  return written;
+}
+
 /** Rows read per statement. */
 const BATCH = 1000;
 
@@ -153,4 +252,28 @@ export async function fillQuestionReads(executor: Executor): Promise<number> {
     written += ids.length;
   }
   return written;
+}
+
+/**
+ * Writes the depth of every question whose reads are written and whose
+ * depth is not: rows a migration added the column to. Run after
+ * `fillQuestionReads`, before the first request, a thousand rows a
+ * statement. Returns how many it wrote.
+ */
+export async function fillQuestionDepths(executor: Executor): Promise<number> {
+  let written = 0;
+  // Each statement writes every root it takes, so the next takes the next thousand.
+  const roots = sql`select id from questions
+    where depth is null and read_tables is not null order by id limit ${BATCH}`;
+  for (;;) {
+    const rows = rowsOf(
+      await executor.execute(sql`
+        update questions q set depth = w.depth
+        from (${workedOutDepths(roots)}) as w
+        where q.id = w.id
+        returning q.id`),
+    );
+    if (rows.length === 0) return written;
+    written += rows.length;
+  }
 }

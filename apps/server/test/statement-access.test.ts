@@ -18,6 +18,7 @@ import { collectionAllows, tableAllows } from "../src/access/statements.ts";
 import { judgeRows, listedColumns, placeAllows, readsAllow } from "../src/content/items.ts";
 import { questionReads, refreshQuestionReads } from "../src/content/reads.ts";
 import { rowsOf } from "../src/db/database.ts";
+import { MAX_DEPTH, writeDepths } from "../src/db/question-reads.ts";
 import { questions } from "../src/db/schema.ts";
 import { loadUserSubject, type UserSubject } from "../src/identity/subject.ts";
 import { type FreshDatabase, freshDatabase, hasPostgres } from "./support/postgres.ts";
@@ -249,6 +250,7 @@ describe.each(DATABASES)("a list's statement, on %s", (database) => {
           reads_basis = ${reads.readsBasis === null ? null : JSON.stringify(reads.readsBasis)}::jsonb,
           built_on = ${reads.builtOn === null ? null : `{${reads.builtOn.join(",")}}`}::uuid[]
         where id = ${id}::uuid`);
+      await writeDepths(db, id);
       made.push({ id, depth: below === null ? 0 : below.depth + 1, follows });
     }
   }, 300_000);
@@ -414,27 +416,42 @@ describe.each(DATABASES)("a list's statement, on %s", (database) => {
     return new Set(rows.map((row) => String(row.id)));
   }
 
-  /** Holds the statement's decision to the module's for everyone, but chains deeper than it follows. */
+  /**
+   * The person's own questions built on others deeper than a run reads,
+   * which a list lets through to be judged after reading, so that a depth
+   * left out of step never hides their own work.
+   */
+  async function ownTooDeep(checker: AccessChecker): Promise<Set<string>> {
+    const own = await ownWork(checker);
+    const rows = rowsOf(
+      await world.server.services.db.execute(
+        sql`select id::text as id from questions where depth > ${MAX_DEPTH}`,
+      ),
+    );
+    return new Set(rows.map((row) => String(row.id)).filter((id) => own.has(id)));
+  }
+
+  /** Holds the statement's decision to the module's for everyone, however deep. */
   async function decidesAsTheModule() {
-    const depthOf = new Map(made.map((each) => [each.id, each.depth]));
     const following = new Set(made.filter((each) => each.follows).map((each) => each.id));
     let refusedForBases = 0;
     let refusedForKeys = 0;
     for (const { who, checker } of checkers()) {
+      const ownDeep = await ownTooDeep(checker);
       for (const need of ["view", "query"] as const) {
         const { decided, expected } = await decideQuestions(checker, need);
-        // Everything the module allows is decided so; what the statement lets through besides is
-        // built on more than it follows, and is judged after reading.
+        // Everything the module allows is decided so, and nothing besides but their own work
+        // too deep to read, judged after reading.
         expect({ who, need, missing: [...expected].filter((id) => !decided.has(id)) }).toEqual({
           who,
           need,
           missing: [],
         });
         const extra = [...decided].filter((id) => !expected.has(id));
-        expect({ who, need, shallow: extra.filter((id) => (depthOf.get(id) ?? 0) <= 9) }).toEqual({
+        expect({ who, need, extra: extra.filter((id) => !ownDeep.has(id)) }).toEqual({
           who,
           need,
-          shallow: [],
+          extra: [],
         });
         for (const each of made) {
           if (decided.has(each.id)) continue;
@@ -446,7 +463,7 @@ describe.each(DATABASES)("a list's statement, on %s", (database) => {
     return { refusedForBases, refusedForKeys };
   }
 
-  it("decides every question as the access module does, to the depth a list follows what it is built on", async () => {
+  it("decides every question as the access module does, however deep it is built on others", async () => {
     const { refusedForBases, refusedForKeys } = await decidesAsTheModule();
     expect(Math.max(...made.map((each) => each.depth))).toBeGreaterThan(9);
     expect(refusedForBases).toBeGreaterThan(100);
@@ -500,7 +517,6 @@ describe.each(DATABASES)("a list's statement, on %s", (database) => {
       const own = await ownWork(checker);
       for (const need of ["view", "query"] as const) {
         const { decided, expected } = await decideQuestions(checker, need);
-        const depthOf = new Map(made.map((each) => [each.id, each.depth]));
         const missing = [...expected].filter((id) => !decided.has(id));
         const extra = [...decided].filter((id) => !expected.has(id));
         // Never their own work; what is hidden of everyone else's fails towards hiding.
@@ -512,7 +528,7 @@ describe.each(DATABASES)("a list's statement, on %s", (database) => {
         expect({
           who,
           need,
-          othersLetThrough: extra.filter((id) => !own.has(id) && (depthOf.get(id) ?? 0) <= 9),
+          othersLetThrough: extra.filter((id) => !own.has(id)),
         }).toEqual({ who, need, othersLetThrough: [] });
         hiddenFromOthers += missing.length;
         judgedForTheirOwn += extra.filter((id) => own.has(id)).length;

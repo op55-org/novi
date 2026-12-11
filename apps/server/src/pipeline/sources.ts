@@ -8,6 +8,7 @@ import {
   requiredMetadata,
 } from "@novi/query";
 import type { QuestionRow } from "../content/items.ts";
+import { MAX_DEPTH } from "../db/question-reads.ts";
 import { inspectAccess, lowestLevel } from "./authorize.ts";
 import type { QuestionColumns, SourceMetadata, TableRef, TableScope } from "./metadata.ts";
 import type { QueryScope } from "./scope.ts";
@@ -28,14 +29,13 @@ import type { QueryScope } from "./scope.ts";
  * - Each question is loaded, checked, and resolved once per request however
  *   many times it is referred to, so a chain of questions each reading the
  *   one before several times costs work in proportion to its length.
- * - A question that reads itself, directly or not, is refused; so is a chain
- *   deeper than `MAX_DEPTH`, or one whose statement would hold more than
+ * - A question that reads itself, directly or not, is refused; so is one
+ *   whose longest chain of questions is deeper than `MAX_DEPTH`, whatever
+ *   order they are walked in (the depth a list's statement reads,
+ *   `questions.depth`), or one whose statement would hold more than
  *   `MAX_QUESTION_READS` question bodies or `MAX_TABLE_READS` table reads
  *   (counting repeats, which the statement repeats).
  */
-
-/** How deep questions built on questions may go (the compiler's limit too). */
-export const MAX_DEPTH = 8;
 /** How many different saved questions one run may read. */
 export const MAX_QUESTIONS = 32;
 /** How many question bodies the statement of one run may hold, repeats counted. */
@@ -105,10 +105,20 @@ export async function resolveSources(
   const nodes = new Map<string, QuestionNode>();
   const columns = new Map<string, QuestionColumns>();
   const visiting = new Set<string>(options.rootQuestionId ? [options.rootQuestionId] : []);
+  // The longest chain under each question visited, whichever way it was reached first.
+  const heights = new Map<string, number>();
   let started = 0;
+  const tooDeep = () =>
+    refuse(
+      "invalid-query",
+      `Questions are built on each other more than ${MAX_DEPTH} deep. Build this one on a question nearer its tables.`,
+    );
 
-  const visit = async (id: string, depth: number): Promise<void> => {
-    if (nodes.has(id)) return;
+  /** Visits a question `depth` steps under the root, and returns the longest chain under it. */
+  const visit = async (id: string, depth: number): Promise<number> => {
+    // Reached again, perhaps by a longer way: those above it add that way's length to it.
+    const known = heights.get(id);
+    if (known !== undefined) return known;
     options.checkpoint?.();
     if (visiting.has(id)) {
       throw refuse(
@@ -116,12 +126,7 @@ export async function resolveSources(
         "A question cannot be built on itself, directly or through others.",
       );
     }
-    if (depth > MAX_DEPTH) {
-      throw refuse(
-        "invalid-query",
-        `Questions are built on each other more than ${MAX_DEPTH} deep. Build this one on a question nearer its tables.`,
-      );
-    }
+    if (depth > MAX_DEPTH) throw tooDeep();
     started++;
     if (started > MAX_QUESTIONS) {
       throw refuse(
@@ -147,12 +152,18 @@ export async function resolveSources(
       );
     }
     visiting.add(id);
-    for (const child of questionsRead(row.query)) await visit(child, depth + 1);
+    let height = 0;
+    for (const child of questionsRead(row.query)) {
+      height = Math.max(height, 1 + (await visit(child, depth + 1)));
+    }
     visiting.delete(id);
+    if (depth + height > MAX_DEPTH) throw tooDeep();
 
     const node = await resolveNode(row, metadata, columns, options.resolve);
     nodes.set(id, node);
+    heights.set(id, height);
     columns.set(id, { name: row.name, columns: node.columns });
+    return height;
   };
 
   for (const child of questionsRead(root)) await visit(child, 1);

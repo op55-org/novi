@@ -1764,8 +1764,9 @@ Whatever the operation, the run goes through one pipeline of fixed phases:
    are told to nobody else; a saved question they may see is refused with
    `forbidden`, as it names its source already.
 2. **Resolve sources**: load and expand questions used as sources, each
-   once per request, refusing cycles, other data sources, expansions
-   deeper than 8, more than 32 distinct questions, and statements that
+   once per request, refusing cycles, other data sources, a longest chain
+   of questions deeper than 8 (whatever order they are followed in), more
+   than 32 distinct questions, and statements that
    would repeat question bodies more than 64 times or read tables more
    than 256 times. Anything that does not resolve is refused with the
    paths of its problems.
@@ -3486,9 +3487,10 @@ answered to that).
 - **A question keeps what it reads** beside its query: every table its
   query reads itself (its source, its joins' sources, and the tables it
   reaches through foreign keys, as the query pipeline resolves them;
-  `read_tables`), and the questions it is built on (`built_on`, null for
-  none). The questions built on one the person may not read are found
-  once for a list, walking up through the index on `built_on`.
+  `read_tables`), the questions it is built on (`built_on`, null for
+  none), and the longest chain of questions under it (`depth`). The
+  questions built on one the person may not read are found once for a
+  list, walking up through the index on `built_on`.
 - **What a key reaches can change without a save.** It depends on the
   data source's metadata and on the columns of the questions the query is
   built on, so a question that follows a key keeps what its tables were
@@ -3512,14 +3514,16 @@ answered to that).
   its judgment leaves it out, and so is a question built on one. A
   document of this version that does not parse is still left out after
   reading.
-- **A chain deeper than a run follows** (eight questions) is the one thing
-  a list's statements let through that the judgment refuses for everyone
-  but administrators. It is let through only to someone who may see where
-  it is and read every question within nine steps of it; nothing hidden
-  from them beyond those decides it, but the work of judging it is there
-  because the question is, though they may not open it. A run decides
-  depth in the order it follows a question's sources, so a statement
-  cannot yet decide it the same way.
+- **A chain deeper than a run follows** (eight questions) is left out by
+  the statement for everyone but administrators and the question's own
+  person, as a run refuses it: both read the longest chain under it,
+  whatever order a run follows its sources in. A question's depth is
+  written with each change of a question's query, for it and for every
+  question built on it; two saves at once on different servers can leave
+  one out of step with the questions under it, which the question-reads
+  job of its source puts right (the five-minute schedule looks for such
+  rows too). Until then, its own person's list lets it through and judges
+  it after reading.
 - **What is not hidden:** the database still finds, and rejects in the
   statement, what matches a search's words and is hidden, and reads every
   row a part's order passes over: at 4,000 questions matching a search's
