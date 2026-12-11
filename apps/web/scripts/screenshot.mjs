@@ -27,6 +27,9 @@
 //          tab-to=<selector> (presses Tab until focus is on what it matches,
 //            as someone without a pointer reaches a control),
 //          expect-focus=<selector> (waits until focus is on what it matches),
+//          expect-value=<selector>::<text> (waits until the field it matches
+//            holds exactly the text, so keys typed next follow what the page
+//            put there: an accepted completion),
 //          tree=<label>::<selector> (writes what it matches as assistive
 //            technology is told it, Playwright's aria snapshot of roles,
 //            names, and states, to <route>-<label>-<size>-<theme>.aria.yml),
@@ -375,7 +378,10 @@ async function runSteps(page, steps, { base, shoot, tree, expected, out }) {
     else if (name === "press") await page.keyboard.press(value);
     else if (name === "tab-to") await tabTo(page, value);
     else if (name === "expect-focus") await expectFocus(page, value);
-    else if (name === "tree") {
+    else if (name === "expect-value") {
+      const [selector, text] = pair(value, "expect-value");
+      await expectValue(page, selector, text);
+    } else if (name === "tree") {
       const [label, selector] = pair(value, "tree");
       await tree(label, selector);
     } else if (name === "type") await page.keyboard.type(value);
@@ -465,6 +471,22 @@ async function expectFocus(page, selector) {
   while (!(await focusedIn(target))) {
     if (Date.now() > until)
       throw new Error(`Focus is not on ${selector}; it is on ${await focusedName(page)}.`);
+    await page.waitForTimeout(50);
+  }
+}
+
+/** Waits until the field `selector` matches holds exactly `text`: its value, or an editable element's text. */
+async function expectValue(page, selector, text) {
+  const target = page.locator(selector).first();
+  const until = Date.now() + EXPECT_TIMEOUT;
+  for (;;) {
+    const held = await target
+      .inputValue({ timeout: 1000 })
+      .catch(() => target.textContent({ timeout: 1000 }))
+      .catch(() => null);
+    if (held === text) return;
+    if (Date.now() > until)
+      throw new Error(`${selector} holds ${JSON.stringify(held)}, not ${JSON.stringify(text)}.`);
     await page.waitForTimeout(50);
   }
 }

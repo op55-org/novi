@@ -60,6 +60,8 @@
   expect=role=listbox[name="Columns and functions"] >> role=option[name=/^Total/]
   tree=04-formula-completion::role=dialog[name="Add"]
   press=Enter
+  # Each key typed after a completion follows it into the formula.
+  expect-value=role=combobox[name="Formula"]::[Total]
   type= - "x"
   expect=text=Error:
   tree=05-formula-problem::role=dialog[name="Add"]
@@ -68,8 +70,11 @@
   press=Backspace
   press=Backspace
   type=coalesce([Disc
+  expect=role=listbox[name="Columns and functions"] >> role=option[name=/^Discount/]
   press=Enter
+  expect-value=role=combobox[name="Formula"]::[Total] - coalesce([Discount]
   type=, 0)
+  expect-value=role=combobox[name="Formula"]::[Total] - coalesce([Discount], 0)
   expect=text=Gives a number
   press=Enter
   expect=role=button[name="Column of your own: Net"]
@@ -103,6 +108,7 @@
   press=Enter
   expect-focus=role=combobox[name="Formula"]
   type=sum([Net]) / count()
+  expect-value=role=combobox[name="Formula"]::sum([Net]) / count()
   expect=text=Gives a number
   tree=08-summary-formula::role=dialog[name="Add"]
   press=Enter
@@ -133,7 +139,7 @@
   expect-none=role=dialog[name="Add"]
   expect=role=button[name="Grouping: Created at: Month"]
   expect=css=.viz-chart
-  # A filter on the result: months whose figure passes 140. The arrows go at a person's pace.
+  # A filter on the result: months whose figure passes 140. Each arrow waits for the one before it.
   tab-to=role=button[name="Add to the question"]
   press=Enter
   expect-focus=role=dialog[name="Add"] >> role=combobox[name="Search"]
@@ -148,13 +154,18 @@
   press=Enter
   expect-focus=role=option[name="is between"]
   tree=11-condition::role=listbox >> nth=-1
-  press=ArrowDown|wait=100
-  press=ArrowDown|wait=100
-  press=ArrowDown|wait=100
-  press=ArrowDown|wait=100
-  press=ArrowDown|wait=100
-  press=ArrowDown|wait=100
-  expect-focus=role=option[name="is more than"]
+  press=ArrowDown
+  expect-focus=role=option[name=/^is at least$/]
+  press=ArrowDown
+  expect-focus=role=option[name=/^is at most$/]
+  press=ArrowDown
+  expect-focus=role=option[name=/^is$/]
+  press=ArrowDown
+  expect-focus=role=option[name=/^is not$/]
+  press=ArrowDown
+  expect-focus=role=option[name=/^is less than$/]
+  press=ArrowDown
+  expect-focus=role=option[name=/^is more than$/]
   press=Enter
   expect-focus=role=combobox[name="Condition"]
   press=Tab
