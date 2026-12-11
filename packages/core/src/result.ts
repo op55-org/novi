@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { viewWindowEventSchema } from "./reading.ts";
 import {
   type BaseType,
   baseTypeSchema,
@@ -282,6 +283,8 @@ export const runEventSchema = z.discriminatedUnion("type", [
   }),
   /** The last line of a stream that ran several queries (a dashboard's cards). */
   z.object({ type: z.literal("done") }),
+  /** After a window's `result`: its reading, and where it leaves its list (`reading.ts`). */
+  viewWindowEventSchema,
 ]);
 export type RunEvent = z.infer<typeof runEventSchema>;
 

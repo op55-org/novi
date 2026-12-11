@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { nameSchema } from "./expr.ts";
+import { viewPlaceSchema, viewWindowEndSchema } from "./reading.ts";
 import { resultSetSchema } from "./result.ts";
 import { sortDirectionSchema } from "./types.ts";
 
@@ -136,15 +137,6 @@ export const viewGroupValueSchema = z.union([
 export type ViewGroupValue = z.infer<typeof viewGroupValueSchema>;
 
 /**
- * A place the server gave: sealed with the installation's key, bound to its
- * reading, its list, and its order, and opaque to the client. It holds the
- * last row's (or group's) keys exactly as the database stores them, which
- * the values shown may not be (a time finer than a millisecond, a decimal
- * past a double's digits).
- */
-export const viewPlaceSchema = z.string().min(1).max(4096);
-
-/**
  * Which part of a view a run reads.
  *
  * - `rows`: rows of the answer, or of the open group `parent` names (its
@@ -170,48 +162,12 @@ export const viewWindowSchema = z.discriminatedUnion("part", [
 export type ViewWindow = z.infer<typeof viewWindowSchema>;
 
 /**
- * A reading: the windows of one view of one answer, read one after another
- * as the person scrolls. Its `token` is sealed by the server and bound to
- * the person, what is read (a question at a revision, a card under its
- * filters, a query), the view, and what the rows are of: a synced source's
- * copy, or for a database queried where it is, the instant its relative
- * periods were computed from and the source's settings and metadata as
- * they were. A window of an expired reading is refused, and the table
- * starts a new one.
+ * A window's answer, as a client puts it together from the window's
+ * stream: its `result` and where it leaves its list (`ViewWindowEnd`).
+ * The result holds the question's columns for `rows`; for `groups`, the
+ * level's grouping (under its column's name) then the view's aggregates by
+ * name; for `totals`, one row: how many rows (`__rows`), then the totals by
+ * name.
  */
-export const viewReadingSchema = z.strictObject({
-  token: z.string().min(1).max(4096),
-  /** When the reading's first window was read (an ISO 8601 instant). */
-  startedAt: z.string(),
-  /** For a synced source: when the copy read was taken. Absent for a database queried where it is. */
-  asOf: z.string().optional(),
-  /**
-   * How many rows the answer holds by the engine's statistics, where the
-   * question reads one table whole and no row policy narrows it; null
-   * otherwise. Never a count Novi ran.
-   */
-  estimate: z.number().nullable(),
-});
-export type ViewReading = z.infer<typeof viewReadingSchema>;
-
-/**
- * A window's answer. `result` holds its rows: the question's columns for
- * `rows`; for `groups`, the level's grouping then the view's aggregates by
- * name; for `totals`, one row of the totals by name. `more` says whether
- * the list goes on past it, and `next` is where the window after it
- * starts. A window of groups says, for each group, how many rows it holds
- * and how many rows or groups opening it lists.
- */
-export const viewWindowAnswerSchema = z.strictObject({
-  reading: viewReadingSchema,
-  result: resultSetSchema,
-  more: z.boolean(),
-  next: viewPlaceSchema.nullable(),
-  groups: z
-    .strictObject({
-      rows: z.array(z.number().int().min(0)),
-      children: z.array(z.number().int().min(0)),
-    })
-    .optional(),
-});
+export const viewWindowAnswerSchema = viewWindowEndSchema.extend({ result: resultSetSchema });
 export type ViewWindowAnswer = z.infer<typeof viewWindowAnswerSchema>;
